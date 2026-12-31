@@ -1,12 +1,12 @@
 use scarlett_runtime::flow::store::{
-    recovery, runs, turn,
+    recovery, turn,
     types::{Lease, Record, Save},
 };
 use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn started(pool: &PgPool) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "cadence", "multiple-turns", "{}", 1, "{}", None).await
+    crate::seed_run(pool, "cadence", "multiple-turns", "{}", 1, "{}", None).await
 }
 
 fn records(start: i64, count: i64) -> Vec<Record> {

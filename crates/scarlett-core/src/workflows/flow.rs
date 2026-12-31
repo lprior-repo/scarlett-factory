@@ -1,38 +1,73 @@
-use super::{Catalog, Definition, Issue, issue};
+use super::{Definition, Issue, issue};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
+use std::rc::Rc;
+
+#[derive(PartialEq, Eq)]
+enum Schema {
+    Json(Value),
+    Object(HashMap<String, Rc<Schema>>),
+}
+
+impl Schema {
+    fn json(value: Value) -> Rc<Self> {
+        Rc::new(Self::Json(value))
+    }
+
+    fn at_path(self: &Rc<Self>, path: &str) -> Option<Rc<Self>> {
+        if path.is_empty() || path == "." {
+            return Some(Rc::clone(self));
+        }
+        match self.as_ref() {
+            Self::Json(schema) => schema_at_path(schema, path).cloned().map(Self::json),
+            Self::Object(properties) => {
+                let (field, rest) = path.split_once('.').unwrap_or((path, ""));
+                properties.get(field)?.at_path(rest)
+            }
+        }
+    }
+
+    fn compatible(&self, destination: &Value) -> Option<bool> {
+        match self {
+            Self::Json(schema) => schema_compatibility(schema, destination),
+            Self::Object(properties) => {
+                if destination.get("type")?.as_str()? != "object" {
+                    return Some(false);
+                }
+                if let Some(required) = destination.get("required").and_then(Value::as_array)
+                    && required
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .any(|key| !properties.contains_key(key))
+                {
+                    return Some(false);
+                }
+                if let Some(fields) = destination.get("properties").and_then(Value::as_object) {
+                    for (key, field) in fields {
+                        if let Some(child) = properties.get(key)
+                            && child.compatible(field) == Some(false)
+                        {
+                            return Some(false);
+                        }
+                    }
+                }
+                Some(true)
+            }
+        }
+    }
+}
+
 fn validate_mapping(
     entry: &Value,
     path: &str,
-    previous: &HashMap<String, Option<Value>>,
-    input_schema: &Value,
+    previous: &HashMap<&str, Rc<Schema>>,
+    input_schema: &Rc<Schema>,
     request_context_schema: Option<&Value>,
     issues: &mut Vec<Issue>,
-) -> Option<Value> {
-    if entry.get("type").and_then(Value::as_str) != Some("mapping") {
-        return None;
-    }
-    let raw = entry
-        .get("mapConfig")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let Ok(config) = serde_json::from_str::<Value>(raw) else {
-        issues.push(issue(
-            "invalid-map-config",
-            &format!("{path}.mapConfig"),
-            "Mapping config must be a JSON object.",
-        ));
-        return None;
-    };
-    let Some(config) = config.as_object() else {
-        issues.push(issue(
-            "invalid-map-config",
-            &format!("{path}.mapConfig"),
-            "Mapping config must be a JSON object.",
-        ));
-        return None;
-    };
-    let mut properties = Map::new();
+) -> Rc<Schema> {
+    let raw = entry["mapConfig"].as_str().expect("admitted mapping");
+    let config: Map<String, Value> = serde_json::from_str(raw).expect("admitted mapConfig");
+    let mut properties = HashMap::with_capacity(config.len());
     for (key, descriptor) in config {
         let descriptor_path = format!("{path}.mapConfig.{key}");
         let Some(descriptor) = descriptor.as_object() else {
@@ -60,7 +95,7 @@ fn validate_mapping(
             continue;
         }
         if let Some(value) = descriptor.get("value") {
-            properties.insert(key.clone(), schema_for_value(value));
+            properties.insert(key, Schema::json(schema_for_value(value)));
             continue;
         }
         if let Some(template) = descriptor.get("template").and_then(Value::as_str) {
@@ -91,7 +126,7 @@ fn validate_mapping(
                     }
                 }
             }
-            properties.insert(key.clone(), json!({"type":"string"}));
+            properties.insert(key, Schema::json(json!({"type":"string"})));
             continue;
         }
         if let Some(request_path) = descriptor.get("requestContextPath").and_then(Value::as_str) {
@@ -101,15 +136,12 @@ fn validate_mapping(
                     &format!("{descriptor_path}.requestContextPath"),
                     "Mapping paths must use plain dotted segments.",
                 ));
-            } else if let Some(schema) = request_context_schema {
-                properties.insert(
-                    key.clone(),
-                    schema_at_path(schema, request_path)
-                        .cloned()
-                        .unwrap_or(json!({})),
-                );
             } else {
-                properties.insert(key.clone(), json!({}));
+                let schema = request_context_schema
+                    .and_then(|schema| schema_at_path(schema, request_path))
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                properties.insert(key, Schema::json(schema));
             }
             continue;
         }
@@ -192,33 +224,23 @@ fn validate_mapping(
                     ));
                     continue;
                 }
-                let schemas: Vec<_> = step_ids
-                    .iter()
-                    .filter_map(|id| previous.get(*id).and_then(Option::as_ref))
-                    .collect();
-                match schemas.as_slice() {
-                    [] => None,
-                    [schema] => Some(*schema),
-                    [first, rest @ ..] if rest.iter().all(|schema| *schema == *first) => {
-                        Some(*first)
-                    }
-                    _ => None,
-                }
+                let mut schemas = step_ids.iter().filter_map(|id| previous.get(*id));
+                schemas
+                    .next()
+                    .filter(|first| schemas.all(|schema| schema == *first))
             };
-            let selected = source_schema.and_then(|schema| schema_at_path(schema, path_value));
-            if source_schema.is_some_and(|schema| schema_at_path(schema, path_value).is_none()) {
+            let selected = source_schema.and_then(|schema| schema.at_path(path_value));
+            if source_schema.is_some() && selected.is_none() {
                 issues.push(issue(
                     "invalid-map-config",
                     &format!("{descriptor_path}.path"),
                     &format!("Path \"{path_value}\" does not exist in the source schema."),
                 ));
             }
-            properties.insert(key.clone(), selected.cloned().unwrap_or(json!({})));
+            properties.insert(key, selected.unwrap_or_else(|| Schema::json(json!({}))));
         }
     }
-    Some(
-        json!({"type":"object", "properties":properties, "required":properties.keys().collect::<Vec<_>>() }),
-    )
+    Rc::new(Schema::Object(properties))
 }
 
 fn schema_for_value(value: &Value) -> Value {
@@ -231,12 +253,13 @@ fn schema_for_value(value: &Value) -> Value {
         Value::String(_) => json!({"type":"string"}),
         Value::Array(values) => {
             let mut schema = json!({"type":"array"});
-            if let Some(first) = values.first() {
-                if values
+            if let Some((first, rest)) = values.split_first() {
+                let item_schema = schema_for_value(first);
+                if rest
                     .iter()
-                    .all(|value| schema_for_value(value) == schema_for_value(first))
+                    .all(|value| schema_for_value(value) == item_schema)
                 {
-                    schema["items"] = schema_for_value(first);
+                    schema["items"] = item_schema;
                 }
             }
             schema
@@ -281,390 +304,44 @@ fn canonical_path(path: &str) -> bool {
         })
 }
 
-pub(super) fn infer_graph_schemas(
-    member: &Definition<'_>,
-    catalog: &Catalog,
-    issues: &mut Vec<Issue>,
-) {
-    let mut current = Some(member.input.clone());
+pub(super) fn infer_graph_schemas(member: &Definition<'_>, issues: &mut Vec<Issue>) {
+    let input = Schema::json(member.input.clone());
+    let mut current = Rc::clone(&input);
     let mut step_outputs = HashMap::new();
     for (index, entry) in member.graph.iter().enumerate() {
-        let path = format!("graph.{index}");
-        match entry
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-        {
-            "sleep" | "sleepUntil" => {
-                current = current.clone();
-            }
-            "parallel" | "conditional" => {
-                let children = entry
-                    .get("steps")
-                    .and_then(Value::as_array)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                if entry.get("type").and_then(Value::as_str) == Some("conditional")
-                    && let Some(predicates) = entry.get("predicates").and_then(Value::as_array)
-                {
-                    for (predicate_index, predicate) in predicates.iter().enumerate() {
-                        validate_predicate_refs(
-                            predicate,
-                            &format!("{path}.predicates.{predicate_index}"),
-                            member,
-                            current.as_ref(),
-                            &step_outputs,
-                            issues,
-                        );
-                    }
-                }
-                let mut properties = Map::new();
-                let mut required = Vec::new();
-                for (child_index, child) in children.iter().enumerate() {
-                    let child_path = format!("{path}.steps.{child_index}");
-                    let output = flow_leaf(
-                        child,
-                        &child_path,
-                        current.as_ref(),
-                        member,
-                        catalog,
-                        &step_outputs,
-                        true,
-                        issues,
-                    );
-                    if let Some(id) = leaf_id(child) {
-                        step_outputs.insert(id.to_owned(), output.clone());
-                        if let Some(output) = output {
-                            required.push(id.to_owned());
-                            properties.insert(id.to_owned(), output);
-                        }
-                    }
-                }
-                let mut schema = json!({"type":"object", "properties":properties});
-                if entry.get("type").and_then(Value::as_str) == Some("parallel") {
-                    schema["required"] = json!(required);
-                }
-                current = Some(schema);
-            }
-            "foreach" => {
-                if current
-                    .as_ref()
-                    .and_then(|schema| schema.get("type"))
-                    .and_then(Value::as_str)
-                    .is_some_and(|kind| kind != "array")
-                {
-                    issues.push(issue(
-                        "incompatible-schema",
-                        &path,
-                        "Foreach input must be a raw array.",
-                    ));
-                }
-                let items = current
-                    .as_ref()
-                    .and_then(|schema| schema.get("items"))
-                    .cloned();
-                let output = entry.get("step").and_then(|child| {
-                    flow_leaf(
-                        child,
-                        &format!("{path}.step"),
-                        items.as_ref(),
-                        member,
-                        catalog,
-                        &step_outputs,
-                        true,
-                        issues,
-                    )
-                });
-                if let Some(child) = entry.get("step")
-                    && let Some(id) = leaf_id(child)
-                {
-                    step_outputs.insert(id.to_owned(), output.clone());
-                }
-                current = output.map(|items| json!({"type":"array", "items":items}));
-            }
-            "loop" => {
-                if let Some(child) = entry.get("step") {
-                    let output = flow_leaf(
-                        child,
-                        &format!("{path}.step"),
-                        current.as_ref(),
-                        member,
-                        catalog,
-                        &step_outputs,
-                        true,
-                        issues,
-                    );
-                    if let Some(id) = leaf_id(child) {
-                        step_outputs.insert(id.to_owned(), output.clone());
-                    }
-                    let input = step_input_schema(child, catalog);
-                    if let (Some(output), Some(input)) = (output.as_ref(), input.as_ref())
-                        && schema_compatibility(output, input) == Some(false)
-                    {
-                        issues.push(issue("incompatible-schema", &format!("{path}.step"), "Loop step output is incompatible with its input for a subsequent iteration."));
-                    }
-                    current = output;
-                    if let Some(predicate) = entry.get("predicate") {
-                        validate_predicate_refs(
-                            predicate,
-                            &format!("{path}.predicate"),
-                            member,
-                            current.as_ref(),
-                            &step_outputs,
-                            issues,
-                        );
-                    }
-                }
-            }
-            _ => {
-                current = flow_leaf(
+        match entry["type"].as_str() {
+            Some("mapping") => {
+                current = validate_mapping(
                     entry,
-                    &path,
-                    current.as_ref(),
-                    member,
-                    catalog,
+                    &format!("graph.{index}"),
                     &step_outputs,
-                    false,
+                    &input,
+                    member.request_context,
                     issues,
-                )
+                );
             }
+            Some("parallel") => {
+                let children = entry["steps"].as_array().expect("admitted parallel steps");
+                let mut properties = HashMap::with_capacity(children.len());
+                for child in children {
+                    let id = child["id"].as_str().expect("admitted timer id");
+                    step_outputs.insert(id, Rc::clone(&current));
+                    properties.insert(id.to_owned(), Rc::clone(&current));
+                }
+                current = Rc::new(Schema::Object(properties));
+            }
+            Some("sleep" | "sleepUntil") => {}
+            _ => unreachable!("admitted graph entry"),
         }
-        if let Some(id) = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        {
-            step_outputs.insert(id.to_owned(), current.clone());
-        } else if let Some(id) = leaf_id(entry) {
-            step_outputs.insert(id.to_owned(), current.clone());
+        if let Some(id) = entry.get("id").and_then(Value::as_str) {
+            step_outputs.insert(id, Rc::clone(&current));
         }
     }
-    if current
-        .as_ref()
-        .is_some_and(|schema| schema_compatibility(schema, member.output) == Some(false))
-    {
+    if current.compatible(member.output) == Some(false) {
         issues.push(issue(
             "incompatible-schema",
             "outputSchema",
             "Workflow output schema is incompatible with the final step output.",
-        ));
-    }
-}
-
-fn leaf_id(entry: &Value) -> Option<&str> {
-    entry.get("id").and_then(Value::as_str).or_else(|| {
-        entry
-            .get("step")
-            .and_then(|step| step.get("id"))
-            .and_then(Value::as_str)
-    })
-}
-
-fn step_input_schema(entry: &Value, catalog: &Catalog) -> Option<Value> {
-    match entry.get("type").and_then(Value::as_str) {
-        Some("agent") => Some(
-            json!({"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]}),
-        ),
-        Some("tool") => entry
-            .get("toolId")
-            .and_then(Value::as_str)
-            .and_then(|id| catalog.tools.get(id))
-            .and_then(|schemas| schemas.0.clone()),
-        Some("workflow") => entry
-            .get("workflowId")
-            .and_then(Value::as_str)
-            .and_then(|id| catalog.workflows.get(id))
-            .map(|schemas| schemas.0.clone()),
-        _ => None,
-    }
-}
-
-fn step_output_schema(entry: &Value, catalog: &Catalog) -> Option<Value> {
-    match entry.get("type").and_then(Value::as_str) {
-        Some("agent") => entry.get("outputSchema").cloned().or_else(|| Some(json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}))),
-        Some("tool") => entry.get("toolId").and_then(Value::as_str).and_then(|id| catalog.tools.get(id)).and_then(|schemas| schemas.1.clone()),
-        Some("classifier") => entry.get("classifierId").and_then(Value::as_str)
-            .and_then(|id| catalog.classifier_schemas.get(id).cloned())
-            .or_else(|| Some(json!({"type":"object","properties":{"answers":{"type":"object","additionalProperties":true},"usage":{"type":"object","additionalProperties":true}},"required":["answers","usage"]}))),
-        Some("workflow") => entry.get("workflowId").and_then(Value::as_str).and_then(|id| catalog.workflows.get(id)).map(|schemas| schemas.1.clone()),
-        _ => None,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn flow_leaf(
-    entry: &Value,
-    path: &str,
-    incoming: Option<&Value>,
-    member: &Definition<'_>,
-    catalog: &Catalog,
-    step_outputs: &HashMap<String, Option<Value>>,
-    container: bool,
-    issues: &mut Vec<Issue>,
-) -> Option<Value> {
-    match entry.get("type").and_then(Value::as_str) {
-        Some("mapping") if !container => validate_mapping(
-            entry,
-            path,
-            step_outputs,
-            member.input,
-            member.request_context,
-            issues,
-        ),
-        Some("mapping") => None,
-        Some("step") => None,
-        Some("sleep" | "sleepUntil") => incoming.cloned(),
-        Some("agent" | "tool" | "workflow") => {
-            if let (Some(incoming), Some(expected)) = (incoming, step_input_schema(entry, catalog))
-                && schema_compatibility(incoming, &expected) == Some(false)
-            {
-                issues.push(issue(
-                    "incompatible-schema",
-                    path,
-                    "Step input is incompatible with the preceding workflow output.",
-                ));
-            }
-            step_output_schema(entry, catalog)
-        }
-        Some("classifier") => step_output_schema(entry, catalog),
-        _ => None,
-    }
-}
-
-fn validate_predicate_refs(
-    predicate: &Value,
-    path: &str,
-    member: &Definition<'_>,
-    incoming: Option<&Value>,
-    step_outputs: &HashMap<String, Option<Value>>,
-    issues: &mut Vec<Issue>,
-) {
-    let Some(object) = predicate.as_object() else {
-        return;
-    };
-    if let Some(args) = object.get("args").and_then(Value::as_array) {
-        for (index, child) in args.iter().enumerate() {
-            validate_predicate_refs(
-                child,
-                &format!("{path}.args.{index}"),
-                member,
-                incoming,
-                step_outputs,
-                issues,
-            );
-        }
-    }
-    if let Some(child) = object.get("arg") {
-        validate_predicate_refs(
-            child,
-            &format!("{path}.arg"),
-            member,
-            incoming,
-            step_outputs,
-            issues,
-        );
-    }
-    let op = object.get("op").and_then(Value::as_str).unwrap_or_default();
-    let operands: &[&str] = match op {
-        "exists" | "notExists" => &["path"],
-        "truthy" | "falsy" | "in" | "notIn" => &["value"],
-        "eq" | "ne" | "lt" | "lte" | "gt" | "gte" => &["left", "right"],
-        _ => &[],
-    };
-    for field in operands {
-        if let Some(path_value) = object.get(*field).and_then(Value::as_str) {
-            check_predicate_schema_path(
-                path_value,
-                &format!("{path}.{field}"),
-                member,
-                incoming,
-                step_outputs,
-                issues,
-            );
-        } else if let Some(path_value) = object
-            .get(*field)
-            .and_then(|operand| operand.get("path"))
-            .and_then(Value::as_str)
-        {
-            check_predicate_schema_path(
-                path_value,
-                &format!("{path}.{field}.path"),
-                member,
-                incoming,
-                step_outputs,
-                issues,
-            );
-        }
-    }
-}
-
-fn check_predicate_schema_path(
-    raw_path: &str,
-    issue_path: &str,
-    member: &Definition<'_>,
-    incoming: Option<&Value>,
-    step_outputs: &HashMap<String, Option<Value>>,
-    issues: &mut Vec<Issue>,
-) {
-    if !canonical_path(raw_path) {
-        issues.push(issue("invalid-predicate-reference", issue_path, "Predicate paths must use plain dotted segments rooted at initData, inputData, stepResults, or state."));
-        return;
-    }
-    let mut segments = raw_path.split('.');
-    let root = segments.next().unwrap_or_default();
-    let remaining = segments.collect::<Vec<_>>();
-    let (schema, path) = match root {
-        "initData" => (Some(member.input), remaining.join(".")),
-        "inputData" => (incoming, remaining.join(".")),
-        "state" => (member.state, remaining.join(".")),
-        "stepResults" => {
-            let Some(id) = remaining.first() else {
-                issues.push(issue(
-                    "invalid-predicate-reference",
-                    issue_path,
-                    "Predicate stepResults paths must include a preceding top-level step id.",
-                ));
-                return;
-            };
-            let Some(schema) = step_outputs.get(*id) else {
-                issues.push(issue(
-                    "invalid-predicate-reference",
-                    issue_path,
-                    &format!(
-                        "Predicate step result \"{id}\" must reference a preceding top-level step."
-                    ),
-                ));
-                return;
-            };
-            (
-                schema.as_ref(),
-                remaining
-                    .iter()
-                    .skip(1)
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join("."),
-            )
-        }
-        _ => {
-            issues.push(issue(
-                "invalid-predicate-reference",
-                issue_path,
-                "Predicate paths must be rooted at initData, inputData, stepResults, or state.",
-            ));
-            return;
-        }
-    };
-    if !path.is_empty()
-        && schema.is_some_and(|schema| {
-            schema.get("type").and_then(Value::as_str).is_some()
-                && schema_at_path(schema, &path).is_none()
-        })
-    {
-        issues.push(issue(
-            "invalid-predicate-reference",
-            issue_path,
-            &format!("Predicate path \"{raw_path}\" does not exist in the known schema."),
         ));
     }
 }
@@ -716,48 +393,50 @@ mod tests {
     use super::super::prepare;
     use serde_json::json;
 
-    fn registry() -> serde_json::Value {
-        json!({"agents":{"worker":{}}})
-    }
-
     #[test]
     fn sleep_output_is_available_to_a_downstream_mapping() {
         let definition = json!({"id":"workflow","inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]},"outputSchema":{"type":"object","properties":{"result":{"type":"string"}},"required":["result"]},"graph":[{"type":"sleep","id":"pause","duration":1},{"type":"mapping","id":"mapped","mapConfig":"{\"result\":{\"path\":\"value\",\"step\":\"pause\"}}"}]});
+        assert_eq!(prepare(&definition), Ok(vec![0]));
+    }
+
+    #[test]
+    fn parallel_timers_expose_container_and_child_outputs_to_mapping() {
+        let mut definition = json!({
+            "id":"workflow",
+            "inputSchema":{"type":"object","properties":{"text":{"type":"string"}}},
+            "outputSchema":{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"string"}},"required":["a","b"]},
+            "graph":[
+                {"type":"parallel","id":"branches","steps":[{"type":"sleep","id":"wait","duration":1}]},
+                {"type":"mapping","id":"mapped","mapConfig":json!({
+                    "a":{"path":"wait.text","step":"branches"},
+                    "b":{"path":"text","step":"wait"}
+                }).to_string()}
+            ]
+        });
+        assert_eq!(prepare(&definition), Ok(vec![0]));
+        definition["outputSchema"]["properties"]["a"]["type"] = json!("integer");
         assert!(
-            prepare(&definition, &registry(), None)
-                .unwrap()
-                .finish()
-                .is_ok()
+            prepare(&definition)
+                .unwrap_err()
+                .contains("[incompatible-schema] outputSchema")
         );
     }
 
     #[test]
-    fn parallel_container_output_is_named_for_downstream_mapping() {
-        let definition = json!({"id":"workflow","inputSchema":{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]},"outputSchema":{"type":"object","properties":{"result":{"type":"string"}},"required":["result"]},"graph":[{"type":"parallel","id":"branches","steps":[{"type":"agent","id":"worker_result","agentId":"worker","outputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}]},{"type":"mapping","id":"mapped","mapConfig":"{\"result\":{\"path\":\"worker_result.text\",\"step\":\"branches\"}}"}]});
-        prepare(&definition, &registry(), None)
-            .unwrap()
-            .finish()
-            .unwrap_or_else(|error| panic!("parallel mapping fixture failed: {error}"));
-    }
-
-    #[test]
-    fn parallel_child_input_mismatch_is_reported() {
+    fn parallel_rejects_non_timer_children() {
         let definition = json!({"id":"workflow","inputSchema":{"type":"string"},"outputSchema":{"type":"object","properties":{},"required":[]},"graph":[{"type":"parallel","steps":[{"type":"agent","id":"worker_result","agentId":"worker","outputSchema":{"type":"string"}}]}]});
-        let error = prepare(&definition, &registry(), None)
-            .unwrap()
-            .finish()
-            .unwrap_err();
-        assert!(error.contains("[incompatible-schema] graph.0.steps.0"));
+        let error = prepare(&definition).unwrap_err();
+        assert!(error.contains("graph.0.steps.0 must be a sleep or sleepUntil leaf"));
     }
 
     #[test]
-    fn conditional_outputs_are_optional() {
-        let definition = json!({"id":"workflow",            "inputSchema":{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]},
-            "outputSchema":{"type":"object","properties":{"worker_result":{"type":"string"}}},"graph":[{"type":"conditional","steps":[{"type":"agent","id":"worker_result","agentId":"worker","outputSchema":{"type":"string"}}],"predicates":[{"op":"truthy","value":{"path":"inputData"}}]}]});
-        prepare(&definition, &registry(), None)
-            .unwrap()
-            .finish()
-            .unwrap_or_else(|error| panic!("conditional fixture failed: {error}"));
+    fn conditional_entries_are_not_admitted() {
+        let definition = json!({"id":"workflow","inputSchema":{},"outputSchema":{},"graph":[{"type":"conditional","steps":[{"type":"agent","id":"worker_result","agentId":"worker"}],"predicates":[{"op":"truthy","value":{"path":"inputData"}}]}]});
+        assert!(
+            prepare(&definition)
+                .unwrap_err()
+                .contains("unsupported Scarlett entry type \"conditional\"")
+        );
     }
 
     #[test]
@@ -771,10 +450,7 @@ mod tests {
                 {"type":"mapping","id":"projected","mapConfig":"{\"name\":{\"path\":\"value.name\",\"step\":\"literal\"}}"}
             ]
         });
-        prepare(&definition, &registry(), None)
-            .unwrap()
-            .finish()
-            .unwrap_or_else(|error| panic!("conditional fixture failed: {error}"));
+        assert_eq!(prepare(&definition), Ok(vec![0]));
     }
 
     fn mapping_source_definition(
@@ -806,29 +482,16 @@ mod tests {
             "outputSchema":{"type":"object","properties":{"out":{"type":"string"}},"required":["out"]},
             "graph":[{"type":"mapping","id":"mapped","mapConfig":"{\"out\":{\"path\":\"value\",\"initData\":true}}"}]
         });
-        assert!(
-            prepare(&init_data, &registry(), None)
-                .unwrap()
-                .finish()
-                .is_ok()
-        );
+        assert_eq!(prepare(&init_data), Ok(vec![0]));
         let definition = mapping_source_definition(json!(["pause", "pause2"]), None);
-        assert!(
-            prepare(&definition, &registry(), None)
-                .unwrap()
-                .finish()
-                .is_ok()
-        );
+        assert_eq!(prepare(&definition), Ok(vec![0]));
     }
 
     #[test]
     fn mapping_rejects_empty_or_invalid_step_arrays() {
         for step in [json!([]), json!(["pause", ""]), json!(["pause", 7])] {
             let definition = mapping_source_definition(step, None);
-            let error = prepare(&definition, &registry(), None)
-                .unwrap()
-                .finish()
-                .unwrap_err();
+            let error = prepare(&definition).unwrap_err();
             assert!(
                 error.contains("[invalid-map-config] graph.2.mapConfig.out"),
                 "{error}"

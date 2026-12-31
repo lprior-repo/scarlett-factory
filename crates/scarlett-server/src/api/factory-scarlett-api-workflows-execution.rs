@@ -5,7 +5,7 @@ use axum::{
     response::Response,
 };
 use chrono::{DateTime, Utc};
-use scarlett_core::workflows::engine::{self, Engine};
+use scarlett_core::workflows::engine;
 use scarlett_runtime::pg::{
     workflow_run_checkpoints::{
         RunWriteFence, WorkflowRunCheckpointError, WorkflowRunCheckpointRequest,
@@ -47,7 +47,7 @@ pub(in super::super) enum StartError {
     Finished(String),
     #[error("Native workflow start does not support journal-backed runs")]
     ForeignRun,
-    #[error("Engine-pinned workflow runs cannot use legacy replay")]
+    #[error("Workflow run does not match the pinned engine and definition")]
     EnginePinnedReplay,
     #[error("Workflow run is currently owned by another executor")]
     OwnedRun,
@@ -179,7 +179,10 @@ pub(super) async fn check_engine_pin(
     };
     let header: Value = row.try_get("header")?;
     let Some(marker) = header.get("scarlettEngine") else {
-        if expected.is_none() {
+        if expected.is_none()
+            && super::is_processor_workflow(run.workflow_id)
+            && header.get("scarlettDigest").is_none()
+        {
             return Ok(());
         }
         return Err(StartError::EnginePinnedReplay);
@@ -308,8 +311,13 @@ pub(super) async fn persist_prepared_run(
     run: MountedRun<'_>,
     resource_id: Option<&str>,
 ) -> Result<(), StartError> {
+    let digest = (!super::is_processor_workflow(run.workflow_id))
+        .then(|| engine::fingerprint(run.workflow))
+        .transpose()
+        .map_err(StartError::StartState)?;
     let mut tx = begin_execution(run.pool).await?;
     lock_workflow_run_checkpoint(&mut tx, run.workflow_id, run.run_id, None).await?;
+    check_engine_pin(&mut tx, run, digest.as_deref()).await?;
     if run_admission(&mut *tx, run.workflow_id, run.run_id, true)
         .await?
         .is_none()
@@ -319,10 +327,9 @@ pub(super) async fn persist_prepared_run(
         let pending =
             json!({"runId": run.run_id, "status":"pending", "steps":{}, "stepExecutionPath":[]});
         let mut header = execution_header(&pending, None, run.workflow, Utc::now());
-        if engine::admit(run.workflow).ok() == Some(Engine::ScarlettV1) {
+        if let Some(digest) = digest {
             header["scarlettEngine"] = json!("scarlett-v1");
-            header["scarlettDigest"] =
-                json!(engine::fingerprint(run.workflow).map_err(StartError::StartState)?);
+            header["scarlettDigest"] = Value::String(digest);
         }
         checkpoint_execution(
             &mut tx,
@@ -407,7 +414,7 @@ fn checkpoint_failure(cause: StartError, message: &str, headers: &HeaderMap) -> 
         ),
         StartError::EnginePinnedReplay => error(
             StatusCode::CONFLICT,
-            "Engine-pinned workflow runs cannot use legacy replay",
+            "Workflow run does not match the pinned engine and definition",
             headers,
         ),
         StartError::Replay(cause) => {
@@ -576,12 +583,12 @@ mod engine_pinned_replay_tests {
     use super::*;
 
     #[test]
-    fn legacy_snapshot_is_replayable() {
+    fn processor_snapshot_has_no_dynamic_engine_pin() {
         assert!(!engine_pinned_replay(&json!({"status": "running"})));
     }
 
     #[test]
-    fn scarlett_snapshot_is_not_replayed_by_legacy_processor() {
+    fn pinned_run_cannot_be_replayed_as_a_processor() {
         assert!(engine_pinned_replay(
             &json!({"scarlettEngine": "scarlett-v1"})
         ));

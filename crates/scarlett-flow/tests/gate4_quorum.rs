@@ -47,7 +47,8 @@ fn graph_with_nodes(nodes: Vec<Node>, edges: Vec<Edge>, finish: u32) -> Graph {
 }
 
 #[test]
-fn any_provenance_preserves_choice_exclusivity_through_downstream_all() {
+fn any_provenance_preserves_choice_exclusivity_through_downstream_all() -> Result<(), &'static str>
+{
     let mut source = node("source");
     source.groups = vec![Group::first(vec![
         EdgeId::new(0),
@@ -69,8 +70,12 @@ fn any_provenance_preserves_choice_exclusivity_through_downstream_all() {
         2,
     );
 
-    let errors = check(graph).expect_err("the downstream all join cannot receive any choice and C");
+    let errors = match check(graph) {
+        Ok(_) => return Err("the downstream all join cannot receive any choice and C"),
+        Err(errors) => errors,
+    };
     assert!(errors.iter().any(|issue| issue.code == "ImpossibleJoin"));
+    Ok(())
 }
 
 #[test]
@@ -119,18 +124,22 @@ fn quorum_upper_bound_allows_four_routes_from_the_other_arms() {
 }
 
 #[test]
-fn quorum_zero_is_rejected() {
+fn quorum_zero_is_rejected() -> Result<(), &'static str> {
     let graph = with_edges(
         route_graph(Join::Quorum(0), vec![Group::first(vec![EdgeId::new(0)])]),
         1,
     );
 
-    let errors = check(graph).expect_err("zero quorum cannot admit a graph");
+    let errors = match check(graph) {
+        Ok(_) => return Err("zero quorum cannot admit a graph"),
+        Err(errors) => errors,
+    };
     assert!(errors.iter().any(|issue| issue.code == "InvalidQuorum"));
+    Ok(())
 }
 
 #[test]
-fn quorum_above_reachable_route_count_is_rejected() {
+fn quorum_above_reachable_route_count_is_rejected() -> Result<(), &'static str> {
     let graph = with_edges(
         route_graph(
             Join::Quorum(2),
@@ -143,12 +152,16 @@ fn quorum_above_reachable_route_count_is_rejected() {
         3,
     );
 
-    let errors = check(graph).expect_err("one exclusive route group can reach only one edge");
+    let errors = match check(graph) {
+        Ok(_) => return Err("one exclusive route group can reach only one edge"),
+        Err(errors) => errors,
+    };
     assert!(errors.iter().any(|issue| issue.code == "ImpossibleJoin"));
+    Ok(())
 }
 
 #[test]
-fn quorum_above_all_routes_is_rejected() {
+fn quorum_above_all_routes_is_rejected() -> Result<(), &'static str> {
     let graph = with_edges(
         route_graph(
             Join::Quorum(4),
@@ -161,12 +174,16 @@ fn quorum_above_all_routes_is_rejected() {
         3,
     );
 
-    let errors = check(graph).expect_err("a quorum cannot require more routes than exist");
+    let errors = match check(graph) {
+        Ok(_) => return Err("a quorum cannot require more routes than exist"),
+        Err(errors) => errors,
+    };
     assert!(errors.iter().any(|issue| issue.code == "InvalidQuorum"));
+    Ok(())
 }
 
 #[test]
-fn all_join_rejects_mutually_exclusive_routes_at_the_boundary() {
+fn all_join_rejects_mutually_exclusive_routes_at_the_boundary() -> Result<(), &'static str> {
     let graph = with_edges(
         route_graph(
             Join::All,
@@ -175,12 +192,16 @@ fn all_join_rejects_mutually_exclusive_routes_at_the_boundary() {
         2,
     );
 
-    let errors = check(graph).expect_err("all cannot wait for two arms of one choice");
+    let errors = match check(graph) {
+        Ok(_) => return Err("all cannot wait for two arms of one choice"),
+        Err(errors) => errors,
+    };
     assert!(errors.iter().any(|issue| issue.code == "ImpossibleJoin"));
+    Ok(())
 }
 
 #[test]
-fn quorum_accepts_reachable_choices_from_several_groups() {
+fn quorum_accepts_reachable_choices_from_several_groups() -> Result<(), &'static str> {
     let graph = with_edges(
         route_graph(
             Join::Quorum(2),
@@ -192,12 +213,16 @@ fn quorum_accepts_reachable_choices_from_several_groups() {
         4,
     );
 
-    let checked = check(graph).expect("one route from each group can satisfy quorum two");
+    let checked = match check(graph) {
+        Ok(checked) => checked,
+        Err(_) => return Err("one route from each group can satisfy quorum two"),
+    };
     assert_eq!(checked.graph().nodes[1].join, Join::Quorum(2));
+    Ok(())
 }
 
 #[test]
-fn quorum_rejects_when_parallel_shape_has_only_one_reachable_choice() {
+fn quorum_rejects_when_parallel_shape_has_only_one_reachable_choice() -> Result<(), &'static str> {
     let graph = with_edges(
         route_graph(
             Join::Quorum(2),
@@ -206,12 +231,17 @@ fn quorum_rejects_when_parallel_shape_has_only_one_reachable_choice() {
         2,
     );
 
-    let errors = check(graph).expect_err("parallel arms in one group remain mutually exclusive");
+    let errors = match check(graph) {
+        Ok(_) => return Err("parallel arms in one group remain mutually exclusive"),
+        Err(errors) => errors,
+    };
     assert!(errors.iter().any(|issue| issue.code == "ImpossibleJoin"));
+    Ok(())
 }
 
 #[test]
-fn quorum_three_rejects_two_independent_choices_while_quorum_two_is_valid() {
+fn quorum_three_rejects_two_independent_choices_while_quorum_two_is_valid(
+) -> Result<(), &'static str> {
     let graph = |join| {
         let mut source = node("source");
         source.groups = vec![
@@ -247,9 +277,8 @@ fn quorum_three_rejects_two_independent_choices_while_quorum_two_is_valid() {
     assert!(check(graph(Join::Quorum(2))).is_ok());
     let errors = check(graph(Join::Quorum(3)))
         .expect_err("two independent choices can forward at most two routes");
-    assert!(
-        errors
-            .iter()
-            .any(|issue| { issue.code == "ImpossibleJoin" || issue.code == "InvalidQuorum" })
-    );
+    assert!(errors
+        .iter()
+        .any(|issue| { issue.code == "ImpossibleJoin" || issue.code == "InvalidQuorum" }));
+    Ok(())
 }

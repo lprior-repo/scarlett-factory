@@ -1,12 +1,12 @@
 use scarlett_runtime::flow::store::{
-    codec, history, recovery, runs, shard, snapshots, turn,
+    codec, history, recovery, shard, snapshots, turn,
     types::{Lease, Record, Save},
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn started(pool: &PgPool, key: &str, version: i32) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "snapshot-identity", key, "{}", version, "{}", None).await
+    crate::seed_run(pool, "snapshot-identity", key, "{}", version, "{}", None).await
 }
 
 async fn save_snapshot(
@@ -118,11 +118,21 @@ async fn cold_recovery_rejects_extra_record_at_exact_snapshot_frontier() -> Resu
 async fn snapshot_frontier_rejects_replaced_and_truncated_frames() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = save_snapshot(pool, "identity-replaced-frame", "snapshot-owner", 1, b"exact-state-at-500", "{\"seq\":499}").await?;
+    let run_id = save_snapshot(
+        pool,
+        "identity-replaced-frame",
+        "snapshot-owner",
+        1,
+        b"exact-state-at-500",
+        "{\"seq\":499}",
+    )
+    .await?;
     let lease = current_lease(pool, run_id, "snapshot-owner").await?;
     assert_eq!(lease.next_seq, 500);
 
-    let control = snapshots::load(pool, &lease).await?.ok_or_else(|| sqlx::Error::Protocol("control snapshot was not loaded".into()))?;
+    let control = snapshots::load(pool, &lease)
+        .await?
+        .expect("control snapshot");
     assert_eq!(control.next_seq, 500);
     assert_eq!(control.state, b"exact-state-at-500");
     let recovered = recovery::load(pool, &lease).await?;
@@ -130,16 +140,25 @@ async fn snapshot_frontier_rejects_replaced_and_truncated_frames() -> Result<(),
     assert_eq!(recovered.next_seq, 500);
     assert!(recovered.tail.is_empty());
 
-    let replacement_records = (0..499).map(|_| Record { origin: "engine".into(), body: "{\"seq\":499}".into() }).collect::<Vec<_>>();
-    let replacement = codec::encode(&replacement_records).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-    sqlx::query("UPDATE flow.record SET count = $2, body = $3 WHERE run_id = $1")
-        .bind(run_id).bind(499_i32).bind(&replacement).execute(pool).await?;
-
+    sqlx::query("UPDATE flow.record SET body = substring(body FOR octet_length(body) - 1) WHERE run_id = $1")
+        .bind(run_id)
+        .execute(pool)
+        .await?;
     assert!(snapshots::load(pool, &lease).await?.is_none());
     assert!(recovery::load(pool, &lease).await.is_err());
 
-    sqlx::query("UPDATE flow.record SET body = $2 WHERE run_id = $1")
-        .bind(run_id).bind(&replacement[..replacement.len() - 1]).execute(pool).await?;
+    let replacement_records = (0..499)
+        .map(|_| Record {
+            origin: "engine".into(),
+            body: "{\"seq\":499}".into(),
+        })
+        .collect::<Vec<_>>();
+    let replacement = codec::encode(&replacement_records)?;
+    sqlx::query("UPDATE flow.record SET count = 499, body = $2 WHERE run_id = $1")
+        .bind(run_id)
+        .bind(replacement)
+        .execute(pool)
+        .await?;
     assert!(snapshots::load(pool, &lease).await?.is_none());
     assert!(recovery::load(pool, &lease).await.is_err());
     Ok(())
@@ -147,8 +166,72 @@ async fn snapshot_frontier_rejects_replaced_and_truncated_frames() -> Result<(),
 
 #[tokio::test]
 #[ignore]
-async fn cold_recovery_exact_frontier_uses_snapshot_and_rejects_corrupt_compiled_graph(
-) -> Result<(), sqlx::Error> {
+async fn snapshot_is_bound_to_full_prefix_even_after_frame_checksum_repair()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let owner = "snapshot-owner";
+    let run_id = save_snapshot(
+        pool,
+        "identity-prefix-content",
+        owner,
+        1,
+        b"state-at-500",
+        r#"{"seq":499}"#,
+    )
+    .await?;
+    let lease = current_lease(pool, run_id, owner).await?;
+    save_one_record(pool, &lease, b"not-due").await?;
+    let lease = current_lease(pool, run_id, owner).await?;
+    let cold = recovery::load(pool, &lease).await?;
+    assert_eq!(cold.snapshot.as_deref(), Some(b"state-at-500".as_slice()));
+    assert_eq!(cold.next_seq, 500);
+    assert_eq!(cold.tail.len(), 1);
+
+    let mut frame: Vec<u8> = sqlx::query_scalar(
+        "SELECT body FROM flow.record WHERE run_id = $1 AND execution = $2 AND first_seq = 0",
+    )
+    .bind(run_id)
+    .bind(lease.execution)
+    .fetch_one(pool)
+    .await?;
+    let mut records = codec::decode(&frame)?;
+    let digit = frame.len() - 2;
+    assert_eq!(frame[digit], b'9');
+    frame[digit] ^= 1;
+    let replace = "UPDATE flow.record SET body = $3
+                   WHERE run_id = $1 AND execution = $2 AND first_seq = 0";
+    sqlx::query(replace)
+        .bind(run_id)
+        .bind(lease.execution)
+        .bind(&frame)
+        .execute(pool)
+        .await?;
+    assert!(snapshots::load(pool, &lease).await?.is_none());
+    assert!(recovery::load(pool, &lease).await.is_err());
+
+    records[499].body = r#"{"seq":498}"#.into();
+    let repaired = codec::encode(&records)?;
+    assert_eq!(repaired.len(), frame.len());
+    sqlx::query(replace)
+        .bind(run_id)
+        .bind(lease.execution)
+        .bind(repaired)
+        .execute(pool)
+        .await?;
+    assert!(snapshots::load(pool, &lease).await?.is_none());
+    let replay = recovery::load(pool, &lease).await?;
+    assert!(replay.snapshot.is_none());
+    assert_eq!(replay.next_seq, 0);
+    records.extend(cold.tail);
+    assert_eq!(replay.tail, records);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn cold_recovery_exact_frontier_uses_snapshot_and_rejects_corrupt_compiled_graph()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let run_id = save_snapshot(
@@ -190,8 +273,8 @@ async fn cold_recovery_exact_frontier_uses_snapshot_and_rejects_corrupt_compiled
 
 #[tokio::test]
 #[ignore]
-async fn wrong_version_future_snapshot_does_not_suppress_current_owner_snapshot(
-) -> Result<(), sqlx::Error> {
+async fn wrong_version_future_snapshot_does_not_suppress_current_owner_snapshot()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let owner = "snapshot-owner";
@@ -262,8 +345,8 @@ async fn wrong_version_future_snapshot_does_not_suppress_current_owner_snapshot(
 
 #[tokio::test]
 #[ignore]
-async fn swapped_snapshot_falls_back_to_same_version_history_and_preserves_json_order(
-) -> Result<(), sqlx::Error> {
+async fn swapped_snapshot_falls_back_to_same_version_history_and_preserves_json_order()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let body = r#"{"z":1,"a":2.00,"nested":{"b":true,"a":null}}"#;
@@ -311,8 +394,8 @@ async fn swapped_snapshot_falls_back_to_same_version_history_and_preserves_json_
 
 #[tokio::test]
 #[ignore]
-async fn forged_snapshot_sequence_is_rejected_and_authoritative_history_remains_available(
-) -> Result<(), sqlx::Error> {
+async fn forged_snapshot_sequence_is_rejected_and_authoritative_history_remains_available()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let body = r#"{"first":1,"second":[3,2,1]}"#;
@@ -342,38 +425,27 @@ async fn forged_snapshot_sequence_is_rejected_and_authoritative_history_remains_
 
 #[tokio::test]
 #[ignore]
-async fn copied_valid_snapshot_with_wrong_run_and_version_falls_back_to_history(
-) -> Result<(), sqlx::Error> {
+async fn copied_valid_snapshot_with_wrong_run_and_version_falls_back_to_history()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let body = r#"{"stable":true,"items":[1,2,3]}"#;
     let source = started(pool, "identity-copy-source", 1).await?;
     let target = started(pool, "identity-copy-target", 2).await?;
-    let shard_id: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
-        .bind(source)
-        .fetch_one(pool)
-        .await?;
-    let shard_lease = shard::claim(pool, shard_id, "snapshot-owner", &[1, 2], 30_000)
-        .await?
-        .ok_or_else(|| sqlx::Error::Protocol("copy shard was not claimed".into()))?;
-    let source_lease = runs::view(pool, &shard_lease, source)
-        .await?
-        .ok_or_else(|| sqlx::Error::Protocol("source run was not visible".into()))?;
-    let target_lease = runs::view(pool, &shard_lease, target)
-        .await?
-        .ok_or_else(|| sqlx::Error::Protocol("target run was not visible".into()))?;
+    let source_lease = current_lease(pool, source, "snapshot-owner").await?;
+    let target_lease = current_lease(pool, target, "snapshot-owner").await?;
     save_turn(pool, &source_lease, b"source-state", body).await?;
     save_turn(pool, &target_lease, b"target-state", body).await?;
-    let target_lease = runs::view(pool, &shard_lease, target)
-        .await?
-        .ok_or_else(|| sqlx::Error::Protocol("target run was not visible".into()))?;
+    let target_lease = current_lease(pool, target, "snapshot-owner").await?;
     assert_eq!(target_lease.next_seq, 500);
 
     sqlx::query(
         "UPDATE flow.snapshot AS target_snapshot
          SET next_seq = source_snapshot.next_seq,
              engine_version = source_snapshot.engine_version,
-             state = source_snapshot.state
+             log_bytes = source_snapshot.log_bytes,
+             state = source_snapshot.state,
+             checksum = source_snapshot.checksum
          FROM flow.snapshot AS source_snapshot
          WHERE target_snapshot.run_id = $1 AND source_snapshot.run_id = $2
            AND target_snapshot.execution = source_snapshot.execution",

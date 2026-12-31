@@ -1,5 +1,5 @@
 use scarlett_flow::simulation::{
-    FaultKind, FaultSchedule, Simulation, Trace, replay, shrink_trace,
+    replay, shrink_trace, FaultKind, FaultSchedule, Simulation, Trace,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,7 +50,7 @@ fn expected_mismatch(trace: &[Event]) -> Option<usize> {
 
 fn enumerate(length: usize, prefix: &mut Vec<Event>, output: &mut Vec<Vec<Event>>) {
     if prefix.len() == length {
-        output.push(prefix.clone());
+        output.push(prefix.iter().copied().collect());
         return;
     }
     for event in [Event::Begin, Event::Crash, Event::Commit, Event::Noise(7)] {
@@ -61,7 +61,7 @@ fn enumerate(length: usize, prefix: &mut Vec<Event>, output: &mut Vec<Vec<Event>
 }
 
 #[test]
-fn exhaustive_small_schedules_report_the_first_mismatch() {
+fn exhaustive_small_schedules_report_the_first_mismatch() -> Result<(), String> {
     let mut traces = Vec::new();
     for length in 0..=4 {
         enumerate(length, &mut Vec::new(), &mut traces);
@@ -76,14 +76,20 @@ fn exhaustive_small_schedules_report_the_first_mismatch() {
             apply,
         );
         match expected_mismatch(&trace) {
-            Some(index) => assert_eq!(result.expect_err("expected replay mismatch").index, index),
+            Some(index) => {
+                let mismatch = result
+                    .err()
+                    .ok_or_else(|| "expected replay mismatch".to_owned())?;
+                assert_eq!(mismatch.index, index);
+            }
             None => assert!(result.is_ok(), "unexpected mismatch for {trace:?}"),
         }
     }
+    Ok(())
 }
 
 #[test]
-fn shrinking_keeps_crash_cause_and_first_mismatch() {
+fn shrinking_keeps_crash_cause_and_first_mismatch() -> Result<(), String> {
     let trace = Trace::new(vec![
         Event::Noise(1),
         Event::Begin,
@@ -103,11 +109,10 @@ fn shrinking_keeps_crash_cause_and_first_mismatch() {
             apply,
         )
         .is_err_and(|mismatch| {
-            mismatch.index
-                == candidate
-                    .iter()
-                    .position(|event| matches!(event, Event::Commit))
-                    .unwrap()
+            candidate
+                .iter()
+                .position(|event| matches!(event, Event::Commit))
+                .is_some_and(|index| mismatch.index == index)
         }) && candidate
             .windows(2)
             .any(|pair| pair == [Event::Crash, Event::Noise(3)])
@@ -125,8 +130,10 @@ fn shrinking_keeps_crash_cause_and_first_mismatch() {
         },
         apply,
     )
-    .expect_err("shrunk trace must still fail");
+    .err()
+    .ok_or_else(|| "shrunk trace must still fail".to_owned())?;
     assert_eq!(mismatch.index, 3);
+    Ok(())
 }
 
 #[test]
@@ -147,16 +154,16 @@ fn empty_and_single_event_failures_survive_final_event_removal() {
 }
 
 #[test]
-fn seeded_schedules_and_replay_are_repeatable() {
+fn seeded_schedules_and_replay_are_repeatable() -> Result<(), String> {
     let kinds = [FaultKind::Crash, FaultKind::Drop, FaultKind::Delay];
     let mut first = Simulation::new(0x5eed);
     let mut second = Simulation::new(0x5eed);
     let left = first
         .fault_schedule(6, &kinds)
-        .expect("fault kinds are nonempty");
+        .ok_or_else(|| "fault kinds are nonempty".to_owned())?;
     let right = second
         .fault_schedule(6, &kinds)
-        .expect("fault kinds are nonempty");
+        .ok_or_else(|| "fault kinds are nonempty".to_owned())?;
     assert_eq!(left, right);
     assert_eq!(left, FaultSchedule::new(left.faults().to_vec()));
 
@@ -178,5 +185,9 @@ fn seeded_schedules_and_replay_are_repeatable() {
         apply,
     );
     assert_eq!(first_replay, second_replay);
-    assert_eq!(first_replay.expect_err("commit after crash").index, 2);
+    let mismatch = first_replay
+        .err()
+        .ok_or_else(|| "commit after crash".to_owned())?;
+    assert_eq!(mismatch.index, 2);
+    Ok(())
 }

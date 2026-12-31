@@ -418,6 +418,85 @@ async fn template_start_persists_failure_and_observe_replays_error() -> TestResu
 }
 
 #[tokio::test]
+async fn builder_actions_never_claim_foreign_checkpoints_with_matching_names() -> TestResult {
+    use sha2::{Digest, Sha256};
+
+    let (_db, pool, router) = mounted().await?;
+    let root = tempfile::tempdir()?;
+    let project = super::planning::canonical_root(root.path())?;
+    let project_key = format!(
+        "{:x}",
+        Sha256::digest(project.as_os_str().as_encoded_bytes())
+    );
+    let router = router.layer(axum::Extension(super::planning::Project(project)));
+    let input = r#"{"inputData":{"action":"edit","workflowName":"missing-flow"}}"#;
+    for (action, workflow) in [(BUILDER, BUILDER_WORKFLOW), (TEMPLATE, TEMPLATE_WORKFLOW)] {
+        create(&router, action, "local").await?;
+        let original: Value = sqlx::query_scalar(
+            "SELECT header FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+        )
+        .bind(workflow)
+        .bind(RUN)
+        .fetch_one(&pool)
+        .await?;
+        let mut suspended = json!({
+            "status":"suspended", "scarlettEngine":"scarlett-v1", "scarlettDigest":"foreign"
+        });
+        if workflow == BUILDER_WORKFLOW {
+            suspended[super::MARKER] = json!(project_key);
+        }
+        for patch in [
+            json!({"scarlettEngine":"scarlett-v1","scarlettDigest":"foreign"}),
+            json!({"scarlettEngine":null}),
+            json!({"scarlettDigest":false}),
+            json!({"__scarlettNativeProcessor":true}),
+            json!({"stepExecutionPath":[], "requestContext":{}}),
+            json!({"__scarlettTemplateOwner":null}),
+            json!({"serializedStepGraph":[{"type":"sleep","id":"pause","duration":1}]}),
+            json!({"serializedStepGraph":null}),
+            suspended,
+        ] {
+            let status = patch["status"].as_str().unwrap_or("pending");
+            sqlx::query(
+                "UPDATE public.scarlett_workflow_runs SET status = $3, header = $4::jsonb || $5::jsonb WHERE workflow_name = $1 AND run_id = $2",
+            )
+            .bind(workflow)
+            .bind(RUN)
+            .bind(status)
+            .bind(&original)
+            .bind(&patch)
+            .execute(&pool)
+            .await?;
+            let before = storage(&pool).await?;
+            let requests = [
+                ("create-run", "{}"),
+                ("start", input),
+                ("stream", input),
+                ("resume", r#"{"resumeData":{"approved":true}}"#),
+            ];
+            for (route, body) in requests {
+                let path = format!("{action}/{route}?runId={RUN}");
+                let result =
+                    json_response(&router, Method::POST, &path, body, StatusCode::NOT_FOUND)
+                        .await?;
+                assert_eq!(
+                    result,
+                    json!({"error":"Workflow run not found"}),
+                    "{path}: {patch}"
+                );
+            }
+            cancel(&router, action, StatusCode::NOT_FOUND).await?;
+            assert_eq!(storage(&pool).await?, before, "{workflow}: {patch}");
+            assert_eq!(
+                detail(&router, action, StatusCode::OK).await?["status"],
+                status
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn joined_process_requests_do_not_change_pending_or_terminal_checkpoints() -> TestResult {
     let (db, pool, router) = mounted().await?;
     create(&router, TEMPLATE, "terminal-resource").await?;
@@ -490,6 +569,8 @@ async fn malformed_lifecycle_json_has_exact_error_shape_and_never_writes() -> Te
 async fn seed_suspended(pool: &PgPool) -> TestResult {
     let header = json!({
         "runId": RUN, "status": "suspended", "timestamp": 2,
+        (super::MARKER): "draft-project",
+        "serializedStepGraph": super::builder_graph(BUILDER_WORKFLOW),
         "activeStepsPath": {"planning-and-approval": [4]},
         "suspendedPaths": {"planning-and-approval": [4]},
         "resumeLabels": {}, "waitingPaths": {}

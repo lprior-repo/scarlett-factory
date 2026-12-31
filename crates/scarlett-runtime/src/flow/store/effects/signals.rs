@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{Postgres, Transaction};
 
 use super::super::types::{Lease, Save};
 
@@ -21,12 +21,16 @@ pub(super) async fn apply(
     let mut executions = Vec::with_capacity(total);
     let mut firings = Vec::with_capacity(total);
     let mut attempts = Vec::with_capacity(total);
-    let mut signals: Vec<String> = Vec::with_capacity(total);
+    let mut signals = Vec::with_capacity(total);
+    let mut closing = Vec::new();
     let mut keys = HashSet::with_capacity(total);
 
     for (lease, save) in batch {
         if lease.execution < 0 {
             return Err(invalid("invalid execution"));
+        }
+        if save.finish.is_some() || save.restart.is_some() {
+            closing.push(lease.run_id);
         }
         for (firing, attempt, signal) in &save.signals {
             if *firing < 0 || *attempt < 0 || !matches!(signal.as_str(), "cancel" | "kill") {
@@ -39,88 +43,80 @@ pub(super) async fn apply(
             executions.push(lease.execution);
             firings.push(*firing);
             attempts.push(*attempt);
-            signals.push(signal.clone());
+            signals.push(signal.as_str());
         }
     }
 
-    let row = sqlx::query(
-        "WITH input AS (
-             SELECT *
+    let targets = sqlx::query_as::<_, (uuid::Uuid, i32, i64, i32, Option<bool>)>(
+        "WITH locked AS MATERIALIZED (
+             SELECT s.run_id, s.execution, s.firing, s.attempt, s.state,
+                    CASE WHEN s.signal = 'kill' OR i.signal = 'kill' THEN 'kill'
+                         ELSE 'cancel' END AS signal
              FROM unnest($1::uuid[], $2::int[], $3::bigint[], $4::int[], $5::text[])
-             AS i(run_id, execution, firing, attempt, signal)
+                  AS i(run_id, execution, firing, attempt, signal)
+             JOIN flow.step s USING (run_id, execution, firing, attempt)
+             WHERE s.state IN ('queued', 'running', 'done')
+                OR (s.state = 'dropped' AND s.signal IN ('cancel', 'kill'))
+             ORDER BY s.run_id, s.execution, s.firing, s.attempt
+             FOR UPDATE OF s
          ), updated AS (
-             UPDATE flow.step AS s
-             SET signal = CASE
-                     WHEN s.signal = 'kill' OR i.signal = 'kill' THEN 'kill'
-                     ELSE 'cancel'
-                 END,
-                 state = CASE WHEN s.state = 'queued' THEN 'dropped' ELSE s.state END
-             FROM input AS i
-             WHERE s.run_id = i.run_id
-               AND s.execution = i.execution
-               AND s.firing = i.firing
-               AND s.attempt = i.attempt
-               AND (
-                   s.state IN ('queued', 'running')
-                   OR (s.state = 'dropped' AND s.signal = 'cancel' AND i.signal = 'kill')
-               )
+             UPDATE flow.step s
+             SET signal = l.signal,
+                 state = CASE WHEN l.state = 'queued' THEN 'dropped' ELSE l.state END
+             FROM locked l
+             WHERE s.run_id = l.run_id AND s.execution = l.execution
+               AND s.firing = l.firing AND s.attempt = l.attempt
+               AND l.state <> 'done'
+               AND (l.state = 'queued' OR s.signal IS DISTINCT FROM l.signal)
              RETURNING s.run_id, s.execution, s.firing, s.attempt, s.state
-         ), settled AS (
-             SELECT i.run_id, i.execution, i.firing, i.attempt
-             FROM input AS i
-             JOIN flow.step AS s
-               ON s.run_id = i.run_id
-              AND s.execution = i.execution
-              AND s.firing = i.firing
-              AND s.attempt = i.attempt
-              AND (
-                  s.state = 'done'
-                  OR (s.state = 'dropped' AND s.signal IN ('cancel', 'kill'))
-              )
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM updated AS u
-                  WHERE u.run_id = i.run_id
-                    AND u.execution = i.execution
-                    AND u.firing = i.firing
-                    AND u.attempt = i.attempt
-              )
+         ), cleared AS (
+             DELETE FROM flow.timer t USING updated u
+             WHERE u.state = 'dropped'
+               AND t.run_id = u.run_id AND t.execution = u.execution
+               AND t.firing = u.firing AND t.attempt = u.attempt
          )
-         SELECT (SELECT count(*) FROM input) AS expected,
-                (SELECT count(*) FROM updated) + (SELECT count(*) FROM settled) AS changed",
+         SELECT l.run_id, l.execution, l.firing, l.attempt,
+                CASE WHEN l.state = 'queued' AND l.run_id <> ALL($6::uuid[])
+                     THEN l.signal = 'kill' END
+         FROM locked l
+         WHERE l.state <> 'queued' OR NOT EXISTS (
+             SELECT 1 FROM flow.inbox m
+             WHERE m.run_id = l.run_id
+               AND m.dedupe_key = concat('step:', l.execution, ':', l.firing, ':', l.attempt)
+         )",
     )
     .bind(&runs)
     .bind(&executions)
     .bind(&firings)
     .bind(&attempts)
     .bind(&signals)
-    .fetch_one(&mut **tx)
+    .bind(&closing)
+    .fetch_all(&mut **tx)
     .await?;
-
-    let expected: i64 = row.try_get("expected")?;
-    let changed: i64 = row.try_get("changed")?;
-    if expected != changed {
+    if targets.len() != total {
         return Err(invalid("step signal target missing or inactive"));
     }
 
-    sqlx::query(
-        "DELETE FROM flow.timer AS t
-         USING unnest($1::uuid[], $2::int[], $3::bigint[], $4::int[]) AS i(run_id, execution, firing, attempt)
-         WHERE t.run_id = i.run_id AND t.execution = i.execution
-           AND t.firing = i.firing AND t.attempt = i.attempt
-           AND EXISTS (
-               SELECT 1 FROM flow.step s
-               WHERE s.run_id = i.run_id AND s.execution = i.execution
-                 AND s.firing = i.firing AND s.attempt = i.attempt
-                 AND s.state = 'dropped'
-           )",
-    )
-    .bind(&runs)
-    .bind(&executions)
-    .bind(&firings)
-    .bind(&attempts)
-    .execute(&mut **tx)
-    .await?;
+    for (run, execution, firing, attempt, killed) in targets {
+        let Some(killed) = killed else { continue };
+        let class = if killed { "killed" } else { "cancelled" };
+        let key = format!("control:{execution}:{firing}:{attempt}");
+        let body = format!(
+            "{{\"class\":\"{class}\",\"execution\":{execution},\"firing\":{firing},\"attempt\":{attempt}}}"
+        );
+        if !super::super::inbox::enqueue_locked(tx, run, &key, &body).await? {
+            let existing = sqlx::query_scalar::<_, Vec<u8>>(
+                "SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2",
+            )
+            .bind(run)
+            .bind(key)
+            .fetch_one(&mut **tx)
+            .await?;
+            if existing != super::super::codec::pack(&body)? {
+                return Err(invalid("inbox dedupe collision"));
+            }
+        }
+    }
 
     Ok(())
 }

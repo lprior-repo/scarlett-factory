@@ -51,7 +51,8 @@ async fn raw(
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
-        .header(header::HOST, "localhost");
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost");
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");

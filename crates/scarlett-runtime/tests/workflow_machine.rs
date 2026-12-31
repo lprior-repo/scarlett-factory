@@ -26,7 +26,9 @@ fn vetted_graph_compiles_and_machine_advances_in_order() {
     let mut machine = native::Machine::start(&graph).expect("machine starts");
     for index in 0..graph.len() {
         assert_eq!(machine.next().expect("next transition"), Some(index));
-        machine.complete(index).expect("completion transition");
+        machine
+            .complete(index, Ok(&json!({"index":index})))
+            .expect("completion transition");
     }
     assert_eq!(machine.next().expect("terminal transition"), None);
 }
@@ -58,9 +60,11 @@ fn machine_rejects_wrong_next_and_duplicate_acknowledgement() {
     let graph = sleep_graph(2);
     let mut machine = native::Machine::start(&graph).expect("machine starts");
     assert_eq!(machine.next().expect("next transition"), Some(0));
-    assert!(machine.complete(1).is_err());
-    machine.complete(0).expect("first completion");
-    assert!(machine.complete(0).is_err());
+    assert!(machine.complete(1, Ok(&Value::Null)).is_err());
+    machine
+        .complete(0, Ok(&Value::Null))
+        .expect("first completion");
+    assert!(machine.complete(0, Ok(&Value::Null)).is_err());
     assert_eq!(machine.next().expect("next transition"), Some(1));
 }
 
@@ -89,10 +93,41 @@ fn parallel_group_is_one_atomic_top_level_transition() {
     native::check(&graph).expect("parallel graph compiles");
     let mut machine = native::Machine::start(&graph).expect("machine starts");
     assert_eq!(machine.next().expect("parallel is ready"), Some(0));
-    machine.complete(0).expect("parallel acknowledgement");
+    machine
+        .complete(0, Ok(&Value::Null))
+        .expect("parallel acknowledgement");
     assert_eq!(machine.next().expect("following entry is ready"), Some(1));
-    machine.complete(1).expect("following acknowledgement");
+    machine
+        .complete(1, Ok(&Value::Null))
+        .expect("following acknowledgement");
     assert_eq!(machine.next().expect("success"), None);
+}
+
+#[test]
+fn stored_operation_failures_and_cancels_cannot_dispatch_the_suffix() {
+    let graph = sleep_graph(3);
+    let prefix = vec![
+        admitted(&graph),
+        started(0),
+        completed(0, json!({"value":1})),
+        started(1),
+    ];
+    for (end, expected) in [
+        (
+            json!({"type":"failed","index":1,"error":{"message":"stopped"}}),
+            "failed",
+        ),
+        (json!({"type":"canceled"}), "canceled"),
+    ] {
+        let mut log = prefix.clone();
+        log.push(end);
+        let (mut machine, summary) = replay::restore(&log).expect("stopped prefix");
+        assert_eq!(summary["status"], expected);
+        assert_eq!(machine.next().expect("terminal decision"), None);
+        assert!(machine.complete(2, Ok(&Value::Null)).is_err());
+        log.push(started(2));
+        assert!(replay::inspect(&log).is_err());
+    }
 }
 
 #[test]

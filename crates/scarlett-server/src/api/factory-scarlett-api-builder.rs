@@ -5,18 +5,21 @@ use axum::{
 };
 use scarlett_runtime::pg::{
     workflow_lifecycle::{
-        CancelV2WorkflowRunOutcome, WorkflowRunResourceScope, cancel_v2_workflow_run,
+        CancelV2WorkflowRunOutcome, WorkflowLifecycleError, WorkflowRunResourceScope,
+        cancel_v2_workflow_run_in_tx,
     },
     workflow_run_checkpoints::{
-        WorkflowRunCheckpointRequest, lock_workflow_run_checkpoint,
-        write_workflow_run_checkpoint_in_tx,
+        RunWriteFence, WorkflowRunCheckpointRequest, WorkflowRunCheckpointResult,
+        lock_workflow_run_checkpoint, write_workflow_run_checkpoint_in_tx,
     },
 };
 use serde_json::{Map, Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
+use std::sync::LazyLock;
 
 use super::{
-    Original, ProjectReads, factory_health, factory_scarlett_api_workflows::run_detail,
+    Original, ProjectReads, factory_health,
+    factory_scarlett_api_workflows::{NATIVE_ORIGIN, run_detail},
     native_json, native_raw_json,
 };
 
@@ -29,48 +32,143 @@ pub(super) mod run_list;
 
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
 pub(super) const TEMPLATE_OWNER: &str = "__scarlettTemplateOwner";
+const MARKER: &str = "__scarlettNativeWorkflowBuilder";
 const CREATE_RUN_ERROR: &str = "Error creating workflow run";
 const CANCEL_RUN_ERROR: &str = "Error canceling workflow run";
-fn builder_graph(workflow: &str) -> Option<Value> {
-    let step = |id: &str, can_suspend: bool| json!({"type":"step","step":{"id":id,"canSuspend":can_suspend}});
-    let mapping =
-        |index: usize| json!({"type":"mapping","id":format!("mapping_{workflow}_{index}")});
-    match workflow {
-        "workflow-builder" => Some(Value::Array(vec![
+const MISSING: Failure = Failure(StatusCode::NOT_FOUND, "Workflow run not found");
+const STORE_ERROR: Failure = Failure(
+    StatusCode::INTERNAL_SERVER_ERROR,
+    "Error persisting workflow run",
+);
+
+#[derive(Debug, Clone, Copy)]
+struct Failure(StatusCode, &'static str);
+
+impl Failure {
+    fn response(self, headers: &HeaderMap) -> Response {
+        native_json(self.0, json!({"error":self.1}), headers)
+    }
+}
+
+pub(super) fn reserved_workflow_id(id: &str) -> bool {
+    ACTIONS.contains(&id) || ACTIONS.iter().any(|action| action_workflow(action) == id)
+}
+
+fn builder_graph(workflow: &str) -> Option<&'static Value> {
+    fn step(id: &str, can_suspend: bool) -> Value {
+        json!({"type":"step","step":{"id":id,"canSuspend":can_suspend}})
+    }
+    fn mapping(workflow: &str, index: usize) -> Value {
+        json!({"type":"mapping","id":format!("mapping_{workflow}_{index}")})
+    }
+    static BUILDER: LazyLock<Value> = LazyLock::new(|| {
+        Value::Array(vec![
             step("workflow-discovery", false),
             step("project-discovery", false),
             step("workflow-research", false),
-            mapping(0),
+            mapping("workflow-builder", 0),
             json!({"type":"loop","step":{
                 "type":"workflow","id":"planning-and-approval","workflowId":"planning-and-approval",
                 "serializedStepFlow":[{"type":"loop","step":step("planning-iteration", true)}]
             }}),
-            mapping(1),
+            mapping("workflow-builder", 1),
             step("task-execution", true),
-        ])),
-        "agent-builder-template" => {
-            let stages = [
-                step("clone-template", false),
-                json!({"type":"parallel","steps":[step("analyze-package", false),step("discover-units", false)]}),
-                step("order-units", false),
-                step("prepare-branch", false),
-                step("package-merge", false),
-                step("install", false),
-                step("programmatic-file-copy", false),
-                step("intelligent-merge", false),
-                step("validation-and-fix", false),
-            ];
-            Some(Value::Array(
-                stages
-                    .into_iter()
-                    .enumerate()
-                    .flat_map(|(index, stage)| [stage, mapping(index)])
-                    .collect(),
-            ))
-        }
+        ])
+    });
+    static TEMPLATE: LazyLock<Value> = LazyLock::new(|| {
+        let stages = [
+            step("clone-template", false),
+            json!({"type":"parallel","steps":[step("analyze-package", false),step("discover-units", false)]}),
+            step("order-units", false),
+            step("prepare-branch", false),
+            step("package-merge", false),
+            step("install", false),
+            step("programmatic-file-copy", false),
+            step("intelligent-merge", false),
+            step("validation-and-fix", false),
+        ];
+        Value::Array(
+            stages
+                .into_iter()
+                .enumerate()
+                .flat_map(|(index, stage)| [stage, mapping("agent-builder-template", index)])
+                .collect(),
+        )
+    });
+    match workflow {
+        "workflow-builder" => Some(&BUILDER),
+        "agent-builder-template" => Some(&TEMPLATE),
         _ => None,
     }
 }
+
+struct BuilderCheckpoint {
+    header: Value,
+    resource_id: Option<String>,
+    version: WorkflowRunCheckpointResult,
+}
+
+async fn locked_checkpoint(
+    tx: &mut Transaction<'_, Postgres>,
+    workflow: &str,
+    id: &str,
+    template_owner: Option<&str>,
+    fence: Option<RunWriteFence<'_>>,
+) -> Result<Option<BuilderCheckpoint>, Failure> {
+    lock_workflow_run_checkpoint(tx, workflow, id, fence)
+        .await
+        .map_err(|_| STORE_ERROR)?;
+    let row = sqlx::query_as::<_, (Value, String, Option<String>, i32, String)>(
+        r#"SELECT header, status, "resourceId", "lastSeq", "runToken"
+           FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 FOR UPDATE"#,
+    )
+    .bind(workflow)
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| STORE_ERROR)?;
+    let Some((header, status, resource_id, last_seq, run_token)) = row else {
+        return Ok(None);
+    };
+    let owned = match workflow {
+        "agent-builder-template" => {
+            template_owner.is_some_and(|owner| header[TEMPLATE_OWNER] == owner)
+                && header.get(MARKER).is_none()
+        }
+        "workflow-builder" => {
+            header.get(TEMPLATE_OWNER).is_none()
+                && match status.as_str() {
+                    "pending" => header.get(MARKER).is_none(),
+                    "canceled" if header.get(MARKER).is_none() => true,
+                    _ => header[MARKER].is_string(),
+                }
+        }
+        _ => false,
+    };
+    if !owned
+        || header["runId"] != id
+        || header["status"] != status
+        || header.get("scarlettEngine").is_some()
+        || header.get("scarlettDigest").is_some()
+        || header.get(NATIVE_ORIGIN).is_some()
+        || header.get("__scarlettDisplacedNativeHistory").is_some()
+        || (status == "pending"
+            && (header.get("stepExecutionPath").is_some()
+                || header.get("requestContext").is_some()))
+        || header.get("serializedStepGraph") != builder_graph(workflow)
+    {
+        return Err(MISSING);
+    }
+    Ok(Some(BuilderCheckpoint {
+        header,
+        resource_id,
+        version: WorkflowRunCheckpointResult {
+            last_seq,
+            run_token,
+        },
+    }))
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateRunQuery {
@@ -497,88 +595,53 @@ async fn builder_create_run(
             headers,
         );
     };
-    let timestamp = chrono::Utc::now().timestamp_millis();
-    let mut header = json!({
-        "runId": run_id,
-        "status": "pending",
-        "activePaths": [],
-        "serializedStepGraph": graph,
-        "activeStepsPath": {},
-        "suspendedPaths": {},
-        "resumeLabels": {},
-        "waitingPaths": {},
-        "timestamp": timestamp
-    });
-    if let Some(owner) = owner {
-        header[actions::TEMPLATE_OWNER] = json!(owner);
-    }
-    let steps = Map::new();
-    let request = WorkflowRunCheckpointRequest {
-        workflow_name: workflow_id,
-        run_id: &run_id,
-        resource_id,
-        thread_id: None,
-        header: &header,
-        steps: &steps,
-        state: None,
-        state_base: None,
-        state_patch: None,
-        expected_status: None,
-        fence: None,
-    };
     let result = async {
-        let mut tx = pool.begin().await.map_err(|_| ())?;
-        lock_workflow_run_checkpoint(&mut tx, workflow_id, &run_id, None)
-            .await
-            .map_err(|_| ())?;
-        let exists = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2)",
-        )
-        .bind(workflow_id)
-        .bind(&run_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| ())?;
-        if exists && let Some(owner) = owner {
-            let owned = sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND COALESCE(header ->> $3, 'local') = $4::text)",
-            )
-            .bind(workflow_id)
-            .bind(&run_id)
-            .bind(TEMPLATE_OWNER)
-            .bind(owner)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|_| ())?;
-            if !owned {
-                tx.commit().await.map_err(|_| ())?;
-                return Ok(false);
+        let mut tx = pool.begin().await.map_err(|_| STORE_ERROR)?;
+        if locked_checkpoint(&mut tx, workflow_id, &run_id, owner, None)
+            .await?
+            .is_none()
+        {
+            let mut header = json!({
+                "runId": run_id,
+                "status": "pending",
+                "activePaths": [],
+                "serializedStepGraph": graph,
+                "activeStepsPath": {},
+                "suspendedPaths": {},
+                "resumeLabels": {},
+                "waitingPaths": {},
+                "timestamp": chrono::Utc::now().timestamp_millis()
+            });
+            if let Some(owner) = owner {
+                header[TEMPLATE_OWNER] = json!(owner);
             }
-        }
-        if !exists {
-            let checkpoint = write_workflow_run_checkpoint_in_tx(&mut tx, request)
+            let request = WorkflowRunCheckpointRequest {
+                workflow_name: workflow_id,
+                run_id: &run_id,
+                resource_id,
+                thread_id: None,
+                header: &header,
+                steps: &Map::new(),
+                state: None,
+                state_base: None,
+                state_patch: None,
+                expected_status: None,
+                fence: None,
+            };
+            write_workflow_run_checkpoint_in_tx(&mut tx, request)
                 .await
-                .map_err(|_| ())?;
-            if checkpoint.is_none() {
-                return Err(());
-            }
+                .map_err(|_| STORE_ERROR)?
+                .ok_or(STORE_ERROR)?;
         }
-        tx.commit().await.map_err(|_| ())?;
-        Ok::<bool, ()>(true)
+        tx.commit().await.map_err(|_| STORE_ERROR)
     }
     .await;
     match result {
-        Ok(true) => native_json(StatusCode::OK, json!({"runId": run_id}), headers),
-        Ok(false) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Workflow run not found"}),
-            headers,
-        ),
-        Err(_) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": CREATE_RUN_ERROR}),
-            headers,
-        ),
+        Ok(()) => native_json(StatusCode::OK, json!({"runId": run_id}), headers),
+        Err(Failure(StatusCode::INTERNAL_SERVER_ERROR, _)) => {
+            Failure(StatusCode::INTERNAL_SERVER_ERROR, CREATE_RUN_ERROR).response(headers)
+        }
+        Err(error) => error.response(headers),
     }
 }
 
@@ -586,16 +649,33 @@ async fn builder_cancel_run(
     pool: &PgPool,
     workflow_id: &str,
     run_id: &str,
+    template_owner: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
-    match cancel_v2_workflow_run(
-        pool,
-        workflow_id,
-        run_id,
-        WorkflowRunResourceScope::Unscoped,
-    )
-    .await
-    {
+    let result = async {
+        let mut tx = pool.begin().await.map_err(|_| STORE_ERROR)?;
+        locked_checkpoint(&mut tx, workflow_id, run_id, template_owner, None)
+            .await?
+            .ok_or(MISSING)?;
+        let result = cancel_v2_workflow_run_in_tx(
+            &mut tx,
+            workflow_id,
+            run_id,
+            WorkflowRunResourceScope::Unscoped,
+        )
+        .await
+        .map_err(|error| match error {
+            WorkflowLifecycleError::ActiveOwner { .. } => Failure(
+                StatusCode::CONFLICT,
+                "Workflow run is currently owned by another executor",
+            ),
+            _ => STORE_ERROR,
+        })?;
+        tx.commit().await.map_err(|_| STORE_ERROR)?;
+        Ok::<_, Failure>(result)
+    }
+    .await;
+    match result {
         Ok(CancelV2WorkflowRunOutcome::Canceled | CancelV2WorkflowRunOutcome::Preserved) => {
             native_json(
                 StatusCode::OK,
@@ -603,23 +683,11 @@ async fn builder_cancel_run(
                 headers,
             )
         }
-        Ok(CancelV2WorkflowRunOutcome::Missing) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": "Workflow run not found"}),
-            headers,
-        ),
-        Err(scarlett_runtime::pg::workflow_lifecycle::WorkflowLifecycleError::ActiveOwner {
-            ..
-        }) => native_json(
-            StatusCode::CONFLICT,
-            json!({"error": "Workflow run is currently owned by another executor"}),
-            headers,
-        ),
-        Err(_) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": CANCEL_RUN_ERROR}),
-            headers,
-        ),
+        Ok(CancelV2WorkflowRunOutcome::Missing) => MISSING.response(headers),
+        Err(Failure(StatusCode::INTERNAL_SERVER_ERROR, _)) => {
+            Failure(StatusCode::INTERNAL_SERVER_ERROR, CANCEL_RUN_ERROR).response(headers)
+        }
+        Err(error) => error.response(headers),
     }
 }
 
@@ -883,7 +951,7 @@ pub(crate) async fn handle(
         let action = decode_segment(action);
         let run_id = decode_segment(run_id);
         let headers = request.headers().clone();
-        if action == "merge-template" {
+        let owner = if action == "merge-template" {
             let Ok(auth) = super::factory_request_auth::resolve_request_auth(&request) else {
                 return native_json(
                     StatusCode::UNAUTHORIZED,
@@ -891,11 +959,19 @@ pub(crate) async fn handle(
                     &headers,
                 );
             };
-            return actions::cancel_template_run(&storage.pool, &run_id, &auth.user_id, &headers)
-                .await;
-        }
+            Some(auth.user_id)
+        } else {
+            None
+        };
         let workflow_id = action_workflow(&action);
-        return builder_cancel_run(&storage.pool, workflow_id, &run_id, &headers).await;
+        return builder_cancel_run(
+            &storage.pool,
+            workflow_id,
+            &run_id,
+            owner.as_deref(),
+            &headers,
+        )
+        .await;
     }
     if path.starts_with("/api/editor/builder/registries")
         || path == "/api/editor/builder/infrastructure"
@@ -947,7 +1023,7 @@ mod embedded_builder_registry_tests {
                 .expect("native workflow has historical graph");
             let native = builder_graph(workflow).expect("native workflow graph exists");
             let original_ids = step_ids(original);
-            let native_ids = step_ids(&native);
+            let native_ids = step_ids(native);
             let mut original_positions = native_ids
                 .iter()
                 .map(|id| original_ids.iter().position(|candidate| candidate == id))

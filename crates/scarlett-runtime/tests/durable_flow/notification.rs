@@ -1,12 +1,12 @@
 use std::time::{Duration, Instant};
 
-use scarlett_runtime::flow::store::{inbox, runs, shard};
+use scarlett_runtime::flow::store::{inbox, shard};
 
 async fn shard_owner(
     db: &super::Db,
     project: &str,
 ) -> Result<scarlett_runtime::flow::store::types::ShardLease, sqlx::Error> {
-    let id = shard::for_project(project);
+    let id = shard::provision(&db.pool, 1).await?[shard::for_project(project) as usize];
     shard::claim(&db.pool, id, "notification-test", &[1], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("shard was not claimable".into()))
@@ -17,7 +17,7 @@ async fn shard_owner(
 async fn listener_subscribes_before_send_and_wakes() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let _shard = shard_owner(&db, "notification-wake").await?;
-    let run = runs::start(&db.pool, "notification-wake", "wake", "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(&db.pool, "notification-wake", "wake", "{}", 1, "{}", None).await?;
     let mut listener = inbox::listen(&db.pool).await?;
     assert!(inbox::send(&db.pool, run, "answer", "{}").await?);
     assert!(inbox::wait(&mut listener, Duration::from_secs(2)).await?);
@@ -40,7 +40,7 @@ async fn idle_wait_is_bounded() -> Result<(), sqlx::Error> {
 async fn committed_inbox_before_listener_uses_shard_polling() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let owner = shard_owner(&db, "notification-durable").await?;
-    let run = runs::start(
+    let run = crate::seed_run(
         &db.pool,
         "notification-durable",
         "durable",
@@ -69,7 +69,7 @@ async fn committed_inbox_before_listener_uses_shard_polling() -> Result<(), sqlx
 async fn rolled_back_notification_has_no_phantom_message() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let owner = shard_owner(&db, "notification-rollback").await?;
-    let run = runs::start(
+    let run = crate::seed_run(
         &db.pool,
         "notification-rollback",
         "rollback",
@@ -109,7 +109,7 @@ async fn rolled_back_notification_has_no_phantom_message() -> Result<(), sqlx::E
 async fn committed_notification_preserves_payload() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let owner = shard_owner(&db, "notification-payload").await?;
-    let run = runs::start(
+    let run = crate::seed_run(
         &db.pool,
         "notification-payload",
         "payload",
@@ -133,7 +133,7 @@ async fn committed_notification_preserves_payload() -> Result<(), sqlx::Error> {
 async fn duplicate_message_is_ignored() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let _shard = shard_owner(&db, "notification-duplicate").await?;
-    let run = runs::start(
+    let run = crate::seed_run(
         &db.pool,
         "notification-duplicate",
         "duplicate",

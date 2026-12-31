@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    runs, turn,
+    turn,
     types::{Lease, QueuedStep, Record, Repeat, Save},
 };
 use sqlx::{PgPool, Row};
@@ -10,7 +10,7 @@ async fn setup_run(
     project: &str,
     key: &str,
 ) -> Result<(Uuid, Lease, i64), sqlx::Error> {
-    let run_id = runs::start(pool, project, key, "{}", 1, "{}", None).await?;
+    let run_id = crate::seed_run(pool, project, key, "{}", 1, "{}", None).await?;
     let lease = super::lease(pool, run_id, "mixed-budget-owner").await?;
     let inbox_id = sqlx::query_scalar::<_, i64>(
         "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND applied_at IS NULL ORDER BY inbox_id LIMIT 1",
@@ -223,25 +223,40 @@ async fn mixed_project_remaining_budget_rejects_aggregate_then_commits_exact_fit
     let (first, lease_a, inbox_a) = setup_run(pool, "mixed-remaining-a", "a").await?;
     let (second, lease_b, inbox_b) = setup_run(pool, "mixed-remaining-a", "b").await?;
     let (third, lease_c, inbox_c) = setup_run(pool, "mixed-remaining-b", "c").await?;
-    let saves = [save(inbox_a, 2, 1), save(inbox_b, 4, 2), save(inbox_c, 4, 3)];
+    let saves = [
+        save(inbox_a, 2, 1),
+        save(inbox_b, 4, 2),
+        save(inbox_c, 4, 3),
+    ];
     let leases = [&lease_a, &lease_b, &lease_c];
-    let batch = [(leases[0], &saves[0]), (leases[1], &saves[1]), (leases[2], &saves[2])];
+    let batch = [
+        (leases[0], &saves[0]),
+        (leases[1], &saves[1]),
+        (leases[2], &saves[2]),
+    ];
     let error = turn::save_batch(pool, &batch).await;
     assert!(matches!(error, Err(sqlx::Error::Protocol(message)) if message == "budget_conflict"));
     for run_id in [first, second, third] {
         assert_eq!(counts(pool, run_id).await?, (0, 0, 0, 1));
-        assert_eq!(rollback_state(pool, run_id).await?, (0, 0, 0, 0, "running".to_owned()));
+        assert_eq!(
+            rollback_state(pool, run_id).await?,
+            (0, 0, 0, 0, "running".to_owned())
+        );
     }
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT reserved FROM flow.budget WHERE project_id = 'mixed-remaining-a'")
-            .fetch_one(pool)
-            .await?,
+        sqlx::query_scalar::<_, i64>(
+            "SELECT reserved FROM flow.budget WHERE project_id = 'mixed-remaining-a'"
+        )
+        .fetch_one(pool)
+        .await?,
         5
     );
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT reserved FROM flow.budget WHERE project_id = 'mixed-remaining-b'")
-            .fetch_one(pool)
-            .await?,
+        sqlx::query_scalar::<_, i64>(
+            "SELECT reserved FROM flow.budget WHERE project_id = 'mixed-remaining-b'"
+        )
+        .fetch_one(pool)
+        .await?,
         0
     );
 
@@ -256,23 +271,35 @@ async fn mixed_project_remaining_budget_rejects_aggregate_then_commits_exact_fit
     let (first, lease_a, inbox_a) = setup_run(pool, "mixed-remaining-a", "a").await?;
     let (second, lease_b, inbox_b) = setup_run(pool, "mixed-remaining-a", "b").await?;
     let (third, lease_c, inbox_c) = setup_run(pool, "mixed-remaining-b", "c").await?;
-    let saves = [save(inbox_a, 2, 1), save(inbox_b, 3, 2), save(inbox_c, 4, 3)];
+    let saves = [
+        save(inbox_a, 2, 1),
+        save(inbox_b, 3, 2),
+        save(inbox_c, 4, 3),
+    ];
     let leases = [&lease_a, &lease_b, &lease_c];
-    let batch = [(leases[0], &saves[0]), (leases[1], &saves[1]), (leases[2], &saves[2])];
+    let batch = [
+        (leases[0], &saves[0]),
+        (leases[1], &saves[1]),
+        (leases[2], &saves[2]),
+    ];
     assert!(turn::save_batch(pool, &batch).await?);
     for run_id in [first, second, third] {
         assert_eq!(counts(pool, run_id).await?, (1, 1, 1, 0));
     }
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT reserved FROM flow.budget WHERE project_id = 'mixed-remaining-a'")
-            .fetch_one(pool)
-            .await?,
+        sqlx::query_scalar::<_, i64>(
+            "SELECT reserved FROM flow.budget WHERE project_id = 'mixed-remaining-a'"
+        )
+        .fetch_one(pool)
+        .await?,
         10
     );
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT reserved FROM flow.budget WHERE project_id = 'mixed-remaining-b'")
-            .fetch_one(pool)
-            .await?,
+        sqlx::query_scalar::<_, i64>(
+            "SELECT reserved FROM flow.budget WHERE project_id = 'mixed-remaining-b'"
+        )
+        .fetch_one(pool)
+        .await?,
         4
     );
     Ok(())

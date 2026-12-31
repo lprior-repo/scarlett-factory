@@ -17,7 +17,7 @@ fn graph(nodes: usize, edges: Vec<Edge>, groups: &[(usize, Vec<EdgeId>)]) -> Gra
         finish: Some(NodeId::new((nodes - 1) as u32)),
     };
     for &(node, ref edge_ids) in groups {
-        result.nodes[node].groups = vec![Group::first(edge_ids.clone())];
+        result.nodes[node].groups = vec![Group::first(edge_ids.iter().copied().collect())];
     }
     result
 }

@@ -1,13 +1,13 @@
-use scarlett_flow::Issue;
 use scarlett_flow::check::check;
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Node, NodeId, Scope};
+use scarlett_flow::Issue;
 
 fn edge(id: u32, from: u32, to: u32) -> Edge {
     Edge::new(EdgeId::new(id), NodeId::new(from), NodeId::new(to))
 }
 
 #[test]
-fn scope_reentry_warnings_stay_with_their_branch_sources() {
+fn scope_reentry_warnings_stay_with_their_branch_sources() -> Result<(), Vec<Issue>> {
     let mut nodes = (0..10)
         .map(|index| Node::new(format!("node_{index}")))
         .collect::<Vec<_>>();
@@ -50,7 +50,10 @@ fn scope_reentry_warnings_stay_with_their_branch_sources() {
 
     let result = check(graph);
     assert!(result.is_ok(), "{result:?}");
-    let checked = result.expect("checked above");
+    let checked = match result {
+        Ok(checked) => checked,
+        Err(error) => return Err(error),
+    };
     assert_eq!(
         checked.warnings(),
         &[
@@ -58,4 +61,5 @@ fn scope_reentry_warnings_stay_with_their_branch_sources() {
             Issue::new("ScopeReentry", Some(NodeId::new(4))),
         ]
     );
+    Ok(())
 }

@@ -9,7 +9,6 @@ const MAX_BODY: usize = MAX_PAYLOAD;
 const MAX_TOTAL_BODIES: usize = 64 * 1024 * 1024;
 const MAX_RECORD_FRAME: usize = MAX_TOTAL_BODIES + 4 + MAX_RECORDS * (8 + 6);
 const MIN_RECORD_FRAME: usize = 8 + 4 + 1;
-pub(super) const MAX_GRAPH_FRAME: usize = 1_048_576 + HEADER_LEN;
 
 fn protocol(message: impl Into<String>) -> sqlx::Error {
     sqlx::Error::Protocol(message.into())
@@ -116,14 +115,6 @@ pub fn pack(text: &str) -> Result<Vec<u8>, sqlx::Error> {
     }
     serde_json::from_str::<&RawValue>(text).map_err(|_| protocol("codec payload is not JSON"))?;
     envelope(text.as_bytes(), MAX_PAYLOAD)
-}
-
-pub(super) fn pack_graph(text: &str) -> Result<Vec<u8>, sqlx::Error> {
-    if text.len() > 1_048_576 {
-        return Err(protocol("codec graph payload too large"));
-    }
-    serde_json::from_str::<&RawValue>(text).map_err(|_| protocol("codec payload is not JSON"))?;
-    envelope(text.as_bytes(), 1_048_576)
 }
 
 pub fn unpack(bytes: &[u8]) -> Result<String, sqlx::Error> {

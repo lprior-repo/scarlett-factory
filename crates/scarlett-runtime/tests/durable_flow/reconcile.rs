@@ -1,12 +1,12 @@
 use scarlett_runtime::flow::store::{
-    reconcile, runs, steps,
+    reconcile, steps,
     types::{Lease, Repeat, StepClaim, StepKey},
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn start_and_claim(pool: &PgPool, key: &str) -> Result<(Uuid, Lease), sqlx::Error> {
-    let run = runs::start(pool, "reconcile", key, "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(pool, "reconcile", key, "{}", 1, "{}", None).await?;
     let lease = super::lease(pool, run, "reconcile-owner").await?;
     Ok((run, lease))
 }

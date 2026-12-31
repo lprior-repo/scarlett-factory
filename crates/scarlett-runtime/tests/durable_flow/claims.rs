@@ -1,4 +1,4 @@
-use scarlett_runtime::flow::store::{expiry, runs, schema, shard, steps, types::StepKey};
+use scarlett_runtime::flow::store::{expiry, steps, types::StepKey};
 use sqlx::PgPool;
 use sqlx::types::Uuid;
 
@@ -7,14 +7,8 @@ async fn queued_step(
     queue: &str,
     firing: i64,
 ) -> Result<(Uuid, StepKey), sqlx::Error> {
-    schema::install(pool).await?;
     let project = format!("claims-project-{queue}-{firing}");
-    let shard = shard::for_project(&project);
-    sqlx::query("UPDATE flow.shard SET versions = ARRAY[1] WHERE shard = $1")
-        .bind(shard)
-        .execute(pool)
-        .await?;
-    let run_id = runs::start(
+    let run_id = crate::seed_run(
         pool,
         &project,
         &format!("run-{queue}-{firing}"),
@@ -26,11 +20,11 @@ async fn queued_step(
     .await?;
     sqlx::query(
         "INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, machine, repeat, body)
-         VALUES ($1, 0, $2, 0, $3, $4, 'machine-a', 'safe', $5)",
+         SELECT run_id, 0, $2, 0, shard, $3, 'machine-a', 'safe', $4
+         FROM flow.run WHERE run_id = $1",
     )
     .bind(run_id)
     .bind(firing)
-    .bind(shard)
     .bind(queue)
     .bind(super::pack("{\"work\":1}"))
     .execute(pool)
@@ -66,14 +60,8 @@ async fn expire(pool: &PgPool, key: &StepKey) -> Result<(), sqlx::Error> {
 async fn machine_preference_skips_pinned_work_then_falls_back_without_stealing()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    schema::install(&db.pool).await?;
     let project = "claims-machine-preference";
-    let shard_id = shard::for_project(project);
-    sqlx::query("UPDATE flow.shard SET versions = ARRAY[1] WHERE shard = $1")
-        .bind(shard_id)
-        .execute(&db.pool)
-        .await?;
-    let run_id = runs::start(
+    let run_id = crate::seed_run(
         &db.pool,
         project,
         "machine-preference",
@@ -84,8 +72,17 @@ async fn machine_preference_skips_pinned_work_then_falls_back_without_stealing()
     )
     .await?;
     for (firing, machine) in [(20_i64, "machine-a"), (21_i64, "")] {
-        sqlx::query("INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, machine, repeat, body) VALUES ($1, 0, $2, 0, $3, 'cpu', $4, 'safe', $5)")
-            .bind(run_id).bind(firing).bind(shard_id).bind(machine).bind(super::pack("{\"work\":1}")).execute(&db.pool).await?;
+        sqlx::query(
+            "INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, machine, repeat, body)
+             SELECT run_id, 0, $2, 0, shard, 'cpu', $3, 'safe', $4
+             FROM flow.run WHERE run_id = $1",
+        )
+        .bind(run_id)
+        .bind(firing)
+        .bind(machine)
+        .bind(super::pack("{\"work\":1}"))
+        .execute(&db.pool)
+        .await?;
     }
     let unrestricted = steps::claim(&db.pool, "cpu", "machine-b", "worker-b", 60_000)
         .await?

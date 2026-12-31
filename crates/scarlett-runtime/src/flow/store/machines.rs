@@ -1,168 +1,236 @@
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::inbox::enqueue_locked;
+
+pub async fn heartbeat(pool: &PgPool, machine: &str) -> Result<bool, sqlx::Error> {
+    if machine.is_empty() {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "INSERT INTO flow.machine (machine, seen_at) VALUES ($1, clock_timestamp())
+         ON CONFLICT (machine) DO UPDATE SET seen_at = clock_timestamp(), lost_at = NULL
+         RETURNING old.lost_at IS NOT NULL",
+    )
+    .bind(machine)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn sweep(pool: &PgPool, limit: i64) -> Result<u64, sqlx::Error> {
+    sweep_inner(pool, limit, None).await
+}
+
+pub(crate) async fn sweep_version(
+    pool: &PgPool,
+    limit: i64,
+    version: i32,
+) -> Result<u64, sqlx::Error> {
+    sweep_inner(pool, limit, Some(version)).await
+}
+
+async fn sweep_inner(pool: &PgPool, limit: i64, version: Option<i32>) -> Result<u64, sqlx::Error> {
+    if limit <= 0 {
+        return Ok(0);
+    }
+    let mut tx = pool.begin().await?;
+    let rows = sqlx::query(
+        "WITH stale AS (
+             SELECT machine FROM flow.machine m
+             WHERE machine <> '' AND (lost_at IS NULL OR $2::integer IS NOT NULL)
+               AND seen_at <= statement_timestamp() - interval '10 minutes'
+               AND ($2::integer IS NULL OR EXISTS (
+                   SELECT 1 FROM flow.shard h WHERE h.engine_version=$2 AND (
+                       EXISTS (SELECT 1 FROM flow.step s WHERE s.shard=h.shard AND s.machine=m.machine
+                               AND s.state IN ('queued','running') AND s.queue <> 'wait')
+                       OR EXISTS (SELECT 1 FROM flow.scope c WHERE c.shard=h.shard AND c.machine=m.machine
+                                  AND c.state IN ('acquiring','held','releasing'))
+                   )
+               ))
+             ORDER BY seen_at, machine
+             LIMIT $1 FOR UPDATE SKIP LOCKED
+         )
+         UPDATE flow.machine m SET lost_at = coalesce(m.lost_at, clock_timestamp())
+         FROM stale WHERE m.machine = stale.machine AND (m.lost_at IS NULL OR $2::integer IS NOT NULL)
+           AND m.seen_at <= clock_timestamp() - interval '10 minutes'
+         RETURNING m.machine",
+    )
+    .bind(limit)
+    .bind(version)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !rows.is_empty() {
+        let machines = rows
+            .iter()
+            .map(|row| row.try_get::<&str, _>("machine"))
+            .collect::<Result<Vec<_>, _>>()?;
+        recover(&mut tx, &machines, None, version).await?;
+    }
+    tx.commit().await?;
+    Ok(rows.len() as u64)
+}
 
 pub async fn lost(pool: &PgPool, machine: &str, limit: i64) -> Result<usize, sqlx::Error> {
     if machine.is_empty() || limit <= 0 {
         return Ok(0);
     }
     let mut tx = pool.begin().await?;
-    let shards = sqlx::query(
-        "SELECT sh.shard
-         FROM flow.shard sh
-         WHERE sh.shard IN (
-             SELECT s.shard FROM flow.step s
-             WHERE s.machine = $1 AND s.queue <> 'wait'
-               AND s.state IN ('queued', 'running')
-             UNION
-             SELECT sc.shard FROM flow.scope sc
-             WHERE sc.machine = $1 AND sc.state IN ('acquiring', 'held', 'releasing')
-         )
-         ORDER BY sh.shard
-         FOR UPDATE",
+    let active: Option<bool> = sqlx::query_scalar(
+        "SELECT lost_at IS NULL FROM flow.machine WHERE machine = $1 FOR UPDATE",
     )
     .bind(machine)
-    .fetch_all(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    let shard_ids: Vec<i16> = shards
-        .iter()
-        .map(|row| row.try_get("shard"))
-        .collect::<Result<_, _>>()?;
-    if shard_ids.is_empty() {
-        tx.commit().await?;
+    let settled = if active == Some(true) {
+        0
+    } else {
+        recover(&mut tx, &[machine], Some(limit), None).await?
+    };
+    tx.commit().await?;
+    Ok(settled)
+}
+
+async fn recover(
+    tx: &mut Transaction<'_, Postgres>,
+    machines: &[&str],
+    limit: Option<i64>,
+    version: Option<i32>,
+) -> Result<usize, sqlx::Error> {
+    let shards: Vec<i16> = sqlx::query_scalar(
+        "SELECT shard FROM flow.shard
+         WHERE shard IN (
+             SELECT shard FROM flow.step
+             WHERE machine = ANY($1) AND queue <> 'wait' AND state IN ('queued', 'running')
+             UNION ALL
+             SELECT shard FROM flow.scope
+             WHERE machine = ANY($1) AND state IN ('acquiring', 'held', 'releasing')
+         )
+         AND engine_version > 0 AND ($2::integer IS NULL OR engine_version = $2)
+         ORDER BY shard FOR NO KEY UPDATE",
+    )
+    .bind(machines)
+    .bind(version)
+    .fetch_all(&mut **tx)
+    .await?;
+    if shards.is_empty() {
         return Ok(0);
     }
-    let rows = sqlx::query(
-        "SELECT s.run_id, s.execution, s.firing, s.attempt, s.shard
-         FROM flow.step s
-         WHERE s.shard = ANY($1) AND s.machine = $2
-           AND s.queue <> 'wait'
-           AND s.state IN ('queued', 'running')
-         ORDER BY s.run_id, s.execution, s.firing, s.attempt
-         LIMIT $3
-         FOR UPDATE",
+
+    let steps = sqlx::query_as::<_, (Uuid, i32, i64, i32, String)>(
+        "WITH targets AS MATERIALIZED (
+             SELECT s.run_id, s.execution, s.firing, s.attempt, s.signal
+             FROM flow.step s JOIN flow.run r USING (run_id, execution, shard)
+             WHERE s.shard = ANY($1) AND s.machine = ANY($2)
+               AND r.status = 'running' AND s.queue <> 'wait' AND s.state IN ('queued', 'running')
+               AND NOT EXISTS (
+                   SELECT 1 FROM flow.timer t
+                   WHERE (t.run_id, t.execution, t.firing, t.attempt) =
+                         (s.run_id, s.execution, s.firing, s.attempt)
+                     AND t.kind IN ('timeout', 'cancel_grace') AND t.due_at <= statement_timestamp()
+               )
+             ORDER BY s.run_id, s.execution, s.firing, s.attempt
+             LIMIT $3 FOR UPDATE OF s
+         ), settled AS (
+             UPDATE flow.step s
+             SET state = 'done', claim_no = s.claim_no + 1, signal = NULL,
+                 local_lease = NULL, claimed_by = NULL, claim_until = NULL
+             FROM targets t
+             WHERE (s.run_id, s.execution, s.firing, s.attempt) =
+                   (t.run_id, t.execution, t.firing, t.attempt)
+               AND NOT EXISTS (
+                   SELECT 1 FROM flow.timer due
+                   WHERE (due.run_id, due.execution, due.firing, due.attempt) =
+                         (t.run_id, t.execution, t.firing, t.attempt)
+                     AND due.kind IN ('timeout', 'cancel_grace') AND due.due_at <= clock_timestamp()
+               )
+             RETURNING s.run_id, s.execution, s.firing, s.attempt,
+                CASE t.signal WHEN 'cancel' THEN 'cancelled' WHEN 'kill' THEN 'killed'
+                     ELSE 'workspace_lost' END AS class
+         ), cleared AS (
+             DELETE FROM flow.timer t USING settled s
+             WHERE (t.run_id, t.execution, t.firing, t.attempt) =
+                   (s.run_id, s.execution, s.firing, s.attempt)
+               AND t.kind IN ('timeout', 'cancel_grace')
+         )
+         SELECT * FROM settled ORDER BY run_id, execution, firing, attempt",
     )
-    .bind(&shard_ids)
-    .bind(machine)
+    .bind(&shards)
+    .bind(machines)
     .bind(limit)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
-    let mut settled = 0usize;
-    for row in rows {
-        let run_id: Uuid = row.try_get("run_id")?;
-        let execution: i32 = row.try_get("execution")?;
-        let firing: i64 = row.try_get("firing")?;
-        let attempt: i32 = row.try_get("attempt")?;
-        let shard: i16 = row.try_get("shard")?;
-        let changed = sqlx::query(
-            "UPDATE flow.step
-             SET state = 'done', claim_no = claim_no + 1, local_lease = NULL,
-                 claimed_by = NULL, claim_until = NULL
-             WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4
-               AND shard = $5 AND machine = $6 AND queue <> 'wait'
-               AND state IN ('queued', 'running')",
-        )
-        .bind(run_id)
-        .bind(execution)
-        .bind(firing)
-        .bind(attempt)
-        .bind(shard)
-        .bind(machine)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if changed != 1 {
-            continue;
-        }
+    let count = steps.len();
+    for (run_id, execution, firing, attempt, class) in steps {
         let key = format!("step:{execution}:{firing}:{attempt}");
         let body = format!(
-            "{{\"class\":\"workspace_lost\",\"execution\":{execution},\"firing\":{firing},\"attempt\":{attempt}}}"
+            "{{\"class\":\"{class}\",\"execution\":{execution},\"firing\":{firing},\"attempt\":{attempt}}}"
         );
-        if !enqueue_locked(&mut tx, run_id, &key, &body).await? {
+        if !enqueue_locked(tx, run_id, &key, &body).await? {
             return Err(sqlx::Error::Protocol(
                 "workspace_lost step inbox conflict".into(),
             ));
         }
-        settled += 1;
     }
-    let remaining = limit.saturating_sub(settled as i64);
-    if remaining > 0 {
-        let scopes = sqlx::query(
-            "SELECT sc.run_id, sc.execution, sc.scope, sc.shard, sc.claim_no
-             FROM flow.scope sc
-             WHERE sc.shard = ANY($1) AND sc.machine = $2
-               AND sc.state IN ('acquiring', 'held', 'releasing')
-               AND NOT EXISTS (
-                   SELECT 1 FROM flow.step pending
-                   WHERE pending.run_id = sc.run_id
-                     AND pending.shard = sc.shard
-                     AND pending.execution = sc.execution
-                     AND pending.machine = sc.machine
-                     AND pending.queue <> 'wait'
-                     AND pending.state IN ('queued', 'running')
-               )
-             ORDER BY sc.run_id, sc.execution, sc.scope
-             LIMIT $3
-             FOR UPDATE",
-        )
-        .bind(&shard_ids)
-        .bind(machine)
-        .bind(remaining)
-        .fetch_all(&mut *tx)
-        .await?;
-        for row in scopes {
-            let run_id: Uuid = row.try_get("run_id")?;
-            let execution: i32 = row.try_get("execution")?;
-            let scope: i32 = row.try_get("scope")?;
-            let shard: i16 = row.try_get("shard")?;
-            let claim_no: i64 = row.try_get("claim_no")?;
-            let terminal: bool =
-                sqlx::query_scalar("SELECT status <> 'running' FROM flow.run WHERE run_id = $1")
-                    .bind(run_id)
-                    .fetch_one(&mut *tx)
-                    .await?;
-            let changed = sqlx::query(
-                "UPDATE flow.scope
-                 SET state = 'failed', machine = NULL, sandbox_ref = NULL,
-                     claim_no = claim_no + 1, claimed_by = NULL, claim_until = NULL
-                 WHERE run_id = $1 AND execution = $2 AND scope = $3
-                   AND shard = $4 AND machine = $5 AND state IN ('acquiring', 'held', 'releasing')",
-            )
-            .bind(run_id)
-            .bind(execution)
-            .bind(scope)
-            .bind(shard)
-            .bind(machine)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            if changed != 1 {
-                continue;
-            }
-            let new_claim_no = claim_no
-                .checked_add(1)
-                .ok_or_else(|| sqlx::Error::Protocol("scope claim overflow".into()))?;
-            let key = format!("scope:{execution}:{scope}:{new_claim_no}");
-            if terminal {
-                settled += 1;
-                continue;
-            }
-            if !enqueue_locked(
-                &mut tx,
-                run_id,
-                &key,
-                "{\"state\":\"failed\",\"class\":\"workspace_lost\"}",
-            )
-            .await?
-            {
-                return Err(sqlx::Error::Protocol(
-                    "workspace_lost scope inbox conflict".into(),
-                ));
-            }
-            settled += 1;
+
+    let remaining = limit.map(|limit| limit - count as i64);
+    if remaining == Some(0) {
+        return Ok(count);
+    }
+    let scopes = sqlx::query(
+        "WITH targets AS (
+             SELECT s.run_id, s.execution, s.scope, s.instance, s.machine, s.sandbox_ref,
+                    s.state, r.status = 'running' AND r.execution = s.execution AS current_run
+             FROM flow.scope s JOIN flow.run r USING (run_id, shard)
+             WHERE s.shard = ANY($1) AND s.machine = ANY($2)
+               AND s.state IN ('acquiring', 'held', 'releasing')
+             ORDER BY s.run_id, s.execution, s.scope, s.instance
+             LIMIT $3 FOR NO KEY UPDATE OF s
+         ), settled AS (
+             UPDATE flow.scope s
+             SET state = CASE WHEN t.state = 'releasing' THEN 'released' ELSE 'failed' END,
+                 machine = NULL, sandbox_ref = NULL, claim_no = s.claim_no + 1,
+                 claimed_by = NULL, claim_until = NULL
+             FROM targets t
+             WHERE (s.run_id, s.execution, s.scope, s.instance) =
+                   (t.run_id, t.execution, t.scope, t.instance)
+             RETURNING t.*
+         )
+         SELECT * FROM settled ORDER BY run_id, execution, scope, instance",
+    )
+    .bind(&shards)
+    .bind(machines)
+    .bind(remaining)
+    .fetch_all(&mut **tx)
+    .await?;
+    let total = count + scopes.len();
+    for row in scopes {
+        if row.try_get::<&str, _>("state")? == "releasing"
+            || !row.try_get::<bool, _>("current_run")?
+        {
+            continue;
+        }
+        let run_id: Uuid = row.try_get("run_id")?;
+        let execution: i32 = row.try_get("execution")?;
+        let scope: i32 = row.try_get("scope")?;
+        let instance: i32 = row.try_get("instance")?;
+        let machine: &str = row.try_get("machine")?;
+        let sandbox_ref: Option<&str> = row.try_get("sandbox_ref")?;
+        let key = format!("scope:{execution}:{scope}:{instance}:lost");
+        let body = serde_json::json!({
+            "state": "failed",
+            "scope": scope,
+            "execution": execution,
+            "instance": instance,
+            "machine": machine,
+            "sandbox_ref": sandbox_ref,
+            "class": "workspace_lost",
+        })
+        .to_string();
+        if !enqueue_locked(tx, run_id, &key, &body).await? {
+            return Err(sqlx::Error::Protocol(
+                "workspace_lost scope inbox conflict".into(),
+            ));
         }
     }
-    tx.commit().await?;
-    Ok(settled)
+    Ok(total)
 }

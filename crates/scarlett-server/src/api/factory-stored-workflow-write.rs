@@ -62,7 +62,9 @@ const DEPENDENCY_FIELDS: &[&str] = &[
 ];
 
 fn workflow_id_valid(id: &str) -> bool {
-    !id.is_empty() && !id.contains(['/', '\\', '\0'])
+    !id.is_empty()
+        && !id.contains(['/', '\\', '\0'])
+        && !super::super::factory_scarlett_api_workflows::reserved_workflow_id(id)
 }
 
 fn definition_valid(definition: &Value, root: bool) -> bool {
@@ -99,11 +101,7 @@ const SAVE: &str = r#"INSERT INTO scarlett_workflow_definitions
         "stateSchema"=EXCLUDED."stateSchema", "requestContextSchema"=EXCLUDED."requestContextSchema",
         graph=EXCLUDED.graph, schedule=EXCLUDED.schedule, "updatedAt"=now()"#;
 
-async fn prepare(
-    pool: &PgPool,
-    config: &Value,
-    strict_structure: bool,
-) -> Result<Vec<usize>, (StatusCode, Value)> {
+fn prepare(config: &Value, strict_structure: bool) -> Result<Vec<usize>, (StatusCode, Value)> {
     let dependencies = match config.get("dependencies") {
         None => &[][..],
         Some(Value::Array(values)) => values.as_slice(),
@@ -131,15 +129,8 @@ async fn prepare(
             return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
         }
     }
-    match super::super::factory_workflow_preflight::validate(pool, config).await {
-        Ok(order) => Ok(order),
-        Err(super::super::factory_workflow_preflight::PreflightError::Invalid(message)) => {
-            Err(err(StatusCode::BAD_REQUEST, message))
-        }
-        Err(super::super::factory_workflow_preflight::PreflightError::Storage(message)) => {
-            Err(err(StatusCode::INTERNAL_SERVER_ERROR, message))
-        }
-    }
+    scarlett_core::workflows::prepare(config)
+        .map_err(|message| err(StatusCode::BAD_REQUEST, message))
 }
 
 fn ordered_definitions(config: &Value, order: Vec<usize>) -> impl Iterator<Item = &Value> {
@@ -179,7 +170,7 @@ pub(in crate::units) async fn save_workflow_definition_if_unchanged(
     if config.get("dependencies").is_some() {
         return err(StatusCode::BAD_REQUEST, "Invalid request body");
     }
-    if let Err(response) = prepare(pool, config, true).await {
+    if let Err(response) = prepare(config, true) {
         return response;
     }
     let root_id = config["id"].as_str().unwrap_or_default();
@@ -199,7 +190,7 @@ pub(in crate::units) async fn save_workflow_definition(
     pool: &PgPool,
     config: &Value,
 ) -> (StatusCode, Value) {
-    let order = match prepare(pool, config, false).await {
+    let order = match prepare(config, false) {
         Ok(order) => order,
         Err(response) => return response,
     };

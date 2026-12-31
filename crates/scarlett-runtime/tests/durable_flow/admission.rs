@@ -1,29 +1,19 @@
-use scarlett_runtime::flow::store::{codec, runs, shard};
+use scarlett_runtime::flow::store::{codec, shard};
 use sqlx::Row;
 use tokio::task::JoinSet;
 use uuid::Uuid;
-
-async fn support(pool: &sqlx::PgPool, project: &str) -> Result<(), sqlx::Error> {
-    let shard = shard::for_project(project);
-    sqlx::query("UPDATE flow.shard SET versions = ARRAY[1]::integer[] WHERE shard = $1")
-        .bind(shard)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
 
 #[tokio::test]
 #[ignore]
 async fn concurrent_starts_same_key_create_one_run_and_one_start_event() -> Result<(), sqlx::Error>
 {
     let db = super::fixture().await?;
-    support(&db.pool, "project-a").await?;
     let pool = db.pool.clone();
     let mut tasks = JoinSet::new();
     for _ in 0..32 {
         let pool = pool.clone();
         tasks.spawn(async move {
-            runs::start(
+            crate::seed_run(
                 &pool,
                 "project-a",
                 "deploy",
@@ -63,8 +53,7 @@ async fn concurrent_starts_same_key_create_one_run_and_one_start_event() -> Resu
 #[ignore]
 async fn start_key_isolated_by_project() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    support(&db.pool, "project-a").await?;
-    let first = runs::start(
+    let first = crate::seed_run(
         &db.pool,
         "project-a",
         "same",
@@ -74,7 +63,7 @@ async fn start_key_isolated_by_project() -> Result<(), sqlx::Error> {
         None,
     )
     .await?;
-    let second = runs::start(
+    let second = crate::seed_run(
         &db.pool,
         "project-b",
         "same",
@@ -90,7 +79,7 @@ async fn start_key_isolated_by_project() -> Result<(), sqlx::Error> {
         .fetch_one(&db.pool)
         .await?;
     assert_eq!(count, 2);
-    let project_graph = runs::start(
+    let project_graph = crate::seed_run(
         &db.pool,
         "project-a",
         "same",
@@ -101,7 +90,7 @@ async fn start_key_isolated_by_project() -> Result<(), sqlx::Error> {
     )
     .await;
     assert!(project_graph.is_err());
-    let project_version = runs::start(
+    let project_version = crate::seed_run(
         &db.pool,
         "project-a",
         "same",
@@ -112,7 +101,7 @@ async fn start_key_isolated_by_project() -> Result<(), sqlx::Error> {
     )
     .await;
     assert!(project_version.is_err());
-    let project_input = runs::start(
+    let project_input = crate::seed_run(
         &db.pool,
         "project-a",
         "same",
@@ -130,8 +119,7 @@ async fn start_key_isolated_by_project() -> Result<(), sqlx::Error> {
 #[ignore]
 async fn finished_duplicate_returns_original_run() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    support(&db.pool, "project-a").await?;
-    let first = runs::start(
+    let first = crate::seed_run(
         &db.pool,
         "project-a",
         "finished",
@@ -150,7 +138,7 @@ async fn finished_duplicate_returns_original_run() -> Result<(), sqlx::Error> {
     .bind(result)
     .execute(&db.pool)
     .await?;
-    let duplicate = runs::start(
+    let duplicate = crate::seed_run(
         &db.pool,
         "project-a",
         "finished",
@@ -196,8 +184,7 @@ async fn finished_duplicate_returns_original_run() -> Result<(), sqlx::Error> {
 #[ignore]
 async fn mismatched_pins_do_not_replace_existing_start() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    support(&db.pool, "project-a").await?;
-    let first = runs::start(
+    let first = crate::seed_run(
         &db.pool,
         "project-a",
         "pinned",
@@ -207,7 +194,7 @@ async fn mismatched_pins_do_not_replace_existing_start() -> Result<(), sqlx::Err
         None,
     )
     .await?;
-    let graph_mismatch = runs::start(
+    let graph_mismatch = crate::seed_run(
         &db.pool,
         "project-a",
         "pinned",
@@ -218,7 +205,7 @@ async fn mismatched_pins_do_not_replace_existing_start() -> Result<(), sqlx::Err
     )
     .await;
     assert!(graph_mismatch.is_err());
-    let version_mismatch = runs::start(
+    let version_mismatch = crate::seed_run(
         &db.pool,
         "project-a",
         "pinned",
@@ -229,7 +216,7 @@ async fn mismatched_pins_do_not_replace_existing_start() -> Result<(), sqlx::Err
     )
     .await;
     assert!(version_mismatch.is_err());
-    let input_mismatch = runs::start(
+    let input_mismatch = crate::seed_run(
         &db.pool,
         "project-a",
         "pinned",
@@ -268,22 +255,17 @@ async fn mismatched_pins_do_not_replace_existing_start() -> Result<(), sqlx::Err
 #[ignore]
 async fn unknown_engine_version_is_skipped_by_claim() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    support(&db.pool, "project-a").await?;
-    let run = runs::start(
+    let run = crate::seed_run(
         &db.pool,
         "project-a",
         "unknown",
         "{\"nodes\":[]}",
-        1,
+        99,
         "{}",
         None,
     )
     .await?;
-    let shard_id = shard::for_project("project-a");
-    sqlx::query("UPDATE flow.run SET engine_version = 99 WHERE run_id = $1")
-        .bind(run)
-        .execute(&db.pool)
-        .await?;
+    let shard_id = shard::provision(&db.pool, 99).await?[shard::for_project("project-a") as usize];
     assert!(
         shard::claim(&db.pool, shard_id, "worker", &[1], 30_000)
             .await?
@@ -293,7 +275,8 @@ async fn unknown_engine_version_is_skipped_by_claim() -> Result<(), sqlx::Error>
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("shard unavailable".to_owned()))?;
     let live = shard::live(&db.pool, &shard_lease).await?;
-    assert!(live.iter().any(|run| run.version == 99));
+    assert_eq!(live.len(), 1);
+    assert_eq!((live[0].run_id, live[0].version), (run, 99));
     Ok(())
 }
 
@@ -301,9 +284,8 @@ async fn unknown_engine_version_is_skipped_by_claim() -> Result<(), sqlx::Error>
 #[ignore]
 async fn parent_depth_is_limited_and_missing_parent_is_refused() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    support(&db.pool, "project-a").await?;
     let missing = Uuid::new_v4();
-    let absent = runs::start(
+    let absent = crate::seed_run(
         &db.pool,
         "project-a",
         "missing-parent",
@@ -325,7 +307,7 @@ async fn parent_depth_is_limited_and_missing_parent_is_refused() -> Result<(), s
     let mut parent = None;
     for depth in 0..=8 {
         let key = format!("parent-{depth}");
-        let run = runs::start(
+        let run = crate::seed_run(
             &db.pool,
             "project-a",
             &key,
@@ -337,7 +319,7 @@ async fn parent_depth_is_limited_and_missing_parent_is_refused() -> Result<(), s
         .await?;
         parent = Some(run);
     }
-    let too_deep = runs::start(
+    let too_deep = crate::seed_run(
         &db.pool,
         "project-a",
         "parent-9",
@@ -365,13 +347,13 @@ async fn step_composite_foreign_key_rejects_mismatched_shard() -> Result<(), sql
     let db = super::fixture().await?;
     scarlett_runtime::flow::store::schema::install(&db.pool).await?;
     scarlett_runtime::flow::store::schema::install(&db.pool).await?;
-    support(&db.pool, "project-a").await?;
-    let run = runs::start(&db.pool, "project-a", "fk", "{\"nodes\":[]}", 1, "{}", None).await?;
+    let run = crate::seed_run(&db.pool, "project-a", "fk", "{\"nodes\":[]}", 1, "{}", None).await?;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
         .bind(run)
         .fetch_one(&db.pool)
         .await?;
-    let wrong = if shard == 0 { 1 } else { 0 };
+    let wrong = shard::provision(&db.pool, 2).await?[shard::for_project("project-a") as usize];
+    assert_ne!(wrong, shard);
     let error = sqlx::query("INSERT INTO flow.step (run_id, shard, execution, firing, attempt, queue, body, repeat, machine) VALUES ($1, $2, 0, 1, 0, 'q', $3, 'safe', 'm')")
         .bind(run)
         .bind(wrong)
@@ -399,32 +381,37 @@ async fn step_composite_foreign_key_rejects_mismatched_shard() -> Result<(), sql
 #[ignore]
 async fn concurrent_conflicting_starts_keep_one_pinned_winner() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
-    support(&db.pool, "project-a").await?;
     let pool = db.pool.clone();
     let mut tasks = JoinSet::new();
     for (graph, version) in [("{\"winner\":1}", 1), ("{\"winner\":2}", 2)] {
         let pool = pool.clone();
         tasks.spawn(async move {
-            runs::start(&pool, "project-a", "race", graph, version, "{}", None).await
+            let result =
+                crate::seed_run(&pool, "project-a", "race", graph, version, "{}", None).await;
+            (graph, version, result)
         });
     }
     let mut outcomes = Vec::new();
     while let Some(result) = tasks.join_next().await {
         outcomes.push(result.map_err(|error| sqlx::Error::Protocol(error.to_string().into()))?);
     }
-    let winner = outcomes
+    let (graph, version, winner) = outcomes
         .iter()
-        .find_map(|result| result.as_ref().ok())
-        .copied();
-    let winner = winner.ok_or_else(|| sqlx::Error::Protocol("no start winner".to_owned()))?;
-    assert!(outcomes.iter().any(Result::is_err));
+        .find_map(|&(graph, version, ref result)| {
+            result.as_ref().ok().map(|id| (graph, version, *id))
+        })
+        .ok_or_else(|| sqlx::Error::Protocol("no start winner".to_owned()))?;
+    assert!(outcomes.iter().any(|(_, _, result)| matches!(
+        result,
+        Err(sqlx::Error::Protocol(reason)) if reason == "start conflict"
+    )));
     sqlx::query(
         "UPDATE flow.run SET status = 'success', finished_at = clock_timestamp() WHERE run_id = $1",
     )
     .bind(winner)
     .execute(&pool)
     .await?;
-    let duplicate = runs::start(&pool, "project-a", "race", "{\"winner\":1}", 1, "{}", None).await;
+    let duplicate = crate::seed_run(&pool, "project-a", "race", graph, version, "{}", None).await;
     assert_eq!(duplicate?, winner);
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM flow.run WHERE project_id = $1 AND start_key = $2",

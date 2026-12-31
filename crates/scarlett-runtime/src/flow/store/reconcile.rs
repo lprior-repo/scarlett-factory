@@ -1,8 +1,8 @@
 use sqlx::{PgPool, Row};
 
 use super::{
-    codec, effects, shard,
-    types::{Lease, Save, ShardLease, StepKey},
+    group, shard,
+    types::{Lease, ShardLease, StepKey},
 };
 
 pub async fn owed(pool: &PgPool, lease: &Lease, keys: &[StepKey]) -> Result<bool, sqlx::Error> {
@@ -104,38 +104,6 @@ pub async fn owed(pool: &PgPool, lease: &Lease, keys: &[StepKey]) -> Result<bool
     });
     let result = serde_json::to_string(&evidence)
         .map_err(|error| sqlx::Error::Protocol(error.to_string().into()))?;
-    let packed = codec::pack(&result)?;
-    effects::write(
-        &mut tx,
-        lease,
-        &Save {
-            finish: Some(("halted".to_owned(), result)),
-            ..Save::default()
-        },
-    )
-    .await?;
-    let update = sqlx::query(
-        "UPDATE flow.run SET status = 'halted', result = $2, finished_at = clock_timestamp()
-         WHERE run_id = $1 AND shard = $3 AND status = 'running' AND execution = $4 AND next_seq = $5
-           AND engine_version = $6 AND graph_digest = $7",
-    )
-    .bind(lease.run_id)
-    .bind(packed)
-    .bind(lease.shard)
-    .bind(lease.execution)
-    .bind(lease.next_seq)
-    .bind(lease.version)
-    .bind(&lease.digest)
-    .execute(&mut *tx)
-    .await?;
-    if update.rows_affected() != 1 {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    if !shard::fence(&mut tx, &shard_lease).await? {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    tx.commit().await?;
+    group::halt_locked(tx, lease, shard_lease, result).await?;
     Ok(false)
 }

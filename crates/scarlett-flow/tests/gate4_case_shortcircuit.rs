@@ -86,3 +86,15 @@ fn unknown_roots_are_rejected_in_both_dead_boolean_branches() {
         );
     }
 }
+
+#[test]
+fn empty_condition_is_rejected_as_an_invalid_expression() {
+    let issues = match check(graph_with_condition("")) {
+        Ok(_) => panic!("empty condition accepted"),
+        Err(issues) => issues,
+    };
+    assert!(
+        issues.iter().any(|issue| issue.code == "InvalidExpression"),
+        "empty condition should produce an expression issue"
+    );
+}

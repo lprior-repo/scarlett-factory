@@ -1,12 +1,12 @@
 use scarlett_runtime::flow::store::{
-    runs, snapshots as snapshot_store, turn,
+    snapshots as snapshot_store, turn,
     types::{Lease, Record, Save},
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn started(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "snapshot", key, "{}", 1, "{}", None).await
+    crate::seed_run(pool, "snapshot", key, "{}", 1, "{}", None).await
 }
 
 async fn claimed(pool: &PgPool, run_id: Uuid, owner: &str) -> Result<Lease, sqlx::Error> {
@@ -150,11 +150,8 @@ async fn snapshots_reject_stale_lease_and_engine_version() -> Result<(), sqlx::E
     assert!(snapshot(pool, run_id).await?.is_none());
 
     let run_id = started(pool, "stale-version").await?;
-    let lease = claimed(pool, run_id, "snapshot-version").await?;
-    sqlx::query("UPDATE flow.run SET engine_version = engine_version + 1 WHERE run_id = $1")
-        .bind(run_id)
-        .execute(pool)
-        .await?;
+    let mut lease = claimed(pool, run_id, "snapshot-version").await?;
+    lease.version += 1;
     assert!(!save_snapshot(pool, &lease, b"stale-version-state").await?);
     assert!(snapshot(pool, run_id).await?.is_none());
     Ok(())

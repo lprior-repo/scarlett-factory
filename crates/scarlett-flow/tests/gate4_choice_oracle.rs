@@ -51,7 +51,7 @@ fn family(choice_count: usize, forwarding: bool, independent_count: usize) -> Fa
         graph.edges[arms[1].as_usize()].when = Some(format!("params.arm_{choice}_1"));
         graph.nodes[source.as_usize()]
             .groups
-            .push(Group::first(arms.clone()));
+            .push(Group::first(arms.iter().copied().collect()));
         let first = add_edge(&mut graph, merge, terminal);
         let second = add_edge(&mut graph, merge, terminal);
         graph.nodes[merge.as_usize()]
@@ -74,6 +74,59 @@ fn family(choice_count: usize, forwarding: bool, independent_count: usize) -> Fa
         choice_groups,
     }
 }
+fn shared_root_graph(quorum: u32) -> Graph {
+    let mut graph = Graph {
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        scopes: vec![Default::default()],
+        entries: Vec::new(),
+        finish: None,
+    };
+    let root = add_node(&mut graph, "root".to_owned(), Join::All);
+    let a0 = add_node(&mut graph, "a0".to_owned(), Join::All);
+    let a1 = add_node(&mut graph, "a1".to_owned(), Join::All);
+    let b0 = add_node(&mut graph, "b0".to_owned(), Join::All);
+    let b1 = add_node(&mut graph, "b1".to_owned(), Join::All);
+    let m0 = add_node(&mut graph, "m0".to_owned(), Join::All);
+    let m1 = add_node(&mut graph, "m1".to_owned(), Join::All);
+    let terminal = add_node(&mut graph, "terminal".to_owned(), Join::Quorum(quorum));
+    graph.entries.push(root);
+    let a0_edge = add_edge(&mut graph, root, a0);
+    let a1_edge = add_edge(&mut graph, root, a1);
+    let b0_edge = add_edge(&mut graph, root, b0);
+    let b1_edge = add_edge(&mut graph, root, b1);
+    for (edge, name) in [
+        (a0_edge, "params.a0"),
+        (a1_edge, "params.a1"),
+        (b0_edge, "params.b0"),
+        (b1_edge, "params.b1"),
+    ] {
+        graph.edges[edge.as_usize()].when = Some(name.to_owned());
+    }
+    graph.nodes[root.as_usize()].groups = vec![
+        Group::first(vec![a0_edge, a1_edge]),
+        Group::first(vec![b0_edge, b1_edge]),
+    ];
+    let a0_m0 = add_edge(&mut graph, a0, m0);
+    let a1_m1 = add_edge(&mut graph, a1, m1);
+    let b0_m0 = add_edge(&mut graph, b0, m0);
+    let b1_m1 = add_edge(&mut graph, b1, m1);
+    for (node, edge) in [(a0, a0_m0), (a1, a1_m1), (b0, b0_m0), (b1, b1_m1)] {
+        graph.nodes[node.as_usize()]
+            .groups
+            .push(Group::first(vec![edge]));
+    }
+    let m0_terminal = add_edge(&mut graph, m0, terminal);
+    let m1_terminal = add_edge(&mut graph, m1, terminal);
+    graph.nodes[m0.as_usize()]
+        .groups
+        .push(Group::first(vec![m0_terminal]));
+    graph.nodes[m1.as_usize()]
+        .groups
+        .push(Group::first(vec![m1_terminal]));
+    graph.finish = Some(terminal);
+    graph
+}
 fn reaches_terminal(family: &Family, arms: &[usize]) -> usize {
     let graph = &family.graph;
     let mut selected = vec![false; graph.edges.len()];
@@ -88,7 +141,7 @@ fn reaches_terminal(family: &Family, arms: &[usize]) -> usize {
         }
     }
     let mut reached = vec![false; graph.nodes.len()];
-    let mut pending = graph.entries.clone();
+    let mut pending = graph.entries.iter().copied().collect::<Vec<_>>();
     while let Some(node) = pending.pop() {
         if reached[node.as_usize()] {
             continue;
@@ -129,7 +182,7 @@ fn choice_quorum_check_matches_independent_arm_enumeration() {
                     .filter(|edge| edge.to == base.terminal)
                     .count();
                 for quorum in 1..=incoming + 1 {
-                    let mut candidate = base.graph.clone();
+                    let mut candidate = family(choice_count, forwarding, independent_count).graph;
                     candidate.nodes[base.terminal.as_usize()].join = Join::Quorum(quorum as u32);
                     let expected = oracle_accepts(&base, quorum);
                     assert_eq!(
@@ -144,63 +197,19 @@ fn choice_quorum_check_matches_independent_arm_enumeration() {
 }
 
 #[test]
+fn empty_choice_family_matches_independent_arm_enumeration() {
+    let base = family(0, false, 0);
+    let expected = oracle_accepts(&base, 1);
+    assert_eq!(check(base.graph).is_ok(), expected);
+}
+
+#[test]
 fn shared_root_choices_cannot_satisfy_two_correlated_merges() {
-    let mut graph = Graph {
-        nodes: Vec::new(),
-        edges: Vec::new(),
-        scopes: vec![Default::default()],
-        entries: Vec::new(),
-        finish: None,
-    };
-    let root = add_node(&mut graph, "root".to_owned(), Join::All);
-    let a0 = add_node(&mut graph, "a0".to_owned(), Join::All);
-    let a1 = add_node(&mut graph, "a1".to_owned(), Join::All);
-    let b0 = add_node(&mut graph, "b0".to_owned(), Join::All);
-    let b1 = add_node(&mut graph, "b1".to_owned(), Join::All);
-    let m0 = add_node(&mut graph, "m0".to_owned(), Join::All);
-    let m1 = add_node(&mut graph, "m1".to_owned(), Join::All);
-    let terminal = add_node(&mut graph, "terminal".to_owned(), Join::Quorum(2));
-    graph.entries.push(root);
-    let a0_edge = add_edge(&mut graph, root, a0);
-    let a1_edge = add_edge(&mut graph, root, a1);
-    let b0_edge = add_edge(&mut graph, root, b0);
-    let b1_edge = add_edge(&mut graph, root, b1);
-    for (edge, name) in [
-        (a0_edge, "params.a0"),
-        (a1_edge, "params.a1"),
-        (b0_edge, "params.b0"),
-        (b1_edge, "params.b1"),
-    ] {
-        graph.edges[edge.as_usize()].when = Some(name.to_owned());
-    }
-    graph.nodes[root.as_usize()].groups = vec![
-        Group::first(vec![a0_edge, a1_edge]),
-        Group::first(vec![b0_edge, b1_edge]),
-    ];
-    let a0_m0 = add_edge(&mut graph, a0, m0);
-    let a1_m1 = add_edge(&mut graph, a1, m1);
-    let b0_m0 = add_edge(&mut graph, b0, m0);
-    let b1_m1 = add_edge(&mut graph, b1, m1);
-    for (node, edge) in [(a0, a0_m0), (a1, a1_m1), (b0, b0_m0), (b1, b1_m1)] {
-        graph.nodes[node.as_usize()]
-            .groups
-            .push(Group::first(vec![edge]));
-    }
-    let m0_terminal = add_edge(&mut graph, m0, terminal);
-    let m1_terminal = add_edge(&mut graph, m1, terminal);
-    graph.nodes[m0.as_usize()]
-        .groups
-        .push(Group::first(vec![m0_terminal]));
-    graph.nodes[m1.as_usize()]
-        .groups
-        .push(Group::first(vec![m1_terminal]));
-    graph.finish = Some(terminal);
-    let impossible = check(graph.clone()).expect_err("correlated choices cannot reach both merges");
+    let impossible = check(shared_root_graph(2)).expect_err("correlated choices cannot reach both merges");
     assert!(
         impossible
             .iter()
             .any(|issue| issue.code == "ImpossibleJoin")
     );
-    graph.nodes[terminal.as_usize()].join = Join::Quorum(1);
-    assert!(check(graph).is_ok());
+    assert!(check(shared_root_graph(1)).is_ok());
 }

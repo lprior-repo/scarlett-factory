@@ -86,9 +86,9 @@ fn field<'a>(o: &'a serde_json::Map<String, Value>, n: &str) -> Result<&'a Value
     o.get(n).ok_or_else(|| format!("missing {n}"))
 }
 fn parse_case(line: &str) -> Result<(String, String, String, Value, Value), String> {
-    let root: Value = serde_json::from_str(line).map_err(|_| "invalid json".to_owned())?;
+    let mut root: Value = serde_json::from_str(line).map_err(|_| "invalid json".to_owned())?;
     let o = root
-        .as_object()
+        .as_object_mut()
         .ok_or_else(|| "case must be an object".to_owned())?;
     if o.len() != 5
         || !o.contains_key("id")
@@ -106,8 +106,9 @@ fn parse_case(line: &str) -> Result<(String, String, String, Value, Value), Stri
     if field(o, "kind")?.as_str() != Some("expr") {
         return Err("kind must be expr".into());
     }
-    let input = field(o, "input")?
-        .as_object()
+    let input = o
+        .get_mut("input")
+        .and_then(Value::as_object_mut)
         .ok_or_else(|| "input must be an object".to_owned())?;
     let declared = input
         .get("function")
@@ -159,32 +160,41 @@ fn parse_case(line: &str) -> Result<(String, String, String, Value, Value), Stri
         {
             return Err("invalid input values".into());
         }
-        let context = field(input, "context")?.clone();
-        let mut context = if let Some(statics) = context.get("statics") {
-            let mut flat = statics
-                .as_object()
-                .cloned()
-                .ok_or_else(|| "statics must be object".to_owned())?;
-            if let Some(token) = context.get("token") {
-                flat.insert("token".into(), token.clone());
+        let mut context = input
+            .remove("context")
+            .ok_or_else(|| "missing context".to_owned())?;
+        let mut context = if let Some(statics) = context
+            .as_object_mut()
+            .and_then(|object| object.remove("statics"))
+        {
+            let mut flat = match statics {
+                Value::Object(object) => object,
+                _ => return Err("statics must be object".to_owned()),
+            };
+            if let Some(token) = context
+                .as_object_mut()
+                .and_then(|object| object.remove("token"))
+            {
+                flat.insert("token".into(), token);
             }
             Value::Object(flat)
         } else {
             context
         };
-        if let Some(args) = input.get("args") {
+        if let Some(args) = input.remove("args") {
             context
                 .as_object_mut()
                 .ok_or_else(|| "context must be object".to_owned())?
-                .insert("params".into(), args.clone());
+                .insert("params".into(), args);
         }
         (source, context)
     } else {
         if input.len() != 2 || !input.contains_key("args") {
             return Err("invalid input shape".into());
         }
-        let args = field(input, "args")?
-            .as_array()
+        let args = input
+            .get("args")
+            .and_then(Value::as_array)
             .ok_or_else(|| "args must be a list".to_owned())?;
         let helper = declared
             .as_deref()
@@ -207,7 +217,9 @@ fn parse_case(line: &str) -> Result<(String, String, String, Value, Value), Stri
     if function.is_empty() || source_function(&source) != Some(function.as_str()) {
         return Err("source function does not match declared function".into());
     }
-    let expected = field(o, "expected")?.clone();
+    let expected = o
+        .remove("expected")
+        .ok_or_else(|| "missing expected".to_owned())?;
     let e = expected
         .as_object()
         .ok_or_else(|| "expected must be an object".to_owned())?;
@@ -249,7 +261,7 @@ fn main() -> Result<(), String> {
                     line_no + 1
                 ));
             }
-            *excluded.entry(function.clone()).or_default() += 1;
+            *excluded.entry(function).or_default() += 1;
             continue;
         }
         let actual = parse(&source).and_then(|e| Program::compile(&e)?.evaluate(&context));
@@ -263,19 +275,19 @@ fn main() -> Result<(), String> {
             (Err(e), _, Some(k)) => error_kind(&e) == k,
             _ => false,
         };
-        let t = totals.entry(function.clone()).or_default();
+        if !ok && mismatches.len() < MAX_MISMATCHES {
+            mismatches.push(format!(
+                "line {} id {} symbol {}",
+                line_no + 1,
+                id,
+                function
+            ));
+        }
+        let t = totals.entry(function).or_default();
         if ok {
             t.0 += 1;
         } else {
             t.1 += 1;
-            if mismatches.len() < MAX_MISMATCHES {
-                mismatches.push(format!(
-                    "line {} id {} symbol {}",
-                    line_no + 1,
-                    id,
-                    function
-                ));
-            }
         }
     }
     if coverage == 0 {

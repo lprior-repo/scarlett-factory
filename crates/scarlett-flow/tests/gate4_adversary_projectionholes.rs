@@ -1,7 +1,7 @@
 use scarlett_flow::check::check;
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Growth, LiveGraph, Node, NodeId};
 
-fn live_base() -> LiveGraph {
+fn live_base() -> Result<LiveGraph, String> {
     let mut unrelated = Node::new("unrelated");
     unrelated.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let mut source = Node::new("source");
@@ -16,7 +16,9 @@ fn live_base() -> LiveGraph {
         finish: Some(NodeId::new(2)),
         ..Graph::default()
     };
-    LiveGraph::new(check(graph).expect("base graph is valid"))
+    Ok(LiveGraph::new(
+        check(graph).map_err(|_| "base graph is invalid".to_owned())?,
+    ))
 }
 
 fn fanout_growth(until: u32) -> Growth {
@@ -55,58 +57,72 @@ fn single_fanout_growth(until: u32, withdraw_nodes: Vec<NodeId>) -> Growth {
 }
 
 #[test]
-fn growth_rejects_future_fanout_until_atomically() {
-    let mut live = live_base();
-    let before_graph = live.graph().clone();
+fn growth_rejects_future_fanout_until_atomically() -> Result<(), String> {
+    let mut live = live_base()?;
+    let before_graph = live_base()?;
     let before_counters = live.counters();
 
-    live.grow(single_fanout_growth(4, vec![]))
-        .expect_err("future fanout until must be rejected");
+    if live.grow(single_fanout_growth(4, vec![])).is_ok() {
+        return Err("future fanout until must be rejected".to_owned());
+    }
 
-    assert_eq!(live.graph(), &before_graph);
+    assert_eq!(live.graph(), before_graph.graph());
     assert_eq!(live.counters(), before_counters);
+    Ok(())
 }
 
 #[test]
-fn growth_rejects_withdrawn_fanout_until_atomically() {
-    let mut live = live_base();
-    let before_graph = live.graph().clone();
+fn growth_rejects_withdrawn_fanout_until_atomically() -> Result<(), String> {
+    let mut live = live_base()?;
+    let before_graph = live_base()?;
     let before_counters = live.counters();
 
-    live.grow(single_fanout_growth(2, vec![NodeId::new(2)]))
-        .expect_err("withdrawn fanout until must be rejected");
+    if live
+        .grow(single_fanout_growth(2, vec![NodeId::new(2)]))
+        .is_ok()
+    {
+        return Err("withdrawn fanout until must be rejected".to_owned());
+    }
 
-    assert_eq!(live.graph(), &before_graph);
+    assert_eq!(live.graph(), before_graph.graph());
     assert_eq!(live.counters(), before_counters);
+    Ok(())
 }
 
 #[test]
-fn growth_preserves_fanout_until_across_lower_withdrawal() {
-    let mut live = live_base();
+fn growth_preserves_fanout_until_across_lower_withdrawal() -> Result<(), String> {
+    let mut live = live_base()?;
 
     live.grow(fanout_growth(4))
-        .expect("valid fanout keeps its original until id");
+        .map_err(|_| "valid fanout keeps its original until id".to_owned())?;
 
     assert!(!live.active(NodeId::new(0)));
     assert!(live.active(NodeId::new(3)));
     assert!(live.active(NodeId::new(4)));
     assert_eq!(
-        live.graph().nodes[3].fanout.as_ref().unwrap().until,
+        live.graph().nodes[3]
+            .fanout
+            .as_ref()
+            .ok_or_else(|| "fanout is missing".to_owned())?
+            .until,
         Some(NodeId::new(4))
     );
+    Ok(())
 }
 
 #[test]
-fn growth_rejects_nonexistent_fanout_until_after_projection() {
-    let mut live = live_base();
+fn growth_rejects_nonexistent_fanout_until_after_projection() -> Result<(), String> {
+    let mut live = live_base()?;
     let before = live.counters();
 
-    let errors = live
-        .grow(fanout_growth(5))
-        .expect_err("projection must reject a nonexistent until id");
+    let errors = match live.grow(fanout_growth(5)) {
+        Ok(_) => return Err("projection must reject a nonexistent until id".to_owned()),
+        Err(errors) => errors,
+    };
 
     assert!(errors.iter().any(|issue| issue.code == "UnknownNode"));
     assert_eq!(live.counters(), before);
     assert!(live.active(NodeId::new(0)));
     assert!(!live.active(NodeId::new(3)));
+    Ok(())
 }

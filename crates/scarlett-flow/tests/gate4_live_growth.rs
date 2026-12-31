@@ -79,7 +79,7 @@ fn grow_with_entries_rejects_invalid_duplicate_and_active_entries_atomically() {
 
     for entries in cases {
         let mut live = live_graph();
-        let before_graph = live.graph().clone();
+        let before_graph = linear_graph();
         let before_counters = live.counters();
         let before_active = [live.active(NodeId::new(0)), live.active(NodeId::new(1))];
 
@@ -142,7 +142,7 @@ fn successful_growth_adds_parallel_path_and_advances_counters() {
 #[test]
 fn duplicate_name_rejection_preserves_graph_and_active_views() {
     let mut live = live_graph();
-    let before_graph = live.graph().clone();
+    let before_graph = linear_graph();
     let before_counters = live.counters();
     let before_active = [live.active(NodeId::new(0)), live.active(NodeId::new(1))];
     let before_edges = [
@@ -177,7 +177,7 @@ fn duplicate_name_rejection_preserves_graph_and_active_views() {
 #[test]
 fn dangling_edge_rejection_preserves_graph_and_active_views() {
     let mut live = live_graph();
-    let before_graph = live.graph().clone();
+    let before_graph = linear_graph();
     let before_counters = live.counters();
     let before_active = [live.active(NodeId::new(0)), live.active(NodeId::new(1))];
     let before_edges = [live.edge_active(EdgeId::new(0))];

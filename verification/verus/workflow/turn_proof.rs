@@ -286,6 +286,53 @@ pub proof fn withdrawal_cannot_reenable_firing(
     assert(withdrawn(s, n, g).fired.contains((n, g)));
 }
 
+pub open spec fn matches_through(expected: Seq<Seq<u8>>, stored: Seq<Seq<u8>>, end: int) -> bool {
+    0 <= end <= expected.len()
+        && end <= stored.len()
+        && forall |i:int| 0 <= i < end ==> #[trigger] expected[i] == stored[i]
+}
+
+pub proof fn resume_prefix_at_any_record(
+    generated: Seq<Seq<u8>>,
+    persisted: Seq<Seq<u8>>,
+    cut: int,
+)
+    requires
+        matches_through(generated, persisted, cut),
+    ensures
+        persisted.subrange(0, cut) + generated.subrange(cut, generated.len() as int) == generated,
+{
+    let prefix = persisted.subrange(0, cut);
+    let pending = generated.subrange(cut, generated.len() as int);
+    assert(prefix + pending =~= generated);
+}
+
+pub proof fn divergence_survives_every_earlier_snapshot(
+    generated: Seq<Seq<u8>>,
+    persisted: Seq<Seq<u8>>,
+    cut: int,
+    difference: int,
+)
+    requires
+        matches_through(generated, persisted, difference),
+        0 <= cut <= difference,
+        difference < generated.len(),
+        difference < persisted.len(),
+        generated[difference] != persisted[difference],
+    ensures
+        !matches_through(generated, persisted, difference + 1),
+        matches_through(generated.subrange(cut, generated.len() as int),
+            persisted.subrange(cut, persisted.len() as int), difference - cut),
+        generated.subrange(cut, generated.len() as int)[difference - cut]
+            != persisted.subrange(cut, persisted.len() as int)[difference - cut],
+{
+    let expected = generated.subrange(cut, generated.len() as int);
+    let actual = persisted.subrange(cut, persisted.len() as int);
+    assert forall |i:int| 0 <= i < difference - cut implies #[trigger] expected[i] == actual[i] by {
+        assert(generated[cut + i] == persisted[cut + i]);
+    }
+}
+
 }
 
 fn main() {}

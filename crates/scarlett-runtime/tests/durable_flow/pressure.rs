@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    inbox, runs,
+    inbox,
     types::{Lease, QueuedStep, Record, Repeat, Save},
     writer::{Receipt, Writer},
 };
@@ -12,7 +12,7 @@ async fn start(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
 }
 
 async fn start_for(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, project, key, "{}", 1, "{\"input\":1}", None).await
+    crate::seed_run(pool, project, key, "{}", 1, "{\"input\":1}", None).await
 }
 
 async fn leased(pool: &PgPool, run_id: Uuid) -> Result<Lease, sqlx::Error> {

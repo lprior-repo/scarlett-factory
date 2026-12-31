@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::rc::Rc;
 
 use crate::ids::{EdgeId, NodeId, ScopeId};
 
@@ -54,7 +55,7 @@ pub struct Node {
     pub scope: ScopeId,
     pub kind: String,
     #[serde(default = "default_config", skip_serializing_if = "is_default_config")]
-    pub config: Value,
+    pub config: Rc<Value>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub join: Join,
     #[serde(rename = "if", default, skip_serializing_if = "Option::is_none")]
@@ -82,11 +83,11 @@ pub struct Node {
     pub splice: Permission,
 }
 
-fn default_config() -> Value {
-    Value::Object(serde_json::Map::new())
+fn default_config() -> Rc<Value> {
+    Rc::new(Value::Object(serde_json::Map::new()))
 }
 
-fn is_default_config(value: &Value) -> bool {
+fn is_default_config(value: &Rc<Value>) -> bool {
     value == &default_config()
 }
 
@@ -103,6 +104,10 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl Node {
+    pub(crate) fn literal_setting(&self, name: &str) -> bool {
+        self.kind == "workflow" && name == "workflow"
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),

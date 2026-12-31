@@ -101,6 +101,32 @@ pub async fn send(
     body: &str,
 ) -> Result<bool, sqlx::Error> {
     super::inbox::validate_external_key(key)?;
+    send_scoped(pool, project, run, key, body).await
+}
+
+pub async fn send_external(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    key: &str,
+    body: &str,
+) -> Result<bool, sqlx::Error> {
+    if key.is_empty()
+        || key.len() > super::inbox::MAX_DEDUPE_KEY - "external:".len()
+        || key.contains('\0')
+    {
+        return Err(sqlx::Error::Protocol("invalid external dedupe key".into()));
+    }
+    send_scoped(pool, project, run, &format!("external:{key}"), body).await
+}
+
+async fn send_scoped(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    key: &str,
+    body: &str,
+) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let scoped = sqlx::query_scalar::<_, Uuid>(
         "SELECT run_id FROM flow.run

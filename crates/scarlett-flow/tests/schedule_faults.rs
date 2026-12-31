@@ -1,5 +1,5 @@
 use scarlett_flow::simulation::{
-    Fault, FaultKind, FaultSchedule, Simulation, Trace, campaign, replay, shrink_trace,
+    campaign, replay, shrink_trace, Fault, FaultKind, FaultSchedule, Simulation, Trace,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -9,7 +9,7 @@ enum Delivery {
     Ack { worker: u8, attempt: u8 },
 }
 
-fn seeded_trace(seed: u64) -> (FaultSchedule, Trace<Delivery>) {
+fn seeded_trace(seed: u64) -> Result<(FaultSchedule, Trace<Delivery>), String> {
     let mut simulation = Simulation::new(seed);
     let schedule = simulation
         .fault_schedule(
@@ -22,7 +22,7 @@ fn seeded_trace(seed: u64) -> (FaultSchedule, Trace<Delivery>) {
                 FaultKind::Reorder,
             ],
         )
-        .expect("non-empty fault kinds produce a schedule");
+        .ok_or_else(|| "non-empty fault kinds produce a schedule".to_owned())?;
     let mut trace = Trace::new(Vec::new());
     for worker in 0..3 {
         trace.push(Delivery::Worker { worker, attempt: 0 });
@@ -30,7 +30,7 @@ fn seeded_trace(seed: u64) -> (FaultSchedule, Trace<Delivery>) {
         trace.push(Delivery::Worker { worker, attempt: 1 });
         trace.push(Delivery::Ack { worker, attempt: 1 });
     }
-    (schedule, trace)
+    Ok((schedule, trace))
 }
 
 fn apply_delivery(state: Vec<(u8, u8)>, delivery: &Delivery) -> Result<Vec<(u8, u8)>, String> {
@@ -65,46 +65,44 @@ fn apply_delivery(state: Vec<(u8, u8)>, delivery: &Delivery) -> Result<Vec<(u8, 
 }
 
 #[test]
-fn seeded_multi_worker_schedule_replays_in_trace_order() {
-    let (schedule, trace) = seeded_trace(0x5eed);
-    assert!(
-        schedule
-            .faults()
-            .windows(2)
-            .all(|pair| pair[0].step <= pair[1].step)
-    );
+fn seeded_multi_worker_schedule_replays_in_trace_order() -> Result<(), String> {
+    let (schedule, trace) = seeded_trace(0x5eed)?;
+    assert!(schedule
+        .faults()
+        .windows(2)
+        .all(|pair| pair[0].step <= pair[1].step));
     let replayed = replay(trace.events(), Vec::new(), apply_delivery)
-        .expect("the intact multi-worker trace is replayable");
+        .map_err(|error| format!("the intact multi-worker trace is replayable: {error:?}"))?;
     assert_eq!(replayed.len(), 6);
     assert_eq!(replayed[0], (0, 0));
     assert_eq!(replayed[5], (2, 1));
+    Ok(())
 }
 
 #[test]
-fn fault_schedule_preserves_distinct_seed_decisions() {
-    let (first_schedule, _) = seeded_trace(41);
-    let (second_schedule, _) = seeded_trace(42);
+fn fault_schedule_preserves_distinct_seed_decisions() -> Result<(), String> {
+    let (first_schedule, _) = seeded_trace(41)?;
+    let (second_schedule, _) = seeded_trace(42)?;
     let mut first = Simulation::new(41);
     let mut second = Simulation::new(42);
     assert_ne!(first.next(), second.next());
-    assert!(
-        first_schedule
-            .faults()
-            .iter()
-            .chain(second_schedule.faults())
-            .all(|fault| matches!(
-                fault.kind,
-                FaultKind::Crash
-                    | FaultKind::Delay
-                    | FaultKind::Drop
-                    | FaultKind::Duplicate
-                    | FaultKind::Reorder
-            ))
-    );
+    assert!(first_schedule
+        .faults()
+        .iter()
+        .chain(second_schedule.faults())
+        .all(|fault| matches!(
+            fault.kind,
+            FaultKind::Crash
+                | FaultKind::Delay
+                | FaultKind::Drop
+                | FaultKind::Duplicate
+                | FaultKind::Reorder
+        )));
+    Ok(())
 }
 
 #[test]
-fn replay_stops_at_first_faulted_delivery() {
+fn replay_stops_at_first_faulted_delivery() -> Result<(), String> {
     let trace = [
         Delivery::Worker {
             worker: 0,
@@ -123,13 +121,17 @@ fn replay_stops_at_first_faulted_delivery() {
             attempt: 1,
         },
     ];
-    let error = replay(&trace, Vec::new(), apply_delivery).expect_err("out-of-order ack must fail");
+    let error = match replay(&trace, Vec::new(), apply_delivery) {
+        Ok(_) => return Err("out-of-order ack must fail".to_owned()),
+        Err(error) => error,
+    };
     assert_eq!(error.index, 2);
     assert!(error.message.contains("ack without delivery"));
+    Ok(())
 }
 
 #[test]
-fn shrinking_delivery_failure_keeps_crash_and_timer_boundary() {
+fn shrinking_delivery_failure_keeps_crash_and_timer_boundary() -> Result<(), String> {
     let trace = vec![
         Delivery::Worker {
             worker: 0,
@@ -181,8 +183,10 @@ fn shrinking_delivery_failure_keeps_crash_and_timer_boundary() {
                 )
             })
     });
-    let error = replay(&shrunk.trace, Vec::new(), apply_delivery)
-        .expect_err("shrinking must preserve the missing delivery failure");
+    let error = match replay(&shrunk.trace, Vec::new(), apply_delivery) {
+        Ok(_) => return Err("shrinking must preserve the missing delivery failure".to_owned()),
+        Err(error) => error,
+    };
     assert_eq!(error.index, 3);
     assert!(error.message.contains("ack without delivery"));
     assert!(shrunk.trace.iter().any(|event| matches!(
@@ -200,17 +204,20 @@ fn shrinking_delivery_failure_keeps_crash_and_timer_boundary() {
         }
     )));
     assert!(shrunk.trace.len() < trace.len());
+    Ok(())
 }
 
 #[test]
-fn campaign_visits_each_seed_once() {
+fn campaign_visits_each_seed_once() -> Result<(), String> {
     let mut seeds = Vec::new();
-    campaign(|simulation| seeds.push(simulation.seed()), 100, 4).expect("campaign has work");
+    campaign(|simulation| seeds.push(simulation.seed()), 100, 4)
+        .map_err(|error| format!("campaign has work: {error:?}"))?;
     assert_eq!(seeds, vec![100, 101, 102, 103]);
+    Ok(())
 }
 
 #[test]
-fn explicit_schedule_orders_crash_timer_and_delivery_faults() {
+fn explicit_schedule_orders_crash_timer_and_delivery_faults() -> Result<(), String> {
     let schedule = FaultSchedule::new(vec![
         Fault {
             step: 8,
@@ -229,4 +236,5 @@ fn explicit_schedule_orders_crash_timer_and_delivery_faults() {
     assert_eq!(schedule.at(5), Some(FaultKind::Drop));
     assert_eq!(schedule.at(8), Some(FaultKind::Delay));
     assert_eq!(schedule.at(7), None);
+    Ok(())
 }

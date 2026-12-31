@@ -11,29 +11,37 @@ impl LiveGraph {
 
     pub fn grow_with_entries(
         &mut self,
-        mut growth: Growth,
+        growth: Growth,
         entries: Vec<NodeId>,
     ) -> Result<(), Vec<Issue>> {
+        self.grow_reversible(growth, entries).map(|_| ())
+    }
+
+    pub(crate) fn grow_reversible(
+        &mut self,
+        mut growth: Growth,
+        entries: Vec<NodeId>,
+    ) -> Result<LiveGraph, Vec<Issue>> {
         crate::check::bound_configs(&mut growth.nodes)?;
-        let mut staged = self.graph.clone();
-        let mut withdrawn_nodes = self.withdrawn_nodes.clone();
-        let mut withdrawn_edges = self.withdrawn_edges.clone();
+        let mut staged = self.graph.to_owned();
+        let mut withdrawn_nodes = self.withdrawn_nodes.to_owned();
+        let mut withdrawn_edges = self.withdrawn_edges.to_owned();
         let mut errors = Vec::new();
 
         for id in growth.withdraw_nodes {
             let index = id.as_usize();
             if index >= staged.nodes.len() {
                 errors.push(Issue::new("UnknownNode", Some(id)));
-            } else if !withdrawn_nodes[index] {
-                withdrawn_nodes[index] = true;
+            } else if let Some(withdrawn) = withdrawn_nodes.get_mut(index) {
+                *withdrawn = true;
             }
         }
         for id in growth.withdraw_edges {
             let index = id.as_usize();
             if index >= staged.edges.len() {
                 errors.push(Issue::new("UnknownEdge", None));
-            } else if !withdrawn_edges[index] {
-                withdrawn_edges[index] = true;
+            } else if let Some(withdrawn) = withdrawn_edges.get_mut(index) {
+                *withdrawn = true;
             }
         }
         if !errors.is_empty() {
@@ -65,7 +73,11 @@ impl LiveGraph {
         }
 
         for (offset, edge) in growth.edges.iter().enumerate() {
-            let Some(expected) = edge_base.checked_add(offset as u32) else {
+            let Some(offset) = u32::try_from(offset).ok() else {
+                errors.push(Issue::new("EdgeLimit", None));
+                continue;
+            };
+            let Some(expected) = edge_base.checked_add(offset) else {
                 errors.push(Issue::new("EdgeLimit", None));
                 continue;
             };
@@ -77,8 +89,8 @@ impl LiveGraph {
             let total_nodes = staged.nodes.len().saturating_add(growth.nodes.len());
             if from >= total_nodes || to >= total_nodes {
                 errors.push(Issue::new("UnknownNode", Some(edge.from)));
-            } else if (from < withdrawn_nodes.len() && withdrawn_nodes[from])
-                || (to < withdrawn_nodes.len() && withdrawn_nodes[to])
+            } else if withdrawn_nodes.get(from).copied().unwrap_or(false)
+                || withdrawn_nodes.get(to).copied().unwrap_or(false)
             {
                 errors.push(Issue::new("InvalidEdge", Some(edge.from)));
             }
@@ -89,7 +101,7 @@ impl LiveGraph {
                     let index = until.as_usize();
                     if index >= staged.nodes.len().saturating_add(growth.nodes.len()) {
                         errors.push(Issue::new("UnknownNode", Some(until)));
-                    } else if index < withdrawn_nodes.len() && withdrawn_nodes[index] {
+                    } else if withdrawn_nodes.get(index).copied().unwrap_or(false) {
                         errors.push(Issue::new("InvalidRegion", Some(until)));
                     }
                 }
@@ -109,14 +121,25 @@ impl LiveGraph {
                         if edge.as_usize() >= staged.edges.len().saturating_add(growth.edges.len())
                         {
                             errors.push(Issue::new("UnknownEdge", None));
-                        } else if edge.as_usize() < withdrawn_edges.len()
-                            && withdrawn_edges[edge.as_usize()]
+                        } else if withdrawn_edges
+                            .get(edge.as_usize())
+                            .copied()
+                            .unwrap_or(false)
                         {
                             errors.push(Issue::new("InvalidEdge", None));
                         } else if edge.as_usize() < staged.edges.len() {
-                            let existing = &staged.edges[edge.as_usize()];
-                            if withdrawn_nodes[existing.from.as_usize()]
-                                || withdrawn_nodes[existing.to.as_usize()]
+                            let Some(existing) = staged.edges.get(edge.as_usize()) else {
+                                errors.push(Issue::new("UnknownEdge", None));
+                                continue;
+                            };
+                            if withdrawn_nodes
+                                .get(existing.from.as_usize())
+                                .copied()
+                                .unwrap_or(false)
+                                || withdrawn_nodes
+                                    .get(existing.to.as_usize())
+                                    .copied()
+                                    .unwrap_or(false)
                             {
                                 errors.push(Issue::new("InvalidEdge", None));
                             }
@@ -126,13 +149,15 @@ impl LiveGraph {
             }
         }
         for (index, node) in staged.nodes.iter().enumerate() {
-            if withdrawn_nodes[index] {
+            if withdrawn_nodes.get(index).copied().unwrap_or(false) {
                 continue;
             }
             if let Some(fanout) = &node.fanout {
                 if let Some(until) = fanout.until {
                     let target = until.as_usize();
-                    if target >= staged.nodes.len() || withdrawn_nodes[target] {
+                    if target >= staged.nodes.len()
+                        || withdrawn_nodes.get(target).copied().unwrap_or(false)
+                    {
                         errors.push(Issue::new("InvalidRegion", Some(NodeId::new(index as u32))));
                     }
                 }
@@ -143,12 +168,12 @@ impl LiveGraph {
             .entries
             .iter()
             .copied()
-            .filter(|id| !withdrawn_nodes[id.as_usize()])
+            .filter(|id| !withdrawn_nodes.get(id.as_usize()).copied().unwrap_or(false))
             .collect::<Vec<_>>();
         for id in entries {
             let index = id.as_usize();
             if index >= staged.nodes.len().saturating_add(growth.nodes.len())
-                || index < withdrawn_nodes.len() && withdrawn_nodes[index]
+                || withdrawn_nodes.get(index).copied().unwrap_or(false)
                 || requested_entries.contains(&id)
             {
                 errors.push(Issue::new("InvalidEntry", Some(id)));
@@ -179,7 +204,11 @@ impl LiveGraph {
         staged.scopes.extend(growth.scopes);
         staged.nodes.extend(growth.nodes);
         for (offset, mut edge) in growth.edges.into_iter().enumerate() {
-            let id_value = edge_base.checked_add(offset as u32);
+            let Some(offset) = u32::try_from(offset).ok() else {
+                errors.push(Issue::new("EdgeLimit", None));
+                break;
+            };
+            let id_value = edge_base.checked_add(offset);
             let Some(id_value) = id_value else {
                 errors.push(Issue::new("EdgeLimit", None));
                 break;
@@ -199,27 +228,35 @@ impl LiveGraph {
                 errors.push(Issue::new("UnknownNode", Some(edge.from)));
                 continue;
             }
-            let owned = staged.nodes[source]
-                .groups
-                .iter()
-                .flat_map(|group| group.tiers.iter())
-                .flat_map(|tier| tier.edges.iter())
-                .any(|candidate| *candidate == edge.id);
+            let owned = staged
+                .nodes
+                .get(source)
+                .map(|node| {
+                    node.groups
+                        .iter()
+                        .flat_map(|group| group.tiers.iter())
+                        .flat_map(|tier| tier.edges.iter())
+                        .any(|candidate| *candidate == edge.id)
+                })
+                .unwrap_or(false);
             if !owned {
-                staged.nodes[source]
-                    .groups
-                    .push(Group::first(vec![edge.id]));
+                if let Some(node) = staged.nodes.get_mut(source) {
+                    node.groups.push(Group::first(vec![edge.id]));
+                }
             }
         }
+        let edge_data = staged.edges.to_owned();
         for node in &mut staged.nodes {
             for group in &mut node.groups {
                 for tier in &mut group.tiers {
                     tier.edges.retain(|edge| {
                         let index = edge.as_usize();
-                        index < staged.edges.len()
-                            && !withdrawn_edges[index]
-                            && !withdrawn_nodes[staged.edges[index].from.as_usize()]
-                            && !withdrawn_nodes[staged.edges[index].to.as_usize()]
+                        let Some(existing) = edge_data.get(index) else {
+                            return false;
+                        };
+                        !withdrawn_edges.get(index).copied().unwrap_or(false)
+                            && !withdrawn_nodes.get(existing.from.as_usize()).copied().unwrap_or(false)
+                            && !withdrawn_nodes.get(existing.to.as_usize()).copied().unwrap_or(false)
                     });
                 }
                 group.tiers.retain(|tier| !tier.edges.is_empty());
@@ -246,18 +283,56 @@ impl LiveGraph {
         let (_, programs) = checked.into_parts();
 
         staged.entries = requested_entries;
-        self.graph = staged;
-        self.programs = programs;
-        self.withdrawn_nodes = withdrawn_nodes;
-        self.withdrawn_edges = withdrawn_edges;
-        self.next_node = node_base + (self.graph.nodes.len() - node_base as usize) as u32;
-        self.next_edge = edge_base + (self.graph.edges.len() - edge_base as usize) as u32;
-        self.next_scope = scope_base + (self.graph.scopes.len() - scope_base as usize) as u32;
-        Ok(())
+        let Some(node_delta) = staged
+            .nodes
+            .len()
+            .checked_sub(node_base as usize)
+            .and_then(|value| u32::try_from(value).ok())
+        else {
+            return Err(vec![Issue::new("NodeLimit", None)]);
+        };
+        let Some(next_node) = node_base.checked_add(node_delta)
+        else {
+            return Err(vec![Issue::new("NodeLimit", None)]);
+        };
+        let Some(edge_delta) = staged
+            .edges
+            .len()
+            .checked_sub(edge_base as usize)
+            .and_then(|value| u32::try_from(value).ok())
+        else {
+            return Err(vec![Issue::new("EdgeLimit", None)]);
+        };
+        let Some(next_edge) = edge_base.checked_add(edge_delta)
+        else {
+            return Err(vec![Issue::new("EdgeLimit", None)]);
+        };
+        let Some(scope_delta) = staged
+            .scopes
+            .len()
+            .checked_sub(scope_base as usize)
+            .and_then(|value| u32::try_from(value).ok())
+        else {
+            return Err(vec![Issue::new("ScopeLimit", None)]);
+        };
+        let Some(next_scope) = scope_base.checked_add(scope_delta)
+        else {
+            return Err(vec![Issue::new("ScopeLimit", None)]);
+        };
+        let previous = LiveGraph {
+            graph: std::mem::replace(&mut self.graph, staged),
+            programs: std::mem::replace(&mut self.programs, programs),
+            withdrawn_nodes: std::mem::replace(&mut self.withdrawn_nodes, withdrawn_nodes),
+            withdrawn_edges: std::mem::replace(&mut self.withdrawn_edges, withdrawn_edges),
+            next_node: std::mem::replace(&mut self.next_node, next_node),
+            next_edge: std::mem::replace(&mut self.next_edge, next_edge),
+            next_scope: std::mem::replace(&mut self.next_scope, next_scope),
+        };
+        Ok(previous)
     }
 }
 
-fn project_active_with_entries(
+pub(super) fn project_active_with_entries(
     graph: &Graph,
     withdrawn_nodes: &[bool],
     withdrawn_edges: &[bool],
@@ -266,9 +341,11 @@ fn project_active_with_entries(
     let mut node_map = vec![None; graph.nodes.len()];
     let mut nodes = Vec::new();
     for (index, node) in graph.nodes.iter().enumerate() {
-        if !withdrawn_nodes[index] {
-            node_map[index] = Some(NodeId::new(nodes.len() as u32));
-            nodes.push(node.clone());
+        if !withdrawn_nodes.get(index).copied().unwrap_or(false) {
+            if let Some(mapped) = node_map.get_mut(index) {
+                *mapped = Some(NodeId::new(nodes.len() as u32));
+            }
+            nodes.push(node.to_owned());
         }
     }
     let mut edge_map = vec![None; graph.edges.len()];
@@ -279,24 +356,34 @@ fn project_active_with_entries(
         if from_index >= graph.nodes.len() || to_index >= graph.nodes.len() {
             return Err(vec![Issue::new("UnknownNode", Some(edge.from))]);
         }
-        if withdrawn_edges[index] || withdrawn_nodes[from_index] || withdrawn_nodes[to_index] {
+        if withdrawn_edges.get(index).copied().unwrap_or(false)
+            || withdrawn_nodes.get(from_index).copied().unwrap_or(false)
+            || withdrawn_nodes.get(to_index).copied().unwrap_or(false)
+        {
             continue;
         }
-        let (Some(from), Some(to)) = (node_map[from_index], node_map[to_index]) else {
+        let (Some(from), Some(to)) = (
+            node_map.get(from_index).copied().flatten(),
+            node_map.get(to_index).copied().flatten(),
+        ) else {
             continue;
         };
-        edge_map[index] = Some(EdgeId::new(edges.len() as u32));
-        let mut copy = edge.clone();
+        if let Some(mapped) = edge_map.get_mut(index) {
+            *mapped = Some(EdgeId::new(edges.len() as u32));
+        }
+        let mut copy = edge.to_owned();
         copy.id = EdgeId::new(edges.len() as u32);
         copy.from = from;
         copy.to = to;
         edges.push(copy);
     }
     for (old, node) in graph.nodes.iter().enumerate() {
-        let Some(new_id) = node_map[old] else {
+        let Some(new_id) = node_map.get(old).copied().flatten() else {
             continue;
         };
-        let target = &mut nodes[new_id.as_usize()];
+        let Some(target) = nodes.get_mut(new_id.as_usize()) else {
+            return Err(vec![Issue::new("UnknownNode", Some(new_id))]);
+        };
         target.scope = node.scope;
         if let Some(fanout) = &mut target.fanout {
             fanout.until = fanout
@@ -307,7 +394,7 @@ fn project_active_with_entries(
             .groups
             .iter()
             .filter_map(|group| {
-                let mut copy = group.clone();
+                let mut copy = group.to_owned();
                 for tier in &mut copy.tiers {
                     tier.edges.retain(|edge| {
                         edge_map
@@ -316,7 +403,7 @@ fn project_active_with_entries(
                             .is_some()
                     });
                     for edge in &mut tier.edges {
-                        *edge = edge_map[edge.as_usize()]?;
+                        *edge = edge_map.get(edge.as_usize()).copied().flatten()?;
                     }
                 }
                 copy.tiers.retain(|tier| !tier.edges.is_empty());
@@ -331,7 +418,7 @@ fn project_active_with_entries(
     let finish = graph
         .finish
         .and_then(|id| node_map.get(id.as_usize()).and_then(|value| *value));
-    let scopes = graph.scopes.clone();
+    let scopes = graph.scopes.to_owned();
     let projected = Graph {
         nodes,
         edges,

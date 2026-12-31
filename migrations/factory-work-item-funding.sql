@@ -100,6 +100,36 @@ ALTER TABLE factory_work_item_funding_tickets
     ADD COLUMN IF NOT EXISTS cost_checked_at timestamptz,
     ADD COLUMN IF NOT EXISTS unknown_at timestamptz;
 
+CREATE OR REPLACE FUNCTION factory_work_item_funding_tickets_settled_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.status = 'settled' THEN
+        IF TG_OP = 'DELETE' THEN
+            RAISE EXCEPTION 'settled funding ticket % cannot be deleted', OLD.ticket_id
+                USING ERRCODE = '23514';
+        END IF;
+
+        IF (to_jsonb(NEW) - ARRAY['settled_reason','provider_requests','cost_checked_at','updated_at'])
+           IS DISTINCT FROM
+           (to_jsonb(OLD) - ARRAY['settled_reason','provider_requests','cost_checked_at','updated_at']) THEN
+            RAISE EXCEPTION 'settled funding ticket % is terminal and immutable', OLD.ticket_id
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS factory_work_item_funding_tickets_settled_guard
+    ON factory_work_item_funding_tickets;
+CREATE TRIGGER factory_work_item_funding_tickets_settled_guard
+    BEFORE UPDATE OR DELETE ON factory_work_item_funding_tickets
+    FOR EACH ROW EXECUTE FUNCTION factory_work_item_funding_tickets_settled_guard();
+
 CREATE TABLE IF NOT EXISTS factory_work_item_funding_reconciliations (
     ticket_id uuid PRIMARY KEY REFERENCES factory_work_item_funding_tickets (ticket_id),
     reserved_microusd bigint NOT NULL,

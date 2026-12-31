@@ -9,11 +9,11 @@ use tokio::sync::Barrier;
 use uuid::Uuid;
 
 async fn start(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, project, key, "{}", 1, "{\"input\":1}", None).await
+    crate::seed_run(pool, project, key, "{}", 1, "{\"input\":1}", None).await
 }
 
 async fn owner(pool: &PgPool, project: &str) -> Result<ShardLease, sqlx::Error> {
-    let shard_id = shard::for_project(project);
+    let shard_id = shard::provision(pool, 1).await?[shard::for_project(project) as usize];
     shard::claim(pool, shard_id, "budget-owner", &[1], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing shard lease".into()))
@@ -67,6 +67,59 @@ async fn count(pool: &PgPool, table: &str, run_id: Uuid) -> Result<i64, sqlx::Er
     .fetch_one(pool)
     .await?;
     row.try_get("n")
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn terminal_settlement_is_logged_once_and_preserves_other_reservations()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = "settlement";
+    let slot = shard::for_project(project);
+    let id = shard::provision(pool, 1).await?[slot as usize];
+    sqlx::query("INSERT INTO flow.budget (project_id,ceiling,reserved) VALUES ($1,20,5)")
+        .bind(project)
+        .execute(pool)
+        .await?;
+    let lease = shard::claim(pool, id, "owner", &[1], 30_000)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let run = runs::start_compiled(pool, project, "paid", "{}", b"{}", 1, "{}", None).await?;
+    let first = view(pool, &lease, run).await?;
+    let mut save = save_for(message(pool, &lease, run).await?, 7);
+    save.steps.clear();
+    assert!(turn::save(pool, &first, &save).await?);
+    assert!(!turn::save(pool, &first, &save).await?);
+    let balances = || {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT reserved, spent FROM flow.budget WHERE project_id = $1",
+        )
+        .bind(project)
+        .fetch_one(pool)
+    };
+    assert_eq!(balances().await?, (12, 0));
+    let last = view(pool, &lease, run).await?;
+    save.applied.clear();
+    save.records[0].body = r#"{"event":"finished"}"#.into();
+    save.finish = Some(("success".into(), "{}".into()));
+    save.reserve = 9;
+    assert!(matches!(turn::save(pool, &last, &save).await,
+        Err(sqlx::Error::Protocol(reason)) if reason == "budget_conflict"));
+    assert_eq!(balances().await?, (12, 0));
+    save.reserve = 3;
+    assert!(turn::save(pool, &last, &save).await?);
+    assert!(!turn::save(pool, &last, &save).await?);
+    assert_eq!(balances().await?, (5, 10));
+    assert_eq!(budget::remaining(pool, project).await?, Some(5));
+    let logged: Vec<i64> = sqlx::query_scalar(
+        "SELECT reserved_microusd FROM flow.record WHERE run_id = $1 ORDER BY first_seq",
+    )
+    .bind(run)
+    .fetch_all(pool)
+    .await?;
+    assert_eq!(logged, [7, 3]);
+    Ok(())
 }
 
 #[tokio::test]
@@ -209,24 +262,24 @@ async fn grouped_same_project_budget_conflict_saves_one_and_refreshes_one()
 
 #[tokio::test]
 #[ignore]
-async fn project_reservation_refreshes_stale_group_owner_after_legacy_reservation()
+async fn project_reservation_refreshes_stale_group_owner_after_direct_save()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let project = "legacy-owner-budget";
+    let project = "direct-owner-budget";
     sqlx::query("INSERT INTO flow.budget (project_id, ceiling, reserved) VALUES ($1, 10, 0)")
         .bind(project)
         .execute(pool)
         .await?;
-    let legacy_run = start(pool, project, "legacy").await?;
+    let direct_run = start(pool, project, "direct").await?;
     let owner_run = start(pool, project, "owner").await?;
     let shard_lease = owner(pool, project).await?;
     let stale_owner_lease = view(pool, &shard_lease, owner_run).await?;
-    let legacy_lease = view(pool, &shard_lease, legacy_run).await?;
-    let legacy_save = save_for(message(pool, &shard_lease, legacy_run).await?, 5);
-    assert!(turn::save(pool, &legacy_lease, &legacy_save).await?);
-    assert_eq!(count(pool, "record", legacy_run).await?, 1);
-    assert_eq!(count(pool, "step", legacy_run).await?, 1);
+    let direct_lease = view(pool, &shard_lease, direct_run).await?;
+    let direct_save = save_for(message(pool, &shard_lease, direct_run).await?, 5);
+    assert!(turn::save(pool, &direct_lease, &direct_save).await?);
+    assert_eq!(count(pool, "record", direct_run).await?, 1);
+    assert_eq!(count(pool, "step", direct_run).await?, 1);
     let reserved =
         sqlx::query_scalar::<_, i64>("SELECT reserved FROM flow.budget WHERE project_id = $1")
             .bind(project)

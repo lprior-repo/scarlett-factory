@@ -10,7 +10,7 @@ async fn start_project(
     project: &str,
     key: &str,
 ) -> Result<(Uuid, scarlett_runtime::flow::store::types::Lease), sqlx::Error> {
-    let run = runs::start(pool, project, key, "{}", 1, "{}", None).await?;
+    let run = crate::seed_run(pool, project, key, "{}", 1, "{}", None).await?;
     let lease = super::lease(pool, run, "unapplied-gap-owner").await?;
     Ok((run, lease))
 }
@@ -103,15 +103,24 @@ async fn delayed_unapplied_row_survives_many_gather_and_apply_batches() -> Resul
 async fn delayed_commit_gap_across_projects_keeps_exact_visible_order() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let first_project = "unapplied-gap-first";
-    let first_shard = shard::for_project(first_project);
+    let first_slot = shard::for_project(first_project);
     let second_project = (0..10_000)
         .map(|index| format!("unapplied-gap-second-{index}"))
-        .find(|project| shard::for_project(project) == first_shard)
+        .find(|project| shard::for_project(project) == first_slot)
         .ok_or_else(|| sqlx::Error::Protocol("could not find same-shard project".into()))?;
     let (first_run, first_lease) = start_project(&db.pool, first_project, "first").await?;
-    let (second_run, _) = start_project(&db.pool, &second_project, "second").await?;
+    let (second_run, second_lease) = start_project(&db.pool, &second_project, "second").await?;
+    assert_eq!(first_lease.shard, second_lease.shard);
     let mut delayed = db.pool.begin().await?;
-    let delayed_id: i64 = sqlx::query_scalar("INSERT INTO flow.inbox (run_id, shard, dedupe_key, body) VALUES ($1, $2, 'gap', $3) RETURNING inbox_id").bind(first_run).bind(first_shard).bind(codec::pack("{\"producer\":\"delayed\"}").map_err(|e| sqlx::Error::Protocol(e.to_string().into()))?).fetch_one(&mut *delayed).await?;
+    let delayed_id: i64 = sqlx::query_scalar(
+        "INSERT INTO flow.inbox (run_id, shard, dedupe_key, body)
+         VALUES ($1, $2, 'gap', $3) RETURNING inbox_id",
+    )
+    .bind(first_run)
+    .bind(first_lease.shard)
+    .bind(codec::pack("{\"producer\":\"delayed\"}")?)
+    .fetch_one(&mut *delayed)
+    .await?;
     for index in 0..3 {
         assert!(
             inbox::send(

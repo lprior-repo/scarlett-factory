@@ -1,6 +1,6 @@
 use scarlett_flow::expr::{evaluate, parse};
 use scarlett_flow::program::Program;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn eval(source: &str) -> Result<Value, String> {
     let expression = parse(source)?;
@@ -24,30 +24,35 @@ fn escaped_paths_remain_literal_string_data() {
 }
 
 #[test]
-fn wrapped_expression_can_contain_escaped_closing_delimiters() {
+fn wrapped_expression_can_contain_escaped_closing_delimiters() -> Result<(), String> {
     let source = r#"${{ concat("left }} \"quoted\"", '右') }}"#;
-    let expression = parse(source).expect("wrapped literal should parse");
-    let program = Program::compile(&expression).expect("parsed expression should compile");
+    let expression = parse(source)?;
+    let program = Program::compile(&expression)?;
     assert_eq!(
         program.evaluate(&json!({})),
         Ok(json!("left }} \"quoted\"右"))
     );
+    Ok(())
 }
 
 #[test]
-fn unterminated_tokens_and_invalid_escapes_are_parse_errors() {
+fn unterminated_tokens_and_invalid_escapes_are_parse_errors() -> Result<(), String> {
     for source in [
         "'unterminated",
         r#""unterminated"#,
         "${{ 'missing wrapper'",
         r#"'bad\q'"#,
     ] {
-        let error = parse(source).expect_err("malformed literal must be rejected");
+        let error = match parse(source) {
+            Ok(_) => return Err("malformed literal must be rejected".to_string()),
+            Err(error) => error,
+        };
         assert!(
             !error.is_empty(),
             "parse error should explain the malformed token"
         );
     }
+    Ok(())
 }
 
 #[test]

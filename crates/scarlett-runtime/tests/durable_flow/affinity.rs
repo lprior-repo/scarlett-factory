@@ -1,4 +1,4 @@
-use scarlett_runtime::flow::store::{runs, steps, types::StepKey, workspaces};
+use scarlett_runtime::flow::store::{steps, types::StepKey, workspaces};
 use sqlx::PgPool;
 
 async fn seed(
@@ -9,7 +9,7 @@ async fn seed(
     age_seconds: i64,
     state: &str,
 ) -> Result<StepKey, sqlx::Error> {
-    let run_id = runs::start(
+    let run_id = crate::seed_run(
         pool,
         "affinity-project",
         &format!("{queue}-{machine}-{firing}-{age_seconds}-{state}"),
@@ -194,7 +194,8 @@ async fn releasing_scope_stays_on_machine_until_reclaimed_and_old_claim_cannot_r
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = runs::start(pool, "affinity-scope", "lost-release", "{}", 1, "{}", None).await?;
+    let run_id =
+        crate::seed_run(pool, "affinity-scope", "lost-release", "{}", 1, "{}", None).await?;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
         .bind(run_id)
         .fetch_one(pool)

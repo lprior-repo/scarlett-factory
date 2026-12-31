@@ -3,6 +3,10 @@ use serde_json::{Map, Value, json};
 use super::native::Machine;
 
 pub fn inspect(records: &[Value]) -> Result<Value, String> {
+    restore(records).map(|(_, summary)| summary)
+}
+
+pub fn restore(records: &[Value]) -> Result<(Machine, Value), String> {
     let first = records
         .first()
         .ok_or_else(|| "journal is empty".to_owned())?;
@@ -63,7 +67,7 @@ pub fn inspect(records: &[Value]) -> Result<Value, String> {
                 let output = event
                     .get("output")
                     .ok_or_else(|| "completed record must contain output".to_owned())?;
-                machine.complete(index)?;
+                machine.complete(index, Ok(output))?;
                 completed += 1;
                 final_result = Some(output);
             }
@@ -80,6 +84,7 @@ pub fn inspect(records: &[Value]) -> Result<Value, String> {
                 let error = event
                     .get("error")
                     .ok_or_else(|| "failed record must contain error".to_owned())?;
+                machine.complete(index, Err(error))?;
                 completed += 1;
                 final_error = Some(error);
                 terminal = true;
@@ -88,6 +93,7 @@ pub fn inspect(records: &[Value]) -> Result<Value, String> {
                 if started.is_none() && machine.next()?.is_none() {
                     return Err("canceled event follows successful workflow".to_owned());
                 }
+                machine.cancel()?;
                 canceled = true;
                 terminal = true;
             }
@@ -122,7 +128,7 @@ pub fn inspect(records: &[Value]) -> Result<Value, String> {
     if let Some(value) = final_error {
         result.insert("error".to_owned(), value.clone());
     }
-    Ok(Value::Object(result))
+    Ok((machine, Value::Object(result)))
 }
 
 #[cfg(test)]

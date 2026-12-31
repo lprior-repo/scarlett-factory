@@ -44,6 +44,11 @@ fn mixed_chains_over_limit_are_rejected_during_admission() {
 }
 
 #[test]
+fn zero_length_expression_chain_is_admitted() {
+    assert!(admitted(&calls("1", 0)));
+}
+
+#[test]
 fn shallow_mixed_expression_evaluates_expected_value() {
     let context = json!({"inputs": {"items": [{"value": 4}]}});
     let source = "len([inputs.items[0].value, (1 + 2)]) + inputs.items[0].value";

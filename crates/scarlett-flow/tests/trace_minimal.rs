@@ -1,5 +1,5 @@
 use scarlett_flow::simulation::{
-    Fault, FaultKind, FaultSchedule, Simulation, Trace, replay, shrink_trace,
+    replay, shrink_trace, Fault, FaultKind, FaultSchedule, Simulation, Trace,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -94,12 +94,16 @@ fn shrinking_has_stable_candidate_order() {
 }
 
 #[test]
-fn generated_faults_are_reproducible_and_ordered_before_reduction() {
+fn generated_faults_are_reproducible_and_ordered_before_reduction() -> Result<(), String> {
     let kinds = [FaultKind::Drop, FaultKind::Crash, FaultKind::Delay];
     let mut left = Simulation::new(91);
     let mut right = Simulation::new(91);
-    let left_schedule = left.fault_schedule(24, &kinds).expect("nonempty kinds");
-    let right_schedule = right.fault_schedule(24, &kinds).expect("nonempty kinds");
+    let left_schedule = left
+        .fault_schedule(24, &kinds)
+        .ok_or_else(|| "nonempty kinds".to_owned())?;
+    let right_schedule = right
+        .fault_schedule(24, &kinds)
+        .ok_or_else(|| "nonempty kinds".to_owned())?;
     assert_eq!(left_schedule, right_schedule);
 
     let schedule = FaultSchedule::new(vec![
@@ -133,4 +137,5 @@ fn generated_faults_are_reproducible_and_ordered_before_reduction() {
             },
         ]
     );
+    Ok(())
 }

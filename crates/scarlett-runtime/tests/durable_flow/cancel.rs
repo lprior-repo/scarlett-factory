@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    inbox, runs, steps, turn,
+    inbox, steps, turn,
     types::{Lease, Repeat, Save},
 };
 use sqlx::{PgPool, Row};
@@ -10,7 +10,7 @@ async fn fixture() -> Result<super::Db, sqlx::Error> {
 }
 
 async fn run(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, "cancel-tests", key, "{\"nodes\":[]}", 1, "{}", None).await
+    crate::seed_run(pool, "cancel-tests", key, "{\"nodes\":[]}", 1, "{}", None).await
 }
 
 async fn lease(pool: &PgPool, run_id: Uuid) -> Result<Lease, sqlx::Error> {
@@ -67,6 +67,40 @@ async fn apply_pending(pool: &PgPool, run_id: Uuid, mut save: Save) -> Result<()
     Ok(())
 }
 
+async fn outcomes(pool: &PgPool, run_id: Uuid) -> Result<Vec<(String, Vec<u8>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT dedupe_key, body FROM flow.inbox
+         WHERE run_id = $1 AND (dedupe_key LIKE 'step:%' OR dedupe_key LIKE 'control:%')
+         ORDER BY dedupe_key",
+    )
+    .bind(run_id)
+    .fetch_all(pool)
+    .await
+}
+
+async fn assert_control(
+    pool: &PgPool,
+    run_id: Uuid,
+    firing: i64,
+    attempt: i32,
+    class: &str,
+) -> Result<(), sqlx::Error> {
+    let rows = outcomes(pool, run_id).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, format!("control:0:{firing}:{attempt}"));
+    let body: serde_json::Value = serde_json::from_str(&super::unpack(&rows[0].1)).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "execution": 0,
+            "firing": firing,
+            "attempt": attempt,
+            "class": class,
+        })
+    );
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore]
 async fn queued_cancel_is_removed_and_late_completion_is_refused() -> Result<(), sqlx::Error> {
@@ -110,6 +144,90 @@ async fn queued_cancel_is_removed_and_late_completion_is_refused() -> Result<(),
         )
         .await?)
     );
+    assert_control(pool, run_id, 7, 0, "cancelled").await
+}
+
+#[tokio::test]
+#[ignore]
+async fn queued_kill_emits_one_receipt_and_retires_its_timers() -> Result<(), sqlx::Error> {
+    let db = fixture().await?;
+    let pool = &db.pool;
+    let run_id = run(pool, "queued-kill").await?;
+    let run_lease = lease(pool, run_id).await?;
+    queue_step(pool, &run_lease, 16, 2).await?;
+    apply_pending(
+        pool,
+        run_id,
+        Save {
+            signals: vec![(16, 2, "kill".into())],
+            timers: ["timeout", "cancel_grace"]
+                .into_iter()
+                .map(|kind| scarlett_runtime::flow::store::types::Timer {
+                    firing: 16,
+                    attempt: 2,
+                    kind: kind.into(),
+                    delay_ms: 60_000,
+                })
+                .collect(),
+            ..Save::default()
+        },
+    )
+    .await?;
+    assert_control(pool, run_id, 16, 2, "killed").await?;
+    let row: (String, String, i64) = sqlx::query_as(
+        "SELECT state, signal, (SELECT count(*) FROM flow.timer WHERE run_id = $1)
+         FROM flow.step WHERE run_id = $1 AND execution = 0 AND firing = 16 AND attempt = 2",
+    )
+    .bind(run_id)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(row, ("dropped".to_owned(), "kill".to_owned(), 0));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn conflicting_receipt_rolls_back_the_entire_cancellation_turn() -> Result<(), sqlx::Error> {
+    let db = fixture().await?;
+    let pool = &db.pool;
+    let run_id = run(pool, "control-conflict").await?;
+    let current = lease(pool, run_id).await?;
+    queue_step(pool, &current, 17, 0).await?;
+    let current = lease(pool, run_id).await?;
+    queue_step(pool, &current, 18, 0).await?;
+    let reserved = super::pack(r#"{"reserved":true}"#);
+    sqlx::query(
+        "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
+         SELECT shard, run_id, 'control:0:18:0', $2 FROM flow.run WHERE run_id = $1",
+    )
+    .bind(run_id)
+    .bind(&reserved)
+    .execute(pool)
+    .await?;
+    let before = lease(pool, run_id).await?;
+    let result = apply_pending(
+        pool,
+        run_id,
+        Save {
+            signals: vec![(17, 0, "cancel".into()), (18, 0, "kill".into())],
+            ..Save::default()
+        },
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(lease(pool, run_id).await?.next_seq, before.next_seq);
+    let queued: Vec<i64> = sqlx::query_scalar(
+        "SELECT firing FROM flow.step
+         WHERE run_id = $1 AND state = 'queued' AND signal IS NULL ORDER BY firing",
+    )
+    .bind(run_id)
+    .fetch_all(pool)
+    .await?;
+    assert_eq!(queued, [17, 18]);
+    assert_eq!(
+        outcomes(pool, run_id).await?,
+        [("control:0:18:0".to_owned(), reserved)]
+    );
     Ok(())
 }
 
@@ -138,6 +256,7 @@ async fn running_cancel_signal_is_seen_by_renew() -> Result<(), sqlx::Error> {
         steps::renew(pool, &claim, 30_000).await?,
         Some("cancel".to_string())
     );
+    assert!(outcomes(pool, run_id).await?.is_empty());
     Ok(())
 }
 
@@ -196,6 +315,7 @@ async fn cancel_grace_upgrades_to_kill() -> Result<(), sqlx::Error> {
     .await?;
     assert_eq!(state, "dropped");
     assert_eq!(steps::renew(pool, &claim, 30_000).await?, None);
+    assert!(outcomes(pool, run_id).await?.is_empty());
     Ok(())
 }
 
@@ -248,6 +368,7 @@ async fn direct_kill_dominates_cancel() -> Result<(), sqlx::Error> {
     .fetch_one(pool)
     .await?;
     assert_eq!(signal.as_deref(), Some("kill"));
+    assert!(outcomes(pool, run_id).await?.is_empty());
     Ok(())
 }
 
@@ -376,7 +497,7 @@ async fn cancel_turns_are_monotonic_and_wrong_attempt_cannot_resurrect_step()
         .fetch_one(pool)
         .await?;
     assert_eq!(remaining, 0);
-    Ok(())
+    assert_control(pool, run_id, 13, 0, "cancelled").await
 }
 
 #[tokio::test]
@@ -411,6 +532,7 @@ async fn running_cancel_acknowledges_once_and_emits_cancelled_result() -> Result
     let body = scarlett_runtime::flow::store::codec::unpack(&body)?;
     assert!(body.contains("cancelled"));
     assert!(body.contains("14"));
+    assert_eq!(outcomes(pool, run_id).await?.len(), 1);
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM flow.timer WHERE run_id = $1 AND firing = 14 AND attempt = 0"
@@ -461,5 +583,6 @@ async fn killed_running_step_rejects_cancel_acknowledgement() -> Result<(), sqlx
     let body = scarlett_runtime::flow::store::codec::unpack(&body)?;
     assert!(body.contains("killed"));
     assert!(body.contains("15"));
+    assert_eq!(outcomes(pool, run_id).await?.len(), 1);
     Ok(())
 }

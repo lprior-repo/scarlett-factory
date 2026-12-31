@@ -67,7 +67,7 @@ impl BwrapPlan {
         argv.push(OsString::from(BWRAP));
         argv.extend(policy_ops(scope, &cwd, binding, &spec.resources));
         argv.push(OsString::from("--"));
-        argv.extend(limit_ops(&spec.resources));
+        argv.extend(limit_ops(&spec.resources, &[]));
         argv.extend(request_ops(&spec.request, scope)?);
         Ok(Self { argv, cwd })
     }
@@ -81,13 +81,7 @@ impl BwrapPlan {
     }
 }
 
-fn policy_ops(
-    scope: &Scope,
-    cwd: &Path,
-    toolchain: ToolchainBinding<'_>,
-    limits: &ResourceLimits,
-) -> Vec<OsString> {
-    let temp = scope.temp();
+fn isolation_ops(limits: &ResourceLimits) -> Vec<OsString> {
     let mut argv: Vec<OsString> = Vec::with_capacity(ARGV_CAPACITY);
     argv.extend(
         [
@@ -115,6 +109,226 @@ fn policy_ops(
             .flat_map(|(target, link)| vec![OsString::from("--symlink"), target, link]),
     );
     argv.extend(alternatives_ops(Path::new(ALTERNATIVES)));
+    argv
+}
+
+mod judge_scratch;
+
+pub(crate) struct JudgeTools {
+    mounts: Vec<(PathBuf, PathBuf)>,
+    account: tempfile::TempPath,
+    scratch: Option<PathBuf>,
+}
+
+pub(crate) struct JudgeRun<'a> {
+    tools: &'a JudgeTools,
+    build: Option<judge_scratch::Build>,
+}
+
+impl JudgeRun<'_> {
+    pub(crate) async fn cleanup(self) -> Result<(), &'static str> {
+        if let Some(build) = self.build {
+            tokio::task::spawn_blocking(move || build.close())
+                .await
+                .map_err(|_| "judge_cleanup")?
+                .map_err(|_| "judge_cleanup")?;
+        }
+        Ok(())
+    }
+}
+
+fn private_scratch(path: &Path) -> Result<(), &'static str> {
+    use std::os::unix::fs::MetadataExt;
+
+    const MAX_DISK: u64 = 64 * 1024 * 1024 * 1024;
+    let metadata = path.metadata().map_err(|_| "judge scratch unavailable")?;
+    if !metadata.is_dir()
+        || path.parent().is_none()
+        || path.canonicalize().as_deref().ok() != Some(path)
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & 0o777 != 0o700
+    {
+        return Err("judge scratch requires a private absolute directory owned by the worker");
+    }
+    let disk = rustix::fs::statvfs(path).map_err(|_| "judge scratch unavailable")?;
+    if !(1..=MAX_DISK).contains(&disk.f_blocks.saturating_mul(disk.f_frsize)) {
+        return Err("judge scratch needs a bounded filesystem of at most 64 GiB");
+    }
+    Ok(())
+}
+
+impl JudgeTools {
+    pub(crate) fn load(
+        binary: &Path,
+        assets: &Path,
+        scratch: Option<PathBuf>,
+    ) -> Result<Self, &'static str> {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        if !binary.is_absolute() || !assets.is_absolute() {
+            return Err("judge executable and assets must be absolute paths");
+        }
+        let binary = binary
+            .canonicalize()
+            .map_err(|_| "judge binary unavailable")?;
+        let metadata = binary.metadata().map_err(|_| "judge binary unavailable")?;
+        if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+            return Err("judge requires an executable file");
+        }
+        let plugin = assets
+            .join("libtitania_dylint.so")
+            .canonicalize()
+            .map_err(|_| "judge plugin unavailable")?;
+        if !plugin.is_file() {
+            return Err("judge plugin must be a file");
+        }
+        let mut mounts = vec![
+            (binary, PathBuf::from("/titania-check")),
+            (plugin, PathBuf::from("/libtitania_dylint.so")),
+        ];
+        for (name, target) in [
+            ("bin", "/judge-bin"),
+            ("drivers", "/tmp/.dylint_drivers"),
+            ("toolchains", "/tmp/.rustup/toolchains"),
+            ("registry", "/tmp/.cargo/registry"),
+        ] {
+            let source = assets
+                .join(name)
+                .canonicalize()
+                .map_err(|_| "judge asset unavailable")?;
+            if !source.is_dir() {
+                return Err("invalid judge asset");
+            }
+            mounts.push((source, PathBuf::from(target)));
+        }
+        let databases = assets
+            .join("advisory-dbs")
+            .read_dir()
+            .map_err(|_| "judge advisories unavailable")?;
+        let mut found = false;
+        for entry in databases {
+            let entry = entry.map_err(|_| "judge advisories unavailable")?;
+            let name = entry.file_name();
+            if !name.as_encoded_bytes().starts_with(b"advisory-db-") {
+                continue;
+            }
+            let path = entry
+                .path()
+                .canonicalize()
+                .map_err(|_| "judge advisories unavailable")?;
+            if path.is_dir() {
+                mounts.push((path, Path::new("/tmp/.cargo/advisory-dbs").join(name)));
+                found = true;
+            }
+        }
+        if !found {
+            return Err("judge needs an offline advisory database");
+        }
+        if let Some(root) = &scratch {
+            private_scratch(root)?;
+            if mounts.iter().any(|(source, _)| overlap(root, source)) {
+                return Err("judge scratch overlaps tool inputs");
+            }
+            judge_scratch::reclaim(root).map_err(|_| "judge scratch cleanup failed")?;
+        }
+        let mut account =
+            tempfile::NamedTempFile::new().map_err(|_| "judge account unavailable")?;
+        writeln!(
+            account,
+            "judge:x:{}:{}::/tmp:/usr/sbin/nologin",
+            rustix::process::geteuid().as_raw(),
+            rustix::process::getegid().as_raw()
+        )
+        .map_err(|_| "judge account unavailable")?;
+        Ok(Self {
+            mounts,
+            account: account.into_temp_path(),
+            scratch,
+        })
+    }
+
+    pub(crate) fn prepare(&self, workspace: &Path) -> Result<JudgeRun<'_>, &'static str> {
+        if self
+            .mounts
+            .iter()
+            .any(|(source, _)| overlap(workspace, source))
+            || self.account.starts_with(workspace)
+        {
+            return Err("judge_binary");
+        }
+        let build = if let Some(root) = &self.scratch {
+            if overlap(root, workspace) || private_scratch(root).is_err() {
+                return Err("judge_scratch");
+            }
+            Some(judge_scratch::Build::create(root).map_err(|_| "judge_scratch")?)
+        } else {
+            None
+        };
+        Ok(JudgeRun { tools: self, build })
+    }
+}
+
+fn overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+pub(crate) fn flow_command(
+    workspace: fs::File,
+    cwd: &Path,
+    judge: Option<&JudgeRun<'_>>,
+) -> Result<tokio::process::Command, SandboxError> {
+    ensure_isolated_root()?;
+    let limits = ResourceLimits::from_environment()?;
+    let mut command = tokio::process::Command::new(BWRAP);
+    command
+        .kill_on_drop(true)
+        .env_clear()
+        .current_dir("/")
+        .process_group(0)
+        .stdin(std::process::Stdio::from(workspace))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .args(isolation_ops(&limits));
+    let path = if let Some(run) = judge {
+        command.args(["--ro-bind-fd", "0", "/workspace"]);
+        command
+            .arg("--ro-bind")
+            .arg(&run.tools.account)
+            .arg("/etc/passwd");
+        for (source, target) in &run.tools.mounts {
+            command.arg("--ro-bind").arg(source).arg(target);
+        }
+        if let Some(build) = &run.build {
+            command.arg("--bind").arg(build.path()).arg("/build");
+            command.args(["--setenv", "TMPDIR", "/build"]);
+        }
+        "/judge-bin:/usr/bin"
+    } else {
+        command.args(["--bind-fd", "0", "/workspace"]);
+        "/usr/bin"
+    };
+    command
+        .args(["--remount-ro", "/", "--chdir"])
+        .arg(cwd)
+        .args(["--setenv", "PATH", path])
+        .args(["--setenv", "HOME", "/tmp"])
+        .args(["--setenv", "CARGO_NET_OFFLINE", "true"])
+        .arg("--")
+        .args(limit_ops(
+            &limits,
+            &["--nofile=1024", "--cpu=600", "--fsize=2147483648"],
+        ));
+    Ok(command)
+}
+
+fn policy_ops(
+    scope: &Scope,
+    cwd: &Path,
+    toolchain: ToolchainBinding<'_>,
+    limits: &ResourceLimits,
+) -> Vec<OsString> {
+    let temp = scope.temp();
+    let mut argv = isolation_ops(limits);
     argv.extend(bind_ops(
         "--ro-bind",
         scope.worktree(),
@@ -192,17 +406,17 @@ fn tmpfs_ops(limits: &ResourceLimits, path: &Path) -> Vec<OsString> {
 ///
 /// The job shares the service's cgroup, so it also volunteers as the first
 /// victim of an out-of-memory kill. Raising the score needs no privilege.
-fn limit_ops(limits: &ResourceLimits) -> Vec<OsString> {
-    vec![
+fn limit_ops(limits: &ResourceLimits, extra: &[&str]) -> Vec<OsString> {
+    let mut argv = Vec::with_capacity(8 + extra.len());
+    argv.extend([
         OsString::from(PRLIMIT),
         OsString::from(format!("--as={}", limits.memory_bytes())),
         OsString::from(format!("--nproc={}", limits.tasks())),
         OsString::from("--core=0"),
-        OsString::from("--"),
-        OsString::from(CHOOM),
-        OsString::from("--adjust=1000"),
-        OsString::from("--"),
-    ]
+    ]);
+    argv.extend(extra.iter().copied().map(OsString::from));
+    argv.extend(["--", CHOOM, "--adjust=1000", "--"].map(OsString::from));
+    argv
 }
 
 fn absolute_target(target: PathBuf) -> OsString {

@@ -92,7 +92,10 @@ fn live_growth_withdraws_nested_region_and_keeps_outer_exit_reachable() {
 #[test]
 fn active_fanout_cannot_lose_until_atomically() {
     let mut live = live();
-    let before = live.graph().clone();
+    let before: Graph = serde_json::from_str(
+        &serde_json::to_string(live.graph()).expect("graph serialization"),
+    )
+    .expect("graph deserialization");
     let counters = live.counters();
     let result = live.grow(Growth {
         withdraw_nodes: vec![NodeId::new(3)],

@@ -10,81 +10,90 @@ pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
     batch: &[(&Lease, &Save)],
 ) -> Result<(), sqlx::Error> {
-    let mut acquire: Vec<(uuid::Uuid, i32, i16, i32, String)> = Vec::new();
-    let mut release: Vec<(uuid::Uuid, i32, i32)> = Vec::new();
+    let mut acquire_runs = Vec::new();
+    let mut acquire_executions = Vec::new();
+    let mut acquire_scopes = Vec::new();
+    let mut shards = Vec::new();
+    let mut queues = Vec::new();
+    let mut release_runs = Vec::new();
+    let mut release_executions = Vec::new();
+    let mut release_scopes = Vec::new();
+    let mut machines = Vec::new();
+    let mut references = Vec::new();
     for (lease, save) in batch {
         for scope in &save.scopes {
             match scope.state.as_str() {
-                "acquiring" => acquire.push((
-                    lease.run_id,
-                    lease.execution,
-                    lease.shard,
-                    scope.id,
-                    scope.queue.clone(),
-                )),
-                "releasing" => release.push((lease.run_id, lease.execution, scope.id)),
+                "acquiring" => {
+                    acquire_runs.push(lease.run_id);
+                    acquire_executions.push(lease.execution);
+                    acquire_scopes.push(scope.id);
+                    shards.push(lease.shard);
+                    queues.push(scope.queue.as_str());
+                }
+                "releasing" => {
+                    release_runs.push(lease.run_id);
+                    release_executions.push(lease.execution);
+                    release_scopes.push(scope.id);
+                    machines.push(scope.machine.as_deref());
+                    references.push(scope.sandbox_ref.as_deref());
+                }
                 _ => return Err(invalid("invalid scope transition")),
             }
         }
     }
 
-    if !acquire.is_empty() {
-        let runs: Vec<uuid::Uuid> = acquire.iter().map(|v| v.0).collect();
-        let executions: Vec<i32> = acquire.iter().map(|v| v.1).collect();
-        let shards: Vec<i16> = acquire.iter().map(|v| v.2).collect();
-        let scopes: Vec<i32> = acquire.iter().map(|v| v.3).collect();
-        let queues: Vec<String> = acquire.iter().map(|v| v.4.clone()).collect();
+    if !release_runs.is_empty() {
         let result = sqlx::query(
-            "INSERT INTO flow.scope (run_id, execution, scope, shard, queue, state, machine, sandbox_ref, claimed_by, claim_until)
-             SELECT run_id, execution, scope, shard, queue, 'acquiring', NULL, NULL, NULL, NULL
-             FROM UNNEST($1::uuid[], $2::int[], $3::smallint[], $4::int[], $5::text[])
-                 AS input(run_id, execution, shard, scope, queue)
-             ON CONFLICT (run_id, execution, scope) DO UPDATE
-             SET shard = EXCLUDED.shard,
-                 queue = EXCLUDED.queue,
-                 state = 'acquiring',
-                 machine = NULL,
-                 sandbox_ref = NULL,
-                 claimed_by = NULL,
-                 claim_until = NULL
-             WHERE flow.scope.state IN ('released', 'failed')",
+            "UPDATE flow.scope AS s
+             SET state = 'releasing', claimed_by = NULL, claim_until = NULL
+             FROM UNNEST($1::uuid[], $2::int[], $3::int[], $4::text[], $5::text[])
+                 AS i(run_id, execution, scope, machine, sandbox_ref)
+             CROSS JOIN LATERAL (
+                 SELECT instance FROM flow.scope
+                 WHERE run_id = i.run_id AND execution = i.execution AND scope = i.scope
+                 ORDER BY instance DESC LIMIT 1
+             ) latest
+             WHERE s.run_id = i.run_id AND s.execution = i.execution AND s.scope = i.scope
+               AND s.instance = latest.instance AND s.state = 'held'
+               AND (i.machine IS NULL OR s.machine = i.machine)
+               AND (i.sandbox_ref IS NULL OR s.sandbox_ref = i.sandbox_ref)",
         )
-        .bind(runs)
-        .bind(executions)
-        .bind(shards)
-        .bind(scopes)
-        .bind(queues)
+        .bind(&release_runs)
+        .bind(&release_executions)
+        .bind(&release_scopes)
+        .bind(&machines)
+        .bind(&references)
         .execute(&mut **tx)
         .await?;
-        if result.rows_affected() != acquire.len() as u64 {
-            return Err(invalid("scope acquisition conflict"));
+        if result.rows_affected() != release_runs.len() as u64 {
+            return Err(invalid("scope release conflict"));
         }
     }
 
-    if !release.is_empty() {
-        let runs: Vec<uuid::Uuid> = release.iter().map(|v| v.0).collect();
-        let executions: Vec<i32> = release.iter().map(|v| v.1).collect();
-        let scopes: Vec<i32> = release.iter().map(|v| v.2).collect();
+    if !acquire_runs.is_empty() {
         let result = sqlx::query(
-            "UPDATE flow.scope AS current
-             SET state = 'releasing',
-                 claim_no = current.claim_no + 1,
-                 claimed_by = NULL,
-                 claim_until = NULL
-             FROM UNNEST($1::uuid[], $2::int[], $3::int[])
-                 AS input(run_id, execution, scope)
-             WHERE current.run_id = input.run_id
-               AND current.execution = input.execution
-               AND current.scope = input.scope
-               AND current.state = 'held'",
+            "INSERT INTO flow.scope (run_id, execution, scope, instance, shard, queue)
+             SELECT i.run_id, i.execution, i.scope, COALESCE(latest.instance, 0) + 1,
+                    i.shard, i.queue
+             FROM UNNEST($1::uuid[], $2::int[], $3::int[], $4::smallint[], $5::text[])
+                 AS i(run_id, execution, scope, shard, queue)
+             LEFT JOIN LATERAL (
+                 SELECT instance, state FROM flow.scope
+                 WHERE run_id = i.run_id AND execution = i.execution AND scope = i.scope
+                 ORDER BY instance DESC LIMIT 1
+             ) latest ON true
+             WHERE latest.instance IS NULL OR latest.state IN ('releasing', 'released', 'failed')
+             ON CONFLICT (run_id, execution, scope, instance) DO NOTHING",
         )
-        .bind(runs)
-        .bind(executions)
-        .bind(scopes)
+        .bind(&acquire_runs)
+        .bind(&acquire_executions)
+        .bind(&acquire_scopes)
+        .bind(&shards)
+        .bind(&queues)
         .execute(&mut **tx)
         .await?;
-        if result.rows_affected() != release.len() as u64 {
-            return Err(invalid("scope release conflict"));
+        if result.rows_affected() != acquire_runs.len() as u64 {
+            return Err(invalid("scope acquisition conflict"));
         }
     }
 

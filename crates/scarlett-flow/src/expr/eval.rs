@@ -1,14 +1,47 @@
 use serde_json::{Number, Value};
+use std::borrow::Cow;
 
 pub(crate) fn resolve_name(ctx: &Value, name: &str) -> Value {
     if let Some(value) = ctx.get(name) {
-        return value.clone();
+        return owned_value(value);
     }
     match name {
-        "input" => ctx.get("token").cloned().unwrap_or(Value::Null),
-        "token" => ctx.get("input").cloned().unwrap_or(Value::Null),
+        "input" => ctx.get("token").map(owned_value).unwrap_or(Value::Null),
+        "token" => ctx.get("input").map(owned_value).unwrap_or(Value::Null),
         _ => Value::Null,
     }
+}
+
+fn owned_value(value: &Value) -> Value {
+    match value {
+        Value::Null => Value::Null,
+        Value::Bool(flag) => Value::Bool(*flag),
+        Value::Number(number) => owned_number(number),
+        Value::String(text) => Value::String(text.to_owned()),
+        Value::Array(items) => Value::Array(items.iter().map(owned_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.to_owned(), owned_value(value)))
+                .collect(),
+        ),
+    }
+}
+
+fn owned_number(number: &Number) -> Value {
+    if let Some(value) = number.as_i64() {
+        return Value::Number(value.into());
+    }
+    if let Some(value) = number.as_u64() {
+        return Value::Number(value.into());
+    }
+    if let Ok(parsed) = number.to_string().parse::<Number>() {
+        return Value::Number(parsed);
+    }
+    number
+        .as_f64()
+        .and_then(Number::from_f64)
+        .map(Value::Number)
+        .unwrap_or(Value::Null)
 }
 
 pub(crate) fn index_value(base: &Value, index: &Value) -> Result<Value, String> {
@@ -18,7 +51,7 @@ pub(crate) fn index_value(base: &Value, index: &Value) -> Result<Value, String> 
                 .as_u64()
                 .ok_or_else(|| "array index must be a nonnegative integer".to_string())?;
             let i = usize::try_from(i).map_err(|_| "array index overflow".to_string())?;
-            Ok(items.get(i).cloned().unwrap_or(Value::Null))
+            Ok(items.get(i).map(owned_value).unwrap_or(Value::Null))
         }
         Value::Object(map) => Ok(map
             .get(
@@ -26,7 +59,7 @@ pub(crate) fn index_value(base: &Value, index: &Value) -> Result<Value, String> 
                     .as_str()
                     .ok_or_else(|| "object index must be text".to_string())?,
             )
-            .cloned()
+            .map(owned_value)
             .unwrap_or(Value::Null)),
         _ => Ok(Value::Null),
     }
@@ -36,7 +69,7 @@ pub(crate) fn unary(op: &str, value: &Value) -> Result<Value, String> {
     match op {
         "!" => Ok(Value::Bool(!super::functions::truthy(value))),
         "-" => number_neg(value),
-        "+" => number_value(value).map(|_| value.clone()),
+        "+" => number_value(value).map(|number| owned_number(number)),
         _ => Err(format!("unknown unary operator {op}")),
     }
 }
@@ -159,11 +192,35 @@ fn number_neg(v: &Value) -> Result<Value, String> {
 
 const MAX_STRING_BYTES: usize = 256 * 1024;
 
+fn serialized_string_len(text: &str) -> Option<usize> {
+    text.bytes().try_fold(2usize, |size, byte| {
+        let escaped = match byte {
+            b'"' | 0x5c | 0x08 | 0x0c | 0x0a | 0x0d | 0x09 => 2,
+            0x00..=0x1f => 6,
+            _ => 1,
+        };
+        size.checked_add(escaped)
+    })
+}
+
 fn joined(left: &str, right: &str) -> Result<Value, String> {
-    if left.len().saturating_add(right.len()) > MAX_STRING_BYTES {
+    let serialized_len = serialized_string_len(left)
+        .and_then(|left_len| {
+            serialized_string_len(right).and_then(|right_len| {
+                left_len
+                    .checked_add(right_len)
+                    .and_then(|total| total.checked_sub(2))
+            })
+        })
+        .ok_or_else(|| "string result exceeds byte limit".to_string())?;
+    if serialized_len > MAX_STRING_BYTES {
         return Err("string result exceeds byte limit".into());
     }
-    let mut out = String::with_capacity(left.len().saturating_add(right.len()));
+    let capacity = left
+        .len()
+        .checked_add(right.len())
+        .ok_or_else(|| "string result exceeds byte limit".to_string())?;
+    let mut out = String::with_capacity(capacity);
     out.push_str(left);
     out.push_str(right);
     Ok(Value::String(out))
@@ -179,13 +236,13 @@ pub(crate) fn add(a: &Value, b: &Value) -> Result<Value, String> {
     arithmetic("+", a, b)
 }
 
-fn display(value: &Value) -> String {
+fn display(value: &Value) -> Cow<'_, str> {
     match value {
-        Value::Null => String::new(),
-        Value::String(text) => text.clone(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => number.to_string(),
-        Value::Array(_) | Value::Object(_) => value.to_string(),
+        Value::Null => Cow::Borrowed(""),
+        Value::String(text) => Cow::Borrowed(text),
+        Value::Bool(flag) => Cow::Owned(flag.to_string()),
+        Value::Number(number) => Cow::Owned(number.to_string()),
+        Value::Array(_) | Value::Object(_) => Cow::Owned(value.to_string()),
     }
 }
 

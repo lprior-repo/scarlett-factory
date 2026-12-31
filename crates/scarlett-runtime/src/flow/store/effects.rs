@@ -47,10 +47,13 @@ pub(super) async fn write_batch(
     }
 
     for (_, save) in batch {
-        if save.finish.is_some()
-            && (!save.steps.is_empty() || !save.timers.is_empty() || !save.scopes.is_empty())
-        {
-            return Err(invalid("terminal save contains new work"));
+        if !save.steps.is_empty() || !save.timers.is_empty() || !save.scopes.is_empty() {
+            if save.finish.is_some() {
+                return Err(invalid("terminal save contains new work"));
+            }
+            if save.restart.is_some() {
+                return Err(invalid("restart save contains new work"));
+            }
         }
         for step in &save.steps {
             if step.firing < 0

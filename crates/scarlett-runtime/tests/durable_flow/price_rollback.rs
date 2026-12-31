@@ -1,12 +1,12 @@
 use scarlett_runtime::flow::store::{
-    runs, turn,
+    turn,
     types::{Lease, QueuedStep, Record, Repeat, Save, Scope, Timer},
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn setup(pool: &PgPool, project: &str, key: &str) -> Result<(Uuid, Lease, i64), sqlx::Error> {
-    let run_id = runs::start(pool, project, key, "{}", 1, "{\"input\":1}", None).await?;
+    let run_id = crate::seed_run(pool, project, key, "{}", 1, "{\"input\":1}", None).await?;
     let lease = super::lease(pool, run_id, "price-owner").await?;
     let message: i64 = sqlx::query_scalar("SELECT inbox_id FROM flow.inbox WHERE run_id = $1 AND applied_at IS NULL ORDER BY inbox_id LIMIT 1")
         .bind(run_id).fetch_optional(pool).await?

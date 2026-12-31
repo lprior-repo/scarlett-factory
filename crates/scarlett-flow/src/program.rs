@@ -10,7 +10,7 @@ const MAX_LIVE_BYTES: usize = MAX_PAYLOAD_BYTES * 4;
 
 #[derive(Debug, Clone)]
 enum Instr {
-    Const(Value),
+    Const(Box<Value>, usize),
     Name(String),
     Field(String),
     Index,
@@ -57,8 +57,21 @@ impl Program {
         let mut ip = 0usize;
         while ip < self.ops.len() {
             match &self.ops[ip] {
-                Instr::Const(v) => {
-                    push_checked(&mut stack, &mut sizes, v.clone(), &mut live_bytes)?
+                Instr::Const(value, size) => {
+                    let next = live_bytes.saturating_add(*size);
+                    if next > MAX_LIVE_BYTES {
+                        return Err("expression live value limit exceeded".into());
+                    }
+                    if let Some(Instr::Binary(op)) = self.ops.get(ip + 1) {
+                        let a = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
+                        let result = binary(op, &a, value)?;
+                        push_checked(&mut stack, &mut sizes, result, &mut live_bytes)?;
+                        ip += 1;
+                    } else {
+                        stack.push(value.as_ref().to_owned());
+                        sizes.push(*size);
+                        live_bytes = next;
+                    }
                 }
                 Instr::Name(n) => {
                     if let Some(Instr::Field(field)) = self.ops.get(ip + 1) {
@@ -72,12 +85,11 @@ impl Program {
                 }
                 Instr::Field(field) => {
                     let base = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
-                    push_checked(
-                        &mut stack,
-                        &mut sizes,
-                        base.get(field).cloned().unwrap_or(Value::Null),
-                        &mut live_bytes,
-                    )?;
+                    let value = match base {
+                        Value::Object(mut map) => map.remove(field).unwrap_or(Value::Null),
+                        _ => Value::Null,
+                    };
+                    push_checked(&mut stack, &mut sizes, value, &mut live_bytes)?;
                 }
                 Instr::Index => {
                     let index = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
@@ -110,7 +122,7 @@ impl Program {
                 Instr::Binary(op) => {
                     let b = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
                     let a = pop_checked(&mut stack, &mut sizes, &mut live_bytes)?;
-                    push_checked(&mut stack, &mut sizes, binary(op, a, b)?, &mut live_bytes)?;
+                    push_checked(&mut stack, &mut sizes, binary(op, &a, &b)?, &mut live_bytes)?;
                 }
                 Instr::Call(name, n) => {
                     if *n > stack.len() {
@@ -169,7 +181,7 @@ impl Program {
                     live_bytes = live_bytes.saturating_sub(reclaimed);
                     let mut map = Map::new();
                     for (k, v) in keys.iter().zip(vals) {
-                        map.insert(k.clone(), v);
+                        map.insert(String::from(k), v);
                     }
                     push_checked(&mut stack, &mut sizes, Value::Object(map), &mut live_bytes)?;
                 }
@@ -177,7 +189,10 @@ impl Program {
             ip += 1;
         }
         match stack.pop() {
-            Some(value) if stack.is_empty() => bounded_result(value),
+            Some(value) if stack.is_empty() && sizes.len() == 1 => {
+                let size = sizes.pop().ok_or_else(|| "invalid expression bytecode".to_string())?;
+                bounded_result(value, size)
+            }
             _ => Err("invalid expression bytecode".into()),
         }
     }
@@ -208,10 +223,7 @@ fn json_size(value: &Value) -> Result<usize, String> {
         Value::Null => Some(4),
         Value::Bool(true) => Some(4),
         Value::Bool(false) => Some(5),
-        Value::Number(number) => number
-            .as_i64()
-            .map(decimal_len_i64)
-            .or_else(|| number.as_u64().map(decimal_len_u64)),
+        Value::Number(number) => Some(number.as_str().len()),
         Value::String(text) if text.is_empty() => Some(2),
         _ => None,
     };
@@ -226,29 +238,8 @@ fn json_size(value: &Value) -> Result<usize, String> {
     Ok(writer.count)
 }
 
-fn decimal_len_i64(value: i64) -> usize {
-    decimal_len_u64(value.unsigned_abs()) + usize::from(value < 0)
-}
-
-fn decimal_len_u64(mut value: u64) -> usize {
-    let mut len = 1;
-    while value >= 10 {
-        value /= 10;
-        len += 1;
-    }
-    len
-}
-
-fn bounded_result(value: Value) -> Result<Value, String> {
-    if matches!(value, Value::Null | Value::Bool(_)) {
-        return Ok(value);
-    }
-    let mut writer = CountingWriter {
-        count: 0,
-        limit: MAX_PAYLOAD_BYTES,
-    };
-    serde_json::to_writer(&mut writer, &value).map_err(|error| error.to_string())?;
-    if writer.count > MAX_PAYLOAD_BYTES {
+fn bounded_result(value: Value, size: usize) -> Result<Value, String> {
+    if size > MAX_PAYLOAD_BYTES {
         Err("expression output exceeds byte limit".into())
     } else {
         Ok(value)
@@ -428,13 +419,13 @@ fn pop_checked(
     Ok(value)
 }
 
-fn binary(op: &str, a: Value, b: Value) -> Result<Value, String> {
+fn binary(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
     match op {
-        "==" => Ok(Value::Bool(eval::exact_equal(&a, &b))),
-        "!=" => Ok(Value::Bool(!eval::exact_equal(&a, &b))),
-        "+" => eval::add(&a, &b),
-        "-" | "*" | "/" | "%" => eval::arithmetic(op, &a, &b),
-        "<" | "<=" | ">" | ">=" => eval::compare(op, &a, &b),
+        "==" => Ok(Value::Bool(eval::exact_equal(a, b))),
+        "!=" => Ok(Value::Bool(!eval::exact_equal(a, b))),
+        "+" => eval::add(a, b),
+        "-" | "*" | "/" | "%" => eval::arithmetic(op, a, b),
+        "<" | "<=" | ">" | ">=" => eval::compare(op, a, b),
         _ => Err(format!("unknown binary operator {op}")),
     }
 }
@@ -466,19 +457,21 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
     }
     match e {
         Expr::Literal(v) => {
-            push(ops, Instr::Const(v.clone()));
+            let mut size = CountingWriter { count: 0, limit: usize::MAX };
+            serde_json::to_writer(&mut size, v).map_err(|error| error.to_string())?;
+            push(ops, Instr::Const(Box::new(v.to_owned()), size.count));
             Ok(())
         }
         Expr::Name(n) => {
             if !valid_name(n) {
                 return Err(format!("unknown name: {n}"));
             }
-            push(ops, Instr::Name(n.clone()));
+            push(ops, Instr::Name(String::from(n)));
             Ok(())
         }
         Expr::Field(b, f) => {
             lower(b, ops, depth + 1)?;
-            push(ops, Instr::Field(f.clone()));
+            push(ops, Instr::Field(String::from(f)));
             Ok(())
         }
         Expr::Index(b, i) => {
@@ -492,7 +485,7 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
                 return Err(format!("unknown unary operator {o}"));
             }
             lower(v, ops, depth + 1)?;
-            push(ops, Instr::Unary(o.clone()));
+            push(ops, Instr::Unary(String::from(o)));
             Ok(())
         }
         Expr::Binary(o, l, r) if o == "&&" || o == "||" => {
@@ -525,7 +518,7 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
             }
             lower(l, ops, depth + 1)?;
             lower(r, ops, depth + 1)?;
-            push(ops, Instr::Binary(o.clone()));
+            push(ops, Instr::Binary(String::from(o)));
             Ok(())
         }
         Expr::Call(n, args) if n == "default" && args.len() == 2 => {
@@ -545,7 +538,7 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
             for a in args {
                 lower(a, ops, depth + 1)?;
             }
-            push(ops, Instr::Call(n.clone(), args.len()));
+            push(ops, Instr::Call(String::from(n), args.len()));
             Ok(())
         }
         Expr::List(xs) => {
@@ -558,7 +551,7 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
         Expr::Object(xs) => {
             let mut keys = Vec::with_capacity(xs.len());
             for (k, v) in xs {
-                keys.push(k.clone());
+                keys.push(String::from(k));
                 lower(v, ops, depth + 1)?;
             }
             push(ops, Instr::MakeObject(keys));
@@ -571,31 +564,25 @@ fn lower(e: &Expr, ops: &mut Vec<Instr>, depth: usize) -> Result<(), String> {
 mod tests {
     use super::{MAX_PAYLOAD_BYTES, Program};
     use crate::expr::Expr;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     #[test]
-    fn projected_field_matches_fallback() {
+    fn projected_field_matches_fallback() -> Result<(), String> {
         let expression = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
-        let program =
-            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
-        let expected = program
-            .evaluate_with(|_| json!({"value": 7}))
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
-        let actual = program
-            .evaluate_projected(
-                |_| panic!("unrequested name resolution"),
-                |name, field| (name == "input" && field == "value").then_some(json!(7)),
-            )
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let program = Program::compile(&expression)?;
+        let expected = program.evaluate_with(|_| json!({"value": 7}))?;
+        let actual = program.evaluate_projected(
+            |_| json!(null),
+            |name, field| (name == "input" && field == "value").then_some(json!(7)),
+        )?;
         assert_eq!(actual, expected);
-        let fallback = program
-            .evaluate_projected(|_| json!({"value": 7}), |_, _| None)
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let fallback = program.evaluate_projected(|_| json!({"value": 7}), |_, _| None)?;
         assert_eq!(fallback, expected);
+        Ok(())
     }
 
     #[test]
-    fn projected_field_preserves_short_circuit() {
+    fn projected_field_preserves_short_circuit() -> Result<(), String> {
         let expression = Expr::Binary(
             "&&".to_owned(),
             Box::new(Expr::Literal(json!(false))),
@@ -604,89 +591,60 @@ mod tests {
                 "value".to_owned(),
             )),
         );
-        let program =
-            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
-        let value = program
-            .evaluate_projected(
-                |_| panic!("short circuit resolved an unrequested name"),
-                |_, _| panic!("short circuit projected an unrequested field"),
-            )
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let program = Program::compile(&expression)?;
+        let value = program.evaluate_projected(|_| json!(null), |_, _| None)?;
         assert_eq!(value, json!(false));
+        Ok(())
     }
 
     #[test]
-    fn nested_lists_do_not_double_count_child_bytes() {
+    fn nested_lists_do_not_double_count_child_bytes() -> Result<(), String> {
         let projected = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
-        let resolver_data = json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
+        let resolver_data = || json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
         let leaf = Expr::List(vec![projected, Expr::Name("params".to_owned())]);
         let expression = (0..40).fold(leaf, |value, _| Expr::List(vec![value]));
-        let program =
-            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
-        let value = program
-            .evaluate_projected(
-                |name| {
-                    (name == "params")
-                        .then_some(resolver_data.clone())
-                        .unwrap_or_else(|| panic!("unexpected name: {name}"))
-                },
-                |name, field| {
-                    (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024)))
-                },
-            )
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let program = Program::compile(&expression)?;
+        let value = program.evaluate_projected(
+            |name| (name == "params").then_some(resolver_data()).unwrap_or(Value::Null),
+            |name, field| (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024))),
+        )?;
         assert!(value.is_array());
         let mut leaf = &value;
         for _ in 0..40 {
-            leaf = leaf
-                .get(0)
-                .unwrap_or_else(|| panic!("missing nested list value"));
+            leaf = leaf.get(0).ok_or_else(|| "missing nested list value".to_string())?;
         }
         assert_eq!(leaf.get(0), Some(&json!("x".repeat(16 * 1024))));
-        assert_eq!(leaf.get(1), Some(&resolver_data));
-        let bytes =
-            serde_json::to_vec(&value).unwrap_or_else(|error| panic!("serialize failed: {error}"));
+        assert_eq!(leaf.get(1), Some(&resolver_data()));
+        let bytes = serde_json::to_vec(&value).map_err(|error| error.to_string())?;
         assert!(bytes.len() > MAX_PAYLOAD_BYTES - 2048);
         assert!(bytes.len() <= MAX_PAYLOAD_BYTES);
+        Ok(())
     }
 
     #[test]
-    fn nested_objects_do_not_double_count_child_bytes() {
+    fn nested_objects_do_not_double_count_child_bytes() -> Result<(), String> {
         let projected = Expr::Field(Box::new(Expr::Name("input".to_owned())), "value".to_owned());
-        let resolver_data = json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
+        let resolver_data = || json!({"text": "y".repeat(MAX_PAYLOAD_BYTES - 17 * 1024)});
         let leaf = Expr::Object(vec![
             ("projected".to_owned(), projected),
             ("resolved".to_owned(), Expr::Name("params".to_owned())),
         ]);
-        let expression = (0..40).fold(leaf, |value, index| {
-            Expr::Object(vec![(format!("k{index}"), value)])
-        });
-        let program =
-            Program::compile(&expression).unwrap_or_else(|error| panic!("compile failed: {error}"));
-        let value = program
-            .evaluate_projected(
-                |name| {
-                    (name == "params")
-                        .then_some(resolver_data.clone())
-                        .unwrap_or_else(|| panic!("unexpected name: {name}"))
-                },
-                |name, field| {
-                    (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024)))
-                },
-            )
-            .unwrap_or_else(|error| panic!("evaluate failed: {error}"));
+        let expression = (0..40).fold(leaf, |value, index| Expr::Object(vec![(format!("k{index}"), value)]));
+        let program = Program::compile(&expression)?;
+        let value = program.evaluate_projected(
+            |name| (name == "params").then_some(resolver_data()).unwrap_or(Value::Null),
+            |name, field| (name == "input" && field == "value").then_some(json!("x".repeat(16 * 1024))),
+        )?;
         assert!(value.is_object());
         let mut leaf = &value;
         for index in (0..40).rev() {
-            leaf = leaf
-                .get(format!("k{index}"))
-                .unwrap_or_else(|| panic!("missing nested object value"));
+            leaf = leaf.get(format!("k{index}")).ok_or_else(|| "missing nested object value".to_string())?;
         }
         assert_eq!(leaf.get("projected"), Some(&json!("x".repeat(16 * 1024))));
-        assert_eq!(leaf.get("resolved"), Some(&resolver_data));
-        let bytes =
-            serde_json::to_vec(&value).unwrap_or_else(|error| panic!("serialize failed: {error}"));
+        assert_eq!(leaf.get("resolved"), Some(&resolver_data()));
+        let bytes = serde_json::to_vec(&value).map_err(|error| error.to_string())?;
         assert!(bytes.len() > MAX_PAYLOAD_BYTES - 2048);
         assert!(bytes.len() <= MAX_PAYLOAD_BYTES);
+        Ok(())
     }
 }

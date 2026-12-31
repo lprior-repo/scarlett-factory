@@ -50,3 +50,9 @@ fn parsed_expression_uses_public_evaluation_path() {
         Ok(json!(false))
     );
 }
+
+
+#[test]
+fn empty_expression_is_rejected_at_parse() {
+    assert!(expr::parse("").is_err());
+}

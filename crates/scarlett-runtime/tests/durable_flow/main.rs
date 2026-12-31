@@ -17,6 +17,7 @@ mod binary;
 mod budget;
 mod cadence;
 mod cancel;
+mod child_halt;
 mod claim_reuse;
 mod claims;
 mod cold_page;
@@ -24,6 +25,7 @@ mod cold_resume;
 mod collision;
 mod contended;
 mod controls;
+mod cutover;
 mod fencing;
 mod grace_queue;
 mod group;
@@ -32,6 +34,8 @@ mod history;
 mod inbox;
 mod limits;
 mod lineage;
+mod lock_deadlines;
+mod machine_arbitration;
 mod machines;
 mod metrics;
 mod mixed_budget;
@@ -39,7 +43,39 @@ mod mixed_queues;
 mod mixed_shard;
 mod notification;
 mod overlap;
+mod owner_budget;
+mod owner_cascade;
+mod owner_crowded;
+mod owner_delivery;
+mod owner_depth;
+mod owner_duplicate_decision;
+mod owner_fanout;
+mod owner_flow;
+mod owner_grace;
 mod owner_handoff;
+mod owner_isolation;
+mod owner_later;
+mod owner_local;
+mod owner_lost;
+mod owner_notify;
+mod owner_paid_acquire;
+mod owner_receipt;
+mod owner_recovery;
+mod owner_redaction;
+mod owner_reentry;
+mod owner_release;
+mod owner_retire;
+mod owner_review;
+#[cfg(target_os = "linux")]
+mod owner_roots;
+mod owner_routing;
+mod owner_sandbox;
+mod owner_shadow;
+mod owner_snapshot;
+mod owner_timing;
+mod owner_unstarted;
+mod owner_versions;
+mod owner_wait_id;
 mod pressure;
 mod price_rollback;
 mod projects;
@@ -106,7 +142,30 @@ impl Drop for Db {
 pub async fn fixture() -> Result<Db, sqlx::Error> {
     let db = blank_fixture().await?;
     scarlett_runtime::flow::store::schema::install(&db.pool).await?;
+    shard_store::provision(&db.pool, 1).await?;
     Ok(db)
+}
+
+async fn seed_run(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    graph: &str,
+    version: i32,
+    input: &str,
+    parent: Option<Uuid>,
+) -> Result<Uuid, sqlx::Error> {
+    runs::start_compiled(
+        pool,
+        project,
+        key,
+        graph,
+        graph.as_bytes(),
+        version,
+        input,
+        parent,
+    )
+    .await
 }
 
 pub async fn lease(pool: &PgPool, run: Uuid, owner: &str) -> Result<Lease, sqlx::Error> {
@@ -114,14 +173,13 @@ pub async fn lease(pool: &PgPool, run: Uuid, owner: &str) -> Result<Lease, sqlx:
         .bind(run)
         .fetch_one(pool)
         .await?;
-    let existing = sqlx::query("SELECT lease_no, lease_owner, COALESCE(lease_until > clock_timestamp(), false) AS live FROM flow.shard WHERE shard = $1")
+    let row = sqlx::query("SELECT engine_version, lease_no, lease_owner, COALESCE(lease_until > clock_timestamp(), false) AS live FROM flow.shard WHERE shard = $1")
         .bind(shard_id)
-        .fetch_optional(pool)
+        .fetch_one(pool)
         .await?;
-    if let Some(row) = existing {
-        let live: bool = row.try_get("live")?;
+    if row.try_get::<bool, _>("live")? {
         let current_owner: Option<String> = row.try_get("lease_owner")?;
-        if live && current_owner.as_deref() == Some(owner) {
+        if current_owner.as_deref() == Some(owner) {
             let shard_lease = ShardLease {
                 shard: shard_id,
                 lease_no: row.try_get("lease_no")?,
@@ -131,22 +189,10 @@ pub async fn lease(pool: &PgPool, run: Uuid, owner: &str) -> Result<Lease, sqlx:
                 return Ok(lease);
             }
         }
-        if live {
-            return Err(sqlx::Error::Protocol(
-                "shard owned by another worker".into(),
-            ));
-        }
+        return Err(sqlx::Error::Protocol("shard lease unavailable".into()));
     }
-    let versions: Vec<i32> = sqlx::query_scalar("SELECT COALESCE(array_agg(DISTINCT engine_version), ARRAY[]::integer[]) FROM flow.run WHERE shard = $1 AND status = 'running'")
-        .bind(shard_id)
-        .fetch_one(pool)
-        .await?;
-    let versions = if versions.is_empty() {
-        vec![1]
-    } else {
-        versions
-    };
-    let shard_lease = shard_store::claim(pool, shard_id, owner, &versions, 30_000)
+    let version: i32 = row.try_get("engine_version")?;
+    let shard_lease = shard_store::claim(pool, shard_id, owner, &[version], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("shard unavailable".into()))?;
     if let Some(lease) = runs::view(pool, &shard_lease, run).await? {
@@ -241,7 +287,7 @@ async fn install_is_idempotent_under_concurrency() -> Result<(), sqlx::Error> {
 async fn step_shard_foreign_key_and_cascade() -> Result<(), sqlx::Error> {
     let db = fixture().await?;
     let pool = &db.pool;
-    let run_id = runs::start(pool, "fk", "parent", "{}", 1, "{}", None).await?;
+    let run_id = crate::seed_run(pool, "fk", "parent", "{}", 1, "{}", None).await?;
     let run_shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
         .bind(run_id)
         .fetch_one(pool)
@@ -287,7 +333,7 @@ async fn binary_graph_preserves_exact_bytes() -> Result<(), sqlx::Error> {
     let pool = &db.pool;
     let graph = "{  \"z\" : 1,\n \"a\" : [2, 3] }";
     let input = "{}";
-    let run_id = runs::start(pool, "binary", "exact", graph, 1, input, None).await?;
+    let run_id = crate::seed_run(pool, "binary", "exact", graph, 1, input, None).await?;
     let row = sqlx::query("SELECT g.digest, g.source, g.body FROM flow.run r JOIN flow.graph g ON g.digest = r.graph_digest WHERE r.run_id = $1")
         .bind(run_id)
         .fetch_one(pool)
@@ -295,9 +341,9 @@ async fn binary_graph_preserves_exact_bytes() -> Result<(), sqlx::Error> {
     let digest: Vec<u8> = row.try_get("digest")?;
     let source: String = row.try_get("source")?;
     let body: Vec<u8> = row.try_get("body")?;
-    let expected = sha2::Sha256::digest(&pack(graph));
+    let expected = sha2::Sha256::digest(graph.as_bytes());
     assert_eq!(&digest[..], &expected[..]);
     assert_eq!(source, graph);
-    assert_eq!(unpack(&body), graph);
+    assert_eq!(body, graph.as_bytes());
     Ok(())
 }

@@ -1,5 +1,5 @@
 use scarlett_flow::expr::{evaluate, parse};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn eval(source: &str, context: &Value) -> Result<Value, String> {
     let expression = parse(source)?;
@@ -84,4 +84,36 @@ fn short_circuit_skips_collection_errors() {
 
     assert_eq!(eval("false && get([1], 9)", &context), Ok(json!(false)));
     assert_eq!(eval("true || pluck(1, 'name')", &context), Ok(json!(true)));
+}
+
+#[test]
+fn sort_by_key_compound_mixed_values_is_exact_and_stable() {
+    let context = json!({
+        "params": {
+            "items": [
+                {"id": "array-late", "key": ["group", 9007199254740993u64], "payload": "a"},
+                {"id": "object-first", "key": {"kind": "object", "value": 1}, "payload": "b"},
+                {"id": "huge", "key": 9007199254740993u64, "payload": "c"},
+                {"id": "null", "key": null, "payload": "d"},
+                {"id": "missing", "payload": "e"},
+                {"id": "object-second", "key": {"value": 1, "kind": "object"}, "payload": "f"},
+                {"id": "array-early", "key": ["group", 9007199254740992u64], "payload": "g"},
+                {"id": "huge-same", "key": 9007199254740993u64, "payload": "h"}
+            ]
+        }
+    });
+
+    assert_eq!(
+        eval("sort_by_key(params.items, 'key')", &context),
+        Ok(json!([
+            {"id": "null", "key": null, "payload": "d"},
+            {"id": "missing", "payload": "e"},
+            {"id": "huge", "key": 9007199254740993u64, "payload": "c"},
+            {"id": "huge-same", "key": 9007199254740993u64, "payload": "h"},
+            {"id": "array-early", "key": ["group", 9007199254740992u64], "payload": "g"},
+            {"id": "array-late", "key": ["group", 9007199254740993u64], "payload": "a"},
+            {"id": "object-first", "key": {"kind": "object", "value": 1}, "payload": "b"},
+            {"id": "object-second", "key": {"value": 1, "kind": "object"}, "payload": "f"}
+        ]))
+    );
 }

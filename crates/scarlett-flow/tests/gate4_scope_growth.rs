@@ -17,14 +17,14 @@ fn admitted_graph() -> Graph {
     }
 }
 
-fn checked_live_graph() -> LiveGraph {
-    let checked = check(admitted_graph()).expect("fixture graph is valid");
-    LiveGraph::new(checked)
+fn checked_live_graph() -> Result<LiveGraph, String> {
+    let checked = check(admitted_graph()).map_err(|error| format!("{error:?}"))?;
+    Ok(LiveGraph::new(checked))
 }
 
 #[test]
-fn growth_assigns_child_scope_and_preserves_withdrawn_work() {
-    let mut live = checked_live_graph();
+fn growth_assigns_child_scope_and_preserves_withdrawn_work() -> Result<(), String> {
+    let mut live = checked_live_graph()?;
     let first = Growth {
         scopes: vec![Scope {
             name: "child".into(),
@@ -39,8 +39,7 @@ fn growth_assigns_child_scope_and_preserves_withdrawn_work() {
         withdraw_edges: vec![EdgeId::new(0)],
     };
 
-    live.grow(first)
-        .expect("valid child scope growth is accepted");
+    live.grow(first).map_err(|error| format!("{error:?}"))?;
 
     assert_eq!(live.graph().scopes[1].parent, Some(ScopeId::new(0)));
     assert_eq!(live.graph().nodes[2].name, "added");
@@ -56,57 +55,62 @@ fn growth_assigns_child_scope_and_preserves_withdrawn_work() {
         }],
         ..Growth::default()
     })
-    .expect("later growth may target the earlier child scope");
+    .map_err(|error| format!("{error:?}"))?;
 
     assert_eq!(live.graph().nodes[3].name, "later");
     assert_eq!(live.graph().nodes[3].scope, ScopeId::new(1));
     assert_eq!(live.counters(), (4, 1, 2));
+    Ok(())
 }
 
 #[test]
-fn growth_with_missing_scope_is_rejected_atomically() {
-    let mut live = checked_live_graph();
-    let before = live.graph().clone();
+fn growth_with_missing_scope_is_rejected_atomically() -> Result<(), String> {
+    let mut live = checked_live_graph()?;
+    let before = admitted_graph();
     let counters = live.counters();
 
-    let error = live
-        .grow(Growth {
-            nodes: vec![Node {
-                scope: ScopeId::new(9),
-                ..Node::new("orphan")
-            }],
-            ..Growth::default()
-        })
-        .expect_err("a node cannot reference an unknown scope");
+    let error = match live.grow(Growth {
+        nodes: vec![Node {
+            scope: ScopeId::new(9),
+            ..Node::new("orphan")
+        }],
+        ..Growth::default()
+    }) {
+        Ok(()) => return Err("a node cannot reference an unknown scope".into()),
+        Err(error) => error,
+    };
 
     assert!(error.iter().any(|issue| issue.code == "UnknownScope"));
     assert_eq!(live.graph(), &before);
     assert_eq!(live.counters(), counters);
+    Ok(())
 }
 
 #[test]
-fn growth_with_cyclic_scope_references_is_rejected_atomically() {
-    let mut live = checked_live_graph();
-    let before = live.graph().clone();
+fn growth_with_cyclic_scope_references_is_rejected_atomically() -> Result<(), String> {
+    let mut live = checked_live_graph()?;
+    let before = admitted_graph();
     let counters = live.counters();
 
-    let error = live
-        .grow(Growth {
-            scopes: vec![
-                Scope {
-                    name: "cycle-a".into(),
-                    parent: Some(ScopeId::new(2)),
-                },
-                Scope {
-                    name: "cycle-b".into(),
-                    parent: Some(ScopeId::new(1)),
-                },
-            ],
-            ..Growth::default()
-        })
-        .expect_err("scope parents must remain acyclic");
+    let error = match live.grow(Growth {
+        scopes: vec![
+            Scope {
+                name: "cycle-a".into(),
+                parent: Some(ScopeId::new(2)),
+            },
+            Scope {
+                name: "cycle-b".into(),
+                parent: Some(ScopeId::new(1)),
+            },
+        ],
+        ..Growth::default()
+    }) {
+        Ok(()) => return Err("scope parents must remain acyclic".into()),
+        Err(error) => error,
+    };
 
     assert!(error.iter().any(|issue| issue.code == "InvalidScope"));
     assert_eq!(live.graph(), &before);
     assert_eq!(live.counters(), counters);
+    Ok(())
 }

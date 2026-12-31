@@ -1,4 +1,4 @@
-use scarlett_runtime::flow::store::{runs, shard, steps};
+use scarlett_runtime::flow::store::{shard, steps};
 use std::sync::Arc;
 use tokio::sync::Barrier;
 
@@ -15,7 +15,7 @@ async fn duplicate_starts_have_one_run_and_one_durable_effect() -> Result<(), sq
         let barrier = Arc::clone(&barrier);
         tasks.push(tokio::spawn(async move {
             barrier.wait().await;
-            runs::start(
+            crate::seed_run(
                 &pool,
                 "contended-start",
                 "same-key",
@@ -61,7 +61,7 @@ async fn simultaneous_workers_claim_and_complete_each_step_once() -> Result<(), 
     let queue = "shared";
     let mut run_ids = Vec::with_capacity(worker_count);
     for index in 0..worker_count {
-        let run = runs::start(
+        let run = crate::seed_run(
             pool,
             "contended-steps",
             &format!("batch-{index}"),
@@ -153,8 +153,11 @@ async fn workers_with_missing_version_cannot_steal_the_shard() -> Result<(), sql
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = "contended-version";
-    let run = runs::start(pool, project, "pinned", "{}", 11, "{}", None).await?;
-    let run_shard = shard::for_project(project);
+    let run = crate::seed_run(pool, project, "pinned", "{}", 11, "{}", None).await?;
+    let run_shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
     let workers = 10;
     let barrier = Arc::new(Barrier::new(workers + 1));
     let mut tasks = Vec::with_capacity(workers);

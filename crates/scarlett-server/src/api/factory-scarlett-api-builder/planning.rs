@@ -23,15 +23,14 @@ const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_PLAN_TASKS: usize = 64;
 const MAX_QUESTIONS: usize = 32;
 const MAX_NAME_BYTES: usize = 120;
-const SCARLETT_WORKFLOW_CONTRACT: &str = concat!(
-    "A persisted Scarlett workflow is a JSON-safe definition with id, inputSchema, outputSchema, and an ordered graph. ",
-    "Executable graph entries are agent, tool, mapping, nested workflow, parallel, conditional, loop, foreach, sleep, and sleepUntil. Classifier entries are not executable by Scarlett's native workflow runtime. ",
-    "Agent steps consume an object with a string prompt; resource references require registered agent, tool, or workflow IDs and their real schemas. ",
-    "A sleep entry has the form {\"type\":\"sleep\",\"id\":\"pause\",\"duration\":1000}; duration is a non-negative number of milliseconds and the step returns its input unchanged. A sleepUntil entry has the form {\"type\":\"sleepUntil\",\"id\":\"wake\",\"date\":\"2030-01-01T00:00:00.000Z\"}; date is an RFC3339 timestamp and the step returns its input unchanged. ",
-    "Mappings are top-level and declarative; conditional and loop predicates use the declarative predicate format. ",
-    "Adjacent step schemas must compose, and the final step output must satisfy outputSchema. ",
-    "Project files and package metadata are not proof that a runtime resource is registered. ",
-    "Closures, callbacks, JavaScript expressions, and arbitrary function-form mappings or predicates are not persistable."
+pub(in crate::units) const SCARLETT_WORKFLOW_CONTRACT: &str = concat!(
+    "A persisted Scarlett workflow has id, inputSchema, outputSchema, and an ordered graph of 1 to 512 entries with at most 1024 leaves. ",
+    "The only entry types are mapping, sleep, sleepUntil, and parallel. Each entry needs a unique nonblank id other than \"input\", except that a parallel group's id is optional. ",
+    "Timers return their input unchanged. Use {\"type\":\"sleep\",\"id\":\"pause\",\"duration\":1000} for a non-negative delay in milliseconds or {\"type\":\"sleepUntil\",\"id\":\"wake\",\"date\":\"2030-01-01T00:00:00.000Z\"} for an RFC3339 timestamp. ",
+    "A parallel entry has a nonempty steps array of sleep or sleepUntil timers only. It returns an object keyed by timer id. Groups cannot nest. ",
+    "A top-level mapping returns an object whose fields are defined by a JSON-encoded mapConfig string, e.g. {\"type\":\"mapping\",\"id\":\"copy\",\"mapConfig\":\"{\\\"data\\\":{\\\"initData\\\":true,\\\"path\\\":\\\"\\\"}}\"}. ",
+    "Each field uses one source: value, template (e.g. ${inputData.name}), requestContextPath, or a dotted path with either initData:true or step naming a preceding id or array of preceding ids. An empty path selects the whole source. ",
+    "The final output must satisfy outputSchema. No executable code, external actions, or references to registered resources are supported. Never substitute a timer or constant for unsupported behavior."
 );
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -154,7 +153,7 @@ pub(super) enum RuntimeError {
     #[error("workflow-builder workspace operation failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("workflow-builder generated definition is invalid: {0}")]
-    InvalidDefinition(&'static str),
+    InvalidDefinition(String),
 }
 
 pub(super) struct Engine<'a> {
@@ -211,7 +210,7 @@ impl Engine<'_> {
                 "workflow-research",
                 format!(
                     "Research native Scarlett workflow patterns for this request.\n\
-                     Use only the supplied request, project discovery, and Scarlett contract below; do not assume undocumented APIs, external documentation, network access, or available resources. Project discovery is source evidence, not a runtime resource catalog, so do not invent resource IDs or schemas. No web sources are supplied; return webResources as an empty array. Summarize grounded findings in documentation.workflowPatterns, stepExamples, and bestPractices.\n\
+                     Use only the supplied request, project discovery, and Scarlett contract below. Project discovery is source evidence and cannot extend the supported graph. Identify requirements outside this contract. No web sources are supplied; return webResources as an empty array. Summarize grounded findings in documentation.workflowPatterns, stepExamples, and bestPractices.\n\
                      Scarlett contract: {SCARLETT_WORKFLOW_CONTRACT}\n\
                      Request: {input}\n\
                      Project: {}",
@@ -256,7 +255,7 @@ impl Engine<'_> {
         let prompt = format!(
             "Plan a native Scarlett workflow as steps in a saved workflow graph.\n\
              {SCARLETT_WORKFLOW_CONTRACT}\n\
-             Each task must describe one workflow behavior; do not plan source edits, package installations, or external operations. Project discovery and prior definitions are not runtime catalogs: only use agent, tool, or nested-workflow IDs and schemas established by the supplied evidence. If a required resource or detail is missing, ask a question rather than inventing it. Preserve an existing workflow's behavior and public schemas outside the requested change. Ask questions for other material missing information; otherwise set planComplete to true. Return the planning object using the supplied JSON schema.\n\
+             Each task must describe one supported workflow behavior. Project discovery and prior definitions are not runtime catalogs and cannot extend this contract. Preserve an existing workflow's behavior and public schemas outside the requested change. If a requirement is unsupported, explain the limitation and ask for a supported revision. If information is missing, ask for clarification. In either case set planComplete to false; otherwise set it to true. Return the planning object using the supplied JSON schema.\n\
              Request: {input}\n\
              Project: {}\n\
              Research: {research}\n\
@@ -294,7 +293,7 @@ impl Engine<'_> {
         let prompt = format!(
             "Build the approved tasks as one complete native Scarlett workflow definition. Use the requested workflowName as id when provided. Return a complete JSON definition with id, inputSchema, outputSchema, and an ordered graph; include a concise description.\n\
              {SCARLETT_WORKFLOW_CONTRACT}\n\
-             Only the saved graph executes; do not edit project files or claim external actions. Use resource IDs and schemas only when established by the supplied evidence, and never invent them. Preserve an existing workflow's behavior and public schemas outside the approved change. Return the definition object only, without prose or Markdown.\n\
+             Only the saved graph executes; do not edit project files or claim external actions. Preserve an existing workflow's behavior and public schemas outside the approved change. Do not omit unsupported requirements or claim the definition has been saved. Return the definition object only, without prose or Markdown.\n\
              Request: {input}\n\
              Project: {}\n\
              Research: {research}\n\
@@ -307,24 +306,12 @@ impl Engine<'_> {
         let mut definition = self
             .generate("task-execution", prompt, definition_schema())
             .await?;
-        canonicalize_definition_id(&mut definition, input["workflowName"].as_str())?;
-        if let Some(previous) = &existing {
-            for field in [
-                "metadata",
-                "schedule",
-                "stateSchema",
-                "requestContextSchema",
-            ] {
-                if !previous[field].is_null()
-                    && (field == "metadata" || definition.get(field).is_none())
-                {
-                    definition[field] = previous[field].clone();
-                }
-            }
-        }
-        let id = definition["id"]
-            .as_str()
-            .ok_or(RuntimeError::InvalidDefinition("id"))?;
+        prepare_generated_definition(
+            &mut definition,
+            input["workflowName"].as_str(),
+            existing.as_ref(),
+        )?;
+        let id = definition["id"].as_str().expect("validated workflow id");
         let (status, result) = save_workflow_definition_if_unchanged(
             &self.services.storage.pool,
             &definition,
@@ -333,7 +320,7 @@ impl Engine<'_> {
         .await;
         if status == StatusCode::CONFLICT {
             return Err(RuntimeError::InvalidDefinition(
-                "workflow changed since planning",
+                "workflow changed since planning".into(),
             ));
         }
         if !status.is_success() {
@@ -633,50 +620,45 @@ fn validate_plan(plan: &Plan) -> Result<(), RuntimeError> {
     Ok(())
 }
 
-fn canonicalize_definition_id(
+fn prepare_generated_definition(
     definition: &mut Value,
     workflow_name: Option<&str>,
+    existing: Option<&Value>,
 ) -> Result<(), RuntimeError> {
+    let object = definition
+        .as_object_mut()
+        .ok_or_else(|| RuntimeError::InvalidDefinition("root".into()))?;
     if let Some(workflow_name) = workflow_name {
-        let object = definition
-            .as_object_mut()
-            .ok_or(RuntimeError::InvalidDefinition("root"))?;
         object.insert("id".to_owned(), Value::String(workflow_name.to_owned()));
     }
-    validate_definition(definition)
-}
-
-fn validate_definition(definition: &Value) -> Result<(), RuntimeError> {
-    if !definition.is_object() {
-        return Err(RuntimeError::InvalidDefinition("root"));
+    if let Some(previous) = existing {
+        for field in [
+            "description",
+            "metadata",
+            "schedule",
+            "stateSchema",
+            "requestContextSchema",
+        ] {
+            if !previous[field].is_null() && (field == "metadata" || !object.contains_key(field)) {
+                object.insert(field.to_owned(), previous[field].clone());
+            }
+        }
     }
-    let id = definition
+    if !object
         .get("id")
         .and_then(Value::as_str)
-        .filter(|id| !id.is_empty() && id.len() <= 160)
-        .ok_or(RuntimeError::InvalidDefinition("id"))?;
-    if id.contains(['/', '\\', '\0'])
-        || !definition.get("inputSchema").is_some_and(Value::is_object)
-        || !definition.get("outputSchema").is_some_and(Value::is_object)
-        || !definition
-            .get("graph")
-            .and_then(Value::as_array)
-            .is_some_and(|graph| !graph.is_empty() && graph.len() <= 256)
+        .is_some_and(|id| !id.is_empty() && id.len() <= 160 && !id.contains(['/', '\\', '\0']))
     {
+        return Err(RuntimeError::InvalidDefinition("id".into()));
+    }
+    if object.contains_key("dependencies") {
         return Err(RuntimeError::InvalidDefinition(
-            "workflow definition fields",
+            "expected a single workflow definition".into(),
         ));
     }
-    let issues = scarlett_core::contracts::workflow_structure::validate_workflow_structure(
-        id,
-        definition["graph"]
-            .as_array()
-            .ok_or(RuntimeError::InvalidDefinition("graph"))?,
-    );
-    if !issues.is_empty() {
-        return Err(RuntimeError::InvalidDefinition("graph structure"));
-    }
-    Ok(())
+    scarlett_core::workflows::prepare(definition)
+        .map(|_| ())
+        .map_err(RuntimeError::InvalidDefinition)
 }
 
 fn project_text(project: &ProjectDiscovery) -> Result<String, RuntimeError> {
@@ -719,10 +701,54 @@ fn research_schema() -> Value {
 fn plan_schema() -> Value {
     json!({"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"content":{"type":"string"},"priority":{"type":"string","enum":["high","medium","low"]},"dependencies":{"type":"array","items":{"type":"string"}},"notes":{"type":"string"}},"required":["id","content","priority","dependencies","notes"]}},"questions":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"question":{"type":"string"},"type":{"type":"string","enum":["choice","text","boolean"]},"options":{"type":"array","items":{"type":"string"}},"context":{"type":"string"}},"required":["id","question","type"]}},"reasoning":{"type":"string"},"planComplete":{"type":"boolean"},"message":{"type":"string"}},"required":["tasks","questions","reasoning","planComplete","message"]})
 }
+
+pub(in crate::units) fn definition_properties() -> Value {
+    let id = json!({"type":"string","minLength":1});
+    let sleep = json!({
+        "type":"object","additionalProperties":false,"required":["type","id","duration"],
+        "properties":{"type":{"const":"sleep"},"id":id,"duration":{"type":"number","minimum":0}}
+    });
+    let until = json!({
+        "type":"object","additionalProperties":false,"required":["type","id","date"],
+        "properties":{"type":{"const":"sleepUntil"},"id":id,"date":{"type":"string","format":"date-time"}}
+    });
+    let object = json!({"type":"object"});
+    json!({
+        "id":id,"description":{"type":"string"},"metadata":object,
+        "inputSchema":object,"outputSchema":object,"requestContextSchema":object,"stateSchema":object,
+        "schedule":{"oneOf":[object,{"type":"array","items":object}]},
+        "graph":{"type":"array","minItems":1,"maxItems":512,"items":{"anyOf":[
+            sleep,until,
+            {
+                "type":"object","additionalProperties":false,"required":["type","id","mapConfig"],
+                "properties":{
+                    "type":{"const":"mapping"},"id":id,"mapConfig":{"type":"string"},
+                    "description":{"type":"string"},"metadata":object
+                }
+            },
+            {
+                "type":"object","additionalProperties":false,"required":["type","steps"],
+                "properties":{
+                    "type":{"const":"parallel"},"id":id,"description":{"type":"string"},"metadata":object,
+                    "steps":{"type":"array","minItems":1,"maxItems":1024,"items":{"anyOf":[sleep,until]}}
+                }
+            }
+        ]}}
+    })
+}
+
+fn definition_schema() -> Value {
+    json!({
+        "type":"object","properties":definition_properties(),"additionalProperties":false,
+        "required":["id","inputSchema","outputSchema","graph"]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Checkpoint, ProjectDiscovery, RuntimeError, canonicalize_definition_id, parse_plan,
+        Checkpoint, ProjectDiscovery, RuntimeError, definition_schema, parse_plan,
+        prepare_generated_definition,
     };
     use serde_json::{Value, json};
 
@@ -829,16 +855,83 @@ mod tests {
         let mut definition = json!({
             "id":"model-generated-id",
             "inputSchema":{},
-            "outputSchema":{},
-            "graph":[{"type":"step","step":{"id":"execute","component":"PROCESSOR","canSuspend":false}}]
+            "outputSchema":{"type":"object","required":["data"]},
+            "graph":[
+                {"type":"parallel","steps":[
+                    {"type":"sleep","id":"pause","duration":1},
+                    {"type":"sleepUntil","id":"wake","date":"2030-01-01T00:00:00Z"}
+                ]},
+                {"type":"mapping","id":"copy","mapConfig":r#"{"data":{"step":"wake","path":""}}"#}
+            ]
         });
         let graph = definition["graph"].clone();
+        let existing = json!({
+            "description":"Wait and copy",
+            "metadata":{"scarlettEngine":"scarlett-v1","team":"ops"},
+            "schedule":[{"cron":"0 0 * * *"}],
+            "stateSchema":{"type":"object"},
+            "requestContextSchema":{"type":"object"}
+        });
 
-        canonicalize_definition_id(&mut definition, Some("approved-name"))
+        prepare_generated_definition(&mut definition, Some("approved-name"), Some(&existing))
             .expect("valid approved workflow definition");
 
         assert_eq!(definition["id"], "approved-name");
         assert_eq!(definition["graph"], graph);
+        for (key, value) in existing.as_object().unwrap() {
+            assert_eq!(&definition[key], value);
+        }
+        assert!(crate::units::factory_json_schema::matches_schema(
+            &definition,
+            &definition_schema()
+        ));
+    }
+
+    #[test]
+    fn unsupported_generated_entries_are_rejected_before_save() {
+        let schema = definition_schema();
+        for entry in [
+            json!({"type":"step","step":{"id":"execute","component":"PROCESSOR","canSuspend":false}}),
+            json!({"type":"agent","id":"write","agentId":"writer"}),
+            json!({"type":"tool","id":"read","toolId":"read"}),
+            json!({"type":"classifier","id":"label","classifierId":"score"}),
+            json!({"type":"workflow","id":"child","workflowId":"other"}),
+            json!({"type":"loop","predicate":{},"step":{"type":"sleep","id":"pause","duration":1}}),
+            json!({"type":"conditional","predicates":[{}],"steps":[{"type":"sleep","id":"pause","duration":1}]}),
+            json!({"type":"foreach","step":{"type":"sleep","id":"pause","duration":1}}),
+            json!({"type":"parallel","steps":[{"type":"mapping","id":"map","mapConfig":"{}"}]}),
+            json!({"type":"parallel","steps":[{"type":"parallel","steps":[{"type":"sleep","id":"pause","duration":1}]}]}),
+        ] {
+            let mut definition = json!({
+                "id":"generated","inputSchema":{},"outputSchema":{},"graph":[entry]
+            });
+            assert!(
+                !crate::units::factory_json_schema::matches_schema(&definition, &schema),
+                "{entry}"
+            );
+            assert!(
+                matches!(
+                    prepare_generated_definition(&mut definition, Some("approved-name"), None),
+                    Err(RuntimeError::InvalidDefinition(_))
+                ),
+                "{entry}"
+            );
+        }
+    }
+
+    #[test]
+    fn generated_mapping_cannot_reference_a_future_timer() {
+        let mut definition = json!({
+            "id":"generated","inputSchema":{},"outputSchema":{},
+            "graph":[
+                {"type":"mapping","id":"copy","mapConfig":r#"{"data":{"step":"wake","path":""}}"#},
+                {"type":"sleep","id":"wake","duration":1}
+            ]
+        });
+        assert!(matches!(
+            prepare_generated_definition(&mut definition, None, None),
+            Err(RuntimeError::InvalidDefinition(message)) if message.contains("invalid-map-reference")
+        ));
     }
 
     #[test]
@@ -849,15 +942,16 @@ mod tests {
             "outputSchema":{},
             "graph":[]
         });
-
         assert!(matches!(
-            canonicalize_definition_id(&mut definition, Some("approved-name")),
-            Err(RuntimeError::InvalidDefinition(
-                "workflow definition fields"
-            ))
+            prepare_generated_definition(&mut definition, Some("approved-name"), None),
+            Err(RuntimeError::InvalidDefinition(_))
+        ));
+
+        definition["graph"] = json!([{"type":"sleep","id":"pause","duration":1}]);
+        let existing = json!({"metadata":{"scarlettEngine":"unknown"}});
+        assert!(matches!(
+            prepare_generated_definition(&mut definition, Some("approved-name"), Some(&existing)),
+            Err(RuntimeError::InvalidDefinition(message)) if message.contains("unknown")
         ));
     }
-}
-fn definition_schema() -> Value {
-    json!({"type":"object","properties":{"id":{"type":"string"},"description":{"type":"string"},"inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"graph":{"type":"array","items":{"type":"object"}}},"required":["id","inputSchema","outputSchema","graph"]})
 }

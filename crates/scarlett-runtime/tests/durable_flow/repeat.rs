@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::{
-    expiry, inbox, runs, shard, steps, timers,
+    expiry, inbox, shard, steps, timers,
     types::{Repeat, StepClaim, StepKey},
 };
 use sqlx::{PgPool, Row, types::Uuid};
@@ -10,7 +10,8 @@ async fn queued(
     firing: i64,
     repeat: Repeat,
 ) -> Result<Uuid, sqlx::Error> {
-    let run_id = runs::start(pool, "repeat-tests", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
+    let run_id =
+        crate::seed_run(pool, "repeat-tests", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
         .bind(run_id)
         .fetch_one(pool)
@@ -411,7 +412,6 @@ async fn never_remote_dispatch_at_fifth_claim_is_uncertain_and_safe_is_worker_lo
     Ok(())
 }
 
-
 #[tokio::test]
 #[ignore]
 async fn check_first_reclaim_cannot_outlive_due_timeout() -> Result<(), sqlx::Error> {
@@ -456,12 +456,11 @@ async fn check_first_reclaim_cannot_outlive_due_timeout() -> Result<(), sqlx::Er
     assert_eq!(due[0].0.firing, 7);
     assert_eq!(due[0].1, "timeout");
     assert!(!steps::complete(pool, &second, r#"{"stale":"claim2"}"#).await?);
-    let applied: Vec<i64> = sqlx::query_scalar(
-        "SELECT inbox_id FROM flow.inbox WHERE run_id = $1 ORDER BY inbox_id",
-    )
-    .bind(run_id)
-    .fetch_all(pool)
-    .await?;
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT inbox_id FROM flow.inbox WHERE run_id = $1 ORDER BY inbox_id")
+            .bind(run_id)
+            .fetch_all(pool)
+            .await?;
     let save = scarlett_runtime::flow::store::types::Save {
         applied,
         records: vec![scarlett_runtime::flow::store::types::Record {

@@ -91,7 +91,7 @@ fn nested_scope_cycle_is_rejected() {
 }
 
 #[test]
-fn sibling_scopes_are_valid() {
+fn sibling_scopes_are_valid() -> Result<(), Vec<scarlett_flow::Issue>> {
     let mut graph = path_graph(&[ScopeId::new(1), ScopeId::new(2)]);
     graph.scopes = vec![
         Scope {
@@ -108,40 +108,39 @@ fn sibling_scopes_are_valid() {
         },
     ];
 
-    let checked = check(graph).expect("sibling scopes should be accepted");
+    let checked = check(graph)?;
     assert!(checked.warnings().is_empty());
+    Ok(())
 }
 
 #[test]
-fn reentering_a_scope_after_leaving_warns() {
+fn reentering_a_scope_after_leaving_warns() -> Result<(), Vec<scarlett_flow::Issue>> {
     let mut graph = path_graph(&[ScopeId::new(1), ScopeId::new(0), ScopeId::new(1)]);
     graph.scopes.push(Scope {
         name: "child".to_owned(),
         parent: Some(ScopeId::new(0)),
     });
 
-    let checked = check(graph).expect("scope reentry is a warning");
-    assert!(
-        checked
-            .warnings()
-            .iter()
-            .any(|issue| issue.code == "ScopeReentry")
-    );
+    let checked = check(graph)?;
+    assert!(checked
+        .warnings()
+        .iter()
+        .any(|issue| issue.code == "ScopeReentry"));
+    Ok(())
 }
 
 #[test]
-fn consecutive_nodes_in_one_scope_do_not_warn() {
+fn consecutive_nodes_in_one_scope_do_not_warn() -> Result<(), Vec<scarlett_flow::Issue>> {
     let mut graph = path_graph(&[ScopeId::new(1), ScopeId::new(1), ScopeId::new(1)]);
     graph.scopes.push(Scope {
         name: "child".to_owned(),
         parent: Some(ScopeId::new(0)),
     });
 
-    let checked = check(graph).expect("consecutive scope use is valid");
-    assert!(
-        !checked
-            .warnings()
-            .iter()
-            .any(|issue| issue.code == "ScopeReentry")
-    );
+    let checked = check(graph)?;
+    assert!(!checked
+        .warnings()
+        .iter()
+        .any(|issue| issue.code == "ScopeReentry"));
+    Ok(())
 }

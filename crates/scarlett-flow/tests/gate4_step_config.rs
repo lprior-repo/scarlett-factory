@@ -1,12 +1,13 @@
 use scarlett_flow::check;
 use scarlett_flow::graph::{Graph, Node, NodeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph_with(kind: &str, config: serde_json::Value) -> Graph {
     let mut graph = Graph::default();
     graph.nodes.push(Node {
         kind: kind.to_owned(),
-        config,
+        config: Rc::new(config),
         ..Node::new("step")
     });
     graph.entries.push(NodeId::new(0));
@@ -14,12 +15,10 @@ fn graph_with(kind: &str, config: serde_json::Value) -> Graph {
 }
 
 fn codes(graph: Graph) -> Vec<&'static str> {
-    check(graph)
-        .err()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|issue| issue.code)
-        .collect()
+    match check(graph) {
+        Ok(_) => Vec::new(),
+        Err(issues) => issues.into_iter().map(|issue| issue.code).collect(),
+    }
 }
 
 fn has_code(graph: Graph, code: &'static str) -> bool {
@@ -62,6 +61,23 @@ fn noop_accepts_legitimate_shallow_config() {
 }
 
 #[test]
+fn whole_expression_noop_config_preserves_typed_values_only_for_noop() {
+    assert!(codes(graph_with("noop", json!("${{ inputs[0] }}"))).is_empty());
+    assert!(has_code(
+        graph_with("noop", json!("${{ unknown }}")),
+        "InvalidExpression"
+    ));
+    assert!(has_code(
+        graph_with("noop", json!("plain")),
+        "InvalidSettings"
+    ));
+    assert!(has_code(
+        graph_with("process", json!("${{ inputs[0] }}")),
+        "InvalidSettings"
+    ));
+}
+
+#[test]
 fn deep_invalid_identity_is_reported_before_settings() {
     for kind in ["noop", "process"] {
         let issues = codes(deep_config_with_invalid_entry(kind));
@@ -82,13 +98,32 @@ fn payload_limit_counts_escaped_json_bytes() {
     let left = "\n".repeat(65_535);
     let right = "\n".repeat(65_536);
     let over = json!({"a": left, "b": right});
-    assert!(serde_json::to_vec(&over).map(|v| v.len()).unwrap_or(0) > 256 * 1024);
+    assert!(match serde_json::to_vec(&over) {
+        Ok(bytes) => bytes.len() > 256 * 1024,
+        Err(_) => false,
+    });
     assert_eq!(codes(graph_with("noop", over)), vec!["PayloadLimit"]);
 }
 
 #[test]
 fn unknown_step_kind_is_rejected_at_admission() {
     assert!(has_code(graph_with("satellite", json!({})), "UnknownKind"));
+}
+
+#[test]
+fn judge_only_accepts_an_exact_candidate_not_its_trust_policy() {
+    for config in [
+        json!({}),
+        json!({"command": "judge"}),
+        json!({"commit": "main"}),
+        json!({"commit": "a".repeat(39)}),
+        json!({"commit": "z".repeat(64)}),
+        json!({"commit": "a".repeat(40), "base": "b".repeat(40)}),
+        json!({"commit": "a".repeat(40), "approve": ["*"]}),
+        json!({"commit": {"$secret": "NAME"}}),
+    ] {
+        assert!(has_code(graph_with("judge", config), "InvalidSettings"));
+    }
 }
 
 #[test]
@@ -116,7 +151,9 @@ fn supported_typed_step_settings_are_accepted() {
             json!({"model": "router/default", "prompt": "hello"}),
         ),
         ("ask", json!({"question": "continue?"})),
-        ("judge", json!({"command": "judge"})),
+        ("judge", json!({"commit": "a".repeat(40)})),
+        ("judge", json!({"commit": "B".repeat(64)})),
+        ("judge", json!({"commit": "${{ params.head }}"})),
         ("workflow", json!({"workflow": "child-flow"})),
         ("publish", json!({"branch": "review"})),
     ];
@@ -134,16 +171,19 @@ fn supported_typed_step_settings_are_accepted() {
     }
 }
 
-#[test]
 fn noop_preserves_deep_json_and_secret_reference() {
-    let config = json!({
-        "nested": {"list": [{"value": 1}, {"value": [true, null, "text"]}]},
-        "credentials": {"token": {"$secret": "**redacted**"}}
-    });
-    let graph = graph_with("noop", config.clone());
+    fn preserved_config() -> serde_json::Value {
+        json!({
+            "nested": {"list": [{"value": 1}, {"value": [true, null, "text"]}]},
+            "credentials": {"token": {"$secret": "**redacted**"}}
+        })
+    }
 
-    assert!(codes(graph.clone()).is_empty());
-    assert_eq!(graph.nodes[0].config, config);
+    let graph = graph_with("noop", preserved_config());
+    let checked = graph_with("noop", preserved_config());
+
+    assert!(codes(checked).is_empty());
+    assert_eq!(&*graph.nodes[0].config, &preserved_config());
 }
 
 #[test]

@@ -2,6 +2,7 @@ use scarlett_flow::check::check;
 use scarlett_flow::graph::{Edge, Graph, Group, Node, NodeId};
 use scarlett_flow::ids::EdgeId;
 use serde_json::json;
+use std::rc::Rc;
 
 fn base_graph() -> Graph {
     let mut graph = Graph::default();
@@ -17,7 +18,7 @@ fn base_graph() -> Graph {
 fn nested_config_interpolation_handles_escaped_quotes_and_closing_delimiters() {
     let mut graph = base_graph();
     let source = r#"${{ concat("left \"quoted }}\" ", params.label) }}"#;
-    graph.nodes[0].config = json!({"nested": {"message": source}});
+    graph.nodes[0].config = Rc::new(json!({"nested": {"message": source}}));
 
     let checked =
         check(graph).unwrap_or_else(|_| panic!("valid nested interpolation was rejected"));
@@ -36,9 +37,9 @@ fn mixed_config_text_compiles_two_distinct_interpolations() {
     let mut graph = base_graph();
     let first = "${{ params.first }}";
     let second = "${{ params.second + 2 }}";
-    graph.nodes[0].config = json!({
+    graph.nodes[0].config = Rc::new(json!({
         "message": format!("prefix {first} middle {second} suffix")
-    });
+    }));
 
     let checked = check(graph).unwrap_or_else(|_| panic!("mixed interpolation was rejected"));
     assert_eq!(checked.programs().len(), 2);
@@ -55,9 +56,9 @@ fn mixed_config_text_compiles_two_distinct_interpolations() {
 #[test]
 fn malformed_interpolation_after_valid_expression_blocks_admission() {
     let mut graph = base_graph();
-    graph.nodes[0].config = json!({
+    graph.nodes[0].config = Rc::new(json!({
         "message": "prefix ${{ params.good }} then ${{ params.bad"
-    });
+    }));
 
     let issues = check(graph).unwrap_err();
     assert!(issues.iter().any(|issue| issue.code == "InvalidExpression"));

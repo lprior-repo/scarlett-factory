@@ -1,11 +1,12 @@
 use scarlett_runtime::flow::store::{
-    expiry, runs, steps, timers, turn,
+    expiry, steps, timers, turn,
     types::{Lease, QueuedStep, Record, Repeat, Save, ShardLease, StepClaim, StepKey},
 };
 use sqlx::PgPool;
 
 async fn setup(pool: &PgPool, key: &str, firing: i64) -> Result<(Lease, StepClaim), sqlx::Error> {
-    let run_id = runs::start(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
+    let run_id =
+        crate::seed_run(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
     let lease = super::lease(pool, run_id, "owner-a").await?;
     sqlx::query(
         "INSERT INTO flow.step (run_id, shard, execution, firing, attempt, queue, machine, repeat, body)
@@ -41,7 +42,8 @@ async fn setup(pool: &PgPool, key: &str, firing: i64) -> Result<(Lease, StepClai
 }
 
 async fn local_due_setup(pool: &PgPool, key: &str) -> Result<(Lease, StepKey), sqlx::Error> {
-    let run_id = runs::start(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
+    let run_id =
+        crate::seed_run(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
     let lease = super::lease(pool, run_id, "owner-local").await?;
     let save = Save {
         records: vec![Record {
@@ -94,7 +96,8 @@ async fn never_setup(
     key: &str,
     firing: i64,
 ) -> Result<(Lease, StepClaim), sqlx::Error> {
-    let run_id = runs::start(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
+    let run_id =
+        crate::seed_run(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
     let lease = super::lease(pool, run_id, "owner-never").await?;
     sqlx::query(
         "INSERT INTO flow.step (run_id, shard, execution, firing, attempt, queue, machine, repeat, body)
@@ -145,7 +148,8 @@ async fn remote_completion_with_pending_controls(
     pool: &PgPool,
     key: &str,
 ) -> Result<(), sqlx::Error> {
-    let run_id = runs::start(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
+    let run_id =
+        crate::seed_run(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
     let lease = super::lease(pool, run_id, "owner-a").await?;
     sqlx::query(
         "INSERT INTO flow.step (run_id, shard, execution, firing, attempt, queue, machine, repeat, body)
@@ -213,7 +217,8 @@ async fn remote_completion_with_pending_controls(
 }
 
 async fn cancel_grace_race(pool: &PgPool, key: &str) -> Result<(), sqlx::Error> {
-    let run_id = runs::start(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
+    let run_id =
+        crate::seed_run(pool, "timeout-race", key, r#"{"nodes":[]}"#, 1, "{}", None).await?;
     let lease = super::lease(pool, run_id, "owner-a").await?;
     sqlx::query(
         "INSERT INTO flow.step (run_id, shard, execution, firing, attempt, queue, machine, repeat, body)

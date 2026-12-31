@@ -1,9 +1,9 @@
-use scarlett_runtime::flow::store::{projects, runs, steps, types::StepKey, waits};
+use scarlett_runtime::flow::store::{projects, steps, types::StepKey, waits};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn run(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(pool, project, key, r#"{"nodes":[]}"#, 1, "{}", None).await
+    crate::seed_run(pool, project, key, r#"{"nodes":[]}"#, 1, "{}", None).await
 }
 
 async fn queue_wait(pool: &PgPool, run_id: Uuid, firing: i64) -> Result<StepKey, sqlx::Error> {

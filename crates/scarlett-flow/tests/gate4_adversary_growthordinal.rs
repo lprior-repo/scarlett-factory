@@ -1,7 +1,7 @@
 use scarlett_flow::check::check;
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Growth, LiveGraph, Node, NodeId};
 
-fn live_graph() -> LiveGraph {
+fn live_graph() -> Result<LiveGraph, String> {
     let mut source = Node::new("source");
     source.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let graph = Graph {
@@ -11,7 +11,9 @@ fn live_graph() -> LiveGraph {
         finish: Some(NodeId::new(1)),
         ..Graph::default()
     };
-    LiveGraph::new(check(graph).expect("fixture is valid"))
+    check(graph)
+        .map(LiveGraph::new)
+        .map_err(|error| format!("{error:?}"))
 }
 
 fn assert_unchanged(
@@ -31,10 +33,11 @@ fn assert_unchanged(
 }
 
 #[test]
-fn old_or_future_edge_id_is_rejected_atomically() {
+fn old_or_future_edge_id_is_rejected_atomically() -> Result<(), String> {
     for id in [EdgeId::new(0), EdgeId::new(9)] {
-        let mut live = live_graph();
-        let before = live.graph().clone();
+        let mut live = live_graph()?;
+        let expected = live_graph()?;
+        let before = expected.graph();
         let counters = live.counters();
         let result = live.grow(Growth {
             nodes: vec![Node::new("new")],
@@ -44,12 +47,14 @@ fn old_or_future_edge_id_is_rejected_atomically() {
         assert!(result.is_err());
         assert_unchanged(&live, &before, counters, [true, true], [true]);
     }
+    Ok(())
 }
 
 #[test]
-fn withdrawn_endpoint_in_same_patch_is_rejected_atomically() {
-    let mut live = live_graph();
-    let before = live.graph().clone();
+fn withdrawn_endpoint_in_same_patch_is_rejected_atomically() -> Result<(), String> {
+    let mut live = live_graph()?;
+    let expected = live_graph()?;
+    let before = expected.graph();
     let counters = live.counters();
     let result = live.grow(Growth {
         withdraw_nodes: vec![NodeId::new(1)],
@@ -59,17 +64,24 @@ fn withdrawn_endpoint_in_same_patch_is_rejected_atomically() {
     });
     assert!(result.is_err());
     assert_unchanged(&live, &before, counters, [true, true], [true]);
+    Ok(())
 }
 
 #[test]
-fn withdrawn_endpoint_from_prior_patch_is_rejected_atomically() {
-    let mut live = live_graph();
+fn withdrawn_endpoint_from_prior_patch_is_rejected_atomically() -> Result<(), String> {
+    let mut live = live_graph()?;
     live.grow(Growth {
         withdraw_nodes: vec![NodeId::new(1)],
         ..Growth::default()
     })
-    .expect("withdrawal is valid");
-    let before = live.graph().clone();
+    .map_err(|error| format!("{error:?}"))?;
+    let mut expected = live_graph()?;
+    expected.grow(Growth {
+        withdraw_nodes: vec![NodeId::new(1)],
+        ..Growth::default()
+    })
+    .map_err(|error| format!("{error:?}"))?;
+    let before = expected.graph();
     let counters = live.counters();
     let result = live.grow(Growth {
         nodes: vec![Node::new("new")],
@@ -77,23 +89,25 @@ fn withdrawn_endpoint_from_prior_patch_is_rejected_atomically() {
         ..Growth::default()
     });
     assert!(result.is_err());
-    assert_eq!(live.graph(), &before);
+    assert_eq!(live.graph(), before);
     assert_eq!(live.counters(), counters);
     assert!(!live.active(NodeId::new(1)));
     assert!(live.active(NodeId::new(0)));
     assert!(!live.edge_active(EdgeId::new(0)));
+    Ok(())
 }
 
 #[test]
-fn exact_next_edge_id_succeeds() {
-    let mut live = live_graph();
+fn exact_next_edge_id_succeeds() -> Result<(), String> {
+    let mut live = live_graph()?;
     live.grow(Growth {
         nodes: vec![Node::new("new")],
         edges: vec![Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2))],
         ..Growth::default()
     })
-    .expect("next edge id is accepted");
+    .map_err(|error| format!("{error:?}"))?;
     assert_eq!(live.counters(), (3, 2, 1));
     assert!(live.active(NodeId::new(2)));
     assert!(live.edge_active(EdgeId::new(1)));
+    Ok(())
 }

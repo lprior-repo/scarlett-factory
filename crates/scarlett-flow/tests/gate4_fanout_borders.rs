@@ -132,7 +132,7 @@ fn fanout_can_copy_a_single_node_region() {
 }
 
 #[test]
-fn fanout_run_on_cancel_is_a_warning() {
+fn fanout_run_on_cancel_is_a_warning() -> Result<(), String> {
     let mut graph = fanout_graph(
         vec![node("fan"), node("finish")],
         vec![edge(0, 0, 1)],
@@ -147,11 +147,11 @@ fn fanout_run_on_cancel_is_a_warning() {
     graph.nodes[0].run_on_cancel = true;
     wire(&mut graph, 0, &[0]);
 
-    let checked = check(graph).expect("run_on_cancel on fanout remains admissible");
-    assert!(
-        checked
-            .warnings()
-            .iter()
-            .any(|issue| issue.code == "FanoutCleanup")
-    );
+    let checked = check(graph)
+        .map_err(|error| format!("run_on_cancel on fanout remains admissible: {error:?}"))?;
+    assert!(checked
+        .warnings()
+        .iter()
+        .any(|issue| issue.code == "FanoutCleanup"));
+    Ok(())
 }

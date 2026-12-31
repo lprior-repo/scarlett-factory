@@ -1,12 +1,12 @@
 use scarlett_runtime::flow::store::{
-    codec, history, runs, turn,
+    codec, history, turn,
     types::{Record, Save},
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 async fn prepared_run(pool: &PgPool, key: &str) -> Result<Uuid, sqlx::Error> {
-    runs::start(
+    crate::seed_run(
         pool,
         "binary",
         key,

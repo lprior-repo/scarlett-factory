@@ -1,11 +1,11 @@
 use scarlett_runtime::flow::store::{
-    runs, turn,
+    turn,
     types::{Lease, QueuedStep, Record, Repeat, Save, StepKey},
 };
 use sqlx::{PgPool, Row};
 
 async fn leased(pool: &PgPool, key: &str, owner: &str) -> Result<Lease, sqlx::Error> {
-    let run_id = runs::start(pool, "active-cap", key, "{}", 1, "{}", None).await?;
+    let run_id = crate::seed_run(pool, "active-cap", key, "{}", 1, "{}", None).await?;
     super::lease(pool, run_id, owner).await
 }
 
@@ -114,7 +114,7 @@ async fn cross_turn_active_step_cap_replaces_completed_step_atomically() -> Resu
                 firing: 0,
                 attempt: 0,
             },
-            1,
+            0,
         )],
         ..Save::default()
     };

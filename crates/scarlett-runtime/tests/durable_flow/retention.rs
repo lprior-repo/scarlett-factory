@@ -1,4 +1,4 @@
-use scarlett_runtime::flow::store::{retention, runs, workspaces};
+use scarlett_runtime::flow::store::{retention, workspaces};
 use sqlx::PgPool;
 use tokio::time::{Duration, timeout};
 use uuid::Uuid;
@@ -60,7 +60,7 @@ async fn run(
     key: &str,
     parent: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
-    Ok(runs::start(pool, project, key, r#"{"nodes":[]}"#, 1, "{}", parent).await?)
+    Ok(crate::seed_run(pool, project, key, r#"{"nodes":[]}"#, 1, "{}", parent).await?)
 }
 
 async fn run_graph(
@@ -69,7 +69,7 @@ async fn run_graph(
     key: &str,
     graph: &str,
 ) -> Result<Uuid, sqlx::Error> {
-    Ok(runs::start(pool, project, key, graph, 1, "{}", None).await?)
+    Ok(crate::seed_run(pool, project, key, graph, 1, "{}", None).await?)
 }
 
 async fn finish(pool: &PgPool, id: Uuid, status: &str, age: &str) -> Result<(), sqlx::Error> {
@@ -257,26 +257,62 @@ async fn purge_keeps_run_with_workspace_pending_release() -> Result<(), sqlx::Er
 
 #[tokio::test]
 #[ignore]
-async fn purge_protects_active_release_scope_until_matching_worker_finishes() -> Result<(), sqlx::Error> {
+async fn purge_protects_active_release_scope_until_matching_worker_finishes()
+-> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let id = run_graph(pool, "retention-active-release", "terminal-release", r#"{"nodes":["release"]}"#).await?;
+    let id = run_graph(
+        pool,
+        "retention-active-release",
+        "terminal-release",
+        r#"{"nodes":["release"]}"#,
+    )
+    .await?;
     finish(pool, id, "success", "2 days").await?;
-    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1").bind(id).fetch_one(pool).await?;
-    let digest: Vec<u8> = sqlx::query_scalar("SELECT graph_digest FROM flow.run WHERE run_id = $1").bind(id).fetch_one(pool).await?;
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    let digest: Vec<u8> = sqlx::query_scalar("SELECT graph_digest FROM flow.run WHERE run_id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
     sqlx::query("INSERT INTO flow.scope (run_id, execution, scope, shard, queue, state, machine, sandbox_ref) VALUES ($1, 0, 1, $2, 'sandbox', 'releasing', 'machine-a', 'sandbox://bound')").bind(id).bind(shard).execute(pool).await?;
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 100).await?, 0);
-    assert!(workspaces::claim(pool, "sandbox", "machine-b", "worker-b", 30_000).await?.is_none());
-    let release = workspaces::claim(pool, "sandbox", "machine-a", "worker-a", 30_000).await?.ok_or(sqlx::Error::RowNotFound)?;
+    assert!(
+        workspaces::claim(pool, "sandbox", "machine-b", "worker-b", 30_000)
+            .await?
+            .is_none()
+    );
+    let release = workspaces::claim(pool, "sandbox", "machine-a", "worker-a", 30_000)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
     assert_eq!(release.sandbox_ref.as_deref(), Some("sandbox://bound"));
     assert!(workspaces::complete(pool, &release, None).await?);
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 100).await?, 1);
-    assert!(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1").bind(id).fetch_optional(pool).await?.is_none());
-    assert!(sqlx::query("SELECT 1 FROM flow.scope WHERE run_id = $1").bind(id).fetch_optional(pool).await?.is_none());
-    assert!(sqlx::query("SELECT 1 FROM flow.graph WHERE digest = $1").bind(digest).fetch_optional(pool).await?.is_none());
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+    );
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.scope WHERE run_id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+    );
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.graph WHERE digest = $1")
+            .bind(digest)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+    );
     Ok(())
 }
-
 
 #[tokio::test]
 #[ignore]
@@ -378,7 +414,6 @@ async fn purge_skips_locked_orphan_graph_and_removes_it_after_release() -> Resul
     Ok(())
 }
 
-
 #[tokio::test]
 #[ignore]
 async fn purge_protects_expired_child_until_halted_parent_is_resolved() -> Result<(), sqlx::Error> {
@@ -390,30 +425,37 @@ async fn purge_protects_expired_child_until_halted_parent_is_resolved() -> Resul
     finish(pool, child, "success", "2 days").await?;
 
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 100).await?, 0);
-    assert!(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
-        .bind(child)
-        .fetch_optional(pool)
-        .await?
-        .is_some());
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
+            .bind(child)
+            .fetch_optional(pool)
+            .await?
+            .is_some()
+    );
 
     finish(pool, parent, "success", "2 days").await?;
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 100).await?, 2);
-    assert!(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
-        .bind(parent)
-        .fetch_optional(pool)
-        .await?
-        .is_none());
-    assert!(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
-        .bind(child)
-        .fetch_optional(pool)
-        .await?
-        .is_none());
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
+            .bind(parent)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+    );
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
+            .bind(child)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+    );
     Ok(())
 }
 
 #[tokio::test]
 #[ignore]
-async fn purge_protects_expired_child_until_parent_workspace_is_cleaned() -> Result<(), sqlx::Error> {
+async fn purge_protects_expired_child_until_parent_workspace_is_cleaned() -> Result<(), sqlx::Error>
+{
     let db = super::fixture().await?;
     let pool = &db.pool;
     let parent = run(pool, "retention-held-workspace", "parent", None).await?;
@@ -431,11 +473,13 @@ async fn purge_protects_expired_child_until_parent_workspace_is_cleaned() -> Res
         .await?;
 
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 100).await?, 0);
-    assert!(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
-        .bind(child)
-        .fetch_optional(pool)
-        .await?
-        .is_some());
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
+            .bind(child)
+            .fetch_optional(pool)
+            .await?
+            .is_some()
+    );
 
     sqlx::query("UPDATE flow.scope SET state = 'releasing' WHERE run_id = $1 AND scope = 1")
         .bind(parent)
@@ -446,15 +490,19 @@ async fn purge_protects_expired_child_until_parent_workspace_is_cleaned() -> Res
         .ok_or(sqlx::Error::RowNotFound)?;
     assert!(workspaces::complete(pool, &release, None).await?);
     assert_eq!(retention::purge(pool, 60 * 60 * 1000, 100).await?, 2);
-    assert!(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
-        .bind(parent)
-        .fetch_optional(pool)
-        .await?
-        .is_none());
-    assert!(sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
-        .bind(child)
-        .fetch_optional(pool)
-        .await?
-        .is_none());
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
+            .bind(parent)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+    );
+    assert!(
+        sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1")
+            .bind(child)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+    );
     Ok(())
 }

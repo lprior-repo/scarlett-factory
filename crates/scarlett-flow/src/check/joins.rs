@@ -9,7 +9,6 @@ use super::Issue;
 
 pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Vec<Issue>) {
     let mut edge_choice = vec![None; graph.edges.len()];
-    let mut labels = HashSet::new();
 
     for (group_index, node) in graph.nodes.iter().enumerate() {
         for (local_group, group) in node.groups.iter().enumerate() {
@@ -28,16 +27,19 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
             for (arm, edge_index) in arms.into_iter().enumerate() {
                 let label = ((group_index as u64) << 32) | local_group as u64;
                 let arm_label = (label, arm as u64);
-                edge_choice[edge_index] = Some(arm_label);
-                labels.insert(arm_label);
+                if let Some(choice) = edge_choice.get_mut(edge_index) {
+                    *choice = Some(arm_label);
+                }
             }
         }
     }
 
     let mut incoming = vec![Vec::new(); graph.nodes.len()];
     for edge in &graph.edges {
-        if !edge.back && !edge.restart && edge.to.as_usize() < incoming.len() {
-            incoming[edge.to.as_usize()].push(edge);
+        if !edge.back && !edge.restart {
+            if let Some(destination) = incoming.get_mut(edge.to.as_usize()) {
+                destination.push(edge);
+            }
         }
     }
     let network = super::topology::network(graph, false);
@@ -52,19 +54,27 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
         {
             continue;
         }
-        let edges = &incoming[node_index];
+        let Some(edges) = incoming.get(node_index) else {
+            continue;
+        };
         if edges.is_empty() {
             continue;
         }
         let mut candidates = Vec::with_capacity(edges.len());
         for edge in edges {
-            let mut candidate = must[edge.from.as_usize()].clone();
+            let mut candidate: HashSet<(u64, u64)> = match must.get(edge.from.as_usize()) {
+                Some(provenance) => provenance.iter().copied().collect(),
+                None => continue,
+            };
             if let Some(choice) = edge_choice.get(edge.id.as_usize()).and_then(|item| *item) {
                 candidate.insert(choice);
             }
             candidates.push(candidate);
         }
-        let join = graph.nodes[node_index].join;
+        let Some(node) = graph.nodes.get(node_index) else {
+            continue;
+        };
+        let join = node.join;
         let next = match join {
             Join::All => candidates.into_iter().flatten().collect(),
             Join::Any => any_provenance(&candidates),
@@ -76,7 +86,8 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
                 let mut counts = HashMap::new();
                 for candidate in &candidates {
                     for label in candidate {
-                        *counts.entry(*label).or_insert(0usize) += 1;
+                        let count = counts.entry(*label).or_insert(0usize);
+                        *count = count.saturating_add(1);
                     }
                 }
                 counts
@@ -85,11 +96,15 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
                     .collect()
             }
         };
-        must[node_index] = next;
+        if let Some(destination) = must.get_mut(node_index) {
+            *destination = next;
+        }
     }
 
     for (node_index, node) in graph.nodes.iter().enumerate() {
-        let incoming = &incoming[node_index];
+        let Some(incoming) = incoming.get(node_index) else {
+            continue;
+        };
         let join = node.join;
         let required = match join {
             Join::All => incoming.len() as u32,
@@ -110,7 +125,10 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
 
         let mut edge_labels = Vec::with_capacity(incoming.len());
         for edge in incoming {
-            let mut provenance = must[edge.from.as_usize()].clone();
+            let Some(source) = must.get(edge.from.as_usize()) else {
+                continue;
+            };
+            let mut provenance: HashSet<(u64, u64)> = source.iter().copied().collect();
             if let Some(choice) = edge_choice.get(edge.id.as_usize()).and_then(|item| *item) {
                 provenance.insert(choice);
             }
@@ -160,7 +178,7 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
                     })
                     .max()
                     .unwrap_or(0);
-                max_arm + unconstrained < edge_labels.len()
+                max_arm.saturating_add(unconstrained) < edge_labels.len()
             });
             if impossible {
                 push_once(
@@ -175,9 +193,11 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
         if let Join::Quorum(_) = join {
             let mut upper_bound = incoming.len() as u32;
             if required == incoming.len() as u32
-                && (0..edge_labels.len()).any(|left| {
-                    ((left + 1)..edge_labels.len())
-                        .any(|right| mutually_exclusive(&edge_labels[left], &edge_labels[right]))
+                && edge_labels.iter().enumerate().any(|(left, left_set)| {
+                    edge_labels
+                        .iter()
+                        .skip(left.saturating_add(1))
+                        .any(|right_set| mutually_exclusive(left_set, right_set))
                 })
             {
                 push_once(
@@ -215,7 +235,9 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, _warnings: &mut Ve
                     .unwrap_or(0);
                 losses.push((
                     constrained,
-                    edge_labels.len() as u32 - unconstrained as u32 - max_arm,
+                    (edge_labels.len() as u32)
+                        .saturating_sub(unconstrained as u32)
+                        .saturating_sub(max_arm),
                 ));
             }
             losses.sort_by_key(|(_, loss)| std::cmp::Reverse(*loss));

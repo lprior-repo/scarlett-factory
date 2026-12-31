@@ -10,11 +10,15 @@ mod topology;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::mem;
 
 use crate::graph::Graph;
 use crate::ids::NodeId;
 use crate::program::Program;
+
+#[must_use]
+pub fn is_commit_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Issue {
@@ -29,6 +33,7 @@ impl Issue {
     }
 }
 
+#[derive(Clone)]
 pub struct CheckedGraph {
     graph: Graph,
     digest: [u8; 32],
@@ -84,7 +89,7 @@ impl CheckedGraph {
 pub(crate) fn bound_configs(nodes: &mut [crate::graph::Node]) -> Result<(), Vec<Issue>> {
     let mut errors = Vec::new();
     for (index, node) in nodes.iter().enumerate() {
-        let mut stack = vec![(&node.config, 0usize, 0usize)];
+        let mut stack = vec![(&*node.config, 0usize, 0usize)];
         while let Some((value, depth, size)) = stack.pop() {
             let next_size = size.saturating_add(match value {
                 serde_json::Value::Null => 4,
@@ -125,11 +130,11 @@ pub(crate) fn bound_configs(nodes: &mut [crate::graph::Node]) -> Result<(), Vec<
         return Ok(());
     }
     for node in nodes {
-        let mut stack = vec![mem::take(&mut node.config)];
+        let mut stack = vec![&*node.config];
         while let Some(value) = stack.pop() {
             match value {
-                serde_json::Value::Array(values) => stack.extend(values),
-                serde_json::Value::Object(values) => stack.extend(values.into_values()),
+                serde_json::Value::Array(values) => stack.extend(values.iter()),
+                serde_json::Value::Object(values) => stack.extend(values.values()),
                 _ => {}
             }
         }
@@ -138,7 +143,13 @@ pub(crate) fn bound_configs(nodes: &mut [crate::graph::Node]) -> Result<(), Vec<
 }
 
 pub fn check(graph: Graph) -> Result<CheckedGraph, Vec<Issue>> {
-    let mut graph = graph;
+    check_with_host_steps(graph, |_| false)
+}
+
+pub fn check_with_host_steps(
+    mut graph: Graph,
+    accepts: fn(&crate::graph::Node) -> bool,
+) -> Result<CheckedGraph, Vec<Issue>> {
     if let Err(errors) = bound_configs(&mut graph.nodes) {
         return Err(errors);
     }
@@ -156,7 +167,7 @@ pub fn check(graph: Graph) -> Result<CheckedGraph, Vec<Issue>> {
     cycles::inspect(&graph, &mut errors, &mut warnings);
     regions::inspect(&graph, &mut errors, &mut warnings);
     scopes::inspect(&graph, &mut errors, &mut warnings);
-    settings::inspect(&graph, &mut errors, &mut warnings);
+    settings::inspect(&graph, &mut errors, accepts);
     let mut programs = BTreeMap::new();
     expressions::inspect(&graph, &mut errors, &mut warnings, &mut programs);
     topology::inspect(&graph, &mut errors, &mut warnings);

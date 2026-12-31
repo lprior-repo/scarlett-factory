@@ -5,41 +5,27 @@ use sha2::{Digest, Sha256};
 
 use crate::contracts::workflow_recovery::timer_duration_from_ms;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Engine {
-    Legacy,
-    ScarlettV1,
-}
-
+const ENGINE_VERSION: &str = "scarlett-v1";
 const MAX_TOP_LEVEL: usize = 512;
 const MAX_LEAVES: usize = 1024;
 
-pub fn select_engine(metadata: Option<&Value>) -> Result<Engine, String> {
-    match metadata
-        .and_then(Value::as_object)
-        .and_then(|m| m.get("scarlettEngine"))
-    {
-        None => Ok(Engine::Legacy),
-        Some(Value::String(value)) if value == "scarlett-v1" => Ok(Engine::ScarlettV1),
-        Some(Value::String(value)) => Err(format!("Unknown Scarlett workflow engine {value:?}.")),
-        Some(_) => Err("metadata.scarlettEngine must be a string.".to_owned()),
-    }
-}
-
-pub fn admit(definition: &Value) -> Result<Engine, String> {
+pub fn admit(definition: &Value) -> Result<(), String> {
     let object = definition
         .as_object()
         .ok_or_else(|| "Workflow definition must be an object.".to_owned())?;
-    let engine = select_engine(object.get("metadata"))?;
-    if engine == Engine::Legacy {
-        return Ok(engine);
+    if let Some(marker) = object.get("metadata").and_then(|m| m.get("scarlettEngine")) {
+        let version = marker
+            .as_str()
+            .ok_or_else(|| "metadata.scarlettEngine must be a string.".to_owned())?;
+        if version != ENGINE_VERSION {
+            return Err(format!("Unknown Scarlett workflow engine {version:?}."));
+        }
     }
     let graph = object
         .get("graph")
         .and_then(Value::as_array)
         .ok_or_else(|| "Scarlett workflow graph must be an array.".to_owned())?;
-    validate_graph(graph)?;
-    Ok(engine)
+    validate_graph(graph)
 }
 
 pub fn validate_graph(graph: &[Value]) -> Result<(), String> {
@@ -51,18 +37,7 @@ pub fn validate_graph(graph: &[Value]) -> Result<(), String> {
     let mut ids = HashSet::new();
     let mut leaves = 0usize;
     for (index, entry) in graph.iter().enumerate() {
-        validate_entry(
-            entry,
-            &format!("graph.{index}"),
-            true,
-            &mut ids,
-            &mut leaves,
-        )?;
-    }
-    if leaves > MAX_LEAVES {
-        return Err(format!(
-            "Scarlett workflow graph may contain at most {MAX_LEAVES} leaves."
-        ));
+        validate_entry(entry, &format!("graph.{index}"), &mut ids, &mut leaves)?;
     }
     Ok(())
 }
@@ -70,7 +45,6 @@ pub fn validate_graph(graph: &[Value]) -> Result<(), String> {
 fn validate_entry<'a>(
     entry: &'a Value,
     path: &str,
-    top_level: bool,
     ids: &mut HashSet<&'a str>,
     leaves: &mut usize,
 ) -> Result<(), String> {
@@ -81,9 +55,6 @@ fn validate_entry<'a>(
         .get("type")
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{path}.type must be a string."))?;
-    if !top_level && kind == "mapping" {
-        return Err(format!("{path}: mapping entries must be top-level."));
-    }
     let allowed: &[&str] = match kind {
         "mapping" => &["type", "id", "mapConfig", "description", "metadata"],
         "sleep" => &["type", "id", "duration"],
@@ -110,11 +81,16 @@ fn validate_entry<'a>(
             ));
         }
     }
+    if kind != "parallel" {
+        if *leaves >= MAX_LEAVES {
+            return Err(format!(
+                "Scarlett workflow graph may contain at most {MAX_LEAVES} leaves."
+            ));
+        }
+        *leaves += 1;
+    }
     match kind {
         "mapping" => {
-            if !top_level {
-                return Err(format!("{path}: mappings must be top-level."));
-            }
             let raw = object
                 .get("mapConfig")
                 .and_then(Value::as_str)
@@ -124,12 +100,6 @@ fn validate_entry<'a>(
             if !parsed.is_object() {
                 return Err(format!("{path}.mapConfig must be a JSON object."));
             }
-            *leaves = leaves
-                .checked_add(1)
-                .filter(|count| *count <= MAX_LEAVES)
-                .ok_or_else(|| {
-                    format!("Scarlett workflow graph may contain at most {MAX_LEAVES} leaves.")
-                })?;
         }
         "sleep" => {
             let duration = object
@@ -137,12 +107,6 @@ fn validate_entry<'a>(
                 .and_then(Value::as_f64)
                 .ok_or_else(|| format!("{path}.duration must be a finite non-negative number."))?;
             timer_duration_from_ms(duration).map_err(|e| format!("{path}.duration: {e}"))?;
-            *leaves = leaves
-                .checked_add(1)
-                .filter(|count| *count <= MAX_LEAVES)
-                .ok_or_else(|| {
-                    format!("Scarlett workflow graph may contain at most {MAX_LEAVES} leaves.")
-                })?;
         }
         "sleepUntil" => {
             let date = object
@@ -151,9 +115,6 @@ fn validate_entry<'a>(
                 .ok_or_else(|| format!("{path}.date must be an RFC3339 timestamp."))?;
             chrono::DateTime::parse_from_rfc3339(date)
                 .map_err(|_| format!("{path}.date must be an RFC3339 timestamp."))?;
-            *leaves = leaves
-                .checked_add(1)
-                .ok_or_else(|| "Leaf count overflow.".to_owned())?;
         }
         "parallel" => {
             let steps = object
@@ -172,7 +133,7 @@ fn validate_entry<'a>(
                         "{path}.steps.{index} must be a sleep or sleepUntil leaf."
                     ));
                 }
-                validate_entry(child, &format!("{path}.steps.{index}"), false, ids, leaves)?;
+                validate_entry(child, &format!("{path}.steps.{index}"), ids, leaves)?;
             }
         }
         _ => unreachable!(),
@@ -190,10 +151,7 @@ fn reject_unknown(object: &Map<String, Value>, allowed: &[&str], path: &str) -> 
 }
 
 pub fn fingerprint(definition: &Value) -> Result<String, String> {
-    let engine = admit(definition)?;
-    let object = definition
-        .as_object()
-        .ok_or_else(|| "Workflow definition must be an object.".to_owned())?;
+    admit(definition)?;
     let mut selected = BTreeMap::new();
     for field in [
         "id",
@@ -203,20 +161,11 @@ pub fn fingerprint(definition: &Value) -> Result<String, String> {
         "stateSchema",
         "requestContextSchema",
     ] {
-        if let Some(value) = object.get(field) {
+        if let Some(value) = definition.get(field) {
             selected.insert(field, canonical(value));
         }
     }
-    selected.insert(
-        "engine",
-        Value::String(
-            match engine {
-                Engine::Legacy => "legacy",
-                Engine::ScarlettV1 => "scarlett-v1",
-            }
-            .to_owned(),
-        ),
-    );
+    selected.insert("engine", Value::String(ENGINE_VERSION.to_owned()));
     let bytes = serde_json::to_vec(&selected).map_err(|e| e.to_string())?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
@@ -236,5 +185,52 @@ fn canonical(value: &Value) -> Value {
         }
         Value::Array(values) => Value::Array(values.iter().map(canonical).collect()),
         _ => value.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_LEAVES, admit, fingerprint};
+    use serde_json::json;
+
+    #[test]
+    fn marker_does_not_change_the_fingerprint_or_admission_rules() {
+        let mut definition =
+            json!({"id":"test","graph":[{"type":"sleep","id":"wait","duration":2}]});
+        let digest = fingerprint(&definition).expect("unmarked workflow");
+        definition["metadata"] = json!({"scarlettEngine":"scarlett-v1"});
+        assert_eq!(fingerprint(&definition), Ok(digest));
+        for marker in [json!(null), json!([]), json!("future-v2")] {
+            definition["metadata"]["scarlettEngine"] = marker;
+            assert!(fingerprint(&definition).is_err());
+        }
+    }
+
+    #[test]
+    fn parallel_timers_share_the_leaf_limit_before_date_parsing() {
+        let steps: Vec<_> = (0..MAX_LEAVES - 2)
+            .map(|i| json!({"type":"sleepUntil","id":format!("date-{i}"),"date":"2030-01-01T00:00:00Z"}))
+            .collect();
+        let mut definition = json!({
+            "graph":[
+                {"type":"mapping","id":"data","mapConfig":"{}"},
+                {"type":"sleep","id":"short","duration":1},
+                {"type":"parallel","steps":steps}
+            ]
+        });
+        assert_eq!(admit(&definition), Ok(()));
+        let excess = json!({"type":"sleepUntil","id":"excess","date":"invalid"});
+        definition["graph"][2]["steps"]
+            .as_array_mut()
+            .expect("parallel steps")
+            .push(excess);
+        assert_eq!(
+            admit(&definition),
+            Err(format!(
+                "Scarlett workflow graph may contain at most {MAX_LEAVES} leaves."
+            ))
+        );
+        definition["graph"][2]["steps"][MAX_LEAVES - 2]["date"] = json!("2030-01-01T00:00:00Z");
+        assert!(admit(&definition).is_err());
     }
 }

@@ -17,6 +17,41 @@ fn bin() -> Command {
     c
 }
 
+#[test]
+fn judge_workers_require_operator_owned_tools_and_exact_base_before_connecting() {
+    let base = "a".repeat(40);
+    for extra in [
+        vec!["--judge", "/bin/titania-check"],
+        vec!["--judge-base", &base],
+        vec!["--judge-tools", "/offline"],
+        vec!["--judge", "/bin/titania-check", "--judge-base", &base],
+        vec![
+            "--judge",
+            "/bin/titania-check",
+            "--judge-tools",
+            "/offline",
+            "--judge-base",
+            "main",
+        ],
+    ] {
+        let output = bin()
+            .args([
+                "worker",
+                "--machine",
+                "m",
+                "--owner",
+                "w",
+                "--root",
+                "/tmp/workspaces",
+            ])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("DATABASE_URL"));
+    }
+}
+
 fn stay(stage: &str, entered_s: i64, exited_s: Option<i64>) -> Stay {
     Stay {
         stage: stage.to_owned(),

@@ -12,7 +12,7 @@ logos = "0.15"
 regex = "1"
 saphyr = "=0.0.6"
 saphyr-parser = "0.0.6"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
 sha2 = "0.10"
 thiserror = "2"

@@ -1,4 +1,4 @@
-use scarlett_runtime::flow::store::{expiry, inbox, runs, shard, steps, takeover, turn, types::*};
+use scarlett_runtime::flow::store::{expiry, inbox, runs, shard, steps, turn, types::*};
 use sqlx::{PgPool, Row};
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -55,7 +55,7 @@ async fn write_turn(
                             firing: turn_no - 1,
                             attempt: 0,
                         },
-                        1,
+                        0,
                     ));
                 }
                 let local = item.local[(turn_no - 1) as usize];
@@ -83,7 +83,7 @@ async fn write_turn(
                             firing: 8,
                             attempt: 0,
                         },
-                        1,
+                        0,
                     ));
                 }
                 let pending = inbox::pending(pool, &lease).await?;
@@ -119,6 +119,7 @@ async fn drain_remote(
             break;
         };
         assert!(work.contains(&claim.key.run_id));
+        assert_eq!(claim.claim_no, 1);
         let body = format!(
             "{{\"run\":\"{}\",\"turn\":{}}}",
             claim.key.run_id, claim.key.firing
@@ -140,13 +141,14 @@ async fn stress_durable_flow_shards() -> Result<(), sqlx::Error> {
         .and_then(|v| v.parse().ok())
         .unwrap_or(300usize)
         .max(12);
+    let shards = shard::provision(&pool, 1).await?;
     for seed in [0x51_u64, 0xA7, 0xC3] {
         let mut projects = Vec::new();
         let mut used = Vec::new();
         let mut n = 0usize;
         while projects.len() < 4 {
             let project = format!("stress-{seed:02x}-{n}");
-            let id = shard::for_project(&project);
+            let id = shards[shard::for_project(&project) as usize];
             if !used.contains(&id) {
                 used.push(id);
                 projects.push((project, id));
@@ -157,8 +159,8 @@ async fn stress_durable_flow_shards() -> Result<(), sqlx::Error> {
         for index in 0..count {
             let value = seed_value(seed, index);
             let (project, shard_id) = &projects[index % projects.len()];
-            let run =
-                runs::start(&pool, project, &format!("run-{index}"), "{}", 1, "{}", None).await?;
+            let run = crate::seed_run(&pool, project, &format!("run-{index}"), "{}", 1, "{}", None)
+                .await?;
             let remote = index == 0 || (index > 0 && value % 5 == 0);
             work.push(Work {
                 run,
@@ -206,7 +208,11 @@ async fn stress_durable_flow_shards() -> Result<(), sqlx::Error> {
         assert!(expected_remote_claims > 0);
         let mut remote_claims = 0usize;
         let mut claims_by_firing = [0usize; 8];
-        let mut recovery_count = 0u64;
+        let expected_recovery = work
+            .iter()
+            .filter(|item| item.shard == projects[0].1 && item.local[2])
+            .count();
+        assert!(expected_recovery > 0);
         let mut recovered_shard = None;
         for turn_no in 1..=9 {
             if turn_no == 4 {
@@ -281,9 +287,20 @@ async fn stress_durable_flow_shards() -> Result<(), sqlx::Error> {
                 )
                 .await?
                 .ok_or_else(|| sqlx::Error::Protocol("replacement unavailable".into()))?;
-                let recovered = takeover::recover(&pool, &replacement, 10_000).await?;
-                recovery_count += recovered;
-                assert!(recovered > 0);
+                let queued: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM flow.step
+                     WHERE shard = $1 AND firing = 3 AND state = 'queued'
+                       AND local_lease IS NULL AND claim_no = 0",
+                )
+                .bind(replacement.shard)
+                .fetch_one(&*pool)
+                .await?;
+                assert_eq!(
+                    queued as usize,
+                    work.iter()
+                        .filter(|item| item.shard == replacement.shard)
+                        .count()
+                );
                 recovered_shard = Some(replacement.shard);
                 owners[0] = replacement;
                 let mut workers = JoinSet::new();
@@ -337,20 +354,11 @@ async fn stress_durable_flow_shards() -> Result<(), sqlx::Error> {
             work.iter()
                 .filter(|item| item.remote || !item.local[index])
                 .count()
-                + if index == 2 {
-                    recovery_count as usize
-                } else {
-                    0
-                }
+                + if index == 2 { expected_recovery } else { 0 }
         });
         assert_eq!(claims_by_firing, expected_by_firing);
         assert_eq!(remote_claims, expected_by_firing.into_iter().sum::<usize>());
-        let expected_recovery = work
-            .iter()
-            .filter(|item| item.shard == projects[0].1 && item.local[2])
-            .count() as u64;
-        assert_eq!(recovery_count, expected_recovery);
-        assert!(recovery_count > 0);
+        assert_eq!(remote_claims, expected_remote_claims + expected_recovery);
         for item in &work {
             let row = sqlx::query("SELECT status,next_seq FROM flow.run WHERE run_id=$1")
                 .bind(item.run)

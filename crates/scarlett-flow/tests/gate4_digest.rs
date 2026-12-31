@@ -1,10 +1,11 @@
 use scarlett_flow::check::check;
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Node, NodeId};
 use serde_json::json;
+use std::rc::Rc;
 
 fn graph_with_config(config: serde_json::Value) -> Graph {
     let mut source = Node::new("source");
-    source.config = config;
+    source.config = Rc::new(config);
     source.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let mut graph = Graph::default();
     graph.nodes = vec![source, Node::new("target")];
@@ -50,7 +51,7 @@ fn semantic_routing_change_changes_graph_digest() {
 #[test]
 fn semantic_node_order_change_changes_graph_digest() {
     let baseline = graph_with_config(json!({"mode": "normal"}));
-    let mut changed = baseline.clone();
+    let mut changed = graph_with_config(json!({"mode": "normal"}));
     changed.nodes.swap(0, 1);
     changed.edges[0].from = NodeId::new(1);
     changed.edges[0].to = NodeId::new(0);
@@ -69,4 +70,12 @@ fn semantic_firing_limit_change_changes_graph_digest() {
     changed.nodes[0].max_firings = 2;
 
     assert_ne!(digest(baseline), digest(changed));
+}
+
+#[test]
+fn duplicate_submission_has_same_graph_digest() {
+    let first = graph_with_config(json!({"mode": "normal"}));
+    let second = graph_with_config(json!({"mode": "normal"}));
+
+    assert_eq!(digest(first), digest(second));
 }
