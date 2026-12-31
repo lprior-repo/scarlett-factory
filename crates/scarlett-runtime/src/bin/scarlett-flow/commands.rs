@@ -141,6 +141,18 @@ pub(crate) enum Command {
             help = "Offline judge directory containing bin, toolchains, drivers, registry, advisory-dbs and libtitania_dylint.so"
         )]
         judge_tools: Option<PathBuf>,
+        #[arg(
+            long,
+            requires = "judge",
+            help = "Private directory on a dedicated filesystem of at most 64 GiB for large release builds"
+        )]
+        judge_scratch: Option<PathBuf>,
+        #[arg(
+            long,
+            requires = "judge",
+            help = "Judge wall-clock deadline in seconds (1–3600, default 900)"
+        )]
+        judge_timeout_secs: Option<u64>,
         #[arg(long)]
         source: Option<PathBuf>,
         #[arg(long)]
@@ -393,12 +405,27 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
             judge,
             judge_base,
             judge_tools,
+            judge_scratch,
+            judge_timeout_secs,
             source,
             model,
             jobs,
         } => {
+            if let Some(scratch) = &judge_scratch
+                && std::iter::once(&root)
+                    .chain(source.as_ref())
+                    .any(|path| path.starts_with(scratch) || scratch.starts_with(path))
+            {
+                return Err("judge scratch must be separate from workspace root and source");
+            }
             let judge = match (judge, judge_base, judge_tools) {
-                (Some(binary), Some(base), Some(tools)) => Some(Judge::new(&binary, base, &tools)?),
+                (Some(binary), Some(base), Some(tools)) => Some(Judge::new(
+                    &binary,
+                    base,
+                    &tools,
+                    judge_scratch,
+                    judge_timeout_secs,
+                )?),
                 (None, None, None) => None,
                 _ => return Err("judge requires --judge, --judge-base and --judge-tools"),
             };

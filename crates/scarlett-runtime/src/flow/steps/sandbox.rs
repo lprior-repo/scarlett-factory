@@ -13,7 +13,10 @@ use tokio::process::{Child, Command};
 use super::{Job, Repeat, Signals, StepInput, StepKind, failure, results};
 use crate::sandbox::bwrap;
 
+mod verdict;
+
 const ROOT: &str = "/workspace";
+const PROCESS_DEADLINE: Duration = Duration::from_secs(900);
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::CLOEXEC);
@@ -24,15 +27,31 @@ pub struct Process;
 pub struct Judge {
     base: String,
     tools: bwrap::JudgeTools,
+    deadline: Duration,
 }
 
 impl Judge {
-    pub fn new(binary: &Path, base: String, assets: &Path) -> Result<Self, &'static str> {
+    pub fn new(
+        binary: &Path,
+        base: String,
+        assets: &Path,
+        scratch: Option<PathBuf>,
+        timeout_secs: Option<u64>,
+    ) -> Result<Self, &'static str> {
         if !scarlett_flow::check::is_commit_id(&base) {
             return Err("judge base must be a full commit id");
         }
-        let tools = bwrap::JudgeTools::load(binary, assets)?;
-        Ok(Self { base, tools })
+        let deadline = match timeout_secs {
+            None => PROCESS_DEADLINE,
+            Some(seconds @ 1..=3600) => Duration::from_secs(seconds),
+            Some(_) => return Err("judge deadline must be 1 to 3600 seconds"),
+        };
+        let tools = bwrap::JudgeTools::load(binary, assets, scratch)?;
+        Ok(Self {
+            base,
+            tools,
+            deadline,
+        })
     }
 }
 
@@ -41,7 +60,7 @@ impl StepKind for Process {
     const REPEAT: Repeat = Repeat::Safe;
 
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
-        outcome(process(&input.job, &signals).await, Self::NAME)
+        outcome(process(&input.job, &signals).await)
     }
 }
 
@@ -50,7 +69,10 @@ impl StepKind for Judge {
     const REPEAT: Repeat = Repeat::Safe;
 
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
-        outcome(judge(self, &input.job, &signals).await, Self::NAME)
+        match judge(self, &input.job, &signals).await {
+            Ok(result) => result,
+            Err(class) => failure(class),
+        }
     }
 }
 
@@ -106,7 +128,11 @@ fn sandbox_cwd(workspace: &File, requested: &str) -> StepResult<PathBuf> {
     Ok(Path::new(ROOT).join(relative))
 }
 
-fn command(workspace: &File, cwd: &Path, tools: Option<&bwrap::JudgeTools>) -> StepResult<Command> {
+fn command(
+    workspace: &File,
+    cwd: &Path,
+    tools: Option<&bwrap::JudgeRun<'_>>,
+) -> StepResult<Command> {
     let pinned = workspace.try_clone().map_err(|_| "workspace")?;
     bwrap::flow_command(pinned, cwd, tools).map_err(|_| "sandbox")
 }
@@ -168,7 +194,7 @@ async fn process(job: &Job, signals: &Signals) -> StepResult<Output> {
     };
     let mut child = command(&workspace, &cwd, None)?;
     process_args(&mut child, &job.config)?;
-    execute(child, signals).await
+    execute(child, signals, MAX_PAYLOAD_BYTES, PROCESS_DEADLINE).await
 }
 
 fn exact_commit(config: &Value) -> StepResult<&str> {
@@ -196,7 +222,7 @@ async fn check_head(workspace: &File, expected: &str, signals: &Signals) -> Step
         "--verify",
         "HEAD^{commit}",
     ]);
-    let output = execute(git, signals).await?;
+    let output = execute(git, signals, MAX_PAYLOAD_BYTES, PROCESS_DEADLINE).await?;
     if output.status.success()
         && output
             .stdout
@@ -209,29 +235,38 @@ async fn check_head(workspace: &File, expected: &str, signals: &Signals) -> Step
     }
 }
 
-async fn judge(service: &Judge, job: &Job, signals: &Signals) -> StepResult<Output> {
+async fn judge(service: &Judge, job: &Job, signals: &Signals) -> StepResult<Outcome> {
     let commit = exact_commit(&job.config)?;
     let path = workspace_path(job)?;
-    if service.tools.overlaps(path) {
-        return Err("judge_binary");
-    }
     let workspace = lock_workspace(path, FlockOperation::NonBlockingLockExclusive, signals).await?;
+    let run = service.tools.prepare(path)?;
     check_head(&workspace, commit, signals).await?;
-    let mut child = command(&workspace, Path::new(ROOT), Some(&service.tools))?;
+    let mut child = command(&workspace, Path::new(ROOT), Some(&run))?;
     child.args([
         "/titania-check",
         "judge",
+        "--scope",
+        "release",
+        "--emit",
+        "json",
         "--base",
         &service.base,
         "--head",
         commit,
     ]);
-    let output = execute(child, signals).await?;
+    let output = execute(child, signals, verdict::MAX_REPORT_BYTES, service.deadline).await;
+    run.cleanup().await?;
+    let output = output?;
     check_head(&workspace, commit, signals).await?;
-    Ok(output)
+    verdict::project(&service.base, commit, &output)
 }
 
-async fn execute(mut command: Command, signals: &Signals) -> StepResult<Output> {
+async fn execute(
+    mut command: Command,
+    signals: &Signals,
+    limit: usize,
+    deadline: Duration,
+) -> StepResult<Output> {
     if signals.kill.is_cancelled() {
         return Err("killed");
     }
@@ -243,8 +278,8 @@ async fn execute(mut command: Command, signals: &Signals) -> StepResult<Output> 
         biased;
         _ = signals.kill.cancelled() => Err("killed"),
         _ = signals.cancel.cancelled() => Err("cancelled"),
-        _ = tokio::time::sleep(Duration::from_secs(900)) => Err("timeout"),
-        result = capture(&mut child) => result,
+        _ = tokio::time::sleep(deadline) => Err("timeout"),
+        result = capture(&mut child, limit) => result,
     };
     if result.is_err() {
         let _ = child.start_kill();
@@ -253,7 +288,7 @@ async fn execute(mut command: Command, signals: &Signals) -> StepResult<Output> 
     result
 }
 
-async fn capture(child: &mut Child) -> StepResult<Output> {
+async fn capture(child: &mut Child, limit: usize) -> StepResult<Output> {
     let mut out = child.stdout.take().ok_or("sandbox_execution")?;
     let mut err = child.stderr.take().ok_or("sandbox_execution")?;
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -263,7 +298,7 @@ async fn capture(child: &mut Child) -> StepResult<Output> {
             n = out.read_buf(&mut stdout), if !out_done => out_done = n.map_err(|_| "sandbox_execution")? == 0,
             n = err.read_buf(&mut stderr), if !err_done => err_done = n.map_err(|_| "sandbox_execution")? == 0,
         }
-        if stdout.len() + stderr.len() > MAX_PAYLOAD_BYTES {
+        if stdout.len() + stderr.len() > limit {
             return Err("output_limit");
         }
     }
@@ -278,7 +313,7 @@ async fn capture(child: &mut Child) -> StepResult<Output> {
     })
 }
 
-fn outcome(result: StepResult<Output>, class: &str) -> Outcome {
+fn outcome(result: StepResult<Output>) -> Outcome {
     let output = match result {
         Ok(output) => output,
         Err(error) => return failure(error),
@@ -297,7 +332,7 @@ fn outcome(result: StepResult<Output>, class: &str) -> Outcome {
         }),
     );
     if !output.status.success() {
-        outcome.class = Some(class.to_owned());
+        outcome.class = Some(Process::NAME.to_owned());
     }
     outcome
 }
@@ -386,6 +421,28 @@ mod tests {
             check_head(&workspace, &"0".repeat(40), &signals).await,
             Err("commit")
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_short_operator_deadline_stops_an_unfinished_child() -> Result<(), Box<dyn Error>> {
+        let mut child = Command::new("/usr/bin/sleep");
+        child
+            .arg("30")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            execute(
+                child,
+                &Signals::default(),
+                MAX_PAYLOAD_BYTES,
+                Duration::from_millis(20),
+            ),
+        )
+        .await?;
+        assert!(matches!(result, Err("timeout")));
         Ok(())
     }
 

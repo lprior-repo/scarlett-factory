@@ -180,9 +180,12 @@ fn completion(mut body: Value, request_id: Option<&str>) -> Result<String, &'sta
     }
 }
 
-fn encode(result: Result<String, &'static str>, bearer: &str) -> Result<Vec<u8>, &'static str> {
+fn encode(
+    result: Result<String, &'static str>,
+    credential: Option<&str>,
+) -> Result<Vec<u8>, &'static str> {
     let outcome = match result {
-        Ok(text) if text.contains(bearer) => failure("secret_result"),
+        Ok(text) if credential.is_some_and(|key| text.contains(key)) => failure("secret_result"),
         Ok(text) => Outcome::new(Status::Success, Value::String(text)),
         Err(UNCERTAIN) => return Err(UNCERTAIN),
         Err(class) => failure(class),
@@ -211,12 +214,18 @@ impl Model {
         })
     }
 
+    fn loopback_credential(&self) -> Option<&str> {
+        (self.bearer != "local").then_some(self.bearer.as_str())
+    }
+
     fn valid_id(&self, id: &str) -> bool {
         (1..=128).contains(&id.len())
             && id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-            && !id.contains(&self.bearer)
+            && self
+                .loopback_credential()
+                .is_none_or(|key| !id.contains(key))
             && results::safe(&Value::String(id.to_owned()))
     }
 
@@ -299,7 +308,8 @@ impl Model {
             Recovery::Saved(bytes) => Ok(bytes),
             Recovery::Lookup(id) => {
                 let text = self.lookup(&id).await?;
-                self.save(input, encode(Ok(text), &self.bearer)?).await
+                self.save(input, encode(Ok(text), self.loopback_credential())?)
+                    .await
             }
         }
     }
@@ -343,7 +353,8 @@ impl Model {
             return self.recover(&input, receipt).await;
         }
         let result = self.dispatch(&input, body).await;
-        self.save(&input, encode(result, &self.bearer)?).await
+        self.save(&input, encode(result, self.loopback_credential())?)
+            .await
     }
 }
 
@@ -411,7 +422,7 @@ mod tests {
         assert!(matches!(known.recover(), Ok(Recovery::Lookup(id)) if id == "req-1"));
         let saved = Receipt {
             request_id: Some("req-1".into()),
-            outcome: Some(encode(Ok("answer".into()), "synthetic-key")?),
+            outcome: Some(encode(Ok("answer".into()), Some("synthetic-key"))?),
         };
         let Recovery::Saved(bytes) = saved.recover()? else {
             return Err("expected saved result");
@@ -440,10 +451,33 @@ mod tests {
         assert_eq!(completion(settled, Some("req-1")), Err(UNCERTAIN));
     }
 
-    #[test]
-    fn echoed_bearer_is_not_saved() -> Result<(), &'static str> {
-        let bytes = encode(Ok("echo synthetic-key".into()), "synthetic-key")?;
-        let outcome: Outcome = serde_json::from_slice(&bytes).map_err(|_| "invalid outcome")?;
+    #[tokio::test]
+    async fn local_marker_allows_benign_text_and_ids() -> Result<(), Box<dyn std::error::Error>> {
+        let pool = PgPool::connect_lazy_with(Default::default());
+        let base = "http://127.0.0.1:8888/v1";
+        let model = Model::new(base, "local".into(), pool.clone())?;
+        assert!(model.valid_id("local-1"));
+        assert!(!model.valid_id("sk-synthetic"));
+        let bytes = encode(Ok("use localhost".into()), model.loopback_credential())?;
+        let outcome: Outcome = serde_json::from_slice(&bytes)?;
+        assert_eq!(outcome.status, Status::Success);
+        assert_eq!(*outcome.output, "use localhost");
+
+        let bytes = encode(Ok("Bearer synthetic".into()), model.loopback_credential())?;
+        let outcome: Outcome = serde_json::from_slice(&bytes)?;
+        assert_eq!(outcome.class.as_deref(), Some("secret_result"));
+        assert!(outcome.output.is_null());
+        assert!(Model::new("http://127.0.0.1.example.org/v1", "local".into(), pool).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn echoed_bearer_is_not_saved() -> Result<(), Box<dyn std::error::Error>> {
+        let pool = PgPool::connect_lazy_with(Default::default());
+        let model = Model::new("http://127.0.0.1:8888/v1", "local-key".into(), pool)?;
+        assert!(!model.valid_id("req-local-key"));
+        let bytes = encode(Ok("echo local-key".into()), model.loopback_credential())?;
+        let outcome: Outcome = serde_json::from_slice(&bytes)?;
         assert_eq!(outcome.class.as_deref(), Some("secret_result"));
         assert!(outcome.output.is_null());
         Ok(())

@@ -112,12 +112,58 @@ fn isolation_ops(limits: &ResourceLimits) -> Vec<OsString> {
     argv
 }
 
+mod judge_scratch;
+
 pub(crate) struct JudgeTools {
     mounts: Vec<(PathBuf, PathBuf)>,
+    account: tempfile::TempPath,
+    scratch: Option<PathBuf>,
+}
+
+pub(crate) struct JudgeRun<'a> {
+    tools: &'a JudgeTools,
+    build: Option<judge_scratch::Build>,
+}
+
+impl JudgeRun<'_> {
+    pub(crate) async fn cleanup(self) -> Result<(), &'static str> {
+        if let Some(build) = self.build {
+            tokio::task::spawn_blocking(move || build.close())
+                .await
+                .map_err(|_| "judge_cleanup")?
+                .map_err(|_| "judge_cleanup")?;
+        }
+        Ok(())
+    }
+}
+
+fn private_scratch(path: &Path) -> Result<(), &'static str> {
+    use std::os::unix::fs::MetadataExt;
+
+    const MAX_DISK: u64 = 64 * 1024 * 1024 * 1024;
+    let metadata = path.metadata().map_err(|_| "judge scratch unavailable")?;
+    if !metadata.is_dir()
+        || path.parent().is_none()
+        || path.canonicalize().as_deref().ok() != Some(path)
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & 0o777 != 0o700
+    {
+        return Err("judge scratch requires a private absolute directory owned by the worker");
+    }
+    let disk = rustix::fs::statvfs(path).map_err(|_| "judge scratch unavailable")?;
+    if !(1..=MAX_DISK).contains(&disk.f_blocks.saturating_mul(disk.f_frsize)) {
+        return Err("judge scratch needs a bounded filesystem of at most 64 GiB");
+    }
+    Ok(())
 }
 
 impl JudgeTools {
-    pub(crate) fn load(binary: &Path, assets: &Path) -> Result<Self, &'static str> {
+    pub(crate) fn load(
+        binary: &Path,
+        assets: &Path,
+        scratch: Option<PathBuf>,
+    ) -> Result<Self, &'static str> {
+        use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
         if !binary.is_absolute() || !assets.is_absolute() {
             return Err("judge executable and assets must be absolute paths");
@@ -178,20 +224,58 @@ impl JudgeTools {
         if !found {
             return Err("judge needs an offline advisory database");
         }
-        Ok(Self { mounts })
+        if let Some(root) = &scratch {
+            private_scratch(root)?;
+            if mounts.iter().any(|(source, _)| overlap(root, source)) {
+                return Err("judge scratch overlaps tool inputs");
+            }
+            judge_scratch::reclaim(root).map_err(|_| "judge scratch cleanup failed")?;
+        }
+        let mut account =
+            tempfile::NamedTempFile::new().map_err(|_| "judge account unavailable")?;
+        writeln!(
+            account,
+            "judge:x:{}:{}::/tmp:/usr/sbin/nologin",
+            rustix::process::geteuid().as_raw(),
+            rustix::process::getegid().as_raw()
+        )
+        .map_err(|_| "judge account unavailable")?;
+        Ok(Self {
+            mounts,
+            account: account.into_temp_path(),
+            scratch,
+        })
     }
 
-    pub(crate) fn overlaps(&self, workspace: &Path) -> bool {
-        self.mounts
+    pub(crate) fn prepare(&self, workspace: &Path) -> Result<JudgeRun<'_>, &'static str> {
+        if self
+            .mounts
             .iter()
-            .any(|(path, _)| path.starts_with(workspace) || workspace.starts_with(path))
+            .any(|(source, _)| overlap(workspace, source))
+            || self.account.starts_with(workspace)
+        {
+            return Err("judge_binary");
+        }
+        let build = if let Some(root) = &self.scratch {
+            if overlap(root, workspace) || private_scratch(root).is_err() {
+                return Err("judge_scratch");
+            }
+            Some(judge_scratch::Build::create(root).map_err(|_| "judge_scratch")?)
+        } else {
+            None
+        };
+        Ok(JudgeRun { tools: self, build })
     }
+}
+
+fn overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
 }
 
 pub(crate) fn flow_command(
     workspace: fs::File,
     cwd: &Path,
-    judge: Option<&JudgeTools>,
+    judge: Option<&JudgeRun<'_>>,
 ) -> Result<tokio::process::Command, SandboxError> {
     ensure_isolated_root()?;
     let limits = ResourceLimits::from_environment()?;
@@ -205,10 +289,18 @@ pub(crate) fn flow_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .args(isolation_ops(&limits));
-    let path = if let Some(tools) = judge {
+    let path = if let Some(run) = judge {
         command.args(["--ro-bind-fd", "0", "/workspace"]);
-        for (source, target) in &tools.mounts {
+        command
+            .arg("--ro-bind")
+            .arg(&run.tools.account)
+            .arg("/etc/passwd");
+        for (source, target) in &run.tools.mounts {
             command.arg("--ro-bind").arg(source).arg(target);
+        }
+        if let Some(build) = &run.build {
+            command.arg("--bind").arg(build.path()).arg("/build");
+            command.args(["--setenv", "TMPDIR", "/build"]);
         }
         "/judge-bin:/usr/bin"
     } else {
