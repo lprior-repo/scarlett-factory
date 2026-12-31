@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Runs the release gate as a normal user, against throwaway databases.
-# Usage: release-gate.sh [tools|crates|web-wasm|database|postgres-safety|board-browser]
+# Usage: release-gate.sh [tools|crates|web-wasm|database|postgres-safety|board-browser|speed]
 # Without an argument it checks every tool first, runs every part, and fails if
 # any part failed. With an argument it runs that part only.
 set -euo pipefail
 (( $# <= 1 )) || {
-  echo 'Usage: release-gate.sh [tools|crates|web-wasm|database|postgres-safety|board-browser]' >&2
+  echo 'Usage: release-gate.sh [tools|crates|web-wasm|database|postgres-safety|board-browser|speed]' >&2
   exit 2
 }
 CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -62,10 +62,17 @@ case "${1:-all}" in
       env SCARLETT_BOARD_BROWSER_DIST="$dist" \
       "$SCARLETT_CARGO" test --locked -p scarlett-server --test board_browser -- --ignored
     ;;
+  speed)
+    require bwrap postgres
+    sandbox_toolchain
+    export SCARLETT_TEST_DISPOSABLE_DB=yes SCARLETT_THROUGHPUT_RELEASE=1
+    bash scripts/with-disposable-postgres.sh --workflow-lab \
+      "$SCARLETT_CARGO" test --locked --release -p scarlett-runtime --test durable_flow -- --ignored --test-threads=1 throughput::release_throughput_gate throughput::step_latency_gate throughput::takeover_thousand_live_runs_gate
+    ;;
   all)
     bash scripts/release-gate.sh tools
     failed=()
-    for part in crates web-wasm database postgres-safety board-browser; do
+    for part in crates web-wasm database postgres-safety board-browser speed; do
       echo "== release gate: $part"
       bash scripts/release-gate.sh "$part" || failed+=("$part")
     done

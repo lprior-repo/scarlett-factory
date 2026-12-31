@@ -1,3 +1,4 @@
+use std::hint::black_box;
 use std::time::Instant;
 
 use scarlett_runtime::flow::store::{
@@ -226,6 +227,109 @@ async fn quick_correctness() -> Result<(), sqlx::Error> {
     let measurement = run(&db.pool, 1, false).await?;
     assert_eq!(measurement.commits, STEPS + 1);
     assert_eq!(measurement.steps, STEPS);
+    Ok(())
+}
+
+fn step_records(steps: usize) -> Vec<Record> {
+    (0..steps)
+        .map(|firing| Record {
+            origin: "engine".to_owned(),
+            body: format!("{{\"step\":{firing}}}"),
+        })
+        .collect()
+}
+
+fn encode_best(records: &[Record]) -> std::time::Duration {
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..5 {
+        let started = Instant::now();
+        let encoded = codec::encode(records).expect("encode step records");
+        black_box(&encoded);
+        best = best.min(started.elapsed());
+    }
+    best
+}
+
+#[test]
+#[ignore = "requires SCARLETT_THROUGHPUT_RELEASE=1"]
+fn step_latency_gate() {
+    assert_eq!(
+        std::env::var("SCARLETT_THROUGHPUT_RELEASE").as_deref(),
+        Ok("1"),
+        "set SCARLETT_THROUGHPUT_RELEASE=1 to run the release gate"
+    );
+    if cfg!(debug_assertions) {
+        panic!("step latency gate requires a release build");
+    }
+    let steps = 10_000;
+    let records = step_records(steps);
+    let full = encode_best(&records);
+    let per_step = full.as_secs_f64() * 1_000_000.0 / steps as f64;
+    assert!(
+        per_step < 1.0,
+        "step latency {per_step:.3} us/step at step {steps} exceeds 1 us/step"
+    );
+    let head = encode_best(&records[..steps - 1_000]);
+    let marginal = (full - head).as_secs_f64() * 1_000_000.0 / 1_000.0;
+    assert!(
+        marginal < 1.0,
+        "step latency {marginal:.3} us/step for steps {}..{} is not flat below 1 us/step",
+        steps - 1_000,
+        steps
+    );
+    eprintln!(
+        "step latency: {per_step:.3} us/step at step {steps}, marginal {marginal:.3} us/step for last 1000"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and SCARLETT_THROUGHPUT_RELEASE=1"]
+async fn takeover_thousand_live_runs_gate() -> Result<(), sqlx::Error> {
+    assert_eq!(
+        std::env::var("SCARLETT_THROUGHPUT_RELEASE").as_deref(),
+        Ok("1"),
+        "set SCARLETT_THROUGHPUT_RELEASE=1 to run the release gate"
+    );
+    if cfg!(debug_assertions) {
+        return Err(sqlx::Error::Protocol(
+            "takeover throughput gate requires a release build".to_owned(),
+        ));
+    }
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let owner = format!("takeover-1000-{}", Uuid::new_v4());
+    let project = format!("takeover-1000-{}", Uuid::new_v4());
+    let shard_id = shard::provision(pool, 1).await?[shard::for_project(&project) as usize];
+    let graph = "{\"steps\":1}";
+    let input = "{}";
+    let mut run_ids = Vec::with_capacity(1_000);
+    for n in 0..1_000 {
+        run_ids.push(crate::seed_run(pool, &project, &format!("run-{n}"), graph, 1, input, None).await?);
+    }
+    let body = super::pack("{\"value\":true}");
+    sqlx::query("INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, claim_no, claimed_by, claim_until) SELECT run_id, 0, 0, 0, $1, 'takeover', 'remote', 'never', $2, 'running', 0, 'remote-a', clock_timestamp() - interval '1 second' FROM flow.run WHERE project_id = $3")
+        .bind(shard_id)
+        .bind(&body)
+        .bind(&project)
+        .execute(pool)
+        .await?;
+    let started = Instant::now();
+    let lease = shard::claim(pool, shard_id, &owner, &[1], 120_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("takeover shard unavailable".to_owned()))?;
+    let elapsed = started.elapsed();
+    assert_eq!(lease.shard, shard_id);
+    let resolved: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.step WHERE shard = $1 AND state = 'done' AND claim_no = 0")
+        .bind(shard_id)
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(resolved, 1_000);
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "takeover of 1000 live runs took {:?}, exceeding 2s",
+        elapsed
+    );
+    eprintln!("takeover: 1000 live runs resolved in {:?}", elapsed);
     Ok(())
 }
 
