@@ -151,34 +151,19 @@ fn list_segments(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
     Ok(segments)
 }
 
-/// Read and validate a segment header; returns the start LSN.
-fn read_header(file: &mut File) -> Result<u64> {
-    let mut header = [0u8; HEADER_LEN];
-    file.read_exact(&mut header).map_err(|e| {
-        if e.kind() == io::ErrorKind::UnexpectedEof {
-            WalError::BadHeader("short header".into())
-        } else {
-            WalError::Io(e)
-        }
-    })?;
-    if header[..8] != HEADER_MAGIC {
-        return Err(WalError::BadHeader("bad magic".into()));
-    }
-    let version = u32::from_le_bytes(header[8..12].try_into().unwrap());
-    if version != HEADER_VERSION {
-        return Err(WalError::BadHeader(format!("unsupported version {version}")));
-    }
-    Ok(u64::from_le_bytes(header[12..20].try_into().unwrap()))
-}
-
 /// Scan a segment file from `HEADER_LEN` to the last valid frame.
 /// Returns `(last_valid_end, next_lsn)` where `next_lsn` is one past the
 /// last valid record, or the header start LSN when no valid frames exist.
 fn scan_valid_tail(path: &Path) -> Result<(u64, u64)> {
     let mut file = File::open(path)?;
-    let start_lsn = read_header(&mut file)?;
     let mut buf = Vec::new();
     file.read_to_end(&mut buf)?;
+    if buf.len() < HEADER_LEN || buf[..8] != HEADER_MAGIC
+        || u32::from_le_bytes(buf[8..12].try_into().unwrap()) != HEADER_VERSION
+    {
+        return Err(WalError::BadHeader("bad segment header".into()));
+    }
+    let start_lsn = u64::from_le_bytes(buf[12..20].try_into().unwrap());
     let mut pos = HEADER_LEN;
     let mut last_valid_end = HEADER_LEN as u64;
     let mut next_lsn = start_lsn;
