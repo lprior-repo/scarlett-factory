@@ -14,11 +14,11 @@ use crate::limits::MAX_GRAPH_NODES;
 use crate::yaml_guard::{self, Error, Location};
 
 pub fn load(source: &str) -> Result<CheckedGraph, Error> {
-    compile(source, true)
+    compile(source)
 }
 
 pub fn parse(source: &str) -> Result<CheckedGraph, Error> {
-    compile(source, false)
+    compile(source)
 }
 
 struct Source(BTreeMap<String, Location>);
@@ -51,7 +51,7 @@ impl Source {
     }
 }
 
-fn compile(source: &str, strict: bool) -> Result<CheckedGraph, Error> {
+fn compile(source: &str) -> Result<CheckedGraph, Error> {
     let document = yaml_guard::parse(source)?;
     let at = Source(document.locations);
     let Value::Object(mut root) = document.value else {
@@ -124,7 +124,6 @@ fn compile(source: &str, strict: bool) -> Result<CheckedGraph, Error> {
         .enumerate()
         .map(|(index, name)| (name.to_owned(), NodeId::new(index as u32)))
         .collect();
-    let mut fresh = Vec::with_capacity(nodes.len());
     graph.nodes.reserve(nodes.len());
     for (index, (name, value)) in nodes.iter().enumerate() {
         let fields = value
@@ -132,16 +131,14 @@ fn compile(source: &str, strict: bool) -> Result<CheckedGraph, Error> {
             .ok_or_else(|| at.node(name, "node must be a mapping"))?;
         let mut definition =
             node::parse(name, fields, &ids, &scopes).map_err(|reason| at.node(name, reason))?;
+        definition.fresh_workspace = fields
+            .get("fresh_workspace")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let from = NodeId::new(index as u32);
         definition.groups = routes::parse(from, fields, &ids, &mut graph.edges)
             .map_err(|reason| at.node(name, reason))?;
         graph.nodes.push(definition);
-        fresh.push(
-            fields
-                .get("fresh_workspace")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        );
     }
     let resolve = |name: &str| {
         ids.get(name)
@@ -172,19 +169,16 @@ fn compile(source: &str, strict: bool) -> Result<CheckedGraph, Error> {
         let Some(issue) = issues.first() else {
             return at.error("/nodes", "invalid workflow");
         };
+        let message = if issue.code == "ScopeReentry" {
+            "scope reentry requires fresh_workspace: true"
+        } else {
+            issue.code
+        };
         match issue.node.and_then(|id| nodes.keys().nth(id.as_usize())) {
-            Some(name) => at.node(name, issue.code),
-            None => at.error("/nodes", issue.code),
+            Some(name) => at.node(name, message),
+            None => at.error("/nodes", message),
         }
     })?;
-    if strict {
-        workspace::require_fresh(checked.graph(), &fresh).map_err(|id| {
-            at.node(
-                &checked.graph().nodes[id.as_usize()].name,
-                "scope reentry requires fresh_workspace: true",
-            )
-        })?;
-    }
     Ok(checked)
 }
 

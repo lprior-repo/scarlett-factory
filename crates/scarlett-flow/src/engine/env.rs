@@ -125,6 +125,13 @@ pub(super) fn truthy(value: &Value) -> bool {
     expr_truthy(value)
 }
 
+pub(super) enum PrepareError {
+    /// The node's `if` (condition) evaluated to an error.
+    IfEval,
+    /// Any other preparation failure.
+    Other(ErrorKind),
+}
+
 pub(super) fn prepare(
     state: &State,
     node: NodeId,
@@ -132,8 +139,21 @@ pub(super) fn prepare(
     tokens: &[Token],
     attempt: u32,
 ) -> Result<Option<Rc<Value>>, ErrorKind> {
+    prepare_firing(state, node, generation, tokens, attempt).map_err(|error| match error {
+        PrepareError::IfEval => ErrorKind::Evaluation,
+        PrepareError::Other(kind) => kind,
+    })
+}
+
+pub(super) fn prepare_firing(
+    state: &State,
+    node: NodeId,
+    generation: u32,
+    tokens: &[Token],
+    attempt: u32,
+) -> Result<Option<Rc<Value>>, PrepareError> {
     let Some(definition) = state.live.graph().nodes.get(node.as_usize()) else {
-        return Err(ErrorKind::Evaluation);
+        return Err(PrepareError::Other(ErrorKind::Evaluation));
     };
     let literal = match definition.config.as_ref() {
         Value::Object(settings) => settings.iter().all(|(key, value)| {
@@ -146,14 +166,16 @@ pub(super) fn prepare(
     }
     let context = inputs(state, node, generation, tokens, attempt);
     if let Some(condition) = definition.condition.as_deref() {
-        if !truthy(&eval(state, condition, &context)?) {
+        if !truthy(&eval(state, condition, &context).map_err(|_| PrepareError::IfEval)?) {
             return Ok(None);
         }
     }
     if literal {
         return Ok(Some(Rc::clone(&definition.config)));
     }
-    super::template::render(state, definition, &context).map(|value| Some(Rc::new(value)))
+    super::template::render(state, definition, &context)
+        .map(|value| Some(Rc::new(value)))
+        .map_err(PrepareError::Other)
 }
 
 pub(super) fn inputs<'a>(

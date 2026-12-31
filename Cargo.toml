@@ -10,6 +10,7 @@ members = [
     "crates/ai-deals-core",
     "crates/scarlett-router",
     "crates/scarlett-flow",
+    "crates/scarlett-durable",
 ]
 exclude = ["tools", "verification", "crates/scarlett-web/proofs"]
 

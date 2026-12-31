@@ -141,7 +141,7 @@ pub(super) fn elapsed(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
     };
     let next = attempt.saturating_add(1);
     let prepared = match s.firing(id) {
-        Some(firing) => env::prepare(s, node_id, firing.generation, &firing.inputs, next),
+        Some(firing) => env::prepare_firing(s, node_id, firing.generation, &firing.inputs, next),
         None => {
             s.error(ErrorKind::UnknownFiring, o);
             return;
@@ -153,7 +153,12 @@ pub(super) fn elapsed(s: &mut State, id: FiringId, attempt: u32, o: &mut Out) {
             complete(s, id, Outcome::new(Status::Skipped, Value::Null), o);
             return;
         }
-        Err(kind) => {
+        Err(env::PrepareError::IfEval) => {
+            // A bad `if` is a node failure, not an engine error.
+            complete(s, id, Outcome::new(Status::Failure, Value::Null), o);
+            return;
+        }
+        Err(env::PrepareError::Other(kind)) => {
             s.error(kind, o);
             complete(s, id, Outcome::new(Status::Failure, Value::Null), o);
             return;

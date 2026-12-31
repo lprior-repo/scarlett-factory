@@ -4883,6 +4883,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "scarlett-durable"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "scarlett-flow"
 version = "0.1.0"
 dependencies = [

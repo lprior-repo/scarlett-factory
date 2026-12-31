@@ -60,46 +60,46 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, warnings: &mut Vec
         errors.push(Issue::new("InvalidScope", None));
         return;
     }
-    let mut warned = vec![false; graph.nodes.len()];
     for (index, node) in graph.nodes.iter().enumerate() {
         if node.scope.as_usize() >= graph.scopes.len() {
             errors.push(Issue::new("UnknownScope", Some(NodeId::new(index as u32))));
         }
     }
 
-    let mut outgoing = vec![Vec::<usize>::new(); graph.nodes.len()];
+    let mut incoming = vec![Vec::<usize>::new(); graph.nodes.len()];
     for edge in &graph.edges {
         let from = edge.from.as_usize();
         let to = edge.to.as_usize();
         if from < graph.nodes.len() && to < graph.nodes.len() {
-            outgoing[from].push(to);
+            incoming[to].push(from);
         }
     }
-    for (index, node) in graph.nodes.iter().enumerate() {
-        let source_scope = node.scope.as_usize();
-        if source_scope >= graph.scopes.len() {
-            continue;
-        }
-        let source_id = NodeId::new(index as u32);
-        for &next in &outgoing[index] {
-            if graph.nodes[next].scope == node.scope {
-                continue;
-            }
-            let mut seen = vec![false; graph.nodes.len()];
-            let mut stack = vec![next];
-            while let Some(current) = stack.pop() {
-                if current >= graph.nodes.len() || seen[current] {
-                    continue;
-                }
-                seen[current] = true;
-                if graph.nodes[current].scope.as_usize() == source_scope {
-                    if !warned[index] {
-                        warnings.push(Issue::new("ScopeReentry", Some(source_id)));
-                        warned[index] = true;
+    for (target, node) in graph.nodes.iter().enumerate() {
+        let target_id = NodeId::new(target as u32);
+        let mut seen = vec![false; graph.nodes.len()];
+        let mut stack = vec![target];
+        let mut reentry = false;
+        while let Some(current) = stack.pop() {
+            for &previous in &incoming[current] {
+                if graph.nodes[previous].scope == node.scope {
+                    if current != target {
+                        reentry = true;
+                        break;
                     }
-                    break;
+                } else if !seen[previous] {
+                    seen[previous] = true;
+                    stack.push(previous);
                 }
-                stack.extend(outgoing[current].iter().copied());
+            }
+            if reentry {
+                break;
+            }
+        }
+        if reentry {
+            if node.fresh_workspace {
+                warnings.push(Issue::new("ScopeReentry", Some(target_id)));
+            } else {
+                errors.push(Issue::new("ScopeReentry", Some(target_id)));
             }
         }
     }
