@@ -8,7 +8,7 @@
 //! resume at the next log sequence number (LSN).
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Segment file prefix; segment files are named `wal-<start_lsn:020>.log`.
@@ -78,7 +78,7 @@ fn crc32_ieee(data: &[u8]) -> u32 {
                 crc = if crc & 1 != 0 { 0xEDB88320 ^ (crc >> 1) } else { crc >> 1 };
                 j += 1;
             }
-            table[i] = crc ^ 0xFFFF_FFFF;
+            table[i] = crc;
             i += 1;
         }
         table
@@ -320,8 +320,12 @@ impl WalReader {
         self.pos = HEADER_LEN;
         if let Some((_, path)) = self.segments.get(self.segment_idx) {
             let mut file = File::open(path)?;
-            let _ = read_header(&mut file)?;
             file.read_to_end(&mut self.buf)?;
+            if self.buf.len() < HEADER_LEN || self.buf[..8] != HEADER_MAGIC
+                || u32::from_le_bytes(self.buf[8..12].try_into().unwrap()) != HEADER_VERSION
+            {
+                return Err(WalError::BadHeader("bad segment header".into()));
+            }
         }
         Ok(())
     }
@@ -357,3 +361,6 @@ impl WalReader {
         Ok(records)
     }
 }
+
+#[cfg(test)]
+mod tests;
