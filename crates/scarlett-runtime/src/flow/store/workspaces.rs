@@ -2,6 +2,7 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 const MAX_ACQUIRE_ATTEMPTS: i32 = 5;
+const MAX_TTL_MS: i64 = 30_000;
 
 pub struct ScopeClaim {
     pub run_id: Uuid,
@@ -103,6 +104,7 @@ pub(crate) async fn claim_for(
         || machine.is_empty()
         || owner.is_empty()
         || ttl_ms <= 0
+        || ttl_ms > MAX_TTL_MS
     {
         return Err(protocol("invalid scope claim parameters"));
     }
@@ -263,7 +265,7 @@ pub async fn current(pool: &PgPool, claim: &ScopeClaim) -> Result<bool, sqlx::Er
 }
 
 pub async fn renew(pool: &PgPool, claim: &ScopeClaim, ttl_ms: i64) -> Result<bool, sqlx::Error> {
-    if ttl_ms <= 0 {
+    if ttl_ms <= 0 || ttl_ms > MAX_TTL_MS {
         return Err(protocol("invalid scope claim parameters"));
     }
     let mut tx = pool.begin().await?;

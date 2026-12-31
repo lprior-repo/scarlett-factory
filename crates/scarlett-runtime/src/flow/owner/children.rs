@@ -90,7 +90,7 @@ async fn prepare(
              UNION ALL
              SELECT p.parent_run, l.depth+1 FROM lineage l
              JOIN flow.run p ON p.run_id=l.parent_run AND p.project_id=$2
-             WHERE l.depth+1 < $3
+             WHERE l.depth+1 <= $3
          )
          SELECT g.digest, g.body FROM flow.run p JOIN flow.graph g ON g.digest=p.graph_digest
          WHERE p.run_id=$1 AND p.project_id=$2 AND p.engine_version=$4 AND sha256(g.body)=g.digest

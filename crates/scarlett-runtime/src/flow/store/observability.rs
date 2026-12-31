@@ -7,6 +7,32 @@ pub struct Metrics {
     pub waiting: Vec<(i16, i64)>,
     pub queue_age_ms: Vec<(String, i64)>,
     pub halted: i64,
+    pub live_unsupported: Vec<(i32, i64)>,
+}
+
+impl Metrics {
+    pub fn from_parts(
+        waiting: Vec<(i16, i64)>,
+        queue_age_ms: Vec<(String, i64)>,
+        halted: i64,
+        live_unsupported: Vec<(i32, i64)>,
+    ) -> Self {
+        let mut waiting = waiting;
+        waiting.sort_unstable_by_key(|(shard, _)| *shard);
+        let mut queue_age_ms = queue_age_ms;
+        queue_age_ms.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        for age in queue_age_ms.iter_mut().map(|(_, age)| age) {
+            *age = (*age).max(0);
+        }
+        let mut live_unsupported = live_unsupported;
+        live_unsupported.sort_unstable_by_key(|(version, _)| *version);
+        Self {
+            waiting,
+            queue_age_ms,
+            halted,
+            live_unsupported,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -105,5 +131,81 @@ pub async fn sample(pool: &PgPool) -> Result<Metrics, sqlx::Error> {
         waiting,
         queue_age_ms,
         halted,
+        live_unsupported: Vec::new(),
     })
+}
+
+pub async fn sample_with(pool: &PgPool, supported: &[i32]) -> Result<Metrics, sqlx::Error> {
+    let mut metrics = sample(pool).await?;
+    metrics.live_unsupported = unsupported(pool, supported).await?;
+    Ok(metrics)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counters_default_to_zero() {
+        let counters = Counters::default();
+        assert_eq!(counters.counts(), (0, 0, 0));
+    }
+
+    #[test]
+    fn counters_committed_counts_one_commit_and_runs() {
+        let counters = Counters::default();
+        counters.committed(2);
+        assert_eq!(counters.counts(), (1, 2, 0));
+        counters.committed(1);
+        assert_eq!(counters.counts(), (2, 3, 0));
+    }
+
+    #[test]
+    fn counters_committed_batch_accumulates_commits_and_runs() {
+        let counters = Counters::default();
+        counters.committed_batch(3, 5);
+        assert_eq!(counters.counts(), (3, 5, 0));
+        counters.committed_batch(1, 2);
+        assert_eq!(counters.counts(), (4, 7, 0));
+    }
+
+    #[test]
+    fn counters_refused_counts_refused_saves() {
+        let counters = Counters::default();
+        counters.refused(3);
+        assert_eq!(counters.counts(), (0, 0, 3));
+        counters.refused(1);
+        assert_eq!(counters.counts(), (0, 0, 4));
+    }
+
+    #[test]
+    fn counters_add_saturates_at_u64_max() {
+        let counters = Counters::default();
+        counters.committed_batch(u64::MAX, u64::MAX);
+        counters.committed(1);
+        assert_eq!(counters.counts(), (u64::MAX, u64::MAX, 0));
+    }
+
+    #[test]
+    fn metrics_from_parts_sorts_and_clamps() {
+        let metrics = Metrics::from_parts(
+            vec![(2, 1), (1, 3), (2, 4)],
+            vec![("model".to_owned(), 11_000), ("cpu".to_owned(), -5)],
+            1,
+            vec![(7, 2), (3, 1)],
+        );
+        assert_eq!(metrics.waiting, vec![(1, 3), (2, 1), (2, 4)]);
+        assert_eq!(metrics.queue_age_ms, vec![("cpu".to_owned(), 0), ("model".to_owned(), 11_000)]);
+        assert_eq!(metrics.halted, 1);
+        assert_eq!(metrics.live_unsupported, vec![(3, 1), (7, 2)]);
+    }
+
+    #[test]
+    fn metrics_default_is_empty() {
+        let metrics = Metrics::default();
+        assert!(metrics.waiting.is_empty());
+        assert!(metrics.queue_age_ms.is_empty());
+        assert_eq!(metrics.halted, 0);
+        assert!(metrics.live_unsupported.is_empty());
+    }
 }

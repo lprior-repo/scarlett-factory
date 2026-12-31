@@ -7,6 +7,8 @@ pub fn for_project(project: &str) -> i16 {
     (Sha256::digest(project.as_bytes())[0] & 63) as i16
 }
 
+const MAX_TTL_MS: i64 = 30_000;
+
 pub async fn claim(
     pool: &PgPool,
     shard: i16,
@@ -14,7 +16,7 @@ pub async fn claim(
     versions: &[i32],
     ttl_ms: i64,
 ) -> Result<Option<ShardLease>, sqlx::Error> {
-    if shard < 0 || owner.is_empty() || owner.len() > 256 || versions.is_empty() || ttl_ms <= 0 {
+    if shard < 0 || owner.is_empty() || owner.len() > 256 || versions.is_empty() || ttl_ms <= 0 || ttl_ms > MAX_TTL_MS {
         return Err(sqlx::Error::Protocol("invalid shard claim".to_owned()));
     }
     let mut tx = pool.begin().await?;
@@ -58,7 +60,7 @@ pub async fn claim(
 }
 
 pub async fn renew(pool: &PgPool, lease: &ShardLease, ttl_ms: i64) -> Result<bool, sqlx::Error> {
-    if lease.shard < 0 || lease.owner.is_empty() || ttl_ms <= 0 {
+    if lease.shard < 0 || lease.owner.is_empty() || ttl_ms <= 0 || ttl_ms > MAX_TTL_MS {
         return Ok(false);
     }
     let mut tx = pool.begin().await?;

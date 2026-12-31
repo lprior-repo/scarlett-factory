@@ -57,7 +57,65 @@ async fn nested_yaml_workflows_stop_at_depth_limit_without_runaway_starts_or_wai
         sqlx::query_scalar("SELECT status FROM flow.run WHERE project_id='depth'")
             .fetch_all(pool)
             .await?;
-    assert_eq!(all.len(), 1 + scarlett_flow::limits::MAX_NESTED_RUN_DEPTH);
+    assert_eq!(all.len(), 1 + scarlett_flow::limits::MAX_NESTED_RUN_DEPTH + 1);
+    assert!(all.iter().all(|status| status == "failed"), "{all:?}");
+    let waits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flow.step WHERE state IN ('queued','running')")
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(waits, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn nested_yaml_workflows_at_depth_8_are_admitted() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let source = nested_workflow(10, "nodes: {finish: {step: noop}}\n");
+    let run = owner::start_yaml(pool, "depth", "root", &source, json!({})).await?;
+    let (mut owner, _) = driver(pool, run, "depth-8-owner").await?;
+    for _ in 0..64 {
+        owner.tick().await?;
+        if projects::status(pool, "depth", run).await?.as_deref() != Some("running") {
+            break;
+        }
+    }
+    let all: Vec<String> =
+        sqlx::query_scalar("SELECT status FROM flow.run WHERE project_id='depth'")
+            .fetch_all(pool)
+            .await?;
+    assert_eq!(all.len(), 1 + scarlett_flow::limits::MAX_NESTED_RUN_DEPTH + 1);
+    assert!(all.iter().all(|status| status == "failed"), "{all:?}");
+    let waits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flow.step WHERE state IN ('queued','running')")
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(waits, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn nested_yaml_workflows_at_depth_9_are_rejected() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let source = nested_workflow(11, "nodes: {finish: {step: noop}}\n");
+    let run = owner::start_yaml(pool, "depth", "root", &source, json!({})).await?;
+    let (mut owner, _) = driver(pool, run, "depth-9-owner").await?;
+    for _ in 0..64 {
+        owner.tick().await?;
+        if projects::status(pool, "depth", run).await?.as_deref() != Some("running") {
+            break;
+        }
+    }
+    let all: Vec<String> =
+        sqlx::query_scalar("SELECT status FROM flow.run WHERE project_id='depth'")
+            .fetch_all(pool)
+            .await?;
+    assert_eq!(all.len(), 1 + scarlett_flow::limits::MAX_NESTED_RUN_DEPTH + 1);
     assert!(all.iter().all(|status| status == "failed"), "{all:?}");
     let waits: i64 =
         sqlx::query_scalar("SELECT count(*) FROM flow.step WHERE state IN ('queued','running')")

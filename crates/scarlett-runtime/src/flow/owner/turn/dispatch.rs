@@ -26,6 +26,20 @@ fn timer(firing: FiringId, attempt: u32, kind: &str, delay: u64) -> Result<Timer
     })
 }
 
+/// Map a random draw into a jittered retry delay.
+///
+/// Given a base delay of `delay_ms`, the result lies in
+/// `[delay_ms.div_ceil(2), delay_ms]` inclusive: the floor is `ceil(delay_ms / 2)`
+/// and the draw selects uniformly over `delay_ms - floor + 1` values. Delays of
+/// at most 1 ms are unjittered.
+fn jittered_delay(delay_ms: u64, draw: u64) -> u64 {
+    if delay_ms <= 1 {
+        return delay_ms;
+    }
+    let floor = delay_ms.div_ceil(2);
+    floor + draw % (delay_ms - floor + 1)
+}
+
 impl<P: Policy> Turn<'_, P> {
     pub(super) fn acquire(&mut self, active: &Active, scope: ScopeId) -> Result<(), Error> {
         if active.spaces.contains_key(&scope.get()) || self.acquiring.contains(&scope) {
@@ -250,10 +264,8 @@ impl<P: Policy> Turn<'_, P> {
             .filter(|(_, current)| *current == attempt)
             .ok_or_else(|| invalid("invalid retry attempt"))?;
         let mut retry = timer(firing, attempt, "retry", delay_ms)?;
-        if state.live().graph().nodes[node.as_usize()].retry.jitter && delay_ms > 1 {
-            let floor = delay_ms.div_ceil(2);
-            let draw = Uuid::new_v4().as_u128() as u64;
-            retry.delay_ms = (floor + draw % (delay_ms - floor + 1)) as i64;
+        if state.live().graph().nodes[node.as_usize()].retry.jitter {
+            retry.delay_ms = jittered_delay(delay_ms, Uuid::new_v4().as_u128() as u64) as i64;
         }
         self.save.timers.push(retry);
         Ok(())
@@ -342,5 +354,66 @@ impl<P: Policy> Turn<'_, P> {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::jittered_delay;
+
+    #[test]
+    fn jittered_delay_stays_within_bounds() {
+        for delay_ms in 2u64..=256 {
+            let floor = delay_ms.div_ceil(2);
+            for draw in 0..1000 {
+                let got = jittered_delay(delay_ms, draw);
+                assert!(
+                    floor <= got && got <= delay_ms,
+                    "delay_ms={delay_ms} draw={draw} got={got} outside [{floor}, {delay_ms}]"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn jittered_delay_spans_the_full_range() {
+        for delay_ms in 2u64..=64 {
+            let floor = delay_ms.div_ceil(2);
+            let span: Vec<u64> = (0..delay_ms - floor + 1).map(|draw| jittered_delay(delay_ms, draw)).collect();
+            assert_eq!(span.iter().min().unwrap(), &floor, "delay_ms={delay_ms}");
+            assert_eq!(span.iter().max().unwrap(), &delay_ms, "delay_ms={delay_ms}");
+        }
+    }
+
+    #[test]
+    fn jittered_delay_extremes_hit_floor_and_ceiling() {
+        for delay_ms in 2u64..=256 {
+            let floor = delay_ms.div_ceil(2);
+            assert_eq!(jittered_delay(delay_ms, 0), floor);
+            assert_eq!(jittered_delay(delay_ms, delay_ms - floor), delay_ms);
+        }
+    }
+
+    #[test]
+    fn jittered_delay_is_deterministic_for_a_seed() {
+        for delay_ms in [2, 3, 100, 101, 10_000] {
+            for draw in [0, 1, 42, 1_000_000, u64::MAX] {
+                assert_eq!(jittered_delay(delay_ms, draw), jittered_delay(delay_ms, draw), "delay_ms={delay_ms} draw={draw}");
+            }
+        }
+    }
+
+    #[test]
+    fn jittered_delay_varies_with_the_draw() {
+        let delay_ms = 100;
+        assert_ne!(jittered_delay(delay_ms, 1), jittered_delay(delay_ms, 2));
+        let range = delay_ms - delay_ms.div_ceil(2) + 1;
+        assert_eq!(jittered_delay(delay_ms, 5), jittered_delay(delay_ms, 5 + range));
+    }
+
+    #[test]
+    fn jittered_delay_is_identity_for_trivial_delays() {
+        assert_eq!(jittered_delay(0, 42), 0);
+        assert_eq!(jittered_delay(1, 42), 1);
     }
 }

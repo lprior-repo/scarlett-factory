@@ -5,6 +5,8 @@ use super::codec::unpack;
 use super::inbox::enqueue_locked;
 use super::types::{Repeat, StepClaim, StepKey, validate_json};
 
+const MAX_TTL_MS: i64 = 30_000;
+
 pub async fn claim(
     pool: &PgPool,
     queue: &str,
@@ -23,7 +25,7 @@ pub(crate) async fn claim_for(
     ttl_ms: i64,
     version: Option<i32>,
 ) -> Result<Option<StepClaim>, sqlx::Error> {
-    if machine.is_empty() || owner.is_empty() || ttl_ms <= 0 {
+    if machine.is_empty() || owner.is_empty() || ttl_ms <= 0 || ttl_ms > MAX_TTL_MS {
         return Err(sqlx::Error::Protocol(
             "invalid step claim parameters".into(),
         ));
@@ -87,7 +89,7 @@ pub async fn renew(
     claim: &StepClaim,
     ttl_ms: i64,
 ) -> Result<Option<String>, sqlx::Error> {
-    if claim.owner.is_empty() || ttl_ms <= 0 {
+    if claim.owner.is_empty() || ttl_ms <= 0 || ttl_ms > MAX_TTL_MS {
         return Err(sqlx::Error::Protocol(
             "invalid step renewal parameters".into(),
         ));
