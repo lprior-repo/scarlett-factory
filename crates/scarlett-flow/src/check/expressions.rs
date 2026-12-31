@@ -70,12 +70,19 @@ fn scan_value(
             }
         }
         Value::Object(values) => {
+            if is_secret_ref(values) {
+                return;
+            }
             for value in values.values() {
                 scan_value(value, node, errors, programs, source_bytes);
             }
         }
         _ => {}
     }
+}
+
+fn is_secret_ref(values: &serde_json::Map<String, Value>) -> bool {
+    values.len() == 1 && values.get("$secret").is_some_and(Value::is_string)
 }
 
 fn scan_text(
