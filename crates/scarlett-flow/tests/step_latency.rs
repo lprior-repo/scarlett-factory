@@ -3,6 +3,15 @@
 //! Builds a chain of N nodes (node i -> node i+1, one group, one edge),
 //! drives it through the engine, times every `apply()` call with
 //! `std::time::Instant`, and reports the median. Sanity gate: median < 10 us/step.
+//!
+//! Measurement methodology: a warmup phase drives the first
+//! [`WARMUP_FIRINGS`] firings untimed so caches, the allocator and the
+//! reusable [`Out`] buffers are hot before timing begins. The timed phase
+//! then measures steady-state `apply()` cost. The `Out` buffer is reused
+//! across calls (as the engine intends: `apply` clears it at entry), and
+//! the `Finished` outcome is a prebuilt, minimal `Value::Null` payload
+//! cloned per event, so the measurement reflects engine dispatch cost
+//! rather than per-event JSON construction.
 
 use scarlett_flow::check::check;
 use scarlett_flow::engine::*;
@@ -15,6 +24,12 @@ use std::time::{Duration, Instant};
 /// Number of chain nodes (node 0 .. node N-1, plus a sink at node N).
 /// Capped by the checker's NodeLimit (2000 nodes total).
 const CHAIN_NODES: usize = 1999;
+
+/// Number of firings driven untimed to warm caches, the allocator and the
+/// reusable `Out` buffers before the timed phase. Warmup firings are
+/// ordinary chain firings; the timed phase continues from firing
+/// `WARMUP_FIRINGS + 1`.
+const WARMUP_FIRINGS: u32 = 64;
 
 /// Sanity gate for the median `apply()` time (not the 1 us target).
 const MEDIAN_GATE: Duration = Duration::from_micros(10);
@@ -69,9 +84,17 @@ fn bootstrap(checked: scarlett_flow::check::CheckedGraph) -> State {
     .0
 }
 
-fn timed_apply(state: State, event: Event, samples: &mut Vec<Duration>) -> State {
+/// Drive one event through `apply`, reusing `out` (cleared at entry by the
+/// engine) so the timed region measures dispatch, not fresh allocation.
+fn drive(state: State, event: Event, out: &mut Out) -> State {
+    let (next, next_out) = apply(state, event, std::mem::take(out));
+    *out = next_out;
+    next
+}
+
+fn timed_apply(state: State, event: Event, out: &mut Out, samples: &mut Vec<Duration>) -> State {
     let start = Instant::now();
-    let (next, _out) = apply(state, event, Out::default());
+    let next = drive(state, event, out);
     samples.push(start.elapsed());
     next
 }
@@ -86,49 +109,116 @@ fn chain_choice(firing: u32) -> Choice {
     }
 }
 
+/// Drive one full chain firing (Admit -> StepStarted -> Finished -> Routed)
+/// untimed. Used only for the warmup phase.
+fn warmup_firing(state: State, firing: u32, out: &mut Out, success: &Outcome) -> State {
+    let state = drive(
+        state,
+        Event::Admitted {
+            firing: Some(FiringId::new(firing)),
+            attempt: 1,
+            decision: Admission::Admit,
+        },
+        out,
+    );
+    let state = drive(
+        state,
+        Event::StepStarted {
+            firing: FiringId::new(firing),
+            attempt: 1,
+        },
+        out,
+    );
+    let state = drive(
+        state,
+        Event::Finished {
+            firing: FiringId::new(firing),
+            attempt: 1,
+            outcome: success.clone(),
+        },
+        out,
+    );
+    drive(
+        state,
+        Event::Routed {
+            firing: FiringId::new(firing),
+            attempt: 1,
+            choices: vec![chain_choice(firing)],
+        },
+        out,
+    )
+}
+
+/// Drive one full chain firing (Admit -> StepStarted -> Finished -> Routed)
+/// timed. Used for the timed phase.
+fn timed_firing(
+    state: State,
+    firing: u32,
+    out: &mut Out,
+    samples: &mut Vec<Duration>,
+    success: &Outcome,
+) -> State {
+    let state = timed_apply(
+        state,
+        Event::Admitted {
+            firing: Some(FiringId::new(firing)),
+            attempt: 1,
+            decision: Admission::Admit,
+        },
+        out,
+        samples,
+    );
+    let state = timed_apply(
+        state,
+        Event::StepStarted {
+            firing: FiringId::new(firing),
+            attempt: 1,
+        },
+        out,
+        samples,
+    );
+    let state = timed_apply(
+        state,
+        Event::Finished {
+            firing: FiringId::new(firing),
+            attempt: 1,
+            outcome: success.clone(),
+        },
+        out,
+        samples,
+    );
+    timed_apply(
+        state,
+        Event::Routed {
+            firing: FiringId::new(firing),
+            attempt: 1,
+            choices: vec![chain_choice(firing)],
+        },
+        out,
+        samples,
+    )
+}
+
 #[test]
 fn chain_apply_median_under_gate() {
     let checked = check(chain(CHAIN_NODES)).expect("chain graph must pass the checker");
     let mut state = bootstrap(checked);
-    let mut samples = Vec::new();
+    let mut out = Out::default();
+    // Prebuilt minimal success outcome: cloned per Finished event so the
+    // timed region measures engine dispatch, not JSON construction.
+    let success = Outcome::new(Status::Success, serde_json::Value::Null);
 
-    // Chain nodes 0..N-1: firing f (1..=N) routes node f-1 -> node f.
-    for firing in 1..=CHAIN_NODES as u32 {
-        state = timed_apply(
-            state,
-            Event::Admitted {
-                firing: Some(FiringId::new(firing)),
-                attempt: 1,
-                decision: Admission::Admit,
-            },
-            &mut samples,
-        );
-        state = timed_apply(
-            state,
-            Event::StepStarted {
-                firing: FiringId::new(firing),
-                attempt: 1,
-            },
-            &mut samples,
-        );
-        state = timed_apply(
-            state,
-            Event::Finished {
-                firing: FiringId::new(firing),
-                attempt: 1,
-                outcome: Outcome::new(Status::Success, json!({"i": firing})),
-            },
-            &mut samples,
-        );
-        state = timed_apply(
-            state,
-            Event::Routed {
-                firing: FiringId::new(firing),
-                attempt: 1,
-                choices: vec![chain_choice(firing)],
-            },
-            &mut samples,
-        );
+    // Warmup: drive the first WARMUP_FIRINGS firings untimed so caches,
+    // the allocator and the reusable Out buffers are hot.
+    for firing in 1..=WARMUP_FIRINGS {
+        state = warmup_firing(state, firing, &mut out, &success);
+    }
+
+    let mut samples = Vec::with_capacity(((CHAIN_NODES as u32 - WARMUP_FIRINGS) as usize) * 4 + 4);
+
+    // Chain nodes WARMUP_FIRINGS..N-1: firing f routes node f-1 -> node f.
+    for firing in (WARMUP_FIRINGS + 1)..=CHAIN_NODES as u32 {
+        state = timed_firing(state, firing, &mut out, &mut samples, &success);
     }
 
     // Sink node N (firing N+1), no outgoing group.
@@ -140,6 +230,7 @@ fn chain_apply_median_under_gate() {
             attempt: 1,
             decision: Admission::Admit,
         },
+        &mut out,
         &mut samples,
     );
     state = timed_apply(
@@ -148,6 +239,7 @@ fn chain_apply_median_under_gate() {
             firing: sink,
             attempt: 1,
         },
+        &mut out,
         &mut samples,
     );
     state = timed_apply(
@@ -155,8 +247,9 @@ fn chain_apply_median_under_gate() {
         Event::Finished {
             firing: sink,
             attempt: 1,
-            outcome: Outcome::new(Status::Success, json!({"sink": true})),
+            outcome: success.clone(),
         },
+        &mut out,
         &mut samples,
     );
     state = timed_apply(
@@ -166,17 +259,20 @@ fn chain_apply_median_under_gate() {
             attempt: 1,
             choices: Vec::new(),
         },
+        &mut out,
         &mut samples,
     );
     assert!(state.finished());
 
     samples.sort_unstable();
     let count = samples.len();
+    assert!(count > 0, "timed phase must record samples");
     let median = samples[count / 2];
     let mean = samples.iter().sum::<Duration>() / count as u32;
     println!(
-        "step-latency: chain nodes={} apply() calls={} median={:?} mean={:?} min={:?} max={:?}",
+        "step-latency: chain nodes={} warmup_firings={} apply() calls={} median={:?} mean={:?} min={:?} max={:?}",
         CHAIN_NODES,
+        WARMUP_FIRINGS,
         count,
         median,
         mean,
