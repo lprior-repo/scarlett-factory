@@ -97,3 +97,34 @@ fn joined_dynamic_strings_accept_exactly_256_kibibytes_including_quotes() {
         Ok(json!(262_140))
     );
 }
+
+#[test]
+fn starts_with_and_ends_with_match_utf8_prefixes_and_empty_needles() {
+    assert_eq!(eval("starts_with('héllo', 'hé')"), Ok(json!(true)));
+    assert_eq!(eval("starts_with('héllo', '')"), Ok(json!(true)));
+    assert_eq!(eval("starts_with('héllo', 'Hé')"), Ok(json!(false)));
+    assert_eq!(eval("starts_with('héllo', 'llo')"), Ok(json!(false)));
+    assert_eq!(eval("ends_with('héllo', 'llo')"), Ok(json!(true)));
+    assert_eq!(eval("ends_with('héllo', '')"), Ok(json!(true)));
+    assert_eq!(eval("ends_with('héllo', 'LLO')"), Ok(json!(false)));
+    assert!(eval("starts_with('héllo', 1)").is_err());
+    assert!(eval("starts_with(1, 'hé')").is_err());
+    assert!(eval("ends_with('héllo', 1)").is_err());
+    assert!(eval("ends_with(1, 'llo')").is_err());
+}
+
+#[test]
+fn trim_removes_unicode_whitespace_from_both_ends() {
+    assert_eq!(eval("trim('  héllo\\t')"), Ok(json!("héllo")));
+    assert_eq!(eval("trim(' \\t\\n\\r ')"), Ok(json!("")));
+    assert_eq!(eval("trim('héllo')"), Ok(json!("héllo")));
+    assert!(eval("trim(1)").is_err());
+}
+
+#[test]
+fn upper_and_lower_use_unicode_case_mapping() {
+    assert_eq!(eval("upper('héllo ß')"), Ok(json!("HÉLLO SS")));
+    assert_eq!(eval("lower('HÉLLO')"), Ok(json!("héllo")));
+    assert!(eval("upper(1)").is_err());
+    assert!(eval("lower(1)").is_err());
+}

@@ -9,9 +9,13 @@ pub(crate) fn arity(name: &str) -> Option<(usize, usize)> {
     match name {
         "always" | "never" | "success" | "partial_success" | "full_success" | "failure"
         | "skipped" | "cancelled" | "timed_out" => Some((0, 0)),
-        "not" | "len" | "to_string" | "normalize_label" => Some((1, 1)),
+        "not" | "len" | "to_string" | "normalize_label" | "trim" | "upper" | "lower" => {
+            Some((1, 1))
+        }
         "split" | "sort_by_key" | "pluck" => Some((2, 2)),
-        "default" | "get" | "contains" | "index_of" | "matches" => Some((2, 2)),
+        "default" | "get" | "contains" | "index_of" | "matches" | "starts_with" | "ends_with" => {
+            Some((2, 2))
+        }
         "concat" => Some((2, 2)),
         _ => None,
     }
@@ -40,6 +44,9 @@ pub(crate) fn call(
         "len" => Value::Number(serde_json::Number::from(length(arg(args, 0)?)?)),
         "to_string" => Value::String(stringify(arg(args, 0)?)?),
         "normalize_label" => Value::String(normalize(arg(args, 0)?)?),
+        "trim" => Value::String(trim(arg(args, 0)?)?),
+        "upper" => Value::String(case_map(arg(args, 0)?, "upper value", true)?),
+        "lower" => Value::String(case_map(arg(args, 0)?, "lower value", false)?),
         "default" => {
             if is_missing(arg(args, 0)?) {
                 duplicate_value(arg(args, 1)?)
@@ -55,6 +62,16 @@ pub(crate) fn call(
                 Some(i) => Value::Number(serde_json::Number::from(i)),
                 None => Value::Null,
             }
+        }
+        "starts_with" => {
+            let text = as_str(arg(args, 0)?, "starts_with text")?;
+            let prefix = as_str(arg(args, 1)?, "starts_with prefix")?;
+            Value::Bool(text.starts_with(prefix))
+        }
+        "ends_with" => {
+            let text = as_str(arg(args, 0)?, "ends_with text")?;
+            let suffix = as_str(arg(args, 1)?, "ends_with suffix")?;
+            Value::Bool(text.ends_with(suffix))
         }
         "matches" => {
             let text = as_str(arg(args, 0)?, "matches text")?;
@@ -202,6 +219,26 @@ fn normalize(value: &Value) -> Result<String, String> {
         }
     }
     Ok(out)
+}
+
+fn trim(value: &Value) -> Result<String, String> {
+    let text = as_str(value, "trim value")?;
+    if text.len() > MAX_OUTPUT_BYTES {
+        return Err("builtin output exceeds byte limit".into());
+    }
+    Ok(text.trim().to_owned())
+}
+
+fn case_map(value: &Value, what: &str, upper: bool) -> Result<String, String> {
+    let text = as_str(value, what)?;
+    if text.len() > MAX_OUTPUT_BYTES {
+        return Err("builtin output exceeds byte limit".into());
+    }
+    Ok(if upper {
+        text.to_uppercase()
+    } else {
+        text.to_lowercase()
+    })
 }
 
 fn get(value: &Value, key: &Value) -> Result<Value, String> {
