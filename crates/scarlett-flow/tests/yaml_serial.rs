@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 const SERIAL: &str = r#"entry: collect
-finish: collect
+finish: sink
 nodes:
   collect:
     step: noop
@@ -24,7 +24,7 @@ fn execute(source: &str, input: Value, expected: Option<Value>) -> TestResult {
     let graph = checked.graph();
     if expected.is_some() {
         let finish = graph.finish.ok_or("missing explicit finish")?;
-        assert_eq!(graph.nodes[finish.as_usize()].name, "collect");
+        assert_eq!(graph.nodes[finish.as_usize()].name, "sink");
     }
     let mut state = start(checked);
     let mut events = VecDeque::from([Event::Started {
@@ -168,7 +168,7 @@ fn incoming_edge_seeds_the_loop_from_the_predecessor_output() -> TestResult {
 
 #[test]
 fn overflow_and_non_lists_fail_without_publishing_partial_results() -> TestResult {
-    let source = SERIAL.replace("finish: collect\n", "");
+    let source = SERIAL.replace("finish: sink\n", "");
     for input in [
         json!({"items": [1, 2, 3, 4]}),
         json!({"items": "abc"}),
@@ -210,4 +210,42 @@ fn serial_bindings_leave_field_names_and_text_literals_intact() -> TestResult {
 fn serial_iteration_requires_a_positive_bound() {
     let source = SERIAL.replace("max_iterations: 3", "max_iterations: 0");
     assert!(yaml::load(&source).is_err());
+}
+
+#[test]
+fn budget_derives_iteration_bound_when_max_iterations_absent() -> TestResult {
+    let source = SERIAL.replace(
+        "for_each: {items: \"${{ input.items }}\", parallel: false, max_iterations: 3}",
+        "for_each: {items: \"${{ input.items }}\", parallel: false}\n    budget: {max_firings: 3}",
+    );
+    execute(
+        &source,
+        json!({"items": ["same", null, "same"]}),
+        Some(json!([
+            {"v": "same", "i": 0},
+            {"v": null, "i": 1},
+            {"v": "same", "i": 2}
+        ])),
+    )
+}
+
+#[test]
+fn neither_max_iterations_nor_budget_rejects() {
+    let source = SERIAL.replace(", max_iterations: 3", "");
+    assert!(yaml::load(&source).is_err());
+}
+
+#[test]
+fn explicit_max_iterations_is_authoritative_over_budget() -> TestResult {
+    let source = SERIAL
+        .replace("max_iterations: 3", "max_iterations: 2")
+        .replace("    config:", "    budget: {max_firings: 3}\n    config:");
+    // Two items fit the explicit bound; three exceed it even though
+    // budget.max_firings would admit three.
+    execute(
+        &source,
+        json!({"items": ["a", "b"]}),
+        Some(json!([{"v": "a", "i": 0}, {"v": "b", "i": 1}])),
+    )?;
+    execute(&source, json!({"items": ["a", "b", "c"]}), None)
 }

@@ -157,15 +157,25 @@ fn expand(
             return Err(format!("unsupported serial for_each key: {key}"));
         }
     }
-    let limit = positive(each.get("max_iterations"), "for_each.max_iterations")?;
     let budget = body
         .entry("budget")
         .or_insert_with(|| Value::Object(Fields::new()))
         .as_object_mut()
         .ok_or_else(|| "budget must be a mapping".to_owned())?;
-    let calls = match budget.get("max_firings") {
-        Some(value) => positive(Some(value), "budget.max_firings")?,
-        None => 1,
+    let (limit, calls) = if let Some(max_iterations) = each.get("max_iterations") {
+        (
+            positive(Some(max_iterations), "for_each.max_iterations")?,
+            match budget.get("max_firings") {
+                Some(value) => positive(Some(value), "budget.max_firings")?,
+                None => 1,
+            },
+        )
+    } else if let Some(max_firings) = budget.get("max_firings") {
+        (positive(Some(max_firings), "budget.max_firings")?, 1)
+    } else {
+        return Err(
+            "for_each.max_iterations or budget.max_firings is required".to_owned(),
+        );
     };
     let iterations = calls
         .checked_mul(limit)
