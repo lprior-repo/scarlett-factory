@@ -1,8 +1,9 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::codec::RunId;
+use super::port::RunView;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FailureReason {
@@ -41,14 +42,6 @@ impl RunStatus {
         }
     }
 
-    pub(crate) fn board_rank(self) -> u8 {
-        match self {
-            Self::Running => 3,
-            Self::Succeeded => 5,
-            Self::Failed(_) => 6,
-        }
-    }
-
     fn value(self) -> Value {
         match self {
             Self::Running => json!({"kind": "running"}),
@@ -64,19 +57,24 @@ pub struct RunRecord {
     pub title: String,
     pub status: RunStatus,
     pub parent_id: Option<RunId>,
-    pub archived_at: Option<DateTime<Utc>>,
+    pub archived_at: Option<Timestamp>,
     pub labels: Value,
     pub workflow_slug: Option<String>,
     pub workflow_name: Option<String>,
     pub repository_origin_url: Option<String>,
     pub goal: String,
-    pub created_at: DateTime<Utc>,
-    pub started_at: Option<DateTime<Utc>>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub started_at: Option<Timestamp>,
+    pub completed_at: Option<Timestamp>,
 }
 
 impl RunRecord {
-    pub fn new(id: RunId, title: impl Into<String>, status: RunStatus, created_at: DateTime<Utc>) -> Self {
+    pub fn new(
+        id: RunId,
+        title: impl Into<String>,
+        status: RunStatus,
+        created_at: Timestamp,
+    ) -> Self {
         Self {
             id,
             title: title.into(),
@@ -95,16 +93,64 @@ impl RunRecord {
     }
 }
 
-fn timestamp(value: Option<DateTime<Utc>>) -> Value {
-    value.map_or(Value::Null, |at| json!(at.to_rfc3339()))
+fn wall_time(run: &RunRecord, now: Timestamp) -> Value {
+    let Some(started) = run.started_at else {
+        return Value::Null;
+    };
+    let elapsed = run.completed_at.unwrap_or(now).as_millisecond() - started.as_millisecond();
+    json!({
+        "wall_time_ms": elapsed.max(0),
+        "inference_time_ms": 0,
+        "tool_time_ms": 0,
+        "active_time_ms": 0,
+    })
 }
 
-pub fn run_json(run: &RunRecord, children_count: u64) -> Value {
-    let archived = run.archived_at.is_some();
+fn name_from_path(path: &str) -> Option<&str> {
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let repo = path.rfind('/').unwrap_or(0);
+    let start = path[..repo].rfind('/').map_or(0, |slash| slash + 1);
+    path.get(start..).filter(|name| !name.is_empty())
+}
+
+fn repository_name(origin: &str) -> Option<&str> {
+    if let Some((_, path)) = origin
+        .strip_prefix("git@")
+        .and_then(|remote| remote.split_once(':'))
+    {
+        return name_from_path(path);
+    }
+    let (_, remote) = origin.split_once("://")?;
+    let (_, path) = remote.split_once('/')?;
+    let path = path.split(['?', '#']).next().unwrap_or(path);
+    name_from_path(path)
+}
+
+fn repository(origin: Option<&str>) -> Value {
+    let Some(origin) = origin.filter(|origin| !origin.trim().is_empty()) else {
+        return Value::Null;
+    };
+    let github = [
+        "git@github.com:",
+        "https://github.com/",
+        "http://github.com/",
+        "ssh://git@github.com/",
+    ]
+    .iter()
+    .any(|prefix| origin.starts_with(prefix));
     json!({
+        "name": repository_name(origin).unwrap_or("unknown"),
+        "origin_url": origin,
+        "provider": if github { "github" } else { "git" },
+    })
+}
+
+pub fn run_json(view: &RunView) -> Value {
+    let run = &view.run;
+    let mut body = json!({
         "id": run.id.to_string(),
-        "parent_id": run.parent_id.map(|id| id.to_string()),
-        "children_count": children_count,
+        "children_count": view.children,
         "title": run.title,
         "goal": run.goal,
         "workflow": {
@@ -115,7 +161,7 @@ pub fn run_json(run: &RunRecord, children_count: u64) -> Value {
             "edge_count": 0,
         },
         "automation": Value::Null,
-        "repository": Value::Null,
+        "repository": repository(run.repository_origin_url.as_deref()),
         "created_by": {"kind": "system", "system_kind": "engine"},
         "origin": {"kind": "api"},
         "labels": run.labels,
@@ -125,19 +171,19 @@ pub fn run_json(run: &RunRecord, children_count: u64) -> Value {
             "pending_control": Value::Null,
             "queue_position": Value::Null,
             "error": Value::Null,
-            "archived": archived,
-            "archived_at": timestamp(run.archived_at),
+            "archived": run.archived_at.is_some(),
+            "archived_at": run.archived_at,
         },
         "sandbox": Value::Null,
         "models": [],
         "source_directory": Value::Null,
         "timestamps": {
-            "created_at": run.created_at.to_rfc3339(),
-            "started_at": timestamp(run.started_at),
+            "created_at": run.created_at,
+            "started_at": run.started_at,
             "last_event_at": Value::Null,
-            "completed_at": timestamp(run.completed_at),
+            "completed_at": run.completed_at,
         },
-        "timing": Value::Null,
+        "timing": wall_time(run, view.observed_at),
         "usage": {"tokens": {}},
         "size": "XS",
         "ask_fabro": {
@@ -151,14 +197,9 @@ pub fn run_json(run: &RunRecord, children_count: u64) -> Value {
         "superseded_by": Value::Null,
         "retried_from": Value::Null,
         "links": {"web": Value::Null},
-    })
-}
-
-pub fn without_parent_id(mut body: Value) -> Value {
-    if let Some(map) = body.as_object_mut() {
-        if map.get("parent_id") == Some(&Value::Null) {
-            map.remove("parent_id");
-        }
+    });
+    if let (Some(parent), Some(map)) = (run.parent_id, body.as_object_mut()) {
+        map.insert("parent_id".to_string(), json!(parent.to_string()));
     }
     body
 }
@@ -173,12 +214,4 @@ pub struct PageMeta {
 pub struct PageBody {
     pub data: Vec<Value>,
     pub meta: PageMeta,
-}
-
-pub fn status_rank(run: &RunRecord) -> u8 {
-    if run.archived_at.is_some() {
-        7
-    } else {
-        run.status.board_rank()
-    }
 }
