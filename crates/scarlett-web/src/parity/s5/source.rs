@@ -51,6 +51,7 @@ pub fn SourceScreen(context: ScreenContext) -> Element {
 fn SourceFile(source: String) -> Element {
     let mut expanded = use_signal(|| true);
     let mut copied = use_signal(|| None::<Result<(), String>>);
+    let copy_source = source.clone();
     rsx! {
         section { class: "s5-source-file",
             button { r#type: "button", aria_expanded: expanded(), onclick: move |_| expanded.toggle(), "{SourceKind::NativeYaml.filename()}" }
@@ -58,7 +59,7 @@ fn SourceFile(source: String) -> Element {
                 button {
                     r#type: "button",
                     onclick: move |_| {
-                        let source = source.clone();
+                        let source = copy_source.clone();
                         spawn(async move { copied.set(Some(shell::copy_text(&source).await)); });
                     },
                     "Copy YAML"

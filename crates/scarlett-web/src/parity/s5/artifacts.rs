@@ -91,7 +91,7 @@ fn ArtifactFile(run: super::client::ProjectRun, file: artifacts::ArtifactFile) -
                 if has_earlier {
                     button { r#type: "button", aria_label: toggle_label, aria_expanded: expanded(), onclick: move |_| expanded.toggle(), "▸" }
                 }
-                span { class: "s5-artifact-path", title: path, "{dir}{name}" }
+                span { class: "s5-artifact-path", title: "{path}", "{dir}{name}" }
                 span { "{label}" }
                 span { "{size}" }
                 if let Some(latest) = latest {
@@ -101,7 +101,8 @@ fn ArtifactFile(run: super::client::ProjectRun, file: artifacts::ArtifactFile) -
             if expanded() {
                 ul {
                     for version in file.versions.iter().skip(1) {
-                        li { key: "{version.stage_id}:{version.retry}",
+                        li {
+                            key: "{version.stage_id}:{version.retry}",
                             span { "{artifacts::version_label(version)}" }
                             span { "{artifacts::bytes(version.size)}" }
                             span { "{artifacts::size_delta(version.delta)}" }
@@ -125,15 +126,18 @@ fn ArtifactDownload(
     let name = artifacts::download_name(&file.path);
     let mut busy = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
+    let download_url = url.clone();
+    let download_name = name.clone();
+    let download_run = run.clone();
     rsx! {
         button {
             r#type: "button",
-            aria_label: label,
+            aria_label: "{label}",
             disabled: busy(),
             onclick: move |_| {
-                let url = url.clone();
-                let name = name.clone();
-                let run = run.clone();
+                let url = download_url.clone();
+                let name = download_name.clone();
+                let run = download_run.clone();
                 busy.set(true);
                 failure.set(None);
                 spawn(async move {
@@ -163,14 +167,16 @@ fn DownloadAll(run: super::client::ProjectRun) -> Element {
     let url = run.artifact_download();
     let mut busy = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
+    let download_url = url.clone();
+    let download_run = run.clone();
     rsx! {
         button {
             r#type: "button",
             aria_label: "Download all artifacts",
             disabled: busy(),
             onclick: move |_| {
-                let url = url.clone();
-                let run = run.clone();
+                let url = download_url.clone();
+                let run = download_run.clone();
                 busy.set(true);
                 failure.set(None);
                 spawn(async move {

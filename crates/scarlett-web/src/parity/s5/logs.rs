@@ -23,13 +23,13 @@ pub fn LogsScreen(context: ScreenContext) -> Element {
     let run = context.run();
     use_effect(move || {
         let _ = revision();
-        *generation.write() += 1;
-        let request_generation = generation();
+        let request_generation = generation.peek().wrapping_add(1);
+        *generation.write() = request_generation;
         let run = run.clone();
         spawn(async move {
             let (raw, info, stages) =
                 futures::future::join3(run.logs(), run.run(), run.stages()).await;
-            if generation.peek() != request_generation {
+            if *generation.peek() != request_generation {
                 return;
             }
             let result = match (raw, info, stages) {
@@ -53,7 +53,7 @@ pub fn LogsScreen(context: ScreenContext) -> Element {
             }
             if running {
                 gloo_timers::future::TimeoutFuture::new(5_000).await;
-                if generation.peek() == request_generation {
+                if *generation.peek() == request_generation {
                     shell::retry(&mut revision);
                 }
             }
@@ -76,7 +76,7 @@ pub fn LogsScreen(context: ScreenContext) -> Element {
                     r#type: "search",
                     placeholder: "Search logs",
                     autocomplete: "off",
-                    spellcheck: false,
+                    spellcheck: "false",
                     value: "{search}",
                     oninput: move |event| search.set(event.value())
                 }
@@ -91,7 +91,12 @@ pub fn LogsScreen(context: ScreenContext) -> Element {
                                     selected.remove(index);
                                 } else {
                                     selected.push(level);
-                                    selected.sort_by_key(|level| Level::ALL.iter().position(|candidate| candidate == level));
+                                    selected.sort_by_key(|level| {
+                                        Level::ALL
+                                            .iter()
+                                            .position(|candidate| candidate == level)
+                                            .unwrap_or(usize::MAX)
+                                    });
                                 }
                                 levels.set(selected);
                             },
@@ -117,18 +122,19 @@ pub fn LogsScreen(context: ScreenContext) -> Element {
                     if data.raw.is_none() {
                         rsx! { shell::Empty { title: "No run log yet", description: "The worker hasn't written any tracing output for this run." } }
                     } else {
-                    let raw = data.raw.as_deref().unwrap_or_default();
-                    let records = logs::records(raw);
+                    let raw = data.raw.clone().unwrap_or_default();
+                    let copy_raw = raw.clone();
+                    let records = logs::records(&raw);
                     let shown = logs::filtered(&records, &levels(), &search());
                     let shown_lines: usize = shown.iter().map(|record| record.lines.len()).sum();
                     let total_lines: usize = records.iter().map(|record| record.lines.len()).sum();
                     rsx! {
                         div { class: "s5-log-summary",
-                            span { role: "status", "{logs::counter(shown_lines, total_lines, raw, &levels(), &search())}" }
+                            span { role: "status", "{logs::counter(shown_lines, total_lines, &raw, &levels(), &search())}" }
                             button {
                                 r#type: "button",
                                 onclick: move |_| {
-                                    let raw = raw.to_owned();
+                                    let raw = copy_raw.clone();
                                     spawn(async move { copied.set(Some(shell::copy_text(&raw).await)); });
                                 },
                                 "Copy run log"

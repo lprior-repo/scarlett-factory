@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use super::client::{ApiError, Run, Stage, StreamItem};
+use super::client::{ApiError, Run, Stage};
 use super::model::events::{self, EventOrder, EventView, RowStatus};
 use super::shell::{self, EvidenceShell, EvidenceTab, ScreenContext};
 use super::stream::{self, EventBuffer, StreamStatus};
@@ -38,12 +38,12 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
     let run = context.run();
     use_effect(move || {
         let _ = revision();
-        *generation.write() += 1;
-        let request_generation = generation();
+        let request_generation = generation.peek().wrapping_add(1);
+        *generation.write() = request_generation;
         let run = run.clone();
         spawn(async move {
             let (run_info, stages) = futures::future::join(run.run(), run.stages()).await;
-            if generation.peek() != request_generation {
+            if *generation.peek() != request_generation {
                 return;
             }
             let (run_info, stages) = match (run_info, stages) {
@@ -56,17 +56,22 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                     return;
                 }
             };
-            let mut buffer = data
-                .peek()
-                .as_ref()
-                .and_then(|result| result.as_ref().ok())
-                .map(|data| data.buffer.clone())
-                .unwrap_or_default();
-            match stream::replay(&run, &mut buffer).await {
+            let buffer = std::rc::Rc::new(std::cell::RefCell::new(
+                data.peek()
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .map(|data| data.buffer.clone())
+                    .unwrap_or_default(),
+            ));
+            let replayed = {
+                let mut snapshot = buffer.borrow_mut();
+                stream::replay(&run, &mut snapshot).await
+            };
+            match replayed {
                 Ok(_) => {
                     error.set(None);
                     data.set(Some(Ok(EventsData {
-                        buffer: buffer.clone(),
+                        buffer: buffer.borrow().clone(),
                         run: run_info,
                         stages,
                         status: StreamStatus::Live,
@@ -81,7 +86,7 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                 }
             }
             loop {
-                if generation.peek() != request_generation {
+                if *generation.peek() != request_generation {
                     return;
                 }
                 if let Some(Ok(current)) = data.peek().as_ref() {
@@ -90,12 +95,12 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                         ..current.clone()
                     })));
                 }
-                let cursor = buffer.cursor();
+                let cursor = buffer.borrow().cursor();
                 let result = stream::attach(&run, cursor, |item| {
-                    let append = buffer.append(item);
+                    let append = buffer.borrow_mut().append(item);
                     if let Some(Ok(current)) = data.peek().as_ref() {
                         data.set(Some(Ok(EventsData {
-                            buffer: buffer.clone(),
+                            buffer: buffer.borrow().clone(),
                             status: StreamStatus::Live,
                             ..current.clone()
                         })));
@@ -203,10 +208,10 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                         for view in views {
                             EventRow {
                                 key: "{view.id}",
-                                view: view.clone(),
                                 open: open().as_deref() == Some(&view.id),
                                 on_open: move |id: String| open.set(Some(id)),
                                 on_close: move |_| { open.set(None); },
+                                view,
                             }
                         }
                     }
@@ -234,45 +239,60 @@ fn EventRow(
     on_close: EventHandler<()>,
 ) -> Element {
     let id = format!("event-details:{}", view.id);
+    let open_id = view.id.clone();
+    let key_id = id.clone();
+    let close_id = id.clone();
+    let button_key_id = id.clone();
+    let panel_id = format!("{id}:panel");
+    let event_category = view.event_category.clone();
+    let detail_category = view.event_category.clone();
+    let category = view.category.clone();
+    let event_name = view.event_name.clone();
+    let stage = view.stage.clone().unwrap_or_else(|| "run".to_owned());
+    let recorded_at = view.recorded_at.to_string();
+    let detail_id = view.id.clone();
+    let detail_cursor = view.cursor.to_string();
+    let detail_kind = view.kind.clone();
+    let detail = view.detail.clone();
     rsx! {
         li { class: "s5-event",
             button {
                 id: "{id}",
                 r#type: "button",
                 aria_expanded: open,
-                aria_controls: "{id}:panel",
-                onclick: move |_| on_open.call(view.id.clone()),
+                aria_controls: "{panel_id}",
+                onclick: move |_| on_open.call(open_id.clone()),
                 onkeydown: move |event| {
                     if open && event.key().to_string() == "Escape" {
                         on_close.call(());
-                        shell::focus_element(&id);
+                        shell::focus_element(&button_key_id);
                         event.prevent_default();
                     }
                 },
-                span { "{view.event_category}" }
-                span { "{view.category}" }
-                span { "{view.event_name}" }
-                span { "{view.stage.clone().unwrap_or_else(|| "run".to_owned())}" }
-                span { "{view.recorded_at}" }
+                span { "{event_category}" }
+                span { "{category}" }
+                span { "{event_name}" }
+                span { "{stage}" }
+                span { "{recorded_at}" }
             }
             if open {
-                section { id: "{id}:panel", role: "dialog", aria_label: "Event details", tabindex: -1,
+                section { id: "{panel_id}", role: "dialog", aria_label: "Event details", tabindex: "-1",
                     onkeydown: move |event| {
                         if event.key().to_string() == "Escape" {
                             on_close.call(());
-                            shell::focus_element(&id);
+                            shell::focus_element(&key_id);
                             event.prevent_default();
                         }
                     },
                     h2 { "Event details" }
                     dl {
-                        div { dt { "Event ID" } dd { "{view.id}" } }
-                        div { dt { "Sequence" } dd { "{view.cursor}" } }
-                        div { dt { "Transport" } dd { "{view.kind}" } }
-                        div { dt { "Category" } dd { "{view.event_category}" } }
+                        div { dt { "Event ID" } dd { "{detail_id}" } }
+                        div { dt { "Sequence" } dd { "{detail_cursor}" } }
+                        div { dt { "Transport" } dd { "{detail_kind}" } }
+                        div { dt { "Category" } dd { "{detail_category}" } }
                     }
-                    pre { "{view.detail}" }
-                    button { r#type: "button", onclick: move |_| { on_close.call(()); shell::focus_element(&id); }, "Close details" }
+                    pre { "{detail}" }
+                    button { r#type: "button", onclick: move |_| { on_close.call(()); shell::focus_element(&close_id); }, "Close details" }
                 }
             }
         }
@@ -305,11 +325,12 @@ fn Waterfall(
                 }
                 h2 { "Stages" }
                 ol {
-                    for row in rows {
-                        li { key: "{row.stage_key}",
+                    for row in &rows {
+                        li {
+                            key: "{row.stage}:{row.stage_key:?}",
                             span { "{row.stage}" }
-                            span { "{stream::format_duration((row.first_ms - origin_ms).max(0))}" }
-                            span { "{stream::format_duration((row.last_ms - row.first_ms) as i64)}" }
+                            span { "{stream::format_duration(row.first_ms.saturating_sub(origin_ms.max(0) as u64) as i64)}" }
+                            span { "{stream::format_duration(row.last_ms.saturating_sub(row.first_ms) as i64)}" }
                             span { match row.status { RowStatus::Running => "Running", RowStatus::Complete => "Complete", RowStatus::Failed => "Failed" } }
                         }
                     }

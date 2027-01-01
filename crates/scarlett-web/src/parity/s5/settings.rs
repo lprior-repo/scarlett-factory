@@ -14,12 +14,12 @@ pub fn SettingsScreen(context: ScreenContext) -> Element {
     let run = context.run();
     use_effect(move || {
         let _ = revision();
-        *generation.write() += 1;
-        let request_generation = generation();
+        let request_generation = generation.peek().wrapping_add(1);
+        *generation.write() = request_generation;
         let run = run.clone();
         spawn(async move {
             let result = run.settings().await;
-            if generation.peek() != request_generation {
+            if *generation.peek() != request_generation {
                 return;
             }
             match result {

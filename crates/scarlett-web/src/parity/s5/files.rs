@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use super::client::{ApiError, FileDiff, FilesPage, Scope, Selection};
+use super::client::{ApiError, FileDiff, FilesPage, Scope};
 use super::model::files;
 use super::shell::{self, ScreenContext};
 
@@ -30,18 +30,18 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
     let run = context.run();
     let mut generation = use_signal(|| 0u64);
     use_effect(move || {
-        let tick = revision();
+        let _ = revision();
         let current_scope = scope();
         let current_commit = commit();
         let run = run.clone();
-        *generation.write() += 1;
-        let request_generation = generation();
+        let request_generation = generation.peek().wrapping_add(1);
+        *generation.write() = request_generation;
         loading.set(true);
         spawn(async move {
             let commits = match run.commits().await {
                 Ok(commits) => commits,
                 Err(error) => {
-                    if generation.peek() == request_generation {
+                    if *generation.peek() == request_generation {
                         data.set(Some(Err(error)));
                         loading.set(false);
                     }
@@ -60,7 +60,7 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
                     .as_ref(),
             );
             let (page, run_info) = futures::future::join(run.files(&selection), run.run()).await;
-            if generation.peek() != request_generation {
+            if *generation.peek() != request_generation {
                 return;
             }
             let result = match (page, run_info) {
@@ -107,7 +107,6 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
             }
             loading.set(false);
         });
-        let _ = tick;
     });
     let current = data();
     let refreshing = loading();
@@ -167,7 +166,13 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
                     }
                     if let Some(Ok(data)) = current.as_ref() {
                         for option in files::commit_options(&data.commits) {
-                            option { key: "{option.sha}", value: "commit:{option.sha}", title: option.title, selected: commit().as_deref() == Some(&option.sha), "{option.label}" }
+                            option {
+                                key: "{option.sha}",
+                                value: "commit:{option.sha}",
+                                title: "{option.title}",
+                                selected: commit().as_deref() == Some(option.sha.as_str()),
+                                "{option.label}"
+                            }
                         }
                     }
                 }
@@ -249,11 +254,11 @@ fn FilesPageView(
                 for (index, diff) in data.page.data.iter().enumerate() {
                     FileRow {
                         key: "{diff.path()}",
-                        diff: diff.clone(),
                         selected: selected.as_deref() == Some(diff.path()),
                         split,
                         on_select: on_select.clone(),
                         index,
+                        diff: diff.clone(),
                     }
                 }
             }
@@ -288,16 +293,18 @@ fn FileRow(
         placeholder.is_some(),
     );
     let mut preview = use_signal(|| markdown);
+    let row_path = path.clone();
+    let select_path = path.clone();
     rsx! {
         li {
-            id: "run-file:{path}",
+            id: "run-file:{row_path}",
             class: if selected { "s5-file s5-selected" } else { "s5-file" },
-            tabindex: -1,
-            data_run_file_row: "true",
-            aria_label: "{kind}: {path}",
+            tabindex: "-1",
+            "data-run-file-row": "true",
+            aria_label: "{kind}: {row_path}",
             "data-file-index": index,
             div {
-                button { r#type: "button", aria_pressed: selected, onclick: move |_| on_select.call(path.clone()), "{path}" }
+                button { r#type: "button", aria_pressed: selected, onclick: move |_| on_select.call(select_path.clone()), "{path}" }
                 if let Some(placeholder) = placeholder { span { role: "status", "{placeholder}" } }
                 if markdown {
                     button {
@@ -339,7 +346,7 @@ fn FilePreview(diff: FileDiff, split: bool, markdown_preview: bool) -> Element {
                     article { class: "s5-markdown-preview", "{contents}" }
                 }
             } else if let Some(patch) = diff.unified_patch.as_deref() {
-                pre { data_diff_style: if split { "split" } else { "unified" }, "{patch}" }
+                pre { "data-diff-style": if split { "split" } else { "unified" }, "{patch}" }
             } else if let Some(placeholder) = placeholder {
                 p { role: "status", "{placeholder}" }
             } else {
