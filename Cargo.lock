@@ -4934,6 +4934,7 @@ dependencies = [
  "icu_locale",
  "ignore",
  "indexmap",
+ "jiff",
  "multer",
  "quote",
  "regex",
@@ -4952,6 +4953,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sqlparser",
  "sqlx",
  "syn 2.0.119",
  "tempfile",
@@ -5420,6 +5422,15 @@ checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
 dependencies = [
  "base64ct",
  "der",
+]
+
+[[package]]
+name = "sqlparser"
+version = "0.61.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbf5ea8d4d7c808e1af1cbabebca9a2abe603bcefc22294c5b95018d53200cb7"
+dependencies = [
+ "log",
 ]
 
 [[package]]
