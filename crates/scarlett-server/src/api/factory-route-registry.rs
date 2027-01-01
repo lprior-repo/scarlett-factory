@@ -38,6 +38,7 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
                 || path_matches("/api/flow/:project/preview", path)
                 || path_matches("/api/flow/:project/runs", path)
                 || path_matches("/api/flow/:project/runs/:run/cancel", path)
+                || path_matches("/api/flow/:project/runs/:run/answer", path)
                 || path_matches("/web/user-sessions/:id/title", path)
                 || path_matches("/api/agents/:agentId/network/approval", path)
                 || path_matches("/api/agents/:agentId/approve-tool-call", path)

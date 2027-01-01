@@ -3,6 +3,7 @@ use serde_json::Value;
 
 use crate::{ErrorNotice, api};
 
+mod answer;
 mod cancel;
 mod picker;
 mod preview;
@@ -40,6 +41,7 @@ const NATIVE_STYLES: &str = r#"
 .native-inspector .workflow-run-meta { gap: 10px 24px; margin: 20px 0; }
 .native-inspector pre { max-width: 100%; overflow-x: auto; padding: 16px; border-radius: 10px; background: #f8fafc; }
 .native-inspector [role='group'] { padding: 16px; margin: 14px 0; border: 1px solid #b7c4d8; border-radius: 10px; background: #f5f7fb; }
+.native-inspector .native-answer-value { display: block; width: 100%; min-height: 6em; resize: vertical; padding: 10px; font: inherit; }
 .native-inspector [role='alert'] { color: #a12525; }
 .native-inspector [role='status']:empty { display: none; }
 @media (max-width: 640px) {
@@ -183,7 +185,11 @@ fn NativeRun(target: RunTarget) -> Element {
             Ok(value) => rsx! {
                 ExecutionSelector { options: execution_options(value), execution }
                 match cancellable_execution(value) {
-                    Ok(Some(current)) => rsx! { CancelRun { key: "{current}-{loaded_revision}", target: target.clone(), execution: current } },
+                    Ok(Some(current)) if selected.is_none_or(|id| id == current) => rsx! {
+                        CancelRun { key: "{current}-{loaded_revision}", target: target.clone(), execution: current }
+                        {answer::questions(value, &target, current, *loaded_revision)}
+                    },
+                    Ok(Some(_)) => rsx! { ErrorNotice { message: "Execution selection changed. Refresh the run.".to_owned() } },
                     Ok(None) => rsx! {},
                     Err(message) => rsx! { ErrorNotice { message: message.to_owned() } },
                 }

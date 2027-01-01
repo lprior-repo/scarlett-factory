@@ -9,8 +9,36 @@ pub async fn answer(
     key: StepKey,
     body: &str,
 ) -> Result<bool, sqlx::Error> {
-    let dedupe = format!("step:{}:{}:{}", key.execution, key.firing, key.attempt);
-    assert!(dedupe.starts_with("step:"));
+    answer_locked(pool.begin().await?, project, key, body).await
+}
+
+fn answer_key(key: StepKey) -> String {
+    format!("step:{}:{}:{}", key.execution, key.firing, key.attempt)
+}
+
+pub(crate) async fn matches_answer(
+    tx: &mut Transaction<'_, Postgres>,
+    key: StepKey,
+    body: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM flow.inbox
+         WHERE run_id = $1 AND dedupe_key = $2 AND body = $3)",
+    )
+    .bind(key.run_id)
+    .bind(answer_key(key))
+    .bind(super::codec::pack(body)?)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+pub(crate) async fn answer_locked(
+    tx: Transaction<'_, Postgres>,
+    project: &str,
+    key: StepKey,
+    body: &str,
+) -> Result<bool, sqlx::Error> {
+    let dedupe = answer_key(key);
     Request {
         project,
         key,
@@ -18,7 +46,7 @@ pub async fn answer(
         body,
         lease: None,
     }
-    .resolve(pool)
+    .resolve_in(tx)
     .await
 }
 
@@ -154,9 +182,12 @@ impl Request<'_> {
     }
 
     async fn resolve(self, pool: &PgPool) -> Result<bool, sqlx::Error> {
+        self.resolve_in(pool.begin().await?).await
+    }
+
+    async fn resolve_in(self, mut tx: Transaction<'_, Postgres>) -> Result<bool, sqlx::Error> {
         assert!(!self.dedupe.is_empty());
         assert!(self.dedupe.len() <= super::inbox::MAX_DEDUPE_KEY);
-        let mut tx = pool.begin().await?;
         if !self.fence(&mut tx).await? {
             return reject(tx).await;
         }

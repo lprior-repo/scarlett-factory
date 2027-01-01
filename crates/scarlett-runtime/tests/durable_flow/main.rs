@@ -20,6 +20,8 @@ mod cancel;
 mod child_halt;
 mod claim_reuse;
 mod claims;
+#[cfg(unix)]
+mod cli_service;
 mod cli_structured;
 mod cold_page;
 mod cold_resume;

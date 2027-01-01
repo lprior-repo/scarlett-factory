@@ -1,6 +1,8 @@
+mod answer;
 mod calculation;
 mod fence;
 
+pub use answer::answer_execution;
 pub use calculation::PreparedCalculation;
 
 use std::io::{self, Write};
@@ -255,16 +257,7 @@ pub async fn answer(
     key: StepKey,
     value: Value,
 ) -> Result<bool, sqlx::Error> {
-    if !valid_name(project) || !results::safe(&value) {
-        return Err(invalid("invalid flow answer"));
-    }
-    let firing = integer::<u32>(key.firing).map_err(|_| invalid("invalid flow answer"))?;
-    let attempt = integer::<u32>(key.attempt).map_err(|_| invalid("invalid flow answer"))?;
-    let body = encode(&Event::Finished {
-        firing: FiringId::new(firing),
-        attempt,
-        outcome: Outcome::new(Status::Success, value),
-    })?;
+    let body = answer::encode_answer(project, key, value)?;
     assert!(body.len() <= limits::MAX_PAYLOAD_BYTES);
     assert!(body.len() > 0);
     let live = live_step(pool, project, key.run_id, key.firing).await?;

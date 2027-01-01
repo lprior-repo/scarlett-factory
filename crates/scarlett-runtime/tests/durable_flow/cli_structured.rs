@@ -9,6 +9,9 @@ use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+#[cfg(unix)]
+mod restart;
+
 type TestResult<T = ()> = Result<T, &'static str>;
 const COMMAND_DEADLINE: Duration = Duration::from_secs(15);
 const STOP_DEADLINE: Duration = Duration::from_secs(5);
@@ -119,13 +122,17 @@ async fn structured_cli_install_start_serve_show_is_durable_and_idempotent() -> 
 }
 
 async fn start(cli: &Cli<'_>) -> TestResult<Uuid> {
+    start_with_key(cli, "same-key").await
+}
+
+async fn start_with_key(cli: &Cli<'_>, key: &str) -> TestResult<Uuid> {
     let report = cli
         .json(&[
             "start",
             "--project",
             "cli-structured",
             "--key",
-            "same-key",
+            key,
             "--yaml",
             "structured.yaml",
             "--context",
@@ -197,15 +204,14 @@ fn verify(report: &Value) -> TestResult {
     Ok(())
 }
 
-async fn force_stop(child: &mut Child) -> TestResult {
+async fn force_stop(child: &mut Child) -> TestResult<std::process::ExitStatus> {
     child
         .start_kill()
         .map_err(|_| "kill owned CLI process failed")?;
     timeout(STOP_DEADLINE, child.wait())
         .await
         .map_err(|_| "owned CLI reap deadline exceeded")?
-        .map_err(|_| "reap owned CLI process failed")?;
-    Ok(())
+        .map_err(|_| "reap owned CLI process failed")
 }
 
 async fn stop(child: &mut Child) -> TestResult {

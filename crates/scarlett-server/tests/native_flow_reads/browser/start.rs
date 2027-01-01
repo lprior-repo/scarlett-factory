@@ -2,6 +2,15 @@ use super::*;
 use anyhow::Context as _;
 use tokio_util::sync::CancellationToken;
 
+#[path = "lost_response.rs"]
+mod lost_response;
+
+#[derive(Clone, Copy)]
+enum Delivery {
+    Normal,
+    LoseFirstResponse,
+}
+
 async fn project(pool: &PgPool) -> anyhow::Result<Uuid> {
     owner::install(pool).await?;
     let project = Uuid::new_v4();
@@ -23,6 +32,7 @@ async fn admission(
     base: &str,
     pool: &PgPool,
     project: Uuid,
+    delivery: Delivery,
 ) -> anyhow::Result<Uuid> {
     browser.go(&format!("{base}/dioxus/workflows")).await?;
     browser
@@ -51,10 +61,15 @@ async fn admission(
     absent(browser, "#native-start-confirm").await?;
     assert!(runs(pool).await?.is_empty());
     browser.click("#native-start").await?;
-    browser
-        .click("#native-start-confirm")
-        .await
-        .context("admission: confirm start")?;
+    match delivery {
+        Delivery::Normal => browser
+            .click("#native-start-confirm")
+            .await
+            .context("admission: confirm start")?,
+        Delivery::LoseFirstResponse => {
+            lost_response::confirm_and_retry(browser, base, pool, project).await?;
+        }
+    }
     let deadline = Instant::now() + Duration::from_secs(30);
     let run = loop {
         let admitted = runs(pool).await?;
@@ -208,8 +223,9 @@ async fn journey(
     base: &str,
     pool: &PgPool,
     project: Uuid,
+    delivery: Delivery,
 ) -> anyhow::Result<()> {
-    let run = admission(browser, base, pool, project)
+    let run = admission(browser, base, pool, project, delivery)
         .await
         .context("UI journey: admission")?;
     completion(pool, project, run)
@@ -233,6 +249,7 @@ async fn serve_journey(
     base: &str,
     pool: &PgPool,
     project: Uuid,
+    delivery: Delivery,
 ) -> anyhow::Result<()> {
     let shutdown = CancellationToken::new();
     let mut driver = owner::Owner::new(
@@ -245,7 +262,7 @@ async fn serve_journey(
     let checks = async {
         let result = tokio::time::timeout(
             Duration::from_secs(120),
-            journey(browser, client, base, pool, project),
+            journey(browser, client, base, pool, project, delivery),
         )
         .await;
         shutdown.cancel();
@@ -262,6 +279,16 @@ async fn serve_journey(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
 async fn native_yaml_ui_admission_and_production_owner() -> anyhow::Result<()> {
+    run_fixture(Delivery::Normal).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
+async fn native_yaml_ui_lost_response_retries_same_request() -> anyhow::Result<()> {
+    run_fixture(Delivery::LoseFirstResponse).await
+}
+
+async fn run_fixture(delivery: Delivery) -> anyhow::Result<()> {
     let dist =
         std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;
     anyhow::ensure!(
@@ -274,7 +301,7 @@ async fn native_yaml_ui_admission_and_production_owner() -> anyhow::Result<()> {
     let pool = PgPool::connect(&db.url()).await?;
     let project = project(&pool).await?;
     let browser = Browser::open(&client).await?;
-    let result = serve_journey(&browser, &client, &base, &pool, project).await;
+    let result = serve_journey(&browser, &client, &base, &pool, project, delivery).await;
     let closed = browser.command(Method::DELETE, "", Value::Null).await;
     drop(browser);
     pool.close().await;

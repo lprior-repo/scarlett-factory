@@ -21,6 +21,10 @@ pub(super) fn router() -> Router<Original> {
             post(native_flow::cancel),
         )
         .route(
+            "/api/flow/{project}/runs/{run}/answer",
+            post(native_flow::answer),
+        )
+        .route(
             "/api/flow/{project}/runs/{run}/diagram",
             get(native_flow::diagram),
         )

@@ -462,6 +462,7 @@ mod tests {
             ("GET", "/api/flow/project.1/runs"),
             ("GET", "/api/flow/project-1/runs/run-1/cancel"),
             ("POST", "/api/flow/project-1/runs/run-1/cancel"),
+            ("POST", "/api/flow/project-1/runs/run-1/answer"),
         ] {
             let response =
                 catalog_request(method, path, "localhost:4111", &[], &["same-origin"]).await?;
@@ -481,6 +482,7 @@ mod tests {
             ("GET", "/api/flow/project-1/runs"),
             ("POST", "/api/flow/project-1/runs"),
             ("POST", "/api/flow/project-1/runs/run-1/cancel"),
+            ("POST", "/api/flow/project-1/runs/run-1/answer"),
         ] {
             let response = catalog_request(
                 method,
@@ -523,6 +525,10 @@ mod tests {
             ("GET", "/api/flow/project-1/runs/run-1/cancel"),
             ("DELETE", "/api/flow/project-1/runs/run-1/cancel"),
             ("PUT", "/api/flow/project-1/runs/run-1/cancel"),
+            ("GET", "/api/flow/project-1/runs/run-1/answer"),
+            ("DELETE", "/api/flow/project-1/runs/run-1/answer"),
+            ("PUT", "/api/flow/project-1/runs/run-1/answer"),
+            ("POST", "/api/flow/project-1/runs/run-1/answer/extra"),
         ] {
             let response = catalog_request(
                 method,

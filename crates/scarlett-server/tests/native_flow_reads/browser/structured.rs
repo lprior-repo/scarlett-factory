@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 mod cdp;
 #[path = "preview.rs"]
 mod preview;
+#[path = "question.rs"]
+mod question;
 #[path = "start.rs"]
 mod start;
 

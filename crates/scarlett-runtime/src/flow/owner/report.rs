@@ -8,6 +8,8 @@ use sqlx::{
 };
 use uuid::Uuid;
 
+mod questions;
+
 use super::{ENGINE_VERSION, wire};
 use crate::flow::{steps::results, store::codec};
 
@@ -57,9 +59,14 @@ pub async fn inspect_execution(
         return Ok(report);
     }
     let frames = fetch_frames(&mut tx, project, run, execution, bytes).await?;
+    let pending = if execution == current && status == "running" {
+        questions::pending(&mut tx, project, run, execution).await?
+    } else {
+        questions::Pending::new()
+    };
     tx.commit().await?;
     attach_result(&mut report, &row, execution, current)?;
-    merge_projection(report, projection(&row, frames, length, bytes))
+    merge_projection(report, projection(&row, frames, length, bytes, &pending))
 }
 
 async fn begin_read_tx(pool: &PgPool) -> Result<sqlx::Transaction<'_, Postgres>, sqlx::Error> {
@@ -198,7 +205,8 @@ fn build_base_report(
     let report = json!({
         "run_id": run.to_string(), "project": project, "engine_version": version,
         "execution": execution, "current_execution": current, "status": status, "digest": digest,
-        "cost_microusd": total, "execution_cost_microusd":cost, "executions":executions, "next_seq": length
+        "cost_microusd": total, "execution_cost_microusd":cost, "executions":executions, "next_seq": length,
+        "questions": []
     });
     assert!(report.is_object());
     assert!(report["executions"].is_array());
@@ -261,6 +269,7 @@ fn projection(
     frames: Vec<PgRow>,
     length: i64,
     expected_bytes: i64,
+    pending: &questions::Pending,
 ) -> Result<Value, sqlx::Error> {
     let bytes = row
         .try_get::<Option<&[u8]>, _>("graph")?
@@ -323,7 +332,9 @@ fn projection(
     if state.unverified().next().is_some() {
         return Err(invalid());
     }
-    let (active, never_ran) = activity(&state, &log)?;
+    let commands = owed(&state);
+    let questions = questions::project(state.live().graph(), &commands, pending);
+    let (active, never_ran) = activity(&state, &log, commands)?;
     let mut outcomes = Vec::new();
     for (node, generation, attempts, outcome) in state.completions() {
         let name = node_name(state.live().graph(), node)?;
@@ -342,6 +353,7 @@ fn projection(
     let mut report = json!({"errors": state.errors()});
     assert!(report.is_object());
     assert!(report["errors"].is_array());
+    report["questions"] = Value::Array(questions);
     report["active"] = Value::Array(active);
     report["never_ran"] = Value::Array(never_ran);
     report["timeline"] = Value::Array(timeline);
@@ -426,7 +438,11 @@ fn route_group(graph: &Graph, group: Proposal) -> Result<Value, sqlx::Error> {
     Ok(value)
 }
 
-fn activity(state: &State, log: &[Record]) -> Result<(Vec<Value>, Vec<Value>), sqlx::Error> {
+fn activity(
+    state: &State,
+    log: &[Record],
+    commands: Vec<Command>,
+) -> Result<(Vec<Value>, Vec<Value>), sqlx::Error> {
     let live = state.live();
     let graph = live.graph();
     assert!(graph.nodes.len() <= limits::MAX_GRAPH_NODES);
@@ -435,7 +451,7 @@ fn activity(state: &State, log: &[Record]) -> Result<(Vec<Value>, Vec<Value>), s
     let edge_count = graph.edges.len();
     let mut active = Vec::new();
     let mut busy = vec![false; node_count];
-    for command in owed(state).into_iter().chain(state.pending_starts()) {
+    for command in commands.into_iter().chain(state.pending_starts()) {
         let (id, phase) = match command {
             Command::Admit {
                 firing: None,

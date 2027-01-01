@@ -49,12 +49,12 @@ Local reference evidence:
 | --- | --- | --- |
 | YAML admission | `scarlett-flow/src/yaml.rs`, `yaml/dag.rs`, `yaml/dag/choose.rs`, `yaml/dag/together.rs`; `yaml_dag`, `yaml_structured`, `yaml_choices` tests | `scarlett/v1` has dependency DAGs and structured lowering. Manual triggers are accepted; unsupported triggers are rejected. Do not recreate these features or infer arbitrary nested collection/action parity from them. |
 | Deterministic decisions | `scarlett-flow/src/engine/`, `replay.rs`, `limits.rs`; `yaml_verified_change` tests | Pure replay is not proof of live owner, worker, budget, API and UI integration. |
-| Durable start and controls | `scarlett-runtime/src/flow/owner/api.rs`: `start_yaml`, `answer`, `recheck`, `decide`, `control`, `cancel_execution`; `owner/service.rs`, `store/` | These runtime APIs exist. Missing HTTP/UI reachability is not a missing engine primitive. Preserve definition checks and project/key scoping when exposing them. |
-| Command-line execution | `scarlett-runtime/src/bin/scarlett-flow/commands.rs`: validate, shadow, compare, start, show, answer, cancel, serve, worker | The CLI already connects substantial pieces. A separate operator process is not automatically a server-managed lifecycle. |
-| Native HTTP/UI | `scarlett-server/src/api/factory-api-builder-routes.rs` registers preview, pure-calculation start, list, inspect, diagram and cancel; `scarlett-web/src/workflow_runs/native/` supplies authoring, preview and explicit start approval | Restricted P0.1 admission is implemented, not general effectful workflow admission. Native answer/resume remains a gap. Existing `/api/workflows` JSON execution is a different path, not an automatic YAML bridge. |
+| Durable start and controls | `scarlett-runtime/src/flow/owner/api.rs`: `start_yaml`, `answer`, `answer_execution`, `recheck`, `decide`, `control`, `cancel_execution`; `owner/service.rs`, `store/` | These runtime APIs exist. Missing HTTP/UI reachability is not a missing engine primitive. Preserve definition checks and project/key scoping when exposing them. |
+| Command-line execution | `scarlett-runtime/src/bin/scarlett-flow/commands.rs`: validate, shadow, compare, start, show, answer, cancel, serve, worker, service | `service` supervises a restricted local owner/worker pair. Installation and process restart are operator responsibilities. |
+| Native HTTP/UI | `scarlett-server/src/api/factory-api-builder-routes.rs` registers preview, pure-calculation start, list, inspect, diagram, answer and cancel; `scarlett-web/src/workflow_runs/native/` supplies authoring, preview, start approval and question confirmation | Existing eligible asks can be answered (P0.3); starting asks or general effects through the UI remains prohibited. Existing `/api/workflows` JSON execution is a different path, not an automatic YAML bridge. |
 | Live execution demonstration | `scarlett-server/src/workflow_smoke.rs` starts owner and worker explicitly against a disposable database and model router; the UI-admission browser test drives the production `Owner::run` loop | The supported calculation path requires an explicitly provisioned database/owner and separately operated owner service. The UI does not install or launch it. The smoke command is not normal server startup or evidence of a general effectful service lifecycle. |
-| Durable and browser tests | `scarlett-runtime/tests/durable_flow/`; `scarlett-server/tests/native_flow_reads/` | The coordinator reports 9/9 native read/admission tests passing, including three real-browser tests (P0.1 below). Broader durable recovery and continuation acceptance remains separate; do not extrapolate this result to all durable tests. |
-| Trusted verification | `scarlett-runtime/src/flow/steps/sandbox/verdict/`, worker judge options; `yaml_verified_change.rs` | Verification receipt handling exists. Full independent-review/tree-binding/certification journey must be demonstrated through the admitted YAML and native service. A model's statement or process exit is not certification. |
+| Durable and browser tests | `scarlett-runtime/tests/durable_flow/`; `scarlett-server/tests/native_flow_reads/` | The coordinator reports 16 native integration tests and 20 selected durable tests passing (P0.1–P0.3). These are not full-suite or broad crash-recovery results. |
+| Trusted verification | `scarlett-runtime/src/flow/steps/sandbox/verdict/`, worker judge options; `yaml_verified_change.rs`, `native_verified_slice.rs` | Recorded inputs exercise checked graph decisions, not a live verifier. Full independent-review/tree-binding/certification journey must be demonstrated through the admitted YAML and native service. A model's statement or process exit is not certification. |
 
 Paths in this table are relative to `crates/` unless beginning with `scarlett-`
 (which likewise denotes a crate under `crates/`). They identify source boundaries,
@@ -106,7 +106,15 @@ name for exact filters. Runtime calculation tests include
 `rejects_effects_even_in_prechecked_nodes`,
 `rejects_random_routing_without_edge_weights` and `enforces_node_and_edge_limits`.
 
-**Current execution evidence (coordinator-reported):** the `native_flow_reads`
+**Latest execution evidence (coordinator-reported):** `native_flow_reads` with
+`--include-ignored` using `target/native-answer-ui-2` passed **16 tests**.
+`native_yaml_ui_lost_response_retries_same_request` exercises browser retry after
+the start committed but its response was lost; this is a start-key test, not a
+remote-effect acknowledgement test. `native_question_ui_answer_and_reconnect`
+covers the separate question journey in P0.3. Focused runs also passed **7 web**
+and **27 server** tests. Do not add these counts to earlier runs.
+
+**Historical execution evidence (coordinator-reported):** the `native_flow_reads`
 target run with `--include-ignored` using `target/qa-native-compact` passed **9/9**,
 including all three real-browser tests:
 `browser::native_flow_browser_form_and_diagram`,
@@ -121,9 +129,9 @@ The coordinator also reported
 **45 owner unit tests** and **5 native web tests** passing. These counts are
 separate suites, not additional browser cases or evidence of formal proofs.
 
-This browser evidence covers the restricted calculation journey and inspected
-UI. Separate real CLI process evidence is recorded in P0.2 below. Neither result
-establishes service supervision, automatic lifecycle, arbitrary effects, provider
+This earlier browser evidence covers the restricted calculation journey and
+inspected UI. Separate real CLI process evidence is recorded in P0.2 below.
+These checks do not establish automatic deployment, arbitrary effects, provider
 billing, crash recovery of the full UI journey or Fabro/Mastra parity.
 The exact node/edge, request-body and action restrictions above still apply.
 
@@ -141,14 +149,45 @@ result/replay checks remain independently useful, but do not satisfy P0.1 alone.
 
 ### P0.2 — Owned execution service and recovery
 
-The calculation slice explicitly requires the operator to provision its native
-database/owner and separately run `scarlett-flow serve`. The UI neither launches
-the owner nor provisions a worker; no automatic lifecycle is promised. Preserve
-this deliberate boundary rather than making UI start implicitly spawn services.
-The new UI-admission test drives the production `Owner::run` loop directly, not
-the CLI process or a supervisor. It is not deployment or recovery acceptance.
+**Opt-in local service.** Configure `DATABASE_URL` for a dedicated native
+calculation database. Run `install` explicitly when provisioning or upgrading;
+normal service startup never installs or migrates. For example:
 
-**Separate real CLI evidence (coordinator-reported):**
+```sh
+scarlett-flow install
+scarlett-flow service --owner calc-01 --machine node-01 --root /var/lib/scarlett/calculations --jobs 1
+```
+
+Use a dedicated absolute workspace directory and unique instance identities.
+The service runs the existing owner and a local worker in one foreground process,
+not alongside a second scheduler. The owner discovers running shards and claims
+them through the normal lease/fence protocol. It can see **all projects** in the
+database. Do not share it with effectful workloads or other worker capabilities.
+Automatic step admission is limited to `noop` and `ask`; the worker only polls
+`local_lease`, never sandbox, model, judge or publish queues. Ask waits are not
+new web start permissions. `--jobs` limits worker concurrency to 1–16 (default 1).
+The supervisor renews worker batches of 256 polls and heartbeat batches of 60
+five-second intervals without exiting or increasing concurrency.
+
+The 15-second startup preflight checks installed tables, all 64 accepting engine
+slots, workspace initialization and heartbeat, database notification listening,
+a discovery read and one real local worker poll. That poll can complete existing
+work. The stdout JSON line with `ready: true` reports successful preflight, not a
+first owner sweep, lease ownership or continuous health. SIGTERM/SIGINT stops
+intake and allows five seconds for active ticks and owner lease release. A clean
+signal stop reports `{"stopped":true}`. Child failure or drain timeout exits
+nonzero. An **external operator or process manager** must monitor and restart
+the process against the same database; unfinished claims may await lease expiry.
+The standalone owner-only `scarlett-flow serve` remains available. The web app
+neither launches nor restarts either process. Its UI admission test drives
+`Owner::run` directly, not the CLI supervisor.
+
+**Current selected durable evidence (coordinator-reported):** **20 tests passed**,
+including all four CLI cases described below. The four CLI cases were rerun
+successfully after the service batch-supervision refactor. This is not a run of
+every ignored database test.
+
+**Historical standalone CLI run (coordinator-reported):**
 
 ```sh
 cargo test --locked -p scarlett-runtime --test durable_flow cli_structured::structured_cli_install_start_serve_show_is_durable_and_idempotent -- --ignored --exact
@@ -171,8 +210,18 @@ Use the existing model router, budget accounting and constrained worker dispatch
 Do not imply exactly-once remote effects merely because a database append is
 idempotent: persist intent, reconcile uncertain outcomes and fence stale results.
 
-**New acceptance:** `native_supervised_owner_executes_admitted_yaml`,
-`native_service_restart_recovers_committed_work`,
+**Additional CLI recovery coverage** (`durable_flow`, ignored database tests):
+`cli_service::service_rejects_uninstalled_database_without_readiness` and
+`cli_service::service_recovers_noop_with_worker_and_owner_then_stops_on_term`
+cover refusal before readiness and recovery of a deliberately expired local noop
+through the supervised process, followed by TERM. Separately,
+`cli_structured::restart::native_service_restart_recovers_committed_work` kills
+an owner-only `serve` process after a committed noop and pending ask, waits for
+real lease expiry, verifies a higher fence and accepted answer, then restarts
+again to check stable replay, start identity and duplicate-answer rejection.
+That crash cut is not a SIGKILL test of the combined service or a remote effect.
+
+**Remaining acceptance:** `native_supervised_owner_executes_admitted_yaml`,
 `native_lost_ack_does_not_duplicate_accepted_effect`,
 `native_stale_worker_cannot_settle_after_takeover`.
 
@@ -184,16 +233,52 @@ must not be reported as successful verification or a business rejection.
 
 ### P0.3 — Operator continuation, cancellation and observability
 
-Expose authorized question/answer and continuation using the existing owner APIs,
-with durable deduplication and stale execution checks. Define which of pause,
-resume, restart and time travel are supported in the native contract; do not
-borrow legacy endpoint names while silently changing semantics. Read-only replay,
-inspection and diagrams must never dispatch tools. API and UI must agree on the
-last committed state across reconnect and server restart. Preserve execution
-selection, project isolation and source-level branch labels.
+**Implemented: answer an existing eligible question.** Inspection projects
+safe pending `ask` questions; it does not grant permission to start waits via
+P0.1. The UI presents the question and requires review and confirmation. A
+queued answer is not a committed owner result. The operator must still run an
+owner to consume the inbox and advance the execution.
 
-**New acceptance:** `native_answer_survives_restart_and_duplicate_delivery`,
-`native_wrong_project_answer_has_no_effect`,
+`POST /api/flow/{project}/runs/{run}/answer` authenticates the request and checks
+organization/project access. Use a run UUID, no query parameters, and a JSON
+object with exactly these fields, for example:
+
+```json
+{"execution":0,"firing":2,"attempt":1,"value":"confirmed"}
+```
+
+`execution` and `attempt` are nonnegative signed 32-bit integers; `firing` is
+an unsigned 32-bit integer. Use the execution and step identity from inspection,
+not a guessed index. `value` must be a safe, nonblank string of at most 4,096
+UTF-8 bytes before trimming; surrounding whitespace is preserved. The complete
+wire body is limited to 25,600 bytes. Body read and enqueue each have a separate
+10-second timeout. Invalid bodies receive 400. Enqueue timeout (503) can leave
+an unknown outcome; inspect and retry the **same** answer rather than change it.
+
+HTTP 202 `{"queued":true}` acknowledges the first durable enqueue or an identical
+retry of an eligible answered step, not a second write. A conflicting answer or
+ineligible step returns 409. `owner::answer_execution` checks the current
+execution, latest attempt and wait eligibility; the stored encoded inbox body
+must match for a retry, even after owner processing. Replay acknowledgement is
+limited to retained run, step and inbox evidence and applicable cancellation
+checks. The owner purge uses a 90-day finished-run age threshold, not perpetual
+deduplication or guaranteed availability for that entire period. The standalone
+CLI `answer` path has different duplicate reporting (P0.2).
+
+In the reported native suite, `native_answer_survives_restart_and_duplicate_delivery`
+checks HTTP server restart and duplicate delivery before and after owner
+processing. Concurrent answers, wrong-project access, unsafe/oversize questions,
+stale and cancelled steps are separate tests. Browser coverage checks confirmed
+submission, refresh and reconnect against the committed result. The
+[human-answer TLC evidence](../verification/human-answer-evidence.md) records
+532 distinct states for a bounded safety model, seven negative controls and a
+reachability witness. It does **not** prove liveness, runtime correspondence,
+SQL isolation, authorization or retention behavior.
+
+**Remaining:** specify pause, arbitrary resume, restart and time travel separately.
+A confirmed answer is not a general resume interface. Preserve read-only replay,
+execution selection, project isolation and source-level branch labels; extend
+reconnect checks across process failures. Proposed broader acceptance:
 `native_replay_and_diagram_are_effect_free`,
 `native_browser_reconnect_reports_committed_terminal_state`.
 
@@ -204,23 +289,36 @@ These existing tests make list/cancel/diagram work a baseline, not a new backlog
 
 ### P0.4 — One verified repository change, not just arithmetic
 
-Port a pinned verified-slice behavioral fixture into native YAML and typed Rust
-steps: preflight → specification gate/review/freeze → implement → verify → two
+**Recorded-input progress (coordinator-reported):** **7 cases passed** in
+`crates/scarlett-flow/tests/native_verified_slice.rs` against
+`crates/scarlett-flow/examples/verified-slice.yaml`, plus **3 existing cases**
+in `yaml_verified_change.rs`. Recorded operator answers, reviewer identities,
+candidate digests and projected judge receipts drive the checked graph. The
+cases below include success, duplicate reviewer rejection, repair invalidation,
+missing certification and exhaustion, plus commit/tree substitution and
+incomplete or unordered gate receipts. They establish graph behavior on those
+inputs, not reviewer independence, provenance, live verification, certification
+of any repository change, or compatibility with a pinned upstream fixture.
+
+**Remaining:** pin the reference corpus and demonstrate a real authorized change
+through typed Rust steps: preflight → specification gate/review/freeze → implement → verify → two
 independent review branches → bounded repair → certification → report. Require
 distinct reviewer identities against the same candidate tree, complete ordered
 gate receipts and operator-owned verifier policy. A changed tree invalidates old
 reviews. Missing/rejected/stale evidence cannot complete the run. Certification
 does not authorize push or merge; publish is a separate approved effect.
 
-**New acceptance:** `native_verified_slice_success_has_bound_receipts`,
+**Recorded-input acceptance names:** `native_verified_slice_success_has_bound_receipts`,
 `native_duplicate_reviewer_cannot_satisfy_join`,
 `native_repair_invalidates_prior_tree_reviews`,
 `native_missing_certification_never_completes`,
+`native_verify_cannot_substitute_another_commit_or_tree`,
+`native_incomplete_or_unordered_gate_receipts_stop_before_review`,
 `native_retry_exhaustion_reports_without_publish`.
 
 Keep `review_decides_after_a_failed_round_but_missing_review_fails` in
-`yaml_verified_change.rs` and sandbox verdict tests. Add recorded-input execution
-first, then one explicitly authorized isolated live change. Report elapsed time,
+`yaml_verified_change.rs` and sandbox verdict tests. For a separately authorized
+isolated live change, report elapsed time,
 cost, interventions, candidate identity and verdict separately. Do not enable
 paid providers or write to a remote repository merely to validate this plan.
 
