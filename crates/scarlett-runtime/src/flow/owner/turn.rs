@@ -51,7 +51,10 @@ pub(super) fn prepare(
         .collect();
     let mut turn = Turn {
         policy,
-        view: view.to_owned(),
+        view: PolicyView {
+            capacity: free_capacity(&active.state),
+            ..view.to_owned()
+        },
         reservations: BTreeMap::new(),
         save: Save {
             applied: ready.applied,
@@ -94,6 +97,9 @@ pub(super) fn prepare(
                     continue;
                 }
                 turn.dispatch(&active)?;
+                if turn.replies.is_empty() {
+                    turn.readmit(&mut active)?;
+                }
                 let Some(event) = turn.replies.pop_front() else {
                     break;
                 };
@@ -191,7 +197,46 @@ pub(super) fn prepare(
     })
 }
 
+fn free_capacity(state: &State) -> usize {
+    let started = owed(state)
+        .iter()
+        .filter(|command| matches!(command, Command::Start { .. }))
+        .count();
+    let running = started.saturating_add(state.pending_starts().len());
+    limits::MAX_RUNNING_STEPS.saturating_sub(running)
+}
+
+fn capacity_bound(kind: &str) -> bool {
+    matches!(kind, "process" | "judge" | "noop" | "ask" | "workflow")
+}
+
 impl<P: Policy> Turn<'_, P> {
+    fn readmit(&mut self, active: &mut Active) -> Result<(), Error> {
+        self.view.capacity = free_capacity(&active.state);
+        let waiting: Vec<Command> = owed(&active.state)
+            .into_iter()
+            .filter(|command| match command {
+                Command::Admit {
+                    firing: Some(id), ..
+                } => active.state.attempt(*id).is_some_and(|(node, _)| {
+                    active
+                        .state
+                        .live()
+                        .graph()
+                        .nodes
+                        .get(node.as_usize())
+                        .is_some_and(|step| capacity_bound(&step.kind))
+                }),
+                _ => false,
+            })
+            .take(self.view.capacity)
+            .collect();
+        for command in waiting {
+            self.command(active, command)?;
+        }
+        Ok(())
+    }
+
     fn command(&mut self, active: &mut Active, command: Command) -> Result<(), Error> {
         match command {
             Command::Admit { firing, attempt } => {

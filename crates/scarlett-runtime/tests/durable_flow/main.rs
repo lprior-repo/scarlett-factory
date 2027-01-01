@@ -81,6 +81,7 @@ mod owner_timing;
 mod owner_unstarted;
 mod owner_versions;
 mod owner_wait_id;
+mod owner_wide_fanout;
 mod pressure;
 mod price_rollback;
 mod projects;

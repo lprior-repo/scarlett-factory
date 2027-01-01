@@ -1,0 +1,173 @@
+use scarlett_flow::{Event, engine::Target};
+use scarlett_runtime::flow::{
+    owner::{self, Owner, StandardPolicy},
+    store::{projects, types::StepKey},
+};
+use serde_json::json;
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+const ITEMS: usize = 1_001;
+const ACTIVE_LIMIT: usize = 1_000;
+const SOURCE: &str = r#"entry: each
+finish: joined
+nodes:
+  each:
+    step: ask
+    config: {question: "${{ item }}"}
+    for_each: {items: "${{ params.items }}", parallel: true, max_parallel: 1001, until: joined}
+    next: joined
+  joined:
+    step: noop
+    config: {received: "${{ inputs }}"}
+"#;
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+async fn waiting(pool: &PgPool, run: Uuid) -> Result<Vec<StepKey>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT execution, firing, attempt FROM flow.step
+         WHERE run_id = $1 AND queue = 'wait' AND state = 'queued'
+         ORDER BY firing",
+    )
+    .bind(run)
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(StepKey {
+                run_id: run,
+                execution: row.try_get("execution")?,
+                firing: row.try_get("firing")?,
+                attempt: row.try_get("attempt")?,
+            })
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn parallel_steps_beyond_the_active_limit_are_admitted_as_slots_free() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-wide-fanout-{}", Uuid::new_v4());
+    let items: Vec<usize> = (0..ITEMS).collect();
+    let run = owner::start_yaml(
+        pool,
+        &project,
+        "wide",
+        SOURCE,
+        json!({"params": {"items": items}}),
+    )
+    .await?;
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    let mut driver = Owner::new(
+        pool.to_owned(),
+        "wide-fanout-owner".into(),
+        "wide-fanout-machine".into(),
+        StandardPolicy::default(),
+    );
+    assert!(driver.claim(shard).await?);
+    let mut answered = 0usize;
+    for _ in 0..4_000 {
+        driver.tick().await?;
+        let open = waiting(pool, run).await?;
+        assert!(open.len() <= ACTIVE_LIMIT, "{} active", open.len());
+        if projects::status(pool, &project, run).await?.as_deref() == Some("success") {
+            break;
+        }
+        if let Some(key) = open.first() {
+            assert!(owner::answer(pool, &project, *key, json!("ok")).await?);
+            answered += 1;
+        }
+    }
+    assert_eq!(answered, ITEMS);
+    assert_eq!(
+        projects::status(pool, &project, run).await?.as_deref(),
+        Some("success"),
+        "{}",
+        owner::inspect(pool, &project, run).await?
+    );
+    Ok(())
+}
+
+const HALF: usize = 501;
+
+fn wide_source(node: &str, extra: &str) -> String {
+    format!(
+        "entry: each\nfinish: joined\nnodes:\n  each:\n    {node}\n{extra}    for_each: {{items: \"${{{{ params.items }}}}\", parallel: true, max_parallel: {HALF}, until: joined}}\n    next: joined\n  joined:\n    step: noop\n"
+    )
+}
+
+async fn start_wide(
+    pool: &PgPool,
+    project: &str,
+    source: &str,
+) -> Result<(Owner<StandardPolicy>, Uuid), Box<dyn std::error::Error>> {
+    owner::install(pool).await?;
+    let items: Vec<usize> = (0..HALF).collect();
+    let run = owner::start_yaml(pool, project, "half", source, json!({"params": {"items": items}}))
+        .await?;
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    let mut driver = Owner::new(
+        pool.to_owned(),
+        "half-fanout-owner".into(),
+        "half-fanout-machine".into(),
+        StandardPolicy::default(),
+    );
+    assert!(driver.claim(shard).await?);
+    Ok((driver, run))
+}
+
+async fn timer_count(pool: &PgPool, run: Uuid, kind: &str) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM flow.timer WHERE run_id = $1 AND kind = $2")
+        .bind(run)
+        .bind(kind)
+        .fetch_one(pool)
+        .await
+}
+
+#[tokio::test]
+async fn cancelling_501_running_steps_signals_all_and_cancels_the_run() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = format!("owner-half-cancel-{}", Uuid::new_v4());
+    let source = wide_source("step: ask\n    config: {question: \"${{ item }}\"}", "    budget: {timeout: 5m}\n");
+    let (mut driver, run) = start_wide(pool, &project, &source).await?;
+    for _ in 0..8 {
+        driver.tick().await?;
+    }
+    assert_eq!(waiting(pool, run).await?.len(), HALF);
+    assert_eq!(timer_count(pool, run, "timeout").await?, i64::try_from(HALF)?);
+    assert!(owner::control(pool, &project, run, "cancel-all", &Event::Cancel(Target::Root)).await?);
+    for _ in 0..8 {
+        driver.tick().await?;
+    }
+    assert_eq!(
+        projects::status(pool, &project, run).await?.as_deref(),
+        Some("cancelled")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sixteen_hundred_effects_from_501_noops_and_successors_complete_the_run() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let project = format!("owner-half-noop-{}", Uuid::new_v4());
+    let source = wide_source("step: noop", "");
+    let (mut driver, run) = start_wide(pool, &project, &source).await?;
+    for _ in 0..16 {
+        driver.tick().await?;
+        if projects::status(pool, &project, run).await?.as_deref() == Some("success") {
+            return Ok(());
+        }
+    }
+    Err(format!("run did not finish: {}", owner::inspect(pool, &project, run).await?).into())
+}
