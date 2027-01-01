@@ -1,15 +1,15 @@
 use axum::{
-    Router,
-    body::{Body, to_bytes},
+    body::{to_bytes, Body},
     http::{Method, StatusCode},
+    Router,
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::{
-    workflow_history_import::{WorkflowHistoryImportPage, import_workflow_history_v1_page},
+    workflow_history_import::{import_workflow_history_v1_page, WorkflowHistoryImportPage},
     workflow_owner_leases::{claim_run_ownership, get_run_ownership, release_run_ownership},
-    workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
+    workflow_run_checkpoints::{write_workflow_run_checkpoint, WorkflowRunCheckpointRequest},
 };
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 use std::{error::Error, num::NonZeroU32};
 use tower::ServiceExt;
 
@@ -322,7 +322,14 @@ async fn cancel_missing_run_returns_run_not_found() -> Result<(), Box<dyn Error>
 async fn cancel_run_in_other_project_returns_run_not_found() -> Result<(), Box<dyn Error>> {
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;
-    seed_run_as(&pool, WORKFLOW, "run-cancel-other-project", "running", OTHER_PROJECT).await?;
+    seed_run_as(
+        &pool,
+        WORKFLOW,
+        "run-cancel-other-project",
+        "running",
+        OTHER_PROJECT,
+    )
+    .await?;
 
     let (status, body) = request(
         &router,
@@ -625,5 +632,85 @@ async fn cancel_unknown_workflow_returns_workflow_not_found() -> Result<(), Box<
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"], json!("Workflow not found"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_run_in_other_project_returns_run_not_found() -> Result<(), Box<dyn Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    seed_run_as(
+        &pool,
+        WORKFLOW,
+        "run-delete-other-project",
+        "success",
+        OTHER_PROJECT,
+    )
+    .await?;
+
+    let (status, body) = request(
+        &router,
+        Method::DELETE,
+        &format!("/api/workflows/{WORKFLOW}/runs/run-delete-other-project"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], json!("Workflow run not found"));
+    assert_eq!(
+        stored_status(&pool, WORKFLOW, "run-delete-other-project").await?,
+        Some("success".to_owned())
+    );
+
+    let (status, body) = request_as(
+        &router,
+        Method::DELETE,
+        &format!("/api/workflows/{WORKFLOW}/runs/run-delete-other-project"),
+        None,
+        OTHER_PROJECT,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["message"], json!("Workflow run deleted"));
+    assert_eq!(
+        stored_status(&pool, WORKFLOW, "run-delete-other-project").await?,
+        None
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn status_run_in_other_project_returns_run_not_found() -> Result<(), Box<dyn Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    seed_run_as(
+        &pool,
+        WORKFLOW,
+        "run-status-other-project",
+        "running",
+        OTHER_PROJECT,
+    )
+    .await?;
+
+    let (status, body) = request(
+        &router,
+        Method::GET,
+        &format!("/api/workflows/{WORKFLOW}/runs/run-status-other-project"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], json!("Workflow run not found"));
+
+    let (status, body) = request_as(
+        &router,
+        Method::GET,
+        &format!("/api/workflows/{WORKFLOW}/runs/run-status-other-project"),
+        None,
+        OTHER_PROJECT,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["runId"], json!("run-status-other-project"));
     Ok(())
 }
