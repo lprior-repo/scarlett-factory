@@ -237,11 +237,34 @@ fn error_frame(error: &FollowEnd, encoding: Encoding, redactor: Option<&Redactor
             Bytes::from(frame)
         }
         Encoding::MastraChunks => {
-            let body = json!({"type": "error", "error": error.to_string(), "retryable": error.retryable()}).to_string();
+            let message = error.to_string();
+            let body = json!({
+                "type": "workflow-finish",
+                "from": "WORKFLOW",
+                "payload": {
+                    "workflowStatus": "failed",
+                    "output": {"usage": {}},
+                    "metadata": {
+                        "error": message,
+                        "errorMessage": message,
+                        "retryable": error.retryable()
+                    }
+                }
+            })
+            .to_string();
             let body = match redacted(body, redactor) {
                 Some(body) => body,
                 None => Bytes::from(
-                    json!({"type": "error", "error": "redaction failed", "retryable": false}).to_string(),
+                    json!({
+                        "type": "workflow-finish",
+                        "from": "WORKFLOW",
+                        "payload": {
+                            "workflowStatus": "failed",
+                            "output": {"usage": {}},
+                            "metadata": {"error": "redaction failed", "errorMessage": "redaction failed", "retryable": false}
+                        }
+                    })
+                    .to_string(),
                 ),
             };
             let mut frame = Vec::with_capacity(body.len() + 1);

@@ -475,3 +475,34 @@ async fn mastra_response_emits_record_and_lifecycle_chunks() {
     assert_eq!(finish["type"], "workflow-finish");
     assert_eq!(finish["payload"]["workflowStatus"], "success");
 }
+
+#[tokio::test]
+async fn mastra_source_failure_is_a_redacted_workflow_finish_chunk() {
+    let following = follow(
+        Failing {
+            message: format!("upstream rejected token {SECRET}"),
+        },
+        run(),
+        FollowFrom::After(0),
+        FollowConfig::default(),
+    )
+    .await
+    .unwrap();
+    let response = follow_response(following, Encoding::MastraChunks, Some(redactor()));
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    assert!(text.ends_with('\u{1e}'), "{text}");
+    assert!(!text.contains(SECRET), "secret leaked: {text}");
+    let chunk = text.trim_end_matches('\u{1e}');
+    let parsed: serde_json::Value = serde_json::from_str(chunk).expect("chunk stays valid JSON");
+    assert_eq!(parsed["type"], "workflow-finish");
+    assert_eq!(parsed["payload"]["workflowStatus"], "failed");
+    assert_eq!(parsed["payload"]["metadata"]["retryable"], true);
+    let message = parsed["payload"]["metadata"]["errorMessage"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        message.contains("upstream rejected token"),
+        "message lost: {message}"
+    );
+}
