@@ -26,6 +26,27 @@ pub struct TurnLease {
     cancel: CancellationToken,
 }
 
+impl Drop for TurnLease {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.active.try_lock() {
+            if slot
+                .as_ref()
+                .is_some_and(|current| current.turn_id == self.turn_id)
+            {
+                *slot = None;
+            }
+            return;
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let active = self.active.clone();
+            let turn_id = self.turn_id.clone();
+            handle.spawn(async move {
+                release_turn(&active, &turn_id).await;
+            });
+        }
+    }
+}
+
 impl TurnLease {
     pub fn cancellation(&self) -> CancellationToken {
         self.cancel.clone()

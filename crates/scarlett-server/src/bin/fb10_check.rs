@@ -108,6 +108,19 @@ mod tests {
         }
     }
 
+    struct Panicking;
+
+    impl TurnEngine for Panicking {
+        fn run(
+            &self,
+            _request: TurnRequest,
+            _events: TurnEventSink,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> TurnRunFuture {
+            Box::pin(async move { panic!("engine failed") })
+        }
+    }
+
     struct Failing;
 
     impl TurnEngine for Failing {
@@ -584,6 +597,42 @@ mod tests {
             1
         );
         let _ = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn panicking_engine_releases_the_active_turn() {
+        let app = router(
+            service(MemorySessionStore::new(), Arc::new(Panicking)),
+            access("project"),
+        );
+        let id = create(app.clone()).await;
+        let first = request(
+            app.clone(),
+            Method::POST,
+            &format!("/api/v1/sessions/{id}/turns"),
+            Some(json!({"turn_id":TURN,"input":"hello"})),
+        )
+        .await;
+        assert_eq!(first.status(), StatusCode::OK);
+        drop(first);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let second = request(
+                    app.clone(),
+                    Method::POST,
+                    &format!("/api/v1/sessions/{id}/turns"),
+                    Some(json!({"turn_id":OTHER_TURN,"input":"again"})),
+                )
+                .await;
+                if second.status() != StatusCode::CONFLICT {
+                    assert_eq!(second.status(), StatusCode::OK);
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
