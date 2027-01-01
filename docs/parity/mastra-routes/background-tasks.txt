@@ -1,0 +1,4 @@
+mastra-routes:GET /background-tasks | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:85 | - | - | -
+mastra-routes:GET /background-tasks/:backgroundTaskId | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:107 | - | - | -
+mastra-routes:GET /background-tasks/stream | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:36 | - | - | -
+mastra-routes:POST /background-tasks/:backgroundTaskId/resume | pending | background-tasks | packages/server/src/server/handlers/background-tasks.ts:134 | - | - | -

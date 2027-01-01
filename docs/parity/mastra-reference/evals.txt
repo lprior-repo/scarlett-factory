@@ -1,0 +1,29 @@
+mastra-reference:https://mastra.ai/reference/evals/answer-relevancy | pending | evals | parity/source/mastra-reference.md:164 | Answer Relevancy Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/answer-similarity | pending | evals | parity/source/mastra-reference.md:165 | Answer Similarity Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/bias | pending | evals | parity/source/mastra-reference.md:166 | Bias | - | -
+mastra-reference:https://mastra.ai/reference/evals/checks | pending | evals | parity/source/mastra-reference.md:161 | Quick Checks | - | -
+mastra-reference:https://mastra.ai/reference/evals/completeness | pending | evals | parity/source/mastra-reference.md:167 | Completeness | - | -
+mastra-reference:https://mastra.ai/reference/evals/content-similarity | pending | evals | parity/source/mastra-reference.md:168 | Content Similarity Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/context-precision | pending | evals | parity/source/mastra-reference.md:169 | Context Precision Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/context-recall | pending | evals | parity/source/mastra-reference.md:170 | Context Recall Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/context-relevance | pending | evals | parity/source/mastra-reference.md:171 | Context Relevance Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/create-classifier-scorer | pending | evals | parity/source/mastra-reference.md:156 | createClassifierScorer() | - | -
+mastra-reference:https://mastra.ai/reference/evals/create-scorer | pending | evals | parity/source/mastra-reference.md:157 | createScorer() | - | -
+mastra-reference:https://mastra.ai/reference/evals/faithfulness | pending | evals | parity/source/mastra-reference.md:172 | Faithfulness | - | -
+mastra-reference:https://mastra.ai/reference/evals/filter-run | pending | evals | parity/source/mastra-reference.md:158 | filterRun() | - | -
+mastra-reference:https://mastra.ai/reference/evals/hallucination | pending | evals | parity/source/mastra-reference.md:173 | Hallucination | - | -
+mastra-reference:https://mastra.ai/reference/evals/keyword-coverage | pending | evals | parity/source/mastra-reference.md:174 | Keyword Coverage Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/mastra-scorer | pending | evals | parity/source/mastra-reference.md:159 | MastraScorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/multi-turn-judge | pending | evals | parity/source/mastra-reference.md:175 | Multi-turn Judge Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/noise-sensitivity | pending | evals | parity/source/mastra-reference.md:176 | Noise Sensitivity Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/not-scorable | pending | evals | parity/source/mastra-reference.md:160 | notScorable() | - | -
+mastra-reference:https://mastra.ai/reference/evals/prompt-alignment | pending | evals | parity/source/mastra-reference.md:177 | Prompt Alignment Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/rubric | pending | evals | parity/source/mastra-reference.md:178 | Rubric Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/run-evals | pending | evals | parity/source/mastra-reference.md:162 | runEvals() | - | -
+mastra-reference:https://mastra.ai/reference/evals/scorer-utils | pending | evals | parity/source/mastra-reference.md:163 | Scorer Utils | - | -
+mastra-reference:https://mastra.ai/reference/evals/summarization | pending | evals | parity/source/mastra-reference.md:179 | Summarization Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/textual-difference | pending | evals | parity/source/mastra-reference.md:180 | Textual Difference Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/tone-consistency | pending | evals | parity/source/mastra-reference.md:181 | Tone Consistency Scorer | - | -
+mastra-reference:https://mastra.ai/reference/evals/tool-call-accuracy | pending | evals | parity/source/mastra-reference.md:182 | Tool Call Accuracy Scorers | - | -
+mastra-reference:https://mastra.ai/reference/evals/toxicity | pending | evals | parity/source/mastra-reference.md:183 | Toxicity | - | -
+mastra-reference:https://mastra.ai/reference/evals/trajectory-accuracy | pending | evals | parity/source/mastra-reference.md:184 | Trajectory Accuracy Scorers | - | -

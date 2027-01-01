@@ -1,0 +1,3 @@
+fabro-web:insights | pending | insights | apps/fabro-web/app/router.tsx:142 | Insights | - | -
+fabro-web:insights#index | pending | insights | apps/fabro-web/app/router.tsx:144 | InsightsEditor | - | -
+fabro-web:insights/new | pending | insights | apps/fabro-web/app/router.tsx:145 | InsightsNew | - | -

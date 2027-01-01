@@ -1,0 +1,7 @@
+mastra-routes:DELETE /stored/prompt-blocks/:promptBlockId/versions/:versionId | pending | prompt-block-versions | packages/server/src/server/handlers/prompt-block-versions.ts:369 | - | - | -
+mastra-routes:GET /stored/prompt-blocks/:promptBlockId/versions | pending | prompt-block-versions | packages/server/src/server/handlers/prompt-block-versions.ts:34 | - | - | -
+mastra-routes:GET /stored/prompt-blocks/:promptBlockId/versions/:versionId | pending | prompt-block-versions | packages/server/src/server/handlers/prompt-block-versions.ts:168 | - | - | -
+mastra-routes:GET /stored/prompt-blocks/:promptBlockId/versions/compare | pending | prompt-block-versions | packages/server/src/server/handlers/prompt-block-versions.ts:432 | - | - | -
+mastra-routes:POST /stored/prompt-blocks/:promptBlockId/versions | pending | prompt-block-versions | packages/server/src/server/handlers/prompt-block-versions.ts:81 | - | - | -
+mastra-routes:POST /stored/prompt-blocks/:promptBlockId/versions/:versionId/activate | pending | prompt-block-versions | packages/server/src/server/handlers/prompt-block-versions.ts:215 | - | - | -
+mastra-routes:POST /stored/prompt-blocks/:promptBlockId/versions/:versionId/restore | pending | prompt-block-versions | packages/server/src/server/handlers/prompt-block-versions.ts:277 | - | - | -
