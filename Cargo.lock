@@ -4744,6 +4744,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "scarlett-build-assets"
+version = "0.1.0"
+dependencies = [
+ "saphyr",
+ "saphyr-parser",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "scarlett-core"
 version = "0.1.0"
 dependencies = [
@@ -4754,6 +4764,7 @@ dependencies = [
  "regex",
  "ryu-js",
  "saphyr",
+ "scarlett-build-assets",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4873,6 +4884,7 @@ dependencies = [
  "rustix",
  "ryu-js",
  "saphyr",
+ "scarlett-build-assets",
  "scarlett-core",
  "scarlett-flow",
  "scarlett-types",
@@ -4933,6 +4945,7 @@ dependencies = [
  "ryu-js",
  "saphyr",
  "saphyr-parser",
+ "scarlett-build-assets",
  "scarlett-core",
  "scarlett-router",
  "scarlett-runtime",
