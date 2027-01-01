@@ -1,0 +1,14 @@
+mastra-playground:/agents | pending | agents | packages/playground/src/App.tsx:345 | - | - | -
+mastra-playground:/agents/:agentId | pending | agents | packages/playground/src/App.tsx:374 | - | - | -
+mastra-playground:/agents/:agentId/session | pending | agents | packages/playground/src/App.tsx:283 | - | - | -
+mastra-playground:/agents/:agentId/session/:threadId | pending | agents | packages/playground/src/App.tsx:284 | - | - | -
+mastra-playground:channels | pending | agents | packages/playground/src/App.tsx:396 | - | - | -
+mastra-playground:chat | pending | agents | packages/playground/src/App.tsx:385 | - | - | -
+mastra-playground:chat/:threadId | pending | agents | packages/playground/src/App.tsx:386 | - | - | -
+mastra-playground:editor | pending | agents | packages/playground/src/App.tsx:391 | - | - | -
+mastra-playground:index#8 | pending | agents | packages/playground/src/App.tsx:382 | - | - | -
+mastra-playground:overview | pending | agents | packages/playground/src/App.tsx:389 | - | - | -
+mastra-playground:settings | pending | agents | packages/playground/src/App.tsx:390 | - | - | -
+mastra-playground:threads | pending | agents | packages/playground/src/App.tsx:387 | - | - | -
+mastra-playground:threads/:threadId | pending | agents | packages/playground/src/App.tsx:388 | - | - | -
+mastra-playground:traces | pending | agents | packages/playground/src/App.tsx:392 | - | - | -

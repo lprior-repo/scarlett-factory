@@ -16,9 +16,14 @@ struct RegionData {
     until: NodeId,
 }
 
-pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, warnings: &mut Vec<Issue>) {
+pub(super) fn inspect(
+    graph: &Graph,
+    errors: &mut Vec<Issue>,
+    warnings: &mut Vec<Issue>,
+    authored: bool,
+) {
     for (position, node) in graph.nodes.iter().enumerate() {
-        inspect_node(graph, position, node, errors, warnings);
+        inspect_node(graph, position, node, authored, errors, warnings);
     }
 }
 
@@ -26,6 +31,7 @@ fn inspect_node(
     graph: &Graph,
     position: usize,
     node: &crate::graph::Node,
+    authored: bool,
     errors: &mut Vec<Issue>,
     warnings: &mut Vec<Issue>,
 ) {
@@ -40,7 +46,7 @@ fn inspect_node(
     if node.run_on_cancel {
         warnings.push(Issue::new("FanoutCleanup", Some(start)));
     }
-    let Some(until) = fanout.until else {
+    let Some(until) = effective_until(graph, position, fanout.until, authored) else {
         return;
     };
     if until == start {
@@ -52,6 +58,35 @@ fn inspect_node(
         return;
     }
     inspect_region(graph, position, start, until, errors);
+}
+
+fn effective_until(
+    graph: &Graph,
+    position: usize,
+    declared: Option<NodeId>,
+    authored: bool,
+) -> Option<NodeId> {
+    if declared.is_some() || !authored {
+        return declared;
+    }
+    let finish = graph.finish?;
+    let nested = graph
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(other, node)| *other != position && node.fanout.is_some())
+        .filter_map(|(other, node)| {
+            let until = match node.fanout.as_ref().and_then(|fan| fan.until) {
+                Some(declared_end) => declared_end,
+                None => finish,
+            };
+            let Ok(raw_start) = u32::try_from(other) else {
+                return None;
+            };
+            reachable(graph, NodeId::new(raw_start), until)
+        })
+        .any(|reached| reached.contains(&position));
+    if nested { None } else { Some(finish) }
 }
 
 fn inspect_region(
