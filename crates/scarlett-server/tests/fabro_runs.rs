@@ -286,6 +286,8 @@ async fn delete_terminal_active_and_absent() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = call(&app, Method::GET, &format!("/runs/{A}"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, body) = call(&app, Method::GET, "/runs", None).await;
+    assert!(!data_strings(&body, "id").contains(&A.to_string()));
     let (status, _) = call(&app, Method::DELETE, &format!("/runs/{A}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, body) = call(&app, Method::DELETE, &format!("/runs/{B}"), None).await;
@@ -667,14 +669,15 @@ async fn delete_api_parent_preserves_child_reference() {
 async fn settings_endpoint() {
     let store = Arc::new(FakeStore::new());
     store.seed(RunRecord::new(id(A), "a", RunStatus::Succeeded, at(1)));
+    let settings = json!({"project": {}, "workflow": {}, "environments": {}, "run": {}});
     store
         .settings
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(id(B), json!({"model": "x"}));
+        .insert(id(A), settings.clone());
     let app = app(store);
-    let (status, _) = call(&app, Method::GET, &format!("/runs/{A}/settings"), None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call(&app, Method::GET, &format!("/runs/{A}/settings"), None).await;
+    assert_eq!((status, body), (StatusCode::OK, settings));
     let (status, _) = call(&app, Method::GET, &format!("/runs/{ABSENT}/settings"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = call(&app, Method::GET, "/runs/nope/settings", None).await;
