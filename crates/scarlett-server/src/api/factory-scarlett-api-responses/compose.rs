@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use axum::http::Extensions;
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{Executor, PgPool, Postgres};
 
 use super::super::factory_scarlett_api_conversations::ConversationScope;
 
@@ -133,8 +133,18 @@ struct Snapshot {
     rules_oversize: bool,
 }
 
+pub(in super::super) async fn check_references(
+    db: impl Executor<'_, Database = Postgres>,
+    blocks: &[Value],
+    scope: &str,
+) -> Result<(), Error> {
+    load_published(db, &references(blocks)?, scope)
+        .await
+        .map(drop)
+}
+
 async fn load_published(
-    pool: &PgPool,
+    db: impl Executor<'_, Database = Postgres>,
     ids: &[&str],
     scope: &str,
 ) -> Result<HashMap<String, Published>, Error> {
@@ -160,7 +170,7 @@ async fn load_published(
     .bind(SCOPE_KEY)
     .bind(scope)
     .bind(MAX_SNAPSHOT_BYTES)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?;
     let unresolved = absent_ids(&rows, |row| row.status.is_none());
     if !unresolved.is_empty() {

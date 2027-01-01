@@ -236,10 +236,12 @@ pub(in crate::units) async fn handle(
     let id = params.agent_id;
     let headers = request.headers().clone();
     let registered = agents::agent_is_registered(&id);
+    let scope =
+        crate::units::parity::mastra::stored_scope::StoredScope::of(request.extensions()).cloned();
     let version = if registered {
         None
     } else {
-        match super::editor_agent(&storage.pool, &id, "published", None).await {
+        match super::editor_agent_in(&storage.pool, scope.as_ref(), &id, "published", None).await {
             Ok(Some(agent)) => version(&agent).map(str::to_owned),
             Ok(None) => {
                 return response(
@@ -335,7 +337,10 @@ pub(in crate::units) async fn handle(
         map.insert(id, selection);
         return message(edit.message(), &headers);
     }
-    match mutations::edit_model_list(&storage.pool, &id, &headers, |list| {
+    let Some(scope) = scope else {
+        return agents::agent_not_found(&id, &headers);
+    };
+    match mutations::edit_model_list(&storage.pool, &scope, &id, &headers, |list| {
         edit.apply(list, &headers)
     })
     .await

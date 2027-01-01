@@ -45,7 +45,13 @@ pub(in crate::units) async fn get_agent_skill(
             assignments,
         )
     } else {
-        stored = match agents::published_agent(&storage.pool, &agent_id).await {
+        stored = match agents::published_agent_in(
+            &storage.pool,
+            crate::units::parity::mastra::stored_scope::StoredScope::of(request.extensions()),
+            &agent_id,
+        )
+        .await
+        {
             Ok(Some(agent)) => agent,
             Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
             Err(_) => return failed(),

@@ -756,7 +756,12 @@ pub(super) async fn list_agents(
         "agents"
     };
     let mut agents = rendered_agents(key);
-    let stored = match super::factory_scarlett_api_stored_agents::editor_agents(&storage.pool).await
+    let stored = match super::factory_scarlett_api_stored_agents::editor_agents_in(
+        &storage.pool,
+        super::parity::mastra::stored_scope::StoredScope::of(request.extensions()),
+        "published",
+    )
+    .await
     {
         Ok(agents) => agents,
         Err(_) => return snapshot_unavailable(&request),
@@ -972,7 +977,14 @@ pub(super) async fn enhance_instructions(
             request.headers(),
         );
     }
-    let agent = match agent_detail(&storage, &agent_id, &serde_json::Map::new()).await {
+    let agent = match agent_detail(
+        &storage,
+        request.extensions(),
+        &agent_id,
+        &serde_json::Map::new(),
+    )
+    .await
+    {
         Ok(Some(agent)) => agent,
         Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => return snapshot_unavailable(&request),
@@ -1357,6 +1369,7 @@ fn available_agents() -> Vec<Value> {
 
 async fn agent_detail(
     storage: &ProjectReads,
+    extensions: &axum::http::Extensions,
     id: &str,
     query: &serde_json::Map<String, Value>,
 ) -> Result<Option<Value>, sqlx::Error> {
@@ -1371,10 +1384,15 @@ async fn agent_detail(
         .get("versionId")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty());
-    let mut agent =
-        super::factory_scarlett_api_stored_agents::editor_agent(&storage.pool, id, status, version)
-            .await?
-            .filter(|agent| agent["resolvedVersionId"].is_string());
+    let mut agent = super::factory_scarlett_api_stored_agents::editor_agent_in(
+        &storage.pool,
+        super::parity::mastra::stored_scope::StoredScope::of(extensions),
+        id,
+        status,
+        version,
+    )
+    .await?
+    .filter(|agent| agent["resolvedVersionId"].is_string());
     if let Some(agent) = agent.as_mut() {
         super::factory_scarlett_api_stored_agents::mark_editor_capabilities(agent);
     }
@@ -1404,7 +1422,7 @@ pub(super) async fn get_agent(
     if let Some(response) = invalid_query(issues, &request) {
         return response;
     }
-    match agent_detail(&storage, &agent_id, &query).await {
+    match agent_detail(&storage, request.extensions(), &agent_id, &query).await {
         Ok(Some(mut agent)) => {
             let pinned = query.contains_key("versionId") || query.contains_key("status");
             if let Err(error) = models.project(&agent_id, &mut agent, pinned).await {
@@ -1648,7 +1666,7 @@ pub(super) async fn get_agent_plan(
             request.headers(),
         );
     };
-    match agent_detail(&storage, &agent_id, &query).await {
+    match agent_detail(&storage, request.extensions(), &agent_id, &query).await {
         Ok(Some(agent)) => agent_plan_file::read(&storage, &agent, path, request).await,
         Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => snapshot_unavailable(&request),

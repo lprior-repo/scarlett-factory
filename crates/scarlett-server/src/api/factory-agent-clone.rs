@@ -1,8 +1,9 @@
 use super::super::{factory_request_gate, factory_scarlett_api_agents};
 use super::{
-    ProjectReads, get_resolved, invalid_issues, mutations, read_body, readable, received, response,
-    snapshot_config_issues,
+    ProjectReads, invalid_issues, mutations, published_agent_in, read_body, received, response,
+    snapshot_config_issues, validation,
 };
+use crate::units::parity::mastra::stored_scope::StoredScope;
 use axum::{
     extract::{Extension, Path, Request},
     http::StatusCode,
@@ -20,6 +21,11 @@ pub(in crate::units) async fn handle(
         return response(StatusCode::UNAUTHORIZED, "unauthorized", request.headers());
     }
     let headers = request.headers().clone();
+    let scope = match StoredScope::require(request.extensions(), &headers) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
+    let prompts = validation::prompt_scope(request.extensions());
     let body = match read_body(request, &headers).await {
         Ok(body) => body,
         Err(error) => return error,
@@ -31,7 +37,7 @@ pub(in crate::units) async fn handle(
     if !issues.is_empty() {
         return invalid_issues(issues, &headers);
     }
-    let mut source = match clone_source(&storage.pool, &agent_id).await {
+    let mut source = match clone_source(&storage.pool, &scope, &agent_id).await {
         Ok(Some(agent)) => agent,
         Ok(None) => {
             return response(
@@ -69,16 +75,25 @@ pub(in crate::units) async fn handle(
             );
         }
     };
-    mutations::create_from_body(&storage.pool, &Value::Object(clone), &headers).await
+    mutations::create_from_body(
+        &storage.pool,
+        &scope,
+        &prompts,
+        &Value::Object(clone),
+        &headers,
+    )
+    .await
 }
 
-async fn clone_source(pool: &sqlx::PgPool, id: &str) -> Result<Option<Value>, sqlx::Error> {
+async fn clone_source(
+    pool: &sqlx::PgPool,
+    scope: &StoredScope,
+    id: &str,
+) -> Result<Option<Value>, sqlx::Error> {
     if let Some(agent) = factory_scarlett_api_agents::rendered_agent("agentDetails", id) {
         return Ok(Some(agent));
     }
-    Ok(get_resolved(pool, id, "published")
-        .await?
-        .filter(|agent| agent["status"] == "published" && readable(agent, "published")))
+    published_agent_in(pool, Some(scope), id).await
 }
 
 fn supported_model_list(source: &Value) -> Option<Value> {
@@ -332,7 +347,7 @@ fn instructions_text(value: &Value) -> String {
     }
 }
 
-fn slug(value: &str) -> String {
+pub(super) fn slug(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
     let mut needs_dash = false;
     for character in value.to_lowercase().chars() {
