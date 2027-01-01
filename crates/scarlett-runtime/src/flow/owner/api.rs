@@ -4,6 +4,7 @@ mod diagnostic;
 mod fence;
 mod hold;
 mod restart;
+mod start;
 mod submission;
 mod suspend;
 
@@ -13,12 +14,14 @@ pub use hold::{Discarded, HoldChange, HoldReason, discard, hold, holds, release}
 pub use calculation::PreparedCalculation;
 pub use diagnostic::SourceDiagnostic;
 pub use restart::{Restarted, Stop, restart};
+pub use start::{
+    begin_yaml, begin_yaml_with_id, start_calculation, start_yaml, start_yaml_with_id,
+};
 pub use suspend::{Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions};
 
 use submission::{Submission, persist_submission, persist_submission_in};
 
 use std::io::{self, Write};
-use std::rc::Rc;
 
 use futures_util::TryStreamExt;
 use scarlett_flow::engine::{Admission, ErrorKind, Outcome, Status, Target};
@@ -78,7 +81,7 @@ fn max_executions_u32() -> Result<u32, sqlx::Error> {
     Ok(converted)
 }
 
-pub(super) fn definition(source: &str) -> Result<CheckedGraph, sqlx::Error> {
+pub fn definition(source: &str) -> Result<CheckedGraph, sqlx::Error> {
     checked_definition(source).map_err(|error| invalid(error.definition_message()))
 }
 
@@ -169,82 +172,6 @@ pub async fn missing_tables(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     .bind(REQUIRED_TABLES.as_slice())
     .fetch_all(pool)
     .await
-}
-
-pub async fn start_yaml(
-    pool: &PgPool,
-    project: &str,
-    key: &str,
-    source: &str,
-    context: Value,
-) -> Result<Uuid, sqlx::Error> {
-    if !valid_name(project) || !valid_name(key) {
-        return Err(invalid("invalid flow start"));
-    }
-    let (graph, input) = prepare_start(source, context)?;
-    store::runs::start_compiled(
-        pool,
-        project,
-        key,
-        source,
-        &graph,
-        ENGINE_VERSION,
-        &input,
-        None,
-    )
-    .await
-}
-
-pub async fn start_calculation(
-    pool: &PgPool,
-    project: &str,
-    key: &str,
-    prepared: PreparedCalculation,
-) -> Result<Uuid, sqlx::Error> {
-    if !valid_name(project) || !valid_name(key) {
-        return Err(invalid("invalid flow start"));
-    }
-    store::runs::start_compiled(
-        pool,
-        project,
-        key,
-        &prepared.source,
-        &prepared.graph,
-        ENGINE_VERSION,
-        &prepared.input,
-        None,
-    )
-    .await
-}
-
-fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
-    if !results::safe(&context) {
-        return Err(invalid("invalid flow start"));
-    }
-    let checked = definition(source)?;
-    let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
-        .map_err(|message| invalid(&message))?;
-    encode_start(checked, context)
-}
-
-fn encode_start(checked: CheckedGraph, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
-    let max_executions = max_executions_u32()?;
-    assert!(max_executions > 0);
-    let input = encode(&Event::Started {
-        context: Rc::new(context),
-        entry: None,
-        execution: 0,
-        max_executions,
-    })?;
-    assert!(input.len() <= limits::MAX_PAYLOAD_BYTES);
-    assert!(input.len() > 0);
-    let graph = serde_json::to_vec(checked.graph()).map_err(|_| invalid("invalid flow graph"))?;
-    if graph.len() > limits::MAX_WORKFLOW_BYTES {
-        return Err(invalid("flow graph exceeds limit"));
-    }
-    assert!(graph.len() <= limits::MAX_WORKFLOW_BYTES);
-    assert!(graph.len() > 0);
-    Ok((graph, input))
 }
 
 async fn live_step(
