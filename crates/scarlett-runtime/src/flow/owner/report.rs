@@ -11,7 +11,7 @@ use uuid::Uuid;
 mod questions;
 
 use super::{ENGINE_VERSION, wire};
-use crate::flow::{steps::results, store::codec};
+use crate::flow::{steps::results, store::{codec, rejections}};
 
 fn invalid() -> sqlx::Error {
     sqlx::Error::Protocol("invalid workflow history".into())
@@ -64,9 +64,19 @@ pub async fn inspect_execution(
     } else {
         questions::Pending::new()
     };
+    let rejected = rejections::list(&mut tx, run).await?;
     tx.commit().await?;
     attach_result(&mut report, &row, execution, current)?;
-    merge_projection(report, projection(&row, frames, length, bytes, &pending))
+    let mut merged = merge_projection(report, projection(&row, frames, length, bytes, &pending))?;
+    let listed: Value = rejected
+        .into_iter()
+        .map(|(key, reason)| json!({"key": key, "reason": reason}))
+        .collect();
+    merged
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .extend([(String::from("rejections"), listed)]);
+    Ok(merged)
 }
 
 async fn begin_read_tx(pool: &PgPool) -> Result<sqlx::Transaction<'_, Postgres>, sqlx::Error> {

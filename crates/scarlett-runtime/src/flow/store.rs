@@ -19,6 +19,7 @@ pub mod machines;
 pub mod observability;
 pub mod projects;
 pub mod reconcile;
+pub mod rejections;
 pub mod recovery;
 pub mod retention;
 pub mod runs;

@@ -337,3 +337,12 @@ BEGIN
     END IF;
 END
 $$;
+
+CREATE TABLE IF NOT EXISTS flow.rejection (
+    run_id uuid NOT NULL REFERENCES flow.run ON DELETE CASCADE,
+    execution integer NOT NULL CHECK (execution >= 0),
+    dedupe_key text NOT NULL CHECK (length(dedupe_key) BETWEEN 1 AND 1024),
+    reason text NOT NULL CHECK (reason IN ('unknown_key', 'malformed')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (run_id, execution, dedupe_key)
+);

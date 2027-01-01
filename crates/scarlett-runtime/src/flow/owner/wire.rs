@@ -569,3 +569,12 @@ mod tests {
         Ok(())
     }
 }
+
+pub(super) fn external_rejection(key: &str) -> Option<crate::flow::store::rejections::Reason> {
+    use crate::flow::store::rejections::Reason;
+    let subkind = key.strip_prefix("external:")?;
+    let known = ["control:", "cancel:", "recheck:"]
+        .iter()
+        .any(|prefix| subkind.starts_with(prefix));
+    Some(if known { Reason::Malformed } else { Reason::UnknownKey })
+}

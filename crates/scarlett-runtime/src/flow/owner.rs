@@ -12,7 +12,7 @@ use super::steps::{Job, Noop, Signals, StepInput, StepKind, results};
 use super::store::{
     budget, group, inbox,
     observability::Counters,
-    runs, shard, timers,
+    rejections, runs, shard, timers,
     types::{Lease, Message, Save, Scope, ShardLease, StepKey},
     workspaces,
 };
@@ -452,7 +452,13 @@ impl Inputs {
                 ready.applied.push(msg.id);
                 continue;
             }
-            wire::inbox(active, &key, &msg, &mut ready)?;
+            if let Err(error) = wire::inbox(active, &key, &msg, &mut ready) {
+                let Some(reason) = wire::external_rejection(&key) else {
+                    return Err(error.into());
+                };
+                rejections::record(pool, active.lease.run_id, active.lease.execution, &key, reason).await?;
+                ready.applied.push(msg.id);
+            }
         }
         let mut settled = BTreeSet::new();
         for event in &ready.events {
