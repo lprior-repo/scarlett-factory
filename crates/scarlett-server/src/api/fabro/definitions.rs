@@ -306,9 +306,9 @@ impl RunResponse {
                 last_event_at: optional_timestamp(run.last_event_at),
                 completed_at: optional_timestamp(run.completed_at),
             },
-            timing: run.timing,
+            timing: run.timing.clone(),
             usage: run.usage.clone(),
-            size: run.size,
+            size: run.size.clone(),
             ask_fabro: AskFabro {
                 available: false,
                 unavailable_reason: Some("no_sandbox"),
