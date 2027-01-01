@@ -1,3 +1,4 @@
+use crate::expr::{self, Expr};
 use super::{Dag, Error, Fields, MAX_GRAPH_NODES, Source, Value};
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -47,10 +48,50 @@ pub(super) fn take(fields: &mut Fields) -> Result<Policy, &'static str> {
 }
 
 pub(super) fn fallible(fields: &Fields) -> bool {
-    fields.contains_key("run")
-        || fields
-            .get("step")
-            .is_some_and(|kind| kind.as_str() != Some("noop"))
+    if fields.contains_key("run") {
+        return true;
+    }
+    match fields.get("step").and_then(Value::as_str) {
+        Some("noop") => fields.get("config").is_some_and(computes),
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn constant(source: &str) -> bool {
+    let Ok(parsed) = expr::parse(source) else {
+        return false;
+    };
+    let mut pending: Vec<&Expr> = Vec::new();
+    pending.push(&parsed);
+    while let Some(current) = pending.pop() {
+        match current {
+            Expr::Literal(_) => {}
+            Expr::List(items) => pending.extend(items),
+            Expr::Object(entries) => pending.extend(entries.iter().map(|(_, value)| value)),
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn computes(config: &Value) -> bool {
+    let mut pending: Vec<&Value> = Vec::new();
+    pending.push(config);
+    let mut visits = 0usize;
+    while let Some(current) = pending.pop() {
+        visits += 1;
+        if visits > MAX_GRAPH_NODES * 64 {
+            return true;
+        }
+        match current {
+            Value::String(text) if text.contains("${{") && !constant(text) => return true,
+            Value::Array(values) => pending.extend(values),
+            Value::Object(entries) => pending.extend(entries.values()),
+            Value::String(_) | Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
+    }
+    false
 }
 
 pub(super) fn success_route(target: &str) -> Value {

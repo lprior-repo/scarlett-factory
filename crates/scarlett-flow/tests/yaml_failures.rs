@@ -1,5 +1,6 @@
 use scarlett_flow::check::CheckedGraph;
 use scarlett_flow::engine::{Admission, Choice, Outcome, RunStatus, State, Status};
+use scarlett_flow::ids::NodeId;
 use scarlett_flow::{Command, Event, Out, Record, apply, replay, start, yaml};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -112,6 +113,85 @@ fn drive(source: &str) -> Result<(Run, CheckedGraph, Vec<Record>), Box<dyn std::
         checked,
         log,
     ))
+}
+
+fn output(run: &Run, checked: &CheckedGraph, name: &str) -> Option<Value> {
+    let index = checked.graph().nodes.iter().position(|n| n.name == name)?;
+    let id = NodeId::new(u32::try_from(index).ok()?);
+    run.state
+        .result(id)
+        .map(|result| result.output.as_ref().clone())
+}
+
+fn assert_failed_and_stopped(source: &str, ran: &[&str], never: &[&str], label: &str) -> TestResult {
+    let (run, checked, log) = drive(source)?;
+    assert_eq!(run.started, ran, "{label}");
+    let Some((status, skipped)) = run.finish.clone() else {
+        return Err(format!("{label}: run did not finish").into());
+    };
+    assert_eq!(status, RunStatus::Failed, "{label}");
+    for name in never {
+        assert!(
+            skipped.iter().any(|item| item == name),
+            "{label}: {name} was not skipped: {skipped:?}"
+        );
+        assert_eq!(output(&run, &checked, name), None, "{label}: {name}");
+    }
+    let restored = replay(checked.clone(), &log)?;
+    assert!(run.state.snapshot()? == restored.snapshot()?, "{label}");
+    Ok(())
+}
+
+const FAILURES: [(&str, &str); 3] = [
+    ("division by zero", "1 / 0"),
+    ("missing field in arithmetic", "{''present'': 1}.absent + 1"),
+    ("wrong type", "$base * ''text''"),
+];
+
+fn flat(bad: &str, with_finish: bool) -> String {
+    let tail = if with_finish {
+        "  - id: end\n    finish: {result: total}\n"
+    } else {
+        ""
+    };
+    format!(
+        "version: scarlett/v1\nsteps:\n  - id: seed\n    set: {{output: base, value: '20'}}\n  - id: middle\n    set: {{output: broken, value: '{bad}'}}\n  - id: after\n    set: {{output: total, value: '$base + 22'}}\n{tail}"
+    )
+}
+
+fn split(bad: &str, with_finish: bool) -> String {
+    let tail = if with_finish {
+        "  - id: end\n    finish: {result: total}\n"
+    } else {
+        ""
+    };
+    format!(
+        "version: scarlett/v1\nsteps:\n  - id: seed\n    set: {{output: base, value: '20'}}\n  - id: fork\n    together:\n      branches:\n        - label: bad\n          steps:\n            - id: broken\n              set: {{output: broken, value: '{bad}'}}\n            - id: broken_after\n              set: {{output: later, value: '$broken + 1'}}\n        - label: good\n          steps:\n            - id: fine\n              set: {{output: fine, value: '3'}}\n  - id: after\n    set: {{output: total, value: '$base + 22'}}\n{tail}"
+    )
+}
+
+#[test]
+fn a_failing_set_expression_stops_later_steps() -> TestResult {
+    for (label, bad) in FAILURES {
+        assert_failed_and_stopped(
+            &flat(bad, true),
+            &["seed"],
+            &["after", "end"],
+            label,
+        )?;
+        assert_failed_and_stopped(&flat(bad, false), &["seed"], &["after"], label)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failing_set_expression_inside_together_stops_its_branch_and_the_join() -> TestResult {
+    for (label, bad) in FAILURES {
+        let ran = ["seed", "fork", "fine"];
+        assert_failed_and_stopped(&split(bad, true), &ran, &["broken_after", "after", "end"], label)?;
+        assert_failed_and_stopped(&split(bad, false), &ran, &["broken_after", "after"], label)?;
+    }
+    Ok(())
 }
 
 fn loop_step(kind: &str, bad: &str) -> String {

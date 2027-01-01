@@ -579,6 +579,12 @@ fn failed_run_step_stops_later_steps_with_and_without_finish() -> TestResult {
 }
 
 #[test]
+fn failed_set_step_stops_later_steps_with_and_without_finish() -> TestResult {
+    assert_unhandled_failure("set", true, &["seed"], &["after", "end"])?;
+    assert_unhandled_failure("set", false, &["seed"], &["after"])
+}
+
+#[test]
 fn failed_together_branch_stops_later_steps_with_and_without_finish() -> TestResult {
     let ran = ["seed", "middle", "left_run", "right_set"];
     assert_unhandled_failure("together", true, &ran, &["left_after", "after", "end"])?;

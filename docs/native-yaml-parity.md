@@ -67,7 +67,7 @@ A leaf step that runs an action (`run`, or a `step` other than `noop`) accepts:
 
 Steps that follow an action step run only when it succeeded (`success` or `partial_success`). A failed action step with no handler therefore stops its dependants; the run ends Failed, including when a `finish` step exists (it never ran). A step with `on_error` tolerates its own failure: after the handlers succeed, execution rejoins the following step (default sequence only, with `join: any`) and the run can end Success. A failed handler fails the run. Outputs bound inside a handler are not visible to later steps and are rejected at load time. An explicit `needs` on the following step does not rejoin the handler.
 
-Known gap: a failed `set` step (expression error) records an Evaluation error and fails the run, but its later steps still start, because edges from `noop` steps stay unguarded.
+Failure routing: a step whose outcome can fail at run time (`run`, any engine step, or a `set` whose expression is not a pure literal) passes control to its successors only when it succeeded, so a failed `set` stops the steps after it. Literal `set` steps and generated fork and join nodes keep unconditional edges. A run stored before this lowering keeps resuming on its stored graph. A child start pinned by name or digest lowers the stored source again, so a graph whose lowering changed is not launched and the parent takes its failure route. [yaml_failures](../crates/scarlett-flow/tests/yaml_failures.rs) covers division by zero, a missing field and a wrong type, with and without `finish`, at top level and inside `together`.
 
 The graph `nodes` form is unchanged: an action node that fails still runs its `next` node, and with a `finish` node the run ends Success.
 

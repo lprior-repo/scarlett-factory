@@ -39,6 +39,7 @@ mod group_faults;
 mod history;
 mod inbox;
 mod limits;
+mod legacy_lowering;
 mod lineage;
 mod lock_deadlines;
 mod machine_arbitration;
