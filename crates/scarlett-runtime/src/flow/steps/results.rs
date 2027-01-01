@@ -327,6 +327,8 @@ mod tests {
                         mode: Permission::Append,
                         pieces: vec![Graph {
                             nodes: vec![node],
+                            params: Default::default(),
+                            env: Default::default(),
                             ..Graph::default()
                         }],
                     });

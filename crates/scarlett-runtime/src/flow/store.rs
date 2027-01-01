@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::pg::native_database::connect_options;
 
+pub mod awakeable;
 pub mod budget;
 pub mod codec;
 mod effects;

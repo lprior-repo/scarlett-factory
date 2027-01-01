@@ -361,8 +361,13 @@ impl<P: Policy> Turn<'_, P> {
                 .and_then(|current| current.checked_add(1))
                 .filter(|next| (*next as usize) < limits::MAX_EXECUTIONS)
                 .ok_or_else(|| invalid("execution limit exceeded"))?;
+            let context = active
+                .state
+                .live()
+                .graph()
+                .merge_context(&std::mem::take(&mut active.context));
             let event = Event::Started {
-                context: Rc::new(std::mem::take(&mut active.context)),
+                context: Rc::new(context),
                 entry: Some(entry),
                 execution,
                 max_executions: limits::MAX_EXECUTIONS as u32,

@@ -18,6 +18,7 @@ use super::store::{
 mod api;
 mod children;
 mod comparison;
+pub mod concurrency;
 pub mod policy;
 mod recovery;
 mod report;

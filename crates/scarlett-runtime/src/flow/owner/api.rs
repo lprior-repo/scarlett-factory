@@ -77,14 +77,15 @@ pub async fn start_yaml(
     if !valid_name(project) || !valid_name(key) || !results::safe(&context) {
         return Err(invalid("invalid flow start"));
     }
+    let checked = definition(source)?;
+    let context = checked.graph().merge_context(&context);
     let input = encode(&Event::Started {
         context: Rc::new(context),
         entry: None,
         execution: 0,
         max_executions: limits::MAX_EXECUTIONS as u32,
     })?;
-    let graph = serde_json::to_vec(definition(source)?.graph())
-        .map_err(|_| invalid("invalid flow graph"))?;
+    let graph = serde_json::to_vec(checked.graph()).map_err(|_| invalid("invalid flow graph"))?;
     if graph.len() > limits::MAX_WORKFLOW_BYTES {
         return Err(invalid("flow graph exceeds limit"));
     }
