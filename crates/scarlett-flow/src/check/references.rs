@@ -16,6 +16,16 @@ const CODE: &str = "UnknownNodeReference";
 pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>) {
     assert!(graph.nodes.len() <= MAX_VISITS);
     let names: BTreeSet<&str> = graph.nodes.iter().map(|node| node.name.as_str()).collect();
+    let fanouts: BTreeSet<&str> = graph
+        .nodes
+        .iter()
+        .filter(|node| node.fanout.is_some())
+        .map(|node| node.name.as_str())
+        .collect();
+    let known = Known {
+        names: &names,
+        fanouts: &fanouts,
+    };
     for (index, node) in graph.nodes.iter().enumerate() {
         let id = match u32::try_from(index) {
             Ok(raw) => Some(NodeId::new(raw)),
@@ -38,7 +48,7 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>) {
             }
             other => collect_value(other, &mut sources),
         }
-        if sources.iter().any(|source| unknown(source, &names)) {
+        if sources.iter().any(|source| unknown(source, &known)) {
             errors.push(Issue::new(CODE, id));
         }
     }
@@ -47,7 +57,7 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>) {
         if sources
             .into_iter()
             .flatten()
-            .any(|source| unknown(source, &names))
+            .any(|source| unknown(source, &known))
         {
             errors.push(Issue::new(CODE, Some(edge.from)));
         }
@@ -121,7 +131,21 @@ fn expression_end(text: &str, body: usize) -> Option<usize> {
     None
 }
 
-fn unknown(source: &str, names: &BTreeSet<&str>) -> bool {
+struct Known<'a> {
+    names: &'a BTreeSet<&'a str>,
+    fanouts: &'a BTreeSet<&'a str>,
+}
+
+impl Known<'_> {
+    fn missing(&self, name: &str) -> bool {
+        match name.split_once('#') {
+            Some((base, _)) => !self.fanouts.contains(base),
+            None => !self.names.contains(name),
+        }
+    }
+}
+
+fn unknown(source: &str, known: &Known<'_>) -> bool {
     if source.len() > MAX_SOURCE_BYTES {
         return false;
     }
@@ -139,8 +163,7 @@ fn unknown(source: &str, names: &BTreeSet<&str>) -> bool {
         match current {
             Expr::Field(base, field)
                 if RESULT_FIELDS.contains(&field.as_str())
-                    && static_node(base)
-                        .is_some_and(|name| !name.contains('#') && !names.contains(name)) =>
+                    && static_node(base).is_some_and(|name| known.missing(name)) =>
             {
                 return true;
             }

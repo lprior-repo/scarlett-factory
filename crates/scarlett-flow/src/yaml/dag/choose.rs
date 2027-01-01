@@ -172,6 +172,12 @@ impl Builder<'_> {
 
     fn step(&mut self, step: Value, following: Option<&str>) -> Result<(), &'static str> {
         let (id, mut fields) = unpack(step)?;
+        if ["retry", "timeout", "on_error"]
+            .iter()
+            .any(|key| fields.contains_key(*key))
+        {
+            return Err("retry, timeout and on_error are not supported inside choose branches");
+        }
         if let Some(choose) = fields.remove("choose") {
             if !fields.is_empty() {
                 return Err("choose must be a standalone action; needs is unsupported with choose");

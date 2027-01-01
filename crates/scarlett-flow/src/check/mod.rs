@@ -262,14 +262,30 @@ pub fn check(graph: Graph) -> Result<CheckedGraph, Vec<Issue>> {
 }
 
 pub(crate) fn check_yaml(graph: Graph) -> Result<CheckedGraph, Vec<Issue>> {
-    check_graph(graph, |_| false, true)
+    check_graph(
+        graph,
+        |_| false,
+        Strictness {
+            explicit_budget: true,
+            node_references: true,
+        },
+    )
 }
 
 pub fn check_with_host_steps(
     graph: Graph,
     accepts: fn(&crate::graph::Node) -> bool,
 ) -> Result<CheckedGraph, Vec<Issue>> {
-    check_graph(graph, accepts, false)
+    check_graph(graph, accepts, Strictness {
+            explicit_budget: false,
+            node_references: false,
+        })
+}
+
+#[derive(Clone, Copy)]
+struct Strictness {
+    explicit_budget: bool,
+    node_references: bool,
 }
 
 fn check_graph_bounded(mut graph: Graph) -> Result<Graph, Vec<Issue>> {
@@ -299,15 +315,15 @@ fn inspect_remaining_stages(
     warnings: &mut Vec<Issue>,
     programs: &mut BTreeMap<String, Program>,
     accepts: fn(&crate::graph::Node) -> bool,
-    require_explicit_budget: bool,
+    strictness: Strictness,
 ) -> Result<(), Vec<Issue>> {
     joins::inspect(graph, errors, warnings);
-    cycles::inspect(graph, errors, warnings, require_explicit_budget);
+    cycles::inspect(graph, errors, warnings, strictness.explicit_budget);
     regions::inspect(graph, errors, warnings);
     scopes::inspect(graph, errors, warnings);
     settings::inspect(graph, errors, accepts);
     expressions::inspect(graph, errors, warnings, programs);
-    if require_explicit_budget {
+    if strictness.node_references {
         references::inspect(graph, errors);
     }
     topology::inspect(graph, errors, warnings);
@@ -344,7 +360,7 @@ fn build_checked_graph(
 fn check_graph_core(
     graph: Graph,
     accepts: fn(&crate::graph::Node) -> bool,
-    require_explicit_budget: bool,
+    strictness: Strictness,
 ) -> Result<CheckedGraph, Vec<Issue>> {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -356,7 +372,7 @@ fn check_graph_core(
         &mut warnings,
         &mut programs,
         accepts,
-        require_explicit_budget,
+        strictness,
     )?;
     if !errors.is_empty() {
         return Err(errors);
@@ -368,8 +384,8 @@ fn check_graph_core(
 fn check_graph(
     graph: Graph,
     accepts: fn(&crate::graph::Node) -> bool,
-    require_explicit_budget: bool,
+    strictness: Strictness,
 ) -> Result<CheckedGraph, Vec<Issue>> {
     let graph = check_graph_bounded(graph)?;
-    check_graph_core(graph, accepts, require_explicit_budget)
+    check_graph_core(graph, accepts, strictness)
 }
