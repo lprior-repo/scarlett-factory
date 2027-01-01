@@ -208,6 +208,34 @@ fn omitted_until_with_finish_on_the_fanout_itself_is_rejected() -> TestResult {
     Ok(())
 }
 
+const OUTSIDE_INPUT_IN_LOOP: &str = r#"entries: [head, side]
+nodes:
+  side: {step: noop, next: body}
+  head: {step: noop, join: any, budget: {max_firings: 2}, next: body}
+  body:
+    step: noop
+    join: all
+    budget: {max_firings: 2}
+    select:
+      - when: ${{ generation < 1 }}
+        to: head
+        back: true
+      - to: done
+  done: {step: noop}
+"#;
+
+#[test]
+fn join_all_inside_a_loop_with_an_outside_input_is_flagged() -> TestResult {
+    let checked = yaml::load(OUTSIDE_INPUT_IN_LOOP)?;
+    let flagged: Vec<(&str, Option<u32>)> = checked
+        .warnings()
+        .iter()
+        .map(|issue| (issue.code, issue.node.map(|node| node.get())))
+        .collect();
+    assert_eq!(flagged, vec![("LoopOutsideJoin", Some(2))]);
+    Ok(())
+}
+
 #[test]
 fn hand_built_graph_with_a_fanout_in_a_loop_still_passes_the_plain_check() -> TestResult {
     let mut head = Node::new("head");

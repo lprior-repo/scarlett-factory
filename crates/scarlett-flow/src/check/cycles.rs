@@ -160,7 +160,27 @@ impl Analyzer<'_> {
             if !is_cyclic(self.network, nodes) {
                 continue;
             }
+            self.warn_outside_all_joins(component, nodes);
             self.warn_component(component, self.component_of);
+        }
+    }
+
+    fn warn_outside_all_joins(&mut self, component: usize, nodes: &[NodeIndex]) {
+        for node_index in nodes {
+            let index = node_index.index();
+            let joins_all = self
+                .graph
+                .nodes
+                .get(index)
+                .is_some_and(|node| node.join == Join::All);
+            let outside_input = self
+                .network
+                .edges_directed(*node_index, petgraph::Direction::Incoming)
+                .any(|edge| cell(self.component_of, edge.source().index()) != component);
+            if joins_all && outside_input {
+                self.warnings
+                    .push(Issue::new("LoopOutsideJoin", node_id(index)));
+            }
         }
     }
 
