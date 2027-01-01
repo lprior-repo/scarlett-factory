@@ -122,9 +122,10 @@ pub(super) fn eval(state: &State, source: &str, context: &Context<'_>) -> Result
         || Err(ErrorKind::Evaluation),
         |loaded| {
             loaded
-                .evaluate_projected(
+                .evaluate_ordered(
                     |name| context.resolve(name),
                     |base, field| context.project(base, field),
+                    sort_order(state),
                 )
                 .map_err(|_| ErrorKind::Evaluation)
         },
@@ -132,6 +133,14 @@ pub(super) fn eval(state: &State, source: &str, context: &Context<'_>) -> Result
     assert!(result.is_err() || program.is_some());
     assert_eq!(context.tokens.len(), token_count);
     result
+}
+
+fn sort_order(state: &State) -> crate::expr::functions::SortOrder {
+    if state.rules.sorts_exactly() {
+        crate::expr::functions::SortOrder::Exact
+    } else {
+        crate::expr::functions::SortOrder::Legacy
+    }
 }
 
 pub(super) struct Context<'a> {

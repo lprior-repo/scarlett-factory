@@ -8,7 +8,8 @@ pub struct RulesVersion(pub u32);
 impl RulesVersion {
     pub const ORIGINAL: Self = Self(1);
     pub const NULL_INPUT: Self = Self(2);
-    pub const NEWEST: Self = Self::NULL_INPUT;
+    pub const EXACT_SORT: Self = Self(3);
+    pub const NEWEST: Self = Self::EXACT_SORT;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -44,6 +45,10 @@ impl Rules {
 }
 
 impl Rules {
+    pub const fn sorts_exactly(self) -> bool {
+        self.at_least(RulesVersion::EXACT_SORT)
+    }
+
     pub const fn keeps_null_input(self) -> bool {
         self.at_least(RulesVersion::NULL_INPUT)
     }
