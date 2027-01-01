@@ -186,7 +186,7 @@ async fn redactor_scrubs_secret_from_error_frames() {
 
 #[tokio::test]
 async fn fabro_response_has_sse_headers() {
-    let response = follow_response(empty_following().await, Encoding::FabroSse, None);
+    let response = follow_response(closed_following().await, Encoding::FabroSse, None);
     assert_eq!(
         response
             .headers()
@@ -203,7 +203,7 @@ async fn fabro_response_has_sse_headers() {
     );
 }
 
-async fn empty_following() -> Following {
+async fn closed_following() -> Following {
     struct Empty;
     struct Watch;
 
@@ -242,23 +242,42 @@ async fn empty_following() -> Following {
         }
     }
 
-    follow(Empty, run(), FollowFrom::Head, FollowConfig::default())
+    follow(Empty, run(), FollowFrom::After(0), FollowConfig::default())
         .await
         .unwrap()
 }
 
 #[tokio::test]
-async fn completed_follower_response_reaches_eof() {
-    let following = empty_following().await;
+async fn head_started_follower_closes_without_delivering_replayed_items() {
+    let following = follow(
+        Fixture {
+            fail_after_pages: false,
+            pages: std::sync::Mutex::new(vec![Page {
+                items: vec![record(1)],
+                head: 1,
+                status: RunStatus::Succeeded,
+                has_more: false,
+            }]),
+        },
+        run(),
+        FollowFrom::Head,
+        FollowConfig {
+            poll: Duration::from_millis(1),
+            ..FollowConfig::default()
+        },
+    )
+    .await
+    .unwrap();
     let response = follow_response(following, Encoding::FabroSse, None);
-    let body = response.into_body();
-    let collected = body.collect().await.unwrap().to_bytes();
-    assert!(collected.is_empty());
+    let collected = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&collected).to_string();
+    assert!(!text.contains("\"stream_seq\":1"), "{text}");
+    assert!(text.contains("terminal item never arrived"), "{text}");
 }
 
 #[tokio::test]
 async fn terminal_item_is_delivered_before_the_stream_closes() {
-    let following = empty_following().await;
+    let following = closed_following().await;
     let response = follow_response(following, Encoding::FabroSse, None);
     let collected = response.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8_lossy(&collected).to_string();
