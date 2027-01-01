@@ -7,7 +7,7 @@ use dioxus::prelude::*;
 
 use crate::{
     routes::Route,
-    ui::{DataTable, Pager, PagerNav, Wording, resource_view},
+    ui::{DataTable, Pager, PagerNav, Wording, resource_view, resource_view_state},
 };
 use reads::{PAGE_SIZE, RunDetail, RunPage, run_detail, run_page, workflows};
 
@@ -22,7 +22,7 @@ pub(super) fn Workflows() -> Element {
             Link { to: Route::Home {}, "Back to Scarlett" }
             h1 { "Workflows" }
             native::NativeInspector {}
-            {resource_view(catalog, Wording { loading: "Loading workflows…", failure: "Could not load workflows" }, false, |catalog| {
+            {resource_view(catalog, Wording { loading: "Loading workflows…", failure: "Could not load workflows" }, |catalog| {
                 if catalog.is_empty() {
                     return rsx! { p { "No workflows found." } };
                 }
@@ -76,7 +76,7 @@ fn RunList(workflow_id: WorkflowSegment, page: u32) -> Element {
             Link { to: Route::WorkflowDefinition { workflow_id: workflow_id.clone() }, "Workflow definition" }
             h1 { "Workflow runs" }
             p { "Workflow: {workflow_id.as_str()}" }
-            {resource_view(runs, Wording { loading: "Loading workflow runs…", failure: "Could not load workflow runs" }, false, |runs| run_list_contents(&workflow_id, page, runs))}
+            {resource_view(runs, Wording { loading: "Loading workflow runs…", failure: "Could not load workflow runs" }, |runs| run_list_contents(&workflow_id, page, runs))}
         }
     }
 }
@@ -99,7 +99,9 @@ fn run_list_contents(workflow_id: &WorkflowSegment, page: u32, runs: &RunPage) -
         return rsx! {
             div { class: "workflow-history-table",
                 p { if page == 0 { "No runs recorded for this workflow." } else { "No runs on this page." } }
-                PagerNav { pager }
+                if page > 0 || next.is_some() {
+                    PagerNav { pager }
+                }
             }
         };
     }
@@ -164,16 +166,17 @@ fn RunMonitor(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element 
             async move { run_detail(&workflow_id, &run_id).await }
         }
     });
+    let poll_run = run;
     use_future(move || async move {
-        actions::poll_active_runs(run).await;
+        actions::poll_active_runs(poll_run).await;
     });
-    let response = run.read();
+    let snapshot = run.read();
     let allowed =
-        matches!(&*response, Some(Ok(Some(detail))) if actions::active(detail.status.as_deref()));
+        matches!(&*snapshot, Some(Ok(Some(detail))) if actions::active(detail.status.as_deref()));
     rsx! {
         button { r#type: "button", onclick: move |_| run.restart(), "Refresh run" }
         actions::CancelRun { workflow_id, run_id, allowed, on_reload: move |_| run.restart() }
-        {resource_view(run, Wording { loading: "Loading workflow run…", failure: "Could not load workflow run" }, false, |detail| match detail {
+        {resource_view_state(&*snapshot, run, Wording { loading: "Loading workflow run…", failure: "Could not load workflow run" }, |detail| match detail {
             None => rsx! { p { "Workflow run not found." } },
             Some(detail) => recorded_detail(detail),
         })}

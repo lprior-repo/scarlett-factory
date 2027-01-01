@@ -83,6 +83,9 @@ pub(crate) fn ProblemNotice(
             if problem == Problem::SignedOut {
                 Link { to: Route::Signin { returnTo: Some(route.to_string()) }, "Sign in" }
             }
+            if let Some(retry) = on_retry {
+                button { r#type: "button", onclick: move |_| retry.call(()), "Retry" }
+            }
         }
     }
 }
@@ -94,18 +97,26 @@ pub(crate) struct Wording {
 }
 
 pub(crate) fn resource_view<T: 'static, E: Failure + 'static>(
-    mut resource: Resource<Result<T, E>>,
+    resource: Resource<Result<T, E>>,
     wording: Wording,
-    retry: bool,
     ready: impl FnOnce(&T) -> Element,
 ) -> Element {
-    match &*resource.read() {
+    resource_view_state(&*resource.read(), resource, wording, ready)
+}
+
+pub(crate) fn resource_view_state<T: 'static, E: Failure + 'static>(
+    state: &Option<Result<T, E>>,
+    mut resource: Resource<Result<T, E>>,
+    wording: Wording,
+    ready: impl FnOnce(&T) -> Element,
+) -> Element {
+    match state {
         None => rsx! { Skeleton { label: wording.loading } },
         Some(Err(error)) => rsx! {
             ProblemNotice {
                 problem: error.problem(),
                 message: format!("{}: {error}", wording.failure),
-                on_retry: retry.then(|| EventHandler::new(move |()| resource.restart())),
+                on_retry: Some(EventHandler::new(move |()| resource.restart())),
             }
         },
         Some(Ok(value)) => ready(value),

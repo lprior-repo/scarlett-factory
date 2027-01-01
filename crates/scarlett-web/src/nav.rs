@@ -270,16 +270,12 @@ mod tests {
         assert_eq!(parsed, route, "{label} ({url}) must round trip");
     }
 
-    fn flags_on() -> Option<Result<Features, crate::api::ApiError>> {
-        Some(Ok(
-            serde_json::from_str(r#"{"knowledge":true}"#).expect("features json")
-        ))
+    fn flags_on() -> Result<Option<Result<Features, crate::api::ApiError>>, serde_json::Error> {
+        Ok(Some(Ok(serde_json::from_str(r#"{"knowledge":true}"#)?)))
     }
 
-    fn flags_off() -> Option<Result<Features, crate::api::ApiError>> {
-        Some(Ok(
-            serde_json::from_str(r#"{"knowledge":false}"#).expect("features json")
-        ))
+    fn flags_off() -> Result<Option<Result<Features, crate::api::ApiError>>, serde_json::Error> {
+        Ok(Some(Ok(serde_json::from_str(r#"{"knowledge":false}"#)?)))
     }
 
     fn labels(
@@ -292,29 +288,30 @@ mod tests {
     }
 
     #[test]
-    fn work_hidden_without_work_board() {
-        assert!(!labels(false, &flags_on()).contains(&"Go to Work"));
-        assert!(labels(true, &flags_on()).contains(&"Go to Work"));
+    fn work_hidden_without_work_board() -> Result<(), serde_json::Error> {
+        assert!(!labels(false, &flags_on()?).contains(&"Go to Work"));
+        assert!(labels(true, &flags_on()?).contains(&"Go to Work"));
+        Ok(())
     }
 
     #[test]
-    fn knowledge_hidden_when_feature_off() {
-        assert!(labels(true, &flags_on()).contains(&"Go to Knowledge"));
-        assert!(!labels(true, &flags_off()).contains(&"Go to Knowledge"));
+    fn knowledge_hidden_when_feature_off() -> Result<(), serde_json::Error> {
+        assert!(labels(true, &flags_on()?).contains(&"Go to Knowledge"));
+        assert!(!labels(true, &flags_off()?).contains(&"Go to Knowledge"));
+        Ok(())
     }
     #[test]
-    fn every_navigation_entry_resolves_to_a_declared_route() {
+    fn every_navigation_entry_resolves_to_a_declared_route() -> Result<(), serde_json::Error> {
         assert!(!NAV.is_empty());
         for entry in NAV {
             assert_declared(entry.label, (entry.to)("f1".to_string()));
         }
         for palette in palette_entries(
             true,
-            &Some(Ok(
-                serde_json::from_str(r#"{"knowledge":true}"#).expect("features json")
-            )),
+            &Some(Ok(serde_json::from_str(r#"{"knowledge":true}"#)?)),
         ) {
             assert_declared(palette.label, (palette.to)("f1".to_string()));
         }
+        Ok(())
     }
 }

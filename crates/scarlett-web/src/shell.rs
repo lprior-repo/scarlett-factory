@@ -31,7 +31,6 @@ pub(crate) fn AppShell() -> Element {
 
     rsx! {
         Outlet::<Route> {}
-        command_palette::CommandPalette { is_open }
     }
 }
 
@@ -64,10 +63,12 @@ pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -
 fn FactoryFrame(project_id: String, active: String, child: Element) -> Element {
     let feed = feed::use_project_feed(&project_id);
     use_context_provider(|| feed);
+    let Palette(is_open) = use_context();
     rsx! {
         div { class: "app-frame",
             Sidebar { active }
             {child}
+            command_palette::CommandPalette { is_open }
         }
     }
 }

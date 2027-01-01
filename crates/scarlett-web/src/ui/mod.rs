@@ -13,7 +13,7 @@ mod table;
 pub(crate) use dialog::Dialog;
 pub(crate) use filter::FilterBar;
 pub(crate) use icon::Icon;
-pub(crate) use resource::{Failure, Problem, Wording, resource_view};
+pub(crate) use resource::{Failure, Problem, Wording, resource_view, resource_view_state};
 pub(crate) use skeleton::Skeleton;
 pub(crate) use status::{StatusBadge, Tone};
 pub(crate) use table::{DataTable, Pager, PagerNav};

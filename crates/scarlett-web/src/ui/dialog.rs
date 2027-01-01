@@ -1,3 +1,4 @@
+use crate::shell::ErrorNotice;
 use dioxus::prelude::*;
 use std::{
     cell::RefCell,
@@ -22,6 +23,12 @@ fn active_element() -> Option<HtmlElement> {
         .ok()
 }
 
+fn fire_once(fired: &Rc<RefCell<bool>>, on_close: EventHandler<()>) {
+    if !*fired.borrow() {
+        *fired.borrow_mut() = true;
+        on_close.call(());
+    }
+}
 fn give_back(opened: Opened) {
     opened.dialog.close();
     if let Some(opener) = opened.opener
@@ -47,6 +54,9 @@ pub(crate) fn Dialog(
         )
     });
     let opened = use_hook(|| Rc::new(RefCell::new(None::<Opened>)));
+    let fired = use_hook(|| Rc::new(RefCell::new(false)));
+    let fired_onmounted = Rc::clone(&fired);
+    let mut error = use_signal(|| None::<String>);
     use_drop({
         let opened = Rc::clone(&opened);
         move || {
@@ -66,27 +76,30 @@ pub(crate) fn Dialog(
                     .and_then(|element| element.dyn_ref::<HtmlDialogElement>())
                     .cloned();
                 let Some(dialog) = dialog else {
-                    tracing::warn!("A dialog was not rendered as a dialog element");
-                    on_close.call(());
+                    error.set(Some("A dialog was not rendered as a dialog element".to_string()));
+                    fire_once(&fired_onmounted, on_close);
                     return;
                 };
                 let opener = active_element();
                 match dialog.show_modal() {
                     Ok(()) => *opened.borrow_mut() = Some(Opened { dialog, opener }),
-                    Err(error) => {
-                        tracing::warn!(?error, "Could not open a dialog");
-                        on_close.call(());
+                    Err(show_error) => {
+                        error.set(Some(format!("Could not open a dialog: {show_error:?}")));
+                        fire_once(&fired_onmounted, on_close);
                     }
                 }
             },
             oncancel: move |event| {
                 event.prevent_default();
                 if dismissible {
-                    on_close.call(());
+                    fire_once(&fired, on_close);
                 }
             },
             h3 { id: "{title_id}", "{title}" }
             {children}
+        }
+        if let Some(message) = error() {
+            ErrorNotice { message }
         }
     }
 }

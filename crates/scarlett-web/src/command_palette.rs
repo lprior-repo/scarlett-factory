@@ -4,7 +4,7 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{HtmlDialogElement, KeyboardEvent};
 
-use crate::{api, features, routes::Route};
+use crate::{api, features, routes::Route, shell::FactoryShellData};
 use api::Project;
 
 #[derive(Clone, PartialEq)]
@@ -90,19 +90,7 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
         }
     });
     let flags = features::use_flags();
-    let mut path = use_signal(String::new);
-    path.set(route.to_string());
-    let catalog = use_resource(use_reactive!(|path| async move {
-        let path = path.read();
-        if is_open() {
-            match current_project_id(&path) {
-                Some(pid) => Some(api::catalog(pid.to_string()).await),
-                None => None,
-            }
-        } else {
-            None
-        }
-    }));
+    let shell = use_context::<FactoryShellData>();
 
     if !is_open() {
         return rsx! {};
@@ -118,8 +106,8 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
             _ => &[],
         };
         let flags_snapshot = flags.read();
-        let work_board = match &*catalog.read() {
-            Some(Some(Ok(catalog))) => catalog.boards.iter().any(|board| board.id == "work"),
+        let work_board = match &*shell.read() {
+            Some(Ok((_, catalog))) => catalog.boards.iter().any(|board| board.id == "work"),
             _ => false,
         };
         commands(project_id, list, work_board, &flags_snapshot)
