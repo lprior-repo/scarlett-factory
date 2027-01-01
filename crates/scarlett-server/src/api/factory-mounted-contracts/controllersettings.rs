@@ -26,7 +26,10 @@ async fn controller_catalogs_and_workspace_report_the_mounted_controller() -> Te
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{modes}");
-    assert_eq!(modes, json!({"modes":[{"id":"build","name":"Build"}]}));
+    assert_eq!(
+        modes,
+        json!({"modes":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan"}]})
+    );
 
     let (status, workspace) = send(
         &router,

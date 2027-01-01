@@ -218,7 +218,7 @@ async fn handle_inner(
     let response_body =
         super::thread_create::thread_body_fields(&new_id, &clone_title, &ctx.resource, &created_at);
     if let Err(error) = prepared
-        .commit_with(tx, move |binding| {
+        .commit_with(&storage.pool, tx, move |binding| {
             let events = match &binding {
                 BindOutcome::Bound { events, .. } | BindOutcome::Switched { events, .. } => {
                     events.as_ref()
