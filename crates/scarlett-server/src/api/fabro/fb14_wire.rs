@@ -213,7 +213,15 @@ fn chat_message(message: &Value) -> Result<Vec<Value>, LlmFailure> {
     if !tool_calls.is_empty() {
         converted.insert("tool_calls".to_owned(), Value::Array(tool_calls));
     }
-    let mut messages = vec![Value::Object(converted)];
+    let mut messages = Vec::new();
+    if role != "tool"
+        || !text.is_empty()
+        || !content.is_empty()
+        || !tool_calls.is_empty()
+        || extra.is_empty()
+    {
+        messages.push(Value::Object(converted));
+    }
     messages.extend(extra);
     Ok(messages)
 }
@@ -463,6 +471,19 @@ impl SseDecoder {
             let line = self.buffer[..end].trim_end_matches('\r').to_owned();
             self.buffer.drain(..=end);
             self.push_line(provider, model, &line, &mut events);
+        }
+        if !self.started
+            && self
+                .buffer
+                .strip_prefix("data:")
+                .is_some_and(|data| !data.trim().is_empty())
+        {
+            self.started = true;
+            events.push(Ok(json!({
+                "type": "started",
+                "id": Value::Null,
+                "model": {"provider": provider, "model": model},
+            })));
         }
         events
     }
