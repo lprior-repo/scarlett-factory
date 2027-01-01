@@ -412,7 +412,7 @@ fn dependency_cycle(
                         continue;
                     }
                     if active.contains(child) {
-                        return Some(child);
+                        return Some(*child);
                     }
                     stack.push((*child, false));
                 }
