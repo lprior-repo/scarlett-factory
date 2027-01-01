@@ -1,4 +1,6 @@
-use super::{StatusCode, UpstreamError, encode_uri_component, registry_bytes, skills_sh_bytes};
+use super::{
+    StatusCode, UpstreamError, encode_uri_component, preview_content, registry_bytes, skills_sh_bytes,
+};
 use scarlett_core::domain::js_text::js_units;
 use serde::Deserialize;
 use std::time::Duration;
@@ -116,48 +118,11 @@ pub(in crate::units) async fn preview_skills_sh(
         .find(|(path, _)| path == "SKILL.md")
         .map(|(_, contents)| String::from_utf8_lossy(contents).into_owned())
         .unwrap_or_default();
-    let stripped = strip_frontmatter(&raw);
-    let content = if stripped.trim().is_empty() {
-        raw
-    } else {
-        stripped.trim().to_owned()
-    };
+    let content = preview_content(&raw);
     if content.is_empty() {
         return Err(PreviewError::Empty);
     }
     Ok(content)
-}
-
-fn strip_frontmatter(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let start = usize::from(bytes.first() == Some(&0xEF)
-        && bytes.get(1) == Some(&0xBB)
-        && bytes.get(2) == Some(&0xBF));
-    let start = start * 3;
-    let Some(rest) = raw.get(start..) else {
-        return raw.to_owned();
-    };
-    let Some(after_open) = rest.strip_prefix("---") else {
-        return raw.to_owned();
-    };
-    let Some(after_open) = after_open
-        .strip_prefix("\r\n")
-        .or_else(|| after_open.strip_prefix('\n'))
-    else {
-        return raw.to_owned();
-    };
-    let mut offset = 0;
-    let mut previous_ended_line = false;
-    for line in after_open.split_inclusive('\n') {
-        let body = line.trim_end_matches(['\r', '\n']);
-        let closing = previous_ended_line && body.trim_end_matches([' ', '\t']) == "---";
-        previous_ended_line = line.ends_with('\n');
-        offset += line.len();
-        if closing {
-            return after_open[offset..].to_owned();
-        }
-    }
-    raw.to_owned()
 }
 
 pub(in crate::units) fn valid_name(name: &str) -> bool {
@@ -597,15 +562,17 @@ fn upstream_failure(error: UpstreamError) -> (StatusCode, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{skill_frontmatter_name_matches, strip_frontmatter};
+    use super::{preview_content, skill_frontmatter_name_matches};
 
     #[test]
     fn preview_frontmatter_fallback_matches_the_registry_contract() {
-        assert_eq!(strip_frontmatter("---\nname: demo\n---\n"), "");
-        assert_eq!(strip_frontmatter("---\nname: demo\n---\nBody\n"), "Body\n");
-        assert_eq!(strip_frontmatter("---\r\nname: demo\r\n---"), "");
-        assert_eq!(strip_frontmatter("---\nname: demo\n"), "---\nname: demo\n");
-        assert_eq!(strip_frontmatter("\u{feff}---\nname: demo\n---\nBody"), "Body");
+        let frontmatter = "---\nname: demo\n---\n";
+        assert_eq!(preview_content(frontmatter), frontmatter);
+        assert_eq!(preview_content("---\nname: demo\n---\nBody\n"), "Body");
+        let frontmatter = "---\r\nname: demo\r\n---";
+        assert_eq!(preview_content(frontmatter), frontmatter);
+        assert_eq!(preview_content("---\nname: demo\n"), "---\nname: demo");
+        assert_eq!(preview_content("\u{feff}---\nname: demo\n---\nBody"), "Body");
     }
 
     #[test]

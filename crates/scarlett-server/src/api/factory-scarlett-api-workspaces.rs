@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use super::factory_js_text::{
-    self, JsValue, js_number_string, js_units, json_string_literal, json_stringify,
+    self, JsValue, js_number_string, js_units, json_stringify,
 };
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json, native_raw_json};
@@ -669,6 +669,41 @@ pub(in crate::units) enum UpstreamError {
     Missing,
 }
 
+pub(in crate::units) fn preview_content(raw: &str) -> String {
+    let content = strip_frontmatter(raw);
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        raw.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn strip_frontmatter(raw: &str) -> &str {
+    let rest = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let Some(after_open) = rest.strip_prefix("---") else {
+        return raw;
+    };
+    let Some(after_open) = after_open
+        .strip_prefix("\r\n")
+        .or_else(|| after_open.strip_prefix('\n'))
+    else {
+        return raw;
+    };
+    let mut offset = 0;
+    let mut previous_ended_line = false;
+    for line in after_open.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let closing = previous_ended_line && body.trim_end_matches([' ', '\t']) == "---";
+        previous_ended_line = line.ends_with('\n');
+        offset += line.len();
+        if closing {
+            return &after_open[offset..];
+        }
+    }
+    raw
+}
+
 pub(in crate::units) fn upstream_message(failure: &UpstreamError, timeout: Duration) -> String {
     match failure {
         UpstreamError::Timeout => format!(
@@ -744,7 +779,6 @@ pub(super) async fn fetch_skills_sh(
 pub(in crate::units) fn upstream_status(failure: &UpstreamError) -> StatusCode {
     match failure {
         UpstreamError::Timeout => StatusCode::GATEWAY_TIMEOUT,
-        UpstreamError::Missing => StatusCode::NOT_FOUND,
         _ => StatusCode::BAD_GATEWAY,
     }
 }

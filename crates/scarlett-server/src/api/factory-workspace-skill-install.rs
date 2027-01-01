@@ -220,12 +220,12 @@ pub(in crate::units::factory_scarlett_api_workspaces) async fn handle(
     }
     let meta = json!({"skillName":name,"owner":owner,"repo":repo});
     match session.write(move |writer| {
-        let path=format!("{SKILLS_ROOT}/{name}");
-        let count=apply(writer,&path,bundle,meta,false)?;
-        Ok(json!({"success":true,"skillName":path.rsplit('/').next(),"installedPath":path,"filesWritten":count}))
+        let path = format!("{SKILLS_ROOT}/{name}");
+        let count = apply(writer, &path, bundle, meta, false)?;
+        Ok(json!({"success":true,"skillName":name,"installedPath":path,"filesWritten":count}))
     }).await {
-        Ok(result)=>ok_parts(result,parts),
-        Err(response)=>response,
+        Ok(result) => ok_parts(result, parts),
+        Err(response) => response,
     }
 }
 
@@ -255,12 +255,6 @@ struct UpdateFailure {
 
 impl UpdateFailure {
     fn item(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
-    }
-
-    fn upstream(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
         }
@@ -295,7 +289,7 @@ async fn update(
     .await
     .map_err(|_| UpdateFailure::item("Registry update timed out"))?
     .map_err(|failure| {
-        UpdateFailure::upstream(super::super::upstream_message(
+        UpdateFailure::item(super::super::upstream_message(
             &failure,
             Duration::from_secs(30),
         ))
@@ -395,31 +389,27 @@ fn apply(
         .iter()
         .map(|(file, _)| file.as_str())
         .collect::<HashSet<_>>();
-    if existing_meta.is_some() {
-        let metadata_matches = existing_meta.as_ref().is_some_and(|existing| {
-            let mut existing = existing.clone();
-            if let Some(fields) = existing.as_object_mut() {
-                fields.remove("installedAt");
-            }
-            existing == meta
-        });
+    if let Some(existing) = &existing_meta {
+        let mut comparison = existing.clone();
+        if let Some(fields) = comparison.as_object_mut() {
+            fields.remove("installedAt");
+        }
         if files_match
+            && comparison == meta
             && (updating
                 || (existing_files.len() == bundle_paths.len()
                     && existing_files
                         .iter()
                         .all(|existing| bundle_paths.contains(existing.as_str()))))
-            && metadata_matches
         {
             return Ok(bundle_file_count + 1);
         }
         if !updating {
             return Err(FsError::Changed);
         }
-    } else {
-        meta["installedAt"] =
-            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
     }
+    meta["installedAt"] =
+        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
     let metadata = serde_json::to_vec_pretty(&meta).map_err(|_| FsError::Unsafe)?;
     if metadata.len() > 16 * 1024 {
         return Err(FsError::Limit);
