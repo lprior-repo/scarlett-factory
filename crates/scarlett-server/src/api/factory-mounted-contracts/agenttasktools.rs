@@ -430,12 +430,64 @@ async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
     let suffix = if path == "generate" { "-generate" } else { "" };
     let route = format!("/api/agents/code-agent/{action}-tool-call{suffix}");
     let decision = json!({"runId":"review-task-write","toolCallId":"call-task"});
+    for (input, field, received) in [
+        (json!({}), "runId", "undefined"),
+        (
+            json!({"runId":1,"toolCallId":"call-task"}),
+            "runId",
+            "number",
+        ),
+        (
+            json!({"runId":"review-task-write"}),
+            "toolCallId",
+            "undefined",
+        ),
+        (
+            json!({"runId":"review-task-write","toolCallId":false}),
+            "toolCallId",
+            "boolean",
+        ),
+    ] {
+        let (status, error) = send(&router, Method::POST, &route, Some(input)).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert_eq!(error["error"], "Invalid request body");
+        assert_eq!(error["issues"][0]["field"], field);
+        assert_eq!(
+            error["issues"][0]["message"],
+            format!("Invalid input: expected string, received {received}")
+        );
+    }
+    for (input, message) in [
+        (
+            json!({"runId":"","toolCallId":"call-task"}),
+            "Run id is required",
+        ),
+        (
+            json!({"runId":"review-task-write","toolCallId":""}),
+            "Tool call id is required",
+        ),
+    ] {
+        let (status, error) = send(&router, Method::POST, &route, Some(input)).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert_eq!(error["error"], message);
+    }
     let mut foreign = decision.clone();
     foreign["threadId"] = json!(THREAD);
     foreign["resourceId"] = json!("other-resource");
     let (status, error) = send(&router, Method::POST, &route, Some(foreign)).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
     assert_eq!(stored_tasks(&fx).await?, None);
+
+    sqlx::query("UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{owner}','\"another-user\"'::jsonb) WHERE run_id=$1")
+        .bind("review-task-write")
+        .execute(&fx.pool)
+        .await?;
+    let (status, error) = send(&router, Method::POST, &route, Some(decision.clone())).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    sqlx::query("UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{owner}','\"local\"'::jsonb) WHERE run_id=$1")
+        .bind("review-task-write")
+        .execute(&fx.pool)
+        .await?;
 
     let (status, _, bytes) = raw(&router, Method::POST, &route, Some(decision.clone())).await?;
     let response = String::from_utf8_lossy(&bytes);

@@ -663,19 +663,59 @@ pub(in crate::units) async fn decide_native(
         _ => return super::plain_not_found(request.headers()),
     };
     let (parts, body) = request.into_parts();
-    let invalid =
-        || super::invalid_request(&parts.headers, "body", "Expected runId and toolCallId");
-    let Ok(bytes) = axum::body::to_bytes(body, 65536).await else {
-        return invalid();
+    let Ok(bytes) = axum::body::to_bytes(body, 4_718_592).await else {
+        return native_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error":"Request body too large"}),
+            &parts.headers,
+        );
     };
-    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
-        return invalid();
+    if bytes.is_empty() {
+        return super::super::factory_scarlett_api_agents::root_not_expected(
+            "undefined",
+            &parts.headers,
+        );
+    }
+    let input = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(input)) => Value::Object(input),
+        Ok(value) => {
+            return super::super::factory_scarlett_api_agents::root_not_object(
+                &value,
+                &parts.headers,
+            );
+        }
+        Err(error) => {
+            return super::super::factory_scarlett_api_agents::malformed_json(
+                &bytes,
+                &error,
+                &parts.headers,
+            );
+        }
     };
-    if ["runId", "toolCallId"]
-        .iter()
-        .any(|key| input[*key].as_str().is_none_or(str::is_empty))
-    {
-        return invalid();
+    let issues: Vec<Value> = ["runId", "toolCallId"]
+        .into_iter()
+        .filter_map(|field| {
+            super::super::factory_scarlett_api_agents::string_schema_issue(field, input.get(field))
+        })
+        .collect();
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":issues}),
+            &parts.headers,
+        );
+    }
+    for (field, message) in [
+        ("runId", "Run id is required"),
+        ("toolCallId", "Tool call id is required"),
+    ] {
+        if input[field].as_str().is_some_and(str::is_empty) {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":message}),
+                &parts.headers,
+            );
+        }
     }
     let headers = parts.headers.clone();
     let execution = tokio::spawn(async move {

@@ -24,7 +24,7 @@ pub(super) async fn handle(
     };
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
-    let body = match to_bytes(body, 4 * 1024 * 1024).await {
+    let body = match to_bytes(body, 4_718_592).await {
         Ok(bytes) if !bytes.is_empty() => bytes,
         Ok(_) => return agents::root_not_expected("undefined", headers),
         Err(_) => {
@@ -40,8 +40,18 @@ pub(super) async fn handle(
         Ok(value) => return agents::root_not_object(&value, headers),
         Err(error) => return agents::malformed_json(&body, &error, headers),
     };
-    let Some(Value::String(run_id)) = input.remove("runId") else {
-        return invalid("runId", "Expected string", headers);
+    let run_id = match input.remove("runId") {
+        Some(Value::String(run_id)) => run_id,
+        value => {
+            let issue = agents::string_schema_issue("runId", value.as_ref()).unwrap_or_else(
+                || json!({"field":"runId","message":"Invalid input: expected string"}),
+            );
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":[issue]}),
+                headers,
+            );
+        }
     };
     if run_id.contains('\0') {
         return invalid("runId", "Must not contain NUL characters", headers);
@@ -143,14 +153,14 @@ pub(super) async fn handle(
     }
 }
 
-fn parse_offset(value: Option<&Value>) -> Result<i32, &'static str> {
+fn parse_offset(value: Option<&Value>) -> Result<f64, &'static str> {
     let Some(value) = value else {
-        return Ok(0);
+        return Ok(0.0);
     };
     value
-        .as_u64()
-        .and_then(|number| i32::try_from(number).ok())
-        .ok_or("Expected an integer between 0 and 2147483647")
+        .as_f64()
+        .filter(|number| number.is_finite())
+        .ok_or("Invalid input: expected number")
 }
 
 fn invalid(field: &str, message: &str, headers: &HeaderMap) -> Response {
@@ -175,26 +185,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn offset_defaults_to_zero_and_accepts_supported_integer_range() {
-        assert_eq!(parse_offset(None), Ok(0));
-        assert_eq!(parse_offset(Some(&json!(0))), Ok(0));
-        assert_eq!(parse_offset(Some(&json!(17))), Ok(17));
-        assert_eq!(parse_offset(Some(&json!(i32::MAX))), Ok(i32::MAX));
+    fn offset_defaults_to_zero_and_accepts_numeric_values() {
+        assert_eq!(parse_offset(None), Ok(0.0));
+        assert_eq!(parse_offset(Some(&json!(0))), Ok(0.0));
+        assert_eq!(parse_offset(Some(&json!(17))), Ok(17.0));
+        assert_eq!(parse_offset(Some(&json!(-1))), Ok(-1.0));
+        assert_eq!(parse_offset(Some(&json!(1.5))), Ok(1.5));
+        assert_eq!(
+            parse_offset(Some(&json!(i64::from(i32::MAX) + 1))),
+            Ok(f64::from(i32::MAX) + 1.0)
+        );
     }
 
     #[test]
-    fn offset_rejects_negative_fractional_and_above_range_values() {
-        for value in [
-            json!(-1),
-            json!(1.5),
-            json!(i64::from(i32::MAX) + 1),
-            json!(null),
-        ] {
-            assert!(
-                parse_offset(Some(&value)).is_err(),
-                "accepted offset {value}"
-            );
-        }
+    fn offset_rejects_null() {
+        assert!(parse_offset(Some(&json!(null))).is_err());
     }
 
     #[test]

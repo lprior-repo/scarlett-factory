@@ -611,14 +611,30 @@ fn validate_agent_body_value(payload: &Value, older_data: bool) -> Vec<Value> {
 }
 
 async fn parse_agent_execution_request(request: Request) -> Result<(Request, Value), Response> {
+    parse_agent_execution_request_with_limit(request, 1_048_576, false).await
+}
+
+async fn parse_agent_execution_request_with_limit(
+    request: Request,
+    limit: usize,
+    capped: bool,
+) -> Result<(Request, Value), Response> {
     let (parts, body) = request.into_parts();
     let headers = parts.headers.clone();
-    let bytes = axum::body::to_bytes(body, 1_048_576).await.map_err(|_| {
-        native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
-            &headers,
-        )
+    let bytes = axum::body::to_bytes(body, limit).await.map_err(|_| {
+        if capped {
+            native_json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error":"Request body too large"}),
+                &headers,
+            )
+        } else {
+            native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
+                &headers,
+            )
+        }
     })?;
     let request = Request::from_parts(parts, axum::body::Body::from(bytes.clone()));
     let payload = if bytes.is_empty() {
@@ -666,6 +682,15 @@ pub(super) async fn validate_agent_execution_body(
     request: Request,
 ) -> Result<(Request, Value), Response> {
     let (request, payload) = parse_agent_execution_request(request).await?;
+    validate_agent_execution_value(&payload, false, request.headers())?;
+    Ok((request, payload))
+}
+
+pub(super) async fn validate_capped_agent_execution_body(
+    request: Request,
+    limit: usize,
+) -> Result<(Request, Value), Response> {
+    let (request, payload) = parse_agent_execution_request_with_limit(request, limit, true).await?;
     validate_agent_execution_value(&payload, false, request.headers())?;
     Ok((request, payload))
 }

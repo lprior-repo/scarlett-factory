@@ -555,21 +555,32 @@ struct Cursor {
     run_id: String,
     owner: String,
     agent_id: String,
-    offset: i32,
+    offset: f64,
+    unnumbered_seq: Option<i32>,
     idle: Instant,
     truncation_reported: bool,
+    closed: bool,
 }
 
 impl Cursor {
     async fn next(&mut self) -> Result<Option<String>, sqlx::Error> {
         loop {
+            if self.closed {
+                return Ok(None);
+            }
             let row: Option<(String, i32, bool, Value)> = sqlx::query_as(
                 r#"SELECT (snapshot::jsonb)->>'status',((snapshot::jsonb)->>'count')::int,
                 COALESCE((snapshot::jsonb)->>'replayTruncated'='true',false),
-                COALESCE((SELECT jsonb_agg(page.payload ORDER BY page.seq) FROM (
-                    SELECT seq,payload FROM public.scarlett_workflow_run_entries
-                    WHERE workflow_name=$1 AND run_id=$2 AND seq >= $5 AND kind='agent-event'
-                    ORDER BY seq LIMIT 64) page),'[]'::jsonb)
+                COALESCE((SELECT jsonb_agg(jsonb_build_object('seq',page.seq,'event',page.payload) ORDER BY page.ordering,page.position,page.unnumbered_position) FROM (
+                    SELECT seq,payload,0 AS ordering,(payload->>'index')::float8 AS position,0 AS unnumbered_position
+                    FROM public.scarlett_workflow_run_entries
+                    WHERE workflow_name=$1 AND run_id=$2 AND kind='agent-event'
+                      AND payload->>'index' IS NOT NULL AND (payload->>'index')::float8 >= $5::float8
+                    UNION ALL
+                    SELECT seq,payload,1,NULL::float8,seq FROM public.scarlett_workflow_run_entries
+                    WHERE workflow_name=$1 AND run_id=$2 AND kind='agent-event'
+                      AND payload->>'index' IS NULL AND ($6::int IS NULL OR seq > $6::int)
+                    ORDER BY ordering,position,unnumbered_position LIMIT 64) page),'[]'::jsonb)
                 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2
                     AND (snapshot::jsonb)->>'owner'=$3 AND (snapshot::jsonb)->>'agentId'=$4"#,
             )
@@ -578,24 +589,41 @@ impl Cursor {
             .bind(&self.owner)
             .bind(&self.agent_id)
             .bind(self.offset)
+            .bind(self.unnumbered_seq)
             .fetch_optional(&self.pool)
             .await?;
             let Some((status, count, truncated, events)) = row else {
                 return Err(sqlx::Error::RowNotFound);
             };
             if let Some(events) = events.as_array().filter(|events| !events.is_empty()) {
+                let terminal = events.iter().position(|row| {
+                    matches!(
+                        row["event"].get("type").and_then(Value::as_str),
+                        Some("finish" | "error" | "abort")
+                    )
+                });
+                let events = terminal.map_or(events.as_slice(), |index| &events[..=index]);
                 let mut output = String::new();
-                for event in events {
-                    encode(&mut output, event);
+                self.offset = events
+                    .iter()
+                    .filter_map(|row| row["event"].get("index")?.as_f64())
+                    .max_by(f64::total_cmp)
+                    .map_or(self.offset, |index| index + 1.0);
+                self.unnumbered_seq = events
+                    .iter()
+                    .filter(|row| row["event"].get("index").is_none())
+                    .filter_map(|row| row["seq"].as_i64())
+                    .max()
+                    .and_then(|seq| i32::try_from(seq).ok())
+                    .or(self.unnumbered_seq);
+                self.closed = terminal.is_some();
+                for row in events {
+                    encode(&mut output, &row["event"]);
                 }
-                self.offset = i32::try_from(events.len())
-                    .ok()
-                    .and_then(|n| self.offset.checked_add(n))
-                    .ok_or_else(|| sqlx::Error::Protocol("event offset overflow".into()))?;
                 self.idle = Instant::now() + IDLE_LIMIT;
                 return Ok(Some(output));
             }
-            if truncated && self.offset >= count && !self.truncation_reported {
+            if truncated && self.offset >= f64::from(count) && !self.truncation_reported {
                 self.truncation_reported = true;
                 let event = json!({"type":"error","runId":self.run_id,"from":"AGENT","payload":{"error":"Agent event journal limit exceeded"}});
                 let mut output = String::new();
@@ -605,7 +633,7 @@ impl Cursor {
             if status != "running" || Instant::now() >= self.idle {
                 return Ok(None);
             }
-            if self.offset < count {
+            if self.offset < f64::from(count) {
                 return Err(sqlx::Error::RowNotFound);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -618,7 +646,7 @@ pub(super) fn observe(
     run_id: String,
     owner: &str,
     agent_id: &str,
-    offset: i32,
+    offset: f64,
     headers: &HeaderMap,
 ) -> Response {
     let cursor = Cursor {
@@ -627,8 +655,10 @@ pub(super) fn observe(
         owner: owner.to_owned(),
         agent_id: agent_id.to_owned(),
         offset,
+        unnumbered_seq: None,
         idle: Instant::now() + IDLE_LIMIT,
         truncation_reported: false,
+        closed: false,
     };
     let chunks = stream::try_unfold(cursor, |mut cursor| async move {
         let chunk = cursor.next().await.map_err(|error| {

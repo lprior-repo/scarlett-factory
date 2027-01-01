@@ -72,10 +72,11 @@ pub(in crate::units) async fn handle(
             request.headers(),
         );
     };
-    let (request, input) = match agents::validate_agent_execution_body(request).await {
-        Ok(parsed) => parsed,
-        Err(response) => return response,
-    };
+    let (request, input) =
+        match agents::validate_capped_agent_execution_body(request, 4_718_592).await {
+            Ok(parsed) => parsed,
+            Err(response) => return response,
+        };
     let (parts, _) = request.into_parts();
     run(storage, auth, parts, agent_id, input, None).await
 }
