@@ -1,8 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::{
-    api, card_metadata, command_palette, factory_switcher, feed,
-    nav::{self, NavSection},
+    api, card_metadata, command_palette, factory_switcher, feed, nav,
     routes::{Route, board_route, intake_route},
     sessions,
     ui::{Icon, NavItem},
@@ -84,7 +83,10 @@ fn Sidebar(active: String) -> Element {
     let Some(Ok((project, catalog))) = &*shell else {
         return rsx! {};
     };
-    let knowledge_enabled = matches!(&*features.read(), Some(Ok(features)) if features.knowledge);
+    let available = nav::Available {
+        knowledge: matches!(&*features.read(), Some(Ok(features)) if features.knowledge),
+        work_board: catalog.boards.iter().any(|board| board.id == "work"),
+    };
     rsx! {
         aside { class: "sidebar", "data-expanded": menu_open().to_string(),
             div { class: "brand-row",
@@ -103,21 +105,7 @@ fn Sidebar(active: String) -> Element {
                 button { class: "command-launcher", onclick: move |_| palette.set(true),
                     {Icon::Search.draw()} "Commands" kbd { "Ctrl K" }
                 }
-                nav { aria_label: "Workspace", class: "workspace-nav",
-                    if let Some(work) = catalog.boards.iter().find(|board| board.id == "work") {
-                        NavItem { to: board_route(&project.id, &work.id, None), icon: Icon::Work, label: "Work",
-                            active: active == "work" && matches!(route, Route::Work { .. } | Route::CustomBoard { .. }) }
-                    }
-                    for entry in nav::section_entries(NavSection::Workspace) {
-                        NavItem {
-                            key: "{entry.label}",
-                            to: (entry.to)(project.id.clone()),
-                            active: (entry.selected)(&route),
-                            icon: entry.icon,
-                            label: entry.label,
-                        }
-                    }
-                }
+                NavGroup { group: nav::Group::Work, project_id: project.id.clone(), available }
                 nav { aria_label: "Boards",
                     p { class: "nav-caption", "Boards" }
                     if catalog.work_needs_repair() {
@@ -130,27 +118,50 @@ fn Sidebar(active: String) -> Element {
                     }
                     NavItem { to: Route::CreateBoard { project_id: project.id.clone() }, active: matches!(route, Route::CreateBoard { .. }), icon: Icon::Add, label: "New board" }
                 }
-                nav { aria_label: "Factory",
-                    p { class: "nav-caption", "Factory" }
-                    if !active.is_empty() {
+                if !active.is_empty() {
+                    nav { aria_label: "Factory",
+                        p { class: "nav-caption", "Factory" }
                         NavItem { to: intake_route(&project.id, &active), active: matches!(route, Route::WorkIntake { .. } | Route::CustomIntake { .. }), icon: Icon::Routing, label: "Routing" }
                         NavItem { to: Route::BoardSettings { project_id: project.id.clone(), board_id: active.clone(), phase_key: None },
                             active: matches!(route, Route::BoardSettings { .. } | Route::WorkConfig { .. } | Route::WorkConfigPhase { .. } | Route::BoardConfig { .. } | Route::BoardConfigPhase { .. }),
                             icon: Icon::Sliders, label: "Board settings" }
                     }
-                    for entry in nav::section_entries(NavSection::Factory).filter(|entry| knowledge_enabled || !entry.needs_knowledge) {
-                        NavItem {
-                            key: "factory-{entry.label}",
-                            to: (entry.to)(project.id.clone()),
-                            active: (entry.selected)(&route),
-                            icon: entry.icon,
-                            label: entry.label,
-                        }
-                    }
+                }
+                for group in nav::Group::ALL.into_iter().filter(|group| *group != nav::Group::Work) {
+                    NavGroup { key: "{group.label()}", group, project_id: project.id.clone(), available }
                 }
                 details { class: "recent-sessions",
                     summary { {Icon::Sessions.draw()} "Sessions" }
                     sessions::SessionSidebar { project_id: project.id.clone() }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn NavGroup(group: nav::Group, project_id: String, available: nav::Available) -> Element {
+    let route = use_route::<Route>();
+    let entries: Vec<_> = nav::group_entries(group)
+        .filter(|entry| entry.gate.allows(available))
+        .collect();
+    if entries.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        nav { aria_label: group.label(),
+            if group != nav::Group::Work {
+                p { class: "nav-caption", "{group.label()}" }
+            }
+            for entry in entries {
+                if let Some(icon) = entry.sidebar {
+                    NavItem {
+                        key: "{entry.label}",
+                        to: (entry.to)(project_id.clone()),
+                        active: (entry.selected)(&route),
+                        icon,
+                        label: entry.label,
+                    }
                 }
             }
         }

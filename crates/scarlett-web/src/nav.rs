@@ -2,9 +2,58 @@ use crate::routes::Route;
 use crate::ui::Icon;
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum NavSection {
-    Workspace,
-    Factory,
+pub(crate) enum Group {
+    Work,
+    Build,
+    Run,
+    Evaluate,
+    Observe,
+    Settings,
+}
+
+impl Group {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Work,
+        Self::Build,
+        Self::Run,
+        Self::Evaluate,
+        Self::Observe,
+        Self::Settings,
+    ];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Work => "Work",
+            Self::Build => "Build",
+            Self::Run => "Run",
+            Self::Evaluate => "Evaluate",
+            Self::Observe => "Observe",
+            Self::Settings => "Settings",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Gate {
+    Always,
+    Knowledge,
+    WorkBoard,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Available {
+    pub knowledge: bool,
+    pub work_board: bool,
+}
+
+impl Gate {
+    pub(crate) const fn allows(self, available: Available) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Knowledge => available.knowledge,
+            Self::WorkBoard => available.work_board,
+        }
+    }
 }
 
 pub(crate) struct PaletteEntry {
@@ -14,28 +63,28 @@ pub(crate) struct PaletteEntry {
 
 pub(crate) struct NavEntry {
     pub label: &'static str,
-    pub icon: Icon,
-    pub section: Option<NavSection>,
+    pub group: Group,
+    pub sidebar: Option<Icon>,
+    pub gate: Gate,
     pub to: fn(String) -> Route,
     pub selected: fn(&Route) -> bool,
-    pub needs_knowledge: bool,
     pub palette: Option<PaletteEntry>,
 }
 
 const fn entry(
+    group: Group,
     label: &'static str,
-    icon: Icon,
-    section: Option<NavSection>,
+    sidebar: Option<Icon>,
     to: fn(String) -> Route,
     selected: fn(&Route) -> bool,
 ) -> NavEntry {
     NavEntry {
         label,
-        icon,
-        section,
+        group,
+        sidebar,
+        gate: Gate::Always,
         to,
         selected,
-        needs_knowledge: false,
         palette: None,
     }
 }
@@ -45,26 +94,29 @@ const fn palette(mut entry: NavEntry, label: &'static str, to: fn(String) -> Rou
     entry
 }
 
-const fn knowledge_gated(mut entry: NavEntry) -> NavEntry {
-    entry.needs_knowledge = true;
+const fn gated(mut entry: NavEntry, gate: Gate) -> NavEntry {
+    entry.gate = gate;
     entry
 }
 
-fn never(_: &Route) -> bool {
-    false
-}
-
-pub(crate) static NAV: [NavEntry; 12] = [
+pub(crate) static NAV: &[NavEntry] = &[
     palette(
-        entry(
-            "Work",
-            Icon::Work,
-            None,
-            |project_id| Route::Work {
-                project_id,
-                item: None,
-            },
-            never,
+        gated(
+            entry(
+                Group::Work,
+                "Work",
+                Some(Icon::Work),
+                |project_id| Route::Work {
+                    project_id,
+                    item: None,
+                },
+                |route| match route {
+                    Route::Work { .. } => true,
+                    Route::CustomBoard { board_id, .. } => board_id == "work",
+                    _ => false,
+                },
+            ),
+            Gate::WorkBoard,
         ),
         "Go to Work",
         |project_id| Route::Work {
@@ -74,20 +126,9 @@ pub(crate) static NAV: [NavEntry; 12] = [
     ),
     palette(
         entry(
-            "Overview",
-            Icon::Operations,
-            None,
-            |project_id| Route::Overview { project_id },
-            never,
-        ),
-        "Go to Overview",
-        |project_id| Route::Overview { project_id },
-    ),
-    palette(
-        entry(
+            Group::Work,
             "Needs Attention",
-            Icon::Attention,
-            Some(NavSection::Workspace),
+            Some(Icon::Attention),
             |project_id| Route::Attention { project_id },
             |route| matches!(route, Route::Attention { .. }),
         ),
@@ -95,73 +136,95 @@ pub(crate) static NAV: [NavEntry; 12] = [
         |project_id| Route::Attention { project_id },
     ),
     entry(
-        "Operations",
-        Icon::Operations,
-        Some(NavSection::Workspace),
-        |project_id| Route::Metrics { project_id },
-        |route| matches!(route, Route::Metrics { .. } | Route::Overview { .. }),
+        Group::Build,
+        "Workflows",
+        Some(Icon::Workflow),
+        |_| Route::Workflows {},
+        |route| {
+            matches!(
+                route,
+                Route::Workflows {}
+                    | Route::WorkflowDefinition { .. }
+                    | Route::WorkflowRuns { .. }
+                    | Route::WorkflowRun { .. }
+            )
+        },
     ),
     entry(
-        "Audit",
-        Icon::Audit,
-        Some(NavSection::Workspace),
-        |project_id| Route::Audit { project_id },
-        |route| matches!(route, Route::Audit { .. }),
-    ),
-    entry(
-        "Schedules",
-        Icon::Calendar,
-        Some(NavSection::Workspace),
-        |project_id| Route::Schedules { project_id },
-        |route| matches!(route, Route::Schedules { .. }),
-    ),
-    entry(
-        "Fleet",
-        Icon::Fleet,
-        Some(NavSection::Workspace),
-        |project_id| Route::Fleet { project_id },
-        |route| matches!(route, Route::Fleet { .. }),
+        Group::Build,
+        "Stored agents",
+        Some(Icon::Agent),
+        |_| Route::StoredAgents {},
+        |route| matches!(route, Route::StoredAgents {}),
     ),
     palette(
-        knowledge_gated(entry(
-            "Knowledge",
-            Icon::Book,
-            Some(NavSection::Factory),
-            |project_id| Route::Knowledge { project_id },
-            |route| matches!(route, Route::Knowledge { .. }),
-        )),
+        gated(
+            entry(
+                Group::Build,
+                "Knowledge",
+                Some(Icon::Book),
+                |project_id| Route::Knowledge { project_id },
+                |route| matches!(route, Route::Knowledge { .. }),
+            ),
+            Gate::Knowledge,
+        ),
         "Go to Knowledge",
         |project_id| Route::Knowledge { project_id },
     ),
     entry(
+        Group::Run,
+        "Schedules",
+        Some(Icon::Calendar),
+        |project_id| Route::Schedules { project_id },
+        |route| matches!(route, Route::Schedules { .. }),
+    ),
+    entry(
+        Group::Evaluate,
         "Datasets",
-        Icon::Data,
-        Some(NavSection::Factory),
+        Some(Icon::Data),
         |project_id| Route::Datasets {
             project_id,
             dataset_id: None,
         },
         |route| matches!(route, Route::Datasets { .. }),
     ),
-    entry(
-        "Workflows",
-        Icon::Workflow,
-        Some(NavSection::Factory),
-        |_| Route::Workflows {},
-        never,
+    palette(
+        entry(
+            Group::Observe,
+            "Overview",
+            None,
+            |project_id| Route::Overview { project_id },
+            |route| matches!(route, Route::Overview { .. }),
+        ),
+        "Go to Overview",
+        |project_id| Route::Overview { project_id },
     ),
     entry(
-        "Stored agents",
-        Icon::Agent,
-        Some(NavSection::Factory),
-        |_| Route::StoredAgents {},
-        never,
+        Group::Observe,
+        "Operations",
+        Some(Icon::Operations),
+        |project_id| Route::Metrics { project_id },
+        |route| matches!(route, Route::Metrics { .. } | Route::Overview { .. }),
+    ),
+    entry(
+        Group::Observe,
+        "Fleet",
+        Some(Icon::Fleet),
+        |project_id| Route::Fleet { project_id },
+        |route| matches!(route, Route::Fleet { .. }),
+    ),
+    entry(
+        Group::Observe,
+        "Audit",
+        Some(Icon::Audit),
+        |project_id| Route::Audit { project_id },
+        |route| matches!(route, Route::Audit { .. }),
     ),
     palette(
         entry(
+            Group::Settings,
             "Settings",
-            Icon::Settings,
-            Some(NavSection::Factory),
+            Some(Icon::Settings),
             |project_id| Route::Settings {
                 project_id,
                 section: "preferences".into(),
@@ -173,9 +236,9 @@ pub(crate) static NAV: [NavEntry; 12] = [
     ),
 ];
 
-pub(crate) fn section_entries(section: NavSection) -> impl Iterator<Item = &'static NavEntry> {
+pub(crate) fn group_entries(group: Group) -> impl Iterator<Item = &'static NavEntry> {
     NAV.iter()
-        .filter(move |entry| entry.section == Some(section))
+        .filter(move |entry| entry.group == group && entry.sidebar.is_some())
 }
 
 pub(crate) fn palette_entries() -> impl Iterator<Item = &'static PaletteEntry> {
@@ -202,7 +265,7 @@ mod tests {
     #[test]
     fn every_navigation_entry_resolves_to_a_declared_route() {
         assert!(!NAV.is_empty());
-        for entry in &NAV {
+        for entry in NAV {
             assert_declared(entry.label, (entry.to)("f1".to_string()));
         }
         for palette in palette_entries() {

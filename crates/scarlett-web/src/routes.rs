@@ -13,44 +13,19 @@ pub(crate) enum Route {
     #[layout(AppShell)]
     #[route("/")]
     Home {},
-    #[route("/onboarding")]
-    Onboarding {},
     #[route("/factories/:project_id")]
     FactoryHome { project_id: String },
-    #[route("/factories/:project_id/new-factory")]
-    NewFactory { project_id: String },
-    #[route("/factories/:project_id/work?:item")]
-    Work {
-        project_id: String,
-        item: Option<String>,
-    },
+    #[route("/factories/:project_id/activity")]
+    Activity { project_id: String },
+    #[route("/factories/:project_id/attention")]
+    Attention { project_id: String },
+    #[route("/factories/:project_id/audit")]
+    Audit { project_id: String },
     #[route("/factories/:project_id/boards/:board_id?:item")]
     CustomBoard {
         project_id: String,
         board_id: String,
         item: Option<String>,
-    },
-    #[route("/factories/:project_id/work/intake?:test&:rule#:fragment")]
-    WorkIntake {
-        project_id: String,
-        test: Option<String>,
-        rule: Option<String>,
-        fragment: String,
-    },
-    #[route("/factories/:project_id/boards/:board_id/intake?:test&:rule#:fragment")]
-    CustomIntake {
-        project_id: String,
-        board_id: String,
-        test: Option<String>,
-        rule: Option<String>,
-        fragment: String,
-    },
-    #[route("/factories/:project_id/work/config")]
-    WorkConfig { project_id: String },
-    #[route("/factories/:project_id/work/config/:phase_key")]
-    WorkConfigPhase {
-        project_id: String,
-        phase_key: String,
     },
     #[route("/factories/:project_id/boards/:board_id/config")]
     BoardConfig {
@@ -63,43 +38,13 @@ pub(crate) enum Route {
         board_id: String,
         phase_key: String,
     },
-    #[route("/factories/:project_id/boards/:board_id/settings?:phase_key")]
-    BoardSettings {
+    #[route("/factories/:project_id/boards/:board_id/intake?:test&:rule#:fragment")]
+    CustomIntake {
         project_id: String,
         board_id: String,
-        phase_key: Option<String>,
-    },
-    #[route("/factories/:project_id/new-board")]
-    CreateBoard { project_id: String },
-    #[route("/factories/:project_id/rules?:group#:fragment")]
-    RuleDecisions {
-        project_id: String,
-        group: Option<String>,
+        test: Option<String>,
+        rule: Option<String>,
         fragment: String,
-    },
-    #[route("/factories/:project_id/activity")]
-    Activity { project_id: String },
-    #[route("/factories/:project_id/metrics")]
-    Metrics { project_id: String },
-    #[route("/factories/:project_id/fleet")]
-    Fleet { project_id: String },
-    #[route("/factories/:project_id/audit")]
-    Audit { project_id: String },
-    #[route("/factories/:project_id/work/rules?:into")]
-    WorkRules {
-        project_id: String,
-        into: Option<String>,
-    },
-    #[route("/factories/:project_id/work/moves?:into")]
-    WorkMoves {
-        project_id: String,
-        into: Option<String>,
-    },
-    #[route("/factories/:project_id/boards/:board_id/rules?:into")]
-    BoardRules {
-        project_id: String,
-        board_id: String,
-        into: Option<String>,
     },
     #[route("/factories/:project_id/boards/:board_id/moves?:into")]
     BoardMoves {
@@ -107,33 +52,23 @@ pub(crate) enum Route {
         board_id: String,
         into: Option<String>,
     },
-    #[route("/factories/:project_id/overview")]
-    Overview { project_id: String },
-    #[route("/factories/:project_id/attention")]
-    Attention { project_id: String },
-    #[route("/factories/:project_id/datasets?:dataset_id")]
-    Datasets {
+    #[route("/factories/:project_id/boards/:board_id/new-skill")]
+    BoardNewSkill {
         project_id: String,
-        dataset_id: Option<String>,
+        board_id: String,
     },
-    #[route("/factories/:project_id/schedules")]
-    Schedules { project_id: String },
-    #[route("/factories/:project_id/knowledge")]
-    Knowledge { project_id: String },
-    #[route("/factories/:project_id/settings")]
-    SettingsIndex { project_id: String },
-    #[route("/factories/:project_id/settings/board?:new&:board")]
-    SettingsBoard {
+    #[route("/factories/:project_id/boards/:board_id/rules?:into")]
+    BoardRules {
         project_id: String,
-        new: Option<String>,
-        board: Option<String>,
+        board_id: String,
+        into: Option<String>,
     },
-    #[route("/factories/:project_id/settings/skills/:name")]
-    SettingsSkill { project_id: String, name: String },
-    #[route("/factories/:project_id/work/skills")]
-    WorkSkills { project_id: String },
-    #[route("/factories/:project_id/work/skills/:name")]
-    WorkSkill { project_id: String, name: String },
+    #[route("/factories/:project_id/boards/:board_id/settings?:phase_key")]
+    BoardSettings {
+        project_id: String,
+        board_id: String,
+        phase_key: Option<String>,
+    },
     #[route("/factories/:project_id/boards/:board_id/skills")]
     BoardSkills {
         project_id: String,
@@ -145,21 +80,115 @@ pub(crate) enum Route {
         board_id: String,
         name: String,
     },
-    #[route("/factories/:project_id/work/new-skill")]
-    WorkNewSkill { project_id: String },
-    #[route("/factories/:project_id/boards/:board_id/new-skill")]
-    BoardNewSkill {
+    #[route("/factories/:project_id/cards/:work_item_id")]
+    Card {
         project_id: String,
-        board_id: String,
+        work_item_id: String,
     },
-    #[route("/factories/:project_id/settings/personal-models")]
-    SettingsPersonalModels { project_id: String },
-    #[route("/factories/:project_id/settings/factory-memory")]
-    SettingsFactoryMemory { project_id: String },
+    #[route("/factories/:project_id/cards/:work_item_id/new/:draft_session_id")]
+    CardNewSession {
+        project_id: String,
+        work_item_id: String,
+        draft_session_id: String,
+    },
+    #[route("/factories/:project_id/datasets?:dataset_id")]
+    Datasets {
+        project_id: String,
+        dataset_id: Option<String>,
+    },
+    #[route("/factories/:project_id/fleet")]
+    Fleet { project_id: String },
+    #[route("/factories/:project_id/knowledge")]
+    Knowledge { project_id: String },
+    #[route("/factories/:project_id/metrics")]
+    Metrics { project_id: String },
+    #[route("/factories/:project_id/new")]
+    NewSession { project_id: String },
+    #[route("/factories/:project_id/new-board")]
+    CreateBoard { project_id: String },
+    #[route("/factories/:project_id/new-factory")]
+    NewFactory { project_id: String },
+    #[route("/factories/:project_id/overview")]
+    Overview { project_id: String },
+    #[route("/factories/:project_id/review")]
+    Review { project_id: String },
+    #[route("/factories/:project_id/rules?:group#:fragment")]
+    RuleDecisions {
+        project_id: String,
+        group: Option<String>,
+        fragment: String,
+    },
+    #[route("/factories/:project_id/schedules")]
+    Schedules { project_id: String },
+    #[route("/factories/:project_id/settings")]
+    SettingsIndex { project_id: String },
+    #[route("/factories/:project_id/settings/board?:new&:board")]
+    SettingsBoard {
+        project_id: String,
+        new: Option<String>,
+        board: Option<String>,
+    },
     #[route("/factories/:project_id/settings/environment")]
     SettingsEnvironment { project_id: String },
+    #[route("/factories/:project_id/settings/factory-memory")]
+    SettingsFactoryMemory { project_id: String },
+    #[route("/factories/:project_id/settings/personal-models")]
+    SettingsPersonalModels { project_id: String },
+    #[route("/factories/:project_id/settings/skills/:name")]
+    SettingsSkill { project_id: String, name: String },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
+    #[route("/factories/:project_id/user/new/:draft_session_id")]
+    UserNewSession {
+        project_id: String,
+        draft_session_id: String,
+    },
+    #[route("/factories/:project_id/user/threads/:thread_id")]
+    UserSession {
+        project_id: String,
+        thread_id: String,
+    },
+    #[route("/factories/:project_id/work?:item")]
+    Work {
+        project_id: String,
+        item: Option<String>,
+    },
+    #[route("/factories/:project_id/work/config")]
+    WorkConfig { project_id: String },
+    #[route("/factories/:project_id/work/config/:phase_key")]
+    WorkConfigPhase {
+        project_id: String,
+        phase_key: String,
+    },
+    #[route("/factories/:project_id/work/intake?:test&:rule#:fragment")]
+    WorkIntake {
+        project_id: String,
+        test: Option<String>,
+        rule: Option<String>,
+        fragment: String,
+    },
+    #[route("/factories/:project_id/work/moves?:into")]
+    WorkMoves {
+        project_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/work/new-skill")]
+    WorkNewSkill { project_id: String },
+    #[route("/factories/:project_id/work/rules?:into")]
+    WorkRules {
+        project_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/work/skills")]
+    WorkSkills { project_id: String },
+    #[route("/factories/:project_id/work/skills/:name")]
+    WorkSkill { project_id: String, name: String },
+    #[route("/factories/:project_id/workspaces/:workspace_id/new/:draft_session_id")]
+    WorkspaceNewSession {
+        project_id: String,
+        workspace_id: String,
+        draft_session_id: String,
+    },
     #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id?:sessionId")]
     WorkspaceSession {
         project_id: String,
@@ -167,16 +196,8 @@ pub(crate) enum Route {
         thread_id: String,
         sessionId: Option<String>,
     },
-    #[route("/factories/:project_id/user/threads/:thread_id")]
-    UserSession {
-        project_id: String,
-        thread_id: String,
-    },
-    #[route("/factories/:project_id/cards/:work_item_id")]
-    Card {
-        project_id: String,
-        work_item_id: String,
-    },
+    #[route("/onboarding")]
+    Onboarding {},
     #[route("/settings/connections")]
     FirstFactoryConnections {},
     #[route("/settings/:section")]
@@ -186,34 +207,13 @@ pub(crate) enum Route {
         #[allow(non_snake_case)]
         returnTo: Option<String>,
     },
+    #[route("/stored-agents")]
+    StoredAgents {},
     #[route("/threads/:thread_id?:sessionId")]
     ChannelThread {
         thread_id: String,
         sessionId: Option<String>,
     },
-    #[route("/factories/:project_id/new")]
-    NewSession { project_id: String },
-    #[route("/factories/:project_id/user/new/:draft_session_id")]
-    UserNewSession {
-        project_id: String,
-        draft_session_id: String,
-    },
-    #[route("/factories/:project_id/cards/:work_item_id/new/:draft_session_id")]
-    CardNewSession {
-        project_id: String,
-        work_item_id: String,
-        draft_session_id: String,
-    },
-    #[route("/factories/:project_id/workspaces/:workspace_id/new/:draft_session_id")]
-    WorkspaceNewSession {
-        project_id: String,
-        workspace_id: String,
-        draft_session_id: String,
-    },
-    #[route("/factories/:project_id/review")]
-    Review { project_id: String },
-    #[route("/stored-agents")]
-    StoredAgents {},
     #[route("/workflows")]
     Workflows {},
     #[route("/workflows/:workflow_id")]

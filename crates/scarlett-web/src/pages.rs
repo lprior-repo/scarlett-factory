@@ -102,7 +102,7 @@ pub(crate) fn NewFactory(project_id: String) -> Element {
 }
 
 #[component]
-pub(crate) fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
+fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
     let mut step = use_signal(|| 0_u8);
     let mut name = use_signal(String::new);
     let mut state = use_signal(|| None::<String>);
@@ -209,7 +209,7 @@ pub(crate) fn CustomBoard(project_id: String, board_id: String, item: Option<Str
 }
 
 #[component]
-pub(crate) fn FactoryBoard(project_id: String, board_id: String, item: Option<String>) -> Element {
+fn FactoryBoard(project_id: String, board_id: String, item: Option<String>) -> Element {
     let child = rsx! { BoardScreen { key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id: board_id.clone(), item } };
     rsx! { FactoryShell { project_id, active: board_id, child } }
 }

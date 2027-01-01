@@ -4,8 +4,8 @@ mod sessions;
 mod transport;
 
 pub(crate) use cards::{
-    Card, MoveResponse, MoveResult, automation_request_id, card_for_route,
-    create_card, latest_work_item_decision, move_card, start_automation_run,
+    Card, MoveResponse, MoveResult, automation_request_id, card_for_route, create_card,
+    latest_work_item_decision, move_card, start_automation_run,
 };
 pub(crate) use factory::{
     Board, BoardCatalog, BoardSource, BoardView, Features, Phase, PhaseKind, Project, board,
@@ -15,6 +15,6 @@ pub(crate) use factory::{
 pub(crate) use sessions::ActiveThreads;
 pub(crate) use sessions::{active_threads, create_session, feed_path, stop_session};
 pub(crate) use transport::{
-    ApiError, PROJECTS, board_path, decode, delete, encode, get, patch, post, post_bare,
-    project_path, put, thread_request,
+    ApiError, PROJECTS, board_path, board_read, decode, delete, encode, get, patch, post,
+    post_bare, project_path, put, thread_request,
 };

@@ -1,9 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use super::board_read;
 use super::cards::Card;
-use super::transport::{
-    ApiError, PROJECTS, board_path, board_read, decode, get, post, project_path,
-};
+use super::transport::{ApiError, PROJECTS, board_path, decode, get, post, project_path};
 use gloo_net::http::{Method, RequestBuilder};
 
 #[derive(Deserialize)]
