@@ -597,29 +597,7 @@ pub(super) async fn handle(
             .await;
     }
     if path == "/api/observability/capabilities" {
-        let mut info = capabilities();
-        if local {
-            info["observabilityStorageType"] = json!("pg");
-            let flags = &mut info["capabilities"];
-            flags["logs"] = json!(true);
-            flags["metrics"] = json!(true);
-            flags["scores"] = json!({"list": true, "aggregate": true, "breakdown": true, "timeseries": true, "percentiles": true});
-            flags["feedback"] = json!(true);
-            flags["feedbackReplacement"] = json!(true);
-            flags["threadQuery"] = json!(true);
-            flags["threadQueryRows"] = json!(true);
-            flags["spanAggregate"] = json!(true);
-            flags["deltaPolling"] = json!(true);
-            flags["traceAggregate"] = json!(true);
-            flags["aggregateTimeToFirstMeasures"] = json!(true);
-            flags["traceQueryDiscovery"] = json!(true);
-            if let Some(discovery) = flags["discovery"].as_object_mut() {
-                for value in discovery.values_mut() {
-                    *value = json!(true);
-                }
-            }
-        }
-        return native_json(StatusCode::OK, info, headers);
+        return native_json(StatusCode::OK, capabilities_snapshot(&request), headers);
     }
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && super::observability_discovery::is_metric_discovery(&path)
@@ -716,6 +694,32 @@ pub(super) async fn handle(
     }
     not_found()
 }
+pub(super) fn capabilities_snapshot(request: &Request) -> Value {
+    let mut info = capabilities();
+    if local_enabled(request) {
+        info["observabilityStorageType"] = json!("pg");
+        let flags = &mut info["capabilities"];
+        flags["logs"] = json!(true);
+        flags["metrics"] = json!(true);
+        flags["scores"] = json!({"list": true, "aggregate": true, "breakdown": true, "timeseries": true, "percentiles": true});
+        flags["feedback"] = json!(true);
+        flags["feedbackReplacement"] = json!(true);
+        flags["threadQuery"] = json!(true);
+        flags["threadQueryRows"] = json!(true);
+        flags["spanAggregate"] = json!(true);
+        flags["deltaPolling"] = json!(true);
+        flags["traceAggregate"] = json!(true);
+        flags["aggregateTimeToFirstMeasures"] = json!(true);
+        flags["traceQueryDiscovery"] = json!(true);
+        if let Some(discovery) = flags["discovery"].as_object_mut() {
+            for value in discovery.values_mut() {
+                *value = json!(true);
+            }
+        }
+    }
+    info
+}
+
 pub(super) fn local_enabled(_request: &Request) -> bool {
     let local = super::observability_store::enabled();
     #[cfg(test)]
@@ -915,6 +919,62 @@ fn is_observability_path(path: &str) -> bool {
 fn single_id_path(path: &str, prefix: &str) -> bool {
     path.strip_prefix(prefix)
         .is_some_and(|suffix| !suffix.is_empty() && !suffix.contains('/'))
+}
+
+#[cfg(test)]
+mod capabilities_snapshot_tests {
+    use std::error::Error;
+
+    use axum::{
+        body::{Body, to_bytes},
+        extract::State,
+    };
+
+    use super::*;
+
+    async fn route_and_snapshot(local: bool) -> Result<(Value, Value), Box<dyn Error>> {
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+            "postgres://localhost/observability_capabilities_snapshot_test",
+        );
+        let mut request = Request::builder()
+            .method(Method::GET)
+            .uri("/api/observability/capabilities")
+            .body(Body::empty())?;
+        if local {
+            request
+                .extensions_mut()
+                .insert(crate::units::observability_store::LocalObservabilityForTest);
+        }
+        let snapshot = capabilities_snapshot(&request);
+        let response = handle(
+            State(crate::units::Original::Disabled),
+            axum::Extension(storage),
+            request,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
+        let routed = serde_json::from_slice(&bytes)?;
+        Ok((routed, snapshot))
+    }
+
+    #[tokio::test]
+    async fn route_and_snapshot_agree_in_both_storage_states() -> Result<(), Box<dyn Error>> {
+        let (disabled_route, disabled_snapshot) = route_and_snapshot(false).await?;
+        assert_eq!(disabled_route, disabled_snapshot);
+        assert_eq!(disabled_snapshot, capabilities());
+
+        let (enabled_route, enabled_snapshot) = route_and_snapshot(true).await?;
+        assert_eq!(enabled_route, enabled_snapshot);
+        assert_eq!(enabled_snapshot["observabilityStorageType"], json!("pg"));
+        assert_eq!(enabled_snapshot["capabilities"]["logs"], json!(true));
+        assert_eq!(enabled_snapshot["capabilities"]["metrics"], json!(true));
+        assert_eq!(
+            enabled_snapshot["capabilities"]["scores"],
+            json!({"list": true, "aggregate": true, "breakdown": true, "timeseries": true, "percentiles": true})
+        );
+        Ok(())
+    }
 }
 
 fn capabilities() -> Value {
