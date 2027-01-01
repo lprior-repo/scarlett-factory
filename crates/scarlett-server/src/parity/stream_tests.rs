@@ -161,39 +161,16 @@ fn redactor_scrubs_secret_from_data_frames() {
 
 #[tokio::test]
 async fn redactor_scrubs_secret_from_error_frames() {
-    struct Failing;
-    struct Watch;
-
-    impl EventSubscription for Watch {
-        fn changed(
-            &mut self,
-        ) -> Pin<Box<dyn Future<Output = Result<(), SourceError>> + Send + '_>> {
-            Box::pin(async { std::future::pending::<Result<(), SourceError>>().await })
-        }
-    }
-
-    impl EventSource for Failing {
-        type Subscription = Watch;
-
-        fn subscribe(&self, _run: Uuid) -> Result<Watch, SourceError> {
-            Ok(Watch)
-        }
-
-        fn read_page(
-            &self,
-            _request: PageRequest,
-        ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>> {
-            Box::pin(async move {
-                Err(SourceError::Failed(format!(
-                    "upstream rejected token {SECRET}"
-                )))
-            })
-        }
-    }
-
-    let following = follow(Failing, run(), FollowFrom::After(0), FollowConfig::default())
-        .await
-        .unwrap();
+    let following = follow(
+        Failing {
+            message: format!("upstream rejected token {SECRET}"),
+        },
+        run(),
+        FollowFrom::After(0),
+        FollowConfig::default(),
+    )
+    .await
+    .unwrap();
     let response = follow_response(following, Encoding::FabroSse, Some(redactor()));
     let collected = response
         .into_body()
@@ -283,6 +260,26 @@ struct Watch;
 impl EventSubscription for Watch {
     fn changed(&mut self) -> Pin<Box<dyn Future<Output = Result<(), SourceError>> + Send + '_>> {
         Box::pin(async { std::future::pending::<Result<(), SourceError>>().await })
+    }
+}
+
+struct Failing {
+    message: String,
+}
+
+impl EventSource for Failing {
+    type Subscription = Watch;
+
+    fn subscribe(&self, _run: Uuid) -> Result<Watch, SourceError> {
+        Ok(Watch)
+    }
+
+    fn read_page(
+        &self,
+        _request: PageRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>> {
+        let message = self.message.clone();
+        Box::pin(async move { Err(SourceError::Failed(message)) })
     }
 }
 

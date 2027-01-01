@@ -1,8 +1,7 @@
 use std::time::Duration;
 
 use scarlett_runtime::api_runs::{
-    EventSource, FollowConfig, FollowFrom, ItemBody, PageRequest, PgEventSource, RunStatus, follow,
-    read_page,
+    FollowConfig, FollowFrom, ItemBody, PageRequest, PgEventSource, RunStatus, follow, read_page,
 };
 use scarlett_runtime::flow::store::{
     stream::{StreamAppend, append_flow_records},
