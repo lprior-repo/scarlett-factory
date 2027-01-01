@@ -350,7 +350,7 @@ async fn fetch(
     let timestamp_zone = resolved
         .iter()
         .any(|dim| dim.kind == DimKind::Timestamp)
-        .then(|| js_date_zone(process_time_zone));
+        .then(|| js_date_zone(None));
     let mut stream = query.fetch(&mut *transaction);
     let mut points: Vec<Value> = Vec::new();
     let mut series_index: HashMap<String, usize> = HashMap::new();
