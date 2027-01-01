@@ -46,6 +46,8 @@ mod factory_api_reference;
 mod factory_api_root;
 #[path = "factory-public-origin.rs"]
 mod factory_public_origin;
+#[path = "parity/mod.rs"]
+pub(crate) mod parity;
 
 #[path = "factory-agent-skills.rs"]
 mod factory_agent_skills;

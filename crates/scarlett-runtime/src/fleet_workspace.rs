@@ -289,6 +289,14 @@ pub struct WorkspaceFence {
     read_only: bool,
 }
 
+impl Drop for WorkspaceFence {
+    fn drop(&mut self) {
+        for lock in &self._locks {
+            let _ = rustix_fs::flock(lock.as_fd(), FlockOperation::Unlock);
+        }
+    }
+}
+
 impl WorkspaceFence {
     pub fn checkout(&self) -> &Path {
         &self.checkout

@@ -48,6 +48,8 @@ pub(super) struct Active {
     pub state: State,
     pub context: Value,
     pub spaces: BTreeMap<u32, (String, String)>,
+    pub acquiring: BTreeSet<u32>,
+    pub readmit: bool,
     pub records_since_snapshot: usize,
     pub bytes_since_snapshot: usize,
 }
@@ -291,7 +293,12 @@ impl<P: Policy> Owner<P> {
                 .timers
                 .push((key, kind));
         }
-        for run in part.local.keys().chain(part.cold.keys()).take(remaining) {
+        let again = part
+            .active
+            .iter()
+            .filter(|(_, active)| active.readmit)
+            .map(|(run, _)| run);
+        for run in part.local.keys().chain(part.cold.keys()).chain(again).take(remaining) {
             inputs.entry(*run).or_default();
         }
         let fresh: Vec<_> = inputs
@@ -318,7 +325,11 @@ impl<P: Policy> Owner<P> {
         views: &mut BTreeMap<String, PolicyView>,
         pending: &mut Vec<Pending>,
     ) -> Result<(), sqlx::Error> {
-        if ready.events.is_empty() && ready.recheck.is_empty() && !ready.released {
+        if ready.events.is_empty()
+            && ready.recheck.is_empty()
+            && !ready.released
+            && !active.readmit
+        {
             return self.idle(part, run, active, &ready).await;
         }
         self.ensure_view(views, &active.project).await?;
@@ -391,7 +402,8 @@ impl<P: Policy> Owner<P> {
         pending: &mut Vec<Pending>,
     ) -> Result<(), sqlx::Error> {
         match prepared {
-            Ok(item) if item.save.records.is_empty() => {
+            Ok(mut item) if item.save.records.is_empty() => {
+                track_acquiring(&mut item.active, &item.save.scopes)?;
                 if acknowledge(
                     &self.pool,
                     &part.lease,
@@ -653,6 +665,7 @@ impl Partition {
             return Ok(());
         }
         assert!(!save.records.is_empty());
+        track_acquiring(&mut active, &save.scopes)?;
         let record_count = i64::try_from(save.records.len())
             .map_err(|_| sqlx::Error::Protocol("workflow sequence overflow".into()))?;
         active.lease.next_seq = active
@@ -693,6 +706,15 @@ impl Partition {
         self.active.insert(run, active);
         Ok(())
     }
+}
+
+fn track_acquiring(active: &mut Active, scopes: &[Scope]) -> Result<(), sqlx::Error> {
+    for row in scopes.iter().filter(|row| row.state == "acquiring") {
+        let scope = u32::try_from(row.id)
+            .map_err(|_| sqlx::Error::Protocol("invalid workspace scope".into()))?;
+        active.acquiring.insert(scope);
+    }
+    Ok(())
 }
 
 async fn acknowledge(
