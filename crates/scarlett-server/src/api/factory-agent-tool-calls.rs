@@ -1,10 +1,10 @@
 use super::{
-    Extension, HeaderMap, Method, Path, ProjectReads, REGISTRY_SNAPSHOT, Request, RequestAuth,
-    Response, StatusCode, StoredScope, Value, agent_detail, browser, create_workflow, direct_inbox,
-    factory_request_gate, factory_scarlett_task_tools, json, json_type_name, malformed_json,
-    native_json, not_found, registry, resolve_request_auth, root_not_expected, root_not_object,
-    route_gate_failure, save_workflow, serialized_read, snapshot_unavailable, workflow_management,
-    workspace_reads,
+    AGENT_BODY_LIMIT, Extension, HeaderMap, Method, Path, ProjectReads, REGISTRY_SNAPSHOT, Request,
+    RequestAuth, Response, StatusCode, StoredScope, Value, agent_detail, browser, create_workflow,
+    direct_inbox, factory_request_gate, factory_scarlett_task_tools, json, json_type_name,
+    malformed_json, native_json, not_found, registry, resolve_request_auth, root_not_expected,
+    root_not_object, route_gate_failure, save_workflow, serialized_read, snapshot_unavailable,
+    workflow_management, workspace_reads,
 };
 
 pub(in crate::units) fn listing_name(tool_id: &str) -> Option<&'static str> {
@@ -446,12 +446,12 @@ pub(in crate::units) async fn execute_agent_tool(
         Err(refused) => return *refused,
     };
     let (parts, body) = request.into_parts();
-    let bytes = match axum::body::to_bytes(body, 1_048_576).await {
+    let bytes = match axum::body::to_bytes(body, AGENT_BODY_LIMIT).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error": "Request body too large"}),
                 &parts.headers,
             );
         }

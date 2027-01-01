@@ -47,6 +47,7 @@ pub(super) use tool_calls::{
 mod builtins;
 #[path = "factory-agent-serialized-read.rs"]
 mod serialized_read;
+const AGENT_BODY_LIMIT: usize = 4_718_592;
 static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> = std::sync::LazyLock::new(builtins::registry);
 const COMMON_BINARIES: [&str; 20] = [
     "python", "python3", "node", "npm", "pnpm", "yarn", "bun", "git", "rg", "fd", "fdfind", "curl",
@@ -810,12 +811,12 @@ pub(super) async fn enhance_instructions(
         Err(refused) => return *refused,
     };
     let (parts, body) = request.into_parts();
-    let bytes = match axum::body::to_bytes(body, 1_048_576).await {
+    let bytes = match axum::body::to_bytes(body, AGENT_BODY_LIMIT).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error": "Request body too large"}),
                 &parts.headers,
             );
         }

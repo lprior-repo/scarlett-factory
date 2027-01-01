@@ -38,7 +38,8 @@ fn serialized_kit(active: &Value) -> Value {
             "id":"list-available-workflows",
             "description":"Finds workflows",
             "inputSchema":schema["inputSchema"],
-            "outputSchema":schema["outputSchema"]
+            "outputSchema":schema["outputSchema"],
+            "requireApproval":false
         }},
         "agents":{},
         "workflows":{},
@@ -213,7 +214,13 @@ async fn clone_returns_the_new_stored_agent() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let record = body.as_object_mut().ok_or("clone must be an object")?;
-    for generated in ["createdAt", "updatedAt", "resolvedVersionId"] {
+    assert_eq!(record["activeVersionId"], record["resolvedVersionId"]);
+    for generated in [
+        "createdAt",
+        "updatedAt",
+        "activeVersionId",
+        "resolvedVersionId",
+    ] {
         assert!(
             record
                 .remove(generated)
@@ -221,7 +228,51 @@ async fn clone_returns_the_new_stored_agent() -> TestResult {
             "{generated}"
         );
     }
-    assert_eq!(body, json!({"id":"kit-copy"}));
+    assert_eq!(
+        body,
+        json!({
+            "id":"kit-copy",
+            "name":"Kit copy",
+            "description":"Writes release notes",
+            "instructions":"Write release notes",
+            "metadata":{"copy":true},
+            "status":"published",
+            "visibility":"private",
+            "authorId":crate::units::factory_request_auth::LOCAL_USER_ID,
+            "favoriteCount":0,
+            "model":{"provider":"openai","name":"gpt-4o-mini"},
+            "modelList":[
+                {"id":"primary","provider":"openai","modelId":"gpt-4o-mini","modelVersion":"v2",
+                 "enabled":true,"maxRetries":0},
+                {"id":"backup","provider":"anthropic","modelId":"claude-3-5-haiku",
+                 "modelVersion":"v2","enabled":true,"maxRetries":1}
+            ],
+            "tools":{"list-available-workflows":{}},
+            "skillsFormat":null
+        })
+    );
+    let (status, conflict) = send(
+        &router,
+        Method::POST,
+        &format!("/api/agents/{KIT}/clone"),
+        Some(json!({"newId":"kit-copy"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    let (status, builtin) = send(
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/clone",
+        Some(json!({"newId":"code-copy"})),
+    )
+    .await?;
+    assert_eq!(
+        (status, builtin),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Agent configuration cannot be cloned"})
+        )
+    );
     let (status, missing) = send(
         &router,
         Method::POST,
@@ -270,6 +321,14 @@ async fn stored_agent_tools_are_described_and_executed() -> TestResult {
             ]})
         )
     );
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        &format!("{tool}/execute"),
+        Some(json!({"data":{},"padding":"x".repeat(1_100_000)})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
     for path in ["run-workflow", "nope"] {
         let (status, body) = send(
             &router,
@@ -540,7 +599,7 @@ async fn invalid_requests_name_the_field() -> TestResult {
 }
 
 #[tokio::test]
-async fn request_bodies_over_one_mebibyte_are_refused() -> TestResult {
+async fn request_bodies_over_the_limit_are_refused() -> TestResult {
     let fx = fixture().await?;
     let router = router(&fx);
     seed_kit(&router).await?;
@@ -557,14 +616,14 @@ async fn request_bodies_over_one_mebibyte_are_refused() -> TestResult {
             &router,
             Method::POST,
             &format!("/api/agents/{KIT}/{path}"),
-            Some(json!({"padding":"x".repeat(1_048_576)})),
+            Some(json!({"padding":"x".repeat(4_718_592)})),
         )
         .await?;
         assert_eq!(
             (status, answer),
             (
-                StatusCode::BAD_REQUEST,
-                json!({"error":"Invalid request body","issues":[{"field":"body","message":"Invalid request body"}]})
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error":"Request body too large"})
             ),
             "{path}"
         );
