@@ -111,6 +111,7 @@ mod unapplied_gap;
 mod version_release;
 mod wait_race;
 mod waits;
+mod wide_effects;
 mod workspaces;
 
 pub struct Db {
