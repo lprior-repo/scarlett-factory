@@ -32,7 +32,7 @@ impl FromRequest<RunsState> for Call {
 }
 
 impl Call {
-    pub async fn admit(&self, capability: Capability) -> Result<Scope, ApiError> {
+    pub async fn admit(&mut self, capability: Capability) -> Result<Scope, ApiError> {
         admit(self.caller.as_ref(), &self.parts, capability).await
     }
 
