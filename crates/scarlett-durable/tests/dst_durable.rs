@@ -13,7 +13,7 @@ use scarlett_durable::vqueues::{
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Barrier, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 struct Rng(u64);
 impl Rng {
     fn new(seed: u64) -> Self {
@@ -282,36 +282,22 @@ fn journal_replay_randomized_exact_mismatch_and_ledger() {
         IdempotencyDecision::Execute
     );
 }
-struct ReadyWake;
-impl std::task::Wake for ReadyWake {
-    fn wake(self: Arc<Self>) {}
-}
-fn run_ready<F: std::future::Future>(future: F) -> F::Output {
-    let waker = std::task::Waker::from(Arc::new(ReadyWake));
-    let mut context = std::task::Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
-    match std::future::Future::poll(future.as_mut(), &mut context) {
-        std::task::Poll::Ready(output) => output,
-        std::task::Poll::Pending => panic!("due timer unexpectedly pending"),
-    }
-}
 #[test]
 fn timer_queue_randomized_out_of_order_firing_is_monotonic() {
     for seed in 0..3 {
         let mut rng = Rng::new(seed + 80);
         let mut order = (0..24u64).collect::<Vec<_>>();
         rng.shuffle(&mut order);
-        let base = SystemTime::UNIX_EPOCH;
-        let now = base + Duration::from_secs(1);
+        let base = Instant::now();
         let mut queue = TimerQueue::new();
         for offset in order {
-            queue.sleep_until(base + Duration::from_millis(offset), offset + 100);
+            assert!(queue.sleep_until(base + Duration::from_millis(offset), offset + 100));
         }
-        let mut previous = SystemTime::UNIX_EPOCH;
+        let mut previous = base;
         for offset in 0..24u64 {
-            let entry = run_ready(queue.await_timer_with_now(|| now));
-            let at = entry.sleep_until();
-            assert_eq!(at, base + Duration::from_millis(offset));
+            let at = base + Duration::from_millis(offset);
+            let entry = queue.pop_ready(at).expect("ready timer");
+            assert_eq!(entry.sleep_until(), at);
             assert!(previous <= at);
             assert_eq!(entry.into_inner(), offset + 100);
             previous = at;
