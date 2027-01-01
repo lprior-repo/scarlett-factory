@@ -1,0 +1,13 @@
+fabro-api:GET /install/github/app/redirect | pending | install | docs/public/api-reference/fabro-api.yaml:488 | completeInstallGithubAppRedirect | - | -
+fabro-api:GET /install/session | pending | install | docs/public/api-reference/fabro-api.yaml:89 | getInstallSession | - | -
+fabro-api:POST /install/finish | pending | install | docs/public/api-reference/fabro-api.yaml:528 | finishInstall | - | -
+fabro-api:POST /install/github/app/manifest | pending | install | docs/public/api-reference/fabro-api.yaml:449 | createInstallGithubAppManifest | - | -
+fabro-api:POST /install/github/token/test | pending | install | docs/public/api-reference/fabro-api.yaml:375 | testInstallGithubToken | - | -
+fabro-api:POST /install/llm/test | pending | install | docs/public/api-reference/fabro-api.yaml:115 | testInstallLlmCredentials | - | -
+fabro-api:POST /install/object-store/test | pending | install | docs/public/api-reference/fabro-api.yaml:227 | testInstallObjectStore | - | -
+fabro-api:POST /install/sandbox/test | pending | install | docs/public/api-reference/fabro-api.yaml:301 | testInstallSandbox | - | -
+fabro-api:PUT /install/github/token | pending | install | docs/public/api-reference/fabro-api.yaml:414 | putInstallGithubToken | - | -
+fabro-api:PUT /install/llm | pending | install | docs/public/api-reference/fabro-api.yaml:154 | putInstallLlm | - | -
+fabro-api:PUT /install/object-store | pending | install | docs/public/api-reference/fabro-api.yaml:266 | putInstallObjectStore | - | -
+fabro-api:PUT /install/sandbox | pending | install | docs/public/api-reference/fabro-api.yaml:340 | putInstallSandbox | - | -
+fabro-api:PUT /install/server | pending | install | docs/public/api-reference/fabro-api.yaml:192 | putInstallServer | - | -

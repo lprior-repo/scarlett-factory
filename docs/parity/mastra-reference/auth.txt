@@ -1,0 +1,11 @@
+mastra-reference:https://mastra.ai/reference/auth/auth0 | pending | auth | parity/source/mastra-reference.md:52 | Auth0 | - | -
+mastra-reference:https://mastra.ai/reference/auth/better-auth | pending | auth | parity/source/mastra-reference.md:53 | Better Auth | - | -
+mastra-reference:https://mastra.ai/reference/auth/clerk | pending | auth | parity/source/mastra-reference.md:54 | Clerk | - | -
+mastra-reference:https://mastra.ai/reference/auth/fga | pending | auth | parity/source/mastra-reference.md:55 | Fine-Grained Authorization | - | -
+mastra-reference:https://mastra.ai/reference/auth/firebase | pending | auth | parity/source/mastra-reference.md:56 | Firebase | - | -
+mastra-reference:https://mastra.ai/reference/auth/google | pending | auth | parity/source/mastra-reference.md:57 | Google | - | -
+mastra-reference:https://mastra.ai/reference/auth/jwt | pending | auth | parity/source/mastra-reference.md:58 | JSON Web Token | - | -
+mastra-reference:https://mastra.ai/reference/auth/neon | pending | auth | parity/source/mastra-reference.md:59 | Neon | - | -
+mastra-reference:https://mastra.ai/reference/auth/okta | pending | auth | parity/source/mastra-reference.md:60 | Okta | - | -
+mastra-reference:https://mastra.ai/reference/auth/supabase | pending | auth | parity/source/mastra-reference.md:61 | Supabase | - | -
+mastra-reference:https://mastra.ai/reference/auth/workos | pending | auth | parity/source/mastra-reference.md:62 | WorkOS | - | -
