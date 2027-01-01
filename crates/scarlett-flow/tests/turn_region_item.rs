@@ -142,6 +142,7 @@ fn copied_region_preserves_item_index_pairing_and_waits_for_both_exits() -> Resu
     exit.join = Join::All;
     exit.groups = vec![Group::first(vec![EdgeId::new(2)])];
     let mut collector = Node::new("collector");
+    collector.fresh_workspace = true;
     collector.join = Join::All;
     let graph = Graph {
         nodes: vec![fan, work, exit, collector],
