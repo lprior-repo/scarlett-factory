@@ -176,6 +176,9 @@ pub(super) async fn apply_batch(
     assert!(batch.len() <= 512);
     let (runs, ids) = collect_acknowledgements(batch)?;
     apply_acknowledgements(tx, runs, ids).await?;
+    for (lease, save) in batch {
+        super::rejections::record_in(tx, lease.run_id, lease.execution, &save.rejected).await?;
+    }
     wake_terminal_parents(tx, batch).await
 }
 
