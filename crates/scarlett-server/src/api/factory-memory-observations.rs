@@ -10,6 +10,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
+use scarlett_runtime::pg::memory_api::MemoryScope;
 use sqlx::PgPool;
 use std::time::Duration;
 
@@ -18,9 +19,11 @@ type Query = [QueryPair];
 struct Scope<'a> {
     resource: &'a str,
     thread: Option<&'a str>,
+    memory: &'a MemoryScope,
 }
 
 fn scope<'a>(
+    memory: &'a MemoryScope,
     agent: Option<&str>,
     resource: Option<&'a str>,
     thread: Option<&'a str>,
@@ -53,6 +56,7 @@ fn scope<'a>(
     Ok(Scope {
         resource,
         thread: thread.filter(|id| !id.is_empty()),
+        memory,
     })
 }
 
@@ -98,8 +102,8 @@ async fn records(
     let key = scarlett_runtime::pg::om_record::lookup_key(scope.thread, scope.resource);
     let sql = format!(
         r#"{RECORD_COLUMNS}
-        WHERE "lookupKey"=$1 AND "resourceId"=$2 AND "threadId" IS NOT DISTINCT FROM $3::text
-          AND ($3 IS NULL OR EXISTS (SELECT FROM scarlett_threads WHERE id=$3 AND "resourceId"=$2))
+        WHERE "lookupKey"=$1 AND "resourceId"=$2 AND "threadId" IS NOT DISTINCT FROM $3::text AND org_id=$8 AND project_id=$9
+          AND ($3 IS NULL OR EXISTS (SELECT FROM scarlett_threads WHERE id=$3 AND "resourceId"=$2 AND org_id=$8 AND project_id=$9))
           AND ($4::timestamptz IS NULL OR "createdAtZ">=$4) AND ($5::timestamptz IS NULL OR "createdAtZ"<=$5)
         ORDER BY "generationCount" DESC, "createdAt" ASC, id ASC LIMIT $6 OFFSET $7"#
     );
@@ -111,13 +115,16 @@ async fn records(
         .bind(history.and_then(|h| h.to))
         .bind(history.map_or(1, |h| h.limit))
         .bind(history.map_or(0, |h| h.offset))
+        .bind(scope.memory.org_id())
+        .bind(scope.memory.project_id())
         .fetch_all(pool)
         .await?;
     rows.iter().map(project).collect()
 }
 
-pub(super) async fn get(pool: &PgPool, query: &Query, headers: &HeaderMap) -> Response {
+pub(super) async fn get(pool: &PgPool, memory: &MemoryScope, query: &Query, headers: &HeaderMap) -> Response {
     let scope = match scope(
+        memory,
         value(query, "agentId"),
         value(query, "resourceId"),
         value(query, "threadId"),
@@ -147,7 +154,7 @@ pub(super) async fn get(pool: &PgPool, query: &Query, headers: &HeaderMap) -> Re
     native_json(StatusCode::OK, result, headers)
 }
 
-pub(super) async fn buffer(pool: &PgPool, body: &Value, headers: &HeaderMap) -> Response {
+pub(super) async fn buffer(pool: &PgPool, memory: &MemoryScope, body: &Value, headers: &HeaderMap) -> Response {
     for field in ["agentId", "resourceId", "threadId"] {
         if body.get(field).is_some_and(|value| !value.is_string())
             || field == "agentId" && body.get(field).is_none()
@@ -160,6 +167,7 @@ pub(super) async fn buffer(pool: &PgPool, body: &Value, headers: &HeaderMap) -> 
         }
     }
     let scope = match scope(
+        memory,
         body["agentId"].as_str(),
         body["resourceId"].as_str(),
         body["threadId"].as_str(),
@@ -192,7 +200,7 @@ const SEARCH: &str = r#"WITH message_docs AS MATERIALIZED (
     SELECT m.id,m.thread_id,m.role,m."createdAtZ",m."createdAt",m."resourceId",
         public.scarlett_message_content(m.content) AS content_doc
     FROM scarlett_messages m
-    WHERE m."resourceId"=$1 AND ($2::text IS NULL OR m.thread_id=$2)
+    WHERE m."resourceId"=$1 AND ($2::text IS NULL OR m.thread_id=$2) AND m.org_id=$5 AND m.project_id=$6
 ), messages AS (
     SELECT d.id,d.thread_id,d.role,coalesce(nullif(t.title,''),d.thread_id) AS title,
         coalesce(d."createdAtZ",d."createdAt" AT TIME ZONE 'UTC') AS stamp,
@@ -202,7 +210,7 @@ const SEARCH: &str = r#"WITH message_docs AS MATERIALIZED (
                 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.content_doc->'parts')='array' THEN d.content_doc->'parts' ELSE '[]'::jsonb END)
                     WITH ORDINALITY AS part(p,n) WHERE p->>'type'='text' ORDER BY n LIMIT 1),'')
             ELSE '' END AS content
-    FROM message_docs d JOIN scarlett_threads t ON t.id=d.thread_id AND t."resourceId"=d."resourceId"
+    FROM message_docs d JOIN scarlett_threads t ON t.id=d.thread_id AND t."resourceId"=d."resourceId" AND t.org_id=$5 AND t.project_id=$6
 ), contextual AS (
     SELECT *,jsonb_build_object('id',id,'role',role,'content',content,'createdAt',stamp) AS item FROM messages
 ), ranked AS (
@@ -213,7 +221,7 @@ const SEARCH: &str = r#"WITH message_docs AS MATERIALIZED (
     'before',COALESCE(before_items,'[]'::jsonb),'after',COALESCE(after_items,'[]'::jsonb)))
     FROM ranked WHERE strpos(lower(content),lower($3))>0 ORDER BY stamp DESC,id DESC LIMIT $4"#;
 
-pub(super) async fn search(pool: &PgPool, query: &Query, headers: &HeaderMap) -> Response {
+pub(super) async fn search(pool: &PgPool, memory: &MemoryScope, query: &Query, headers: &HeaderMap) -> Response {
     let Some(text) = value(query, "searchQuery").filter(|s| !s.is_empty() && s.len() <= 4096)
     else {
         return invalid_query_field(headers, "searchQuery");
@@ -244,7 +252,9 @@ pub(super) async fn search(pool: &PgPool, query: &Query, headers: &HeaderMap) ->
         .bind(resource)
         .bind(thread)
         .bind(text)
-        .bind(limit);
+        .bind(limit)
+        .bind(memory.org_id())
+        .bind(memory.project_id());
     let result = async {
         let mut tx = pool.begin().await?;
         sqlx::query("SET LOCAL statement_timeout = '4s'")

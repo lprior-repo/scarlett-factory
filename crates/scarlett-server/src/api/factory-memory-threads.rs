@@ -1,6 +1,7 @@
 use super::*;
 pub(super) async fn create_thread(
     pool: &PgPool,
+    scope: &MemoryScope,
     agent_id: &str,
     body: &Value,
     headers: &axum::http::HeaderMap,
@@ -16,8 +17,9 @@ pub(super) async fn create_thread(
     let thread_id = json_string(body, "threadId").map_or_else(generated_thread_id, str::to_owned);
     let title = json_string(body, "title").map_or("", |title| title);
     let metadata = body.get("metadata").unwrap_or(&Value::Null);
-    let result = scarlett_memory::create_thread(
+    let result = memory_api::create_thread(
         pool,
+        scope,
         NewThread {
             id: &thread_id,
             resource_id,
@@ -33,6 +35,7 @@ pub(super) async fn create_thread(
             {
                 object.remove("metadata");
             }
+            sanitize_thread(&mut thread);
             native_json(StatusCode::OK, thread, headers)
         }
         Ok(None) => resource_forbidden(headers),
@@ -48,6 +51,7 @@ fn generated_thread_id() -> String {
 
 pub(super) async fn update_thread(
     pool: &PgPool,
+    scope: &MemoryScope,
     agent_id: &str,
     thread_id: &str,
     query: &[QueryPair],
@@ -70,9 +74,11 @@ pub(super) async fn update_thread(
         Err(_) => return storage_failure(headers),
     };
     let existing_resource = match sqlx::query_scalar::<_, String>(
-        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR UPDATE"#,
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
     )
     .bind(thread_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
     .fetch_optional(&mut *transaction)
     .await
     {
@@ -88,7 +94,7 @@ pub(super) async fn update_thread(
     let result = sqlx::query_scalar::<_, Value>(
         r#"UPDATE scarlett_threads SET title=COALESCE($2,title), metadata=CASE WHEN $3::boolean THEN $4::jsonb ELSE metadata END,
              "updatedAt"=NOW(), "updatedAtZ"=NOW()
-           WHERE id=$1 AND "resourceId"=$5
+           WHERE id=$1 AND "resourceId"=$5 AND org_id=$6 AND project_id=$7
            RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char(COALESCE("updatedAtZ", "updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))"#,
     )
     .bind(thread_id)
@@ -96,16 +102,14 @@ pub(super) async fn update_thread(
     .bind(body.get("metadata").is_some())
     .bind(metadata)
     .bind(&existing_resource)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
     .fetch_optional(&mut *transaction)
     .await;
     match result {
         Ok(Some(mut thread)) => match transaction.commit().await {
             Ok(()) => {
-                if !thread["metadata"].is_object()
-                    && let Some(object) = thread.as_object_mut()
-                {
-                    object.remove("metadata");
-                }
+                sanitize_thread(&mut thread);
                 native_json(StatusCode::OK, thread, headers)
             }
             Err(_) => storage_failure(headers),
@@ -117,6 +121,7 @@ pub(super) async fn update_thread(
 
 pub(super) async fn delete_thread(
     pool: &PgPool,
+    scope: &MemoryScope,
     thread_id: &str,
     owner: Option<&str>,
     headers: &axum::http::HeaderMap,
@@ -126,22 +131,28 @@ pub(super) async fn delete_thread(
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await?;
         let deleted = sqlx::query(
-            r#"DELETE FROM scarlett_threads WHERE id=$1 AND ($2::text IS NULL OR "resourceId"=$2)"#,
+            r#"DELETE FROM scarlett_threads WHERE id=$1 AND ($2::text IS NULL OR "resourceId"=$2) AND org_id=$3 AND project_id=$4"#,
         )
         .bind(thread_id)
         .bind(owner)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .execute(&mut *transaction)
         .await?
         .rows_affected();
         if deleted == 0 && owner.is_some() {
             return Ok(false);
         }
-        sqlx::query("DELETE FROM scarlett_messages WHERE thread_id=$1")
+        sqlx::query("DELETE FROM scarlett_messages WHERE thread_id=$1 AND org_id=$2 AND project_id=$3")
             .bind(thread_id)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
             .execute(&mut *transaction)
             .await?;
-        sqlx::query(r#"DELETE FROM scarlett_thread_state WHERE "threadId"=$1"#)
+        sqlx::query(r#"DELETE FROM scarlett_thread_state WHERE "threadId"=$1 AND org_id=$2 AND project_id=$3"#)
             .bind(thread_id)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await?;
@@ -176,6 +187,7 @@ fn transfer_body_issues(body: &Value) -> Option<Vec<Value>> {
 
 pub(super) async fn transfer_thread(
     pool: &PgPool,
+    scope: &MemoryScope,
     thread_id: &str,
     body: &Value,
     headers: &axum::http::HeaderMap,
@@ -192,9 +204,11 @@ pub(super) async fn transfer_thread(
     let result = async {
         let mut transaction = pool.begin().await.map_err(|_| ())?;
         let source_resource = sqlx::query_scalar::<_, String>(
-            r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR UPDATE"#,
+            r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
         )
         .bind(thread_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .fetch_optional(&mut *transaction)
         .await
         .map_err(|_| ())?;
@@ -202,26 +216,32 @@ pub(super) async fn transfer_thread(
             return Ok::<Option<Value>, ()>(None);
         };
         let thread = sqlx::query_scalar::<_, Value>(
-            r#"UPDATE scarlett_threads SET "resourceId"=$2, "updatedAt"=NOW(), "updatedAtZ"=NOW() WHERE id=$1
+            r#"UPDATE scarlett_threads SET "resourceId"=$2, "updatedAt"=NOW(), "updatedAtZ"=NOW() WHERE id=$1 AND org_id=$3 AND project_id=$4
                RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")"#,
         )
         .bind(thread_id)
         .bind(resource_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .fetch_one(&mut *transaction)
         .await
         .map_err(|_| ())?;
-        sqlx::query(r#"UPDATE scarlett_messages SET "resourceId"=$1 WHERE thread_id=$2 AND "resourceId"=$3"#)
+        sqlx::query(r#"UPDATE scarlett_messages SET "resourceId"=$1 WHERE thread_id=$2 AND "resourceId"=$3 AND org_id=$4 AND project_id=$5"#)
             .bind(resource_id)
             .bind(thread_id)
             .bind(&source_resource)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
             .execute(&mut *transaction)
             .await
             .map_err(|_| ())?;
         sqlx::query(r#"UPDATE scarlett_observational_memory SET "resourceId"=$1
-            WHERE scope='thread' AND "threadId"=$2 AND "resourceId"=$3"#)
+            WHERE scope='thread' AND "threadId"=$2 AND "resourceId"=$3 AND org_id=$4 AND project_id=$5"#)
             .bind(resource_id)
             .bind(thread_id)
             .bind(&source_resource)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
             .execute(&mut *transaction)
             .await
             .map_err(|_| ())?;
@@ -230,7 +250,10 @@ pub(super) async fn transfer_thread(
     }
     .await;
     match result {
-        Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
+        Ok(Some(mut thread)) => {
+            sanitize_thread(&mut thread);
+            native_json(StatusCode::OK, thread, headers)
+        }
         Ok(None) => thread_not_found(headers),
         Err(()) => storage_failure(headers),
     }
@@ -261,9 +284,12 @@ fn clone_body_issues(body: &Value) -> Option<Vec<Value>> {
     if let Some(options) = body.get("options") {
         if let Some(options_object) = options.as_object() {
             for key in options_object.keys().filter(|key| {
-                !["messageLimit", "contextWindowOnly", "messageFilter"].contains(&key.as_str())
+                !["messageLimit", "contextWindowOnly", "messageFilter", "includeObservationalMemory"].contains(&key.as_str())
             }) {
                 issues.push(json!({"field":format!("options.{key}"),"message":"Unrecognized key"}));
+            }
+            if options.get("includeObservationalMemory").is_some_and(|value| !value.is_boolean()) {
+                issues.push(json!({"field":"options.includeObservationalMemory","message":"Expected a boolean"}));
             }
             if options.get("messageLimit").is_some_and(|value| {
                 value.as_f64().is_none_or(|limit| {
@@ -323,6 +349,7 @@ fn clone_body_issues(body: &Value) -> Option<Vec<Value>> {
 
 pub(super) async fn clone_thread(
     pool: &PgPool,
+    scope: &MemoryScope,
     thread_id: &str,
     owner: Option<&str>,
     body: &Value,
@@ -357,19 +384,25 @@ pub(super) async fn clone_thread(
     let result = async {
         let mut transaction = pool.begin().await.map_err(|_| ())?;
         let source_resource = sqlx::query_scalar::<_, String>(
-            r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 AND ($2::text IS NULL OR "resourceId"=$2) FOR SHARE"#,
+            r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 AND ($2::text IS NULL OR "resourceId"=$2) AND org_id=$3 AND project_id=$4 FOR SHARE"#,
         )
         .bind(thread_id)
         .bind(owner)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .fetch_optional(&mut *transaction)
         .await
         .map_err(|_| ())?;
         let Some(source_resource) = source_resource else {
             return Ok::<Option<Value>, ()>(None);
         };
-        let observation = super::clone_om::active_thread_om_snapshot(
-            &mut transaction, thread_id, &source_resource,
-        ).await.map_err(|_| ())?;
+        let observation = if options["includeObservationalMemory"].as_bool() == Some(true) {
+            super::clone_om::active_thread_om_snapshot(
+                &mut transaction, scope, thread_id, &source_resource,
+            ).await.map_err(|_| ())?
+        } else {
+            None
+        };
         let context_watermark = if options["contextWindowOnly"].as_bool() == Some(true) {
             observation.as_ref().and_then(|record| record.last_observed_at_ms)
                 .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
@@ -381,7 +414,7 @@ pub(super) async fn clone_thread(
                    SELECT m.id AS old_id, m.thread_id, m.content, m.role, m.type,
                           m."createdAt", m."createdAtZ"
                    FROM scarlett_messages m
-                   WHERE m.thread_id=$1 AND m."resourceId"=$2
+                   WHERE m.thread_id=$1 AND m."resourceId"=$2 AND m.org_id=$12 AND m.project_id=$13
                      AND ($7::text[] IS NULL OR cardinality($7::text[])=0 OR m.id=ANY($7))
                      AND ($8::timestamptz IS NULL OR COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC') >= $8)
                      AND ($9::timestamptz IS NULL OR COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC') <= $9)
@@ -392,20 +425,20 @@ pub(super) async fn clone_thread(
                    SELECT old_id,gen_random_uuid()::text AS new_id,thread_id,content,role,type,"createdAt","createdAtZ"
                    FROM selected
                ), new_thread AS (
-                   INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ")
+                   INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id)
                    SELECT $3,COALESCE($4,$2),COALESCE(NULLIF($5,''),'Clone of ' || source.title),
                      CASE WHEN jsonb_typeof(source.metadata->'workingMemory')='string'
                        THEN jsonb_build_object('workingMemory',source.metadata->'workingMemory')
                        ELSE '{}'::jsonb END || COALESCE($6,'{}'::jsonb) || jsonb_build_object('clone',jsonb_build_object(
                        'sourceThreadId',$1,'clonedAt',NOW(),
                        'lastMessageId',(SELECT old_id FROM copied ORDER BY COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC') DESC,old_id DESC LIMIT 1)
-                     )),NOW(),NOW(),NOW(),NOW()
-                   FROM scarlett_threads source WHERE source.id=$1
+                     )),NOW(),NOW(),NOW(),NOW(),$12,$13
+                   FROM scarlett_threads source WHERE source.id=$1 AND source.org_id=$12 AND source.project_id=$13
                    RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,
                        'createdAt',"createdAtZ",'updatedAt',"updatedAtZ") AS thread
                ), inserted AS (
-                   INSERT INTO scarlett_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
-                   SELECT copied.new_id,$3,copied.content,copied.role,copied.type,copied."createdAt",copied."createdAtZ",COALESCE($4,$2)
+                   INSERT INTO scarlett_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId",org_id,project_id)
+                   SELECT copied.new_id,$3,copied.content,copied.role,copied.type,copied."createdAt",copied."createdAtZ",COALESCE($4,$2),$12,$13
                    FROM copied CROSS JOIN new_thread
                    RETURNING id
                )
@@ -435,15 +468,18 @@ pub(super) async fn clone_thread(
         .bind(end_date)
         .bind(message_limit)
         .bind(context_watermark)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .fetch_optional(&mut *transaction)
         .await
         .map_err(|_| ())?;
         if let Some(value) = cloned.as_mut().and_then(Value::as_object_mut) {
             let id_map = value.remove("idMap").ok_or(())?;
             if let Some(observation) = observation {
-                super::clone_om::clone_active_thread_om(
-                    &mut transaction,
-                    &observation,
+                    super::clone_om::clone_active_thread_om(
+                        &mut transaction,
+                        scope,
+                        &observation,
                     &new_id,
                     json_string(body, "resourceId").unwrap_or(&source_resource),
                     &id_map,
@@ -475,6 +511,9 @@ pub(super) async fn clone_thread(
                         object.remove("type");
                     }
                 }
+            }
+            if let Some(thread) = cloned.get_mut("thread") {
+                sanitize_thread(thread);
             }
             native_json(StatusCode::OK, cloned, headers)
         }

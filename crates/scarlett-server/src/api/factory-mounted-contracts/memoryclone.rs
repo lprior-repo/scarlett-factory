@@ -53,7 +53,7 @@ async fn seed_message(
 async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutating_source()
 -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         SOURCE_THREAD,
@@ -219,7 +219,7 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
 #[tokio::test]
 async fn mounted_memory_thread_clone_applies_context_message_filters_and_limit() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         "mounted-memoryclone-options-source",
@@ -349,7 +349,7 @@ async fn mounted_memory_thread_clone_applies_context_message_filters_and_limit()
 async fn mounted_memory_thread_clone_rejects_unknown_options_and_invalid_resource_id() -> TestResult
 {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         "mounted-memoryclone-validation-source",
@@ -422,7 +422,7 @@ async fn mounted_memory_thread_clone_rejects_unknown_options_and_invalid_resourc
 async fn mounted_memory_thread_transfer_moves_history_and_leaves_other_threads_untouched()
 -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = memory_router(&fx).await?;
     seed_thread(
         &fx.pool,
         "mounted-memoryclone-transfer",

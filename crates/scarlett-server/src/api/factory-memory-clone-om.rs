@@ -1,5 +1,6 @@
 use serde_json::Value;
 use sqlx::{Postgres, Row, Transaction};
+use scarlett_runtime::pg::memory_api::MemoryScope;
 
 const OM_TABLE: &str = "\"public\".\"scarlett_observational_memory\"";
 
@@ -11,6 +12,7 @@ pub(super) struct ActiveThreadOmSnapshot {
 
 pub(super) async fn active_thread_om_snapshot(
     transaction: &mut Transaction<'_, Postgres>,
+    scope: &MemoryScope,
     source_thread_id: &str,
     source_resource_id: &str,
 ) -> Result<Option<ActiveThreadOmSnapshot>, sqlx::Error> {
@@ -18,7 +20,7 @@ pub(super) async fn active_thread_om_snapshot(
         r#"SELECT id,
              FLOOR(EXTRACT(EPOCH FROM "lastObservedAtZ") * 1000)::bigint AS last_observed_at_ms
            FROM {OM_TABLE}
-           WHERE scope='thread' AND "threadId"=$1 AND "resourceId"=$2
+           WHERE scope='thread' AND "threadId"=$1 AND "resourceId"=$2 AND org_id=$3 AND project_id=$4
              AND "supersededBy" IS NULL
            ORDER BY "generationCount" DESC, "createdAt" ASC, id ASC
            LIMIT 1 FOR SHARE"#
@@ -26,6 +28,8 @@ pub(super) async fn active_thread_om_snapshot(
     let row = sqlx::query(&query)
         .bind(source_thread_id)
         .bind(source_resource_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .fetch_optional(&mut **transaction)
         .await?;
     row.map(|row| {
@@ -39,6 +43,7 @@ pub(super) async fn active_thread_om_snapshot(
 
 pub(super) async fn clone_active_thread_om(
     transaction: &mut Transaction<'_, Postgres>,
+    scope: &MemoryScope,
     snapshot: &ActiveThreadOmSnapshot,
     target_thread_id: &str,
     target_resource_id: &str,
@@ -57,7 +62,7 @@ pub(super) async fn clone_active_thread_om(
              "reflectedObservationLineCount", "bufferedObservationChunks",
              "isBufferingObservation", "isBufferingReflection", "isObserving", "isReflecting",
              "lastBufferedAtTokens", "lastBufferedAtTime", "lastBufferedAtTimeZ", metadata,
-             "createdAt", "createdAtZ", "updatedAt", "updatedAtZ"
+             "createdAt", "createdAtZ", "updatedAt", "updatedAtZ", org_id, project_id
            )
            SELECT gen_random_uuid()::text, 'thread:' || $2, 'thread', $3, $2,
              source."activeObservations", source."activeObservationsPendingUpdate",
@@ -91,15 +96,17 @@ pub(super) async fn clone_active_thread_om(
              ) ELSE NULL END,
              FALSE, FALSE, FALSE, FALSE,
              source."lastBufferedAtTokens", source."lastBufferedAtTime", source."lastBufferedAtTimeZ", source.metadata,
-             NOW(), NOW(), NOW(), NOW()
+             NOW(), NOW(), NOW(), NOW(), $5, $6
            FROM {OM_TABLE} AS source
-           WHERE source.id=$1 AND source.scope='thread' AND source."supersededBy" IS NULL"#
+           WHERE source.id=$1 AND source.scope='thread' AND source."supersededBy" IS NULL AND source.org_id=$5 AND source.project_id=$6"#
     );
     sqlx::query(&query)
         .bind(&snapshot.id)
         .bind(target_thread_id)
         .bind(target_resource_id)
         .bind(message_id_map)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
         .execute(&mut **transaction)
         .await?;
     Ok(())
