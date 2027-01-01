@@ -175,8 +175,7 @@ async fn initialize(
     for table in ["factory_deferred_decisions", "factory_pending_starts"] {
         ensure_claim_generation_column(&mut transaction, table).await?;
     }
-    ensure_manual_run_receipt_columns(&mut transaction).await?;
-    ensure_workspace_operation_timeout_numeric(&mut transaction).await?;
+    ensure_column_upgrades(&mut transaction).await?;
     scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::run_start::lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
@@ -203,6 +202,8 @@ async fn initialize(
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
+    scarlett_runtime::flow::store::schema::install_in(&mut transaction).await?;
+    api_additive::install(&mut transaction).await?;
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
             "authorId" text NOT NULL, "providerId" text NOT NULL, "connectionId" text NOT NULL,
@@ -400,6 +401,13 @@ async fn ensure_claim_generation_column(
     Ok(())
 }
 
+async fn ensure_column_upgrades(
+    transaction: &mut Transaction<'_, Postgres>,
+) -> Result<(), sqlx::Error> {
+    ensure_manual_run_receipt_columns(transaction).await?;
+    ensure_workspace_operation_timeout_numeric(transaction).await
+}
+
 async fn ensure_manual_run_receipt_columns(
     tx: &mut Transaction<'_, Postgres>,
 ) -> Result<(), sqlx::Error> {
@@ -533,6 +541,8 @@ async fn apply(
     Ok(())
 }
 
+#[path = "factory-fresh-schema/api_additive.rs"]
+mod api_additive;
 #[path = "factory-fresh-schema/ledger.rs"]
 mod ledger;
 #[path = "factory-fresh-schema/rename.rs"]
