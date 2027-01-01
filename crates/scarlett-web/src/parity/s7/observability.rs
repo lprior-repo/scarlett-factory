@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use super::client::{RequestError, get};
-use super::common::{Empty, Retry, go};
+use super::common::{Empty, ReadFailure, go};
 use super::mastra_model::{Pagination, Trace, TracePage};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,10 +19,7 @@ pub struct ObservabilityFilters {
 
 impl ObservabilityFilters {
     pub fn path(&self, per_page: u64) -> String {
-        let mut query = vec![
-            format!("page={}", self.page),
-            format!("perPage={per_page}"),
-        ];
+        let mut query = vec![format!("page={}", self.page), format!("perPage={per_page}")];
         for (key, value) in [
             ("entityType", &self.entity_type),
             ("entityId", &self.entity_id),
@@ -36,7 +33,10 @@ impl ObservabilityFilters {
             }
         }
         if !self.search.trim().is_empty() {
-            query.push(format!("search={}", super::client::encode(self.search.trim())));
+            query.push(format!(
+                "search={}",
+                super::client::encode(self.search.trim())
+            ));
         }
         format!("/api/observability/traces?{}", query.join("&"))
     }
@@ -58,6 +58,35 @@ struct FilterState {
     page: u64,
 }
 
+impl FilterState {
+    fn query(&self) -> ObservabilityFilters {
+        ObservabilityFilters {
+            search: self.search.clone(),
+            entity_type: (!self.entity_type.is_empty()).then(|| self.entity_type.clone()),
+            entity_id: (!self.entity_id.is_empty()).then(|| self.entity_id.clone()),
+            span_name: (!self.span_name.is_empty()).then(|| self.span_name.clone()),
+            date_from: (!self.date_from.is_empty()).then(|| self.date_from.clone()),
+            date_to: (!self.date_to.is_empty()).then(|| self.date_to.clone()),
+            environment: (!self.environment.is_empty()).then(|| self.environment.clone()),
+            page: self.page,
+        }
+    }
+
+    fn submitted(&self) -> Self {
+        Self {
+            page: 0,
+            ..self.clone()
+        }
+    }
+
+    fn at_page(&self, page: u64) -> Self {
+        Self {
+            page,
+            ..self.clone()
+        }
+    }
+}
+
 #[component]
 pub fn ObservabilityTraces() -> Element {
     let mut filters = use_signal(FilterState::default);
@@ -66,7 +95,7 @@ pub fn ObservabilityTraces() -> Element {
         main { class: "s7-observability",
             h1 { "Observability" }
             p { "Traces across every instrumented Mastra entity." }
-            form { class: "s7-trace-filters", onsubmit: move |event| { event.prevent_default(); applied.set(filters.peek().clone()); },
+            form { class: "s7-trace-filters", onsubmit: move |event| { event.prevent_default(); applied.set(filters.peek().submitted()); },
                 label { r#for: "s7-trace-search", "Search" }
                 input { id: "s7-trace-search", r#type: "search", value: "{filters.read().search}", oninput: move |event| filters.write().search = event.value() }
                 label { r#for: "s7-entity-type", "Entity type" }
@@ -83,34 +112,25 @@ pub fn ObservabilityTraces() -> Element {
                 input { id: "s7-environment", value: "{filters.read().environment}", oninput: move |event| filters.write().environment = event.value() }
                 button { r#type: "submit", "Filter" }
             }
-            TraceResults { filters: applied.read().clone() }
+            TraceResults { filters: applied.read().clone(), on_page: EventHandler::new(move |page| {
+                applied.set(applied.peek().at_page(page));
+                go(&format!("/observability/traces?page={page}"));
+            }) }
         }
     }
 }
 
 #[component]
-fn TraceResults(filters: FilterState) -> Element {
+fn TraceResults(filters: FilterState, on_page: EventHandler<u64>) -> Element {
     let mut traces = use_resource(move || {
-        let filters = filters.clone();
-        async move {
-            let query = ObservabilityFilters {
-                search: filters.search,
-                entity_type: (!filters.entity_type.is_empty()).then_some(filters.entity_type),
-                entity_id: (!filters.entity_id.is_empty()).then_some(filters.entity_id),
-                span_name: (!filters.span_name.is_empty()).then_some(filters.span_name),
-                date_from: (!filters.date_from.is_empty()).then_some(filters.date_from),
-                date_to: (!filters.date_to.is_empty()).then_some(filters.date_to),
-                environment: (!filters.environment.is_empty()).then_some(filters.environment),
-                page: filters.page,
-            };
-            list_traces(&query).await
-        }
+        let query = filters.query();
+        async move { list_traces(&query).await }
     });
     rsx! {
         section { class: "s7-trace-results",
             match &*traces.read() {
                 None => rsx! { p { role: "status", "Loading traces" } },
-                Some(Err(error)) => rsx! { Retry { message: error.to_string(), on_retry: move |_| traces.restart() } },
+                Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| traces.restart() } },
                 Some(Ok(page)) => rsx! {
                     if page.spans.is_empty() {
                         Empty { title: "No traces found", description: "No traces match these filters." }
@@ -125,7 +145,7 @@ fn TraceResults(filters: FilterState) -> Element {
                                 }
                             }
                         }
-                        TracePagination { page: page.pagination.clone().unwrap_or_default() }
+                        TracePagination { page: page.pagination.clone().unwrap_or_default(), on_page }
                     }
                 },
             }
@@ -154,24 +174,37 @@ fn TraceRow(trace: Trace) -> Element {
 
 fn entity_href(entity_type: &str, entity_id: &str) -> String {
     match entity_type {
-        "workflow_run" => format!("/workflows/{}/graph/{}", super::client::encode(entity_id), super::client::encode(entity_id)),
+        "workflow_run" => format!(
+            "/workflows/{}/graph/{}",
+            super::client::encode(entity_id),
+            super::client::encode(entity_id)
+        ),
         "agent" => format!("/agents/{}", super::client::encode(entity_id)),
         "tool" => format!("/tools/{}", super::client::encode(entity_id)),
-        _ => format!("/observability/traces?entityId={}", super::client::encode(entity_id)),
+        _ => format!(
+            "/observability/traces?entityId={}",
+            super::client::encode(entity_id)
+        ),
     }
 }
 
 #[component]
-fn TracePagination(page: Pagination) -> Element {
-    let page_label = format!("Page {} of {}", page.page + 1, page.total.div_ceil(page.per_page.max(1)));
+fn TracePagination(page: Pagination, on_page: EventHandler<u64>) -> Element {
+    let page_label = format!(
+        "Page {} of {}",
+        page.page + 1,
+        page.total.div_ceil(page.per_page.max(1))
+    );
+    let previous = page.page.saturating_sub(1);
+    let next = page.page + 1;
     rsx! {
         nav { class: "s7-pagination", aria_label: "Trace pages",
             if page.page > 0 {
-                button { r#type: "button", onclick: move |_| go(&format!("/observability/traces?page={}", page.page - 1)), "Previous" }
+                button { r#type: "button", onclick: move |_| on_page.call(previous), "Previous" }
             }
             span { "{page_label}" }
             if page.has_more {
-                button { r#type: "button", onclick: move |_| go(&format!("/observability/traces?page={}", page.page + 1)), "Next" }
+                button { r#type: "button", onclick: move |_| on_page.call(next), "Next" }
             }
         }
     }
@@ -182,7 +215,13 @@ pub fn ObservabilityTrace(trace_id: String) -> Element {
     let resource_id = trace_id.clone();
     let mut trace = use_resource(move || {
         let id = resource_id.clone();
-        async move { get::<Value>(&format!("/api/observability/traces/{}", super::client::encode(&id))).await }
+        async move {
+            get::<Value>(&format!(
+                "/api/observability/traces/{}",
+                super::client::encode(&id)
+            ))
+            .await
+        }
     });
     let heading = format!("Trace {trace_id}");
     rsx! {
@@ -191,7 +230,7 @@ pub fn ObservabilityTrace(trace_id: String) -> Element {
             h1 { "{heading}" }
             match &*trace.read() {
                 None => rsx! { p { role: "status", "Loading trace" } },
-                Some(Err(error)) => rsx! { Retry { message: error.to_string(), on_retry: move |_| trace.restart() } },
+                Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| trace.restart() } },
                 Some(Ok(trace)) => {
                     let id = trace_id.clone();
                     let span_count = trace.get("spans").and_then(Value::as_array).map_or(0, Vec::len);
@@ -211,8 +250,8 @@ pub fn ObservabilityTrace(trace_id: String) -> Element {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::mastra_model::traces_path;
+    use super::*;
 
     #[test]
     fn filters_encode_values_and_retain_paging() {
@@ -223,7 +262,56 @@ mod tests {
             page: 2,
             ..Default::default()
         };
-        assert_eq!(filters.path(25), "/api/observability/traces?page=2&perPage=25&entityType=workflow_run&entityId=a%2Fb%20c&search=failed");
-        assert_eq!(traces_path("w", 0), "/api/observability/traces?entityType=workflow_run&entityId=w&page=0&perPage=20");
+        assert_eq!(
+            filters.path(25),
+            "/api/observability/traces?page=2&perPage=25&entityType=workflow_run&entityId=a%2Fb%20c&search=failed"
+        );
+        assert_eq!(
+            traces_path("w", 0),
+            "/api/observability/traces?entityType=workflow_run&entityId=w&page=0&perPage=20"
+        );
+    }
+
+    #[test]
+    fn selecting_a_page_changes_the_next_request_and_submit_resets_it() {
+        let filters = FilterState {
+            entity_type: "workflow_run".to_owned(),
+            entity_id: "wf".to_owned(),
+            page: 3,
+            ..Default::default()
+        };
+        assert!(
+            filters
+                .query()
+                .path(50)
+                .starts_with("/api/observability/traces?page=3&")
+        );
+        let next = filters.at_page(4);
+        assert_eq!(next.page, 4);
+        assert!(
+            next.query()
+                .path(50)
+                .starts_with("/api/observability/traces?page=4&")
+        );
+        assert_eq!(filters.page, 3);
+        let resubmitted = next.submitted();
+        assert_eq!(resubmitted.page, 0);
+        assert_eq!(resubmitted.entity_id, "wf");
+        assert!(
+            resubmitted
+                .query()
+                .path(50)
+                .starts_with("/api/observability/traces?page=0&")
+        );
+    }
+
+    #[test]
+    fn empty_filter_fields_stay_out_of_the_query() {
+        let query = FilterState::default().query();
+        assert_eq!(query, ObservabilityFilters::default());
+        assert_eq!(
+            query.path(50),
+            "/api/observability/traces?page=0&perPage=50"
+        );
     }
 }

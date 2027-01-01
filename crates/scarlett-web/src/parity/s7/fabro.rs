@@ -2,8 +2,10 @@ use std::collections::BTreeMap;
 
 use dioxus::prelude::*;
 
-use super::common::{Empty, Retry, Tabs, TabItem, go};
-use super::fabro_model::{Definition, Workflow, list_runs, load_definition, start_workflow, workflows_at};
+use super::common::{Empty, ReadFailure, TabItem, Tabs, go};
+use super::fabro_model::{
+    Definition, Workflow, list_runs, load_definition, start_workflow, workflows_at,
+};
 
 fn now() -> f64 {
     js_sys::Date::now()
@@ -18,7 +20,7 @@ pub fn FabroWorkflows() -> Element {
             p { "The workflows this server has run, read from their runs." }
             match &*runs.read() {
                 None => rsx! { p { role: "status", "Loading" } },
-                Some(Err(error)) => rsx! { Retry { message: error.to_string(), on_retry: move |_| runs.restart() } },
+                Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| runs.restart() } },
                 Some(Ok(runs)) => {
                     let workflows = workflows_at(runs, now())
                         .into_iter()
@@ -91,7 +93,7 @@ pub fn FabroWorkflowDetail(workflow_id: String) -> Element {
     rsx! {
         match &*runs.read() {
             None => rsx! { main { p { role: "status", "Loading" } } },
-            Some(Err(error)) => rsx! { main { Retry { message: error.to_string(), on_retry: move |_| runs.restart() } } },
+            Some(Err(error)) => rsx! { main { ReadFailure { error: error.clone(), on_retry: move |_| runs.restart() } } },
             Some(Ok(all)) => {
                 let workflows = workflows_at(all, now());
                 let Some(workflow) = workflows.iter().find(|workflow| workflow.id == workflow_id) else {
@@ -126,8 +128,8 @@ pub fn FabroWorkflowDetail(workflow_id: String) -> Element {
                         p { "{repos}" }
                         p { "{workflow.path}" }
                         Tabs { items: vec![
-                            TabItem { id: "overview", label: "Overview".to_owned(), href: format!("#/workflows/{}?tab=overview", workflow.id), selected: *tab.read() == DetailTab::Overview, on_select: Some(EventHandler::new(move |_| tab.set(DetailTab::Overview))) },
-                            TabItem { id: "runs", label: format!("Runs ({})", rows.len()), href: format!("#/workflows/{}?tab=runs", workflow.id), selected: *tab.read() == DetailTab::Runs, on_select: Some(EventHandler::new(move |_| tab.set(DetailTab::Runs))) },
+                            TabItem::link("overview", "Overview".to_owned(), format!("#/workflows/{}?tab=overview", workflow.id), *tab.read() == DetailTab::Overview).selectable(EventHandler::new(move |_| tab.set(DetailTab::Overview))),
+                            TabItem::link("runs", format!("Runs ({})", rows.len()), format!("#/workflows/{}?tab=runs", workflow.id), *tab.read() == DetailTab::Runs).selectable(EventHandler::new(move |_| tab.set(DetailTab::Runs))),
                         ] }
                         if *tab.read() == DetailTab::Overview {
                             FabroOverview { workflow: workflow.clone() }
@@ -162,7 +164,11 @@ pub fn FabroWorkflowDetail(workflow_id: String) -> Element {
 
 fn toggle_sort(sort: &mut Signal<(RunSort, bool)>, key: RunSort) {
     let (current, ascending) = *sort.peek();
-    sort.set(if current == key { (key, !ascending) } else { (key, true) });
+    sort.set(if current == key {
+        (key, !ascending)
+    } else {
+        (key, true)
+    });
 }
 
 #[component]
@@ -180,7 +186,7 @@ fn FabroOverview(workflow: Workflow) -> Element {
         section { id: "s7-panel-overview", role: "tabpanel", aria_labelledby: "s7-tab-overview",
             match &*definition.read() {
                 None => rsx! { p { role: "status", "Loading" } },
-                Some(Err(error)) => rsx! { Retry { message: error.to_string(), on_retry: move |_| definition.restart() } },
+                Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| definition.restart() } },
                 Some(Ok(definition)) => rsx! { DefinitionFacts { definition: definition.clone() } },
             }
             section {
@@ -224,7 +230,7 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
     rsx! {
         match &*runs.read() {
             None => rsx! { main { p { role: "status", "Loading" } } },
-            Some(Err(error)) => rsx! { main { Retry { message: error.to_string(), on_retry: move |_| runs.restart() } } },
+            Some(Err(error)) => rsx! { main { ReadFailure { error: error.clone(), on_retry: move |_| runs.restart() } } },
             Some(Ok(all)) => {
                 let workflows = workflows_at(all, now());
                 let selected = workflow_id.as_deref().and_then(|id| workflows.iter().find(|workflow| workflow.id == id)).or_else(|| workflows.first()).cloned();
@@ -273,7 +279,7 @@ fn FabroStartForm(workflow: Workflow) -> Element {
     rsx! {
         match &*definition.read() {
             None => rsx! { p { role: "status", "Loading" } },
-            Some(Err(error)) => rsx! { Retry { message: error.to_string(), on_retry: move |_| definition.restart() } },
+            Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| definition.restart() } },
             Some(Ok(definition)) => rsx! { StartFields { workflow: workflow.clone(), definition: definition.clone() } },
         }
     }
@@ -282,7 +288,11 @@ fn FabroStartForm(workflow: Workflow) -> Element {
 #[component]
 fn StartFields(workflow: Workflow, definition: Definition) -> Element {
     let mut values = use_signal(|| {
-        definition.inputs.iter().map(|input| (input.name.clone(), input.value.clone())).collect::<BTreeMap<_, _>>()
+        definition
+            .inputs
+            .iter()
+            .map(|input| (input.name.clone(), input.value.clone()))
+            .collect::<BTreeMap<_, _>>()
     });
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
@@ -291,11 +301,15 @@ fn StartFields(workflow: Workflow, definition: Definition) -> Element {
     let title = workflow.title.clone();
     let path = workflow.path.clone();
     let description = definition.description.clone();
-    let fields = definition.inputs.iter().map(|input| {
-        let name = input.name.clone();
-        let value = input.value.clone();
-        (name, value)
-    }).collect::<Vec<_>>();
+    let fields = definition
+        .inputs
+        .iter()
+        .map(|input| {
+            let name = input.name.clone();
+            let value = input.value.clone();
+            (name, value)
+        })
+        .collect::<Vec<_>>();
     let no_inputs = definition.inputs.is_empty();
     rsx! {
         form {
