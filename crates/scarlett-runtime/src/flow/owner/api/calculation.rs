@@ -1,4 +1,5 @@
 use scarlett_flow::graph::{Graph, Node, Permission, Retry, Rule};
+use serde_json::Value;
 
 use super::{SourceDiagnostic, checked_definition, invalid};
 
@@ -19,13 +20,25 @@ impl PreparedCalculation {
     pub fn prepare_with_diagnostics(source: String) -> Result<Self, SourceDiagnostic> {
         let checked = checked_definition(&source)?;
         validate_graph(checked.graph())?;
-        let (graph, input) = super::encode_start(checked, serde_json::json!({}))
+        // `Value::Null` is the empty caller context: `merge_context` treats a
+        // non-object caller as an empty map, and validation above already
+        // required `params` and `env` to be empty, so the encoded context is
+        // identical to the previous `json!({})`.
+        let (graph, input) = super::encode_start(checked, Value::Null)
             .map_err(|_| SourceDiagnostic::new("invalid or oversized calculation graph"))?;
-        Ok(Self {
-            source,
-            graph,
-            input,
-        })
+        Ok(Self::new(source, graph, input))
+    }
+
+    /// Single ownership/allocation boundary for a prepared calculation.
+    /// Takes the owned `source`, `graph` and `input` exactly once; no clones
+    /// and no borrows escape. All heap allocation happens here, at
+    /// preparation time, after the bounded validation above.
+    fn new(source: String, graph: Vec<u8>, input: String) -> Self {
+        debug_assert!(!graph.is_empty());
+        debug_assert!(!input.is_empty());
+        debug_assert!(graph.len() <= scarlett_flow::limits::MAX_WORKFLOW_BYTES);
+        debug_assert!(input.len() <= scarlett_flow::limits::MAX_PAYLOAD_BYTES);
+        Self { source, graph, input }
     }
 }
 
@@ -108,7 +121,7 @@ mod tests {
             include_str!("../../../../../scarlett-flow/examples/branching.yaml"),
             include_str!("../../../../../scarlett-flow/examples/parallel.yaml"),
         ] {
-            let prepared = PreparedCalculation::prepare(source.to_owned())?;
+            let prepared = PreparedCalculation::prepare(String::from(source))?;
             assert_eq!(prepared.source, source);
             let graph: Graph = serde_json::from_slice(&prepared.graph)?;
             assert!(graph.finish.is_some());
@@ -139,7 +152,9 @@ mod tests {
             "step: noop, splice: append",
             "step: noop, for_each: {items: '${{ [1, 2] }}'}",
         ] {
-            let source = format!("finish: done\nnodes:\n  done: {{{action}}}\n");
+            let mut source = String::from("finish: done\nnodes:\n  done: {");
+            source.push_str(action);
+            source.push_str("}\n");
             assert!(PreparedCalculation::prepare(source).is_err(), "{action}");
         }
     }
@@ -158,20 +173,20 @@ mod tests {
         let changes: [fn(&mut Graph); 5] = [
             |graph| graph.finish = None,
             |graph| {
-                graph.params.insert("x".into(), Value::Bool(true));
+                graph.params.insert(String::from("x"), Value::Bool(true));
             },
             |graph| {
-                graph.env.insert("x".into(), Value::Bool(true));
+                graph.env.insert(String::from("x"), Value::Bool(true));
             },
             |graph| {
                 graph.scopes.push(Scope {
-                    name: "child".into(),
+                    name: String::from("child"),
                     parent: Some(ScopeId::new(0)),
                 })
             },
             |graph| {
                 graph.scopes = vec![Scope {
-                    name: "other".into(),
+                    name: String::from("other"),
                     parent: None,
                 }]
             },
@@ -187,7 +202,7 @@ mod tests {
     #[test]
     fn rejects_effects_even_in_prechecked_nodes() {
         let changes: [fn(&mut Node); 10] = [
-            |node| node.kind = "workflow".into(),
+            |node| node.kind = String::from("workflow"),
             |node| node.splice = Permission::Append,
             |node| node.fresh_workspace = true,
             |node| node.max_firings = 2,
@@ -196,7 +211,7 @@ mod tests {
             |node| node.run_on_cancel = true,
             |node| node.tolerates_failure = true,
             |node| node.timeout_ms = Some(1),
-            |node| node.cancel_group = Some("other".into()),
+            |node| node.cancel_group = Some(String::from("other")),
         ];
         for change in changes {
             let mut graph = simple();
@@ -214,7 +229,7 @@ mod tests {
             |edge| edge.back = true,
             |edge| edge.restart = true,
             |edge| edge.weight = 1,
-            |edge| edge.rank = Some("1".into()),
+            |edge| edge.rank = Some(String::from("1")),
         ];
         for change in changes {
             let mut graph = simple();
@@ -244,12 +259,12 @@ mod tests {
     #[test]
     fn diagnostic_messages_are_static_and_do_not_echo_input() {
         let source = "nodes: {secret_node: {step: model, config: {model: auto, prompt: forbidden}}}\n";
-        let error = PreparedCalculation::prepare_with_diagnostics(source.to_owned());
+        let error = PreparedCalculation::prepare_with_diagnostics(String::from(source));
         let message = error.map(|_| ()).err().unwrap().browser_message();
         assert!(message.contains("noop"));
         assert!(!message.contains("secret_node"));
         assert!(!message.contains("forbidden"));
-        let error = PreparedCalculation::prepare_with_diagnostics("nodes: [".to_owned());
+        let error = PreparedCalculation::prepare_with_diagnostics(String::from("nodes: ["));
         let message = error.err().unwrap().browser_message();
         assert!(message.contains("line ") && message.contains(", column "));
         assert!(!message.contains("secret_node"));
@@ -265,7 +280,7 @@ mod tests {
         );
         let mut graph = simple();
         graph.scopes.push(Scope {
-            name: "child".into(),
+            name: String::from("child"),
             parent: Some(ScopeId::new(0)),
         });
         assert_eq!(
