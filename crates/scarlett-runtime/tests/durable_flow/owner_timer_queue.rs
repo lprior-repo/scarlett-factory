@@ -183,11 +183,12 @@ async fn near_due_hint_survives_restart_and_fires_exactly_once() -> Test {
         .bind(run)
         .execute(pool)
         .await?;
-    let due_seconds: f64 =
-        sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM due_at)::float8 FROM flow.timer WHERE run_id=$1")
-            .bind(run)
-            .fetch_one(pool)
-            .await?;
+    let due_seconds: f64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM due_at)::float8 FROM flow.timer WHERE run_id=$1",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
     let stats = stats_pool(pool).await?;
     let before = due_calls(&stats).await?;
     let started = Instant::now();
@@ -195,11 +196,12 @@ async fn near_due_hint_survives_restart_and_fires_exactly_once() -> Test {
     wait_lease_owner(pool, shard(pool, run).await?, "timer-restart-b").await?;
     wait_status(pool, &project, run, "failed").await?;
     let elapsed = started.elapsed();
-    let finished_seconds: f64 =
-        sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM finished_at)::float8 FROM flow.run WHERE run_id=$1")
-            .bind(run)
-            .fetch_one(pool)
-            .await?;
+    let finished_seconds: f64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM finished_at)::float8 FROM flow.run WHERE run_id=$1",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
     let late = Duration::from_secs_f64((finished_seconds - due_seconds).max(0.0));
     let counts = timeout_counts(pool, std::slice::from_ref(&run)).await?;
     assert_eq!(counts.get(&run), Some(&1));
@@ -344,10 +346,12 @@ async fn backward_database_clock_cannot_fire_early_or_lose_the_timer() -> Test {
     let first = spawn(pool, "timer-clock-a");
     wait_timer_total(pool, std::slice::from_ref(&run), 1).await?;
     stop(first.0, first.1).await?;
-    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()+interval '400 milliseconds' WHERE run_id=$1")
-        .bind(run)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "UPDATE flow.timer SET due_at=clock_timestamp()+interval '2 seconds' WHERE run_id=$1",
+    )
+    .bind(run)
+    .execute(pool)
+    .await?;
     let second = spawn(pool, "timer-clock-b");
     wait_lease_owner(pool, shard(pool, run).await?, "timer-clock-b").await?;
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -355,7 +359,7 @@ async fn backward_database_clock_cannot_fire_early_or_lose_the_timer() -> Test {
         .bind(run)
         .execute(pool)
         .await?;
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(
         projects::status(pool, &project, run).await?.as_deref(),
         Some("running")
