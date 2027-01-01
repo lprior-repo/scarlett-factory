@@ -1,0 +1,365 @@
+use dioxus::prelude::*;
+
+use super::client::{ApiError, FileDiff, FilesPage, Scope, Selection};
+use super::model::files;
+use super::shell::{self, ScreenContext};
+
+#[derive(Clone, Debug)]
+struct FilesData {
+    page: FilesPage,
+    run_status: Option<String>,
+    commits: Vec<super::client::Commit>,
+    fetched_at: f64,
+}
+
+#[component]
+pub fn FilesScreen(context: ScreenContext) -> Element {
+    let mut revision = use_signal(|| 0u64);
+    let mut scope = use_signal(|| {
+        context
+            .first("scope")
+            .and_then(Scope::parse)
+            .unwrap_or(Scope::Committed)
+    });
+    let mut commit = use_signal(|| context.first("commit").map(str::to_owned));
+    let mut data = use_signal(|| None::<Result<FilesData, ApiError>>);
+    let mut loading = use_signal(|| true);
+    let mut refresh_error = use_signal(|| None::<ApiError>);
+    let mut selected = use_signal(|| shell::deep_link());
+    let mut split = use_signal(|| true);
+    let run = context.run();
+    let mut generation = use_signal(|| 0u64);
+    use_effect(move || {
+        let tick = revision();
+        let current_scope = scope();
+        let current_commit = commit();
+        let run = run.clone();
+        *generation.write() += 1;
+        let request_generation = generation();
+        loading.set(true);
+        spawn(async move {
+            let commits = match run.commits().await {
+                Ok(commits) => commits,
+                Err(error) => {
+                    if generation.peek() == request_generation {
+                        data.set(Some(Err(error)));
+                        loading.set(false);
+                    }
+                    return;
+                }
+            };
+            let selection = files::selection_for(
+                current_scope,
+                current_commit
+                    .as_deref()
+                    .and_then(|sha| {
+                        files::commit_options(&commits)
+                            .into_iter()
+                            .find(|option| option.sha == sha)
+                    })
+                    .as_ref(),
+            );
+            let (page, run_info) = futures::future::join(run.files(&selection), run.run()).await;
+            if generation.peek() != request_generation {
+                return;
+            }
+            let result = match (page, run_info) {
+                (Ok(Some(page)), Ok(run_info)) => Ok(FilesData {
+                    page,
+                    run_status: Some(run_info.status().to_owned()),
+                    commits,
+                    fetched_at: shell::now_millis(),
+                }),
+                (Ok(None), Ok(run_info)) => Ok(FilesData {
+                    page: FilesPage {
+                        data: Vec::new(),
+                        meta: super::client::FilesMeta {
+                            source: String::new(),
+                            scope: current_scope.as_str().to_owned(),
+                            truncated: false,
+                            total_changed: 0,
+                            stats: super::client::DiffStats {
+                                additions: 0,
+                                deletions: 0,
+                            },
+                            to_sha: None,
+                            to_sha_committed_at: None,
+                            degraded: false,
+                            degraded_reason: None,
+                            files_omitted_by_budget: 0,
+                        },
+                    },
+                    run_status: Some(run_info.status().to_owned()),
+                    commits,
+                    fetched_at: shell::now_millis(),
+                }),
+                (Err(error), _) | (_, Err(error)) => Err(error),
+            };
+            match result {
+                Ok(next) => {
+                    refresh_error.set(None);
+                    data.set(Some(Ok(next)));
+                }
+                Err(error) if data.peek().as_ref().is_some_and(Result::is_ok) => {
+                    refresh_error.set(Some(error))
+                }
+                Err(error) => data.set(Some(Err(error))),
+            }
+            loading.set(false);
+        });
+        let _ = tick;
+    });
+    let current = data();
+    let refreshing = loading();
+    let up_to_date = commit().is_none()
+        && scope() == Scope::Committed
+        && current
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .is_some_and(|data| data.page.meta.to_sha.is_some());
+    let refresh_title = if refreshing {
+        "Refreshing"
+    } else if up_to_date {
+        "Up to date"
+    } else {
+        "Refresh"
+    };
+    rsx! {
+        main { class: "s5-files-screen", onkeydown: move |event: Event<KeyboardData>| {
+            if shell::keyboard_ignored(&event) { return; }
+            let key = event.key().to_string();
+            if key != "j" && key != "k" { return; }
+            let Some(Ok(data)) = data.peek().as_ref() else { return };
+            let current = selected.peek().as_ref().and_then(|path| data.page.data.iter().position(|diff| diff.path() == path));
+            if let Some(index) = files::next_file_index(&key, current, data.page.data.len(), false, false) {
+                let path = data.page.data[index].path().to_owned();
+                selected.set(Some(path.clone()));
+                shell::set_hash(Some(&path), true);
+                shell::focus_element(&format!("run-file:{path}"));
+                event.prevent_default();
+            }
+        },
+            h1 { "Files Changed" }
+            div { class: "s5-files-toolbar",
+                label { r#for: "s5-diff-selection", "Diff selection" }
+                select {
+                    id: "s5-diff-selection",
+                    aria_label: "Diff selection",
+                    value: commit().unwrap_or_else(|| format!("scope:{}", scope().as_str())),
+                    onchange: move |event| {
+                        let value = event.value();
+                        if let Some(sha) = value.strip_prefix("commit:") {
+                            commit.set(Some(sha.to_owned()));
+                            shell::set_query("commit", Some(sha), true);
+                            shell::set_query("scope", None, true);
+                        } else if let Some(scope_value) = value.strip_prefix("scope:").and_then(Scope::parse) {
+                            commit.set(None);
+                            scope.set(scope_value);
+                            shell::set_query("commit", None, true);
+                            shell::set_query("scope", Some(scope_value.as_str()), true);
+                        }
+                        selected.set(None);
+                        shell::set_hash(None, true);
+                        shell::retry(&mut revision);
+                    },
+                    for option in Scope::ALL {
+                        option { value: "scope:{option.as_str()}", selected: commit().is_none() && scope() == option, "{option.label()}" }
+                    }
+                    if let Some(Ok(data)) = current.as_ref() {
+                        for option in files::commit_options(&data.commits) {
+                            option { key: "{option.sha}", value: "commit:{option.sha}", title: option.title, selected: commit().as_deref() == Some(&option.sha), "{option.label}" }
+                        }
+                    }
+                }
+                if let Some(Ok(data)) = current.as_ref() {
+                    p { "{shell::changed_summary(data.page.meta.total_changed, data.page.meta.stats.additions, data.page.meta.stats.deletions)}" }
+                    if let Some(freshness) = files::freshness(&data.page.meta, shell::timestamp_age(data.page.meta.to_sha_committed_at.as_deref()), Some(shell::elapsed_seconds(data.fetched_at))) {
+                        span { aria_live: "polite", "{freshness}" }
+                    }
+                }
+                div {
+                    button { r#type: "button", aria_pressed: split(), disabled: refreshing, onclick: move |_| split.set(true), "Split" }
+                    button { r#type: "button", aria_pressed: !split(), disabled: refreshing, onclick: move |_| split.set(false), "Stacked" }
+                }
+                button {
+                    r#type: "button",
+                    aria_label: if refreshing { "Refreshing files" } else { "Refresh files" },
+                    title: refresh_title,
+                    disabled: refreshing || up_to_date,
+                    onclick: move |_| shell::retry(&mut revision),
+                    "Refresh"
+                }
+            }
+            if let Some(error) = refresh_error() {
+                shell::Notice { message: format!("Couldn't refresh files. {}", files::file_error(error.status, error.request_id.as_deref())), error: true, on_retry: Some(EventHandler::new(move |_| shell::retry(&mut revision))) }
+            }
+            match current.as_ref() {
+                None if refreshing => rsx! { shell::Loading { label: "Loading files…" } },
+                Some(Err(error)) => rsx! {
+                    shell::Failure { title: "Couldn't load files".to_owned(), message: files::file_error(error.status, error.request_id.as_deref()), on_retry: move |_| shell::retry(&mut revision) }
+                },
+                Some(Ok(data)) => rsx! {
+                    FilesPageView {
+                        data: data.clone(),
+                        selected: selected(),
+                        split: split(),
+                        on_select: move |path: String| {
+                            selected.set(Some(path.clone()));
+                            shell::set_hash(Some(&path), true);
+                            shell::focus_element(&format!("run-file:{path}"));
+                        },
+                    }
+                },
+                _ => rsx! {},
+            }
+        }
+    }
+}
+
+#[component]
+fn FilesPageView(
+    data: FilesData,
+    selected: Option<String>,
+    split: bool,
+    on_select: EventHandler<String>,
+) -> Element {
+    let empty_kind = files::empty_kind(
+        data.run_status.as_deref(),
+        data.page.meta.total_changed,
+        data.page.meta.degraded,
+    );
+    let deep_link_missing = selected
+        .as_deref()
+        .is_some_and(|path| !data.page.data.iter().any(|diff| diff.path() == path));
+    rsx! {
+        if data.page.meta.degraded {
+            if let Some(copy) = files::degraded_copy(data.page.meta.degraded_reason.as_deref()) {
+                div { class: "s5-warning", role: "status", "{copy}" }
+            }
+        }
+        if deep_link_missing {
+            if let Some(path) = selected.as_deref() {
+                p { role: "status", "{files::deep_link_toast(path, false).unwrap_or_default()}" }
+            }
+        }
+        if data.page.data.is_empty() {
+            output { class: "s5-empty", "{files::empty_copy(empty_kind)}" }
+        } else {
+            ul { class: "s5-files", aria_label: "Changed files",
+                for (index, diff) in data.page.data.iter().enumerate() {
+                    FileRow {
+                        key: "{diff.path()}",
+                        diff: diff.clone(),
+                        selected: selected.as_deref() == Some(diff.path()),
+                        split,
+                        on_select: on_select.clone(),
+                        index,
+                    }
+                }
+            }
+        }
+        if data.page.meta.truncated || data.page.meta.files_omitted_by_budget > 0 {
+            p { role: "status", "Some files were omitted because the diff exceeded its size budget." }
+        }
+    }
+}
+
+#[component]
+fn FileRow(
+    diff: FileDiff,
+    selected: bool,
+    split: bool,
+    on_select: EventHandler<String>,
+    index: usize,
+) -> Element {
+    let path = diff.path().to_owned();
+    let placeholder = files::placeholder(
+        diff.sensitive,
+        diff.binary,
+        diff.change_kind.as_deref(),
+        diff.truncated,
+        diff.truncation_reason.as_deref(),
+    );
+    let kind = diff.change_kind.as_deref().unwrap_or("modified");
+    let markdown = files::markdown_previewable(
+        diff.change_kind.as_deref(),
+        &path,
+        diff.new_file.contents.is_some(),
+        placeholder.is_some(),
+    );
+    let mut preview = use_signal(|| markdown);
+    rsx! {
+        li {
+            id: "run-file:{path}",
+            class: if selected { "s5-file s5-selected" } else { "s5-file" },
+            tabindex: -1,
+            data_run_file_row: "true",
+            aria_label: "{kind}: {path}",
+            "data-file-index": index,
+            div {
+                button { r#type: "button", aria_pressed: selected, onclick: move |_| on_select.call(path.clone()), "{path}" }
+                if let Some(placeholder) = placeholder { span { role: "status", "{placeholder}" } }
+                if markdown {
+                    button {
+                        r#type: "button",
+                        aria_pressed: preview(),
+                        onclick: move |_| preview.toggle(),
+                        if preview() { "Changes" } else { "Preview" }
+                    }
+                }
+            }
+            if selected {
+                FilePreview { diff: diff.clone(), split, markdown_preview: preview() }
+            }
+        }
+    }
+}
+
+#[component]
+fn FilePreview(diff: FileDiff, split: bool, markdown_preview: bool) -> Element {
+    let path = diff.path().to_owned();
+    let placeholder = files::placeholder(
+        diff.sensitive,
+        diff.binary,
+        diff.change_kind.as_deref(),
+        diff.truncated,
+        diff.truncation_reason.as_deref(),
+    );
+    let can_markdown = files::markdown_previewable(
+        diff.change_kind.as_deref(),
+        &path,
+        diff.new_file.contents.is_some(),
+        placeholder.is_some(),
+    );
+    rsx! {
+        section { class: "s5-file-preview", aria_label: "File diff",
+            h2 { "{path}" }
+            if can_markdown && markdown_preview {
+                if let Some(contents) = diff.new_file.contents.as_deref() {
+                    article { class: "s5-markdown-preview", "{contents}" }
+                }
+            } else if let Some(patch) = diff.unified_patch.as_deref() {
+                pre { data_diff_style: if split { "split" } else { "unified" }, "{patch}" }
+            } else if let Some(placeholder) = placeholder {
+                p { role: "status", "{placeholder}" }
+            } else {
+                div { class: "s5-file-contents",
+                    if split {
+                        section {
+                            h3 { "{diff.old_file.name}" }
+                            if let Some(contents) = diff.old_file.contents.as_deref() { pre { "{contents}" } }
+                        }
+                        section {
+                            h3 { "{diff.new_file.name}" }
+                            if let Some(contents) = diff.new_file.contents.as_deref() { pre { "{contents}" } }
+                        }
+                    } else if let Some(contents) = diff.new_file.contents.as_deref() {
+                        pre { "{contents}" }
+                    } else {
+                        p { role: "status", "No inline contents were recorded for this file." }
+                    }
+                }
+            }
+        }
+    }
+}
