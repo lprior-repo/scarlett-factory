@@ -1,0 +1,7 @@
+mastra-routes:DELETE /stored/mcp-clients/:mcpClientId/versions/:versionId | pending | mcp-client-versions | packages/server/src/server/handlers/mcp-client-versions.ts:374 | - | - | -
+mastra-routes:GET /stored/mcp-clients/:mcpClientId/versions | pending | mcp-client-versions | packages/server/src/server/handlers/mcp-client-versions.ts:33 | - | - | -
+mastra-routes:GET /stored/mcp-clients/:mcpClientId/versions/:versionId | pending | mcp-client-versions | packages/server/src/server/handlers/mcp-client-versions.ts:170 | - | - | -
+mastra-routes:GET /stored/mcp-clients/:mcpClientId/versions/compare | pending | mcp-client-versions | packages/server/src/server/handlers/mcp-client-versions.ts:437 | - | - | -
+mastra-routes:POST /stored/mcp-clients/:mcpClientId/versions | pending | mcp-client-versions | packages/server/src/server/handlers/mcp-client-versions.ts:80 | - | - | -
+mastra-routes:POST /stored/mcp-clients/:mcpClientId/versions/:versionId/activate | pending | mcp-client-versions | packages/server/src/server/handlers/mcp-client-versions.ts:217 | - | - | -
+mastra-routes:POST /stored/mcp-clients/:mcpClientId/versions/:versionId/restore | pending | mcp-client-versions | packages/server/src/server/handlers/mcp-client-versions.ts:279 | - | - | -

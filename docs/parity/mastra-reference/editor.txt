@@ -1,0 +1,12 @@
+mastra-reference:https://mastra.ai/reference/editor/blob-store-provider | pending | editor | parity/source/mastra-reference.md:144 | BlobStoreProvider | - | -
+mastra-reference:https://mastra.ai/reference/editor/browser-provider | pending | editor | parity/source/mastra-reference.md:151 | BrowserProvider | - | -
+mastra-reference:https://mastra.ai/reference/editor/filesystem-provider | pending | editor | parity/source/mastra-reference.md:153 | FilesystemProvider | - | -
+mastra-reference:https://mastra.ai/reference/editor/mastra-editor | pending | editor | parity/source/mastra-reference.md:145 | MastraEditor Class | - | -
+mastra-reference:https://mastra.ai/reference/editor/processor-provider | pending | editor | parity/source/mastra-reference.md:146 | ProcessorProvider | - | -
+mastra-reference:https://mastra.ai/reference/editor/prompt-blocks | pending | editor | parity/source/mastra-reference.md:147 | Prompt blocks | - | -
+mastra-reference:https://mastra.ai/reference/editor/sandbox-provider | pending | editor | parity/source/mastra-reference.md:154 | SandboxProvider | - | -
+mastra-reference:https://mastra.ai/reference/editor/storage-browser-ref | pending | editor | parity/source/mastra-reference.md:152 | StorageBrowserRef | - | -
+mastra-reference:https://mastra.ai/reference/editor/storage-workspace-ref | pending | editor | parity/source/mastra-reference.md:155 | StorageWorkspaceRef | - | -
+mastra-reference:https://mastra.ai/reference/editor/tool-provider | pending | editor | parity/source/mastra-reference.md:149 | ToolProvider | - | -
+mastra-reference:https://mastra.ai/reference/editor/tools | pending | editor | parity/source/mastra-reference.md:148 | Tool configuration | - | -
+mastra-reference:https://mastra.ai/reference/editor/versioning | pending | editor | parity/source/mastra-reference.md:150 | Versioning | - | -

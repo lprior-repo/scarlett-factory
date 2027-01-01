@@ -1,0 +1,3 @@
+mastra-routes:GET /editor/builder/infrastructure | pending | editor-builder | packages/server/src/server/handlers/editor-builder.ts:252 | - | - | -
+mastra-routes:GET /editor/builder/models/available | pending | editor-builder | packages/server/src/server/handlers/editor-builder.ts:196 | - | - | -
+mastra-routes:GET /editor/builder/settings | pending | editor-builder | packages/server/src/server/handlers/editor-builder.ts:61 | - | - | -

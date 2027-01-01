@@ -1,0 +1,7 @@
+mastra-routes:DELETE /stored/agents/:agentId/versions/:versionId | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:456 | - | - | -
+mastra-routes:GET /stored/agents/:agentId/versions | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:84 | - | - | -
+mastra-routes:GET /stored/agents/:agentId/versions/:versionId | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:236 | - | - | -
+mastra-routes:GET /stored/agents/:agentId/versions/compare | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:533 | - | - | -
+mastra-routes:POST /stored/agents/:agentId/versions | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:141 | - | - | -
+mastra-routes:POST /stored/agents/:agentId/versions/:versionId/activate | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:283 | - | - | -
+mastra-routes:POST /stored/agents/:agentId/versions/:versionId/restore | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:353 | - | - | -

@@ -8,7 +8,12 @@ pub(super) struct Machine<'a> {
 }
 
 impl<'a> Machine<'a> {
-    pub(super) fn step<R, P>(&mut self, ip: usize, resolve: &R, project: &P) -> Result<Option<usize>, String>
+    pub(super) fn step<R, P>(
+        &mut self,
+        ip: usize,
+        resolve: &R,
+        project: &P,
+    ) -> Result<Option<usize>, String>
     where
         R: Fn(&str) -> Value,
         P: Fn(&str, &str) -> Option<Value>,
@@ -81,6 +86,16 @@ impl<'a> Machine<'a> {
             if let Some(value) = project(name, field) {
                 self.push(value)?;
                 return Ok(Some(ip + 2));
+            }
+        }
+        if let Some(Instr::Const(key, _)) = self.ops.get(ip + 1) {
+            if let Some(field) = key.as_str() {
+                if let Some(Instr::Index) = self.ops.get(ip + 2) {
+                    if let Some(value) = project(name, field) {
+                        self.push(value)?;
+                        return Ok(Some(ip + 3));
+                    }
+                }
             }
         }
         let value = resolve(name);
@@ -436,4 +451,3 @@ pub(super) fn execute_patch_jump_not_null(at: usize, ops: &mut Vec<Instr>) {
     assert!(end > at, "patched jumps must target a later instruction");
     ops[at] = Instr::JumpIfNotNull(end);
 }
-
