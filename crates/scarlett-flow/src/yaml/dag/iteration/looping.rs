@@ -1,6 +1,6 @@
 
 use super::expression::{CONTEXT_ROOTS, Names, SEED_ROOTS};
-use super::{Failure, check_literal_len, Fields, Lowered, MAX_ITEMS, MAX_ITERATIONS, fail, field_expression, output_name, positive, reject_unknown, template};
+use super::{text, Failure, check_literal_len, Fields, Lowered, MAX_ITEMS, MAX_ITERATIONS, fail, field_expression, output_name, positive, reject_unknown, template};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,7 +40,7 @@ pub(super) fn reduce(
     seed.insert("index".into(), Value::from(0));
     seed.insert("acc".into(), template(&initial));
     let plan = Plan { seed, body_value, shape: Shape::Items { max }, output };
-    Ok(assemble(id, plan, producers))
+    assemble(id, plan, producers)
 }
 
 pub(super) fn repeat(
@@ -77,17 +77,16 @@ pub(super) fn repeat(
     let mut seed = Fields::new();
     seed.insert("index".into(), Value::from(0));
     seed.insert("acc".into(), template(&initial));
-    Ok(assemble(id, Plan { seed, body_value, shape, output }, producers))
+    assemble(id, Plan { seed, body_value, shape, output }, producers)
 }
 
-fn assemble(id: &str, plan: Plan, producers: BTreeSet<String>) -> Lowered {
+fn assemble(id: &str, plan: Plan, producers: BTreeSet<String>) -> Result<Lowered, Failure> {
     let name = |part: &str| format!("{id}__{part}");
-    let (seed, head, body) = (name("seed"), name("head"), name("body"));
-    let (arms, visits, advance) = routing(id, &body, &plan.shape);
+    let (arms, visits, advance) = routing(id, &name("body"), &plan.shape)?;
     let mut seed_node = Fields::new();
     seed_node.insert("step".into(), Value::from("noop"));
     seed_node.insert("config".into(), Value::Object(plan.seed));
-    seed_node.insert("next".into(), json!({"to": head, "when": "success()"}));
+    seed_node.insert("next".into(), json!({"to": name("head"), "when": "success()"}));
     let mut head_node = Fields::new();
     head_node.insert("step".into(), Value::from("noop"));
     head_node.insert("join".into(), Value::from("any"));
@@ -101,52 +100,64 @@ fn assemble(id: &str, plan: Plan, producers: BTreeSet<String>) -> Lowered {
     body_node.insert("budget".into(), json!({"max_firings": visits - 1}));
     body_node.insert(
         "next".into(),
-        json!({"when": "success()", "to": head, "back": true, "map": advance}),
+        json!({"when": "success()", "to": name("head"), "back": true, "map": advance}),
     );
     let mut result = Fields::new();
     result.insert("step".into(), Value::from("noop"));
     result.insert("config".into(), template("inputs[0]"));
-    Lowered {
-        links: vec![
-            (head.clone(), vec![seed.clone()]),
-            (body.clone(), vec![head.clone()]),
-            (id.to_owned(), vec![head.clone()]),
-        ],
-        nodes: vec![(seed.clone(), seed_node), (head, head_node), (body, body_node), (id.to_owned(), result)],
-        entry: seed,
+    let mut links = Vec::new();
+    links.extend([
+        (name("head"), name("seed")),
+        (name("body"), name("head")),
+        (id.into(), name("head")),
+    ]);
+    let mut nodes = Vec::new();
+    nodes.extend([
+        (name("seed"), seed_node),
+        (name("head"), head_node),
+        (name("body"), body_node),
+        (id.into(), result),
+    ]);
+    Ok(Lowered {
+        links,
+        nodes,
+        entry: name("seed"),
         producers,
         edges: 4,
         output: plan.output,
-    }
+    })
 }
 
-fn routing(id: &str, body: &str, shape: &Shape) -> (Value, u32, String) {
+fn routing(id: &str, body: &str, shape: &Shape) -> Result<(Value, u32, String), Failure> {
     let done = |when: String| json!({"when": when, "to": id, "map": "output.acc"});
     let run = |when: String| json!({"when": when, "to": body});
     match shape {
-        Shape::Items { max } => (
-            json!([
-                run(format!("success() && output.index < len(output.items) && len(output.items) <= {max}")),
-                done("success() && output.index == len(output.items)".to_owned()),
-            ]),
-            max + 1,
-            "{items: input.items, index: input.index + 1, acc: output}".to_owned(),
-        ),
-        Shape::Until { condition, max } => (
+        Shape::Items { max } => {
+            let within = text(format_args!("success() && output.index < len(output.items) && len(output.items) <= {max}"))?;
+            Ok((
+                json!([
+                    run(within),
+                    done("success() && output.index == len(output.items)".into()),
+                ]),
+                max + 1,
+                "{items: input.items, index: input.index + 1, acc: output}".into(),
+            ))
+        }
+        Shape::Until { condition, max } => Ok((
             json!([
                 done(format!("success() && output.index > 0 && ({condition})")),
                 run(format!("success() && output.index < {max}")),
             ]),
             max + 1,
-            "{index: input.index + 1, acc: output}".to_owned(),
-        ),
-        Shape::While { condition, max } => (
+            "{index: input.index + 1, acc: output}".into(),
+        )),
+        Shape::While { condition, max } => Ok((
             json!([
                 run(format!("success() && ({condition}) && output.index < {max}")),
                 done(format!("success() && not({condition})")),
             ]),
             max + 1,
-            "{index: input.index + 1, acc: output}".to_owned(),
-        ),
+            "{index: input.index + 1, acc: output}".into(),
+        )),
     }
 }

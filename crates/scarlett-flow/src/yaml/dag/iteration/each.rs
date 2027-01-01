@@ -1,11 +1,21 @@
 
 use super::expression::{Names, SEED_ROOTS};
-use super::{Failure, check_literal_len, Fields, Lowered, MAX_ITEMS, fail, field_expression, output_name, positive, reject_unknown, template};
+use super::{text, Failure, check_literal_len, Fields, Lowered, MAX_ITEMS, fail, field_expression, output_name, positive, reject_unknown, template};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const BODY_ROOTS: [&str; 7] = ["item", "index", "nodes", "params", "env", "run", "kv"];
-const KEYS: [&str; 7] = ["items", "max_items", "concurrency", "output", "value", "step", "config"];
+const KEYS: [&str; 9] = [
+    "items",
+    "max_items",
+    "concurrency",
+    "output",
+    "value",
+    "step",
+    "config",
+    "when",
+    "tolerate_failures",
+];
 
 pub(super) fn lower(
     id: &str,
@@ -16,28 +26,29 @@ pub(super) fn lower(
     let max_items = positive(&mut spec, "max_items", MAX_ITEMS)?;
     let concurrency = positive(&mut spec, "concurrency", MAX_ITEMS)?;
     let output = output_name(&mut spec)?;
+    let tolerate_failures = tolerate_failures(&mut spec)?;
     let mut producers = BTreeSet::new();
     let items = items_expression(outputs, &mut spec, max_items, &mut producers)?;
-    let body = body_node(outputs, &mut spec, &mut producers, &format!("{id}__gather"))?;
     let name = |part: &str| format!("{id}__{part}");
-    let (guard, each, work, gather) = (name("items"), name("each"), name("body"), name("gather"));
+    let body = body_node(outputs, &mut spec, &mut producers, &name("gather"), tolerate_failures)?;
     let mut guard_node = Fields::new();
     guard_node.insert("step".into(), Value::from("noop"));
     guard_node.insert("config".into(), template(&format!("concat([], {items})")));
+    let within_limit = text(format_args!("success() && len(output) <= {max_items}"))?;
     guard_node.insert(
         "select".into(),
         json!({"fallthrough": "error", "arms": [
             {"when": "success() && len(output) == 0", "to": id},
-            {"when": format!("success() && len(output) <= {max_items}"), "to": each},
+            {"when": within_limit, "to": name("each")},
         ]}),
     );
     let mut each_node = Fields::new();
     each_node.insert("step".into(), Value::from("noop"));
     each_node.insert(
         "for_each".into(),
-        json!({"items": "${{ input }}", "max_parallel": concurrency, "until": gather, "fail_fast": true}),
+        json!({"items": "${{ input }}", "max_parallel": concurrency, "until": name("gather"), "fail_fast": !tolerate_failures}),
     );
-    each_node.insert("next".into(), Value::from(work.as_str()));
+    each_node.insert("next".into(), Value::from(name("body")));
     let mut gather_node = Fields::new();
     gather_node.insert("step".into(), Value::from("noop"));
     gather_node.insert("config".into(), template("pluck(inputs, 'value')"));
@@ -46,21 +57,26 @@ pub(super) fn lower(
     result.insert("step".into(), Value::from("noop"));
     result.insert("join".into(), Value::from("any"));
     result.insert("config".into(), template("inputs[0]"));
+    let mut links = Vec::new();
+    links.extend([
+        (name("each"), name("items")),
+        (name("body"), name("each")),
+        (name("gather"), name("body")),
+        (id.into(), name("items")),
+        (id.into(), name("gather")),
+    ]);
+    let mut nodes = Vec::new();
+    nodes.extend([
+        (name("items"), guard_node),
+        (name("each"), each_node),
+        (name("body"), body),
+        (name("gather"), gather_node),
+        (id.into(), result),
+    ]);
     Ok(Lowered {
-        links: vec![
-            (each.clone(), vec![guard.clone()]),
-            (work.clone(), vec![each.clone()]),
-            (gather.clone(), vec![work.clone()]),
-            (id.to_owned(), vec![guard.clone(), gather.clone()]),
-        ],
-        nodes: vec![
-            (guard.clone(), guard_node),
-            (each, each_node),
-            (work, body),
-            (gather, gather_node),
-            (id.to_owned(), result),
-        ],
-        entry: guard,
+        links,
+        nodes,
+        entry: name("items"),
         producers,
         edges: 5,
         output,
@@ -84,10 +100,18 @@ fn body_node(
     spec: &mut Fields,
     producers: &mut BTreeSet<String>,
     gather: &str,
+    tolerate_failures: bool,
 ) -> Result<Fields, Failure> {
     let mut node = Fields::new();
     node.insert("next".into(), Value::from(gather));
     let names = Names { bindings: &[], roots: &BODY_ROOTS };
+    if spec.contains_key("when") {
+        let when = field_expression(outputs, &names, spec, "when", producers)?;
+        node.insert("if".into(), Value::String(when));
+    }
+    if tolerate_failures {
+        node.insert("tolerates_failure".into(), Value::Bool(true));
+    }
     match (spec.contains_key("value"), spec.contains_key("step")) {
         (true, false) if !spec.contains_key("config") => {
             let value = field_expression(outputs, &names, spec, "value", producers)?;
@@ -111,4 +135,12 @@ fn body_node(
         }
     }
     Ok(node)
+}
+
+fn tolerate_failures(spec: &mut Fields) -> Result<bool, Failure> {
+    match spec.remove("tolerate_failures") {
+        None => Ok(false),
+        Some(Value::Bool(flag)) => Ok(flag),
+        Some(_) => Err(fail("tolerate_failures", "tolerate_failures must be true or false")),
+    }
 }

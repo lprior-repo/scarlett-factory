@@ -564,3 +564,60 @@ fn iteration_without_finish_still_reports_status() -> TestResult {
     assert!(!reduce.ran("fold"));
     Ok(())
 }
+
+fn each_with(extra: &str) -> String {
+    format!(
+        "version: scarlett/v1\nsteps:\n  - id: each\n    for_each:\n      items: '[1, 2, 3]'\n      max_items: 3\n      concurrency: 1\n      output: out\n{extra}  - id: done\n    finish: {{result: out}}\n"
+    )
+}
+
+#[test]
+fn for_each_skips_items_whose_when_is_false_and_publishes_null_in_their_place() -> TestResult {
+    let source = each_with("      value: 'item * 10'\n      when: 'item != 2'\n");
+    let run = run_pure(&source, Order::First)?;
+    assert_eq!(run.status, RunStatus::Success);
+    assert_eq!(run.result, Some(json!([10, null, 30])));
+    assert_eq!(run.configs("each__body"), [json!(10), json!(30)]);
+    Ok(())
+}
+
+#[test]
+fn for_each_that_tolerates_failures_finishes_every_item_and_publishes_null_for_the_failed_one() -> TestResult {
+    let source = each_with("      step: noop\n      config: '${{ item }}'\n      tolerate_failures: true\n");
+    let middle_fails = |name: &str, config: &Value| name.starts_with("each__body") && *config == json!(2);
+    let run = execute(&source, &json!({}), Order::First, &middle_fails)?;
+    assert_eq!(run.status, RunStatus::Success);
+    assert_eq!(run.result, Some(json!([1, null, 3])));
+    assert_eq!(run.configs("each__body"), [json!(1), json!(2), json!(3)]);
+    Ok(())
+}
+
+#[test]
+fn for_each_without_tolerate_failures_stops_at_the_failed_item() -> TestResult {
+    let source = each_with("      step: noop\n      config: '${{ item }}'\n");
+    let middle_fails = |name: &str, config: &Value| name.starts_with("each__body") && *config == json!(2);
+    let run = execute(&source, &json!({}), Order::First, &middle_fails)?;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.configs("each__body"), [json!(1), json!(2)]);
+    assert!(!run.ran("each"));
+    Ok(())
+}
+
+#[test]
+fn loops_cannot_be_nested_inside_a_loop_and_the_rejection_points_at_the_outer_loop() -> TestResult {
+    let source = each_with("      value: 'item'\n      repeat: {initial: 0, value: 'acc', until: 'true', max_iterations: 1, output: inner}\n");
+    let (line, message) = rejected(&source)?;
+    assert_eq!(line, line_of(&source, "items: '[1, 2, 3]'")?);
+    assert!(message.contains("unknown key `repeat`"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn a_loop_can_consume_the_published_results_of_an_earlier_loop() -> TestResult {
+    let source = "version: scarlett/v1\nsteps:\n  - id: squares\n    for_each:\n      items: '[1, 2, 3]'\n      max_items: 3\n      concurrency: 2\n      value: 'item * item'\n      output: sq\n  - id: total\n    reduce:\n      items: '$sq'\n      max_items: 3\n      initial: 0\n      value: 'acc + item'\n      output: sum\n  - id: done\n    finish: {result: sum}\n";
+    let run = run_pure(source, Order::Last)?;
+    assert_eq!(run.status, RunStatus::Success);
+    assert_eq!(run.result, Some(json!(14)));
+    assert!(run.started.iter().position(|(name, _)| name == "squares__gather") < run.started.iter().position(|(name, _)| name == "total__seed"));
+    Ok(())
+}

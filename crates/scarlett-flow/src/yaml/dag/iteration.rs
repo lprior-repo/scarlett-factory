@@ -5,7 +5,9 @@ mod looping;
 
 use super::{Dag, Error, Fields, MAX_GRAPH_NODES, Source};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 const MAX_ITEMS: u32 = 500;
 const MAX_ITERATIONS: u32 = 1000;
@@ -14,10 +16,10 @@ const FORMS: [&str; 3] = ["for_each", "repeat", "reduce"];
 
 struct Failure {
     field: &'static str,
-    message: String,
+    message: Cow<'static, str>,
 }
 
-fn fail(field: &'static str, message: impl Into<String>) -> Failure {
+fn fail(field: &'static str, message: impl Into<Cow<'static, str>>) -> Failure {
     Failure {
         field,
         message: message.into(),
@@ -27,7 +29,7 @@ fn fail(field: &'static str, message: impl Into<String>) -> Failure {
 struct Lowered {
     nodes: Vec<(String, Fields)>,
     entry: String,
-    links: Vec<(String, Vec<String>)>,
+    links: Vec<(String, String)>,
     producers: BTreeSet<String>,
     edges: u32,
     output: String,
@@ -66,12 +68,8 @@ pub(super) fn add(dag: &mut Dag, at: &mut Source, step: Value, path: &str) -> Re
         return Err(at.error(path, "expected a unique identifier"));
     }
     let needs = fields.remove("needs");
-    let forms: Vec<&str> = FORMS
-        .iter()
-        .copied()
-        .filter(|form| fields.contains_key(*form))
-        .collect();
-    let [form] = forms[..] else {
+    let mut present = FORMS.iter().copied().filter(|form| fields.contains_key(*form));
+    let (Some(form), None) = (present.next(), present.next()) else {
         return Err(at.error(path, format!("step `{id}`: use exactly one of for_each, repeat, reduce")));
     };
     if fields.len() != 1 {
@@ -106,7 +104,7 @@ pub(super) fn add(dag: &mut Dag, at: &mut Source, step: Value, path: &str) -> Re
     })
 }
 
-type Rejected = (&'static str, String);
+type Rejected = (&'static str, &'static str);
 
 fn install(
     dag: &mut Dag,
@@ -118,30 +116,30 @@ fn install(
 ) -> Result<(), Rejected> {
     let total = dag.nodes.len().saturating_add(lowered.nodes.len());
     if total > MAX_GRAPH_NODES {
-        return Err(("", "too many expanded steps".to_owned()));
+        return Err(("", "too many expanded steps"));
     }
-    if let Some((name, _)) = lowered.nodes.iter().find(|(name, _)| dag.nodes.contains_key(name)) {
-        return Err(("", format!("generated node `{name}` collides with a step id")));
+    if lowered.nodes.iter().any(|(name, _)| dag.nodes.contains_key(name)) {
+        return Err(("", "generated node collides with a step id"));
     }
     let needs = match needs {
         None => dag.previous.iter().map(|name| Value::from(name.as_str())).collect(),
         Some(Value::Array(values)) => values,
-        Some(_) => return Err(("/needs", "needs must be a list of earlier step ids".to_owned())),
+        Some(_) => return Err(("/needs", "needs must be a list of earlier step ids")),
     };
-    let added = dag.edges.checked_add(lowered.edges).ok_or(("", "too many edges".to_owned()))?;
+    let added = dag.edges.checked_add(lowered.edges).ok_or(("", "too many edges"))?;
     if added > dag.edge_limit {
-        return Err(("", "too many edges".to_owned()));
+        return Err(("", "too many edges"));
     }
     dag.edges = added;
     dag.connect(&lowered.entry, &needs)
-        .map_err(|error| ("/needs", error.to_owned()))?;
+        .map_err(|error| ("/needs", error))?;
     let producers = lowered.producers.iter().map(String::as_str).collect();
     dag.check_dependencies(&lowered.entry, producers)
-        .map_err(|error| ("", error.to_owned()))?;
-    dag.bind_output(lowered.output.clone(), id)
-        .map_err(|error| ("/output", error.to_owned()))?;
-    for (node, parents) in lowered.links {
-        dag.dependencies.insert(node, parents);
+        .map_err(|error| ("", error))?;
+    dag.bind_output(lowered.output, id)
+        .map_err(|error| ("/output", error))?;
+    for (node, parent) in lowered.links {
+        dag.dependencies.entry(node).or_default().push(parent);
     }
     let location = at.0.get(path).copied();
     for (name, node) in lowered.nodes {
@@ -151,7 +149,7 @@ fn install(
         dag.nodes.insert(name, Value::Object(node));
     }
     dag.previous.clear();
-    dag.previous.push(id.to_owned());
+    dag.previous.push(id.into());
     Ok(())
 }
 
@@ -160,11 +158,13 @@ fn positive(spec: &mut Fields, key: &'static str, max: u32) -> Result<u32, Failu
     let Some(value) = spec.remove(key) else {
         return Err(fail(key, format!("{key} is required")));
     };
-    let number = value
-        .as_u64()
-        .and_then(|number| u32::try_from(number).ok())
-        .filter(|number| (1..=max).contains(number));
-    number.ok_or_else(|| fail(key, format!("{key} must be an integer from 1 to {max}")))
+    let range_error = || fail(key, format!("{key} must be an integer from 1 to {max}"));
+    match value.as_u64() {
+        Some(number) if (1..=u64::from(max)).contains(&number) => {
+            u32::try_from(number).map_err(|_| range_error())
+        }
+        Some(_) | None => Err(range_error()),
+    }
 }
 
 fn output_name(spec: &mut Fields) -> Result<String, Failure> {
@@ -195,20 +195,23 @@ fn field_expression(
     let Some(value) = spec.remove(key) else {
         return Err(fail(key, format!("{key} is required")));
     };
-    let text = expression::literal_text(&value).map_err(|error| fail(key, error))?;
+    let text = expression::literal_text(value).map_err(|error| fail(key, error))?;
     expression::compile(outputs, names, &text, producers)
         .map_err(|error| fail(key, format!("{key}: {error}")))
 }
 
 fn check_literal_len(compiled: &str, max: u32) -> Result<(), Failure> {
-    let limit = usize::try_from(max).unwrap_or(usize::MAX);
     match expression::literal_list_len(compiled) {
-        Some(length) if length > limit => Err(fail(
+        Some(length) if u32::try_from(length).map_or(true, |length| length > max) => Err(fail(
             "items",
             format!("literal list has {length} items, more than max_items ({max})"),
         )),
         Some(_) | None => Ok(()),
     }
+}
+
+fn text(args: fmt::Arguments<'_>) -> Result<String, Failure> {
+    expression::text(args).map_err(|message| fail("", message))
 }
 
 fn template(expression: &str) -> Value {

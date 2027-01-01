@@ -2,6 +2,7 @@
 use super::super::references;
 use crate::expr;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Write};
 
 pub(super) const CONTEXT_ROOTS: [&str; 5] = ["nodes", "params", "env", "run", "kv"];
 
@@ -22,23 +23,30 @@ pub(super) fn compile(
 ) -> Result<String, String> {
     assert!(names.bindings.len() <= 8);
     if text.trim().is_empty() {
-        return Err("expression must not be blank".to_owned());
+        return Err("expression must not be blank".into());
     }
     if text.trim_start().starts_with("${{") {
-        return Err("write the expression without ${{ }}".to_owned());
+        return Err("write the expression without ${{ }}".into());
     }
-    let (resolved, found) = references::resolve(text, outputs).map_err(str::to_owned)?;
-    producers.extend(found.into_iter().map(str::to_owned));
+    let (resolved, found) = references::resolve(text, outputs).map_err(Into::<String>::into)?;
+    producers.extend(found.into_iter().map(Into::<String>::into));
     let rewritten = rewrite(&resolved, names)?;
     expr::parse(&rewritten).map_err(|error| format!("invalid expression: {error}"))?;
     Ok(rewritten)
 }
 
-pub(super) fn literal_text(value: &serde_json::Value) -> Result<String, String> {
+pub(super) fn literal_text(value: serde_json::Value) -> Result<String, String> {
     match value {
-        serde_json::Value::String(text) => Ok(text.to_owned()),
-        other => serde_json::to_string(other).map_err(|error| error.to_string()),
+        serde_json::Value::String(text) => Ok(text),
+        other => text(format_args!("{other}")),
     }
+}
+
+pub(super) fn text(args: fmt::Arguments<'_>) -> Result<String, String> {
+    let mut out = String::new();
+    out.write_fmt(args)
+        .map_err(|_| Into::<String>::into("text formatting failed"))?;
+    Ok(out)
 }
 
 pub(super) fn literal_list_len(compiled: &str) -> Option<usize> {
@@ -49,84 +57,89 @@ pub(super) fn literal_list_len(compiled: &str) -> Option<usize> {
 }
 
 fn rewrite(text: &str, names: &Names<'_>) -> Result<String, String> {
-    let bytes = text.as_bytes();
     let mut out = String::new();
     out.try_reserve(text.len())
-        .map_err(|_| "expression allocation failed".to_owned())?;
-    let mut cursor = 0usize;
-    while cursor < bytes.len() {
-        let byte = bytes[cursor];
-        let end = if byte == b'\'' || byte == b'"' {
-            quoted_end(bytes, cursor)?
-        } else if byte.is_ascii_digit() {
-            run_end(bytes, cursor, |c| c.is_ascii_alphanumeric() || c == b'.')
-        } else if byte.is_ascii_alphabetic() || byte == b'_' {
-            let end = run_end(bytes, cursor, |c| c.is_ascii_alphanumeric() || c == b'_');
-            let word = &text[cursor..end];
-            match classify(bytes, cursor, end, word, names)? {
-                Some(replacement) => {
-                    out.push_str(replacement);
-                    cursor = end;
-                    continue;
-                }
-                None => end,
-            }
+        .map_err(|_| Into::<String>::into("expression allocation failed"))?;
+    let mut consumed_to = 0usize;
+    for (start, ch) in text.char_indices() {
+        if start < consumed_to {
+            continue;
+        }
+        let end = token_end(text, start, ch)?;
+        let token = text.get(start..end).ok_or("token outside expression")?;
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            out.write_str(classify(text, start, token, names)?)
+                .map_err(|_| Into::<String>::into("expression write failed"))?;
         } else {
-            cursor + text[cursor..].chars().next().map_or(1, char::len_utf8)
-        };
-        out.push_str(&text[cursor..end]);
-        cursor = end;
+            out.write_str(token)
+                .map_err(|_| Into::<String>::into("expression write failed"))?;
+        }
+        consumed_to = end;
     }
     Ok(out)
 }
 
+fn token_end(text: &str, start: usize, ch: char) -> Result<usize, String> {
+    let end = match ch {
+        '\'' | '"' => quoted_end(text, start, ch)?,
+        digit if digit.is_ascii_digit() => run_end(text, start, |c| c.is_ascii_alphanumeric() || c == b'.'),
+        word if word.is_ascii_alphabetic() || word == '_' => {
+            run_end(text, start, |c| c.is_ascii_alphanumeric() || c == b'_')
+        }
+        other => start + other.len_utf8(),
+    };
+    Ok(end)
+}
+
 fn classify<'a>(
-    bytes: &[u8],
+    text: &str,
     start: usize,
-    end: usize,
-    word: &str,
+    word: &'a str,
     names: &Names<'a>,
-) -> Result<Option<&'a str>, String> {
-    assert!(start < end && end <= bytes.len());
-    let before = bytes[..start].iter().rev().find(|c| !c.is_ascii_whitespace());
-    let after = bytes[end..].iter().find(|c| !c.is_ascii_whitespace());
+) -> Result<&'a str, String> {
+    let end = start + word.len();
+    assert!(end <= text.len());
+    let bytes = text.as_bytes();
+    let before = bytes.iter().take(start).rev().find(|c| !c.is_ascii_whitespace());
+    let after = bytes.iter().skip(end).find(|c| !c.is_ascii_whitespace());
     if before == Some(&b'.') || KEYWORDS.contains(&word) {
-        return Ok(None);
+        return Ok(word);
     }
     if after == Some(&b'(') {
-        return Ok(None);
+        return Ok(word);
     }
     if after == Some(&b':') && matches!(before, Some(b'{' | b',')) {
-        return Ok(None);
+        return Ok(word);
     }
     if let Some((_, replacement)) = names.bindings.iter().find(|(name, _)| *name == word) {
-        return Ok(Some(replacement));
+        return Ok(replacement);
     }
     if names.roots.contains(&word) {
-        return Ok(None);
+        return Ok(word);
     }
     Err(format!("`{word}` is not available here"))
 }
 
-fn run_end(bytes: &[u8], start: usize, keep: impl Fn(u8) -> bool) -> usize {
-    let mut end = start;
-    while end < bytes.len() && keep(bytes[end]) {
-        end += 1;
-    }
-    end
+fn run_end(text: &str, start: usize, keep: impl Fn(u8) -> bool) -> usize {
+    text.bytes()
+        .enumerate()
+        .skip(start)
+        .find(|(_, byte)| !keep(*byte))
+        .map_or(text.len(), |(index, _)| index)
 }
 
-fn quoted_end(bytes: &[u8], start: usize) -> Result<usize, String> {
-    let quote = bytes[start];
-    let mut cursor = start + 1;
-    while cursor < bytes.len() {
-        match bytes[cursor] {
-            b'\\' => cursor += 2,
-            found if found == quote => return Ok(cursor + 1),
-            _ => cursor += 1,
+fn quoted_end(text: &str, start: usize, quote: char) -> Result<usize, String> {
+    let mut escaped = false;
+    for (index, ch) in text.char_indices().skip_while(|(index, _)| *index <= start) {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == quote {
+            return Ok(index + ch.len_utf8());
         }
     }
-    Err("unterminated string literal".to_owned())
+    Err("unterminated string literal".into())
 }
 
 #[cfg(test)]
