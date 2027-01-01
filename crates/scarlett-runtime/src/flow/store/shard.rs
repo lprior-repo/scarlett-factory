@@ -101,15 +101,30 @@ pub async fn claim(
     Ok(Some(lease))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenewOutcome {
+    Renewed,
+    Busy,
+    Lost,
+}
+
 pub async fn renew(pool: &PgPool, lease: &ShardLease, ttl_ms: i64) -> Result<bool, sqlx::Error> {
+    Ok(renew_outcome(pool, lease, ttl_ms).await? == RenewOutcome::Renewed)
+}
+
+pub async fn renew_outcome(
+    pool: &PgPool,
+    lease: &ShardLease,
+    ttl_ms: i64,
+) -> Result<RenewOutcome, sqlx::Error> {
     if lease.shard < 0 || lease.owner.is_empty() || ttl_ms <= 0 || ttl_ms > MAX_TTL_MS {
-        return Ok(false);
+        return Ok(RenewOutcome::Lost);
     }
     let mut tx = pool.begin().await?;
     let locked = renew_locked(&mut tx, lease).await?;
-    if !locked {
+    if locked != RenewOutcome::Renewed {
         tx.rollback().await?;
-        return Ok(false);
+        return Ok(locked);
     }
     let result = sqlx::query(
         "UPDATE flow.shard
@@ -124,13 +139,17 @@ pub async fn renew(pool: &PgPool, lease: &ShardLease, ttl_ms: i64) -> Result<boo
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(result.rows_affected() == 1)
+    Ok(if result.rows_affected() == 1 {
+        RenewOutcome::Renewed
+    } else {
+        RenewOutcome::Lost
+    })
 }
 
 async fn renew_locked(
     tx: &mut Transaction<'_, Postgres>,
     lease: &ShardLease,
-) -> Result<bool, sqlx::Error> {
+) -> Result<RenewOutcome, sqlx::Error> {
     let locked = match sqlx::query(
         "SELECT 1 FROM flow.shard
          WHERE shard = $1 AND lease_no = $2 AND lease_owner = $3
@@ -143,8 +162,16 @@ async fn renew_locked(
     .fetch_optional(&mut **tx)
     .await
     {
-        Ok(row) => row.is_some(),
-        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55P03") => false,
+        Ok(row) => {
+            if row.is_some() {
+                RenewOutcome::Renewed
+            } else {
+                RenewOutcome::Lost
+            }
+        }
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55P03") => {
+            RenewOutcome::Busy
+        }
         Err(error) => return Err(error),
     };
     Ok(locked)

@@ -1,0 +1,3 @@
+fabro-web:chats | pending | chats | apps/fabro-web/app/router.tsx:112 | ChatsLayout | - | -
+fabro-web:chats/:chatId | pending | chats | apps/fabro-web/app/router.tsx:115 | ChatsDetail | - | -
+fabro-web:chats/new | pending | chats | apps/fabro-web/app/router.tsx:114 | ChatsNew | - | -

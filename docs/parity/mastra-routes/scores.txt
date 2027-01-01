@@ -1,0 +1,6 @@
+mastra-routes:GET /scores/entity/:entityType/:entityId | pending | scores | packages/server/src/server/handlers/scores.ts:292 | - | - | -
+mastra-routes:GET /scores/run/:runId | pending | scores | packages/server/src/server/handlers/scores.ts:228 | - | - | -
+mastra-routes:GET /scores/scorer/:scorerId | pending | scores | packages/server/src/server/handlers/scores.ts:261 | - | - | -
+mastra-routes:GET /scores/scorers | pending | scores | packages/server/src/server/handlers/scores.ts:184 | - | - | -
+mastra-routes:GET /scores/scorers/:scorerId | pending | scores | packages/server/src/server/handlers/scores.ts:202 | - | - | -
+mastra-routes:POST /scores | pending | scores | packages/server/src/server/handlers/scores.ts:338 | - | - | -
