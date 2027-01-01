@@ -4,6 +4,39 @@ use uuid::Uuid;
 use super::shard;
 use super::types::{ShardLease, StepKey};
 
+pub async fn delays(
+    pool: &PgPool,
+    lease: &ShardLease,
+    limit: usize,
+) -> Result<Vec<i64>, sqlx::Error> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut tx = pool.begin().await?;
+    if !shard::fence(&mut tx, lease).await? {
+        tx.rollback().await?;
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_scalar(
+        "SELECT GREATEST(0.0, EXTRACT(EPOCH FROM (t.due_at - statement_timestamp())) * 1000.0)::bigint
+         FROM flow.timer t
+         JOIN flow.run r ON r.run_id = t.run_id
+         WHERE r.shard = t.shard
+           AND r.execution = t.execution
+           AND r.shard = $1
+           AND r.status = 'running'
+         ORDER BY t.due_at, t.run_id, t.execution, t.firing, t.attempt, t.kind
+         LIMIT $2",
+    )
+    .bind(lease.shard)
+    .bind(limit)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(rows)
+}
+
 pub async fn due(
     pool: &PgPool,
     lease: &ShardLease,
