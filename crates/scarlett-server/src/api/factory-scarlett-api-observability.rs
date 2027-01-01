@@ -694,7 +694,7 @@ pub(super) async fn handle(
     }
     not_found()
 }
-pub(super) fn capabilities_snapshot(request: &Request) -> Value {
+pub(crate) fn capabilities_snapshot(request: &Request) -> Value {
     let mut info = capabilities();
     if local_enabled(request) {
         info["observabilityStorageType"] = json!("pg");
