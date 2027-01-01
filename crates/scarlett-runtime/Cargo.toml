@@ -9,12 +9,13 @@ publish.workspace = true
 require-pg-tests = []
 
 [dependencies]
-axum = { version = "0.8", default-features = false }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 base64 = "0.22"
 blake3 = "1"
 bytes = "1.12.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "=0.10.4"
+jiff = { version = "1.1.1", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
 flate2 = "1"
 form_urlencoded = "1"

@@ -1,0 +1,283 @@
+use std::fmt;
+use std::future::Future;
+
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestAuthor {
+    pub login: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestTimestamps {
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestDetails {
+    pub title: String,
+    pub state: String,
+    pub draft: bool,
+    pub merged: bool,
+    pub additions: u64,
+    pub deletions: u64,
+    pub changed_files: u64,
+    pub author: PullRequestAuthor,
+    pub head_branch: String,
+    pub base_branch: String,
+    pub timestamps: PullRequestTimestamps,
+    pub body: Option<String>,
+    pub merged_at: Option<String>,
+    pub mergeable: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryDetails {
+    pub default_branch: String,
+    pub private: bool,
+    pub permissions: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GithubError {
+    #[error("GitHub resource not found")]
+    NotFound,
+    #[error("GitHub access forbidden")]
+    Forbidden,
+    #[error("GitHub authentication failed")]
+    Unauthorized,
+    #[error("GitHub unavailable: {0}")]
+    Unavailable(String),
+    #[error("GitHub HTTP error: {0}")]
+    Http(String),
+    #[error("Invalid GitHub response: {0}")]
+    InvalidResponse(String),
+}
+
+pub trait GithubClient: Send + Sync + 'static {
+    fn pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+    ) -> impl Future<Output = Result<PullRequestDetails, GithubError>> + Send;
+    fn merge_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+        method: &str,
+    ) -> impl Future<Output = Result<(), GithubError>> + Send;
+    fn close_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+    ) -> impl Future<Output = Result<(), GithubError>> + Send;
+    fn repository(
+        &self,
+        owner: &str,
+        name: &str,
+    ) -> impl Future<Output = Result<RepositoryDetails, GithubError>> + Send;
+}
+
+#[derive(Clone)]
+pub struct ReqwestGithubClient {
+    client: reqwest::Client,
+    base_url: String,
+    bearer_token: String,
+}
+
+impl fmt::Debug for ReqwestGithubClient {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReqwestGithubClient")
+            .field("base_url", &self.base_url)
+            .field("bearer_token", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
+impl ReqwestGithubClient {
+    pub fn new(base_url: impl Into<String>, bearer_token: impl Into<String>) -> Self {
+        Self::with_client(reqwest::Client::new(), base_url, bearer_token)
+    }
+
+    pub fn with_client(
+        client: reqwest::Client,
+        base_url: impl Into<String>,
+        bearer_token: impl Into<String>,
+    ) -> Self {
+        Self {
+            client,
+            base_url: base_url.into().trim_end_matches('/').to_owned(),
+            bearer_token: bearer_token.into(),
+        }
+    }
+
+    fn request(&self, method: Method, path: String) -> RequestBuilder {
+        self.client
+            .request(method, format!("{}{path}", self.base_url))
+            .bearer_auth(&self.bearer_token)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header(reqwest::header::USER_AGENT, "scarlett-server")
+    }
+
+    fn pull_request_path(owner: &str, repo: &str, number: u64) -> String {
+        format!("/repos/{owner}/{repo}/pulls/{number}")
+    }
+}
+
+impl GithubClient for ReqwestGithubClient {
+    fn pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+    ) -> impl Future<Output = Result<PullRequestDetails, GithubError>> + Send {
+        async move {
+            let response =
+                send(self.request(Method::GET, Self::pull_request_path(owner, repo, number)))
+                    .await?;
+            let wire: GithubPullRequest = decode(response).await?;
+            Ok(wire.into_details())
+        }
+    }
+
+    fn merge_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+        method: &str,
+    ) -> impl Future<Output = Result<(), GithubError>> + Send {
+        async move {
+            let path = format!("{}/merge", Self::pull_request_path(owner, repo, number));
+            send(
+                self.request(Method::PUT, path)
+                    .json(&serde_json::json!({ "merge_method": method })),
+            )
+            .await?;
+            Ok(())
+        }
+    }
+
+    fn close_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+    ) -> impl Future<Output = Result<(), GithubError>> + Send {
+        async move {
+            send(
+                self.request(Method::PATCH, Self::pull_request_path(owner, repo, number))
+                    .json(&serde_json::json!({ "state": "closed" })),
+            )
+            .await?;
+            Ok(())
+        }
+    }
+
+    fn repository(
+        &self,
+        owner: &str,
+        name: &str,
+    ) -> impl Future<Output = Result<RepositoryDetails, GithubError>> + Send {
+        async move {
+            let response =
+                send(self.request(Method::GET, format!("/repos/{owner}/{name}"))).await?;
+            decode(response).await
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct GithubPullRequest {
+    title: String,
+    state: String,
+    draft: bool,
+    merged: bool,
+    additions: u64,
+    deletions: u64,
+    changed_files: u64,
+    user: PullRequestAuthor,
+    head: GithubBranch,
+    base: GithubBranch,
+    created_at: String,
+    updated_at: String,
+    body: Option<String>,
+    merged_at: Option<String>,
+    mergeable: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct GithubBranch {
+    #[serde(rename = "ref")]
+    name: String,
+}
+
+impl GithubPullRequest {
+    fn into_details(self) -> PullRequestDetails {
+        PullRequestDetails {
+            title: self.title,
+            state: self.state,
+            draft: self.draft,
+            merged: self.merged,
+            additions: self.additions,
+            deletions: self.deletions,
+            changed_files: self.changed_files,
+            author: self.user,
+            head_branch: self.head.name,
+            base_branch: self.base.name,
+            timestamps: PullRequestTimestamps {
+                created_at: self.created_at,
+                updated_at: self.updated_at,
+            },
+            body: self.body,
+            merged_at: self.merged_at,
+            mergeable: self.mergeable,
+        }
+    }
+}
+
+async fn send(request: RequestBuilder) -> Result<Response, GithubError> {
+    let response = request
+        .send()
+        .await
+        .map_err(|error| GithubError::Unavailable(error.to_string()))?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response
+        .text()
+        .await
+        .map_err(|error| GithubError::Unavailable(error.to_string()))?;
+    Err(status_error(status, &body))
+}
+
+fn status_error(status: StatusCode, body: &str) -> GithubError {
+    match status {
+        StatusCode::NOT_FOUND => GithubError::NotFound,
+        StatusCode::FORBIDDEN => GithubError::Forbidden,
+        StatusCode::UNAUTHORIZED => GithubError::Unauthorized,
+        _ if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => {
+            GithubError::Unavailable(format!("Unexpected status {status}: {body}"))
+        }
+        _ => GithubError::Http(format!("Unexpected status {status}: {body}")),
+    }
+}
+
+async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, GithubError> {
+    let body = response
+        .bytes()
+        .await
+        .map_err(|error| GithubError::Unavailable(error.to_string()))?;
+    serde_json::from_slice(&body).map_err(|error| GithubError::InvalidResponse(error.to_string()))
+}
+
+#[cfg(test)]
+#[path = "github-tests.rs"]
+mod tests;
