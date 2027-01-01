@@ -4,6 +4,7 @@ use serde::Deserialize;
 use crate::{
     api::{self, ApiError, PROJECTS, encode},
     shell::ErrorNotice,
+    view::{Chart, ChartKind, ChartSeries},
 };
 use scarlett_core::operations::OutcomeCounts;
 
@@ -301,13 +302,20 @@ fn MetricsBody(metrics: Metrics) -> Element {
             }
         };
     }
-    let day_max = metrics
+    let throughput_dates: Vec<String> = metrics
         .throughput
         .iter()
-        .map(|day| day.count)
-        .max()
-        .unwrap_or(1)
-        .max(1);
+        .map(|day| String::from(day.date.as_str()))
+        .collect();
+    let throughput_counts: Vec<f64> = metrics
+        .throughput
+        .iter()
+        .map(|day| {
+            f64::from(
+                u32::try_from(day.count.min(u64::from(u32::MAX))).map_or(u32::MAX, |narrow| narrow),
+            )
+        })
+        .collect();
     rsx! {
         if metrics.throughput.is_empty() && metrics.lead_time.samples == 0 && metrics.agent_coverage.is_empty() {
             p { class: "muted", role: "status", "No completions, lead-time samples, or stage passes are reported for this period. Current work in progress is shown separately." }
@@ -370,24 +378,12 @@ fn MetricsBody(metrics: Metrics) -> Element {
             if completed == 0 {
                 p { class: "muted", "No completions in this period." }
             } else {
-                div { class: "operations-table-wrap",
-                    table { class: "overview-table",
-                        caption { "Completed work items per UTC day" }
-                        thead { tr {
-                            th { scope: "col", "Day (UTC)" }
-                            th { scope: "col", "Completed" }
-                            th { scope: "col", class: "visually-hidden", "Relative volume" }
-                        } }
-                        tbody {
-                            for day in &metrics.throughput {
-                                tr { key: "{day.date}",
-                                    th { scope: "row", "{day.date}" }
-                                    td { "{day.count}" }
-                                    td { class: "metrics-volume", meter { min: "0", max: "{day_max}", value: "{day.count}", aria_label: "Completed on {day.date}" } }
-                                }
-                            }
-                        }
-                    }
+                Chart {
+                    label: "Completed work items per UTC day",
+                    kind: ChartKind::Bar,
+                    categories: throughput_dates,
+                    series: vec![ChartSeries { name: String::from("Completed"), values: throughput_counts }],
+                    category_header: String::from("Day (UTC)"),
                 }
             }
         }

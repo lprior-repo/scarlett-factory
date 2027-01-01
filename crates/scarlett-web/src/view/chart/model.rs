@@ -281,7 +281,9 @@ fn line_marks(data: &ChartData<'_>, frame: &Frame, band: f64) -> Vec<Mark> {
     let mut marks = Vec::new();
     for (series_index, series) in data.series.iter().enumerate() {
         let mut run: Vec<(f64, f64)> = Vec::new();
-        for (index, (value, category)) in series.values.iter().zip(&data.categories).enumerate() {
+        for (index, (value, category)) in
+            series.values.iter().zip(data.categories.iter()).enumerate()
+        {
             match value {
                 Some(value) => {
                     let point = (LEFT + band * (usize_to_f64(index) + 0.5), frame.y(*value));
@@ -314,7 +316,9 @@ fn bar_marks(data: &ChartData<'_>, frame: &Frame, band: f64) -> Vec<Mark> {
     let zero = frame.y(0.0);
     let mut marks = Vec::new();
     for (series_index, series) in data.series.iter().enumerate() {
-        for (index, (value, category)) in series.values.iter().zip(&data.categories).enumerate() {
+        for (index, (value, category)) in
+            series.values.iter().zip(data.categories.iter()).enumerate()
+        {
             let Some(value) = value else { continue };
             let x = LEFT + band * (usize_to_f64(index) + 0.1) + width * usize_to_f64(series_index);
             marks.push(bar(
