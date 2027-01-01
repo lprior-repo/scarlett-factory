@@ -168,8 +168,19 @@ fn capacity_rejects_without_growing() {
     assert!(!queue.try_sleep_until(now, 3));
     assert_eq!(queue.len(), 2);
     assert_eq!(queue.next_payload(), Some(&2));
-    assert_eq!(queue.pop_ready(now).map(TimerEntry::into_inner), Some(2));
+    assert_eq!(queue.pop_ready(now).map(TimerEntry::into_inner), None);
+    assert_eq!(queue.len(), 2);
+    assert!(queue.is_full());
+    assert_eq!(
+        queue
+            .pop_ready(now + Duration::from_secs(1))
+            .map(TimerEntry::into_inner),
+        Some(2)
+    );
+    assert_eq!(queue.len(), 1);
     assert!(queue.try_sleep_until(now, 3));
+    assert_eq!(queue.len(), 2);
+    assert!(queue.is_full());
     assert_eq!(queue.pop_ready(now).map(TimerEntry::into_inner), Some(3));
     assert_eq!(
         queue
@@ -177,6 +188,7 @@ fn capacity_rejects_without_growing() {
             .map(TimerEntry::into_inner),
         Some(1)
     );
+    assert!(queue.is_empty());
 }
 
 #[test]
