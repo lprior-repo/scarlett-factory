@@ -2,7 +2,7 @@
 
 Upstream Mastra fa6d8949 workflows test-utils. Classes: supported (the named executing test asserts the same observable behaviour with literal values; where upstream throws, a typed verdict counts only where the note says so), partial (covering test shows part of the behaviour), deliberately different, unsupported (no engine feature), unverified (upstream body not read in this audit, no claim made).
 
-Counts: partial 10, supported 8, unsupported 10, unverified 79, total 107.
+Counts: partial 12, supported 6, unsupported 10, unverified 79, total 107.
 
 | row | title | class | note | covering test |
 |---|---|---|---|---|
@@ -17,8 +17,8 @@ Counts: partial 10, supported 8, unsupported 10, unverified 79, total 107.
 | restart.ts:461 | should restart a completed workflow execution | unverified | upstream body not read for this audit; previous classification withdrawn: supported | mastra_restart.rs::interrupted_run_restarts_without_rerunning_settled_steps |
 | restart.ts:513 | should restart workflow with multiple steps | unverified | upstream body not read for this audit; previous classification withdrawn: supported | mastra_restart.rs::interrupted_run_restarts_without_rerunning_settled_steps |
 | restart.ts:573 | should restart a failed workflow and succeed on retry | partial | interrupted step is re-run once and the run finishes; the upstream failing-then-passing step is not modelled | mastra_restart.rs::interrupted_run_restarts_without_rerunning_settled_steps |
-| restart.ts:626 | should restart a workflow execution that was previously active and has nested workflows | supported | child restarted; settled steps not re-run; parent finishes with the nested result and step4 input asserted; child input is null because child runs get no params | mastra_parity.rs::restarted_nested_run_keeps_finished_steps_and_computes_final_outputs |
-| restart.ts:754 | should successfully suspend and resume a restarted workflow execution | supported | restarted run suspends at the first ask, resumes, suspends at the second ask, resumes to success; earlier step not re-run | mastra_parity.rs::restarted_run_suspends_twice_and_resumes_each_time |
+| restart.ts:626 | should restart a workflow execution that was previously active and has nested workflows | partial | child restarted; settled steps not re-run; parent finishes with the nested result and step4 input asserted; upstream seeds a stored snapshot and asserts nested snapshot status, here the interruption is a lapsed lease | mastra_parity.rs::restarted_nested_child_receives_the_parent_step_output |
+| restart.ts:754 | should successfully suspend and resume a restarted workflow execution | partial | restarted run suspends at the first ask, resumes, suspends at the second ask, resumes to success; upstream seeds a stored snapshot and counts step calls, here the interruption is a lapsed lease | mastra_parity.rs::restarted_run_suspends_twice_and_resumes_each_time |
 | restart.ts:883 | should restart workflow with parallel steps | unverified | upstream body not read for this audit; previous classification withdrawn: supported | mastra_restart_shapes.rs::restart_requeues_every_parallel_step_once |
 | suspend-resume.ts:3001 | should return the correct runId | unverified | upstream body not read for this audit; previous classification withdrawn: partial | mastra_suspend.rs::suspend_then_resume_delivers_data_to_next_step |
 | suspend-resume.ts:3010 | should suspend workflow when suspend is called | unverified | upstream body not read for this audit; previous classification withdrawn: supported | mastra_suspend.rs::suspend_then_resume_delivers_data_to_next_step |

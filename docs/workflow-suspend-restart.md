@@ -26,7 +26,7 @@ Oversize or unsafe data is an error.
 - `AwaitingTakeover(steps)`: the shard lease has lapsed but these steps still hold a local lease of the dead owner. Only a new owner taking the shard resolves them; nothing is changed.
 - `Idle`: nothing is in flight.
 - `Resumed { requeued, failed }`: `failed` holds steps recorded as `worker_lost` or `workspace_lost`.
-- `Interrupted { requeued, failed, stopped }`: some steps were recorded as cancelled, killed or uncertain; `stopped` names each with its `Stop` class. They are never reported as failed.
+- `Interrupted { requeued, failed, stopped }`: some steps were recorded as cancelled, killed or uncertain; `stopped` names each with its `Stop` class. They are never reported as failed. Callers of restart must handle `Interrupted`, because a retry may not report the stopped steps again.
 - `Uncertain { requeued, failed, stopped, completed, unresolved }`: some steps completed or stayed unresolved during the resolve, so the outcome of those steps must be checked.
 
 ## Rejected messages
@@ -35,6 +35,6 @@ A message sent to a run that the owner cannot decode is consumed and recorded as
 
 - `unknown_key`: a key the owner does not understand, including keys sent through `send` with no `external:` prefix.
 - `malformed`: a known key of the current execution whose body is invalid.
-- `stale`: a control, cancel or recheck message for an earlier execution.
+- `stale`: a control or cancel message for an earlier execution. A stale recheck is consumed without a record.
 
 At most 100 rejections are kept per run; further ones are counted. `owner::inspect` lists them under `rejections` and the number not kept under `rejections_dropped`. Keys that look like credentials are shown as `[redacted]`. A corrupt key the owner itself wrote (`step:`, `scope:`, `child:`, `restart:`, `control:`) still halts the run.
