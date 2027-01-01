@@ -219,6 +219,9 @@ impl VaultStore {
     pub async fn ensure_schema_in(
         transaction: &mut Transaction<'_, Postgres>,
     ) -> Result<(), sqlx::Error> {
+        sqlx::query("SELECT pg_advisory_xact_lock(541732901)")
+            .execute(&mut **transaction)
+            .await?;
         sqlx::raw_sql(include_str!("../../../migrations/0180-api-vault.sql"))
             .execute(&mut **transaction)
             .await

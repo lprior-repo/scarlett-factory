@@ -24,7 +24,11 @@ use vault::{
     VaultState, UuidRequestIds, router,
 };
 
+static DB_GUARD: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(1)));
+
 struct Fixture {
+    _db: tokio::sync::OwnedSemaphorePermit,
     pool: PgPool,
     project: String,
     other_project: String,
@@ -104,6 +108,11 @@ async fn database_url() -> String {
 }
 
 async fn fixture() -> Fixture {
+    let _db = DB_GUARD
+        .clone()
+        .acquire_owned()
+        .await
+        .unwrap_or_else(|error| panic!("database guard: {error}"));
     let url = database_url().await;
     let pool = PgPoolOptions::new()
         .max_connections(4)
@@ -119,7 +128,7 @@ async fn fixture() -> Fixture {
     let other_project = Uuid::new_v4().to_string();
     let projects = vec![project.clone(), other_project.clone()];
     let app = app_for(pool.clone(), principal(projects, Some(project.clone())), Arc::new(AcceptDaytona));
-    Fixture { pool, project, other_project, app }
+    Fixture { _db, pool, project, other_project, app }
 }
 
 async fn request(
