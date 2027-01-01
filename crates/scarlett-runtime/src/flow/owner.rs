@@ -470,7 +470,7 @@ impl<P: Policy> Owner<P> {
                     part.publish(item).await?;
                 }
             }
-    }
+        }
         Ok((saved, true))
     }
 

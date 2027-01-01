@@ -137,7 +137,7 @@ pub async fn install(pool: &PgPool) -> Result<Vec<i16>, sqlx::Error> {
     Ok(shards)
 }
 
-pub const REQUIRED_TABLES: [&str; 15] = [
+const REQUIRED_TABLES: [&str; 15] = [
     "graph",
     "run",
     "record",
