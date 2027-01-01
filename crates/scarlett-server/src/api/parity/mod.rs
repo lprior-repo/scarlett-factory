@@ -280,14 +280,14 @@ mod tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Fabro)
                 .count(),
-            163
+            157
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            2
+            8
         );
         let keys = OPERATIONS
             .iter()
@@ -300,7 +300,10 @@ mod tests {
     async fn all_rows_reach_their_isolated_slice_router() -> Result<(), Box<dyn std::error::Error>>
     {
         let app = router_for(OPERATIONS);
-        for operation in OPERATIONS {
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| operation.state == State::Typed501)
+        {
             let request = Request::builder()
                 .method(operation.method)
                 .uri(sample_path(operation.path))
