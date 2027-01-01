@@ -71,3 +71,135 @@ fn parallel_yaml_executes_and_replays() -> TestResult {
     assert!(state.snapshot()? == restored.snapshot()?);
     Ok(())
 }
+
+const NESTED_TOGETHER_SOURCE: &str = r#"version: scarlett/v1
+name: nested-together
+when:
+  manual: {}
+steps:
+  - id: seed
+    set:
+      output: base
+      value: '20'
+  - id: outer
+    together:
+      branches:
+        - label: left
+          steps:
+            - id: left_one
+              set:
+                output: left
+                value: '$base * 2'
+        - label: right
+          steps:
+            - id: inner
+              together:
+                branches:
+                  - label: inner_a
+                    steps:
+                      - id: inner_a_one
+                        set:
+                          output: inner_a
+                          value: '1'
+                  - label: inner_b
+                    steps:
+                      - id: inner_b_one
+                        set:
+                          output: inner_b
+                          value: '2'
+            - id: right_after
+              set:
+                output: right
+                value: '$inner_a + $inner_b'
+  - id: combine
+    set:
+      output: answer
+      value: '$left + $right'
+  - id: done
+    finish:
+      result: answer
+"#;
+
+#[test]
+fn nested_together_depth_two_loads_with_fork_and_join() -> TestResult {
+    let checked = yaml::load(NESTED_TOGETHER_SOURCE)?;
+    let graph = checked.graph();
+    let names: Vec<_> = graph.nodes.iter().map(|node| node.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["seed", "outer", "left_one", "inner", "inner_a_one", "inner_b_one", "right_after", "combine", "done"]
+    );
+    let edges: Vec<_> = graph.edges.iter().map(|edge| (edge.id.get(), edge.from.get(), edge.to.get())).collect();
+    // Fork: outer (1) forks to left_one (2) and inner (3); inner (3) forks
+    // to inner_a_one (4) and inner_b_one (5); inner branch tails join into
+    // right_after (6); outer branch tails join into combine (7). Edges are
+    // emitted per parent node, in parent order.
+    assert_eq!(
+        edges,
+        [(0, 0, 1), (1, 1, 2), (2, 1, 3), (3, 2, 7), (4, 3, 4), (5, 3, 5), (6, 4, 6), (7, 5, 6), (8, 6, 7), (9, 7, 8)]
+    );
+    assert_eq!(graph.entries.len(), 1);
+    assert_eq!(graph.finish.map(|id| id.get()), Some(8));
+    Ok(())
+}
+
+const DEEP_TOGETHER_SOURCE: &str = r#"version: scarlett/v1
+name: deep-together
+steps:
+  - id: outer
+    together:
+      branches:
+        - label: only
+          steps:
+            - id: inner
+              together:
+                branches:
+                  - label: deep
+                    steps:
+                      - id: deep
+                        together:
+                          branches:
+                            - label: leaf
+                              steps:
+                                - id: leaf_one
+                                  set:
+                                    output: leaf
+                                    value: '1'
+"#;
+
+#[test]
+fn nested_together_depth_three_is_rejected() {
+    let Err(error) = yaml::load(DEEP_TOGETHER_SOURCE) else {
+        panic!("admitted together nested at depth 3")
+    };
+    assert!(error.line >= 3, "{error}");
+}
+
+const INNER_NEEDS_SOURCE: &str = r#"version: scarlett/v1
+name: inner-needs
+steps:
+  - id: outer
+    together:
+      branches:
+        - label: only
+          steps:
+            - id: inner
+              together:
+                branches:
+                  - label: leaf
+                    steps:
+                      - id: leaf_one
+                        needs: [inner]
+                        set:
+                          output: leaf
+                          value: '1'
+"#;
+
+#[test]
+fn nested_together_branch_step_with_needs_is_rejected() {
+    let Err(error) = yaml::load(INNER_NEEDS_SOURCE) else {
+        panic!("admitted nested together branch step with needs")
+    };
+    assert!(error.line >= 3, "{error}");
+}
+

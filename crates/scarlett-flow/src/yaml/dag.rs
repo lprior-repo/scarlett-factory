@@ -43,6 +43,9 @@ pub(super) fn lower(at: &mut Source, root: &mut Fields) -> Result<(), Error> {
     let mut dag = Dag::new().map_err(|error| at.error("/steps", error))?;
     for (index, step) in steps.into_iter().enumerate() {
         let path = format!("/steps/{index}");
+        // A `together` step is a depth-1 control; `together::add` expands
+        // it (and any depth-2 `together` inside its branches) with an
+        // explicit fork and branch-tail join before `Dag::add` sees a leaf.
         if step
             .as_object()
             .is_some_and(|fields| fields.contains_key("together"))
@@ -108,6 +111,8 @@ impl Dag {
         if let Some(location) = at.0.get(path).copied() {
             at.0.insert(format!("/nodes/{}", pointer(&id)), location);
         }
+        // Leaf steps only: a `together` key here means a nested control
+        // escaped the `together::add` expansion, not a serial leaf.
         for key in [
             "next", "parallel", "select", "tiers", "for_each", "splice", "together", "choose",
         ] {
