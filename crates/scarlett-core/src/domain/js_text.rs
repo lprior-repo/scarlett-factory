@@ -133,10 +133,14 @@ pub fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
     let mut stack: Vec<Frame> = Vec::new();
     let mut at = skip_json_space(bytes, 0);
     'value: loop {
-        let mut value = match bytes[at] {
+        let byte = match bytes.get(at) {
+            Some(&b) => b,
+            None => return Err(unexpected_end_error()),
+        };
+        let mut value = match byte {
             b'[' => {
                 at = skip_json_space(bytes, at + 1);
-                if bytes[at] == b']' {
+                if bytes.get(at).copied() == Some(b']') {
                     at += 1;
                     JsValue::Array(Vec::new())
                 } else {
@@ -146,7 +150,7 @@ pub fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
             }
             b'{' => {
                 at = skip_json_space(bytes, at + 1);
-                if bytes[at] == b'}' {
+                if bytes.get(at).copied() == Some(b'}') {
                     at += 1;
                     JsValue::Object(IndexMap::new())
                 } else {
@@ -177,7 +181,7 @@ pub fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
                 }
             }
             at = skip_json_space(bytes, at);
-            if bytes[at] == b',' {
+            if bytes.get(at).copied() == Some(b',') {
                 at = skip_json_space(bytes, at + 1);
                 if let Some(Frame::Object(_, key)) = stack.last_mut() {
                     *key = json_string(&text, &mut at);
@@ -193,6 +197,10 @@ pub fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
             };
         }
     }
+}
+
+fn unexpected_end_error() -> Vec<u16> {
+    "Unexpected end of JSON input".encode_utf16().collect()
 }
 
 fn json_literal(literal: &str) -> JsValue {
@@ -563,6 +571,14 @@ mod tests {
         let mut expected: Vec<u16> = "\u{1F600}".encode_utf16().collect();
         expected.extend([0xD800, 0x0A]);
         assert_eq!(value.get("a"), Some(&JsValue::String(expected)));
+    }
+
+    #[test]
+    fn json_value_empty_input_returns_parse_error_not_ok_null() {
+        assert_eq!(
+            json_value(b"").err().map(|units| String::from_utf16_lossy(&units)),
+            Some("Unexpected end of JSON input".to_owned())
+        );
     }
 
     #[test]
