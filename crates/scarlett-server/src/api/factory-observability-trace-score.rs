@@ -20,11 +20,18 @@ async fn resolve_scorer(
     pool: &PgPool,
     config: &StoredJudgeConfig,
     org_id: &str,
+    project: Option<&str>,
     scorer_name: &str,
 ) -> Result<factory_stored_judge_runtime::TraceScorer, (StatusCode, Value)> {
     let error =
-        match factory_stored_judge_runtime::resolve_trace_scorer(pool, config, org_id, scorer_name)
-            .await
+        match factory_stored_judge_runtime::resolve_trace_scorer(
+            pool,
+            config,
+            org_id,
+            project,
+            scorer_name,
+        )
+        .await
         {
             Ok(scorer) => return Ok(scorer),
             Err(error) => error,
@@ -54,6 +61,7 @@ pub(super) async fn handle(
     body: Option<Value>,
     local: bool,
     auth: Option<&RequestAuth>,
+    project: Option<&str>,
     config: &StoredJudgeConfig,
 ) -> Result<(StatusCode, Value), String> {
     let Some(auth) = auth else {
@@ -85,7 +93,8 @@ pub(super) async fn handle(
             ));
         }
     };
-    let scorer = match resolve_scorer(pool, config, &auth.org_id, &parsed.scorer_name).await {
+    let scorer = match resolve_scorer(pool, config, &auth.org_id, project, &parsed.scorer_name).await
+    {
         Ok(scorer) => scorer,
         Err(response) => return Ok(response),
     };

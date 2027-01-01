@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::factory_scarlett_api_responses::compose;
+use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::super::factory_scarlett_api_stored_agents::{
     models::Selections,
     resolve as resolve_version,
@@ -90,6 +91,7 @@ impl<'a> Options<'a> {
                 .map(AsRef::as_ref),
             prompt: matches!(action, "generate" | "network").then(|| compose::Inputs {
                 scope: compose::scope(&parts.extensions),
+                project: requested_project(&parts.headers),
                 body: input.get("requestContext"),
                 query: parts.uri.query(),
             }),

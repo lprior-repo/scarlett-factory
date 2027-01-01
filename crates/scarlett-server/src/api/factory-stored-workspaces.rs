@@ -316,7 +316,7 @@ async fn collection_workspace(
     let author_filter_present = author_id.is_some();
     let metadata =
         query(uri, "metadata").and_then(|metadata| serde_json::from_str::<Value>(&metadata).ok());
-    let (order_column, direction) = super::clients::collection_order(uri);
+    let (order_column, direction) = collection_order(uri);
     let page = super::query_num(uri, "page", 0).max(0);
     let per_page = super::query_num(uri, "perPage", 100).clamp(0, 9_007_199_254_740_991);
     let sql = format!(
@@ -594,7 +594,7 @@ async fn update_workspace(
             config[field] = v.clone();
         }
     }
-    let resolved_metadata = super::clients::resolve_metadata_patch(&current, &changes);
+    let resolved_metadata = resolve_metadata_patch(&current, &changes);
     let mut changed = Vec::new();
     for &field in fields {
         if let Some(v) = changes.get(field) {
@@ -781,3 +781,34 @@ pub(super) async fn workspaces(pool: &PgPool, request: Request, headers: &Header
         ),
     }
 }
+
+fn collection_order(uri: &axum::http::Uri) -> (&'static str, &'static str) {
+    let order_column = if query(uri, "orderBy[field]").as_deref() == Some("updatedAt") {
+        "updatedAt"
+    } else {
+        "createdAt"
+    };
+    let direction = if query(uri, "orderBy[direction]").as_deref() == Some("ASC") {
+        "ASC"
+    } else {
+        "DESC"
+    };
+    (order_column, direction)
+}
+
+fn resolve_metadata_patch(current: &Value, changes: &Value) -> Option<Value> {
+    changes.get("metadata").map(|patch| {
+        if let Some(patch) = patch.as_object() {
+            let mut metadata = current
+                .get("metadata")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            metadata.extend(patch.clone());
+            Value::Object(metadata)
+        } else {
+            patch.clone()
+        }
+    })
+}
+

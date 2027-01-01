@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::factory_personal_models;
+use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::super::factory_scarlett_api_agents::{agent_is_registered, rendered_agent};
 use super::super::factory_scarlett_api_stored_agents::{
     get_resolved,
@@ -74,6 +75,7 @@ pub(super) async fn resolve(
         &mut config["instructions"],
         compose::Inputs {
             scope: caller,
+            project: requested_project(headers),
             body: input.request_context,
             query,
         },
