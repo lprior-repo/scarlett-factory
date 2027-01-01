@@ -3,6 +3,7 @@ use std::str::FromStr;
 
 use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
 use crate::pages::*;
+use crate::parity::s14::agents::{CreateAgent, EditAgent};
 use crate::shell::AppShell;
 use crate::workflow_runs::{
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
@@ -227,6 +228,18 @@ pub(crate) enum Route {
     WorkflowRun {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
+    },
+    #[route("/cms/agents/create/:..section?:project")]
+    CreateAgent {
+        section: Vec<String>,
+        project: Option<String>,
+    },
+    #[route("/cms/agents/:agent_id/edit/:..section?:project&:versionId")]
+    EditAgent {
+        agent_id: String,
+        section: Vec<String>,
+        project: Option<String>,
+        versionId: Option<String>,
     },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
