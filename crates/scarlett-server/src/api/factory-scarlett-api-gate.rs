@@ -143,6 +143,7 @@ fn is_public_route(method: &Method, path: &str) -> bool {
 
 fn registered_method(method: &Method, path: &str) -> bool {
     super::factory_route_registry::is_registered(method, path)
+        || super::parity::mounted(method, path)
         || (method == Method::HEAD
             && super::factory_route_registry::is_registered(&Method::GET, path))
 }

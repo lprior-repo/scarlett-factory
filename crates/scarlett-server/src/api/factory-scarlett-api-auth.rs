@@ -578,9 +578,12 @@ pub(super) async fn v1_routes(request: Request) -> Response {
     if path == "/api/v1/conversations" || path.starts_with("/api/v1/conversations/") {
         return super::factory_scarlett_api_conversations::dispatch(request, &path).await;
     }
-    native_json(
-        StatusCode::NOT_FOUND,
-        json!({"error": "Not found"}),
-        request.headers(),
-    )
+    match super::parity::serve(request).await {
+        Ok(response) => response,
+        Err(request) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Not found"}),
+            request.headers(),
+        ),
+    }
 }

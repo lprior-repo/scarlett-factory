@@ -90,6 +90,10 @@ pub(super) async fn fallback(State(_original): State<Original>, request: Request
     {
         return api_reference_html(request.headers());
     }
+    let request = match super::parity::serve(request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
     if !registered_request(&request, &routed) {
         if request.method() == Method::OPTIONS {
             return preflight(request.headers());
