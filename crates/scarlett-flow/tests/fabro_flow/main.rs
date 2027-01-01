@@ -4,5 +4,6 @@ mod human;
 mod linear;
 mod loops;
 mod parallel;
+mod quoted_node;
 mod retry;
 mod routing;
