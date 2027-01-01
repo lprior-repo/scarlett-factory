@@ -430,35 +430,6 @@ pub(super) async fn handle(
         .split('/')
         .filter(|segment| !segment.is_empty())
         .collect();
-    let dataset_parent_precedes_body = matches!(
-        (method.as_str(), segments.as_slice()),
-        ("PATCH", [_])
-            | ("POST", [_, "experiments"])
-            | ("PATCH", [_, "experiments", _])
-            | ("DELETE", [_, "experiments", _])
-            | ("GET", [_, "experiments", _])
-            | ("GET", [_, "experiments", _, "results"])
-            | ("GET", [_, "items", _])
-            | ("PATCH", [_, "items", _])
-            | ("POST", [_, "experiments", _, "finalize"])
-            | ("DELETE", [_, "items", _, "purge"])
-    ) || matches!((method.as_str(), segments.as_slice()), ("DELETE", [_, "items", item]) if *item != "batch");
-    if let Some(id) = segments.first().copied().filter(|id| *id != "cluster-failures") {
-        match dataset_tenant_exists(&storage.pool, id, query_value(&query, "organizationId").as_deref(), query_value(&query, "projectId").as_deref()).await
-        {
-            Ok(true) => {}
-            Ok(false) => {
-                return dataset_not_found(request.headers());
-            }
-            Err(_) => {
-                return native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Datasets storage unavailable"}),
-                    request.headers(),
-                );
-            }
-        }
-    }
     match (method, segments.as_slice()) {
         (Method::GET, []) => list_datasets(&storage.pool, request.headers(), &query).await,
         (Method::GET, [id]) => dataset(&storage.pool, request.headers(), id).await,

@@ -871,3 +871,5 @@ mod experiments_tests;
 mod managed_tests;
 #[path = "factory-scarlett-api-datasets-targeted-run-tests.rs"]
 mod targeted_run_tests;
+#[path = "factory-scarlett-api-datasets-tenancy-tests.rs"]
+mod tenancy_tests;

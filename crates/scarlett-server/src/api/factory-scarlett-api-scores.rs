@@ -801,7 +801,7 @@ fn parse_pagination(query: Option<&str>, policy: PagePolicy) -> Result<(i64, i64
             Some(value) => {
                 let parsed = match policy {
                     PagePolicy::Scores => {
-                        coerce_query_number(value, 0)
+                        coerce_query_number(value, 0).map(|n| n.min(MAX_PER_PAGE))
                     }
                     PagePolicy::Observability => match coerce_query_number(value, 1) {
                         Ok(n) if n > MAX_PER_PAGE => Err("Too big: expected number to be <=100"),

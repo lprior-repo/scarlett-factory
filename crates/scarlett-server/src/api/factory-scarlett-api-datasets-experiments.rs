@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 #[path = "factory-scarlett-api-datasets-experiment-input.rs"]
 pub(super) mod input;
+#[path = "factory-scarlett-api-datasets-submitted-scores.rs"]
+mod submitted_scores;
 
 use super::super::{
     factory_request_auth::resolve_request_auth,
@@ -1101,6 +1103,16 @@ pub(super) async fn submit_result(
     dataset_id: &str,
     experiment_id: &str,
 ) -> Response {
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            );
+        }
+    };
     let (headers, body) = match parse_body(request).await {
         Ok(parsed) => parsed,
         Err(response) => return response,
@@ -1193,17 +1205,30 @@ pub(super) async fn submit_result(
             },
         )
         .await?;
-        if let Some(scores) = body.get("scores").and_then(Value::as_array) {
-            for score in scores {
-                let Some(scorer_id) = score.get("scorerId").and_then(Value::as_str) else { continue };
-                let score_value = score.get("score").and_then(Value::as_f64).unwrap_or(0.0);
-                let id = format!("expscore:{experiment_id}:{item_id}:{}:{scorer_id}", body.get("attempt").and_then(Value::as_i64).unwrap_or(0));
-                sqlx::query(r#"INSERT INTO public.scarlett_scorers ("id","userId","organizationId","scorerId","entityId","entityType","runId",scorer,score,input,output,entity,source,"createdAt","updatedAt","createdAtZ","updatedAtZ") VALUES ($1,'local',$2,$3,$4,'EXTERNAL',$5,'{}'::jsonb,$6,'{}'::jsonb,'{}'::jsonb,'{}'::jsonb,'TEST',now(),now(),now(),now()) ON CONFLICT ("id") DO UPDATE SET score=EXCLUDED.score"#).bind(&id).bind(organization_id.clone().unwrap_or_default()).bind(scorer_id).bind(item_id).bind(experiment_id).bind(score_value).execute(&mut *transaction).await?;
-            }
-        }
-        let wrapped = json!({"result": result, "scoreFailures": []});
         transaction.commit().await?;
-        Ok(native_json(StatusCode::OK, wrapped, &headers))
+        let scores = body.get("scores").and_then(Value::as_array);
+        let score_failures = match scores {
+            Some(scores) => {
+                submitted_scores::SubmittedScores {
+                    user_id: &auth.user_id,
+                    org_id: organization_id.as_deref().unwrap_or(&auth.org_id),
+                    project_id: project_id.as_deref(),
+                    dataset_id,
+                    experiment_id,
+                    item_id,
+                    attempt: body.get("attempt").and_then(Value::as_i64).unwrap_or(0),
+                    trace_id: body.get("traceId").and_then(Value::as_str),
+                    input: &result["input"],
+                    output: &result["output"],
+                }
+                .save(pool, scores)
+                .await
+            }
+            None => Vec::new(),
+        };
+        let mut response = result;
+        response["scoreFailures"] = Value::Array(score_failures);
+        Ok(native_json(StatusCode::OK, response, &headers))
     }
     .await;
     match outcome {
@@ -1443,7 +1468,7 @@ pub(super) async fn update_experiment_result(
             native_json(StatusCode::OK, result, &headers)
         }
         Ok(result_review::ReviewMutation::Missing) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::NOT_FOUND,
             json!({"error":format!("Experiment result not found: {result_id}")}),
             &headers,
         ),
