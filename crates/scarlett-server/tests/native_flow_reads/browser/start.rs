@@ -288,6 +288,48 @@ async fn native_yaml_ui_lost_response_retries_same_request() -> anyhow::Result<(
     run_fixture(Delivery::LoseFirstResponse).await
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
+async fn native_yaml_ui_dynamic_lost_response_retry_creates_single_run() -> anyhow::Result<()> {
+    run_lost_response_admission_fixture().await
+}
+
+async fn run_lost_response_admission_fixture() -> anyhow::Result<()> {
+    let dist =
+        std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;
+    anyhow::ensure!(
+        dist.join("index.html").is_file(),
+        "UI dist has no index.html"
+    );
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let home = tempfile::tempdir()?;
+    let (server, client, base) = server(&db, &home, Some(&dist)).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    let project = project(&pool).await?;
+    let browser = Browser::open(&client).await?;
+    let result = async {
+        let run = admission(&browser, &base, &pool, project, Delivery::LoseFirstResponse)
+            .await
+            .context("dynamic lost-response retry: admission")?;
+        // The first response was lost after commit; the retry must
+        // recover the same run, not create a second one.
+        assert_eq!(runs(&pool).await?, vec![run]);
+        let before = committed(&pool, run).await?;
+        assert_eq!(runs(&pool).await?, vec![run]);
+        assert_eq!(committed(&pool, run).await?, before);
+        browser.assert_no_browser_exceptions().await?;
+        anyhow::Ok(())
+    }
+    .await;
+    let closed = browser.command(Method::DELETE, "", Value::Null).await;
+    drop(browser);
+    pool.close().await;
+    drop(server);
+    result?;
+    closed?;
+    Ok(())
+}
+
 async fn run_fixture(delivery: Delivery) -> anyhow::Result<()> {
     let dist =
         std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;

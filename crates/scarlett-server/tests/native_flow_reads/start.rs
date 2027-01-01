@@ -1,4 +1,6 @@
 use super::*;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
 
 const SOURCE: &str = include_str!("../../../scarlett-flow/examples/structured.yaml");
 
@@ -96,6 +98,111 @@ async fn native_start_is_approved_pinned_idempotent_and_scoped() -> anyhow::Resu
     Ok(())
 }
 
+async fn run_ids(pool: &PgPool) -> anyhow::Result<Vec<Uuid>> {
+    Ok(
+        sqlx::query_scalar("SELECT run_id FROM flow.run ORDER BY run_id")
+            .fetch_all(pool)
+            .await?,
+    )
+}
+
+async fn await_single_new_run(pool: &PgPool, before: &[Uuid]) -> anyhow::Result<Uuid> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let current = run_ids(pool).await?;
+        let fresh: Vec<Uuid> = current
+            .iter()
+            .copied()
+            .filter(|id| !before.contains(id))
+            .collect();
+        if fresh.len() == 1 {
+            return Ok(fresh[0]);
+        }
+        anyhow::ensure!(
+            fresh.len() <= 1,
+            "lost-response commit created {} runs",
+            fresh.len()
+        );
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "lost-response commit did not appear"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+async fn submit_raw_lost_response(
+    base: &str,
+    pool: &PgPool,
+    project: Uuid,
+    body: &Value,
+    before: &[Uuid],
+) -> anyhow::Result<Uuid> {
+    let port: u16 = base
+        .rsplit(':')
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("bad base address"))?
+        .parse()?;
+    let payload = serde_json::to_string(body)?;
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
+    stream
+        .write_all(
+            format!(
+                "POST /api/flow/{project}/runs HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {base}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            )
+            .as_bytes(),
+        )
+        .await?;
+    stream.flush().await?;
+    // Hold the socket open without reading the response: the server
+    // commits, then the client disconnects and loses the reply.
+    let committed = await_single_new_run(pool, before).await?;
+    drop(stream);
+    Ok(committed)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn native_start_lost_response_after_commit_retries_same_request_id() -> anyhow::Result<()> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let home = tempfile::tempdir()?;
+    let (server, client, base) = server(&db, &home, None).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    let runs = seed(&pool).await?;
+    let request_id = Uuid::new_v4();
+    let body = json!({"source": SOURCE, "request_id": request_id, "approved": true});
+    let before_ids = run_ids(&pool).await?;
+    let before = counts(&pool).await?;
+    let committed =
+        submit_raw_lost_response(&base, &pool, runs.project, &body, &before_ids).await?;
+    let after_commit = counts(&pool).await?;
+    assert_eq!(
+        after_commit["runs"].as_i64(),
+        before["runs"].as_i64().map(|count| count + 1)
+    );
+    assert_eq!(
+        accepted(submit(&client, &base, runs.project, &body).await?).await?,
+        committed
+    );
+    assert_eq!(counts(&pool).await?, after_commit);
+    assert_eq!(
+        accepted(submit(&client, &base, runs.project, &body).await?).await?,
+        committed
+    );
+    assert_eq!(counts(&pool).await?, after_commit);
+    let pinned: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('execution', r.execution, 'status', r.status, 'next_seq', r.next_seq, 'inbox', (SELECT count(*) FROM flow.inbox WHERE run_id = r.run_id), 'start', (SELECT count(*) FROM flow.inbox WHERE run_id = r.run_id AND dedupe_key = 'start' AND applied_at IS NULL)) FROM flow.run r WHERE r.run_id = $1",
+    ).bind(committed).fetch_one(&pool).await?;
+    assert_eq!(pinned["execution"], 0);
+    assert_eq!(pinned["next_seq"], 0);
+    assert_eq!(pinned["status"], "running");
+    assert_eq!(pinned["inbox"], 1);
+    assert_eq!(pinned["start"], 1);
+    pool.close().await;
+    drop(server);
+    Ok(())
+}
+
 async fn diagnostic_message(response: reqwest::Response) -> anyhow::Result<String> {
     assert_eq!(response.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
     let body: Value = response.json().await?;
@@ -120,10 +227,26 @@ async fn native_start_non_noop_reports_noop_without_echoing_input() -> anyhow::R
         "nodes: {private_node: {step: process, config: {command: forbidden}}}\n",
     ] {
         let body = json!({"source": source, "request_id": Uuid::new_v4(), "approved": true});
-        let message = diagnostic_message(submit(&client, &base, runs.project, &body).await?).await?;
-        assert!(message.contains("noop"), "diagnostic must mention noop: {message}");
-        for leak in ["private_node", "private_", "forbidden", "model", "process", "auto", "command", "prompt"] {
-            assert!(!message.contains(leak), "diagnostic echoed input {leak}: {message}");
+        let message =
+            diagnostic_message(submit(&client, &base, runs.project, &body).await?).await?;
+        assert!(
+            message.contains("noop"),
+            "diagnostic must mention noop: {message}"
+        );
+        for leak in [
+            "private_node",
+            "private_",
+            "forbidden",
+            "model",
+            "process",
+            "auto",
+            "command",
+            "prompt",
+        ] {
+            assert!(
+                !message.contains(leak),
+                "diagnostic echoed input {leak}: {message}"
+            );
         }
         assert_eq!(counts(&pool).await?, before);
     }
