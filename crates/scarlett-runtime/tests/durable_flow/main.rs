@@ -30,6 +30,7 @@ mod contended;
 mod controls;
 mod crash_every_record;
 mod cutover;
+mod deep_output;
 mod fabro_child;
 mod fabro_gate;
 mod fencing;
