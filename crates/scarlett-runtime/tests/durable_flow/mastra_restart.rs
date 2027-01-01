@@ -139,3 +139,39 @@ async fn restart_resolves_only_the_named_run() -> Test {
     assert_eq!(step_state(pool, other).await?, "running");
     Ok(())
 }
+
+#[tokio::test]
+async fn restart_reports_the_recorded_failure_class() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let run = owner::start_yaml(pool, PROJECT, "k", CHAIN, json!({"params": {"n": 3}})).await?;
+    let mut o = driver(pool, run, "o1").await?;
+    let mut claimed = None;
+    for _ in 0..20 {
+        o.tick().await?;
+        claimed = steps::claim(pool, "model", "mastra", "w", 30_000).await?;
+        if claimed.is_some() {
+            break;
+        }
+    }
+    let key = claimed.ok_or("no step claimed")?.key;
+    drop(o);
+    lapse_claims_and_leases(pool).await?;
+    sqlx::query("UPDATE flow.step SET claim_no = 5 WHERE run_id = $1 AND state = 'running'")
+        .bind(run)
+        .execute(pool)
+        .await?;
+    let verdict = owner::restart(pool, PROJECT, run).await?;
+    assert_eq!(verdict, Restarted::Resumed { requeued: vec![], failed: vec![key] });
+    assert_eq!(step_state(pool, key).await?, "done");
+    let body: Vec<u8> = sqlx::query_scalar("SELECT body FROM flow.inbox WHERE run_id = $1 AND dedupe_key = $2")
+        .bind(run)
+        .bind(format!("step:{}:{}:{}", key.execution, key.firing, key.attempt))
+        .fetch_one(pool)
+        .await?;
+    let recorded: serde_json::Value = serde_json::from_str(&super::unpack(&body))?;
+    assert_eq!(recorded["class"], "worker_lost");
+    Ok(())
+}
