@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 const MAX_PARENT_HOPS: usize = 256;
 
@@ -310,74 +311,280 @@ fn emitted_tokens(
     Ok(())
 }
 
-pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Token>, o: &mut Out) {
-    let value = match items_value(s, n, generation, &inputs).and_then(item_list) {
-        Ok(value) => value,
-        Err(kind) => {
-            s.error(kind, o);
-            return;
-        }
-    };
-    let count = value.len();
-    let payload = seed_for(s, n, inputs);
-    if admission_quota(s, count, &payload).is_err() {
-        s.error(ErrorKind::Limit, o);
-        return;
+fn emitted_exits(
+    s: &mut State,
+    generation: u32,
+    exits: &[NodeId],
+    shares: impl Iterator<Item = Rc<Value>>,
+) {
+    for (exit, payload) in exits.iter().zip(shares) {
+        let token = Token {
+            edge: EdgeId::new(u32::MAX.saturating_sub(exit.get())),
+            from: FiringId::new(0),
+            generation,
+            payload,
+        };
+        s.enqueue(Record::Emitted { to: *exit, token });
     }
-    let super::region::Piece {
-        growth,
-        templates,
-        members,
-    } = match super::region::piece(s, n, count) {
-        Ok(piece) => piece,
-        Err(kind) => {
-            s.error(kind, o);
-            return;
-        }
-    };
-    if members.len() != count {
-        s.error(ErrorKind::Expansion, o);
-        return;
-    }
-    let entries: Vec<NodeId> = members
+}
+
+fn evaluated_items(
+    s: &State,
+    n: NodeId,
+    generation: u32,
+    inputs: &[Token],
+) -> Result<(Vec<Value>, Rc<Value>), ErrorKind> {
+    let value = items_value(s, n, generation, inputs).and_then(item_list)?;
+    let payload = seed_for(s, n, inputs.to_vec());
+    admission_quota(s, value.len(), &payload).map_err(|_| ErrorKind::Limit)?;
+    Ok((value, payload))
+}
+
+fn grown_entries(s: &mut State, piece: &mut super::region::Piece) -> Result<(), ErrorKind> {
+    let mut entries: Vec<NodeId> = piece
+        .members
         .iter()
         .filter_map(|member| member.first().copied())
         .collect();
-    if entries.len() != count {
-        s.error(ErrorKind::Expansion, o);
-        return;
+    if entries.len() != piece.members.len() {
+        return Err(ErrorKind::Expansion);
     }
-    let old = match s.live.grow_reversible(growth, entries) {
-        Ok(old) => old,
-        Err(_) => {
-            s.error(ErrorKind::Expansion, o);
-            return;
-        }
-    };
+    entries.extend(piece.exits.iter().copied());
+    let growth = std::mem::take(&mut piece.growth);
+    let old = s
+        .live
+        .grow_reversible(growth, entries)
+        .map_err(|_| ErrorKind::Expansion)?;
     s.remember_growth(old);
     s.resize();
-    let Some(node) = s.live.graph().nodes.get(n.as_usize()) else {
-        s.error(ErrorKind::Expansion, o);
-        return;
-    };
+    Ok(())
+}
+
+fn install_band(
+    s: &mut State,
+    n: NodeId,
+    piece: &mut super::region::Piece,
+    value: &[Value],
+) -> Result<Vec<Vec<NodeId>>, ErrorKind> {
+    let node = s
+        .live
+        .graph()
+        .nodes
+        .get(n.as_usize())
+        .ok_or(ErrorKind::Expansion)?;
     let (limit, fail_fast) = fan_profile(Some(node));
-    let expanded_members: Vec<Vec<NodeId>> = members.iter().map(|member| member.to_vec()).collect();
-    let band = band_from_members(n, members, limit, fail_fast, &value);
+    let expanded_members: Vec<Vec<NodeId>> = piece
+        .members
+        .iter()
+        .map(|member| member.iter().copied().collect())
+        .collect();
+    let band = band_from_members(n, std::mem::take(&mut piece.members), limit, fail_fast, value);
     s.bands.push(band);
-    let Some(band_index) = s.bands.len().checked_sub(1) else {
-        s.error(ErrorKind::Expansion, o);
-        return;
+    let band_index = s.bands.len().checked_sub(1).ok_or(ErrorKind::Expansion)?;
+    link_slots(s, band_index, &piece.templates, value.len());
+    Ok(expanded_members)
+}
+
+pub(super) fn empty_fan_rules(s: &State) -> bool {
+    s.rules().at_least(super::rules::RulesVersion::EMPTY_FAN)
+}
+
+struct Route {
+    exit: NodeId,
+    generation: u32,
+    payload: Rc<Value>,
+}
+
+fn winner(proposal: &Proposal) -> Result<Option<&Candidate>, ErrorKind> {
+    let Some(first) = proposal.candidates.first() else {
+        return Ok(None);
     };
-    link_slots(s, band_index, &templates, count);
+    if proposal.rule == Rule::WeightedRandom && proposal.candidates.len() > 1 {
+        return Err(ErrorKind::InvalidRouting);
+    }
+    if first.restart {
+        return Err(ErrorKind::InvalidRouting);
+    }
+    Ok(Some(first))
+}
+
+fn route_payload(
+    s: &State,
+    edge: &Edge,
+    context: &env::Context<'_>,
+    errors: &mut Vec<ErrorKind>,
+) -> Rc<Value> {
+    let Some(source) = edge.map.as_deref() else {
+        return Rc::new(Value::Array(Vec::new()));
+    };
+    match env::eval(s, source, context) {
+        Ok(value) => Rc::new(value),
+        Err(kind) => {
+            errors.push(kind);
+            Rc::new(Value::Null)
+        }
+    }
+}
+
+fn empty_routes(
+    s: &State,
+    generation: u32,
+    inputs: &[Token],
+    region: &BTreeSet<NodeId>,
+    errors: &mut Vec<ErrorKind>,
+) -> Result<Vec<Route>, ErrorKind> {
+    let graph = s.live().graph();
+    let outcome = Outcome::new(Status::Success, Value::Array(Vec::new()));
+    let keep = |edge: &Edge| !region.contains(&edge.to);
+    let mut routes: Vec<Route> = Vec::new();
+    for source in region {
+        let node = graph
+            .nodes
+            .get(source.as_usize())
+            .ok_or(ErrorKind::Expansion)?;
+        let context = env::settled(s, *source, generation, inputs, &outcome);
+        let proposals = super::choose::propose_groups(s, node, &context, &keep, errors)?;
+        for (group, proposal) in node.groups.iter().zip(proposals.iter()) {
+            let Some(candidate) = winner(proposal)? else {
+                let reachable = group
+                    .tiers
+                    .iter()
+                    .flat_map(|tier| tier.edges.iter())
+                    .filter_map(|id| graph.edges.get(id.as_usize()))
+                    .any(|edge| s.live().edge_active(edge.id) && keep(edge));
+                if group.fallthrough_error && reachable {
+                    errors.push(ErrorKind::Fallthrough);
+                }
+                continue;
+            };
+            let edge = graph
+                .edges
+                .get(candidate.edge.as_usize())
+                .ok_or(ErrorKind::InvalidRouting)?;
+            let routed_generation = generation.saturating_add(u32::from(edge.back));
+            if routes
+                .iter()
+                .any(|route| route.exit == edge.to && route.generation == routed_generation)
+            {
+                continue;
+            }
+            routes.push(Route {
+                exit: edge.to,
+                generation: routed_generation,
+                payload: route_payload(s, edge, &context, errors),
+            });
+        }
+    }
+    Ok(routes)
+}
+
+fn quorum_shortfall(s: &State, routes: &[Route], region: &BTreeSet<NodeId>) -> Option<ErrorKind> {
+    let graph = s.live().graph();
+    routes.iter().find_map(|route| {
+        let node = graph.nodes.get(route.exit.as_usize())?;
+        let Join::Quorum(needed) = node.join else {
+            return None;
+        };
+        let remaining = graph
+            .edges
+            .iter()
+            .filter(|edge| edge.to == route.exit && s.live().edge_active(edge.id))
+            .filter(|edge| !region.contains(&edge.from))
+            .count();
+        let available = u32::try_from(remaining).unwrap_or(u32::MAX);
+        (needed > 1 && needed > available).then_some(ErrorKind::QuorumUnreachable {
+            node: route.exit,
+            needed,
+            available,
+        })
+    })
+}
+
+fn emit_routes(s: &mut State, routes: Vec<Route>, o: &mut Out) {
+    for route in routes {
+        let token = Token {
+            edge: Token::empty_fan_edge(route.exit),
+            from: FiringId::new(0),
+            generation: route.generation,
+            payload: route.payload,
+        };
+        s.enqueue(Record::Emitted {
+            to: route.exit,
+            token,
+        });
+    }
+}
+
+fn install_empty(
+    s: &mut State,
+    n: NodeId,
+    generation: u32,
+    inputs: &[Token],
+    o: &mut Out,
+) -> Result<(), ErrorKind> {
+    let mut piece = super::region::piece(s, n, 0)?;
+    let region: BTreeSet<NodeId> = piece.growth.withdraw_nodes.iter().copied().collect();
+    let mut errors = Vec::new();
+    let routes = empty_routes(s, generation, inputs, &region, &mut errors)?;
+    for kind in errors {
+        s.error(kind, o);
+    }
+    if let Some(shortfall) = quorum_shortfall(s, &routes, &region) {
+        s.error(shortfall, o);
+        return Ok(());
+    }
+    grown_entries(s, &mut piece)?;
+    install_band(s, n, &mut piece, &[])?;
     s.enqueue(Record::Expanded {
         node: n,
         generation,
-        copies: expanded_members,
-        items: Rc::new(Value::Array(value)),
+        copies: Vec::new(),
+        items: Rc::new(Value::Array(Vec::new())),
     });
-    let mut payload = payload;
-    if emitted_tokens(s, generation, count, &mut payload).is_err() {
-        s.error(ErrorKind::Expansion, o);
-        return;
+    emit_routes(s, routes, o);
+    super::tokens::recheck_pending(s, o);
+    Ok(())
+}
+
+fn install(
+    s: &mut State,
+    n: NodeId,
+    generation: u32,
+    value: Vec<Value>,
+    mut payload: Rc<Value>,
+) -> Result<(), ErrorKind> {
+    let count = value.len();
+    let mut piece = super::region::piece(s, n, count)?;
+    if piece.members.len() != count {
+        return Err(ErrorKind::Expansion);
+    }
+    grown_entries(s, &mut piece)?;
+    let copies = install_band(s, n, &mut piece, &value)?;
+    let whole: Rc<Value> = Value::Array(value).into();
+    let mut shares = std::iter::repeat_n(whole, piece.exits.len() + 1);
+    let items = shares.next().ok_or(ErrorKind::Expansion)?;
+    s.enqueue(Record::Expanded {
+        node: n,
+        generation,
+        copies,
+        items,
+    });
+    if count == 0 {
+        emitted_exits(s, generation, &piece.exits, shares);
+        return Ok(());
+    }
+    emitted_tokens(s, generation, count, &mut payload).map_err(|_| ErrorKind::Expansion)
+}
+
+pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Token>, o: &mut Out) {
+    let result = evaluated_items(s, n, generation, &inputs).and_then(|(value, payload)| {
+        if value.is_empty() && empty_fan_rules(s) {
+            install_empty(s, n, generation, &inputs, o)
+        } else {
+            install(s, n, generation, value, payload)
+        }
+    });
+    if let Err(kind) = result {
+        s.error(kind, o);
     }
 }

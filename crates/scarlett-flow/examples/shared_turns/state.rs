@@ -360,6 +360,7 @@ fn error_name(error: ErrorKind) -> &'static str {
         ErrorKind::Expansion => "ItemsNotArray",
         ErrorKind::Limit => "Limit",
         ErrorKind::RestartLimit => "RestartLimit",
+        ErrorKind::QuorumUnreachable { .. } => "QuorumUnreachable",
         ErrorKind::UnsupportedRules => "UnsupportedRules",
     }
 }

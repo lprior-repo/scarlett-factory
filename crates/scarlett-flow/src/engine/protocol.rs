@@ -216,6 +216,30 @@ pub struct Token {
     pub payload: Rc<Value>,
 }
 
+const EMPTY_FAN_EDGE_BASE: u32 = u32::MAX / 2;
+
+impl Token {
+    #[must_use]
+    pub fn entry_edge(node: NodeId) -> EdgeId {
+        EdgeId::new(u32::MAX.saturating_sub(node.get()))
+    }
+
+    #[must_use]
+    pub fn empty_fan_edge(node: NodeId) -> EdgeId {
+        EdgeId::new(EMPTY_FAN_EDGE_BASE.saturating_sub(node.get()))
+    }
+
+    #[must_use]
+    pub fn is_empty_fan(&self) -> bool {
+        self.from.get() == 0 && self.edge.get() <= EMPTY_FAN_EDGE_BASE
+    }
+
+    #[must_use]
+    pub fn sourceless_edge_for(&self, node: NodeId) -> bool {
+        self.edge == Self::entry_edge(node) || self.edge == Self::empty_fan_edge(node)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Admission {
     Admit,
@@ -419,6 +443,11 @@ pub enum ErrorKind {
     Expansion,
     Limit,
     RestartLimit,
+    QuorumUnreachable {
+        node: NodeId,
+        needed: u32,
+        available: u32,
+    },
     UnsupportedRules,
 }
 

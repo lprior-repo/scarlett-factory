@@ -74,7 +74,7 @@ pub(super) fn inputs<'a>(
     tokens: &'a [Token],
     attempt: u32,
 ) -> Context<'a> {
-    assert!(tokens.iter().all(|token| token.from.get() != 0 || token.edge.get() == u32::MAX - node.get()));
+    assert!(tokens.iter().all(|token| token.from.get() != 0 || token.sourceless_edge_for(node)));
     assert!(state.slots.len() <= state.live.graph().nodes.len());
     Context {
         state,
@@ -83,6 +83,23 @@ pub(super) fn inputs<'a>(
         attempt,
         tokens,
         outcome: None,
+    }
+}
+
+pub(super) fn settled<'a>(
+    state: &'a State,
+    node: NodeId,
+    generation: u32,
+    tokens: &'a [Token],
+    outcome: &'a Outcome,
+) -> Context<'a> {
+    Context {
+        state,
+        node,
+        generation,
+        attempt: 1,
+        tokens,
+        outcome: Some(outcome),
     }
 }
 
@@ -198,6 +215,7 @@ impl Context<'_> {
                 self.tokens
                     .iter()
                     .take(self.tokens.len())
+                    .filter(|token| !token.is_empty_fan())
                     .map(|token| token.payload.as_ref().to_owned())
                     .collect(),
             ),

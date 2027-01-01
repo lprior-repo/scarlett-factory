@@ -10,7 +10,8 @@ impl RulesVersion {
     pub const NULL_INPUT: Self = Self(2);
     pub const EXACT_SORT: Self = Self(3);
     pub const FIRST_CONDITION: Self = Self(4);
-    pub const NEWEST: Self = Self::FIRST_CONDITION;
+    pub const EMPTY_FAN: Self = Self(5);
+    pub const NEWEST: Self = Self::EMPTY_FAN;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
