@@ -1,13 +1,16 @@
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::{PgPool, Row, postgres::PgRow};
+use ulid::Ulid;
 use uuid::Uuid;
 
 use super::{
     ApiRunError, Cursor, Identity, MAX_ALIAS_BYTES, MAX_KEY_BYTES, MAX_LABELS, MAX_SETTINGS,
     MAX_SOURCE_BYTES, MAX_TITLE_BYTES, PAGE_MAX, Page, PageRequest, Parent, Run, Scope, Start,
-    alias, check_identity, check_object, ulid_to_uuid,
+    alias, check_identity, check_object, status, ulid_to_uuid,
 };
 use crate::flow::owner;
+use crate::flow::store::runs::Requested;
 
 pub const GET_SQL: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
     m.settings, m.created_at, f.status,
@@ -107,9 +110,14 @@ fn same_metadata(row: &PgRow, start: &Start, parent: Option<Uuid>) -> Result<boo
 pub async fn start(pool: &PgPool, scope: &Scope, mut start: Start) -> Result<Run, ApiRunError> {
     validate(&start)?;
     let parent = resolve_parent(pool, scope, start.parent.as_ref()).await?;
-    let (flow_key, requested) = match &start.identity {
-        Identity::Key(key) => (format!("api:{key}"), None),
-        Identity::Ulid(ulid) => (format!("ulid:{ulid}"), Some(ulid_to_uuid(*ulid))),
+    let (flow_key, ulid) = match &start.identity {
+        Identity::Key(key) => (format!("api:{key}"), Ulid::new()),
+        Identity::Ulid(ulid) => (format!("ulid:{ulid}"), *ulid),
+    };
+    let created_at = DateTime::<Utc>::from(ulid.datetime());
+    let requested = Requested {
+        run_id: ulid_to_uuid(ulid),
+        created_at,
     };
     let run = owner::start_yaml_with_id(
         pool,
@@ -117,15 +125,15 @@ pub async fn start(pool: &PgPool, scope: &Scope, mut start: Start) -> Result<Run
         &flow_key,
         &start.source,
         std::mem::take(&mut start.context),
-        parent,
-        requested,
+        None,
+        Some(requested),
     )
     .await
     .map_err(start_error)?;
     sqlx::query(
         "INSERT INTO public.scarlett_api_runs
-             (org, project_id, run_id, title, parent_run, labels, settings)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+             (org, project_id, run_id, title, parent_run, labels, settings, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (org, project_id, run_id) DO NOTHING",
     )
     .bind(scope.org())
@@ -135,6 +143,7 @@ pub async fn start(pool: &PgPool, scope: &Scope, mut start: Start) -> Result<Run
     .bind(parent)
     .bind(&start.labels)
     .bind(&start.settings)
+    .bind(created_at)
     .execute(pool)
     .await?;
     let stored = sqlx::query(
@@ -172,11 +181,13 @@ pub async fn run_exists(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<bool,
 }
 
 fn decode(row: &PgRow) -> Result<Run, ApiRunError> {
+    let status: String = row.try_get("status")?;
     Ok(Run {
         id: row.try_get("run_id")?,
         alias: row.try_get("alias")?,
         title: row.try_get("title")?,
-        status: row.try_get("status")?,
+        lifecycle: status::from_flow(&status)?,
+        status,
         parent: row.try_get("parent_run")?,
         archived_at: row.try_get("archived_at")?,
         labels: row.try_get("labels")?,

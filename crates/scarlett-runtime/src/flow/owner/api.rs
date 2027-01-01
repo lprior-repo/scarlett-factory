@@ -190,7 +190,7 @@ pub async fn start_yaml_with_id(
     source: &str,
     context: Value,
     parent: Option<Uuid>,
-    run_id: Option<Uuid>,
+    requested: Option<store::runs::Requested>,
 ) -> Result<Uuid, sqlx::Error> {
     if !valid_name(project) || !valid_name(key) {
         return Err(invalid("invalid flow start"));
@@ -205,7 +205,7 @@ pub async fn start_yaml_with_id(
         ENGINE_VERSION,
         &input,
         parent,
-        run_id,
+        requested,
     )
     .await
 }

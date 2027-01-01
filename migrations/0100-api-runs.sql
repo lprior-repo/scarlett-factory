@@ -44,3 +44,28 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_run_alias (
 
 CREATE INDEX IF NOT EXISTS scarlett_api_run_alias_run
     ON public.scarlett_api_run_alias (org, project_id, run_id);
+
+CREATE TABLE IF NOT EXISTS public.scarlett_api_run_records (
+    org text NOT NULL,
+    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    seq bigint NOT NULL CHECK (seq > 0),
+    kind text NOT NULL CHECK (kind IN ('run.title', 'run.parent', 'run.archived', 'run.unarchived')),
+    body jsonb NOT NULL CHECK (jsonb_typeof(body) = 'object'),
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, project_id, run_id, seq)
+);
+
+CREATE OR REPLACE FUNCTION public.scarlett_api_run_records_immutable()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'scarlett_api_run_records is append-only';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS scarlett_api_run_records_no_update ON public.scarlett_api_run_records;
+CREATE TRIGGER scarlett_api_run_records_no_update
+    BEFORE UPDATE ON public.scarlett_api_run_records
+    FOR EACH ROW EXECUTE FUNCTION public.scarlett_api_run_records_immutable();

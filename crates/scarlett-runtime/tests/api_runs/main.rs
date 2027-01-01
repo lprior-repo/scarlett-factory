@@ -1,5 +1,6 @@
 mod create;
 mod lifecycle;
+mod manage;
 mod paging;
 mod plans;
 mod scoping;

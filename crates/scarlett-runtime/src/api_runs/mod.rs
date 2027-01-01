@@ -1,5 +1,7 @@
 mod alias;
 mod control;
+mod manage;
+mod status;
 mod store;
 
 use chrono::{DateTime, Utc};
@@ -10,6 +12,10 @@ use uuid::Uuid;
 
 pub use alias::{resolve, resolve_optional};
 pub use control::{Action, apply};
+pub use manage::{
+    Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,
+};
+pub use status::{FailureReason, RunStatus};
 pub use store::{GET_SQL, LIST_AFTER_SQL, LIST_FIRST_SQL, get, list, run_exists, start};
 
 pub const PAGE_MAX: usize = 100;
@@ -33,6 +39,14 @@ pub enum ApiRunError {
     NotFound,
     #[error("run conflicts with an existing run")]
     Conflict,
+    #[error("run has children")]
+    HasChildren,
+    #[error("run is not in a terminal state")]
+    Active,
+    #[error("parent link would create a cycle")]
+    Cycle,
+    #[error("no settings stored for run")]
+    NoSettingsStored,
     #[error("database: {0}")]
     Database(String),
 }
@@ -100,6 +114,7 @@ pub struct Run {
     pub alias: Option<String>,
     pub title: String,
     pub status: String,
+    pub lifecycle: RunStatus,
     pub parent: Option<Uuid>,
     pub archived_at: Option<DateTime<Utc>>,
     pub labels: Value,

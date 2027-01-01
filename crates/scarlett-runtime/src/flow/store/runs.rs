@@ -48,7 +48,7 @@ pub async fn start_compiled_with_id(
     version: i32,
     input: &str,
     parent: Option<Uuid>,
-    run_id: Option<Uuid>,
+    requested: Option<Requested>,
 ) -> Result<Uuid, sqlx::Error> {
     if !start_args_valid(project, key, source, compiled, version) {
         return Err(sqlx::Error::Protocol("invalid start arguments".into()));
@@ -94,7 +94,7 @@ pub async fn start_compiled_with_id(
         shard_id,
         project,
         key,
-        run_id,
+        requested,
     };
     let Some(run_id) = insert_run_with_id(&mut tx, &placement, &pins).await? else {
         let replayed = replay(&mut tx, project, key, &pins).await?;
@@ -119,7 +119,13 @@ struct Placement<'a> {
     shard_id: i16,
     project: &'a str,
     key: &'a str,
-    run_id: Option<Uuid>,
+    requested: Option<Requested>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Requested {
+    pub run_id: Uuid,
+    pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
 async fn replay(
@@ -244,11 +250,11 @@ async fn insert_run_with_id(
 ) -> Result<Option<Uuid>, sqlx::Error> {
     assert!(pins.version > 0);
     assert!(pins.digest.len() == 32);
-    let run_id = match placement.run_id {
-        Some(requested) => requested,
-        None => Uuid::new_v4(),
+    let (run_id, created_at) = match placement.requested {
+        Some(requested) => (requested.run_id, Some(requested.created_at)),
+        None => (Uuid::new_v4(), None),
     };
-    let inserted = sqlx::query("INSERT INTO flow.run (run_id,shard,project_id,start_key,graph_digest,engine_version,parent_run) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (project_id,start_key) DO NOTHING")
+    let inserted = sqlx::query("INSERT INTO flow.run (run_id,shard,project_id,start_key,graph_digest,engine_version,parent_run,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz,now())) ON CONFLICT (project_id,start_key) DO NOTHING")
         .bind(run_id)
         .bind(placement.shard_id)
         .bind(placement.project)
@@ -256,6 +262,7 @@ async fn insert_run_with_id(
         .bind(pins.digest.as_slice())
         .bind(pins.version)
         .bind(pins.parent)
+        .bind(created_at)
         .execute(&mut **tx)
         .await?;
     if inserted.rows_affected() == 0 {
