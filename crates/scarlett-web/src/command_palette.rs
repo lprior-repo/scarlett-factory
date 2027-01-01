@@ -37,9 +37,13 @@ fn switch_commands(current: Option<&str>, factories: &[Project]) -> Vec<Command>
 
 fn work_board_from_snapshot(
     snapshot: &Option<Result<(Project, BoardCatalog), api::ApiError>>,
+    project_id: Option<&str>,
 ) -> bool {
     match snapshot {
-        Some(Ok((_, catalog))) => catalog.boards.iter().any(|board| board.id == "work"),
+        Some(Ok((project, catalog))) => {
+            Some(project.id.as_str()) == project_id
+                && catalog.boards.iter().any(|board| board.id == "work")
+        }
         _ => false,
     }
 }
@@ -115,7 +119,7 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
         };
         let flags_snapshot = flags.read();
         let work_board = match &*shell_data.read() {
-            Some(shell) => work_board_from_snapshot(&shell.read()),
+            Some(shell) => work_board_from_snapshot(&shell.read(), project_id),
             _ => false,
         };
         commands(project_id, list, work_board, &flags_snapshot)
@@ -321,11 +325,13 @@ mod tests {
 
     #[test]
     fn no_data_means_no_work_board() -> Result<(), serde_json::Error> {
-        assert!(!work_board_from_snapshot(&None));
+        assert!(!work_board_from_snapshot(&None, Some("a")));
         let project: Project = serde_json::from_str(r#"{"id":"a","name":"Alpha"}"#)?;
         let catalog: BoardCatalog =
             serde_json::from_str(r#"{"boards":[{"id":"work","title":"Work"}]}"#)?;
-        assert!(work_board_from_snapshot(&Some(Ok((project, catalog)))));
+        let snapshot = Some(Ok((project, catalog)));
+        assert!(work_board_from_snapshot(&snapshot, Some("a")));
+        assert!(!work_board_from_snapshot(&snapshot, Some("b")));
         Ok(())
     }
     #[test]
