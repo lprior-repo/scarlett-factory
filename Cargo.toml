@@ -11,6 +11,7 @@ members = [
     "crates/scarlett-router",
     "crates/scarlett-flow",
     "crates/scarlett-durable",
+    "crates/scarlett-latency",
     "crates/scarlett-parity",
 ]
 exclude = ["tools", "verification", "crates/scarlett-web/proofs"]

@@ -4792,6 +4792,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "scarlett-latency"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "scarlett-flow",
+ "scarlett-runtime",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "scarlett-parity"
 version = "0.1.0"
 dependencies = [
