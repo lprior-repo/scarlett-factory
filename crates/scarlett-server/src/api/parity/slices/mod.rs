@@ -54,7 +54,7 @@ mod ma20;
 mod ma21;
 mod ma22;
 
-const SLICE_HEADER: &str = "x-scarlett-parity-slice";
+pub(super) const SLICE_HEADER: &str = "x-scarlett-parity-slice";
 
 static ROUTER: OnceLock<Mutex<Router>> = OnceLock::new();
 
@@ -107,11 +107,23 @@ fn mounted() -> &'static Mutex<Router> {
 
 pub(super) struct Poisoned;
 
+pub(super) fn warmup() {
+    let _ = mounted();
+}
+
 pub(super) fn dispatch(request: Request) -> Result<RouteFuture<Infallible>, Poisoned> {
     match mounted().lock() {
         Ok(mut router) => Ok(router.call(request)),
         Err(_) => Err(Poisoned),
     }
+}
+
+fn with_slice_header(mut response: Response, operation: &Operation) -> Response {
+    response.headers_mut().insert(
+        header::HeaderName::from_static(SLICE_HEADER),
+        header::HeaderValue::from_static(operation.slice.id()),
+    );
+    response
 }
 
 fn not_implemented(operation: &'static Operation, headers: &HeaderMap) -> Response {
@@ -141,25 +153,38 @@ fn unserved(
     move |headers: HeaderMap| std::future::ready(not_implemented(operation, &headers))
 }
 
-pub(super) fn build(slice: Slice, served: &[&str], served_routes: Router) -> Router {
+pub(super) fn build(slice: Slice, served: Vec<(&'static str, MethodRouter)>) -> Router {
+    let mut by_name: BTreeMap<&'static str, MethodRouter> = BTreeMap::new();
+    for (name, methods) in served {
+        assert!(
+            Operation::of_slice(slice)
+                .any(|operation| operation.name == name && operation.reach == Reach::Fresh),
+            "served name {name} is not a fresh operation of slice {slice:?}"
+        );
+        by_name.insert(name, methods);
+    }
     let mut by_path: BTreeMap<String, MethodRouter> = BTreeMap::new();
-    for operation in Operation::of_slice(slice)
-        .filter(|operation| operation.reach == Reach::Fresh && !served.contains(&operation.name))
+    for operation in Operation::of_slice(slice).filter(|operation| operation.reach == Reach::Fresh)
     {
-        let entry = match by_path.remove(&operation.axum_path()) {
+        let entry = match by_name.remove(operation.name) {
             Some(entry) => entry,
-            None => MethodRouter::new(),
-        };
-        let entry = match operation.verb.filter() {
-            Some(filter) => entry.on(filter, unserved(operation)),
-            None => entry.fallback(unserved(operation)),
+            None => {
+                let entry = match by_path.remove(&operation.axum_path()) {
+                    Some(entry) => entry,
+                    None => MethodRouter::new(),
+                };
+                match operation.verb.filter() {
+                    Some(filter) => entry.on(filter, unserved(operation)),
+                    None => entry.fallback(unserved(operation)),
+                }
+            }
         };
         by_path.insert(operation.axum_path(), entry);
     }
+    assert!(by_name.is_empty(), "served entries for unknown operations");
     by_path
         .into_iter()
         .fold(Router::new(), |router, (path, methods)| {
             router.route(&path, methods)
         })
-        .merge(served_routes)
 }

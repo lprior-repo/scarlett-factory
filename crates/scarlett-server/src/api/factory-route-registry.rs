@@ -172,7 +172,8 @@ pub(super) fn should_serve_spa_fallback(
     let is_api = path == "/api" || path.starts_with("/api/");
     let is_docs = path.starts_with("/swagger-ui") || path.starts_with("/openapi.json");
     let is_registered = is_registered(method, path)
-        || (*method == Method::HEAD && is_registered(&Method::GET, path));
+        || (*method == Method::HEAD && is_registered(&Method::GET, path))
+        || super::parity::mounted(method, path);
     (*method == Method::GET || *method == Method::HEAD)
         && !is_api
         && !is_docs
@@ -218,7 +219,8 @@ fn vite_html_fallback(
         });
     let swagger_ui = path == "/swagger-ui";
     let is_registered = is_registered(method, path)
-        || (*method == Method::HEAD && is_registered(&Method::GET, path));
+        || (*method == Method::HEAD && is_registered(&Method::GET, path))
+        || super::parity::mounted(method, path);
     is_get_or_head
         && (path == "/" || explicitly_accepts_html(request_headers))
         && !server_owned

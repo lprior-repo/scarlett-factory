@@ -10,6 +10,9 @@ mod mounted_tests;
 pub(crate) mod operations;
 #[path = "slices/mod.rs"]
 mod slices;
+pub(super) fn warmup() {
+    slices::warmup();
+}
 #[cfg(test)]
 #[path = "table_tests.rs"]
 mod table_tests;
@@ -23,18 +26,59 @@ pub(super) async fn serve(request: Request) -> Result<Response, Request> {
         return Err(request);
     }
     let routed = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
-    if operations::Operation::find(request.method(), &routed).is_none() {
+    let Some(operation) = operations::Operation::find(request.method(), &routed) else {
         return Err(request);
-    }
+    };
     let api = routed == "/api" || routed.starts_with("/api/");
     if !api && !super::factory_request_gate::local_request(&request) {
         return Ok(unauthorized(request.headers()));
     }
+    let request = if !api {
+        match tokio::time::timeout(std::time::Duration::from_secs(180), async {
+            let (parts, body) = request.into_parts();
+            let bytes =
+                axum::body::to_bytes(body, super::factory_scarlett_api_gate::DEFAULT_BODY_LIMIT)
+                    .await;
+            match bytes {
+                Ok(bytes) => Ok(axum::extract::Request::from_parts(
+                    parts,
+                    axum::body::Body::from(bytes),
+                )),
+                Err(_) => Err(parts),
+            }
+        })
+        .await
+        {
+            Ok(Ok(request)) => request,
+            Ok(Err(parts)) => {
+                return Ok((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    axum::Json(serde_json::json!({"error":"Request body too large"})),
+                )
+                    .into_response());
+            }
+            Err(_) => {
+                return Ok((
+                    StatusCode::GATEWAY_TIMEOUT,
+                    axum::Json(serde_json::json!({"error":"Gateway Timeout"})),
+                )
+                    .into_response());
+            }
+        }
+    } else {
+        request
+    };
     let Ok(future) = slices::dispatch(request) else {
         return Ok(internal_error());
     };
     match future.await {
-        Ok(response) => Ok(response),
+        Ok(mut response) => {
+            response.headers_mut().insert(
+                axum::http::header::HeaderName::from_static(slices::SLICE_HEADER),
+                axum::http::header::HeaderValue::from_static(operation.slice.id()),
+            );
+            Ok(response)
+        }
         Err(never) => match never {},
     }
 }

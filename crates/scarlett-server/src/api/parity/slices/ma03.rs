@@ -4,5 +4,5 @@ use super::build;
 use crate::units::parity::operations::Slice;
 
 pub(super) fn router() -> Router {
-    build(Slice::Ma03, &[], Router::new())
+    build(Slice::Ma03, Vec::new())
 }

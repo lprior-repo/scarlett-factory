@@ -120,6 +120,38 @@ async fn every_fresh_row_reaches_its_slice_router_or_an_existing_handler() -> Te
 }
 
 #[tokio::test]
+async fn slice_handler_with_path_string_reaches_its_handler() -> TestResult {
+    use super::operations::Slice;
+    use super::slices::build;
+    use axum::extract::Path;
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+    let operation = Operation::of_slice(Slice::Fb04)
+        .find(|operation| operation.reach == Reach::Fresh && operation.axum_path().contains("{id}"))
+        .ok_or("no fresh Fb04 operation")?;
+    let mut router = build(
+        Slice::Fb04,
+        vec![(
+            operation.name,
+            get(|Path(id): Path<String>| async move { (StatusCode::OK, id).into_response() }),
+        )],
+    );
+    let (status, headers, body) = call(
+        &mut router,
+        &method_of(operation),
+        &concrete(operation.path),
+        "localhost",
+        true,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let _ = headers;
+    let bytes = to_bytes(body, 1024).await?;
+    assert_eq!(String::from_utf8(bytes.to_vec())?, "example");
+    Ok(())
+}
+
+#[tokio::test]
 async fn retired_rows_stay_unmounted() -> TestResult {
     let fx = fixture().await?;
     let mut router = router_for(&fx).await?;
