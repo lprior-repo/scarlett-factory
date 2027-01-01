@@ -1,4 +1,5 @@
-use super::{StatusCode, UpstreamError, encode_uri_component, registry_bytes};
+use super::{StatusCode, UpstreamError, encode_uri_component, registry_bytes, skills_sh_bytes};
+use scarlett_core::domain::js_text::js_units;
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -45,6 +46,118 @@ struct ResolvedSkill {
     prefix: String,
     skill_name: String,
     files: Vec<(String, String, Option<usize>)>,
+}
+
+pub(in crate::units) enum PreviewError {
+    Missing,
+    Empty,
+    Upstream(UpstreamError),
+}
+
+#[derive(Deserialize)]
+struct SkillsShFiles {
+    files: Vec<SkillsShFile>,
+}
+
+#[derive(Deserialize)]
+struct SkillsShFile {
+    path: String,
+    contents: String,
+}
+
+pub(in crate::units) async fn download_skills_sh(
+    base: &str,
+    owner: &str,
+    repo: &str,
+    name: &str,
+    timeout: Duration,
+) -> Result<Option<Bundle>, UpstreamError> {
+    let url = format!(
+        "{base}/api/download/{}/{}/{}",
+        encode_uri_component(owner),
+        encode_uri_component(repo),
+        encode_uri_component(name)
+    );
+    let bytes = match skills_sh_bytes(&url, timeout).await {
+        Ok(bytes) => bytes,
+        Err(UpstreamError::Missing) => return Ok(None),
+        Err(failure) => return Err(failure),
+    };
+    let SkillsShFiles { files } = serde_json::from_slice(&bytes)
+        .map_err(|cause| UpstreamError::Failed(js_units(&cause.to_string())))?;
+    let mut bundle = Bundle {
+        id: name.to_owned(),
+        branch: None,
+        files: Vec::with_capacity(files.len()),
+    };
+    for file in files {
+        bundle
+            .files
+            .push((file.path, file.contents.into_bytes()));
+    }
+    Ok(Some(bundle))
+}
+
+pub(in crate::units) async fn preview_skills_sh(
+    base: &str,
+    owner: &str,
+    repo: &str,
+    name: &str,
+) -> Result<String, PreviewError> {
+    let bundle = download_skills_sh(base, owner, repo, name, Duration::from_secs(10))
+        .await
+        .map_err(PreviewError::Upstream)?;
+    let Some(bundle) = bundle else {
+        return Err(PreviewError::Missing);
+    };
+    let raw = bundle
+        .files
+        .iter()
+        .find(|(path, _)| path == "SKILL.md")
+        .map(|(_, contents)| String::from_utf8_lossy(contents).into_owned())
+        .unwrap_or_default();
+    let stripped = strip_frontmatter(&raw);
+    let content = if stripped.trim().is_empty() {
+        raw
+    } else {
+        stripped.trim().to_owned()
+    };
+    if content.is_empty() {
+        return Err(PreviewError::Empty);
+    }
+    Ok(content)
+}
+
+fn strip_frontmatter(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let start = usize::from(bytes.first() == Some(&0xEF)
+        && bytes.get(1) == Some(&0xBB)
+        && bytes.get(2) == Some(&0xBF));
+    let start = start * 3;
+    let Some(rest) = raw.get(start..) else {
+        return raw.to_owned();
+    };
+    let Some(after_open) = rest.strip_prefix("---") else {
+        return raw.to_owned();
+    };
+    let Some(after_open) = after_open
+        .strip_prefix("\r\n")
+        .or_else(|| after_open.strip_prefix('\n'))
+    else {
+        return raw.to_owned();
+    };
+    let mut offset = 0;
+    let mut previous_ended_line = false;
+    for line in after_open.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let closing = previous_ended_line && body.trim_end_matches([' ', '\t']) == "---";
+        previous_ended_line = line.ends_with('\n');
+        offset += line.len();
+        if closing {
+            return after_open[offset..].to_owned();
+        }
+    }
+    raw.to_owned()
 }
 
 pub(in crate::units) fn valid_name(name: &str) -> bool {
@@ -468,6 +581,10 @@ fn upstream_failure(error: UpstreamError) -> (StatusCode, String) {
             format!("GitHub API error: {}", status.as_u16()),
         ),
         UpstreamError::Timeout => (StatusCode::BAD_GATEWAY, "GitHub request timed out".into()),
+        UpstreamError::Missing => (
+            StatusCode::BAD_GATEWAY,
+            "GitHub API error: 404".into(),
+        ),
         UpstreamError::Failed(message) => (
             StatusCode::BAD_GATEWAY,
             format!(
@@ -480,7 +597,16 @@ fn upstream_failure(error: UpstreamError) -> (StatusCode, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::skill_frontmatter_name_matches;
+    use super::{skill_frontmatter_name_matches, strip_frontmatter};
+
+    #[test]
+    fn preview_frontmatter_fallback_matches_the_registry_contract() {
+        assert_eq!(strip_frontmatter("---\nname: demo\n---\n"), "");
+        assert_eq!(strip_frontmatter("---\nname: demo\n---\nBody\n"), "Body\n");
+        assert_eq!(strip_frontmatter("---\r\nname: demo\r\n---"), "");
+        assert_eq!(strip_frontmatter("---\nname: demo\n"), "---\nname: demo\n");
+        assert_eq!(strip_frontmatter("\u{feff}---\nname: demo\n---\nBody"), "Body");
+    }
 
     #[test]
     fn root_skill_name_must_be_a_top_level_field() {
