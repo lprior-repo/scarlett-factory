@@ -33,6 +33,23 @@ pub async fn start_compiled(
     input: &str,
     parent: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
+    start_compiled_with_id(
+        pool, project, key, source, compiled, version, input, parent, None,
+    )
+    .await
+}
+
+pub async fn start_compiled_with_id(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    compiled: &[u8],
+    version: i32,
+    input: &str,
+    parent: Option<Uuid>,
+    run_id: Option<Uuid>,
+) -> Result<Uuid, sqlx::Error> {
     if !start_args_valid(project, key, source, compiled, version) {
         return Err(sqlx::Error::Protocol("invalid start arguments".into()));
     }
@@ -41,6 +58,12 @@ pub async fn start_compiled(
     validate_json(input, MAX_PAYLOAD)?;
     let input_bytes = pack(input)?;
     let digest: [u8; 32] = Sha256::digest(compiled).into();
+    let pins = Pins {
+        digest: &digest,
+        version,
+        parent,
+        input: &input_bytes,
+    };
     let mut tx = pool.begin().await?;
     let slot = shard::for_project(project);
     let shard_id = shard::for_version(&mut tx, slot, version).await?;
@@ -52,8 +75,7 @@ pub async fn start_compiled(
     .bind(version)
     .fetch_one(&mut *tx)
     .await?;
-    if let Some(row) = fetch_existing(&mut tx, project, key).await? {
-        let run_id = check_pins(&row, &digest, version, parent, &input_bytes)?;
+    if let Some(run_id) = replay(&mut tx, project, key, &pins).await? {
         tx.rollback().await?;
         return Ok(run_id);
     }
@@ -63,25 +85,54 @@ pub async fn start_compiled(
     if let Some(parent_id) = parent {
         assert_parent_child(&mut tx, parent_id, project).await?;
     }
-    let graph_pinned = pin_graph(&mut tx, &digest, source, compiled).await?;
-    if !graph_pinned {
+    if !pin_graph(&mut tx, &digest, source, compiled).await? {
         return Err(sqlx::Error::Protocol(
             "graph unavailable during start".into(),
         ));
     }
-    let run_id = insert_run(&mut tx, shard_id, project, key, &digest, version, parent).await?;
-    let Some(run_id) = run_id else {
-        let row = fetch_existing(&mut tx, project, key)
-            .await?
-            .ok_or_else(|| sqlx::Error::Protocol("start row vanished after conflict".into()))?;
-        let run_id = check_pins(&row, &digest, version, parent, &input_bytes)?;
+    let placement = Placement {
+        shard_id,
+        project,
+        key,
+        run_id,
+    };
+    let Some(run_id) = insert_run_with_id(&mut tx, &placement, &pins).await? else {
+        let replayed = replay(&mut tx, project, key, &pins).await?;
         tx.rollback().await?;
-        return Ok(run_id);
+        return replayed
+            .ok_or_else(|| sqlx::Error::Protocol("start row vanished after conflict".into()));
     };
     insert_inbox(&mut tx, shard_id, run_id, input_bytes).await?;
     notify_shard(&mut tx, shard_id).await?;
     tx.commit().await?;
     Ok(run_id)
+}
+
+struct Pins<'a> {
+    digest: &'a [u8; 32],
+    version: i32,
+    parent: Option<Uuid>,
+    input: &'a [u8],
+}
+
+struct Placement<'a> {
+    shard_id: i16,
+    project: &'a str,
+    key: &'a str,
+    run_id: Option<Uuid>,
+}
+
+async fn replay(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    key: &str,
+    pins: &Pins<'_>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let Some(row) = fetch_existing(tx, project, key).await? else {
+        return Ok(None);
+    };
+    let run_id = check_pins(&row, pins.digest, pins.version, pins.parent, pins.input)?;
+    Ok(Some(run_id))
 }
 
 async fn fetch_existing(
@@ -186,26 +237,25 @@ async fn pin_graph(
     Ok(false)
 }
 
-async fn insert_run(
+async fn insert_run_with_id(
     tx: &mut Transaction<'_, Postgres>,
-    shard_id: i16,
-    project: &str,
-    key: &str,
-    digest: &[u8; 32],
-    version: i32,
-    parent: Option<Uuid>,
+    placement: &Placement<'_>,
+    pins: &Pins<'_>,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    assert!(version > 0);
-    assert!(digest.len() == 32);
-    let run_id = Uuid::new_v4();
+    assert!(pins.version > 0);
+    assert!(pins.digest.len() == 32);
+    let run_id = match placement.run_id {
+        Some(requested) => requested,
+        None => Uuid::new_v4(),
+    };
     let inserted = sqlx::query("INSERT INTO flow.run (run_id,shard,project_id,start_key,graph_digest,engine_version,parent_run) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (project_id,start_key) DO NOTHING")
         .bind(run_id)
-        .bind(shard_id)
-        .bind(project)
-        .bind(key)
-        .bind(digest.as_slice())
-        .bind(version)
-        .bind(parent)
+        .bind(placement.shard_id)
+        .bind(placement.project)
+        .bind(placement.key)
+        .bind(pins.digest.as_slice())
+        .bind(pins.version)
+        .bind(pins.parent)
         .execute(&mut **tx)
         .await?;
     if inserted.rows_affected() == 0 {

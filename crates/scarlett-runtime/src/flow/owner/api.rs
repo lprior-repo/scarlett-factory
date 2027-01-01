@@ -183,6 +183,33 @@ pub async fn start_calculation(
     .await
 }
 
+pub async fn start_yaml_with_id(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+    parent: Option<Uuid>,
+    run_id: Option<Uuid>,
+) -> Result<Uuid, sqlx::Error> {
+    if !valid_name(project) || !valid_name(key) {
+        return Err(invalid("invalid flow start"));
+    }
+    let (graph, input) = prepare_start(source, context)?;
+    store::runs::start_compiled_with_id(
+        pool,
+        project,
+        key,
+        source,
+        &graph,
+        ENGINE_VERSION,
+        &input,
+        parent,
+        run_id,
+    )
+    .await
+}
+
 fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
     if !results::safe(&context) {
         return Err(invalid("invalid flow start"));

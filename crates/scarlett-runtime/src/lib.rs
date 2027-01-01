@@ -4,6 +4,7 @@ pub mod session_runtime;
 pub mod workflow;
 
 pub mod adapters;
+pub mod api_runs;
 pub mod agents;
 pub mod artifacts;
 pub mod auth;
