@@ -23,11 +23,10 @@ fn records(n: usize, tag: &str) -> Vec<Record> {
 async fn save_records(
     pool: &PgPool,
     run_id: Uuid,
-    owner: &str,
     tag: &str,
     count: usize,
 ) -> Result<(), sqlx::Error> {
-    let lease = super::lease(pool, run_id, owner).await?;
+    let lease = super::lease(pool, run_id, OWNER).await?;
     let save = Save {
         records: records(count, tag),
         ..Save::default()
@@ -68,23 +67,23 @@ async fn dense_numbering_survives_restart_and_new_execution() -> Result<(), sqlx
     let pool = &db.pool;
     let run_id =
         crate::seed_run(pool, "run_stream", "dense", "{}", 1, "{\"input\":1}", None).await?;
-    save_records(pool, run_id, "dense-a", "first", 3).await?;
-    save_records(pool, run_id, "dense-b", "second", 2).await?;
-    let lease = super::lease(pool, run_id, "dense-c").await?;
+    save_records(pool, run_id, "first", 3).await?;
+    save_records(pool, run_id, "second", 2).await?;
+    let lease = super::lease(pool, run_id, OWNER).await?;
     let restart = Save {
         records: records(2, "third"),
         restart: Some("{}".into()),
         ..Save::default()
     };
     assert!(turn::save(pool, &lease, &restart).await?);
-    save_records(pool, run_id, "dense-d", "fourth", 1).await?;
+    save_records(pool, run_id, "fourth", 1).await?;
     let seqs = stream_seqs(pool, run_id).await?;
     let expected: Vec<i64> = (1..=8).collect();
     assert_eq!(seqs, expected);
     assert_eq!(run_head(pool, run_id).await?, 8);
     let new_run =
         crate::seed_run(pool, "run_stream", "dense2", "{}", 1, "{\"input\":1}", None).await?;
-    save_records(pool, new_run, "dense-e", "other", 2).await?;
+    save_records(pool, new_run, "other", 2).await?;
     assert_eq!(stream_seqs(pool, new_run).await?, vec![1, 2]);
     Ok(())
 }
@@ -191,7 +190,7 @@ async fn rollback_leaves_no_gap() -> Result<(), sqlx::Error> {
     assert_eq!(range.first_stream_seq, 1);
     tx.rollback().await?;
     assert_eq!(run_head(pool, run_id).await?, 0);
-    save_records(pool, run_id, "rollback-b", "after", 2).await?;
+    save_records(pool, run_id, "after", 2).await?;
     assert_eq!(stream_seqs(pool, run_id).await?, vec![1, 2]);
     Ok(())
 }
@@ -202,7 +201,7 @@ async fn items_committed_between_replay_and_live_are_not_lost() -> Result<(), sq
     let db = super::fixture().await?;
     let pool = &db.pool;
     let run_id = crate::seed_run(pool, "run_stream", "gap", "{}", 1, "{\"input\":1}", None).await?;
-    save_records(pool, run_id, "gap-a", "replay", 2).await?;
+    save_records(pool, run_id, "replay", 2).await?;
     let source = PgEventSource::new(pool.clone());
     let config = FollowConfig {
         buffer: 8,
@@ -219,7 +218,7 @@ async fn items_committed_between_replay_and_live_are_not_lost() -> Result<(), sq
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?
         .expect("first replay item");
     assert_eq!(first.seq, 1);
-    save_records(pool, run_id, "gap-b", "live", 2).await?;
+    save_records(pool, run_id, "live", 2).await?;
     let mut seen = vec![first.seq];
     for _ in 0..3 {
         let item = following
@@ -248,7 +247,7 @@ async fn terminal_status_without_terminal_item_yields_visible_error() -> Result<
         None,
     )
     .await?;
-    save_records(pool, run_id, "terminal-a", "body", 1).await?;
+    save_records(pool, run_id, "body", 1).await?;
     sqlx::query(
         "UPDATE flow.run SET status = 'success', finished_at = clock_timestamp() WHERE run_id = $1",
     )
@@ -308,8 +307,8 @@ async fn lifecycle_item_closes_the_stream_after_delivery() -> Result<(), sqlx::E
         None,
     )
     .await?;
-    save_records(pool, run_id, "lifecycle-a", "body", 1).await?;
-    let lease = super::lease(pool, run_id, "lifecycle-b").await?;
+    save_records(pool, run_id, "body", 1).await?;
+    let lease = super::lease(pool, run_id, OWNER).await?;
     let terminal_record = Record {
         origin: "host".into(),
         body: "{\"kind\":\"run.lifecycle\",\"transition\":\"succeeded\",\"status\":{\"kind\":\"succeeded\",\"reason\":\"completed\"}}".into(),
@@ -371,7 +370,7 @@ async fn client_disconnect_frees_the_follow_task() -> Result<(), sqlx::Error> {
         None,
     )
     .await?;
-    save_records(pool, run_id, "disconnect-a", "body", 2).await?;
+    save_records(pool, run_id, "body", 2).await?;
     let source = PgEventSource::new(pool.clone());
     let config = FollowConfig {
         buffer: 1,
@@ -384,7 +383,7 @@ async fn client_disconnect_frees_the_follow_task() -> Result<(), sqlx::Error> {
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
     drop(following);
     tokio::time::sleep(Duration::from_millis(100)).await;
-    save_records(pool, run_id, "disconnect-b", "after", 1).await?;
+    save_records(pool, run_id, "after", 1).await?;
     assert_eq!(stream_seqs(pool, run_id).await?, vec![1, 2, 3]);
     Ok(())
 }
@@ -396,7 +395,7 @@ async fn slow_reader_gets_visible_slow_reader_error() -> Result<(), sqlx::Error>
     let pool = &db.pool;
     let run_id =
         crate::seed_run(pool, "run_stream", "slow", "{}", 1, "{\"input\":1}", None).await?;
-    save_records(pool, run_id, "slow-a", "body", 4).await?;
+    save_records(pool, run_id, "body", 4).await?;
     let source = PgEventSource::new(pool.clone());
     let config = FollowConfig {
         buffer: 1,
@@ -430,8 +429,8 @@ async fn page_reads_dense_records_from_storage() -> Result<(), sqlx::Error> {
     let pool = &db.pool;
     let run_id =
         crate::seed_run(pool, "run_stream", "page", "{}", 1, "{\"input\":1}", None).await?;
-    save_records(pool, run_id, "page-a", "one", 2).await?;
-    save_records(pool, run_id, "page-b", "two", 2).await?;
+    save_records(pool, run_id, "one", 2).await?;
+    save_records(pool, run_id, "two", 2).await?;
     let source = PgEventSource::new(pool.clone());
     let page = read_page(
         &source,
