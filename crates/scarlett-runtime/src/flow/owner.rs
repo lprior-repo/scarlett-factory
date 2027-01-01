@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant as StdInstant;
+use std::time::{Duration, Instant as StdInstant};
 
 use scarlett_flow::{Event, State, ids::FiringId, limits::MAX_RUNNING_STEPS};
 use serde_json::Value;
@@ -38,7 +38,9 @@ pub use report::{inspect, inspect_execution};
 pub const ENGINE_VERSION: i32 = 1;
 const BATCH: usize = 512;
 const BATCH_I64: i64 = 512;
+pub(super) const TTL: Duration = Duration::from_secs(30);
 const TTL_MS: i64 = 30_000;
+const _: () = assert!(TTL.as_millis() == 30_000 && TTL_MS == 30_000);
 
 pub(super) struct Active {
     pub lease: Lease,
