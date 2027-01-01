@@ -194,7 +194,28 @@ fn fail_parent(
     added_by.and_then(|id| s.firing(id)).map(|owner| owner.node)
 }
 
-fn seed_payload(inputs: &[Token]) -> Rc<Value> {
+fn own_input(s: &State, node: NodeId, inputs: Vec<Token>) -> Rc<Value> {
+    let Some(token) = inputs.into_iter().next() else {
+        return seed_payload(Vec::new());
+    };
+    if !token.payload.is_null() || !s.is_run_entry_token(node, &token) {
+        return token.payload;
+    }
+    match s.context.get("input").map(std::borrow::Cow::Borrowed) {
+        Some(input) => input.into_owned().into(),
+        None => token.payload,
+    }
+}
+
+fn seed_for(s: &State, node: NodeId, inputs: Vec<Token>) -> Rc<Value> {
+    if s.rules.keeps_null_input() {
+        own_input(s, node, inputs)
+    } else {
+        seed_payload(inputs)
+    }
+}
+
+fn seed_payload(inputs: Vec<Token>) -> Rc<Value> {
     match inputs
         .iter()
         .find_map(|token| (!token.payload.is_null()).then(|| Rc::clone(&token.payload)))
@@ -314,7 +335,7 @@ fn evaluated_items(
     inputs: &[Token],
 ) -> Result<(Vec<Value>, Rc<Value>), ErrorKind> {
     let value = items_value(s, n, generation, inputs).and_then(item_list)?;
-    let payload = seed_payload(inputs);
+    let payload = seed_for(s, n, inputs.to_vec());
     admission_quota(s, value.len(), &payload).map_err(|_| ErrorKind::Limit)?;
     Ok((value, payload))
 }

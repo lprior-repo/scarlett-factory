@@ -161,14 +161,20 @@ pub(super) struct Context<'a> {
 }
 
 impl Context<'_> {
+    fn falls_back(&self, token: &Token) -> bool {
+        token.payload.is_null()
+            && (!self.state.rules.keeps_null_input()
+                || self.state.is_run_entry_token(self.node, token))
+    }
+
     fn input(&self) -> Option<&Value> {
         let token_count = self.tokens.len();
         assert!(self.state.slots.len() <= self.state.slots.capacity());
         let input = self
             .tokens
             .first()
+            .filter(|token| !self.falls_back(token))
             .map(|token| token.payload.as_ref())
-            .filter(|payload| !payload.is_null())
             .or_else(|| self.state.context.get("input"))
             .or_else(|| self.outcome.map(|outcome| outcome.output.as_ref()));
         assert_eq!(self.tokens.len(), token_count);
