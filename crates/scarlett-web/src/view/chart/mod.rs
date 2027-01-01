@@ -2,7 +2,7 @@ mod model;
 
 use dioxus::prelude::*;
 
-use model::{ChartData, HEIGHT, Mark, Plot, WIDTH, format_value, plot};
+use model::{ChartData, HEIGHT, Mark, Plot, WIDTH, format_exact_u64, format_value, plot};
 pub(crate) use model::{ChartKind, ChartSeries};
 
 const LABEL_CHARS: usize = 12;
@@ -69,6 +69,7 @@ fn axes(plot: &Plot) -> Element {
             line { key: "y{tick.label}", class: "view-chart-grid", x1: "{plot.left}", x2: "{plot.right}", y1: "{tick.position}", y2: "{tick.position}" }
             text { class: "view-chart-axis", x: "{plot.left - 6.0}", y: "{tick.position + 4.0}", text_anchor: "end", "{tick.label}" }
         }
+        if plot.all_zero { line { class: "view-chart-baseline", x1: "{plot.left}", x2: "{plot.right}", y1: "{plot.zero_y}", y2: "{plot.zero_y}" } }
         line { class: "view-chart-zero", x1: "{plot.left}", x2: "{plot.right}", y1: "{plot.zero_y}", y2: "{plot.zero_y}" }
         for (index, tick) in plot.x_ticks.iter().enumerate() {
             text { key: "x{index}", class: "view-chart-axis", x: "{tick.position}", y: "{HEIGHT - 20.0}", text_anchor: "middle", "{short_label(&tick.label)}" }
@@ -93,7 +94,7 @@ fn data_table(label: &str, category_header: &str, data: &ChartData<'_>) -> Eleme
                             th { scope: "row", "{category}" }
                             for (position, series) in data.series.iter().enumerate() {
                                 td { key: "{position}",
-                                    {series.values.get(index).copied().flatten().map_or_else(|| String::from("—"), format_value)}
+                                    {series.exact.as_ref().and_then(|e| e.get(index).copied().flatten()).map_or_else(|| series.values.get(index).copied().flatten().map_or_else(|| String::from("—"), format_value), format_exact_u64)}
                                 }
                             }
                         }
@@ -107,13 +108,7 @@ fn data_table(label: &str, category_header: &str, data: &ChartData<'_>) -> Eleme
 fn notices(data: &ChartData<'_>) -> Element {
     rsx! {
         if data.plotted_values() == 0 {
-            p { class: "view-chart-notice muted", role: "status", "No data to chart." }
-        }
-        if data.not_plotted > 0 {
-            p { class: "view-chart-notice muted", "{data.not_plotted} values are not finite numbers and are not plotted." }
-        }
-        if data.beyond_categories > 0 {
-            p { class: "view-chart-notice muted", "{data.beyond_categories} values beyond the last category are ignored." }
+            p { class: "view-chart-notice error", role: "alert", "No data to chart." }
         }
     }
 }
@@ -141,13 +136,20 @@ pub(crate) fn Chart(
     series: Vec<ChartSeries>,
     category_header: String,
 ) -> Element {
-    let data = ChartData::new(&categories, &series);
+    let Ok(data) = ChartData::new(&categories, &series) else {
+        let Err(error) = ChartData::new(&categories, &series) else {
+            unreachable!()
+        };
+        return rsx! { figure { class: "view-chart", p { class: "view-chart-notice error", role: "alert", "{error.message()}" } } };
+    };
+    let _ = &data;
     let drawing = plot(kind, &data);
     let drawn = data.plotted_values() > 0;
     rsx! {
         figure { class: "view-chart",
-            {notices(&data)}
-            if drawn {
+            if !drawn {
+                {notices(&data)}
+            } else {
                 svg {
                     class: "view-chart-svg",
                     role: "img",
@@ -159,8 +161,6 @@ pub(crate) fn Chart(
                     }
                 }
                 {legend(&data)}
-            }
-            if !categories.is_empty() {
                 {data_table(&label, &category_header, &data)}
             }
         }

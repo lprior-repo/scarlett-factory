@@ -21,12 +21,33 @@ pub(crate) enum ChartKind {
 pub(crate) struct ChartSeries {
     pub(crate) name: String,
     pub(crate) values: Vec<f64>,
+    pub(crate) exact: Option<Vec<u64>>,
+}
+
+#[allow(dead_code)]
+impl ChartSeries {
+    pub(crate) fn from_f64(name: String, values: Vec<f64>) -> Self {
+        Self {
+            name,
+            values,
+            exact: None,
+        }
+    }
+    pub(crate) fn from_u64(name: String, values: Vec<u64>) -> Self {
+        let exact = values.clone();
+        Self {
+            name,
+            values: values.iter().map(|v| *v as f64).collect(),
+            exact: Some(exact),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Series<'a> {
     pub(super) name: &'a str,
     pub(super) values: Vec<Option<f64>>,
+    pub(super) exact: Option<Vec<Option<u64>>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,44 +58,81 @@ pub(super) struct ChartData<'a> {
     pub(super) beyond_categories: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ChartError {
+    LengthMismatch {
+        series: usize,
+        expected: usize,
+        found: usize,
+    },
+    NonFinite {
+        series: usize,
+        index: usize,
+    },
+}
+
+impl ChartError {
+    pub(super) fn message(&self) -> String {
+        match self {
+            Self::LengthMismatch {
+                series,
+                expected,
+                found,
+            } => format!("Series {series} has {found} values for {expected} categories."),
+            Self::NonFinite { series, index } => {
+                format!("Series {series} value {index} is not finite.")
+            }
+        }
+    }
+}
+
 fn plottable(value: f64) -> Option<f64> {
     (value.is_finite() && value.abs() <= LIMIT).then_some(value)
 }
 
 impl<'a> ChartData<'a> {
-    pub(super) fn new(categories: &'a [String], series: &'a [ChartSeries]) -> Self {
-        let mut not_plotted = 0;
-        let mut beyond_categories = 0;
+    pub(super) fn new(
+        categories: &'a [String],
+        series: &'a [ChartSeries],
+    ) -> Result<Self, ChartError> {
+        for (s, input) in series.iter().enumerate() {
+            if input.values.len() != categories.len() {
+                return Err(ChartError::LengthMismatch {
+                    series: s,
+                    expected: categories.len(),
+                    found: input.values.len(),
+                });
+            }
+            for (i, v) in input.values.iter().enumerate() {
+                if !v.is_finite() {
+                    return Err(ChartError::NonFinite {
+                        series: s,
+                        index: i,
+                    });
+                }
+            }
+        }
         let built = series
             .iter()
             .map(|input| {
-                beyond_categories += input.values.len().saturating_sub(categories.len());
-                let values = input
-                    .values
-                    .iter()
-                    .take(categories.len())
-                    .map(|value| {
-                        let kept = plottable(*value);
-                        if kept.is_none() {
-                            not_plotted += 1;
-                        }
-                        kept
-                    })
-                    .chain(std::iter::repeat(None))
-                    .take(categories.len())
-                    .collect();
+                let values = input.values.iter().map(|v| plottable(*v)).collect();
+                let exact = input
+                    .exact
+                    .as_ref()
+                    .map(|e| e.iter().map(|v| Some(*v)).collect());
                 Series {
                     name: input.name.as_str(),
                     values,
+                    exact,
                 }
             })
             .collect();
-        Self {
+        Ok(Self {
             categories,
             series: built,
-            not_plotted,
-            beyond_categories,
-        }
+            not_plotted: 0,
+            beyond_categories: 0,
+        })
     }
 
     pub(super) fn plotted_values(&self) -> usize {
@@ -84,6 +142,10 @@ impl<'a> ChartData<'a> {
             .filter(|value| value.is_some())
             .count()
     }
+}
+
+pub(super) fn format_exact_u64(value: u64) -> String {
+    format!("{value}")
 }
 
 pub(super) fn format_value(value: f64) -> String {
@@ -172,6 +234,7 @@ pub(super) struct Plot {
     pub(super) left: f64,
     pub(super) right: f64,
     pub(super) zero_y: f64,
+    pub(super) all_zero: bool,
 }
 
 struct Frame {
@@ -235,6 +298,10 @@ fn mark_title(category: &str, series: &str, value: f64) -> String {
     format!("{category}, {series}: {}", format_value(value))
 }
 
+fn mark_title_exact(category: &str, series: &str, exact: u64) -> String {
+    format!("{category}, {series}: {}", format_exact_u64(exact))
+}
+
 pub(super) fn plot(kind: ChartKind, data: &ChartData<'_>) -> Plot {
     let (low, high) = domain(kind, data);
     let ticks = nice_ticks(low, high);
@@ -267,6 +334,12 @@ pub(super) fn plot(kind: ChartKind, data: &ChartData<'_>) -> Plot {
         ChartKind::Bar => bar_marks(data, &frame, band),
         ChartKind::StackedBar => stacked_marks(data, &frame, band),
     };
+    let all_zero = data.plotted_values() > 0
+        && data
+            .series
+            .iter()
+            .flat_map(|s| s.values.iter().copied().flatten())
+            .all(|v| v == 0.0);
     Plot {
         y_ticks,
         x_ticks,
@@ -274,6 +347,7 @@ pub(super) fn plot(kind: ChartKind, data: &ChartData<'_>) -> Plot {
         left: LEFT,
         right: WIDTH - RIGHT,
         zero_y: frame.y(0.0_f64.clamp(frame.low, frame.high)),
+        all_zero,
     }
 }
 
@@ -321,14 +395,15 @@ fn bar_marks(data: &ChartData<'_>, frame: &Frame, band: f64) -> Vec<Mark> {
         {
             let Some(value) = value else { continue };
             let x = LEFT + band * (usize_to_f64(index) + 0.1) + width * usize_to_f64(series_index);
-            marks.push(bar(
-                series_index,
-                x,
-                width,
-                zero,
-                frame.y(*value),
-                mark_title(category, series.name, *value),
-            ));
+            let title = series
+                .exact
+                .as_ref()
+                .and_then(|e| e.get(index).copied().flatten())
+                .map_or_else(
+                    || mark_title(category, series.name, *value),
+                    |exact| mark_title_exact(category, series.name, exact),
+                );
+            marks.push(bar(series_index, x, width, zero, frame.y(*value), title));
         }
     }
     marks
@@ -383,10 +458,21 @@ mod tests {
     use super::*;
 
     fn series(name: &str, values: &[f64]) -> ChartSeries {
-        ChartSeries {
-            name: String::from(name),
-            values: values.to_vec(),
-        }
+        ChartSeries::from_f64(String::from(name), values.to_vec())
+    }
+
+    fn exact_series(name: &str, values: &[u64]) -> ChartSeries {
+        ChartSeries::from_u64(String::from(name), values.to_vec())
+    }
+
+    fn ok_data<R>(
+        categories: &[&str],
+        inputs: &[ChartSeries],
+        check: impl FnOnce(&ChartData<'_>) -> R,
+    ) -> R {
+        let names: Vec<String> = categories.iter().map(|item| String::from(*item)).collect();
+        let data = ChartData::new(&names, inputs).unwrap();
+        check(&data)
     }
 
     fn with_data<R>(
@@ -394,8 +480,7 @@ mod tests {
         inputs: &[ChartSeries],
         check: impl FnOnce(&ChartData<'_>) -> R,
     ) -> R {
-        let names: Vec<String> = categories.iter().map(|item| String::from(*item)).collect();
-        check(&ChartData::new(&names, inputs))
+        ok_data(categories, inputs, check)
     }
 
     #[test]
@@ -427,40 +512,27 @@ mod tests {
     }
 
     #[test]
-    fn non_finite_values_are_counted_and_break_the_line() {
-        let input = [series("s", &[1.0, f64::NAN, 3.0, 4.0, f64::INFINITY])];
-        with_data(&["a", "b", "c", "d", "e"], &input, |data| {
-            assert_eq!(data.not_plotted, 2);
-            assert_eq!(data.plotted_values(), 3);
-            let plot = plot(ChartKind::Line, data);
-            let segments = plot
-                .marks
-                .iter()
-                .filter(|mark| matches!(mark, Mark::Segment { .. }))
-                .count();
-            assert_eq!(segments, 1);
-            assert!(plot.marks.iter().all(|mark| match mark {
-                Mark::Dot { x, y, .. } => x.is_finite() && y.is_finite(),
-                Mark::Segment { points, .. } =>
-                    points.iter().all(|(x, y)| x.is_finite() && y.is_finite()),
-                Mark::Bar { .. } => false,
-            }));
-        });
+    fn non_finite_values_are_an_error() {
+        let names: Vec<String> = vec!["a".into(), "b".into(), "c".into(), "d".into(), "e".into()];
+        assert!(matches!(
+            ChartData::new(
+                &names,
+                &[series("s", &[1.0, f64::NAN, 3.0, 4.0, f64::INFINITY])]
+            ),
+            Err(ChartError::NonFinite {
+                series: 0,
+                index: 1
+            })
+        ));
     }
 
     #[test]
-    fn values_past_the_last_category_are_reported_and_short_series_are_padded() {
-        let input = [
-            series("long", &[1.0, 2.0, 3.0, 4.0]),
-            series("short", &[9.0]),
-        ];
-        with_data(&["a", "b"], &input, |data| {
-            assert_eq!(data.beyond_categories, 2);
-            assert_eq!(
-                data.series.get(1).map(|s| s.values.as_slice()),
-                Some([Some(9.0), None].as_slice())
-            );
-        });
+    fn values_past_the_last_category_are_an_error() {
+        let names: Vec<String> = vec!["a".into(), "b".into()];
+        assert!(matches!(
+            ChartData::new(&names, &[series("long", &[1.0, 2.0, 3.0, 4.0])]),
+            Err(ChartError::LengthMismatch { .. })
+        ));
     }
 
     #[test]
@@ -534,7 +606,92 @@ mod tests {
         let names: Vec<String> = (0..100).map(|n: i32| n.to_string()).collect();
         let values: Vec<f64> = (0..100).map(f64::from).collect();
         let input = [series("s", &values)];
-        let data = ChartData::new(&names, &input);
+        let data = ChartData::new(&names, &input).unwrap();
         assert!(plot(ChartKind::Line, &data).x_ticks.len() <= MAX_X_LABELS + 1);
+    }
+
+    #[test]
+    fn chart_error_message_is_visible() {
+        assert_eq!(
+            ChartError::LengthMismatch {
+                series: 0,
+                expected: 2,
+                found: 1
+            }
+            .message(),
+            "Series 0 has 1 values for 2 categories."
+        );
+        assert_eq!(
+            ChartError::NonFinite {
+                series: 1,
+                index: 3
+            }
+            .message(),
+            "Series 1 value 3 is not finite."
+        );
+    }
+
+    #[test]
+    fn exact_u64_prints_above_2_to_53_and_u32_max() {
+        assert_eq!(format_exact_u64(9007199254740993), "9007199254740993");
+        assert_eq!(format_exact_u64(u64::MAX), "18446744073709551615");
+        assert_eq!(format_exact_u64(4294967296), "4294967296");
+        assert_eq!(format_exact_u64(0), "0");
+        assert_eq!(format_exact_u64(1), "1");
+    }
+
+    #[test]
+    fn exact_u64_series_keeps_exact_values_for_table_and_title() {
+        ok_data(&["a"], &[exact_series("s", &[9007199254740993])], |data| {
+            assert_eq!(
+                data.series[0].exact.as_ref().unwrap()[0],
+                Some(9007199254740993)
+            );
+            assert_eq!(
+                mark_title_exact("a", "s", 9007199254740993),
+                "a, s: 9007199254740993"
+            );
+        });
+    }
+
+    #[test]
+    fn all_zero_data_has_visible_baseline_and_keeps_table_data() {
+        ok_data(&["a", "b"], &[series("s", &[0.0, 0.0])], |data| {
+            let plot = plot(ChartKind::Line, data);
+            assert!(plot.all_zero);
+            assert_eq!(data.plotted_values(), 2);
+        });
+    }
+
+    #[test]
+    fn length_mismatch_and_non_finite_are_errors() {
+        let names: Vec<String> = vec!["a".into(), "b".into()];
+        assert!(matches!(
+            ChartData::new(&names, &[series("s", &[1.0])]),
+            Err(ChartError::LengthMismatch { .. })
+        ));
+        assert!(matches!(
+            ChartData::new(&names, &[series("s", &[1.0, f64::NAN])]),
+            Err(ChartError::NonFinite {
+                series: 0,
+                index: 1
+            })
+        ));
+    }
+
+    #[test]
+    fn one_and_500_categories_are_accepted_when_lengths_match() {
+        let names1: Vec<String> = vec!["only".into()];
+        assert!(ChartData::new(&names1, &[series("s", &[1.0])]).is_ok());
+        let names500: Vec<String> = (0..500).map(|n| n.to_string()).collect();
+        let values: Vec<f64> = (0..500).map(|n| n as f64).collect();
+        assert!(ChartData::new(&names500, &[series("s", &values)]).is_ok());
+    }
+
+    #[test]
+    fn negative_values_are_plottable() {
+        ok_data(&["a", "b"], &[series("s", &[-1.0, -2.0])], |data| {
+            assert_eq!(data.plotted_values(), 2);
+        });
     }
 }
