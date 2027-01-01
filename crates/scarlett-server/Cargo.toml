@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 aes-gcm = "0.10.3"
 anyhow = "1"
+async-trait = "0.1"
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 blake3 = "1"
@@ -71,6 +72,7 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 assert_cmd = "2"
 replay-db-rs = { path = "../replay-db-rs" }
 tokio = { version = "1", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true
