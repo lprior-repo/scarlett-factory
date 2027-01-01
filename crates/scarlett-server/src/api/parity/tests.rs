@@ -126,8 +126,8 @@ impl Drop for Fixture {
     }
 }
 
-#[test]
-fn principal_resolution_is_send_for_handlers() {
+#[tokio::test]
+async fn principal_resolution_is_send_for_handlers() {
     let pool = PgPool::connect_lazy("postgres://localhost/scarlett").unwrap();
     let request = Request::new(Body::empty());
     fn assert_send<T: Send>(_: T) {}
