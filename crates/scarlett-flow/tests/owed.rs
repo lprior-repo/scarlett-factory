@@ -26,6 +26,8 @@ fn workflow() -> Result<State, String> {
     let mut sink = Node::new("sink");
     sink.config = Rc::new(json!({"region": "${{ params.region }}"}));
     let graph = check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, sink],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Scope::default()],
@@ -225,6 +227,8 @@ fn unique_numeric_scopes_precede_work_in_firing_order() -> Result<(), String> {
     let mut last = Node::new("last");
     last.scope = ScopeId::new(1);
     let graph = check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![first, Node::new("middle"), last],
         edges: Vec::new(),
         scopes: vec![

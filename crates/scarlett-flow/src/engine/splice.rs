@@ -31,14 +31,17 @@ fn withdrawals(s: &State, producer: NodeId, mode: Permission, growth: &mut Growt
                         .added_by
                         .and_then(|owner| s.firing(owner))
                         .is_some_and(|f| f.node == producer),
+                    Permission::ReplaceAll => true,
                     Permission::Deny | Permission::Append => false,
                 }
         })
         .collect();
-    for firing in &s.firings {
-        if firing.stage != Stage::Admitting || firing.attempt != 1 {
-            if let Some(flag) = retire.get_mut(firing.node.as_usize()) {
-                *flag = false;
+    if mode != Permission::ReplaceAll {
+        for firing in &s.firings {
+            if firing.stage != Stage::Admitting || firing.attempt != 1 {
+                if let Some(flag) = retire.get_mut(firing.node.as_usize()) {
+                    *flag = false;
+                }
             }
         }
     }
@@ -57,7 +60,12 @@ fn withdrawals(s: &State, producer: NodeId, mode: Permission, growth: &mut Growt
     }
 }
 
-pub(super) fn install(s: &mut State, owner: FiringId, request: Splice) -> Result<(), ()> {
+pub(super) fn install(
+    s: &mut State,
+    owner: FiringId,
+    request: Splice,
+    o: &mut Out,
+) -> Result<(), ()> {
     let firing = s.firing(owner).ok_or(())?;
     let producer = firing.node;
     let cancelled = firing.cancelled;
@@ -74,9 +82,27 @@ pub(super) fn install(s: &mut State, owner: FiringId, request: Splice) -> Result
     s.resize();
     if replacing {
         for i in 0..s.firings.len() {
-            let item = &s.firings[i];
-            if item.stage == Stage::Admitting && !s.live.active(item.node) {
-                let id = item.id;
+            let (id, stage, node) = {
+                let item = &s.firings[i];
+                (item.id, item.stage, item.node)
+            };
+            if s.live.active(node) {
+                continue;
+            }
+            if mode == Permission::ReplaceAll {
+                if let Some(firing) = s.firing_mut(id) {
+                    firing.killed = true;
+                    firing.cancelled = true;
+                }
+                if stage == Stage::Running {
+                    o.commands.push(Command::Control {
+                        firing: id,
+                        control: Control::Kill,
+                    });
+                } else {
+                    state::close(s, id);
+                }
+            } else if stage == Stage::Admitting {
                 state::close(s, id);
             }
         }
@@ -84,6 +110,9 @@ pub(super) fn install(s: &mut State, owner: FiringId, request: Splice) -> Result
         for (i, slot) in s.slots.iter_mut().enumerate().take(first) {
             if !s.live.active(NodeId::new(i as u32)) {
                 slot.pending.clear();
+                if mode == Permission::ReplaceAll {
+                    slot.killed = true;
+                }
             } else {
                 slot.pending.retain(|_, tokens| {
                     tokens.retain(|token| token.from.get() == 0 || s.live.edge_active(token.edge));

@@ -15,6 +15,8 @@ fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut c = Node::new("c");
     c.scope = ScopeId::new(0);
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![a, b, c],
         edges: vec![],
         scopes: vec![

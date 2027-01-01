@@ -7,6 +7,8 @@ fn admitted_graph() -> Graph {
     let mut start = Node::new("start");
     start.groups = vec![Group::first(vec![EdgeId::new(0)])];
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![start, Node::new("finish")],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Scope {
@@ -74,6 +76,7 @@ fn rejected_withdrawal_and_scope_creation_leave_both_unchanged() {
             },
         ],
         nodes: vec![Node {
+            budget_explicit: false,
             scope: ScopeId::new(1),
             ..Node::new("added")
         }],

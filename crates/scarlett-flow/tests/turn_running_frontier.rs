@@ -14,6 +14,8 @@ fn independent_entries() -> Result<scarlett_flow::CheckedGraph, String> {
         .map(|index| NodeId::new(index as u32))
         .collect();
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges: Vec::new(),
         scopes: vec![Scope::default()],

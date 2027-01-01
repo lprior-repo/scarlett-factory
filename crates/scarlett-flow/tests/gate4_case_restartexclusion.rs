@@ -7,6 +7,8 @@ fn edge(id: u32, from: u32, to: u32) -> Edge {
 
 fn graph(nodes: usize, edges: Vec<Edge>, groups: &[(usize, Vec<EdgeId>)]) -> Graph {
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: (0..nodes)
             .map(|index| Node::new(format!("n{index}")))
             .collect(),

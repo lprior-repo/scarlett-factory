@@ -195,6 +195,7 @@ pub(super) fn piece(state: &State, start: NodeId, count: usize) -> Result<Piece,
                 fresh_workspace: source.fresh_workspace,
                 cancel_group: source.cancel_group.as_ref().map(String::from),
                 splice: source.splice,
+                budget_explicit: source.budget_explicit,
             };
             map.insert(*old, new_id);
             member.push(new_id);

@@ -18,6 +18,8 @@ fn graph(attempts: u32, classes: Vec<&str>, accept_partial: bool) -> Result<Chec
         jitter: true,
     };
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],
@@ -41,6 +43,8 @@ fn timeout_only_graph() -> Result<CheckedGraph, String> {
         jitter: true,
     };
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

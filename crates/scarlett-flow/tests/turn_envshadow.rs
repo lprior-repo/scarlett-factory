@@ -23,6 +23,8 @@ fn graph() -> Graph {
     let exit = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
     loop_node.groups = vec![Group::first(vec![EdgeId::new(0), EdgeId::new(1)])];
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![loop_node, finish],
         edges: vec![back, exit],
         scopes: vec![Scope::default()],

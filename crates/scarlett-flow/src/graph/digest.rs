@@ -9,6 +9,10 @@ const MAX_DEPTH: usize = 128;
 pub(super) fn fingerprint(graph: &Graph) -> Result<[u8; 32], String> {
     let mut writer = Writer::new();
     writer.field(b"graph");
+    writer.field(b"params");
+    writer.map(&graph.params, 0)?;
+    writer.field(b"env");
+    writer.map(&graph.env, 0)?;
     writer.u64(graph.scopes.len() as u64);
     for (index, scope) in graph.scopes.iter().enumerate() {
         writer.scope(index, scope)?;
@@ -116,6 +120,7 @@ impl Writer {
         self.join(node.join);
         self.optional_string(node.condition.as_deref());
         self.u64(node.max_firings as u64);
+        self.bool(node.budget_explicit);
         match node.timeout_ms {
             Some(value) => {
                 self.bool(true);
@@ -224,6 +229,7 @@ impl Writer {
             Permission::Append => b"append",
             Permission::ReplaceOwn => b"replace_own",
             Permission::ReplacePending => b"replace_pending",
+            Permission::ReplaceAll => b"replace_all",
         });
     }
 
@@ -252,17 +258,20 @@ impl Writer {
                     self.value(value, depth + 1)?;
                 }
             }
-            Value::Object(values) => {
-                self.tag(b"object");
-                let mut keys: Vec<&str> = values.keys().map(String::as_str).collect();
-                keys.sort_unstable();
-                self.u64(keys.len() as u64);
-                for key in keys {
-                    self.string(key);
-                    if let Some(value) = values.get(key) {
-                        self.value(value, depth + 1)?;
-                    }
-                }
+            Value::Object(values) => self.map(values, depth)?,
+        }
+        self.limit()
+    }
+
+    fn map(&mut self, values: &serde_json::Map<String, Value>, depth: usize) -> Result<(), String> {
+        self.tag(b"object");
+        let mut keys: Vec<&str> = values.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        self.u64(keys.len() as u64);
+        for key in keys {
+            self.string(key);
+            if let Some(value) = values.get(key) {
+                self.value(value, depth + 1)?;
             }
         }
         self.limit()

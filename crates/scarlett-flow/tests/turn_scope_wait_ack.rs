@@ -14,6 +14,8 @@ fn retry_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     node.retry.attempts = 2;
     node.retry.initial_ms = 1;
     Ok(check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

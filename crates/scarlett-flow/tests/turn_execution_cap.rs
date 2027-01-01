@@ -12,6 +12,8 @@ fn restart_graph() -> Graph {
     restart.when = Some("true".to_owned());
     restart.restart = true;
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, terminal],
         edges: vec![normal, restart],
         scopes: vec![Scope::default()],

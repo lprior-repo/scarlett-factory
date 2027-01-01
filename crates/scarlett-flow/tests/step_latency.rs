@@ -51,6 +51,8 @@ fn chain(n: usize) -> Graph {
         ));
     }
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![Default::default()],

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::rc::Rc;
 
 use crate::ids::{EdgeId, NodeId, ScopeId};
@@ -19,6 +19,10 @@ pub struct Graph {
     pub entries: Vec<NodeId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<NodeId>,
+    #[serde(default)]
+    pub params: Map<String, Value>,
+    #[serde(default)]
+    pub env: Map<String, Value>,
 }
 
 impl Default for Graph {
@@ -29,6 +33,8 @@ impl Default for Graph {
             scopes: vec![Scope::default()],
             entries: Vec::new(),
             finish: None,
+            params: Map::new(),
+            env: Map::new(),
         }
     }
 }
@@ -65,6 +71,8 @@ pub struct Node {
         skip_serializing_if = "is_default_max_firings"
     )]
     pub max_firings: u32,
+    #[serde(default)]
+    pub budget_explicit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -119,6 +127,7 @@ impl Node {
             join: Join::default(),
             condition: None,
             max_firings: 1,
+            budget_explicit: false,
             timeout_ms: None,
             retry: Retry::default(),
             groups: Vec::new(),
@@ -135,6 +144,20 @@ impl Node {
 impl Default for Node {
     fn default() -> Self {
         Self::new(String::new())
+    }
+}
+
+impl Graph {
+    pub fn merge_context(&self, caller: &Value) -> Value {
+        let mut merged = caller.as_object().cloned().unwrap_or_default();
+        for (key, defaults) in [("params", &self.params), ("env", &self.env)] {
+            let mut values = defaults.clone();
+            if let Some(overrides) = merged.get(key).and_then(Value::as_object) {
+                values.extend(overrides.clone());
+            }
+            merged.insert(key.to_owned(), Value::Object(values));
+        }
+        Value::Object(merged)
     }
 }
 
@@ -374,6 +397,7 @@ pub enum Permission {
     Append,
     ReplaceOwn,
     ReplacePending,
+    ReplaceAll,
 }
 
 impl Default for Permission {

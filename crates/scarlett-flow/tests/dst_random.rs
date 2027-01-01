@@ -4,8 +4,8 @@
 //! engine live, then replays the produced log twice. The oracle is strict:
 //! one differing state snapshot byte or one differing log byte is a failure.
 //!
-//! Default campaign: 1k seeds. Scale to 100k with:
-//! `cargo test --test dst_random -- --ignored` (or `DST_RANDOM_100K=1`).
+//! Default campaign: 1k seeds; set SCARLETT_DST_CASES=100000 to scale to 100k.
+//! The ignored campaign remains available with `-- --ignored` and `DST_RANDOM_100K=1`.
 
 use scarlett_flow::engine::{Admission, Choice, Outcome, Status, Target};
 use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Node, NodeId, Retry};
@@ -45,6 +45,8 @@ fn generate(seed: u64) -> (CheckedGraph, Vec<Event>) {
         .map(|index| Edge::new(EdgeId::new(index as u32), NodeId::new(index as u32), NodeId::new((index + 1) as u32)))
         .collect();
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         entries: vec![NodeId::new(0)],
@@ -204,8 +206,11 @@ fn oracle(seed: u64) -> TestResult<()> {
 }
 
 #[test]
-fn seeded_campaign_1k_seeds() -> TestResult<()> {
-    for seed in 0..1000 {
+fn seeded_campaign() -> TestResult<()> {
+    let cases = std::env::var("SCARLETT_DST_CASES")
+        .map(|value| value.parse::<u64>().expect("SCARLETT_DST_CASES must be a non-negative integer"))
+        .unwrap_or(1_000);
+    for seed in 0..cases {
         oracle(seed)?;
     }
     Ok(())

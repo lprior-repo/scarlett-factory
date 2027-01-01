@@ -18,6 +18,8 @@ fn graph() -> Graph {
     let mut back = Edge::new(EdgeId::new(2), NodeId::new(2), NodeId::new(0));
     back.restart = true;
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("root"), waiting, restart],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

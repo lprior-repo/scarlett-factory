@@ -418,6 +418,8 @@ mod tests {
                 edges: [(0, 1), (0, 2), (0, 3), (2, 3)].into_iter().enumerate()
                     .map(|(id, (from, to))| Edge::new(EdgeId::new(id as u32), NodeId::new(from), NodeId::new(to)))
                     .collect(),
+                params: Default::default(),
+                env: Default::default(),
                 ..Graph::default()
             }).map_err(|issues| format!("{issues:?}"))
         };
@@ -459,6 +461,8 @@ mod tests {
             let graph = crate::check(Graph {
                 nodes: vec![Node::new("running")],
                 entries: vec![NodeId::new(0)],
+                params: Default::default(),
+                env: Default::default(),
                 ..Graph::default()
             }).map_err(|issues| format!("{issues:?}"))?;
             let firing = FiringId::new(1);

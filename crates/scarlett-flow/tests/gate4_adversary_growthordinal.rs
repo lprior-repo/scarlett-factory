@@ -5,6 +5,8 @@ fn live_graph() -> Result<LiveGraph, String> {
     let mut source = Node::new("source");
     source.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, Node::new("sink")],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         entries: vec![NodeId::new(0)],

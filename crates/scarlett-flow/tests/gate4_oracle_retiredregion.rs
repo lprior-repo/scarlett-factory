@@ -34,6 +34,8 @@ fn graph() -> Graph {
     nodes[3].groups = vec![Group::first(vec![EdgeId::new(3)])];
     nodes[4].groups = vec![Group::first(vec![EdgeId::new(4)])];
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges: vec![
             edge(0, 0, 1),

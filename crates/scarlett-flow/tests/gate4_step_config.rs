@@ -6,6 +6,7 @@ use std::rc::Rc;
 fn graph_with(kind: &str, config: serde_json::Value) -> Graph {
     let mut graph = Graph::default();
     graph.nodes.push(Node {
+        budget_explicit: false,
         kind: kind.to_owned(),
         config: Rc::new(config),
         ..Node::new("step")

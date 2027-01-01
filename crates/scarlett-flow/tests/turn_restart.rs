@@ -11,6 +11,8 @@ fn restart_graph() -> Graph {
     let mut restart = Edge::new(EdgeId::new(2), NodeId::new(1), NodeId::new(0));
     restart.restart = true;
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("root"), first, second],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
@@ -55,6 +57,8 @@ fn restart_quorum_graph() -> Graph {
     let mut restart = Edge::new(EdgeId::new(3), NodeId::new(2), NodeId::new(1));
     restart.restart = true;
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, joiner, other],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)), // root -> joiner

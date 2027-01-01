@@ -146,9 +146,21 @@ pub fn check(graph: Graph) -> Result<CheckedGraph, Vec<Issue>> {
     check_with_host_steps(graph, |_| false)
 }
 
+pub(crate) fn check_yaml(graph: Graph) -> Result<CheckedGraph, Vec<Issue>> {
+    check_graph(graph, |_| false, true)
+}
+
 pub fn check_with_host_steps(
+    graph: Graph,
+    accepts: fn(&crate::graph::Node) -> bool,
+) -> Result<CheckedGraph, Vec<Issue>> {
+    check_graph(graph, accepts, false)
+}
+
+fn check_graph(
     mut graph: Graph,
     accepts: fn(&crate::graph::Node) -> bool,
+    require_explicit_budget: bool,
 ) -> Result<CheckedGraph, Vec<Issue>> {
     if let Err(errors) = bound_configs(&mut graph.nodes) {
         return Err(errors);
@@ -164,7 +176,7 @@ pub fn check_with_host_steps(
         return Err(errors);
     }
     joins::inspect(&graph, &mut errors, &mut warnings);
-    cycles::inspect(&graph, &mut errors, &mut warnings);
+    cycles::inspect(&graph, &mut errors, &mut warnings, require_explicit_budget);
     regions::inspect(&graph, &mut errors, &mut warnings);
     scopes::inspect(&graph, &mut errors, &mut warnings);
     settings::inspect(&graph, &mut errors, accepts);

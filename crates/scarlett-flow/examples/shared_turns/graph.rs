@@ -487,6 +487,7 @@ pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
             }))
         })?;
         nodes.push(Node {
+            budget_explicit: true,
             name: node.name,
             scope: scope_id,
             kind: node.step.kind,
@@ -554,6 +555,8 @@ pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
         })
         .transpose()?;
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes,

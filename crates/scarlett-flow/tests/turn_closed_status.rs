@@ -69,6 +69,8 @@ fn closed_tolerated_failure_keeps_failure_status_and_mapped_payload_for_late_sib
     let mut succeeded_edge = Edge::new(EdgeId::new(1), NodeId::new(1), NodeId::new(2));
     succeeded_edge.map = Some("${{ {source: output.source, value: output.value} }}".to_owned());
     let checked = check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![failed, succeeded, sink],
         edges: vec![failed_edge, succeeded_edge],
         scopes: vec![Scope::default()],
@@ -204,6 +206,8 @@ fn closed_tolerated_failure_keeps_failure_status_and_mapped_payload_for_late_sib
 #[test]
 fn duplicate_closed_route_submission_is_rejected_after_finish() -> Result<(), String> {
     let checked = check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("only")],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

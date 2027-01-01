@@ -17,6 +17,8 @@ fn sibling_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut two = Node::new("two");
     two.cancel_group = Some("two".to_owned());
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, one, two],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

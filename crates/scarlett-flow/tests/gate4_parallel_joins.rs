@@ -18,6 +18,8 @@ fn conditional_edge(id: u32, from: u32, to: u32, condition: &str) -> Edge {
 
 fn graph(nodes: Vec<Node>, edges: Vec<Edge>) -> Graph {
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         entries: vec![NodeId::new(0)],

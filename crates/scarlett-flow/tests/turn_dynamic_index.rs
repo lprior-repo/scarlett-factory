@@ -16,6 +16,8 @@ fn graph() -> Graph {
     root.groups = vec![Group::first(vec![EdgeId::new(0)])];
     build.groups = vec![Group::first(vec![EdgeId::new(1)])];
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, build, inspect],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)), {
             let mut edge = Edge::new(EdgeId::new(1), NodeId::new(1), NodeId::new(2));

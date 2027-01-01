@@ -13,6 +13,8 @@ fn checked() -> Result<CheckedGraph, String> {
     let mut second = Node::new("second");
     second.scope = ScopeId::new(0);
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![first, second],
         edges: Vec::new(),
         scopes: vec![Scope::default()],
@@ -244,6 +246,8 @@ fn retry_checked() -> Result<CheckedGraph, String> {
     node.retry.attempts = 2;
     node.retry.initial_ms = 1;
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

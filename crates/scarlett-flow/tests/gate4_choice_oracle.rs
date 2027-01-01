@@ -21,6 +21,8 @@ fn add_edge(graph: &mut Graph, from: NodeId, to: NodeId) -> EdgeId {
 }
 fn family(choice_count: usize, forwarding: bool, independent_count: usize) -> Family {
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: Vec::new(),
         edges: Vec::new(),
         scopes: vec![Default::default()],
@@ -76,6 +78,8 @@ fn family(choice_count: usize, forwarding: bool, independent_count: usize) -> Fa
 }
 fn shared_root_graph(quorum: u32) -> Graph {
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: Vec::new(),
         edges: Vec::new(),
         scopes: vec![Default::default()],

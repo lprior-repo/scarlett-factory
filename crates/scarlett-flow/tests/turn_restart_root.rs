@@ -10,6 +10,8 @@ fn restart_graph() -> Graph {
     let mut restart = Edge::new(EdgeId::new(2), NodeId::new(1), NodeId::new(0));
     restart.restart = true;
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("root"), first, second],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

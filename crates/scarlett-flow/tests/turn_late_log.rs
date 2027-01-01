@@ -15,6 +15,8 @@ fn retry_graph() -> Graph {
         ..Retry::default()
     };
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],
@@ -132,6 +134,8 @@ fn cancelled_retry_late_timer_is_consumed_once_after_empty_route() -> Result<(),
 
 fn normal_finished() -> Result<(State, FiringId, Out), String> {
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("done")],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

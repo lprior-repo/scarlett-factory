@@ -14,6 +14,8 @@ fn checked_graph(sibling: serde_json::Value) -> Result<scarlett_flow::CheckedGra
         "sibling": sibling,
     }));
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

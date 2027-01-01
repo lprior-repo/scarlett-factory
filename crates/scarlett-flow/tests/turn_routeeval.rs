@@ -17,6 +17,8 @@ fn mutually_exclusive_inputs_use_any_join() -> Result<(), String> {
     left.when = Some("input.left".to_owned());
     let right = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, joined],
         edges: vec![left, right],
         scopes: vec![Scope::default()],
@@ -37,6 +39,8 @@ fn mutually_exclusive_inputs_reject_all_join() {
     left.when = Some("input.left".to_owned());
     let right = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, joined],
         edges: vec![left, right],
         scopes: vec![Scope::default()],
@@ -57,6 +61,8 @@ fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut dependent = Node::new("dependent");
     dependent.condition = Some("input.value / params.divisor > 1".to_owned());
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, dependent],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Scope::default()],
@@ -178,6 +184,8 @@ fn edge_when_evaluation_error_keeps_fallback_and_independent_group() -> Result<(
     let valid = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
     let independent = Edge::new(EdgeId::new(2), NodeId::new(0), NodeId::new(2));
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, fallback, sibling],
         edges: vec![rejected, valid, independent],
         scopes: vec![Scope::default()],
@@ -312,6 +320,8 @@ fn first_match_stops_before_later_division_by_zero_predicate() -> Result<(), Str
     let mut hazardous = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2));
     hazardous.when = Some("input.value / params.divisor > 1".to_owned());
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, chosen, rejected],
         edges: vec![valid, hazardous],
         scopes: vec![Scope::default()],

@@ -66,6 +66,8 @@ fn graph(join: Join, fourth_arm: bool) -> Graph {
     }
 
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![scarlett_flow::graph::Scope {

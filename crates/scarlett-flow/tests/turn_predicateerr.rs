@@ -11,6 +11,8 @@ fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut terminal = Node::new("failure-route");
     terminal.condition = Some("failure()".to_owned());
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, predicate, terminal],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
@@ -166,6 +168,8 @@ fn retry_graph(condition: &str) -> Result<scarlett_flow::CheckedGraph, String> {
     node.retry.factor = 2;
     node.retry.max_ms = 20;
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: vec![],
         scopes: vec![Scope::default()],

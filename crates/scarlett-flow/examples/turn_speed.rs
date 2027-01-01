@@ -31,6 +31,8 @@ fn benchmark_graph(steps: usize) -> Result<scarlett_flow::CheckedGraph, String> 
     let mut exit = Edge::new(EdgeId::new(2), NodeId::new(1), NodeId::new(2));
     exit.when = Some(format!("generation + 1 > {steps}"));
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![entry, loop_node, finish],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

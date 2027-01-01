@@ -72,6 +72,8 @@ fn fanout_copies_each_item_and_join_waits_for_all_three() -> Result<(), String> 
     join.join = Join::All;
     join.config = Rc::new(json!({"seen": "${{ inputs }}"}));
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, join],
         edges: vec![edge(0, 0, 1)],
         scopes: vec![Scope::default()],
@@ -213,6 +215,8 @@ fn fanout_accepts_a_single_item_at_the_lower_boundary() -> Result<(), String> {
     source.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let join = node("join");
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, join],
         edges: vec![edge(0, 0, 1)],
         scopes: vec![Scope::default()],

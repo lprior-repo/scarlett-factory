@@ -16,6 +16,8 @@ fn graph(delay: u64) -> TestResult<CheckedGraph> {
     source.retry.initial_ms = delay;
     source.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, Node::new("sink")],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         entries: vec![NodeId::new(0)],
@@ -291,6 +293,8 @@ fn reordered_object_keys_are_not_the_same_record() -> TestResult<()> {
 fn state_larger_than_the_snapshot_interval_keeps_every_output() -> TestResult<()> {
     let checked = || {
         check(Graph {
+            params: Default::default(),
+            env: Default::default(),
             nodes: (0..20).map(|id| Node::new(format!("task{id}"))).collect(),
             entries: (0..20).map(NodeId::new).collect(),
             ..Graph::default()

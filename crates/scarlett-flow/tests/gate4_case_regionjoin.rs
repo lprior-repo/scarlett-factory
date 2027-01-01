@@ -35,6 +35,8 @@ fn fanout(name: &str, until: u32) -> Node {
 
 fn graph(nodes: Vec<Node>, edges: Vec<Edge>) -> Graph {
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![Scope {

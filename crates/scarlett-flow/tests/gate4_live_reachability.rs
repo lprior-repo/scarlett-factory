@@ -6,6 +6,8 @@ fn linear_graph() -> Graph {
     source.groups.push(Group::first(vec![EdgeId::new(0)]));
     let target = Node::new("target");
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, target],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Scope {

@@ -37,6 +37,8 @@ fn mapping_graph() -> Result<CheckedGraph, String> {
     let mut right = Edge::new(EdgeId::new(2), NodeId::new(1), NodeId::new(3));
     right.map = Some(right_map.to_owned());
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![entry, source, Node::new("left"), Node::new("right")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

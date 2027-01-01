@@ -9,6 +9,8 @@ fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
         Group::first(vec![EdgeId::new(2), EdgeId::new(3)]),
     ];
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![
             root,
             Node::new("a"),

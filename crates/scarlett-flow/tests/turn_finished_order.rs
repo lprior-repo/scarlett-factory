@@ -20,6 +20,8 @@ fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     back.back = true;
     back.when = Some("generation == 0".to_owned());
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![head, target],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
@@ -224,6 +226,8 @@ fn checked_graph_tolerant_finish() -> Result<scarlett_flow::CheckedGraph, String
     back.back = true;
     back.when = Some("generation == 0".to_owned());
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![head, target],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

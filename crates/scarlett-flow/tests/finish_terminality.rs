@@ -29,6 +29,8 @@ fn owned(mut graph: Graph) -> Graph {
 #[test]
 fn finish_with_outgoing_ordinary_edge_is_rejected() -> Result<(), &'static str> {
     let graph = owned(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node("entry"), node("finish"), node("sink")],
         edges: vec![edge(0, 0, 1, false), edge(1, 1, 2, false)],
         entries: vec![NodeId::new(0)],
@@ -51,6 +53,8 @@ fn finish_with_outgoing_ordinary_edge_is_rejected() -> Result<(), &'static str> 
 #[test]
 fn finish_as_sink_is_admitted() -> Result<(), &'static str> {
     let graph = owned(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node("entry"), node("finish")],
         edges: vec![edge(0, 0, 1, false)],
         entries: vec![NodeId::new(0)],
@@ -66,6 +70,8 @@ fn finish_as_sink_is_admitted() -> Result<(), &'static str> {
 #[test]
 fn graph_without_finish_is_admitted() -> Result<(), &'static str> {
     let graph = owned(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node("entry"), node("sink")],
         edges: vec![edge(0, 0, 1, false)],
         entries: vec![NodeId::new(0)],

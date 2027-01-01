@@ -30,7 +30,10 @@ pub(super) fn parse(
                     .get(scope)
                     .ok_or_else(|| format!("unknown scope: {scope}"))?;
             }
-            "budget" => parse_budget(value, &mut node)?,
+            "budget" => {
+                node.budget_explicit = true;
+                parse_budget(value, &mut node)?;
+            }
             "retry" => node.retry = parse_retry(value)?,
             "run_on_cancel" => node.run_on_cancel = boolean(value, key)?,
             "tolerates_failure" => node.tolerates_failure = boolean(value, key)?,

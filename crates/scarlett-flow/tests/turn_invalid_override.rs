@@ -8,6 +8,8 @@ use std::rc::Rc;
 
 fn checked_graph() -> scarlett_flow::CheckedGraph {
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("entry")],
         edges: Vec::new(),
         scopes: vec![Default::default()],

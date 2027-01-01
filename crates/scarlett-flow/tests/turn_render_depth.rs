@@ -42,6 +42,8 @@ fn graph(config_depth: usize) -> Result<CheckedGraph, String> {
     node.scope = ScopeId::new(0);
     node.config = Rc::new(Value::Object(config));
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

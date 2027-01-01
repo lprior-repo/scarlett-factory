@@ -12,6 +12,8 @@ fn one_entry_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut node = Node::new("step");
     node.scope = ScopeId::new(0);
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],
@@ -27,6 +29,8 @@ fn two_entry_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut second = Node::new("second");
     second.scope = ScopeId::new(1);
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![first, second],
         edges: Vec::new(),
         scopes: vec![

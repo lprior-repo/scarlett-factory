@@ -38,6 +38,8 @@ fn scope_reentry_warnings_stay_with_their_branch_sources() -> Result<(), Vec<Iss
         edge(8, 8, 9),
     ];
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![

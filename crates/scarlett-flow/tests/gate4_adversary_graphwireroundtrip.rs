@@ -76,6 +76,8 @@ fn graph() -> Graph {
     edges[6].back = true;
     edges[4].restart = true;
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: (0..5).map(|i| Scope {

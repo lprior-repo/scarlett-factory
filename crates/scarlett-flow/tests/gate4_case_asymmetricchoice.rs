@@ -23,6 +23,8 @@ fn asymmetric_graph(quorum: u32) -> Graph {
     terminal.join = Join::Quorum(quorum);
 
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, wide, narrow, terminal],
         edges: vec![
             edge(0, 0, 1),

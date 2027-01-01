@@ -14,6 +14,8 @@ fn graph() -> CheckedGraph {
     let mut publish = Node::new("publish");
     publish.splice = Permission::Append;
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![plan, publish],
         entries: vec![NodeId::new(0)],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
@@ -28,6 +30,8 @@ fn append(node: Node) -> Outcome {
     outcome.splice = Some(Splice {
         mode: Permission::Append,
         pieces: vec![Graph {
+            params: Default::default(),
+            env: Default::default(),
             nodes: vec![node],
             entries: vec![NodeId::new(0)],
             ..Graph::default()

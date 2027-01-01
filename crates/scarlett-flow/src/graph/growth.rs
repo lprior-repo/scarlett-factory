@@ -425,6 +425,8 @@ pub(super) fn project_active_with_entries(
         scopes,
         entries,
         finish,
+        params: Default::default(),
+        env: Default::default(),
     };
     if projected.nodes.len() > Limits::default().max_nodes
         || projected.edges.len() > Limits::default().max_edges

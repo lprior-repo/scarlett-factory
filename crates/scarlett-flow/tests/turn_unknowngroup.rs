@@ -4,6 +4,8 @@ use std::rc::Rc;
 
 fn graph(nodes: Vec<Node>, edges: Vec<Edge>, entries: Vec<NodeId>) -> Result<CheckedGraph, String> {
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![Scope::default()],

@@ -40,6 +40,8 @@ fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     finish.join = Join::All;
 
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![left, right, left_end, right_end, finish],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(2)),

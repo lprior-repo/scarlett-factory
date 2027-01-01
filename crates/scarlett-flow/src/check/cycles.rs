@@ -9,7 +9,12 @@ use super::topology;
 use crate::graph::{Graph, Join};
 use crate::ids::NodeId;
 
-pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, warnings: &mut Vec<Issue>) {
+pub(super) fn inspect(
+    graph: &Graph,
+    errors: &mut Vec<Issue>,
+    warnings: &mut Vec<Issue>,
+    require_explicit_budget: bool,
+) {
     let ordinary = topology::network(graph, false);
     for component in kosaraju_scc(&ordinary) {
         if is_cyclic(&ordinary, &component) {
@@ -53,7 +58,9 @@ pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>, warnings: &mut Vec
         }
         for &node_index in nodes {
             let node = &graph.nodes[node_index.index()];
-            if node.max_firings == 0 {
+            if node.max_firings == 0
+                || (require_explicit_budget && !node.budget_explicit && node.max_firings == 1)
+            {
                 errors.push(Issue::new(
                     "LoopBudget",
                     Some(NodeId::new(node_index.index() as u32)),

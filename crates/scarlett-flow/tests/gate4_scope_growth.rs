@@ -6,6 +6,8 @@ fn admitted_graph() -> Graph {
     let mut start = Node::new("start");
     start.groups = vec![Group::first(vec![EdgeId::new(0)])];
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![start, Node::new("finish")],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Scope {
@@ -31,6 +33,7 @@ fn growth_assigns_child_scope_and_preserves_withdrawn_work() -> Result<(), Strin
             parent: Some(ScopeId::new(0)),
         }],
         nodes: vec![Node {
+            budget_explicit: false,
             scope: ScopeId::new(1),
             ..Node::new("added")
         }],
@@ -50,6 +53,7 @@ fn growth_assigns_child_scope_and_preserves_withdrawn_work() -> Result<(), Strin
 
     live.grow(Growth {
         nodes: vec![Node {
+            budget_explicit: false,
             scope: ScopeId::new(1),
             ..Node::new("later")
         }],
@@ -71,6 +75,7 @@ fn growth_with_missing_scope_is_rejected_atomically() -> Result<(), String> {
 
     let error = match live.grow(Growth {
         nodes: vec![Node {
+            budget_explicit: false,
             scope: ScopeId::new(9),
             ..Node::new("orphan")
         }],

@@ -9,6 +9,8 @@ fn admitted_graph() -> Graph {
     let mut finish = Node::new("finish");
     finish.fresh_workspace = true;
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![start, finish],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Scope {
@@ -104,6 +106,7 @@ fn reused_name_in_later_growth_rejects_without_partial_rebinding(
         nodes: vec![
             duplicate,
             Node {
+                budget_explicit: false,
                 scope: ScopeId::new(3),
                 ..Node::new("uncommitted")
             },

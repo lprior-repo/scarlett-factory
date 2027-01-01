@@ -16,6 +16,8 @@ fn restart_quorum_graph() -> Graph {
     let mut restarter = Node::new("restarter");
     restarter.join = Join::Any;
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, joiner, other, restarter],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)), // root -> joiner

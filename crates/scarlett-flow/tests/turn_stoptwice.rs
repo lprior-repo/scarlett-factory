@@ -7,6 +7,8 @@ use std::rc::Rc;
 
 fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("work")],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

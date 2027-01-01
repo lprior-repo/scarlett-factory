@@ -42,6 +42,8 @@ fn nested_graph() -> Result<scarlett_flow::CheckedGraph, String> {
 
     let finish = Node::new("finish");
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![outer, inner, body, inner_exit, outer_exit, finish],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

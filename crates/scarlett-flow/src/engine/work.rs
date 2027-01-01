@@ -61,7 +61,7 @@ pub(super) fn finished(s: &mut State, id: FiringId, attempt: u32, outcome: Outco
     }
     let mut outcome = outcome;
     if let Some(request) = outcome.splice.take() {
-        if outcome.status.success() && splice::install(s, id, request).is_err() {
+        if outcome.status.success() && splice::install(s, id, request, o).is_err() {
             outcome = Outcome::new(Status::Failure, Value::Null);
             outcome.class = Some("invalid_splice".to_owned());
         }
@@ -198,6 +198,10 @@ pub(super) fn complete(s: &mut State, id: FiringId, outcome: Outcome, o: &mut Ou
         s.status = RunStatus::Failed;
     }
     if killed || restarting {
+        if killed && !s.live.active(node_id) {
+            state::close(s, id);
+            return;
+        }
         if s.live.graph().nodes.get(node_id.as_usize()).is_none() {
             s.error(ErrorKind::UnknownFiring, o);
             return;

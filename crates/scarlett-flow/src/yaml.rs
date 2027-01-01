@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::check::{CheckedGraph, check};
+use crate::check::{CheckedGraph, check_yaml};
 use crate::graph::{Graph, Scope};
 use crate::ids::{NodeId, ScopeId};
 use crate::limits::MAX_GRAPH_NODES;
@@ -60,7 +60,7 @@ fn compile(source: &str) -> Result<CheckedGraph, Error> {
     for key in root.keys() {
         if !matches!(
             key.as_str(),
-            "name" | "nodes" | "scopes" | "entry" | "entries" | "finish"
+            "name" | "nodes" | "scopes" | "entry" | "entries" | "finish" | "params" | "env"
         ) {
             return Err(at.error(
                 &format!("/{}", pointer(key)),
@@ -118,6 +118,21 @@ fn compile(source: &str) -> Result<CheckedGraph, Error> {
         return Err(at.error("/nodes", "node limit exceeded after lowering"));
     }
     let mut graph = Graph::default();
+    for key in ["params", "env"] {
+        if let Some(value) = root.get(key) {
+            let values = value.as_object().ok_or_else(|| {
+                at.error(
+                    &format!("/{}", pointer(key)),
+                    format!("{key} must be a mapping"),
+                )
+            })?;
+            if key == "params" {
+                graph.params = values.clone();
+            } else {
+                graph.env = values.clone();
+            }
+        }
+    }
     let scopes = parse_scopes(root.get("scopes"), &mut graph.scopes, &at)?;
     let ids: BTreeMap<_, _> = nodes
         .keys()
@@ -165,7 +180,7 @@ fn compile(source: &str) -> Result<CheckedGraph, Error> {
             .map(|(index, _)| NodeId::new(index as u32))
             .collect()
     };
-    let checked = check(graph).map_err(|issues| {
+    let checked = check_yaml(graph).map_err(|issues| {
         let Some(issue) = issues.first() else {
             return at.error("/nodes", "invalid workflow");
         };

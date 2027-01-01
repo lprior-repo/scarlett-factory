@@ -18,6 +18,8 @@ fn graph(items: &str) -> Graph {
     });
     fan.groups = vec![Group::first(vec![EdgeId::new(0)])];
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![fan, Node::new("leaf")],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Default::default()],
@@ -159,6 +161,8 @@ fn empty_fan_parallel_branch_does_not_block_shared_all_join() {
     let mut fan_end = Node::new("fan-end");
     fan_end.groups = vec![Group::first(vec![EdgeId::new(2)])];
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![fan, unaffected, downstream, fan_end, Node::new("finish")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(3)),

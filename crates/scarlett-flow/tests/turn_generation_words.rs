@@ -28,6 +28,8 @@ fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
         Edge::new(EdgeId::new(2), NodeId::new(1), NodeId::new(2)),
     ];
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![entry, round, finish],
         edges,
         scopes: vec![Scope::default()],
