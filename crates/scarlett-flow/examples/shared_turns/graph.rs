@@ -510,6 +510,7 @@ pub(super) fn load(case: &Value) -> Res<(Graph, Translator)> {
             fanout,
             run_on_cancel: node.run_on_cancel,
             tolerates_failure: node.tolerates_failure,
+            fresh_workspace: false,
             cancel_group: node.cancel_group.map(|id| id.to_string()),
             splice: permission(node.splice_policy),
         });
