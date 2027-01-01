@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant as StdInstant;
 
 use scarlett_flow::{Event, State, ids::FiringId, limits::MAX_RUNNING_STEPS};
 use serde_json::Value;
@@ -6,6 +7,7 @@ use sqlx::PgPool;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use self::concurrency::{ConcurrencyController, ConcurrencyError, DispatchAction, RateLimiter};
 use super::steps::{Job, Noop, Signals, StepInput, StepKind, results};
 use super::store::{
     budget, group, inbox,
@@ -83,6 +85,8 @@ pub struct Owner<P: Policy> {
     cursor: i16,
     recoveries: u8,
     counters: Counters,
+    concurrency: Option<ConcurrencyController>,
+    rate_limiter: Option<RateLimiter>,
 }
 
 impl<P: Policy> Owner<P> {
@@ -96,7 +100,43 @@ impl<P: Policy> Owner<P> {
             cursor: 0,
             recoveries: 0,
             counters: Counters::default(),
+            concurrency: None,
+            rate_limiter: None,
         }
+    }
+
+    pub fn with_concurrency(mut self, controller: ConcurrencyController) -> Self {
+        self.concurrency = Some(controller);
+        self
+    }
+
+    pub fn with_rate_limiter(mut self, limiter: RateLimiter) -> Self {
+        self.rate_limiter = Some(limiter);
+        self
+    }
+
+    pub fn check_concurrency(
+        &mut self,
+        key: &str,
+        run_id: Uuid,
+    ) -> Result<Vec<DispatchAction>, ConcurrencyError> {
+        self.concurrency
+            .as_mut()
+            .map_or(Ok(Vec::new()), |controller| {
+                controller.submit(run_id.as_u128() as u64, key)
+            })
+    }
+
+    pub fn release_concurrency(&mut self, run_id: Uuid) -> Result<(), ConcurrencyError> {
+        self.concurrency.as_mut().map_or(Ok(()), |controller| {
+            controller.complete(run_id.as_u128() as u64)
+        })
+    }
+
+    pub fn check_rate_limit(&mut self, key: &str) -> bool {
+        self.rate_limiter
+            .as_mut()
+            .map_or(true, |limiter| limiter.allow(key, StdInstant::now()))
     }
 
     pub fn counters(&self) -> &Counters {
@@ -540,4 +580,42 @@ async fn acknowledge(
     }
     tx.commit().await?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::flow::owner::concurrency::ConcurrencyStrategy;
+
+    struct TestPolicy;
+
+    impl Policy for TestPolicy {
+        fn admit(&self, _view: &PolicyView, _request: &AdmitRequest) -> Reply {
+            Reply::Later
+        }
+
+        fn route(&self, _view: &PolicyView, _request: &RouteRequest) -> Reply {
+            Reply::Later
+        }
+    }
+
+    #[tokio::test]
+    async fn owner_supports_concurrency_and_rate_limiting() {
+        let pool = PgPool::connect_lazy("postgres://localhost/scarlett").unwrap();
+        let controller =
+            ConcurrencyController::new(1, ConcurrencyStrategy::CancelInProgress).unwrap();
+        let limiter = RateLimiter::new(1, 1, Duration::from_secs(1)).unwrap();
+        let mut owner = Owner::new(pool, "owner".into(), "machine".into(), TestPolicy)
+            .with_concurrency(controller)
+            .with_rate_limiter(limiter);
+        let run_id = Uuid::from_u128(1);
+
+        let actions = owner.check_concurrency("key", run_id).unwrap();
+        assert!(matches!(actions.as_slice(), [DispatchAction::Start { .. }]));
+        assert!(owner.check_rate_limit("key"));
+        assert!(!owner.check_rate_limit("key"));
+        owner.release_concurrency(run_id).unwrap();
+    }
 }
