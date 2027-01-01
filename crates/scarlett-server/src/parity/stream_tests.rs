@@ -2,6 +2,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use super::stream::{Encoding, fabro_frame, fabro_page, follow_response, mastra_frame};
+use scarlett_router::scrub::Redactor;
+use scarlett_router::scrub::Policy;
 use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
 use scarlett_runtime::api_runs::{
@@ -84,31 +86,124 @@ fn fabro_page_carries_the_contract_version_and_no_total() {
 
 #[test]
 fn mastra_chunks_are_record_separated_json() {
-    let start = mastra_frame(&lifecycle(1, RunStatus::Running), None).unwrap();
-    let expected = format!(
-        "{{\"type\":\"workflow-start\",\"runId\":\"{RUN}\",\"from\":\"WORKFLOW\",\"payload\":{{\"runId\":\"{RUN}\"}},\"index\":0}}\u{1e}"
-    );
-    assert_eq!(&start[..], expected.as_bytes());
-    let done = mastra_frame(&lifecycle(4, RunStatus::Succeeded), None).unwrap();
-    assert!(
-        std::str::from_utf8(&done)
-            .unwrap()
-            .contains("\"type\":\"workflow-finish\"")
-            && std::str::from_utf8(&done)
-                .unwrap()
-                .contains("\"workflowStatus\":\"success\"")
-    );
+    let start = mastra_frame(&lifecycle(1, RunStatus::Running), None);
+    let start_str = String::from_utf8_lossy(&start).to_string();
+    assert!(start_str.contains("\"type\":\"workflow-start\""));
+    assert!(start_str.contains(&format!("\"payload\":{{\"workflowId\":\"{RUN}\"}}")));
+    assert!(start_str.ends_with('\u{1e}'));
+    let done = mastra_frame(&lifecycle(4, RunStatus::Succeeded), None);
+    let done_str = String::from_utf8_lossy(&done).to_string();
+    assert!(done_str.contains("\"type\":\"workflow-finish\""));
+    assert!(done_str.contains("\"workflowStatus\":\"success\""));
+    assert!(done_str.contains("\"output\":"));
+    assert!(done_str.contains("\"metadata\":{}"));
     let canceled = mastra_frame(
         &lifecycle(5, RunStatus::Failed(FailureReason::Cancelled)),
         None,
-    )
-    .unwrap();
-    assert!(
-        std::str::from_utf8(&canceled)
-            .unwrap()
-            .contains("\"type\":\"workflow-canceled\",\"runId\":")
     );
-    assert_eq!(mastra_frame(&record(2), None), None);
+    assert!(
+        String::from_utf8_lossy(&canceled).contains("\"type\":\"workflow-canceled\",\"runId\":")
+    );
+    let failed = mastra_frame(
+        &lifecycle(6, RunStatus::Failed(FailureReason::WorkflowError)),
+        None,
+    );
+    let failed_str = String::from_utf8_lossy(&failed).to_string();
+    assert!(failed_str.contains("\"workflowStatus\":\"failed\""));
+    assert!(failed_str.contains("\"metadata\":"));
+    let rec = mastra_frame(&record(2), None);
+    let rec_str = String::from_utf8_lossy(&rec).to_string();
+    assert!(rec_str.contains("\"type\":\"workflow-step-output\""));
+    assert!(rec_str.contains("\"output\":{\"k\":1}"));
+}
+
+const SECRET: &str = "supersecret123";
+
+fn redactor() -> Redactor {
+    Redactor::new(
+        Policy::Secrets,
+        [("SCARLETT_TEST_SECRET".to_owned(), SECRET.to_owned())],
+    )
+    .expect("redactor builds")
+}
+
+fn secret_record(seq: u64) -> StreamItem {
+    StreamItem {
+        run: run(),
+        seq,
+        recorded_at: at(),
+        body: ItemBody::Record {
+            execution: 0,
+            seq: 0,
+            origin: "engine".to_owned(),
+            body: json!({"token": SECRET}),
+        },
+    }
+}
+
+#[test]
+fn redactor_scrubs_secret_from_data_frames() {
+    let redactor = redactor();
+    let frame = fabro_frame(&secret_record(1), Some(&redactor));
+    let text = String::from_utf8_lossy(&frame).to_string();
+    assert!(!text.contains(SECRET), "secret leaked: {text}");
+    assert!(text.contains(scarlett_router::scrub::MARKER));
+    let body = text
+        .trim_start_matches("data: ")
+        .trim_end()
+        .trim();
+    let parsed: serde_json::Value = serde_json::from_str(body).expect("frame stays valid JSON");
+    assert_eq!(parsed["stream_seq"], 1);
+    let mastra = mastra_frame(&secret_record(1), Some(&redactor));
+    let mastra_text = String::from_utf8_lossy(&mastra).to_string();
+    assert!(!mastra_text.contains(SECRET), "secret leaked: {mastra_text}");
+}
+
+#[tokio::test]
+async fn redactor_scrubs_secret_from_error_frames() {
+    struct Failing;
+    struct Watch;
+
+    impl EventSubscription for Watch {
+        fn changed(
+            &mut self,
+        ) -> Pin<Box<dyn Future<Output = Result<(), SourceError>> + Send + '_>> {
+            Box::pin(async { std::future::pending::<Result<(), SourceError>>().await })
+        }
+    }
+
+    impl EventSource for Failing {
+        type Subscription = Watch;
+
+        fn subscribe(&self, _run: Uuid) -> Result<Watch, SourceError> {
+            Ok(Watch)
+        }
+
+        fn read_page(
+            &self,
+            _request: PageRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>> {
+            Box::pin(async move {
+                Err(SourceError::Failed(format!(
+                    "upstream rejected token {SECRET}"
+                )))
+            })
+        }
+    }
+
+    let following = follow(Failing, run(), FollowFrom::After(0), FollowConfig::default())
+        .await
+        .unwrap();
+    let response = follow_response(following, Encoding::FabroSse, Some(redactor()));
+    let collected = response
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let text = String::from_utf8_lossy(&collected).to_string();
+    assert!(text.contains("\"error\":"), "expected error frame: {text}");
+    assert!(!text.contains(SECRET), "secret leaked in error frame: {text}");
 }
 
 #[tokio::test]

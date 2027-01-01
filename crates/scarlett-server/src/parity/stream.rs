@@ -88,15 +88,33 @@ pub fn fabro_item(item: &StreamItem) -> Value {
     })
 }
 
-fn redacted(text: String, redactor: Option<&Redactor>) -> Bytes {
-    match redactor.and_then(|redactor| redactor.bytes(text.as_bytes())) {
-        Some(changed) => changed,
-        None => Bytes::from(text),
+fn redacted(text: String, redactor: Option<&Redactor>) -> Option<Bytes> {
+    match redactor {
+        Some(redactor) => match redactor.bytes(text.as_bytes()) {
+            Some(changed) => {
+                if serde_json::from_slice::<Value>(&changed).is_err() {
+                    None
+                } else {
+                    Some(changed)
+                }
+            }
+            None => Some(Bytes::from(text)),
+        },
+        None => Some(Bytes::from(text)),
     }
 }
 
 pub fn fabro_frame(item: &StreamItem, redactor: Option<&Redactor>) -> Bytes {
-    let body = redacted(fabro_item(item).to_string(), redactor);
+    let body = match redacted(fabro_item(item).to_string(), redactor) {
+        Some(body) => body,
+        None => {
+            return error_frame(
+                &FollowEnd::Source("redaction produced invalid JSON".to_owned()),
+                Encoding::FabroSse,
+                None,
+            );
+        }
+    };
     let mut frame = Vec::with_capacity(body.len() + 8);
     frame.extend_from_slice(b"data: ");
     frame.extend_from_slice(&body);
@@ -128,40 +146,77 @@ pub fn fabro_page(
     }))
 }
 
-pub fn mastra_chunk(item: &StreamItem) -> Option<Value> {
-    let ItemBody::Lifecycle { status } = &item.body else {
-        return None;
-    };
+pub fn mastra_chunk(item: &StreamItem) -> Value {
     let run = run_text(item);
-    let index = item.seq.saturating_sub(1);
-    let (kind, payload) = match status {
-        RunStatus::Running => ("workflow-start", json!({"runId": run})),
-        RunStatus::Succeeded => (
-            "workflow-finish",
-            json!({"runId": run, "workflowStatus": "success"}),
-        ),
-        RunStatus::Failed(FailureReason::Cancelled) => ("workflow-canceled", json!({})),
-        RunStatus::Failed(_) => (
-            "workflow-finish",
-            json!({"runId": run, "workflowStatus": "failed"}),
-        ),
-    };
-    Some(json!({
-        "type": kind,
-        "runId": run,
-        "from": "WORKFLOW",
-        "payload": payload,
-        "index": index,
-    }))
+    let index = item.recorded_at.timestamp_millis() * 1000 + item.seq as i64;
+    match &item.body {
+        ItemBody::Lifecycle { status } => {
+            let (kind, payload) = match status {
+                RunStatus::Running => ("workflow-start", json!({"workflowId": run})),
+                RunStatus::Succeeded => (
+                    "workflow-finish",
+                    json!({
+                        "workflowId": run,
+                        "workflowStatus": "success",
+                        "output": {"usage": {}},
+                        "metadata": {}
+                    }),
+                ),
+                RunStatus::Failed(FailureReason::Cancelled) => ("workflow-canceled", json!({})),
+                RunStatus::Failed(reason) => (
+                    "workflow-finish",
+                    json!({
+                        "workflowId": run,
+                        "workflowStatus": "failed",
+                        "output": {"usage": {}},
+                        "metadata": {"error": format!("{:?}", reason), "errorMessage": format!("{:?}", reason)}
+                    }),
+                ),
+            };
+            json!({
+                "type": kind,
+                "runId": run,
+                "from": "WORKFLOW",
+                "payload": payload,
+                "index": index,
+            })
+        }
+        ItemBody::Record {
+            execution,
+            seq,
+            origin,
+            body,
+        } => json!({
+            "type": "workflow-step-output",
+            "runId": run,
+            "from": "WORKFLOW",
+            "payload": {
+                "execution": execution,
+                "seq": seq,
+                "origin": origin,
+                "body": body,
+                "output": body
+            },
+            "index": index,
+        }),
+    }
 }
 
-pub fn mastra_frame(item: &StreamItem, redactor: Option<&Redactor>) -> Option<Bytes> {
-    let chunk = mastra_chunk(item)?;
-    let body = redacted(chunk.to_string(), redactor);
-    let mut frame = Vec::with_capacity(body.len() + 1);
-    frame.extend_from_slice(&body);
-    frame.push(MASTRA_SEPARATOR);
-    Some(Bytes::from(frame))
+pub fn mastra_frame(item: &StreamItem, redactor: Option<&Redactor>) -> Bytes {
+    let chunk = mastra_chunk(item);
+    match redacted(chunk.to_string(), redactor) {
+        Some(body) => {
+            let mut frame = Vec::with_capacity(body.len() + 1);
+            frame.extend_from_slice(&body);
+            frame.push(MASTRA_SEPARATOR);
+            Bytes::from(frame)
+        }
+        None => error_frame(
+            &FollowEnd::Source("redaction produced invalid JSON".to_owned()),
+            Encoding::MastraChunks,
+            None,
+        ),
+    }
 }
 
 fn error_frame(error: &FollowEnd, encoding: Encoding, redactor: Option<&Redactor>) -> Bytes {
@@ -169,7 +224,12 @@ fn error_frame(error: &FollowEnd, encoding: Encoding, redactor: Option<&Redactor
         Encoding::FabroSse => {
             let body =
                 json!({"error": error.to_string(), "retryable": error.retryable()}).to_string();
-            let body = redacted(body, redactor);
+            let body = match redacted(body, redactor) {
+                Some(body) => body,
+                None => Bytes::from(
+                    json!({"error": "redaction failed", "retryable": false}).to_string(),
+                ),
+            };
             let mut frame = Vec::with_capacity(body.len() + 8);
             frame.extend_from_slice(b"data: ");
             frame.extend_from_slice(&body);
@@ -178,7 +238,12 @@ fn error_frame(error: &FollowEnd, encoding: Encoding, redactor: Option<&Redactor
         }
         Encoding::MastraChunks => {
             let body = json!({"type": "error", "error": error.to_string(), "retryable": error.retryable()}).to_string();
-            let body = redacted(body, redactor);
+            let body = match redacted(body, redactor) {
+                Some(body) => body,
+                None => Bytes::from(
+                    json!({"type": "error", "error": "redaction failed", "retryable": false}).to_string(),
+                ),
+            };
             let mut frame = Vec::with_capacity(body.len() + 1);
             frame.extend_from_slice(&body);
             frame.push(MASTRA_SEPARATOR);
@@ -208,12 +273,10 @@ pub fn follow_response(
                         next = following.next() => match next {
                             Ok(Some(item)) => {
                                 let frame = match encoding {
-                                    Encoding::FabroSse => Some(fabro_frame(&item, redactor.as_ref())),
+                                    Encoding::FabroSse => fabro_frame(&item, redactor.as_ref()),
                                     Encoding::MastraChunks => mastra_frame(&item, redactor.as_ref()),
                                 };
-                                if let Some(frame) = frame {
-                                    return Some((Ok::<_, Infallible>(frame), Phase::Open(following, redactor, encoding)));
-                                }
+                                return Some((Ok::<_, Infallible>(frame), Phase::Open(following, redactor, encoding)));
                             }
                             Ok(None) => return None,
                             Err(error) => {
