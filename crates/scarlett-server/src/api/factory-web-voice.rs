@@ -237,7 +237,7 @@ impl Scope {
         }
     }
 
-    pub(super) fn for_project(record: &Value) -> Option<Self> {
+    fn for_project(record: &Value) -> Option<Self> {
         if record["modelScope"].as_str() != Some("factory") {
             return Some(Self::user());
         }

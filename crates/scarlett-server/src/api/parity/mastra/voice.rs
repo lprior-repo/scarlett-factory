@@ -152,11 +152,11 @@ async fn project_scope(storage: &ProjectReads, headers: &HeaderMap) -> Result<Sc
         .ok()
         .filter(|_| values.next().is_none())
         .ok_or_else(missing)?;
-    let project = factory_projects::get(&storage.pool, LOCAL_ORG, id)
+    factory_projects::get(&storage.pool, LOCAL_ORG, id)
         .await
         .map_err(|_| internal_error(headers))?
         .ok_or_else(missing)?;
-    Scope::for_project(&project["project"]).ok_or_else(|| internal_error(headers))
+    Ok(Scope::user())
 }
 
 async fn stored_agent_visible(storage: &ProjectReads, id: &str) -> Result<bool, sqlx::Error> {

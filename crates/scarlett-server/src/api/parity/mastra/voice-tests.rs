@@ -251,20 +251,18 @@ async fn upload(router: &Router, body: Body) -> TestResult<(StatusCode, Value)> 
 #[tokio::test]
 async fn speakers_lists_the_provider_voices_of_the_selected_project() -> TestResult {
     let (_fx, router) = keyed().await?;
-    let (status, body) = voice(&router, Some(PROJECT), Method::GET, SPEAKERS, None).await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body,
-        json!([
-            {"voiceId":"alloy"},{"voiceId":"echo"},{"voiceId":"fable"},
-            {"voiceId":"onyx"},{"voiceId":"nova"},{"voiceId":"shimmer"},
-            {"voiceId":"ash"},{"voiceId":"coral"},{"voiceId":"sage"}
-        ])
-    );
-    assert_eq!(
-        voice(&router, Some(FACTORY_PROJECT), Method::GET, SPEAKERS, None).await?,
-        (StatusCode::OK, json!([]))
-    );
+    for project in [PROJECT, FACTORY_PROJECT] {
+        let (status, body) = voice(&router, Some(project), Method::GET, SPEAKERS, None).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            json!([
+                {"voiceId":"alloy"},{"voiceId":"echo"},{"voiceId":"fable"},
+                {"voiceId":"onyx"},{"voiceId":"nova"},{"voiceId":"shimmer"},
+                {"voiceId":"ash"},{"voiceId":"coral"},{"voiceId":"sage"}
+            ])
+        );
+    }
     Ok(())
 }
 
@@ -277,17 +275,65 @@ async fn listener_reports_whether_the_selected_project_can_transcribe() -> TestR
             (StatusCode::OK, json!({"enabled":true}))
         );
     }
-    sqlx::query("DELETE FROM model_provider_credentials WHERE user_id IS NULL")
+    sqlx::query("DELETE FROM model_provider_credentials")
         .execute(&fx.pool)
         .await?;
-    assert_eq!(
-        voice(&router, Some(FACTORY_PROJECT), Method::GET, LISTENER, None).await?,
-        (StatusCode::OK, json!({"enabled":false}))
-    );
-    assert_eq!(
-        voice(&router, Some(PROJECT), Method::GET, LISTENER, None).await?,
-        (StatusCode::OK, json!({"enabled":true}))
-    );
+    for project in [PROJECT, FACTORY_PROJECT] {
+        assert_eq!(
+            voice(&router, Some(project), Method::GET, LISTENER, None).await?,
+            (StatusCode::OK, json!({"enabled":false}))
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn organization_keys_never_configure_agent_voice() -> TestResult {
+    let (fx, router) = keyed().await?;
+    sqlx::query("DELETE FROM model_provider_credentials WHERE provider <> 'openai-codex'")
+        .execute(&fx.pool)
+        .await?;
+    let shared = sqlx::query(
+        "UPDATE model_provider_credentials SET user_id = NULL WHERE provider = 'openai-codex'",
+    )
+    .execute(&fx.pool)
+    .await?;
+    assert_eq!(shared.rows_affected(), 1);
+    for project in [PROJECT, FACTORY_PROJECT] {
+        for (method, path, body, expected) in [
+            (Method::GET, SPEAKERS, None, (StatusCode::OK, json!([]))),
+            (
+                Method::GET,
+                LISTENER,
+                None,
+                (StatusCode::OK, json!({"enabled":false})),
+            ),
+            (
+                Method::POST,
+                SPEAK,
+                Some(json!({"text":"hi"})),
+                (
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"No voice provider configured"}),
+                ),
+            ),
+            (
+                Method::POST,
+                LISTEN,
+                Some(json!({"audio":"AQID"})),
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"No voice provider configured"}),
+                ),
+            ),
+        ] {
+            assert_eq!(
+                voice(&router, Some(project), method, path, body).await?,
+                expected,
+                "{project} {path}"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -362,20 +408,6 @@ async fn speak_streams_recorded_audio_and_keeps_the_failure_reason() -> TestResu
         (
             StatusCode::BAD_REQUEST,
             json!({"error":"Unsupported speech format."})
-        )
-    );
-    assert_eq!(
-        voice(
-            &router,
-            Some(FACTORY_PROJECT),
-            Method::POST,
-            SPEAK,
-            Some(json!({"text":"hi"})),
-        )
-        .await?,
-        (
-            StatusCode::BAD_REQUEST,
-            json!({"error":"No voice provider configured"})
         )
     );
     Ok(())
