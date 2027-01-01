@@ -11,6 +11,7 @@ use crate::flow::store::delete::{Removal, RemovalError, remove_run};
 pub enum Deletion {
     Deleted,
     AlreadyAbsent,
+    Releasing,
 }
 
 struct Locked {
@@ -241,15 +242,17 @@ pub async fn delete(
         Err(ApiRunError::NotFound) => return Ok(Deletion::AlreadyAbsent),
         Err(other) => return Err(other),
     }
-    match remove_run(&mut tx, scope.project(), run, force).await {
-        Ok(Removal::Removed) => {}
-        Ok(Removal::Absent) => return Ok(Deletion::AlreadyAbsent),
-        Err(RemovalError::HasChildren) => return Err(ApiRunError::HasChildren),
-        Err(RemovalError::Active) => return Err(ApiRunError::Active),
-        Err(RemovalError::Database(error)) => return Err(error.into()),
-    }
     tx.commit().await?;
-    Ok(Deletion::Deleted)
+    match remove_run(pool, scope.project(), run, force).await {
+        Ok(Removal::Removed) => Ok(Deletion::Deleted),
+        Ok(Removal::Absent) => Ok(Deletion::AlreadyAbsent),
+        Err(RemovalError::HasChildren) => Err(ApiRunError::HasChildren),
+        Err(RemovalError::Active) => Err(ApiRunError::Active),
+        Err(RemovalError::Releasing) => Ok(Deletion::Releasing),
+        Err(RemovalError::Budget) => Err(ApiRunError::Active),
+        Err(RemovalError::Contended) => Err(ApiRunError::Active),
+        Err(RemovalError::Database(error)) => Err(error.into()),
+    }
 }
 
 pub async fn settings(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Value, ApiRunError> {
