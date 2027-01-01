@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use gloo_net::http::Request;
 use serde::Deserialize;
 
-use crate::{ErrorNotice, FactoryShellData, api, dates};
+use crate::{api, dates, shell::ErrorNotice, shell::FactoryShellData};
 
 pub(super) const NOT_ROUTED_ANCHOR: &str = "not-routed";
 
