@@ -2,6 +2,7 @@ mod alias;
 pub mod control;
 mod legacy;
 mod manage;
+pub mod pg_control;
 mod status;
 mod store;
 
