@@ -106,6 +106,33 @@ impl Fixture {
         Ok((status, serde_json::from_slice(&bytes)?))
     }
 
+    async fn send_raw(
+        &self,
+        path: &str,
+        scope: Option<&str>,
+        body: Value,
+    ) -> TestResult<(StatusCode, HeaderMap, String)> {
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header("origin", "http://localhost")
+            .header(header::HOST, "localhost")
+            .header("x-scarlett-project", PROJECT)
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(scope) = scope {
+            builder = builder.extension(ConversationScope(scope.to_owned()));
+        }
+        let request = builder.body(Body::from(body.to_string()))?;
+        let result =
+            tokio::time::timeout(REQUEST_TIMEOUT, self.router.clone().oneshot(request)).await??;
+        let status = result.status();
+        let headers = result.headers().clone();
+        let bytes =
+            tokio::time::timeout(REQUEST_TIMEOUT, to_bytes(result.into_body(), 1024 * 1024))
+                .await??;
+        Ok((status, headers, String::from_utf8(bytes.to_vec())?))
+    }
+
     async fn seed(&self, config: Value) -> TestResult {
         let (status, body) = self.send(Method::POST, AGENTS, None, Some(config)).await?;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -199,16 +226,12 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
             json!({"input":"hi","agent_id":"workflow-builder"}),
         ),
         (
-            StatusCode::NOT_IMPLEMENTED,
+            StatusCode::BAD_REQUEST,
             json!({"input":"hi","agent_id":"memoryless-agent","store":true}),
         ),
         (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"input":"hi","agent_id":AGENT,"tools":[{"type":"function","name":"unsafe-to-ignore"}]}),
-        ),
-        (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"input":"hi","agent_id":AGENT,"providerOptions":{"openai":{"previousResponseId":"resp_remote"}}}),
+            StatusCode::BAD_REQUEST,
+            json!({"input":"hi","agent_id":"memoryless-agent","conversation_id":"alien-thread"}),
         ),
         (
             StatusCode::BAD_REQUEST,
@@ -223,15 +246,11 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
             json!({"input":"hi","agent_id":AGENT,"text":{"format":{"type":"text"}}}),
         ),
         (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"input":"hi","agent_id":AGENT,"temperature":0}),
-        ),
-        (
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"input":"hi","agent_id":AGENT,"model":"unsupported/model"}),
         ),
         (
-            StatusCode::BAD_REQUEST,
+            StatusCode::NOT_FOUND,
             json!({"input":"hi","agent_id":AGENT,"conversation_id":"alien-thread"}),
         ),
         (
@@ -245,6 +264,109 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
         assert_eq!(actual, status, "request {body}: {result}");
     }
     assert_eq!(fixture.counts().await?, (0, 0));
+    Ok(())
+}
+
+async fn check_upstream_passthrough_and_memory(fixture: &Fixture) -> TestResult {
+    for body in [
+        json!({"agent_id":AGENT,"input":"Hi","stream":false,"store":false,
+            "providerOptions":{"openai":{"x":1}}}),
+        json!({"agent_id":AGENT,"input":"Hi","temperature":0}),
+        json!({"agent_id":AGENT,"input":"Hi","tools":[{"type":"function","name":"ignored"}]}),
+        json!({"agent_id":AGENT,"input":"Hi","instructions":""}),
+        json!({"agent_id":AGENT,"input":""}),
+        json!({"agent_id":AGENT,"input":[],"unknown":true}),
+    ] {
+        let (status, response) = fixture
+            .send(Method::POST, RESPONSES, Some(OWNER), Some(body.clone()))
+            .await?;
+        assert_eq!(status, StatusCode::OK, "request {body}: {response}");
+        assert_eq!(response["object"], "response", "{response}");
+        assert_eq!(response["store"], false, "{response}");
+        assert!(
+            response["id"]
+                .as_str()
+                .and_then(|id| id.strip_prefix("msg_"))
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()),
+            "{response}"
+        );
+    }
+    let (status, created) = fixture
+        .send(
+            Method::POST,
+            "/api/v1/conversations",
+            Some(OWNER),
+            Some(json!({"agent_id":AGENT,"conversation_id":"passthrough-conversation"})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let persisted_before = response_count(fixture).await?;
+    let (status, response) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some(OWNER),
+            Some(
+                json!({"agent_id":AGENT,"input":"Hi","conversation_id":"passthrough-conversation"}),
+            ),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["conversation_id"], "passthrough-conversation");
+    assert_eq!(response["store"], false);
+    assert_eq!(response_count(fixture).await?, persisted_before);
+    sqlx::query("DELETE FROM public.scarlett_threads WHERE id = $1")
+        .bind("passthrough-conversation")
+        .execute(&fixture.pool)
+        .await?;
+    let (status, error) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some(OWNER),
+            Some(json!({"input":"Hi","previous_response_id":"resp_missing_agent"})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    assert_eq!(error["error"]["code"], "BRANCH_NOT_FOUND");
+    let (status, error) = fixture
+        .send(
+            Method::POST,
+            RESPONSES,
+            Some(OWNER),
+            Some(json!({"input":"Hi","agent_id":"memoryless-agent","store":true})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(
+        error,
+        json!({"error":"Stored responses require the target agent to have memory storage configured"})
+    );
+    let (status, headers, body) = fixture
+        .send_raw(
+            RESPONSES,
+            Some(OWNER),
+            json!({"agent_id":AGENT,"input":"Stream please.","stream":true}),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "text/event-stream; charset=utf-8"
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+    assert_eq!(headers[header::CONNECTION], "keep-alive");
+    assert_eq!(headers["x-accel-buffering"], "no");
+    let events: Vec<Value> = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(events[0]["type"], "response.created", "{body}");
+    assert_eq!(events[0]["sequence_number"], 1, "{body}");
+    let last = events.last().ok_or("no events")?;
+    assert_eq!(last["type"], "response.completed", "{body}");
+    assert!(!body.contains("response.incomplete"), "{body}");
     Ok(())
 }
 
@@ -1445,6 +1567,7 @@ async fn child(url: &str) -> TestResult {
     let fixture = Fixture::start(url).await?;
     fixture.seed(config(AGENT)).await?;
     check_rejections(&fixture).await?;
+    check_upstream_passthrough_and_memory(&fixture).await?;
     check_lifecycle(&fixture).await?;
     check_no_store_and_failure(&fixture).await?;
     lineage::check_response_lineage(&fixture).await?;
@@ -1794,10 +1917,18 @@ fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
     assert_eq!(
         requests.len(),
-        32,
+        40,
         "all requests that reach a provider use the real loopback fixture"
     );
     for ((headers, body), (model, instructions, prompt, json_object, wire_format)) in requests.iter().zip([
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Hi", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Hi", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Hi", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Hi", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Hi", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Stream please.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false, None),
         ("gpt-4.1-mini", "Override tone.", "Second prompt.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Explicit no-store prompt.", false, None),
@@ -1833,6 +1964,9 @@ fn assert_provider_calls(captured: &Captured) {
     ]) {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer responses-test-key");
         assert_eq!(body["model"], model);
+        if matches!(prompt, "Hi" | "" | "Stream please.") {
+            continue;
+        }
         assert!(body.get("tools").is_none());
         if matches!(prompt, "Tools disabled." | "Unexpected disabled tool.") {
             assert_eq!(body["tool_choice"], "none");

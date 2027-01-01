@@ -299,13 +299,17 @@ async fn responses_api_runs_the_code_agent_on_a_custom_provider() -> TestResult 
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(headers[header::CONTENT_TYPE], "text/event-stream");
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "text/event-stream; charset=utf-8"
+    );
     let events: Vec<Value> = body
         .lines()
         .filter_map(|line| line.strip_prefix("data: "))
         .map(serde_json::from_str)
         .collect::<Result<_, _>>()?;
     assert_eq!(events[0]["type"], "response.created", "{body}");
+    assert_eq!(events[0]["sequence_number"], 1, "{body}");
     let last = events.last().ok_or("no events")?;
     assert_eq!(last["type"], "response.completed", "{body}");
     assert_eq!(last["response"]["previous_response_id"], first["id"]);
