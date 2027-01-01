@@ -424,50 +424,50 @@ impl<P: Policy> Owner<P> {
         part: &mut Partition,
         pending: Vec<Pending>,
     ) -> Result<(usize, bool), sqlx::Error> {
-    let mut saved = 0;
-    if !pending.is_empty() {
-        let batch: Vec<_> = pending
-            .iter()
-            .map(|item| (&item.active.lease, &item.save))
-            .collect();
-        let result = group::commit(&self.pool, &batch).await?;
-        saved = result.saved.len();
-        assert!(saved <= pending.len());
-        self.counters.committed_batch(
-            result.commits,
-            match u64::try_from(saved) {
-                Ok(v) => v,
-                Err(_) => u64::MAX,
-            },
-        );
-        if saved != pending.len() {
-            assert!(saved < pending.len());
-            let refused = match u64::try_from(pending.len() - saved) {
-                Ok(v) => v,
-                Err(_) => u64::MAX,
-            };
-            self.counters.refused(refused);
-        }
-        if !result.stale.is_empty() {
-            let mut tx = self.pool.begin().await?;
-            if !shard::fence(&mut tx, &part.lease).await? {
-                tx.rollback().await?;
-                return Ok((saved, false));
+        let mut saved = 0;
+        if !pending.is_empty() {
+            let batch: Vec<_> = pending
+                .iter()
+                .map(|item| (&item.active.lease, &item.save))
+                .collect();
+            let result = group::commit(&self.pool, &batch).await?;
+            saved = result.saved.len();
+            assert!(saved <= pending.len());
+            self.counters.committed_batch(
+                result.commits,
+                match u64::try_from(saved) {
+                    Ok(v) => v,
+                    Err(_) => u64::MAX,
+                },
+            );
+            if saved != pending.len() {
+                assert!(saved < pending.len());
+                let refused = match u64::try_from(pending.len() - saved) {
+                    Ok(v) => v,
+                    Err(_) => u64::MAX,
+                };
+                self.counters.refused(refused);
             }
-            tx.commit().await?;
-        }
-        for item in pending {
-            let run = item.active.lease.run_id;
-            if result.refresh.binary_search(&run).is_ok()
-                || result.stale.binary_search(&run).is_ok()
-            {
-                continue;
+            if !result.stale.is_empty() {
+                let mut tx = self.pool.begin().await?;
+                if !shard::fence(&mut tx, &part.lease).await? {
+                    tx.rollback().await?;
+                    return Ok((saved, false));
+                }
+                tx.commit().await?;
             }
-            part.local.remove(&run);
-            if result.saved.binary_search(&run).is_ok() {
-                part.publish(item).await?;
+            for item in pending {
+                let run = item.active.lease.run_id;
+                if result.refresh.binary_search(&run).is_ok()
+                    || result.stale.binary_search(&run).is_ok()
+                {
+                    continue;
+                }
+                part.local.remove(&run);
+                if result.saved.binary_search(&run).is_ok() {
+                    part.publish(item).await?;
+                }
             }
-        }
     }
         Ok((saved, true))
     }
