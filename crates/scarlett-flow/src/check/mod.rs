@@ -302,7 +302,7 @@ fn inspect_remaining_stages(
 ) -> Result<(), Vec<Issue>> {
     joins::inspect(graph, errors, warnings);
     cycles::inspect(graph, errors, warnings, require_explicit_budget);
-    regions::inspect(graph, errors, warnings);
+    regions::inspect(graph, errors, warnings, require_explicit_budget);
     scopes::inspect(graph, errors, warnings);
     settings::inspect(graph, errors, accepts);
     expressions::inspect(graph, errors, warnings, programs);
