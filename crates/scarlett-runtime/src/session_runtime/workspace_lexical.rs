@@ -343,15 +343,17 @@ fn reconcile_workspace_index(
         fingerprints.insert(path.clone(), fingerprint);
         documents.insert(path, document);
     }
+    let mut indexed_documents = IndexMap::new();
     if let Some(previous) = previous {
         for (path, document) in &previous.indexed_documents {
+            if documents.contains_key(path) {
+                continue;
+            }
             fit_document(&documents, path, document)?;
             documents.insert(path.clone(), Arc::clone(document));
+            indexed_documents.insert(path.clone(), Arc::clone(document));
         }
     }
-    let indexed_documents = previous
-        .map(|index| index.indexed_documents.clone())
-        .unwrap_or_default();
     Ok(WorkspaceIndex {
         documents,
         fingerprints,

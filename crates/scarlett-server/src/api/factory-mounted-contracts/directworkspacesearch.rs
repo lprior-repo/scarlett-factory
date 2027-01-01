@@ -112,6 +112,58 @@ async fn registered_workspace_search_tracks_current_nested_files_and_ignores_uns
 }
 
 #[tokio::test]
+async fn mounted_workspace_index_replaces_searchable_content_without_writing_a_file() -> TestResult {
+    let fixture = Fixture::for_owner_with_bm25("local", true).await?;
+    initialize_search_checkout(&fixture.checkout)?;
+    fixture.publish().await?;
+    let key = fixture.binding.key();
+    let path = "virtual/review.md";
+    for content in ["originalreviewtext", "replacementreviewtext"] {
+        let (status, body) = fixture
+            .send(
+                Method::POST,
+                &format!("/{key}/index"),
+                Some(json!({"path":path,"content":content})),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"success":true,"path":path}));
+        let (status, body) = fixture
+            .send(Method::GET, &format!("/{key}/search?query={content}"), None)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["results"][0]["id"], path);
+        assert_eq!(body["results"][0]["content"], content);
+    }
+    let (status, body) = fixture
+        .send(Method::GET, &format!("/{key}/search?query=originalreviewtext"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"], json!([]));
+    assert!(!fixture.checkout.join(path).exists());
+    fs::write(fixture.checkout.join("review.md"), "physicalreviewtext")?;
+    let (status, body) = fixture
+        .send(
+            Method::POST,
+            &format!("/{key}/index"),
+            Some(json!({"path":"review.md","content":"virtualoverridesphysical"})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (query, expected) in [
+        ("physicalreviewtext", 0),
+        ("virtualoverridesphysical", 1),
+    ] {
+        let (status, body) = fixture
+            .send(Method::GET, &format!("/{key}/search?query={query}"), None)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["results"].as_array().map_or(0, Vec::len), expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn registered_workspace_search_enforces_limits_mode_and_owner_scope() -> TestResult {
     let fixture = Fixture::for_owner_with_bm25("local", true).await?;
     initialize_search_checkout(&fixture.checkout)?;
