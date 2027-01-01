@@ -25,3 +25,19 @@
 .ansi-bg-4 { background: #1e3a8a; } .ansi-bg-5 { background: #701a75; } .ansi-bg-6 { background: #164e63; } .ansi-bg-7 { background: #cbd5e1; color: #0f172a; }
 .ansi-bg-bright-0 { background: #64748b; } .ansi-bg-bright-1 { background: #b91c1c; } .ansi-bg-bright-2 { background: #15803d; } .ansi-bg-bright-3 { background: #a16207; }
 .ansi-bg-bright-4 { background: #1d4ed8; } .ansi-bg-bright-5 { background: #a21caf; } .ansi-bg-bright-6 { background: #0e7490; } .ansi-bg-bright-7 { background: #f1f5f9; color: #0f172a; }
+.view-chart { margin: 0; display: grid; gap: 8px; }
+.view-chart-svg { width: 100%; max-width: 720px; height: auto; }
+.view-chart-grid { stroke: light-dark(#d9dee8, #3a4256); stroke-width: 1; }
+.view-chart-zero { stroke: light-dark(#8a93a8, #8a93a8); stroke-width: 1.5; }
+.view-chart-axis { fill: var(--muted); font-size: 11px; }
+.view-chart-line { stroke-width: 2.5; }
+.view-chart-s0 { --series: #3b63c9; } .view-chart-s1 { --series: #d9731a; } .view-chart-s2 { --series: #2a9d6f; } .view-chart-s3 { --series: #b84a9a; }
+.view-chart-s4 { --series: #8a6d1d; } .view-chart-s5 { --series: #2a8fb5; } .view-chart-s6 { --series: #c24545; } .view-chart-s7 { --series: #6b7280; }
+.view-chart-line { stroke: var(--series); }
+.view-chart-s1.view-chart-line { stroke-dasharray: 6 3; } .view-chart-s2.view-chart-line { stroke-dasharray: 2 3; } .view-chart-s3.view-chart-line { stroke-dasharray: 8 3 2 3; }
+.view-chart-dot, .view-chart-bar, .view-chart-swatch { fill: var(--series); }
+.view-chart-swatch { display: inline-block; width: 12px; height: 12px; margin-right: 6px; background: var(--series); }
+.view-chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; }
+.view-chart-table-wrap { overflow-x: auto; }
+.view-chart-table { border-collapse: collapse; }
+.view-chart-table th, .view-chart-table td { padding: 4px 10px; text-align: left; border-bottom: 1px solid light-dark(#d9dee8, #3a4256); font-variant-numeric: tabular-nums; }
