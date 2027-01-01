@@ -22,28 +22,51 @@ pub const GET_SQL: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at
   JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
   WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3";
 
-pub const LIST_FIRST_SQL: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
+pub const LIST_FIRST_ACTIVE_SQL: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
     m.settings, m.created_at, f.status,
     (SELECT a.alias FROM public.scarlett_api_run_alias a
       WHERE a.org = m.org AND a.project_id = m.project_id AND a.run_id = m.run_id
       ORDER BY a.alias LIMIT 1) AS alias
   FROM public.scarlett_api_runs m
   JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
-  WHERE m.org = $1 AND m.project_id = $2 AND ($3 OR m.archived_at IS NULL)
+  WHERE m.org = $1 AND m.project_id = $2 AND m.archived_at IS NULL
   ORDER BY m.created_at DESC, m.run_id DESC
-  LIMIT $4";
+  LIMIT $3";
 
-pub const LIST_AFTER_SQL: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
+pub const LIST_FIRST_ALL_SQL: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
     m.settings, m.created_at, f.status,
     (SELECT a.alias FROM public.scarlett_api_run_alias a
       WHERE a.org = m.org AND a.project_id = m.project_id AND a.run_id = m.run_id
       ORDER BY a.alias LIMIT 1) AS alias
   FROM public.scarlett_api_runs m
   JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
-  WHERE m.org = $1 AND m.project_id = $2 AND ($3 OR m.archived_at IS NULL)
-    AND (m.created_at, m.run_id) < ($5, $6)
+  WHERE m.org = $1 AND m.project_id = $2
   ORDER BY m.created_at DESC, m.run_id DESC
-  LIMIT $4";
+  LIMIT $3";
+
+pub const LIST_AFTER_ACTIVE_SQL: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
+    m.settings, m.created_at, f.status,
+    (SELECT a.alias FROM public.scarlett_api_run_alias a
+      WHERE a.org = m.org AND a.project_id = m.project_id AND a.run_id = m.run_id
+      ORDER BY a.alias LIMIT 1) AS alias
+  FROM public.scarlett_api_runs m
+  JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
+  WHERE m.org = $1 AND m.project_id = $2 AND m.archived_at IS NULL
+    AND (m.created_at, m.run_id) < ($4, $5)
+  ORDER BY m.created_at DESC, m.run_id DESC
+  LIMIT $3";
+
+pub const LIST_AFTER_ALL_SQL: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
+    m.settings, m.created_at, f.status,
+    (SELECT a.alias FROM public.scarlett_api_run_alias a
+      WHERE a.org = m.org AND a.project_id = m.project_id AND a.run_id = m.run_id
+      ORDER BY a.alias LIMIT 1) AS alias
+  FROM public.scarlett_api_runs m
+  JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
+  WHERE m.org = $1 AND m.project_id = $2
+    AND (m.created_at, m.run_id) < ($4, $5)
+  ORDER BY m.created_at DESC, m.run_id DESC
+  LIMIT $3";
 
 fn validate(start: &Start) -> Result<(), ApiRunError> {
     if let Identity::Key(key) = &start.identity {
@@ -353,13 +376,14 @@ pub async fn list(
         return Err(ApiRunError::TooLarge("limit"));
     }
     let fetch = i64::try_from(request.limit + 1).map_err(|_| ApiRunError::TooLarge("limit"))?;
-    let query = match &request.after {
-        None => sqlx::query(LIST_FIRST_SQL),
-        Some(_) => sqlx::query(LIST_AFTER_SQL),
+    let query = match (&request.after, request.include_archived) {
+        (None, false) => sqlx::query(LIST_FIRST_ACTIVE_SQL),
+        (None, true) => sqlx::query(LIST_FIRST_ALL_SQL),
+        (Some(_), false) => sqlx::query(LIST_AFTER_ACTIVE_SQL),
+        (Some(_), true) => sqlx::query(LIST_AFTER_ALL_SQL),
     }
     .bind(scope.org())
     .bind(scope.project())
-    .bind(request.include_archived)
     .bind(fetch);
     let query = match &request.after {
         None => query,

@@ -16,7 +16,7 @@ pub use manage::{
     Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,
 };
 pub use status::{FailureReason, RunStatus};
-pub use store::{GET_SQL, LIST_AFTER_SQL, LIST_FIRST_SQL, get, list, run_exists, start};
+pub use store::{GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL, get, list, run_exists, start};
 
 pub const PAGE_MAX: usize = 100;
 pub const MAX_ORG_BYTES: usize = 256;
