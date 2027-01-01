@@ -59,6 +59,9 @@ async fn raw(
         .uri(path)
         .header(header::HOST, host)
         .header(header::ORIGIN, format!("http://{host}"));
+    if path.starts_with("/api/vector/") {
+        builder = builder.header("x-scarlett-project", "a1000000-0000-4000-8000-000000000001");
+    }
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");

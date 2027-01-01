@@ -419,6 +419,23 @@ impl VectorPgStore {
         &self.config
     }
 
+    pub fn project(&self, project_id: uuid::Uuid) -> Result<Self, VectorPgError> {
+        let mut config = self.config.clone();
+        config.namespace = format!("{}/{project_id}", self.config.namespace);
+        if config.namespace.len() > 255 {
+            return Err(VectorPgError::new(
+                500,
+                "Vector namespace exceeds 255 bytes after adding the project id",
+            ));
+        }
+        Ok(Self {
+            pool: self.pool.clone(),
+            config,
+            extension: self.extension.clone(),
+            schema_marker: self.schema_marker.clone(),
+        })
+    }
+
     async fn schema_state(&self, conn: &mut PgConnection) -> Result<Option<bool>, VectorPgError> {
         Ok(sqlx::query_scalar(SCHEMA_SQL)
             .bind(&self.config.schema)
@@ -1190,6 +1207,7 @@ impl<'a> Upsert<'a> {
         }
         let metadata = body
             .get("metadata")
+            .filter(|value| value.as_array().is_none_or(|items| !items.is_empty()))
             .map(|value| {
                 value
                     .as_array()
