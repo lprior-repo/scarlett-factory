@@ -13,7 +13,8 @@ async fn simple_timer() {
 
     let result = timer_queue
         .await_timer_with_now(|| SystemTime::UNIX_EPOCH)
-        .await;
+        .await
+        .expect("timer was inserted");
 
     assert_eq!(result.payload, 1);
     assert!(now.elapsed() >= sleep_duration);
@@ -32,7 +33,8 @@ async fn timer_ordering() {
 
     let result = timer_queue
         .await_timer_with_now(|| now + Duration::from_secs(1))
-        .await;
+        .await
+        .expect("timer was inserted");
 
     assert_eq!(result.payload, 2);
 }
@@ -53,6 +55,7 @@ async fn completed_timers() {
         timer_queue
             .await_timer_with_now(|| completed_at)
             .await
+            .expect("first timer was inserted")
             .payload,
         1
     );
@@ -60,6 +63,7 @@ async fn completed_timers() {
         timer_queue
             .await_timer_with_now(|| completed_at)
             .await
+            .expect("second timer was inserted")
             .payload,
         2
     );
@@ -97,6 +101,7 @@ async fn earliest_of_many_wakes_first() {
         queue
             .await_timer_with_now(|| now + Duration::from_millis(30))
             .await
+            .expect("timer was inserted")
             .payload,
         1
     );
@@ -107,7 +112,35 @@ async fn earliest_of_many_wakes_first() {
 async fn entry_into_inner_returns_payload() {
     let now = SystemTime::UNIX_EPOCH;
     let mut queue: TimerQueue<i32> = [(now, 42)].into_iter().collect();
-    assert_eq!(queue.await_timer_with_now(|| now).await.into_inner(), 42);
+    assert_eq!(
+        queue
+            .await_timer_with_now(|| now)
+            .await
+            .expect("timer was inserted")
+            .into_inner(),
+        42
+    );
+}
+
+#[tokio::test]
+async fn empty_queue_returns_instead_of_pending_forever() {
+    let mut queue: TimerQueue<i32> = TimerQueue::new();
+    let result = tokio::time::timeout(
+        Duration::from_millis(20),
+        queue.await_timer_with_now(SystemTime::now),
+    )
+    .await
+    .expect("empty await returned");
+    assert!(result.is_none());
+    queue.sleep_until(SystemTime::now(), 7);
+    assert_eq!(
+        queue
+            .await_timer_with_now(SystemTime::now)
+            .await
+            .expect("inserted timer returned")
+            .into_inner(),
+        7
+    );
 }
 
 #[test]

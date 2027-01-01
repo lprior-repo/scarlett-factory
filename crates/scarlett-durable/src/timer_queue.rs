@@ -59,7 +59,10 @@ impl<T> Default for TimerQueue<T> {
 
 impl<T> TimerQueue<T> {
     pub fn new() -> Self {
-        Self::with_capacity(usize::MAX)
+        Self {
+            entries: BinaryHeap::new(),
+            capacity: usize::MAX,
+        }
     }
 
     pub fn with_capacity(capacity: usize) -> Self {
@@ -116,19 +119,16 @@ impl<T> TimerQueue<T> {
     }
 
     #[allow(clippy::disallowed_methods)]
-    pub async fn await_timer(&mut self) -> TimerEntry<T> {
+    pub async fn await_timer(&mut self) -> Option<TimerEntry<T>> {
         self.await_timer_with_now(SystemTime::now).await
     }
 
-    pub async fn await_timer_with_now<F>(&mut self, mut now: F) -> TimerEntry<T>
+    pub async fn await_timer_with_now<F>(&mut self, mut now: F) -> Option<TimerEntry<T>>
     where
         F: FnMut() -> SystemTime,
     {
         let earliest = self.entries.peek().map(|Reverse(entry)| entry.sleep_until);
-        let Some(expected) = earliest else {
-            std::future::pending::<()>().await;
-            unreachable!("pending future never resolves");
-        };
+        let expected = earliest?;
         let clock_now = now();
         if let Ok(delay) = expected.duration_since(clock_now) {
             tokio::time::sleep(delay).await;
@@ -136,7 +136,7 @@ impl<T> TimerQueue<T> {
         let Some(Reverse(entry)) = self.entries.pop() else {
             unreachable!("peeked timer entry vanished before pop");
         };
-        entry
+        Some(entry)
     }
 }
 
