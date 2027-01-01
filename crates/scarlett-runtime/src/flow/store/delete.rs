@@ -26,7 +26,7 @@ pub enum RemovalError {
     Database(#[from] sqlx::Error),
 }
 
-async fn is_deadlock(error: &sqlx::Error) -> bool {
+fn is_deadlock(error: &sqlx::Error) -> bool {
     matches!(error, sqlx::Error::Database(db) if db.code().as_deref() == Some("40P01"))
 }
 
