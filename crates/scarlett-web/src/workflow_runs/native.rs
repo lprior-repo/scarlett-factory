@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use dioxus::prelude::*;
 use serde_json::Value;
 
@@ -8,6 +10,7 @@ mod cancel;
 mod picker;
 mod preview;
 mod start;
+mod timeline;
 
 use cancel::{CancelRun, cancellable_execution};
 use picker::{ProjectPicker, RunPicker};
@@ -23,7 +26,7 @@ const NATIVE_STYLES: &str = r#"
 .native-inspector button, .native-inspector select { margin: 6px 10px 6px 0; max-width: 100%; min-height: 40px; }
 .native-inspector button { white-space: normal; }
 .native-inspector select { background: #fff; color: #172033; }
-.native-inspector :is(button, input, select, textarea, summary, a, table):focus-visible { outline: 3px solid #315bce; outline-offset: 3px; }
+.native-inspector :is(button, input, select, textarea, summary, a, table, pre):focus-visible { outline: 3px solid #315bce; outline-offset: 3px; }
 .native-inspector > a { display: inline-block; margin: 10px 0; }
 .native-inspector form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 16px; align-items: center; padding: 20px; margin: 24px 0; background: #f5f7fb; border: 1px solid #dce2ec; border-radius: 12px; }
 .native-inspector form label { margin: 0; }
@@ -165,7 +168,7 @@ fn NativeRun(target: RunTarget) -> Element {
             (
                 selected,
                 revision,
-                api::get::<Value>(&path).await.map_err(|_| ()),
+                api::get::<Value>(&path).await.map(Rc::new).map_err(|_| ()),
             )
         }
     });
@@ -199,7 +202,7 @@ fn NativeRun(target: RunTarget) -> Element {
                 } else {
                     p { "Diagram unavailable because the run history is incomplete or invalid." }
                 }
-                {report_contents(value)}
+                {report_contents(value, *loaded_revision)}
             },
             },
             _ => rsx! { p { role: "status", "Loading native workflow run…" } },
@@ -266,7 +269,7 @@ fn diagram_available(report: &Value) -> bool {
     report.get("history_error").is_none() && matches!(report.get("outcomes"), Some(Value::Array(_)))
 }
 
-fn report_contents(report: &Value) -> Element {
+fn report_contents(report: &Rc<Value>, revision: u64) -> Element {
     rsx! {
         dl { class: "workflow-run-meta",
             dt { "Current run status" }
@@ -298,6 +301,12 @@ fn report_contents(report: &Value) -> Element {
             section { key: "{key}", h3 { "{title}" }
                 match report.get(key) {
                     Some(Value::Array(entries)) if entries.is_empty() => rsx! { p { "No entries recorded." } },
+                    Some(Value::Array(_)) if key == "timeline" => rsx! {
+                        timeline::Timeline {
+                            key: "{field(report, \"execution\")}-{revision}",
+                            report: Rc::clone(report),
+                        }
+                    },
                     Some(value) => rsx! { pre { "{value:#}" } },
                     None => rsx! { p { "Not available." } },
                 }

@@ -16,19 +16,90 @@ const SOURCE: &str = include_str!(concat!(
     "/../scarlett-flow/examples/structured.yaml"
 ));
 
+const LONG_SOURCE: &str = r#"version: scarlett/v1
+name: long-timeline
+when:
+  manual: {}
+steps:
+  - id: n1
+    set:
+      output: v1
+      value: '1'
+  - id: n2
+    needs: [n1]
+    set:
+      output: v2
+      value: '$v1 + 1'
+  - id: n3
+    needs: [n2]
+    set:
+      output: v3
+      value: '$v2 + 1'
+  - id: n4
+    needs: [n3]
+    set:
+      output: v4
+      value: '$v3 + 1'
+  - id: n5
+    needs: [n4]
+    set:
+      output: v5
+      value: '$v4 + 1'
+  - id: n6
+    needs: [n5]
+    set:
+      output: v6
+      value: '$v5 + 1'
+  - id: n7
+    needs: [n6]
+    set:
+      output: v7
+      value: '$v6 + 1'
+  - id: n8
+    needs: [n7]
+    set:
+      output: v8
+      value: '$v7 + 1'
+  - id: n9
+    needs: [n8]
+    set:
+      output: v9
+      value: '$v8 + 1'
+  - id: n10
+    needs: [n9]
+    set:
+      output: v10
+      value: '$v9 + 1'
+  - id: n11
+    needs: [n10]
+    set:
+      output: v11
+      value: '$v10 + 1'
+  - id: n12
+    needs: [n11]
+    set:
+      output: v12
+      value: '$v11 + 1'
+  - id: done
+    needs: [n12]
+    finish:
+      result: v12
+"#;
+
 async fn completed_run(pool: &PgPool) -> anyhow::Result<(Uuid, Uuid)> {
+    completed_run_with_source(pool, SOURCE, "structured-browser").await
+}
+
+async fn completed_run_with_source(
+    pool: &PgPool,
+    source: &str,
+    key: &str,
+) -> anyhow::Result<(Uuid, Uuid)> {
     owner::install(pool).await?;
     let project = Uuid::new_v4();
     sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'Structured browser fixture', now(), now())")
         .bind(project).execute(pool).await?;
-    let run = owner::start_yaml(
-        pool,
-        &project.to_string(),
-        "structured-browser",
-        SOURCE,
-        json!({}),
-    )
-    .await?;
+    let run = owner::start_yaml(pool, &project.to_string(), key, source, json!({})).await?;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
         .bind(run)
         .fetch_one(pool)
@@ -87,11 +158,63 @@ fn assert_report(report: &Value, project: Uuid, run: Uuid) -> anyhow::Result<()>
     Ok(())
 }
 
+async fn timeline_page(
+    browser: &Browser<'_>,
+    frames: &[Value],
+    end: usize,
+    total: usize,
+) -> anyhow::Result<()> {
+    let first = end - frames.len() + 1;
+    let range = format!("Frames {first}–{end} of {total}");
+    browser
+        .visible_text("#native-timeline-range", &range)
+        .await?;
+    for (selector, enabled) in [
+        ("button#native-timeline-older", first > 1),
+        ("button#native-timeline-newer", end < total),
+    ] {
+        let id = browser.find(selector).await?;
+        let actual = browser
+            .command(Method::GET, &format!("/element/{id}/enabled"), Value::Null)
+            .await?;
+        assert_eq!(actual, enabled, "{selector} at {range}");
+    }
+    let id = browser.find("pre#native-timeline-json").await?;
+    let text = browser
+        .command(Method::GET, &format!("/element/{id}/text"), Value::Null)
+        .await?;
+    let visible: Vec<Value> =
+        serde_json::from_str(text.as_str().context("missing timeline JSON")?)?;
+    assert_eq!(visible, frames, "{range}");
+    Ok(())
+}
+
+async fn timeline_navigation(browser: &Browser<'_>, report: &Value) -> anyhow::Result<()> {
+    let frames = report["timeline"].as_array().context("missing timeline")?;
+    let pages: Vec<_> = frames.rchunks(10).collect();
+    anyhow::ensure!(pages.len() > 1, "fixture must exercise older frames");
+    browser
+        .visible_text("#native-timeline-older:not([disabled])", "Older frames")
+        .await?;
+    for (index, page) in pages.iter().enumerate() {
+        if index > 0 {
+            browser.click("#native-timeline-older").await?;
+        }
+        timeline_page(browser, page, frames.len() - index * 10, frames.len()).await?;
+    }
+    for (index, page) in pages.iter().enumerate().rev().skip(1) {
+        browser.click("#native-timeline-newer").await?;
+        timeline_page(browser, page, frames.len() - index * 10, frames.len()).await?;
+    }
+    Ok(())
+}
+
 async fn selected_run(
     browser: &Browser<'_>,
     base: &str,
     project: Uuid,
     run: Uuid,
+    report: &Value,
 ) -> anyhow::Result<()> {
     browser.go(&format!("{base}/dioxus/workflows")).await?;
     browser
@@ -117,6 +240,11 @@ async fn selected_run(
     cdp::capture(browser, "selected-run", &result, "Native workflow run")
         .await
         .context("selected run: DevTools screenshot")?;
+    if report["timeline"].as_array().map_or(false, |frames| frames.len() > 10) {
+        timeline_navigation(browser, report)
+            .await
+            .context("selected run: navigate committed timeline")?;
+    }
     browser
         .click(&format!("{SECTION} a[href$='/diagram']"))
         .await
@@ -304,7 +432,7 @@ async fn structured_yaml_owner_http_ui_and_svg_replay() -> anyhow::Result<()> {
         preview::inspect(&browser, &base, &pool, project)
             .await
             .context("structured replay: YAML preview")?;
-        selected_run(&browser, &base, project, run)
+        selected_run(&browser, &base, project, run, &report)
             .await
             .context("structured replay: selected run navigation")?;
         let nodes = graph_nodes(&browser)
@@ -338,5 +466,44 @@ async fn structured_yaml_owner_http_ui_and_svg_replay() -> anyhow::Result<()> {
     drop(server);
     result?;
     closed?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
+async fn timeline_pagination_browser() -> anyhow::Result<()> {
+    let dist =
+        std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;
+    anyhow::ensure!(
+        dist.join("index.html").is_file(),
+        "UI dist has no index.html"
+    );
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let home = tempfile::tempdir()?;
+    let (server, client, base) = server(&db, &home, Some(&dist)).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    let (project, run) = completed_run_with_source(&pool, LONG_SOURCE, "long-timeline").await?;
+    let browser = Browser::open(&client).await?;
+    let path = format!("/api/flow/{project}/runs/{run}");
+    let report = execution_report(&client, &base, &path).await?;
+    anyhow::ensure!(
+        report["timeline"]
+            .as_array()
+            .map_or(false, |frames| frames.len() > 10),
+        "long fixture must exercise older timeline pages"
+    );
+    browser.go(&format!("{base}/dioxus/workflows")).await?;
+    browser
+        .fill("#native-project-id", &project.to_string())
+        .await?;
+    browser.fill("#native-run-id", &run.to_string()).await?;
+    browser
+        .click(&format!("{SECTION} button[type=submit]"))
+        .await?;
+    browser
+        .visible_text(&format!("{SECTION} > h3"), &run.to_string())
+        .await?;
+    timeline_navigation(&browser, &report).await?;
+    browser.assert_no_browser_exceptions().await?;
     Ok(())
 }
