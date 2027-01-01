@@ -1,0 +1,33 @@
+version: scarlett/v1
+name: bounded-iteration
+when:
+  manual: {}
+steps:
+  - id: squares
+    for_each:
+      items: '[1, 2, 3]'
+      max_items: 3
+      concurrency: 2
+      value: 'item * item'
+      output: squares
+  - id: total
+    reduce:
+      items: '$squares'
+      max_items: 3
+      initial: 0
+      value: 'acc + item'
+      output: total
+  - id: doubling
+    repeat:
+      initial: 1
+      value: 'acc * 2'
+      until: 'acc >= 100'
+      max_iterations: 10
+      output: reached
+  - id: answer
+    set:
+      output: answer
+      value: '$total + $reached'
+  - id: done
+    finish:
+      result: answer

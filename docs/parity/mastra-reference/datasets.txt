@@ -1,0 +1,30 @@
+mastra-reference:https://mastra.ai/reference/datasets/addItem | pending | datasets | parity/source/mastra-reference.md:187 | .addItem() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/addItems | pending | datasets | parity/source/mastra-reference.md:188 | .addItems() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/compareExperiments | pending | datasets | parity/source/mastra-reference.md:189 | .compareExperiments() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/create | pending | datasets | parity/source/mastra-reference.md:190 | .create() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/createExperiment | pending | datasets | parity/source/mastra-reference.md:191 | .createExperiment() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/dataset | pending | datasets | parity/source/mastra-reference.md:185 | Dataset Class | - | -
+mastra-reference:https://mastra.ai/reference/datasets/datasets-manager | pending | datasets | parity/source/mastra-reference.md:186 | DatasetsManager Class | - | -
+mastra-reference:https://mastra.ai/reference/datasets/delete | pending | datasets | parity/source/mastra-reference.md:192 | .delete() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/deleteExperiment | pending | datasets | parity/source/mastra-reference.md:193 | .deleteExperiment() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/deleteItem | pending | datasets | parity/source/mastra-reference.md:194 | .deleteItem() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/deleteItems | pending | datasets | parity/source/mastra-reference.md:195 | .deleteItems() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/finalizeExperiment | pending | datasets | parity/source/mastra-reference.md:196 | .finalizeExperiment() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/get | pending | datasets | parity/source/mastra-reference.md:197 | .get() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/getDetails | pending | datasets | parity/source/mastra-reference.md:198 | .getDetails() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/getExperiment | pending | datasets | parity/source/mastra-reference.md:199 | .getExperiment() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/getItem | pending | datasets | parity/source/mastra-reference.md:200 | .getItem() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/getItemHistory | pending | datasets | parity/source/mastra-reference.md:201 | .getItemHistory() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/list | pending | datasets | parity/source/mastra-reference.md:202 | .list() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/listExperimentResults | pending | datasets | parity/source/mastra-reference.md:203 | .listExperimentResults() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/listExperiments | pending | datasets | parity/source/mastra-reference.md:204 | .listExperiments() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/listItems | pending | datasets | parity/source/mastra-reference.md:205 | .listItems() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/listVersions | pending | datasets | parity/source/mastra-reference.md:206 | .listVersions() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/purgeItem | pending | datasets | parity/source/mastra-reference.md:207 | .purgeItem() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/runExperimentItem | pending | datasets | parity/source/mastra-reference.md:208 | .runExperimentItem() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/startExperiment | pending | datasets | parity/source/mastra-reference.md:209 | .startExperiment() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/startExperimentAsync | pending | datasets | parity/source/mastra-reference.md:210 | .startExperimentAsync() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/submitExperimentResult | pending | datasets | parity/source/mastra-reference.md:211 | .submitExperimentResult() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/update | pending | datasets | parity/source/mastra-reference.md:212 | .update() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/updateExperiment | pending | datasets | parity/source/mastra-reference.md:213 | .updateExperiment() | - | -
+mastra-reference:https://mastra.ai/reference/datasets/updateItem | pending | datasets | parity/source/mastra-reference.md:214 | .updateItem() | - | -
