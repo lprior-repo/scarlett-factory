@@ -160,18 +160,24 @@ pub struct Explanation {
 const MAX_RULE_GROUP_DEPTH: usize = 32;
 
 // Reject the whole group before evaluation, including an oversized branch of an OR.
+// Iterative walk with an explicit depth stack. A nested group at depth
+// remaining == 0 fails, matching the recursive bound.
 fn group_depth_ok(group: &Value, remaining: usize) -> bool {
-    let Some(next) = remaining.checked_sub(1) else {
-        return false;
-    };
-    group
-        .get("conditions")
-        .and_then(Value::as_array)
-        .is_none_or(|items| {
-            items
-                .iter()
-                .all(|child| child.get("conditions").is_none() || group_depth_ok(child, next))
-        })
+    let mut stack: Vec<(&Value, usize)> = vec![(group, remaining)];
+    while let Some((node, depth)) = stack.pop() {
+        let Some(next) = depth.checked_sub(1) else {
+            return false;
+        };
+        let Some(items) = node.get("conditions").and_then(Value::as_array) else {
+            continue;
+        };
+        for child in items {
+            if child.get("conditions").is_some() {
+                stack.push((child, next));
+            }
+        }
+    }
+    true
 }
 
 pub fn explain_rule_group(group: Option<&Value>, facts: &Map<String, Value>) -> Explanation {
@@ -349,6 +355,29 @@ mod tests {
         assert!(!evaluate_rule_group(Some(&over), &facts));
         assert!(!explain_rule_group(Some(&over), &facts).matched);
         assert!(!tests_field(Some(&over), "foo"));
+    }
+
+    #[test]
+    fn group_depth_ok_accepts_32_rejects_33_and_oversized_branch() {
+        // Depth 32: nest 32 levels (root depth 32, leaf at depth 1).
+        let mut depth32 = json!({"operator": "AND", "conditions": []});
+        for _ in 1..32 {
+            depth32 = json!({"operator": "AND", "conditions": [depth32]});
+        }
+        assert!(group_depth_ok(&depth32, MAX_RULE_GROUP_DEPTH));
+        // Depth 33: one more nesting level.
+        let mut depth33 = json!({"operator": "AND", "conditions": []});
+        for _ in 1..33 {
+            depth33 = json!({"operator": "AND", "conditions": [depth33]});
+        }
+        assert!(!group_depth_ok(&depth33, MAX_RULE_GROUP_DEPTH));
+        // Oversized branch beside a valid one.
+        let over = json!({"operator": "OR", "conditions": [
+            {"operator": "AND", "conditions": []},
+            depth33,
+            {"field": "foo"}
+        ]});
+        assert!(!group_depth_ok(&over, MAX_RULE_GROUP_DEPTH));
     }
 
     #[test]

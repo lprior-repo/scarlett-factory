@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -93,26 +95,28 @@ pub(crate) fn js_number(value: f64) -> String {
     ryu_js::Buffer::new().format_finite(value).to_owned()
 }
 
-pub fn js_string(value: &Value) -> String {
+pub fn js_string<'a>(value: &'a Value) -> Cow<'a, str> {
     match value {
-        Value::Null => "null".to_owned(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => number
-            .as_f64()
-            .map_or_else(|| number.to_string(), js_number),
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items
-            .iter()
-            .map(|item| {
-                if item.is_null() {
-                    String::new()
-                } else {
-                    js_string(item)
+        Value::Null => Cow::Borrowed("null"),
+        Value::Bool(flag) => Cow::Owned(flag.to_string()),
+        Value::Number(number) => match number.as_f64() {
+            Some(n) => Cow::Owned(js_number(n)),
+            None => Cow::Owned(number.to_string()),
+        },
+        Value::String(text) => Cow::Borrowed(text),
+        Value::Array(items) => {
+            let mut joined = String::new();
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    joined.push(',');
                 }
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_owned(),
+                if !item.is_null() {
+                    joined.push_str(&js_string(item));
+                }
+            }
+            Cow::Owned(joined)
+        }
+        Value::Object(_) => Cow::Borrowed("[object Object]"),
     }
 }
 
@@ -140,11 +144,11 @@ pub fn pull_request_trust_key(source: &PullRequestSource) -> String {
     let external_id = source
         .external_id
         .as_ref()
-        .map_or_else(|| "undefined".to_owned(), js_string);
+        .map_or_else(|| Cow::Borrowed("undefined"), js_string);
     let provider = source
         .provider
         .as_ref()
-        .map_or_else(|| "undefined".to_owned(), js_string);
+        .map_or_else(|| Cow::Borrowed("undefined"), js_string);
     format!("{provider}:{external_id}")
 }
 
