@@ -330,7 +330,10 @@ impl<P: Policy> Turn<'_, P> {
         }
         let running = started.saturating_add(active.state.pending_starts().len());
         self.view.capacity = limits::MAX_RUNNING_STEPS.saturating_sub(running);
-        for command in waiting.into_iter().take(self.view.capacity) {
+        for command in waiting {
+            if self.view.capacity == 0 {
+                break;
+            }
             self.command(active, command)?;
         }
         Ok(())

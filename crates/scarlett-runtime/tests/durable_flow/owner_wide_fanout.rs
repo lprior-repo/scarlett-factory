@@ -171,3 +171,80 @@ async fn sixteen_hundred_effects_from_501_noops_and_successors_complete_the_run(
     }
     Err(format!("run did not finish: {}", owner::inspect(pool, &project, run).await?).into())
 }
+
+const BLOCKED_SOURCE: &str = r#"entry: start
+finish: joined
+nodes:
+  start:
+    step: noop
+    parallel: [each, first, second, mid]
+  mid:
+    step: noop
+    next: flag
+  each:
+    step: ask
+    config: {question: "${{ item }}"}
+    for_each: {items: "${{ params.items }}", parallel: true, max_parallel: 1000, until: joined}
+    next: joined
+  first:
+    step: model
+    config: {prompt: one}
+  second:
+    step: model
+    config: {prompt: two}
+  flag:
+    step: noop
+  joined:
+    step: noop
+"#;
+
+async fn active_nodes(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let report = owner::inspect(pool, project, run).await?;
+    let nodes = report["active"]
+        .as_array()
+        .ok_or("no active list")?
+        .iter()
+        .filter_map(|item| item["node"].as_str().map(str::to_owned))
+        .collect();
+    Ok(nodes)
+}
+
+#[tokio::test]
+async fn blocked_models_ahead_of_waiting_steps_do_not_use_up_the_free_slot() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-blocked-window-{}", Uuid::new_v4());
+    let items: Vec<usize> = (0..ACTIVE_LIMIT).collect();
+    let run = owner::start_yaml(
+        pool,
+        &project,
+        "blocked",
+        BLOCKED_SOURCE,
+        json!({"params": {"items": items}}),
+    )
+    .await?;
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    let mut driver = Owner::new(
+        pool.to_owned(),
+        "blocked-owner".into(),
+        "blocked-machine".into(),
+        StandardPolicy::default(),
+    );
+    assert!(driver.claim(shard).await?);
+    for _ in 0..12 {
+        driver.tick().await?;
+    }
+    assert_eq!(waiting(pool, run).await?.len(), ACTIVE_LIMIT);
+    let after = active_nodes(pool, &project, run).await?;
+    let rest: Vec<&String> = after.iter().filter(|n| !n.starts_with("each")).collect();
+    assert_eq!(rest, ["first", "second"]);
+    Ok(())
+}
