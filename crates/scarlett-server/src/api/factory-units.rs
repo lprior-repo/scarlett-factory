@@ -490,6 +490,8 @@ mod factory_provider_config;
 mod factory_provider_listing;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
+#[path = "parity/mod.rs"]
+mod parity;
 #[path = "factory-request-auth.rs"]
 mod factory_request_auth;
 #[path = "factory-request-gate.rs"]
