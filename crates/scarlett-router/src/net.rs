@@ -37,10 +37,18 @@ pub fn low_latency(
 }
 
 pub fn client() -> reqwest::ClientBuilder {
+    // Disable decompression explicitly: scarlett-runtime enables reqwest's
+    // gzip/brotli/deflate/zstd features, and Cargo unifies them, so without
+    // this the client would transparently decode encoded replies that the
+    // upstream must be able to reject.
     reqwest::Client::builder()
         .no_proxy()
         .retry(reqwest::retry::never())
         .redirect(reqwest::redirect::Policy::none())
+        .no_gzip()
+        .no_brotli()
+        .no_deflate()
+        .no_zstd()
         .connect_timeout(Duration::from_secs(5))
         .pool_idle_timeout(Duration::from_secs(330))
         .pool_max_idle_per_host(64)
