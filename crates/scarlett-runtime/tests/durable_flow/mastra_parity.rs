@@ -279,3 +279,67 @@ async fn restarted_run_suspends_twice_and_resumes_each_time() -> Test {
     assert_eq!(result(pool, run).await?, json!({"node": "last", "saw": "b"}));
     Ok(())
 }
+
+const NESTED_INPUT: &str = r#"nodes:
+  step1:
+    step: model
+    config: {prompt: one, input: '${{ params.n }}'}
+    next: nested
+  nested:
+    step: workflow
+    config:
+      workflow: |
+        nodes:
+          step2:
+            step: model
+            config: {prompt: two, input: '${{ input }}'}
+            next: step3
+          step3:
+            step: model
+            config: {prompt: three, input: '${{ nodes.step2.output }}'}
+    next: step4
+  step4:
+    step: model
+    config: {prompt: four, input: '${{ nodes.nested.output }}'}
+"#;
+
+
+#[tokio::test]
+async fn restarted_nested_child_receives_the_parent_step_output() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let run = owner::start_yaml(pool, PROJECT, "k", NESTED_INPUT, json!({"params": {"n": 2}})).await?;
+    let mut first = Fleet::new(pool, "o1");
+    let (held, before) = first.hold_until(pool, "step3").await?;
+    assert_eq!(before, ["step1", "step2"]);
+    drop(first);
+    lapse(pool).await?;
+    let child = held.run_id;
+    let verdict = owner::restart(pool, PROJECT, child).await?;
+    assert_eq!(verdict, Restarted::Resumed { requeued: vec![held], failed: vec![] });
+    let mut second = Fleet::new(pool, "o2");
+    assert_eq!(second.drive(pool, run).await?, ["step3", "step4"]);
+    assert_eq!(status(pool, run).await?, "success");
+    assert_eq!(status(pool, child).await?, "success");
+    assert_eq!(
+        result(pool, run).await?,
+        json!({"node": "step4", "saw": {"run_id": child.to_string(), "status": "success", "result": {"node": "step3", "saw": {"node": "step2", "saw": {"node": "step1", "saw": 2}}}}})
+    );
+    Ok(())
+}
+
+
+#[tokio::test]
+async fn install_check_names_absent_rejection_tables() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    assert_eq!(owner::missing_tables(pool).await?, Vec::<String>::new());
+    sqlx::query("DROP TABLE flow.rejection_overflow, flow.rejection").execute(pool).await?;
+    assert_eq!(owner::missing_tables(pool).await?, ["rejection", "rejection_overflow"]);
+    owner::install(pool).await?;
+    assert_eq!(owner::missing_tables(pool).await?, Vec::<String>::new());
+    Ok(())
+}

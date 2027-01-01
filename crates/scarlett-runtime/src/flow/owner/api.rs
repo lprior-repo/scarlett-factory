@@ -137,6 +137,34 @@ pub async fn install(pool: &PgPool) -> Result<Vec<i16>, sqlx::Error> {
     Ok(shards)
 }
 
+pub const REQUIRED_TABLES: [&str; 15] = [
+    "graph",
+    "run",
+    "record",
+    "snapshot",
+    "inbox",
+    "step",
+    "timer",
+    "machine",
+    "scope",
+    "budget",
+    "awakeables",
+    "promises",
+    "model_receipt",
+    "rejection",
+    "rejection_overflow",
+];
+
+pub async fn missing_tables(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT t.name FROM unnest($1::text[]) WITH ORDINALITY AS t(name, n)
+         WHERE to_regclass('flow.' || t.name) IS NULL ORDER BY t.n",
+    )
+    .bind(REQUIRED_TABLES.as_slice())
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn start_yaml(
     pool: &PgPool,
     project: &str,
