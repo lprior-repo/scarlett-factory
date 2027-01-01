@@ -10,6 +10,11 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use tower::ServiceExt as _;
 
+use crate::units::parity::mastra::stored_scope::{StoredScope, test_support};
+
+#[path = "factory-agent-ma01-operation-tests.rs"]
+mod operations;
+
 const LIGHT_PATH: &str = "/api/agents/list/light";
 
 struct Fixture {
@@ -27,10 +32,19 @@ async fn fixture() -> TestResult<Fixture> {
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    test_support::scope_raw_inserts(&pool).await?;
     Ok(Fixture { pool, url, _db: db })
 }
 
 fn router(fx: &Fixture) -> Router {
+    unscoped_router(fx).layer(axum::Extension(test_support::scope()))
+}
+
+fn router_as(fx: &Fixture, scope: StoredScope) -> Router {
+    unscoped_router(fx).layer(axum::Extension(scope))
+}
+
+fn unscoped_router(fx: &Fixture) -> Router {
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     let runtime = crate::units::DispatchRuntime::new(
@@ -158,10 +172,15 @@ async fn light_list_uses_exact_fields_latest_versions_and_visible_rows() -> Test
         ('ma01-light-foreign','published','ma01-light-foreign-v1','another-user','private',null,now(),now()),
         ('ma01-light-public','published','ma01-light-public-v1','another-user','public',null,now(),now()),
         ('ma01-light-legacy','published','ma01-light-legacy-v1',null,'private',null,now(),now()),
+        ('ma01-light-foreign-draft','draft',null,'another-user','public',null,now(),now()),
+        ('ma01-light-archived','archived','ma01-light-archived-v1','another-user','public',null,now(),now()),
         ('ma01-light-empty','published','ma01-light-empty-v1','local','private',null,now(),now());
         INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt") VALUES
         ('ma01-light-foreign-v1','ma01-light-foreign',1,'Foreign','x','{}',now()),
         ('ma01-light-public-v1','ma01-light-public',1,'Public','x','{}',now()),
+        ('ma01-light-public-v2','ma01-light-public',2,'Unpublished edit','x','{}',now()),
+        ('ma01-light-foreign-draft-v1','ma01-light-foreign-draft',1,'Foreign draft','x','{}',now()),
+        ('ma01-light-archived-v1','ma01-light-archived',1,'Archived','x','{}',now()),
         ('ma01-light-legacy-v1','ma01-light-legacy',1,'Legacy','x','{}',now()),
         ('ma01-light-empty-v1','ma01-light-empty',1,'','x','{}',now());"#,
     )
@@ -190,14 +209,37 @@ async fn light_list_uses_exact_fields_latest_versions_and_visible_rows() -> Test
     );
     assert_eq!(light["ma01-light-public"]["name"], "Public");
     assert_eq!(light["ma01-light-legacy"]["name"], "Legacy");
-    assert!(light.get("ma01-light-foreign").is_none());
-    assert!(light.get("ma01-light-empty").is_none());
+    for hidden in [
+        "ma01-light-foreign",
+        "ma01-light-foreign-draft",
+        "ma01-light-archived",
+        "ma01-light-empty",
+    ] {
+        assert!(light.get(hidden).is_none(), "{hidden}");
+    }
 
     let (status, full) = send(&router, Method::GET, "/api/agents", None).await?;
     assert_eq!(status, StatusCode::OK, "{full}");
-    assert!(full.get("ma01-light-kit").is_none());
-    assert!(full.get("ma01-light-public").is_none());
-    assert!(full.get("ma01-light-legacy").is_none());
+    assert_eq!(full["ma01-light-kit"]["name"], "Kit2");
+    assert_eq!(full["ma01-light-public"]["name"], "Public");
+    assert!(full["ma01-light-public"].get("editor").is_none());
+    assert_eq!(full["ma01-light-legacy"]["name"], "Legacy");
+    for hidden in [
+        "ma01-light-foreign",
+        "ma01-light-foreign-draft",
+        "ma01-light-archived",
+    ] {
+        assert!(full.get(hidden).is_none(), "{hidden}");
+        let (status, _) =
+            send(&router, Method::GET, &format!("/api/agents/{hidden}"), None).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    }
+    for opened in ["ma01-light-public", "ma01-light-legacy"] {
+        let (status, detail) =
+            send(&router, Method::GET, &format!("/api/agents/{opened}"), None).await?;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["name"], full[opened]["name"]);
+    }
     Ok(())
 }
 

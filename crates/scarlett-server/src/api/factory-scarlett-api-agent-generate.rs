@@ -349,7 +349,10 @@ pub(super) async fn dispatch(
                 .extensions
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref);
-            let model = match Selections::generation(selections, agent_id, &agent, false).await {
+            let scope = super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
+            let model = match Selections::generation(selections, scope, agent_id, &agent, false)
+                .await
+            {
                 Ok(model) => model,
                 Err(error) => return selection_unavailable(&error, &headers),
             };

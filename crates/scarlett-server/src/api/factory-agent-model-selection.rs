@@ -1,5 +1,6 @@
 use super::super::{factory_request_gate, factory_scarlett_api_agents as agents, native_json};
 use super::{ProjectReads, invalid_issues, mutations, read_body, received, response};
+use crate::units::parity::mastra::stored_scope::StoredScope;
 use axum::{
     extract::{Extension, Path, Request},
     http::{HeaderMap, StatusCode},
@@ -10,11 +11,15 @@ use sqlx::PgPool;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{OnceCell, RwLock};
 
-/// The model choices made through this API. The table is the record of them; the map is this
-/// process's copy, read from the table on first use and changed only after the table was.
 pub(in crate::units) struct Selections {
     pool: PgPool,
-    map: OnceCell<RwLock<HashMap<String, Selection>>>,
+    map: OnceCell<RwLock<Projects>>,
+}
+
+type Projects = HashMap<(String, String), HashMap<String, Selection>>;
+
+fn key(scope: &StoredScope) -> (String, String) {
+    (scope.org_id().to_owned(), scope.project_key().to_owned())
 }
 
 #[derive(Clone, Default)]
@@ -114,43 +119,63 @@ fn project(selection: Option<&Selection>, agent: &mut Value) {
 }
 
 fn current<'a>(
-    map: &'a HashMap<String, Selection>,
+    map: &'a Projects,
+    scope: &StoredScope,
     id: &str,
     agent: &Value,
 ) -> Option<&'a Selection> {
-    map.get(id)
+    map.get(&key(scope))?
+        .get(id)
         .filter(|s| s.version.as_deref() == version(agent))
 }
 
-async fn load(pool: &PgPool) -> Result<RwLock<HashMap<String, Selection>>, sqlx::Error> {
-    let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>, Option<Value>)>(
-        "SELECT agent_id, version_id, model, model_list FROM public.scarlett_agent_model_selections",
+type Row = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<Value>,
+);
+
+async fn load(pool: &PgPool) -> Result<RwLock<Projects>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, Row>(
+        "SELECT org_id, project_id::text, agent_id, version_id, model, model_list \
+         FROM public.scarlett_agent_model_selections \
+         WHERE org_id IS NOT NULL AND project_id IS NOT NULL",
     )
     .fetch_all(pool)
     .await?;
-    Ok(RwLock::new(
-        rows.into_iter()
-            .map(|(id, version, model, list)| {
-                (
-                    id,
-                    Selection {
-                        version,
-                        model,
-                        list,
-                    },
-                )
-            })
-            .collect(),
-    ))
+    let mut projects = Projects::new();
+    for (org, project, id, version, model, list) in rows {
+        projects.entry((org, project)).or_default().insert(
+            id,
+            Selection {
+                version,
+                model,
+                list,
+            },
+        );
+    }
+    Ok(RwLock::new(projects))
 }
 
-async fn save(pool: &PgPool, id: &str, selection: &Selection) -> Result<(), sqlx::Error> {
+async fn save(
+    pool: &PgPool,
+    scope: &StoredScope,
+    id: &str,
+    selection: &Selection,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO public.scarlett_agent_model_selections \
-             (agent_id, version_id, model, model_list, updated_at) VALUES ($1, $2, $3, $4, now()) \
-         ON CONFLICT (agent_id) DO UPDATE SET version_id = EXCLUDED.version_id, \
-             model = EXCLUDED.model, model_list = EXCLUDED.model_list, updated_at = now()",
+             (org_id, project_id, agent_id, version_id, model, model_list, updated_at) \
+         VALUES ($1, $2::uuid, $3, $4, $5, $6, now()) \
+         ON CONFLICT (org_id, project_id, agent_id) DO UPDATE SET \
+             version_id = EXCLUDED.version_id, model = EXCLUDED.model, \
+             model_list = EXCLUDED.model_list, updated_at = now()",
     )
+    .bind(scope.org_id())
+    .bind(scope.project_key())
     .bind(id)
     .bind(&selection.version)
     .bind(&selection.model)
@@ -176,21 +201,33 @@ impl Selections {
             map: OnceCell::new(),
         }
     }
-    async fn map(&self) -> Result<&RwLock<HashMap<String, Selection>>, sqlx::Error> {
+    async fn map(&self) -> Result<&RwLock<Projects>, sqlx::Error> {
         self.map.get_or_try_init(|| load(&self.pool)).await
     }
     pub(in crate::units) async fn project_all(
         &self,
+        scope: &StoredScope,
         agents: &mut Map<String, Value>,
     ) -> Result<(), sqlx::Error> {
-        let map = self.map().await?.read().await;
-        for (id, agent) in agents {
-            project(current(&map, id, agent), agent);
+        match self.map().await {
+            Ok(map) => {
+                let map = map.read().await;
+                for (id, agent) in agents {
+                    project(current(&map, scope, id, agent), agent);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                for (_, agent) in agents {
+                    project(None, agent);
+                }
+                Err(error)
+            }
         }
-        Ok(())
     }
     pub(in crate::units) async fn project(
         &self,
+        scope: &StoredScope,
         id: &str,
         agent: &mut Value,
         pinned: bool,
@@ -200,39 +237,45 @@ impl Selections {
             return Ok(());
         }
         let map = self.map().await?.read().await;
-        project(current(&map, id, agent), agent);
+        project(current(&map, scope, id, agent), agent);
         Ok(())
     }
     pub(in crate::units) async fn generation(
         state: Option<&Self>,
+        scope: Option<&StoredScope>,
         id: &str,
         agent: &Value,
         pinned: bool,
     ) -> Result<Option<String>, sqlx::Error> {
-        let map = match state {
-            Some(state) if !pinned => Some(state.map().await?.read().await),
+        let map = match state.zip(scope) {
+            Some((state, scope)) if !pinned => Some((state.map().await?.read().await, scope)),
             _ => None,
         };
-        let selection = map.as_ref().and_then(|map| current(map, id, agent));
+        let selection = map
+            .as_ref()
+            .and_then(|(map, scope)| current(map, scope, id, agent));
         Ok(effective(selection, agent).map(|(provider, id)| format!("{provider}/{id}")))
     }
     pub(in crate::units) async fn candidates(
         &self,
+        scope: &StoredScope,
         id: &str,
         agent: &Value,
     ) -> Result<Vec<String>, sqlx::Error> {
         let map = self.map().await?.read().await;
-        Ok(candidates(current(&map, id, agent), agent))
+        Ok(candidates(current(&map, scope, id, agent), agent))
     }
     async fn change(
         &self,
+        scope: &StoredScope,
         id: String,
         version: Option<String>,
         change: impl FnOnce(&mut Selection),
     ) -> Result<(), sqlx::Error> {
         let mut map = self.map().await?.write().await;
         let mut entry = map
-            .get(&id)
+            .get(&key(scope))
+            .and_then(|agents| agents.get(&id))
             .filter(|entry| entry.version == version)
             .cloned()
             .unwrap_or_else(|| Selection {
@@ -240,17 +283,24 @@ impl Selections {
                 ..Selection::default()
             });
         change(&mut entry);
-        save(&self.pool, &id, &entry).await?;
-        map.insert(id, entry);
+        save(&self.pool, scope, &id, &entry).await?;
+        map.entry(key(scope)).or_default().insert(id, entry);
         Ok(())
     }
-    async fn reset(&self, id: &str) -> Result<(), sqlx::Error> {
+    async fn reset(&self, scope: &StoredScope, id: &str) -> Result<(), sqlx::Error> {
         let mut map = self.map().await?.write().await;
-        sqlx::query("DELETE FROM public.scarlett_agent_model_selections WHERE agent_id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        map.remove(id);
+        sqlx::query(
+            "DELETE FROM public.scarlett_agent_model_selections \
+             WHERE org_id = $1 AND project_id = $2::uuid AND agent_id = $3",
+        )
+        .bind(scope.org_id())
+        .bind(scope.project_key())
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        if let Some(agents) = map.get_mut(&key(scope)) {
+            agents.remove(id);
+        }
         Ok(())
     }
 }
@@ -272,11 +322,15 @@ pub(in crate::units) async fn handle(
     }
     let id = params.agent_id;
     let headers = request.headers().clone();
+    let scope = match StoredScope::require(request.extensions(), &headers) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let registered = agents::agent_is_registered(&id);
     let version = if registered {
         None
     } else {
-        match super::editor_agent(&storage.pool, &id, "published", None).await {
+        match super::editor_agent_in(&storage.pool, Some(&scope), &id, "published", None).await {
             Ok(Some(agent)) => version(&agent).map(str::to_owned),
             Ok(None) => {
                 return response(
@@ -296,7 +350,7 @@ pub(in crate::units) async fn handle(
     };
     let path = request.uri().path();
     if path.ends_with("/model/reset") {
-        if let Err(error) = selections.reset(&id).await {
+        if let Err(error) = selections.reset(&scope, &id).await {
             return storage_failure(error, &headers);
         }
         return message("Agent model reset to original", &headers);
@@ -322,7 +376,7 @@ pub(in crate::units) async fn handle(
             return response(StatusCode::BAD_REQUEST, "Invalid model", &headers);
         };
         if let Err(error) = selections
-            .change(id, version, |entry| {
+            .change(&scope, id, version, |entry| {
                 entry.model = Some(format!("{provider}/{name}"))
             })
             .await
@@ -349,7 +403,8 @@ pub(in crate::units) async fn handle(
             Err(error) => return storage_failure(error, &headers),
         };
         let mut list = map
-            .get(&id)
+            .get(&key(&scope))
+            .and_then(|agents| agents.get(&id))
             .and_then(|s| s.list.clone())
             .unwrap_or_else(|| agent["modelList"].clone());
         let Some(entries) = list.as_array_mut().filter(|entries| !entries.is_empty()) else {
@@ -366,20 +421,20 @@ pub(in crate::units) async fn handle(
             list: Some(list),
             ..Selection::default()
         };
-        if let Err(error) = save(&selections.pool, &id, &selection).await {
+        if let Err(error) = save(&selections.pool, &scope, &id, &selection).await {
             return storage_failure(error, &headers);
         }
-        map.insert(id, selection);
+        map.entry(key(&scope)).or_default().insert(id, selection);
         return message(edit.message(), &headers);
     }
-    match mutations::edit_model_list(&storage.pool, &id, &headers, |list| {
+    match mutations::edit_model_list(&storage.pool, &scope, &id, &headers, |list| {
         edit.apply(list, &headers)
     })
     .await
     {
         Ok((active, list)) => {
             let saved = selections
-                .change(id, active, |entry| {
+                .change(&scope, id, active, |entry| {
                     entry.list = Some(list);
                     entry.model = None;
                 })

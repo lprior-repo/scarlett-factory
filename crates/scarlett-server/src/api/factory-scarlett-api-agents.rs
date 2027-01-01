@@ -33,6 +33,7 @@ use super::factory_scarlett_task_tools;
 use super::{ProjectReads, native_json};
 use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
+use super::parity::mastra::stored_scope::StoredScope;
 use detail::agent_detail;
 pub(super) use detail::{get_agent, get_agent_plan};
 pub(super) use listing::{list_agents, list_agents_light};
@@ -804,6 +805,10 @@ pub(super) async fn enhance_instructions(
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
     }
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
         Ok(bytes) => bytes,
@@ -837,13 +842,13 @@ pub(super) async fn enhance_instructions(
             request.headers(),
         );
     }
-    let agent = match agent_detail(&storage, &agent_id, &serde_json::Map::new()).await {
+    let agent = match agent_detail(&storage, &scope, &agent_id, &serde_json::Map::new()).await {
         Ok(Some(agent)) => agent,
         Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => return snapshot_unavailable(&request),
     };
     use super::factory_scarlett_api_agent_generate::enhance;
-    let models = match models.candidates(&agent_id, &agent).await {
+    let models = match models.candidates(&scope, &agent_id, &agent).await {
         Ok(models) => models,
         Err(error) => {
             tracing::error!(%error, "agent model selection read failed");

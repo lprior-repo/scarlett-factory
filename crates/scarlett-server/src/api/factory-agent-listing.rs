@@ -1,22 +1,24 @@
 use super::{
-    Extension, ProjectReads, Request, Response, StatusCode, Value, agent_is_registered, browser,
+    Extension, ProjectReads, Request, Response, StatusCode, StoredScope, Value, browser,
     invalid_query, json, native_json, normalized_query, optional_string_schema_issue, registry,
     rendered_agents, resolve_request_auth, route_gate_failure, serialized_read,
-    snapshot_unavailable,
 };
-use crate::units::factory_request_auth::LOCAL_USER_ID;
-use sqlx::{PgPool, Row};
+use crate::units::factory_scarlett_api_stored_agents as stored_agents;
 
 pub(in crate::units) async fn list_agents(
     Extension(storage): Extension<ProjectReads>,
     Extension(models): Extension<
-        std::sync::Arc<crate::units::factory_scarlett_api_stored_agents::models::Selections>,
+        std::sync::Arc<stored_agents::models::Selections>,
     >,
     request: Request,
 ) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let query = normalized_query(&request);
     let issues = optional_string_schema_issue("partial", query.get("partial"))
         .into_iter()
@@ -30,17 +32,20 @@ pub(in crate::units) async fn list_agents(
         "agents"
     };
     let mut agents = rendered_agents(key);
-    let stored = match crate::units::factory_scarlett_api_stored_agents::editor_agents(&storage.pool).await
-    {
-        Ok(agents) => agents,
-        Err(_) => return snapshot_unavailable(&request),
-    };
+    let stored = visible_stored_agents(&storage, &scope).await;
     if let Some(agents) = agents.as_object_mut() {
         for mut agent in stored {
             let Some(id) = agent.get("id").and_then(Value::as_str).map(str::to_owned) else {
                 continue;
             };
-            crate::units::factory_scarlett_api_stored_agents::mark_editor_capabilities(&mut agent);
+            if agent["authorId"]
+                .as_str()
+                .is_none_or(|author| author == scope.user_id())
+            {
+                stored_agents::mark_editor_capabilities(&mut agent);
+            } else {
+                agent["source"] = json!("stored");
+            }
             agents.entry(id).or_insert(agent);
         }
         if key == "agents"
@@ -48,9 +53,8 @@ pub(in crate::units) async fn list_agents(
         {
             browser::add_tools(request.extensions(), "code-agent", agent);
         }
-        if let Err(error) = models.project_all(agents).await {
-            tracing::error!(%error, "agent model selection read failed");
-            return snapshot_unavailable(&request);
+        if let Err(error) = models.project_all(&scope, agents).await {
+            tracing::error!(%error, "agent model selections could not be read for the list");
         }
         let auth = resolve_request_auth(&request).ok();
         let stored = agents
@@ -64,6 +68,7 @@ pub(in crate::units) async fn list_agents(
             };
             match serialized_read::project(
                 &storage,
+                &scope,
                 &id,
                 agent,
                 request.extensions(),
@@ -121,6 +126,10 @@ pub(in crate::units) async fn list_agents_light(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let mut agents = registry()["agents"]
         .as_object()
         .into_iter()
@@ -130,23 +139,12 @@ pub(in crate::units) async fn list_agents_light(
             Some((entry["id"].as_str()?.to_owned(), entry))
         })
         .collect::<serde_json::Map<_, _>>();
-    match latest_light_agents(&storage.pool).await {
-        Ok(stored) => {
-            for agent in stored {
-                let Some(id) = agent["id"].as_str() else {
-                    continue;
-                };
-                if agents.contains_key(id) {
-                    continue;
-                }
-                let Some(entry) = light_entry(id, &agent) else {
-                    continue;
-                };
-                agents.insert(id.to_owned(), entry);
-            }
-        }
-        Err(error) => {
-            tracing::error!(%error, "Error listing stored agents:");
+    for agent in visible_stored_agents(&storage, &scope).await {
+        if let Some(id) = agent["id"].as_str()
+            && !agents.contains_key(id)
+            && let Some(entry) = light_entry(id, &agent)
+        {
+            agents.insert(id.to_owned(), entry);
         }
     }
     native_json(StatusCode::OK, Value::Object(agents), request.headers())
@@ -168,39 +166,14 @@ fn light_entry(id: &str, agent: &Value) -> Option<Value> {
     Some(Value::Object(entry))
 }
 
-async fn latest_light_agents(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
-    let rows = sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM scarlett_agents a JOIN LATERAL (SELECT * FROM scarlett_agent_versions latest WHERE latest.\"agentId\"=a.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1) v ON TRUE WHERE a.\"authorId\"=$1 OR a.visibility='public' OR a.\"authorId\" IS NULL ORDER BY a.\"createdAt\" DESC,a.id DESC")
-        .bind(LOCAL_USER_ID)
-        .fetch_all(pool)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| {
-            let parent: Value = row.get("parent");
-            let id = parent.get("id").and_then(Value::as_str)?;
-            if agent_is_registered(id) {
-                return None;
-            }
-            let version: Value = row.get("version");
-            Some(light_stored_agent(parent, version))
-        })
-        .collect())
-}
-
-fn light_stored_agent(parent: Value, version: Value) -> Value {
-    let mut entry = serde_json::Map::new();
-    if let Some(id) = parent.get("id") {
-        entry.insert("id".to_owned(), id.clone());
-    }
-    for field in ["name", "description"] {
-        if let Some(value) = version.get(field).filter(|value| !value.is_null()) {
-            entry.insert(field.to_owned(), value.clone());
+async fn visible_stored_agents(storage: &ProjectReads, scope: &StoredScope) -> Vec<Value> {
+    match stored_agents::editor_agents_in(&storage.pool, Some(scope), "draft").await {
+        Ok(agents) => agents,
+        Err(error) => {
+            tracing::error!(%error, "stored agents could not be listed");
+            Vec::new()
         }
     }
-    if let Some(value) = parent.get("metadata").filter(|value| !value.is_null()) {
-        entry.insert("metadata".to_owned(), value.clone());
-    }
-    Value::Object(entry)
 }
 
 #[cfg(test)]

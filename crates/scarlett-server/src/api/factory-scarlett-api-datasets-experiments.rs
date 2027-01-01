@@ -75,6 +75,8 @@ pub(super) async fn create_experiment(
     let pool = &storage.pool;
     let headers = request.headers().clone();
     let selections = request.extensions().get::<Arc<Selections>>().cloned();
+    let stored_scope =
+        crate::units::parity::mastra::stored_scope::StoredScope::of(request.extensions()).cloned();
     let scoring_auth = request
         .extensions()
         .get::<ScoringRuntime>()
@@ -411,6 +413,7 @@ pub(super) async fn create_experiment(
                 match super::managed::AgentRun::admit(
                     pool,
                     selections.as_deref(),
+                    stored_scope.as_ref(),
                     id,
                     &value,
                     &headers,

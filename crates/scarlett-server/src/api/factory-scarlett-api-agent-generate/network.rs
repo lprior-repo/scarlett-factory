@@ -225,7 +225,11 @@ async fn run(
             .extensions
             .get::<std::sync::Arc<Selections>>()
             .map(AsRef::as_ref);
-        let configured = match Selections::generation(selected, &agent_id, &root, false).await {
+        let scope =
+            super::super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
+        let configured = match Selections::generation(selected, scope, &agent_id, &root, false)
+            .await
+        {
             Ok(configured) => configured,
             Err(error) => return_after_recovery!(super::selection_unavailable(&error, headers)),
         };

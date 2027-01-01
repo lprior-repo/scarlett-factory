@@ -4,7 +4,7 @@ use super::{
     factory_request_gate, factory_scarlett_task_tools, json, json_type_name, malformed_json,
     native_json, not_found, registry, resolve_request_auth, root_not_expected, root_not_object,
     route_gate_failure, save_workflow, serialized_read, snapshot_unavailable, workflow_management,
-    workspace_reads,
+    workspace_reads, StoredScope,
 };
 
 pub(in crate::units) fn listing_name(tool_id: &str) -> Option<&'static str> {
@@ -373,8 +373,12 @@ pub(in crate::units) async fn get_agent_tool(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let auth = resolve_request_auth(&request).ok();
-    let agent = match agent_detail(&storage, &agent_id, &serde_json::Map::new()).await {
+    let agent = match agent_detail(&storage, &scope, &agent_id, &serde_json::Map::new()).await {
         Ok(Some(agent)) => agent,
         Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => return snapshot_unavailable(&request),
@@ -385,6 +389,7 @@ pub(in crate::units) async fn get_agent_tool(
     let tool = if agent["source"] == "stored" {
         match serialized_read::project(
             &storage,
+            &scope,
             &agent_id,
             agent,
             request.extensions(),
@@ -428,6 +433,10 @@ pub(in crate::units) async fn execute_agent_tool(
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
     }
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
         Ok(bytes) => bytes,
@@ -469,7 +478,7 @@ pub(in crate::units) async fn execute_agent_tool(
             request.headers(),
         );
     }
-    let agent = match agent_detail(&storage, &agent_id, &serde_json::Map::new()).await {
+    let agent = match agent_detail(&storage, &scope, &agent_id, &serde_json::Map::new()).await {
         Ok(Some(agent)) => agent,
         Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => return snapshot_unavailable(&request),
@@ -477,6 +486,7 @@ pub(in crate::units) async fn execute_agent_tool(
     let tools = if agent["source"] == "stored" {
         match serialized_read::project(
             &storage,
+            &scope,
             &agent_id,
             agent,
             request.extensions(),
