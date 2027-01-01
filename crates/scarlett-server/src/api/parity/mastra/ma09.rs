@@ -1,0 +1,244 @@
+use axum::Router;
+
+use crate::units::parity::{Operation, router_for};
+
+pub(crate) const OPERATIONS: &[Operation] = &[
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "LIST_TRACES_ROUTE",
+        method: "GET",
+        path: "/api/observability/traces",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "LIST_TRACES_LIGHT_ROUTE",
+        method: "GET",
+        path: "/api/observability/traces/light",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "LIST_BRANCHES_ROUTE",
+        method: "GET",
+        path: "/api/observability/branches",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "GET_BRANCH_ROUTE",
+        method: "GET",
+        path: "/api/observability/traces/:traceId/branches/:spanId",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "GET_TRACE_ROUTE",
+        method: "GET",
+        path: "/api/observability/traces/:traceId",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "GET_TRACE_LIGHT_ROUTE",
+        method: "GET",
+        path: "/api/observability/traces/:traceId/light",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "GET_SPAN_ROUTE",
+        method: "GET",
+        path: "/api/observability/traces/:traceId/spans/:spanId",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "GET_TRACE_TRAJECTORY_ROUTE",
+        method: "GET",
+        path: "/api/observability/traces/:traceId/trajectory",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "DELETE_TRACES_ROUTE",
+        method: "POST",
+        path: "/api/observability/traces/delete",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 262144,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "SCORE_TRACES_ROUTE",
+        method: "POST",
+        path: "/api/observability/traces/score",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 262144,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "LIST_SCORES_BY_SPAN_ROUTE",
+        method: "GET",
+        path: "/api/observability/traces/:traceId/:spanId/scores",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "LIST_SCORES_BY_TRACE_ROUTE",
+        method: "GET",
+        path: "/api/observability/traces/:traceId/scores",
+        slice: "MA09",
+        state: crate::units::parity::State::Typed501,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "GET_TRACE_SCORE_ROUTE",
+        method: "GET",
+        path: "/api/observability/traces/:traceId/scores/:scoreId",
+        slice: "MA09",
+        state: crate::units::parity::State::Typed501,
+        public: false,
+        body_limit: 4718592,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "QUERY_TRACES",
+        method: "POST",
+        path: "/api/observability/traces/query",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 262144,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "AGGREGATE_TRACES",
+        method: "POST",
+        path: "/api/observability/traces/aggregate",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 262144,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "AGGREGATE_SPANS",
+        method: "POST",
+        path: "/api/observability/spans/aggregate",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 262144,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "QUERY_THREADS",
+        method: "POST",
+        path: "/api/observability/threads/query",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 262144,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "QUERY_SPANS",
+        method: "POST",
+        path: "/api/observability/spans/query",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 262144,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "GET_TRACE_QUERY_FIELDS",
+        method: "POST",
+        path: "/api/observability/traces/query/fields",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 262144,
+    },
+    Operation {
+        family: crate::units::parity::Family::Mastra,
+        operation: "GET_TRACE_QUERY_VALUES",
+        method: "POST",
+        path: "/api/observability/traces/query/values",
+        slice: "MA09",
+        state: crate::units::parity::State::Legacy,
+        public: false,
+        body_limit: 262144,
+    },
+];
+
+pub(crate) fn router() -> Router {
+    router_for(OPERATIONS)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    use super::{OPERATIONS, router};
+    use crate::units::parity::sample_path;
+
+    #[tokio::test]
+    async fn every_ma09_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
+    {
+        assert_eq!(OPERATIONS.len(), 20);
+        let app = router();
+        for operation in OPERATIONS {
+            let request = Request::builder()
+                .method(operation.method)
+                .uri(sample_path(operation.path))
+                .body(Body::empty())?;
+            let response = app.clone().oneshot(request).await?;
+            assert_eq!(
+                response.status(),
+                StatusCode::NOT_IMPLEMENTED,
+                "{} {}",
+                operation.method,
+                operation.path
+            );
+        }
+        Ok(())
+    }
+}
