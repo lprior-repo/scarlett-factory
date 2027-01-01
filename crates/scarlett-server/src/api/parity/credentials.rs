@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
-use ring::constant_time::verify_slices_are_equal;
 use ring::rand::{SecureRandom, SystemRandom};
+use subtle::{Choice, ConstantTimeEq};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 
@@ -265,6 +265,16 @@ pub(crate) async fn list(
         .collect()
 }
 
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(Choice::from(1), |acc, (a, b)| acc & a.ct_eq(b))
+        .into()
+}
+
 pub(super) async fn lookup(pool: &PgPool, presented: &Presented) -> Result<Lookup, ApiError> {
     let row = sqlx::query(
         "SELECT kind, secret_hash, org, user_id, projects, default_project, scopes, admin, run_id, \
@@ -278,14 +288,14 @@ pub(super) async fn lookup(pool: &PgPool, presented: &Presented) -> Result<Looku
     .map_err(|error| store_error(&error))?;
     let supplied = secret_hash(&presented.secret);
     let Some(row) = row else {
-        let _ = verify_slices_are_equal(&supplied, &[0_u8; HASH_LEN]);
+        let _ = constant_time_eq(&supplied, &[0_u8; HASH_LEN]);
         return Ok(Lookup::Unknown);
     };
     let stored: Vec<u8> = row
         .try_get("secret_hash")
         .map_err(|error| store_error(&error))?;
     let kind: String = row.try_get("kind").map_err(|error| store_error(&error))?;
-    let matches = verify_slices_are_equal(&supplied, &stored).is_ok();
+    let matches = constant_time_eq(&supplied, &stored);
     if !matches || CredentialKind::from_column(&kind) != Some(presented.kind) {
         return Ok(Lookup::Unknown);
     }

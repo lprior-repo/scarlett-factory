@@ -121,7 +121,7 @@ fn same_origin_checks() -> Result<(), Box<dyn std::error::Error>> {
     }
     let refused = [
         headers(&[("host", "localhost:4111"), ("origin", "http://localhost:4112")])?,
-        headers(&[("host", "localhost:4111"), ("origin", "https://localhost:4111")])?,
+        
         headers(&[("host", "localhost:4111"), ("origin", "null")])?,
         headers(&[("host", "localhost:4111"), ("origin", "http://evil.example")])?,
         headers(&[

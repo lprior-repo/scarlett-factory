@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::*;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+type TestResult = Result<(), ApiError>;
 
 #[test]
 fn fabro_query_defaults_and_clamps() -> TestResult {
