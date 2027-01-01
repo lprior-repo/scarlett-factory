@@ -7,17 +7,10 @@ pub(super) async fn resolve(
     takeover: Option<&ShardLease>,
     limit: i64,
 ) -> Result<(u64, bool), sqlx::Error> {
-    resolve_inner(tx, takeover, limit, None).await
+    resolve_inner(tx, takeover, limit, None, None).await
 }
 
-async fn resolve_inner(
-    tx: &mut Transaction<'_, Postgres>,
-    takeover: Option<&ShardLease>,
-    limit: i64,
-    version: Option<i32>,
-) -> Result<(u64, bool), sqlx::Error> {
-    let rows = sqlx::query(
-        "WITH predecessors AS (
+const RESOLVE_SQL: &str = "WITH predecessors AS (
              SELECT s.run_id, s.execution, s.firing, s.attempt, s.claim_no, s.local_lease
              FROM flow.step s
              JOIN flow.run r USING (run_id, execution, shard)
@@ -40,6 +33,7 @@ async fn resolve_inner(
                AND s.state = 'running' AND r.status = 'running'
                AND s.claim_until <= statement_timestamp()
                AND ($4::integer IS NULL OR h.engine_version = $4)
+               AND ($5::uuid IS NULL OR s.run_id = $5)
                AND NOT EXISTS (
                    SELECT 1 FROM flow.timer t
                    WHERE t.run_id = s.run_id AND t.execution = s.execution
@@ -84,21 +78,18 @@ async fn resolve_inner(
                       AND i.dedupe_key = concat('step:', c.execution, ':', c.firing, ':', c.attempt)
                 ) AS already_completed
          FROM candidates selected LEFT JOIN changed c USING (run_id, execution, firing, attempt)
-         ORDER BY selected.run_id, selected.execution, selected.firing, selected.attempt",
-    )
-    .bind(takeover.map(|lease| lease.shard))
-    .bind(takeover.map(|lease| lease.lease_no))
-    .bind(limit)
-    .bind(version)
-    .fetch_all(&mut **tx)
-    .await?;
+         ORDER BY selected.run_id, selected.execution, selected.firing, selected.attempt";
 
+async fn enqueue_failures(
+    tx: &mut Transaction<'_, Postgres>,
+    rows: &[sqlx::postgres::PgRow],
+) -> Result<(u64, i64), sqlx::Error> {
     let row_count = i64::try_from(rows.len())
         .map_err(|_| sqlx::Error::Protocol("row count overflow".into()))?;
     let row_count_u64 = u64::try_from(rows.len())
         .map_err(|_| sqlx::Error::Protocol("row count overflow".into()))?;
     let mut resolved = 0;
-    for row in &rows {
+    for row in rows {
         let Some(run_id) = row.try_get::<Option<uuid::Uuid>, _>("run_id")? else {
             continue;
         };
@@ -124,7 +115,37 @@ async fn resolve_inner(
             return Err(sqlx::Error::Protocol("expiry inbox conflict".into()));
         }
     }
+    Ok((resolved, row_count))
+}
+
+async fn resolve_inner(
+    tx: &mut Transaction<'_, Postgres>,
+    takeover: Option<&ShardLease>,
+    limit: i64,
+    version: Option<i32>,
+    run: Option<uuid::Uuid>,
+) -> Result<(u64, bool), sqlx::Error> {
+    let rows = sqlx::query(RESOLVE_SQL)
+    .bind(takeover.map(|lease| lease.shard))
+    .bind(takeover.map(|lease| lease.lease_no))
+    .bind(limit)
+    .bind(version)
+    .bind(run)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let (resolved, row_count) = enqueue_failures(tx, &rows).await?;
     Ok((resolved, row_count == limit))
+}
+
+pub(crate) async fn resolve_run(
+    tx: &mut Transaction<'_, Postgres>,
+    run: uuid::Uuid,
+    version: i32,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    let (resolved, _) = resolve_inner(tx, None, limit, Some(version), Some(run)).await?;
+    Ok(resolved)
 }
 
 pub async fn sweep(pool: &PgPool, limit: i64) -> Result<usize, sqlx::Error> {
@@ -151,7 +172,7 @@ async fn sweep_inner(
     let limit_u64 =
         u64::try_from(limit).map_err(|_| sqlx::Error::Protocol("limit overflow".into()))?;
     let mut tx = pool.begin().await?;
-    let (handled, _) = resolve_inner(&mut tx, None, limit, version).await?;
+    let (handled, _) = resolve_inner(&mut tx, None, limit, version, None).await?;
     assert!(
         handled <= limit_u64,
         "sweep handled more steps than requested"

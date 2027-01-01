@@ -12,7 +12,7 @@ use super::steps::{Job, Noop, Signals, StepInput, StepKind, results};
 use super::store::{
     budget, group, inbox,
     observability::Counters,
-    runs, shard, timers,
+    rejections::{self, Rejection}, runs, shard, timers,
     types::{Lease, Message, Save, Scope, ShardLease, StepKey},
     workspaces,
 };
@@ -48,6 +48,8 @@ pub(super) struct Active {
     pub state: State,
     pub context: Value,
     pub spaces: BTreeMap<u32, (String, String)>,
+    pub acquiring: BTreeSet<u32>,
+    pub readmit: bool,
     pub records_since_snapshot: usize,
     pub bytes_since_snapshot: usize,
 }
@@ -57,6 +59,7 @@ pub(super) struct Ready {
     pub events: Vec<Event>,
     pub recheck: BTreeSet<(FiringId, u32)>,
     pub applied: Vec<i64>,
+    pub rejected: Vec<Rejection>,
     pub completed: Vec<(StepKey, i64)>,
     pub fired: Vec<(i64, i32, String)>,
 }
@@ -228,32 +231,7 @@ impl<P: Policy> Owner<P> {
         remaining: &mut usize,
     ) -> Result<(usize, bool), sqlx::Error> {
         assert!(*remaining <= BATCH);
-        let mut inputs = BTreeMap::<Uuid, Inputs>::new();
-        for (run, key, msg) in inbox::gather_keyed(&self.pool, &part.lease, BATCH_I64).await? {
-            inputs.entry(run).or_default().inbox.push((key, msg));
-        }
-        for (key, kind) in timers::due(&self.pool, &part.lease, BATCH_I64).await? {
-            inputs
-                .entry(key.run_id)
-                .or_default()
-                .timers
-                .push((key, kind));
-        }
-        for run in part.local.keys().chain(part.cold.keys()).take(*remaining) {
-            inputs.entry(*run).or_default();
-        }
-        let fresh: Vec<_> = inputs
-            .iter()
-            .take(*remaining)
-            .filter(|(run, input)| {
-                !part.active.contains_key(run)
-                    && input.inbox.first().is_some_and(|(key, _)| key == "start")
-            })
-            .map(|(&run, _)| run)
-            .collect();
-        if !fresh.is_empty() {
-            recovery::prefetch_starts(&self.pool, part, &fresh).await?;
-        }
+        let inputs = self.gather(part, *remaining).await?;
         let mut views = BTreeMap::<String, PolicyView>::new();
         let mut pending = Vec::new();
         for (run, input) in inputs.into_iter().take(*remaining) {
@@ -282,72 +260,180 @@ impl<P: Policy> Owner<P> {
                 }
                 Err(error) => return Err(error),
             };
-            if ready.events.is_empty() && ready.recheck.is_empty() {
-                part.local.remove(&run);
-                if ready.applied.is_empty()
-                    || acknowledge(
-                        &self.pool,
-                        &part.lease,
-                        &active.lease,
-                        &ready.applied,
-                        Vec::new(),
-                    )
-                    .await?
-                {
-                    part.active.insert(run, active);
-                }
-                continue;
-            }
-            let view = match views.get_mut(&active.project) {
-                Some(view) => view,
-                None => {
-                    let remaining = budget::remaining(&self.pool, &active.project)
-                        .await?
-                        .map_or(0, |balance| balance.max(0));
-                    views
-                        .entry(active.project.to_owned())
-                        .or_insert_with(|| PolicyView {
-                            project: active.project.to_owned(),
-                            approved: true,
-                            remaining,
-                            capacity: MAX_RUNNING_STEPS,
-                        })
-                }
-            };
-            let position = (active.lease.execution, active.lease.next_seq);
-            match turn::prepare(active, ready, &self.policy, view, &self.machine) {
-                Ok(item) if item.save.records.is_empty() => {
-                    if acknowledge(
-                        &self.pool,
-                        &part.lease,
-                        &item.active.lease,
-                        &item.save.applied,
-                        item.save.scopes,
-                    )
-                    .await?
-                    {
-                        part.active.insert(run, item.active);
-                    }
-                }
-                Ok(item) if (0..=view.remaining).contains(&item.save.reserve) => {
-                    view.remaining -= item.save.reserve;
-                    pending.push(item);
-                }
-                Ok(item) => {
-                    self.halt(&item.active.lease).await?;
-                    part.local.remove(&run);
-                }
-                Err(sqlx::Error::Protocol(_)) => {
-                    if let Some(lease) = runs::view(&self.pool, &part.lease, run).await?
-                        && (lease.execution, lease.next_seq) == position
-                    {
-                        self.halt(&lease).await?;
-                    }
-                    part.local.remove(&run);
-                }
-                Err(error) => return Err(error),
-            }
+            self.settle(part, run, active, ready, &mut views, &mut pending).await?;
         }
+        let (saved, owned) = self.commit_pending(part, pending).await?;
+        if !owned {
+            return Ok((saved, false));
+        }
+        if part.cold.is_empty() {
+            children::pump(&self.pool, &part.lease).await?;
+        }
+        Ok((saved, true))
+    }
+
+    async fn gather(
+        &self,
+        part: &mut Partition,
+        remaining: usize,
+    ) -> Result<BTreeMap<Uuid, Inputs>, sqlx::Error> {
+        let mut inputs = BTreeMap::<Uuid, Inputs>::new();
+        for (run, key, msg) in inbox::gather_keyed(&self.pool, &part.lease, BATCH_I64).await? {
+            inputs.entry(run).or_default().inbox.push((key, msg));
+        }
+        for (key, kind) in timers::due(&self.pool, &part.lease, BATCH_I64).await? {
+            inputs
+                .entry(key.run_id)
+                .or_default()
+                .timers
+                .push((key, kind));
+        }
+        let again = part
+            .active
+            .iter()
+            .filter(|(_, active)| active.readmit)
+            .map(|(run, _)| run);
+        for run in part.local.keys().chain(part.cold.keys()).chain(again).take(remaining) {
+            inputs.entry(*run).or_default();
+        }
+        let fresh: Vec<_> = inputs
+            .iter()
+            .take(remaining)
+            .filter(|(run, input)| {
+                !part.active.contains_key(run)
+                    && input.inbox.first().is_some_and(|(key, _)| key == "start")
+            })
+            .map(|(&run, _)| run)
+            .collect();
+        if !fresh.is_empty() {
+            recovery::prefetch_starts(&self.pool, part, &fresh).await?;
+        }
+        Ok(inputs)
+    }
+
+    async fn settle(
+        &mut self,
+        part: &mut Partition,
+        run: Uuid,
+        active: Active,
+        mut ready: Ready,
+        views: &mut BTreeMap<String, PolicyView>,
+        pending: &mut Vec<Pending>,
+    ) -> Result<(), sqlx::Error> {
+        if ready.events.is_empty() && ready.recheck.is_empty() && !active.readmit {
+            return self.idle(part, run, active, &ready).await;
+        }
+        self.ensure_view(views, &active.project).await?;
+        let view = views
+            .get_mut(active.project.as_str())
+            .ok_or_else(|| sqlx::Error::Protocol("missing policy view".into()))?;
+        let rejected = std::mem::take(&mut ready.rejected);
+        let position = (active.lease.execution, active.lease.next_seq);
+        let prepared = turn::prepare(active, ready, &self.policy, view, &self.machine).map(|mut item| {
+            item.save.rejected = rejected;
+            item
+        });
+        self.route(part, run, position, prepared, view, pending).await
+    }
+
+    async fn idle(
+        &self,
+        part: &mut Partition,
+        run: Uuid,
+        active: Active,
+        ready: &Ready,
+    ) -> Result<(), sqlx::Error> {
+        part.local.remove(&run);
+        if ready.applied.is_empty()
+            || acknowledge(
+                &self.pool,
+                &part.lease,
+                &active.lease,
+                &ready.applied,
+                &ready.rejected,
+                Vec::new(),
+            )
+            .await?
+        {
+            part.active.insert(run, active);
+        }
+        Ok(())
+    }
+
+    async fn ensure_view(
+        &self,
+        views: &mut BTreeMap<String, PolicyView>,
+        project: &str,
+    ) -> Result<(), sqlx::Error> {
+        if views.contains_key(project) {
+            return Ok(());
+        }
+        let remaining = budget::remaining(&self.pool, project)
+            .await?
+            .map_or(0, |balance| balance.max(0));
+        views.insert(
+            String::from(project),
+            PolicyView {
+                project: String::from(project),
+                approved: true,
+                remaining,
+                capacity: MAX_RUNNING_STEPS,
+            },
+        );
+        Ok(())
+    }
+
+    async fn route(
+        &mut self,
+        part: &mut Partition,
+        run: Uuid,
+        position: (i32, i64),
+        prepared: Result<Pending, sqlx::Error>,
+        view: &mut PolicyView,
+        pending: &mut Vec<Pending>,
+    ) -> Result<(), sqlx::Error> {
+        match prepared {
+            Ok(mut item) if item.save.records.is_empty() => {
+                track_acquiring(&mut item.active, &item.save.scopes)?;
+                if acknowledge(
+                    &self.pool,
+                    &part.lease,
+                    &item.active.lease,
+                    &item.save.applied,
+                    &item.save.rejected,
+                    item.save.scopes,
+                )
+                .await?
+                {
+                    part.active.insert(run, item.active);
+                }
+            }
+            Ok(item) if (0..=view.remaining).contains(&item.save.reserve) => {
+                view.remaining -= item.save.reserve;
+                pending.push(item);
+            }
+            Ok(item) => {
+                self.halt(&item.active.lease).await?;
+                part.local.remove(&run);
+            }
+            Err(sqlx::Error::Protocol(_)) => {
+                if let Some(lease) = runs::view(&self.pool, &part.lease, run).await?
+                    && (lease.execution, lease.next_seq) == position
+                {
+                    self.halt(&lease).await?;
+                }
+                part.local.remove(&run);
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    async fn commit_pending(
+        &mut self,
+        part: &mut Partition,
+        pending: Vec<Pending>,
+    ) -> Result<(usize, bool), sqlx::Error> {
         let mut saved = 0;
         if !pending.is_empty() {
             let batch: Vec<_> = pending
@@ -392,9 +478,6 @@ impl<P: Policy> Owner<P> {
                     part.publish(item).await?;
                 }
             }
-        }
-        if part.cold.is_empty() {
-            children::pump(&self.pool, &part.lease).await?;
         }
         Ok((saved, true))
     }
@@ -454,7 +537,16 @@ impl Inputs {
                 ready.applied.push(msg.id);
                 continue;
             }
-            wire::inbox(active, &key, &msg, &mut ready)?;
+            if let Err(error) = wire::inbox(active, &key, &msg, &mut ready) {
+                let Ok(execution) = u32::try_from(active.lease.execution) else {
+                    return Err(error.into());
+                };
+                let Some(reason) = wire::external_rejection(&key, execution) else {
+                    return Err(error.into());
+                };
+                ready.rejected.push(Rejection { key, reason });
+                ready.applied.push(msg.id);
+            }
         }
         let mut settled = BTreeSet::new();
         for event in &ready.events {
@@ -564,6 +656,7 @@ impl Partition {
             return Ok(());
         }
         assert!(!save.records.is_empty());
+        track_acquiring(&mut active, &save.scopes)?;
         let record_count = i64::try_from(save.records.len())
             .map_err(|_| sqlx::Error::Protocol("workflow sequence overflow".into()))?;
         active.lease.next_seq = active
@@ -606,11 +699,21 @@ impl Partition {
     }
 }
 
+fn track_acquiring(active: &mut Active, scopes: &[Scope]) -> Result<(), sqlx::Error> {
+    for row in scopes.iter().filter(|row| row.state == "acquiring") {
+        let scope = u32::try_from(row.id)
+            .map_err(|_| sqlx::Error::Protocol("invalid workspace scope".into()))?;
+        active.acquiring.insert(scope);
+    }
+    Ok(())
+}
+
 async fn acknowledge(
     pool: &PgPool,
     authority: &ShardLease,
     lease: &Lease,
     ids: &[i64],
+    rejected: &[Rejection],
     scopes: Vec<Scope>,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
@@ -641,6 +744,9 @@ async fn acknowledge(
         Ok(v) => v,
         Err(_) => u64::MAX,
     };
+    if count == expected {
+        rejections::record_in(&mut tx, lease.run_id, lease.execution, rejected).await?;
+    }
     if count != expected
         || (!scopes.is_empty() && !workspaces::reserve_pending(&mut tx, lease, scopes).await?)
         || !shard::fence(&mut tx, authority).await?

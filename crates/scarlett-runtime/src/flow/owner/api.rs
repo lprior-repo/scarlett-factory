@@ -2,11 +2,15 @@ mod answer;
 mod calculation;
 mod diagnostic;
 mod fence;
+mod restart;
+mod suspend;
 
 pub use super::visualization::preview_with_diagnostics;
 pub use answer::answer_execution;
 pub use calculation::PreparedCalculation;
 pub use diagnostic::SourceDiagnostic;
+pub use restart::{Restarted, Stop, restart};
+pub use suspend::{Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions};
 
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -125,16 +129,40 @@ fn encode(event: &Event) -> Result<String, sqlx::Error> {
 }
 
 pub async fn install(pool: &PgPool) -> Result<Vec<i16>, sqlx::Error> {
-    let schema_result = store::schema::install(pool).await;
-    assert!(schema_result.is_ok());
-    let _ = schema_result?;
-    let model_result = steps::model::install(pool).await;
-    assert!(model_result.is_ok());
-    let _ = model_result?;
+    store::schema::install(pool).await?;
+    steps::model::install(pool).await?;
     let shards = store::shard::provision(pool, ENGINE_VERSION).await?;
     assert!(shards.len() <= 64);
     assert!(shards.iter().all(|shard| *shard >= 0));
     Ok(shards)
+}
+
+const REQUIRED_TABLES: [&str; 15] = [
+    "graph",
+    "run",
+    "record",
+    "snapshot",
+    "inbox",
+    "step",
+    "timer",
+    "machine",
+    "scope",
+    "budget",
+    "awakeables",
+    "promises",
+    "model_receipt",
+    "rejection",
+    "rejection_overflow",
+];
+
+pub async fn missing_tables(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT t.name FROM unnest($1::text[]) WITH ORDINALITY AS t(name, n)
+         WHERE to_regclass('flow.' || t.name) IS NULL ORDER BY t.n",
+    )
+    .bind(REQUIRED_TABLES.as_slice())
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn start_yaml(
@@ -318,16 +346,116 @@ pub(super) struct ExecutionLog {
     pub status: Option<String>,
 }
 
-pub(super) async fn read_log(
+fn check_frame(
+    seq: i64,
+    count: i32,
+    decoded: usize,
+    logged: usize,
+    length: i64,
+) -> Result<(), sqlx::Error> {
+    let aligned = integer::<usize>(seq)? == logged;
+    let complete = decoded == integer::<usize>(count)?;
+    if aligned && complete && seq + i64::from(count) <= length {
+        Ok(())
+    } else {
+        Err(invalid("incomplete flow history"))
+    }
+}
+
+fn check_totals(
+    logged: usize,
+    length: i64,
+    total: usize,
+    bytes: i64,
+) -> Result<(), sqlx::Error> {
+    let records = usize::try_from(length).map_err(|_| invalid("incomplete flow history"))?;
+    let size = usize::try_from(bytes).map_err(|_| invalid("incomplete flow history"))?;
+    if logged == records && total == size {
+        Ok(())
+    } else {
+        Err(invalid("incomplete flow history"))
+    }
+}
+
+fn check_first_record(log: &[Record], execution: i32) -> Result<(), sqlx::Error> {
+    if !log.is_empty() {
+        let Some(Record::Host(event)) = log.first() else {
+            return Err(invalid("invalid flow execution"));
+        };
+        assert!(matches!(
+            event,
+            Event::Started { .. } | Event::StartedWithCounts { .. }
+        ));
+        let execution_id = match event {
+            Event::Started { execution, .. } => *execution,
+            Event::StartedWithCounts { execution, .. } => *execution,
+            _ => return Err(invalid("invalid flow execution")),
+        };
+        let execution_u32 = integer::<u32>(execution)?;
+        assert!(execution_id == execution_u32);
+    }
+    Ok(())
+}
+
+type Frames<'a> = futures_util::stream::BoxStream<'a, Result<(i64, i32, Option<Vec<u8>>), sqlx::Error>>;
+
+async fn collect_log(
+    frames: &mut Frames<'_>,
+    length: i64,
+    bytes: i64,
+) -> Result<Vec<Record>, sqlx::Error> {
+    let mut log = Vec::with_capacity(
+        usize::try_from(length).map_err(|_| invalid("invalid flow history bounds"))?,
+    );
+    let mut total = 0;
+    for _ in 0..limits::MAX_LOG_RECORDS {
+        let Some((seq, count, frame)) = frames.try_next().await? else {
+            break;
+        };
+        let frame = frame.ok_or_else(|| invalid("invalid flow history size"))?;
+        total += frame.len();
+        let records = codec::decode(&frame)?;
+        check_frame(seq, count, records.len(), log.len(), length)?;
+        log.extend(
+            records
+                .iter()
+                .map(wire::decode)
+                .collect::<Result<Vec<_>, _>>()?,
+        );
+    }
+    check_totals(log.len(), length, total, bytes)?;
+    Ok(log)
+}
+
+async fn past_totals(
     pool: &PgPool,
     project: &str,
     run: Uuid,
-    requested: Option<i32>,
+    execution: i32,
+) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as::<_, (i64, i64)>(
+            "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
+             FROM flow.record t JOIN flow.run r USING (run_id)
+             WHERE r.run_id=$1 AND r.project_id=$2 AND t.execution=$3 AND t.execution<r.execution
+             GROUP BY t.execution",
+        )
+        .bind(run)
+        .bind(project)
+        .bind(execution)
+        .fetch_one(pool)
+        .await
+}
+
+type LogHeader = (Vec<u8>, i32, i64, i64, String);
+
+async fn log_header(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
     running_only: bool,
-) -> Result<Option<ExecutionLog>, sqlx::Error> {
+) -> Result<Option<LogHeader>, sqlx::Error> {
     let max_workflow_bytes = max_workflow_bytes_i32()?;
     let max_execution = max_execution_i32()?;
-    let Some((graph, current, mut length, mut bytes, status)) =
         sqlx::query_as::<_, (Vec<u8>, i32, i64, i64, String)>(
             "SELECT g.body, r.execution, r.next_seq, r.log_bytes, r.status
          FROM flow.run r
@@ -344,7 +472,19 @@ pub(super) async fn read_log(
         .bind(max_workflow_bytes)
         .bind(max_execution - 1)
         .fetch_optional(pool)
-        .await?
+        .await
+}
+
+pub(super) async fn read_log(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    requested: Option<i32>,
+    running_only: bool,
+) -> Result<Option<ExecutionLog>, sqlx::Error> {
+    let max_execution = max_execution_i32()?;
+    let Some((graph, current, mut length, mut bytes, status)) =
+        log_header(pool, project, run, running_only).await?
     else {
         return Ok(None);
     };
@@ -358,17 +498,7 @@ pub(super) async fn read_log(
         return Ok(None);
     }
     if execution != current {
-        (length, bytes) = sqlx::query_as(
-            "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
-             FROM flow.record t JOIN flow.run r USING (run_id)
-             WHERE r.run_id=$1 AND r.project_id=$2 AND t.execution=$3 AND t.execution<r.execution
-             GROUP BY t.execution",
-        )
-        .bind(run)
-        .bind(project)
-        .bind(execution)
-        .fetch_one(pool)
-        .await?;
+        (length, bytes) = past_totals(pool, project, run, execution).await?;
     }
     let max_records = max_log_records_i64()?;
     let max_bytes = max_log_bytes_i64()?;
@@ -395,48 +525,8 @@ pub(super) async fn read_log(
     .bind(project)
     .bind(execution != current || status != "running")
     .fetch(pool);
-    let mut log = Vec::with_capacity(
-        usize::try_from(length).map_err(|_| invalid("invalid flow history bounds"))?,
-    );
-    let mut total = 0;
-    let mut index = 0;
-    while index < limits::MAX_LOG_RECORDS {
-        let Some((seq, count, frame)) = frames.try_next().await? else {
-            break;
-        };
-        let frame = frame.ok_or_else(|| invalid("invalid flow history size"))?;
-        total += frame.len();
-        let records = codec::decode(&frame)?;
-        let log_len = log.len();
-        let seq_usize = integer::<usize>(seq)?;
-        let count_usize = integer::<usize>(count)?;
-        assert!(seq_usize == log_len);
-        assert!(records.len() == count_usize);
-        assert!(seq + i64::from(count) <= length);
-        for record in records {
-            log.push(wire::decode(&record)?);
-        }
-        index += 1;
-    }
-    let log_len = log.len();
-    assert!(log_len == usize::try_from(length).map_err(|_| invalid("incomplete flow history"))?);
-    assert!(total == usize::try_from(bytes).map_err(|_| invalid("incomplete flow history"))?);
-    if !log.is_empty() {
-        let Some(Record::Host(event)) = log.first() else {
-            return Err(invalid("invalid flow execution"));
-        };
-        assert!(matches!(
-            event,
-            Event::Started { .. } | Event::StartedWithCounts { .. }
-        ));
-        let execution_id = match event {
-            Event::Started { execution, .. } => *execution,
-            Event::StartedWithCounts { execution, .. } => *execution,
-            _ => return Err(invalid("invalid flow execution")),
-        };
-        let execution_u32 = integer::<u32>(execution)?;
-        assert!(execution_id == execution_u32);
-    }
+    let log = collect_log(&mut frames, length, bytes).await?;
+    check_first_record(&log, execution)?;
     Ok(Some(ExecutionLog {
         graph: checked,
         records: log,
@@ -592,7 +682,9 @@ pub async fn recheck(
         return Ok(false);
     }
     let label = format!("external:recheck:{execution}:{request_id}");
-    assert!(label.len() <= 256);
+    if label.len() > 256 {
+        return Err(invalid("invalid review identity"));
+    }
     assert!(label.len() > 0);
     let body =
         serde_json::to_string(&(firing, attempt)).map_err(|_| invalid("invalid review key"))?;
