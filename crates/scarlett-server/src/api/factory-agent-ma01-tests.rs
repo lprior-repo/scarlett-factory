@@ -1,0 +1,225 @@
+use std::error::Error;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, Request, StatusCode, header};
+use replay_db_rs::{ReplayDb, ToolPaths};
+use serde_json::{Value, json};
+use tokio::time::timeout;
+use tower::ServiceExt as _;
+
+use super::LIGHT_PATH;
+use crate::units::factory_scarlett_api_agents::ma01_routes;
+
+struct Fixture {
+    pool: sqlx::PgPool,
+    url: String,
+    _db: ReplayDb,
+}
+
+type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+async fn fixture() -> TestResult<Fixture> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let url = db.url();
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
+    let pool = storage.pool.clone();
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    Ok(Fixture {
+        pool,
+        url,
+        _db: db,
+    })
+}
+
+fn router(fx: &Fixture) -> Router {
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    let runtime = crate::units::DispatchRuntime::new(
+        storage.pool.clone(),
+        tokio::sync::watch::channel(false).1,
+    );
+    crate::units::router(
+        storage.clone(),
+        Arc::default(),
+        Arc::new(tokio::sync::Notify::new()),
+        crate::units::Original::Disabled,
+        runtime,
+    )
+    .merge(
+        ma01_routes::router()
+            .layer(axum::Extension(storage))
+            .with_state::<()>(crate::units::Original::Disabled),
+    )
+}
+
+async fn send(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost");
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(serde_json::to_vec(&value)?)
+        }
+        None => Body::empty(),
+    };
+    let request = builder.body(body)?;
+    let response = timeout(Duration::from_secs(30), router.clone().oneshot(request)).await??;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).map_err(|error| {
+            format!(
+                "{path} ({status}): {error}; {}",
+                String::from_utf8_lossy(&bytes[..bytes.len().min(512)])
+            )
+        })?
+    };
+    Ok((status, body))
+}
+
+async fn create(router: &Router, id: &str, name: &str, auto_publish: bool) -> TestResult<Value> {
+    let (status, body) = send(
+        router,
+        Method::POST,
+        "/api/stored/agents",
+        Some(json!({
+            "id":id,
+            "name":name,
+            "description":"Writes release notes",
+            "instructions":"Write release notes",
+            "metadata":{"team":"release"},
+            "model":{"provider":"openai","name":"gpt-4o-mini"},
+            "autoPublish":auto_publish
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(body)
+}
+
+#[tokio::test]
+async fn partial_list_omits_tool_schemas_and_validates_query() -> TestResult {
+    let fx = fixture().await?;
+    let router = router(&fx);
+    let (status, full) = send(&router, Method::GET, "/api/agents", None).await?;
+    assert_eq!(status, StatusCode::OK, "{full}");
+    let full_tool = full["code-agent"]["tools"]
+        .as_object()
+        .and_then(|tools| tools.values().next())
+        .ok_or("built-in tool missing")?;
+    assert!(full_tool.get("inputSchema").is_some());
+
+    let (status, partial) = send(&router, Method::GET, "/api/agents?partial=true", None).await?;
+    assert_eq!(status, StatusCode::OK, "{partial}");
+    for (id, agent) in partial.as_object().ok_or("agent list must be an object")? {
+        for (tool_id, tool) in agent["tools"]
+            .as_object()
+            .ok_or_else(|| format!("{id} tools must be an object"))?
+        {
+            for field in ["inputSchema", "outputSchema", "requestContextSchema"] {
+                assert!(tool.get(field).is_none(), "{id}/{tool_id}: {field}: {tool}");
+            }
+        }
+    }
+    assert_eq!(partial["code-agent"]["name"], full["code-agent"]["name"]);
+
+    let (status, invalid) = send(&router, Method::GET, "/api/agents?partial[]=x", None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+    assert_eq!(
+        invalid,
+        json!({
+            "error":"Invalid query parameters",
+            "issues":[{"field":"partial","message":"Invalid input: expected string, received array"}]
+        })
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn light_list_uses_exact_fields_latest_versions_and_visible_rows() -> TestResult {
+    let fx = fixture().await?;
+    let router = router(&fx);
+    create(&router, "ma01-light-kit", "Kit", false).await?;
+    let (status, changed) = send(
+        &router,
+        Method::PATCH,
+        "/api/stored/agents/ma01-light-kit",
+        Some(json!({"name":"Kit2"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+
+    sqlx::raw_sql(
+        r#"INSERT INTO scarlett_agents (id,status,"activeVersionId","authorId",visibility,metadata,"createdAt","updatedAt") VALUES
+        ('ma01-light-foreign','published','ma01-light-foreign-v1','another-user','private',null,now(),now()),
+        ('ma01-light-public','published','ma01-light-public-v1','another-user','public',null,now(),now()),
+        ('ma01-light-legacy','published','ma01-light-legacy-v1',null,'private',null,now(),now()),
+        ('ma01-light-empty','published','ma01-light-empty-v1','local','private',null,now(),now());
+        INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt") VALUES
+        ('ma01-light-foreign-v1','ma01-light-foreign',1,'Foreign','x','{}',now()),
+        ('ma01-light-public-v1','ma01-light-public',1,'Public','x','{}',now()),
+        ('ma01-light-legacy-v1','ma01-light-legacy',1,'Legacy','x','{}',now()),
+        ('ma01-light-empty-v1','ma01-light-empty',1,'','x','{}',now());"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, light) = send(&router, Method::GET, LIGHT_PATH, None).await?;
+    assert_eq!(status, StatusCode::OK, "{light}");
+    assert_eq!(
+        light["ma01-light-kit"],
+        json!({
+            "id":"ma01-light-kit",
+            "name":"Kit2",
+            "description":"Writes release notes",
+            "metadata":{"team":"release"}
+        })
+    );
+    assert_eq!(
+        light["code-agent"].as_object().map(|entry| {
+            entry.keys().map(String::as_str).collect::<std::collections::BTreeSet<_>>()
+        }),
+        Some(["description", "id", "name"].into_iter().collect())
+    );
+    assert_eq!(light["ma01-light-public"]["name"], "Public");
+    assert_eq!(light["ma01-light-legacy"]["name"], "Legacy");
+    assert!(light.get("ma01-light-foreign").is_none());
+    assert!(light.get("ma01-light-empty").is_none());
+
+    let (status, full) = send(&router, Method::GET, "/api/agents", None).await?;
+    assert_eq!(status, StatusCode::OK, "{full}");
+    assert!(full.get("ma01-light-kit").is_none());
+    assert!(full.get("ma01-light-public").is_none());
+    assert!(full.get("ma01-light-legacy").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn light_list_route_order_preserves_agent_detail() -> TestResult {
+    let fx = fixture().await?;
+    let router = router(&fx);
+    create(&router, "light", "Light detail", true).await?;
+    let (status, detail) = send(&router, Method::GET, "/api/agents/light", None).await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["name"], "Light detail");
+
+    let (status, light) = send(&router, Method::GET, LIGHT_PATH, None).await?;
+    assert_eq!(status, StatusCode::OK, "{light}");
+    assert_eq!(light["light"]["name"], "Light detail");
+    assert!(light["light"].get("instructions").is_none());
+    Ok(())
+}

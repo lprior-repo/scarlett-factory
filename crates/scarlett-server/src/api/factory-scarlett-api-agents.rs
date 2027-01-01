@@ -10,6 +10,9 @@ use std::sync::OnceLock;
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 #[path = "factory-agent-create-workflow.rs"]
 mod create_workflow;
+#[cfg_attr(not(test), allow(dead_code))]
+#[path = "factory-agent-ma01-routes.rs"]
+pub(super) mod ma01_routes;
 #[path = "factory-agent-direct-inbox.rs"]
 mod direct_inbox;
 #[path = "factory-agent-save-workflow.rs"]
@@ -675,8 +678,17 @@ fn normalized_query(request: &Request) -> serde_json::Map<String, Value> {
         std::collections::BTreeMap::new();
     let mut bracketed: std::collections::BTreeMap<String, serde_json::Map<String, Value>> =
         std::collections::BTreeMap::new();
+    let mut arrays = std::collections::BTreeSet::new();
     let raw = request.uri().query().unwrap_or_default();
     for (key, value) in form_urlencoded::parse(raw.as_bytes()) {
+        if let Some(parent) = key.strip_suffix("[]") {
+            arrays.insert(parent.to_owned());
+            plain
+                .entry(parent.to_owned())
+                .or_default()
+                .push(value.into_owned());
+            continue;
+        }
         match bracket_key(&key) {
             Some((parent, child)) => {
                 bracketed
@@ -695,7 +707,8 @@ fn normalized_query(request: &Request) -> serde_json::Map<String, Value> {
         .into_iter()
         .map(|(key, values)| {
             let value = match <[String; 1]>::try_from(values) {
-                Ok([single]) => Value::String(single),
+                Ok([single]) if !arrays.contains(&key) => Value::String(single),
+                Ok([single]) => Value::Array(vec![Value::String(single)]),
                 Err(values) => Value::Array(values.into_iter().map(Value::String).collect()),
             };
             (key, value)
