@@ -1,7 +1,99 @@
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId};
-use scarlett_flow::yaml;
+use scarlett_flow::engine::{Admission, Choice, Outcome, RunStatus, Status};
+use scarlett_flow::{Command, Event, Out, Record, apply, replay, start, yaml};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::rc::Rc;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+struct Run {
+    started: Vec<(String, Value)>,
+    status: RunStatus,
+    errors: usize,
+}
+
+fn execute(source: &str, input: Value) -> Result<Run, Box<dyn std::error::Error>> {
+    run_checked(yaml::load(source)?, json!({"input": input}))
+}
+
+fn run_checked(
+    checked: scarlett_flow::CheckedGraph,
+    context: Value,
+) -> Result<Run, Box<dyn std::error::Error>> {
+    let mut state = start(checked.clone());
+    let mut events = VecDeque::from([Event::Started {
+        context: Rc::new(context),
+        entry: None,
+        execution: 1,
+        max_executions: 1,
+    }]);
+    let mut out = Out::default();
+    let mut log: Vec<Record> = Vec::new();
+    let mut started = Vec::new();
+    while let Some(event) = events.pop_front() {
+        (state, out) = apply(state, event, out);
+        log.append(&mut out.records);
+        for command in out.commands.drain(..) {
+            match command {
+                Command::Admit { firing, attempt } => events.push_back(Event::Admitted {
+                    firing,
+                    attempt,
+                    decision: Admission::Admit,
+                }),
+                Command::Acquire(scope) => events.push_back(Event::Acquired(scope)),
+                Command::Release(_) | Command::Finish { .. } => {}
+                Command::Start {
+                    firing,
+                    node,
+                    attempt,
+                    config,
+                    ..
+                } => {
+                    let name = state.live().graph().nodes[node.as_usize()].name.clone();
+                    started.push((name, (*config).clone()));
+                    events.push_back(Event::StepStarted { firing, attempt });
+                    events.push_back(Event::Finished {
+                        firing,
+                        attempt,
+                        outcome: Outcome::new(Status::Success, Rc::unwrap_or_clone(config)),
+                    });
+                }
+                Command::Resolve {
+                    firing,
+                    attempt,
+                    groups,
+                    ..
+                } => {
+                    let choices = groups
+                        .into_iter()
+                        .map(|group| Choice {
+                            group: group.group,
+                            edge: group.candidates.first().map(|candidate| candidate.edge),
+                            blocked: false,
+                            draw: None,
+                            reason: None,
+                        })
+                        .collect();
+                    events.push_back(Event::Routed {
+                        firing,
+                        attempt,
+                        choices,
+                    });
+                }
+                other => return Err(format!("unexpected command {other:?}").into()),
+            }
+        }
+    }
+    let replayed = replay(checked, &log).map_err(|error| format!("replay: {error:?}"))?;
+    assert_eq!(state.snapshot()?, replayed.snapshot()?);
+    Ok(Run {
+        started,
+        status: state.status(),
+        errors: state.errors().len(),
+    })
+}
+
 
 fn rejection(source: &str) -> Result<String, Box<dyn std::error::Error>> {
     match yaml::load(source) {
@@ -86,6 +178,33 @@ fn neighbouring_valid_graphs_keep_their_digests() -> TestResult {
     assert_eq!(hex_digest(OMITTED_UNTIL)?, "91c827fd57d36b1775964d72e8d0cfea34cd1e0e060f44ca82395906faa8b777");
     assert_eq!(hex_digest(EXPLICIT_UNTIL)?, "acf8ec26754dc8cdc81e9a84203fd14ed52024c8ce4005ae015be710d8704a61");
     assert_eq!(hex_digest(PLAIN_LOOP)?, "0767afdddc94dec0cfa2df03b421574ee661c1da7b5759dccc22f0dac08c06f7");
+    Ok(())
+}
+
+#[test]
+fn omitted_until_defaults_to_finish_when_the_region_is_valid() -> TestResult {
+    let run = execute(OMITTED_UNTIL, json!([1, 2]))?;
+    assert_eq!(run.status, RunStatus::Success);
+    assert_eq!(run.errors, 0);
+    Ok(())
+}
+
+#[test]
+fn omitted_until_with_unreachable_finish_is_rejected() -> TestResult {
+    let source = OMITTED_UNTIL.replace("finish: sink", "finish: other").replace(
+        "  sink: {step: noop, join: all}\n",
+        "  sink: {step: noop, join: all}\n  other: {step: noop}\n",
+    );
+    let message = rejection(&source)?;
+    assert!(message.contains("InvalidRegion"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn omitted_until_with_finish_on_the_fanout_itself_is_rejected() -> TestResult {
+    let source = OMITTED_UNTIL.replace("finish: sink", "finish: each");
+    let message = rejection(&source)?;
+    assert!(message.contains("InvalidRegion"), "{message}");
     Ok(())
 }
 
