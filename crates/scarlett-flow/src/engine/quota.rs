@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use super::protocol::{Admission, Command, ErrorKind, Event, Out, Outcome, Record, RunStatus};
 use super::State;
+use super::protocol::{Admission, Command, ErrorKind, Event, Out, Outcome, Record, RunStatus};
 use crate::limits::{MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_PAYLOAD_BYTES};
 use serde::Serialize;
 use serde_json::Value;
@@ -11,10 +11,17 @@ use std::rc::Rc;
 const MAX_DEPTH: usize = 64;
 const HOST_WRAPPER_BYTES: usize = b"{\"Host\":}".len();
 const LIMIT_RECORD_BYTES: usize = b"{\"Error\":\"Limit\"}".len();
+const MAX_DRAIN_NODES: usize = 1_048_576;
+
+const _: () = assert!(MAX_DEPTH >= 1 && MAX_DEPTH <= 1024);
+const _: () = assert!(HOST_WRAPPER_BYTES >= 1 && HOST_WRAPPER_BYTES <= 1024);
+const _: () = assert!(LIMIT_RECORD_BYTES >= 1 && LIMIT_RECORD_BYTES <= 1024);
+const _: () = assert!(MAX_DRAIN_NODES >= 1);
 
 struct Counter {
     bytes: usize,
 }
+
 impl Write for Counter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.bytes = self
@@ -23,6 +30,7 @@ impl Write for Counter {
             .ok_or_else(|| io::Error::other("serialized size overflow"))?;
         Ok(bytes.len())
     }
+
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -32,32 +40,61 @@ fn value_depth(value: &Value, depth: usize) -> bool {
     within_depth(value, MAX_DEPTH.saturating_sub(depth))
 }
 
-fn within_depth(value: &Value, remaining: usize) -> bool {
-    match value {
-        Value::Array(values) => values
-            .iter()
-            .all(|item| remaining > 0 && within_depth(item, remaining - 1)),
-        Value::Object(values) => values
-            .values()
-            .all(|item| remaining > 0 && within_depth(item, remaining - 1)),
-        _ => true,
+fn push_children<'a>(current: &'a Value, depth: usize, stack: &mut Vec<(&'a Value, usize)>) {
+    match current {
+        Value::Array(values) => {
+            for item in values {
+                stack.push((item, depth + 1));
+            }
+        }
+        Value::Object(values) => {
+            for item in values.values() {
+                stack.push((item, depth + 1));
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
 
-fn generated_depth(value: &Value) -> usize {
-    match value {
-        Value::Array(values) => values.iter().map(generated_depth).max(),
-        Value::Object(values) => values.values().map(generated_depth).max(),
-        _ => None,
+fn within_depth(value: &Value, remaining: usize) -> bool {
+    let mut stack: Vec<(&Value, usize)> = Vec::new();
+    stack.push((value, 0));
+    while let Some((current, depth)) = stack.pop() {
+        if matches!(current, Value::Array(_) | Value::Object(_)) {
+            if depth >= remaining {
+                return false;
+            }
+            push_children(current, depth, &mut stack);
+        }
     }
-    .map_or(0, |depth| depth + 1)
+    true
+}
+
+fn generated_depth(value: &Value) -> usize {
+    let mut max_depth = 0usize;
+    let mut stack: Vec<(&Value, usize)> = Vec::new();
+    stack.push((value, 1));
+    while let Some((current, depth)) = stack.pop() {
+        if matches!(current, Value::Array(_) | Value::Object(_)) {
+            if depth > max_depth {
+                max_depth = depth;
+            }
+            if depth < MAX_DEPTH {
+                push_children(current, depth, &mut stack);
+            }
+        }
+    }
+    max_depth
 }
 
 fn engine_payload(record: &Record) -> Option<&Value> {
     match record {
         Record::Emitted { token, .. } => Some(&token.payload),
         Record::Expanded { items, .. } => Some(items),
-        _ => None,
+        Record::Host(_) => None,
+        Record::Applied { .. } => None,
+        Record::FailFast(_) => None,
+        Record::Error(_) => None,
     }
 }
 
@@ -81,8 +118,10 @@ pub(crate) fn replay_input(state: &State, record: &Record, expected: Option<&Rec
 fn outcome_depth(outcome: &Outcome, depth: usize) -> bool {
     let mut current = Some((outcome, depth));
     while let Some((current_outcome, current_depth)) = current {
-        if current_depth > MAX_DEPTH
-            || !value_depth(&current_outcome.output, current_depth)
+        if current_depth > MAX_DEPTH {
+            return false;
+        }
+        if !value_depth(&current_outcome.output, current_depth)
             || !current_outcome
                 .kv
                 .values()
@@ -113,6 +152,7 @@ pub(super) fn size<T: Serialize>(value: &T) -> Option<usize> {
     serde_json::to_writer(&mut counter, value).ok()?;
     Some(counter.bytes)
 }
+
 fn values_ok(event: &Event) -> bool {
     match event {
         Event::Started { context, .. } => value_depth(context, 0),
@@ -134,10 +174,15 @@ pub(super) fn admit(_state: &State, event: &Event) -> Option<usize> {
             return None;
         }
     }
-    values_ok(event)
-        .then(|| size(event))
-        .flatten()
-        .filter(|bytes| *bytes <= MAX_PAYLOAD_BYTES)
+    if !values_ok(event) {
+        return None;
+    }
+    let bytes = size(event)?;
+    if bytes <= MAX_PAYLOAD_BYTES {
+        Some(bytes)
+    } else {
+        None
+    }
 }
 
 enum Drain {
@@ -146,15 +191,19 @@ enum Drain {
     Object(serde_json::map::IntoIter),
 }
 
+fn drain_scalar(value: Value, pending: &mut Vec<Drain>) {
+    match value {
+        Value::Array(values) => pending.push(Drain::Array(values.into_iter())),
+        Value::Object(values) => pending.push(Drain::Object(values.into_iter())),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
 fn discard_value(value: Value, pending: &mut Vec<Drain>) {
     pending.push(Drain::Value(value));
     while let Some(item) = pending.pop() {
         match item {
-            Drain::Value(value) => match value {
-                Value::Array(values) => pending.push(Drain::Array(values.into_iter())),
-                Value::Object(values) => pending.push(Drain::Object(values.into_iter())),
-                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-            },
+            Drain::Value(value) => drain_scalar(value, pending),
             Drain::Array(mut values) => {
                 if let Some(value) = values.next() {
                     pending.push(Drain::Array(values));
@@ -167,6 +216,29 @@ fn discard_value(value: Value, pending: &mut Vec<Drain>) {
                     pending.push(Drain::Value(value));
                 }
             }
+        }
+    }
+}
+
+fn discard_outcome(outcome: &mut Outcome, pending: &mut Vec<Drain>) {
+    let output = std::mem::replace(&mut outcome.output, Rc::new(Value::Null));
+    if let Some(value) = Rc::into_inner(output) {
+        discard_value(value, pending);
+    }
+    let kv = std::mem::take(&mut outcome.kv);
+    for value in kv.into_values() {
+        discard_value(value, pending);
+    }
+    let metrics = std::mem::take(&mut outcome.metrics);
+    for (_, value) in metrics {
+        discard_value(value, pending);
+    }
+    let Some(splice) = std::mem::take(&mut outcome.splice) else {
+        return;
+    };
+    for node in splice.pieces.into_iter().flat_map(|piece| piece.nodes) {
+        if let Some(value) = Rc::into_inner(node.config) {
+            discard_value(value, pending);
         }
     }
 }
@@ -187,22 +259,7 @@ pub(super) fn discard(event: Event) {
             ..
         }
         | Event::Finished { mut outcome, .. } => loop {
-            if let Some(value) = Rc::into_inner(outcome.output) {
-                discard_value(value, &mut pending);
-            }
-            for value in outcome.kv.into_values() {
-                discard_value(value, &mut pending);
-            }
-            for (_, value) in outcome.metrics {
-                discard_value(value, &mut pending);
-            }
-            if let Some(splice) = outcome.splice {
-                for node in splice.pieces.into_iter().flat_map(|piece| piece.nodes) {
-                    if let Some(value) = Rc::into_inner(node.config) {
-                        discard_value(value, &mut pending);
-                    }
-                }
-            }
+            discard_outcome(&mut outcome, &mut pending);
             let Some(original) = outcome.original else {
                 break;
             };
@@ -220,53 +277,68 @@ fn record_size(record: &Record, accepted: Option<usize>) -> Option<usize> {
     }
 }
 
-pub(super) fn account(state: &mut State, out: &mut Out, accepted: Option<usize>) {
-    let limit_record = Record::Error(ErrorKind::Limit);
-    let limit_bytes = LIMIT_RECORD_BYTES;
+fn measure_records(out: &Out, accepted: Option<usize>) -> (usize, usize, bool) {
     let mut bytes = 0usize;
-    let valid = out
-        .records
-        .iter()
-        .enumerate()
-        .try_for_each(|(index, record)| {
-            let record_bytes = record_size(record, accepted.filter(|_| index == 0)).ok_or(())?;
-            bytes = bytes.checked_add(record_bytes).ok_or(())?;
-            Ok::<(), ()>(())
-        })
-        .is_ok();
-    let count = out.records.len();
-    let fits = valid
-        && super::guards::fits(state.log_count, count, MAX_LOG_RECORDS)
-        && super::guards::fits(state.log_bytes, bytes, MAX_LOG_BYTES);
-    let fits_reserved = if state.finished() {
-        valid && fits
-    } else {
-        let reserve_bytes = MAX_PAYLOAD_BYTES
-            .checked_add(HOST_WRAPPER_BYTES)
-            .and_then(|value| value.checked_add(LIMIT_RECORD_BYTES));
-        valid
-            && reserve_bytes.is_some_and(|reserve| {
-                state
-                    .log_count
-                    .checked_add(count)
-                    .is_some_and(|end| end <= MAX_LOG_RECORDS.saturating_sub(2))
-                    && state
-                        .log_bytes
-                        .checked_add(bytes)
-                        .is_some_and(|end| end <= MAX_LOG_BYTES.saturating_sub(reserve))
-            })
-    };
-    if fits_reserved {
-        state.log_count += count;
-        state.log_bytes += bytes;
-        state.commit_growth();
-        return;
+    let mut valid = true;
+    let mut index = 0usize;
+    while index < out.records.len() {
+        let Some(record) = out.records.get(index) else {
+            valid = false;
+            break;
+        };
+        let record_bytes = match record_size(record, accepted.filter(|_| index == 0)) {
+            Some(record_bytes) => record_bytes,
+            None => {
+                valid = false;
+                break;
+            }
+        };
+        let Some(next_bytes) = bytes.checked_add(record_bytes) else {
+            valid = false;
+            break;
+        };
+        bytes = next_bytes;
+        index += 1;
     }
-    state.rollback_growth();
-    let had_finish = out
-        .commands
-        .iter()
-        .any(|command| matches!(command, Command::Finish { .. }));
+    (out.records.len(), bytes, valid)
+}
+
+fn fits_reserved(state: &State, count: usize, bytes: usize, valid: bool) -> bool {
+    if !valid {
+        return false;
+    }
+    if state.finished() {
+        return super::guards::fits(state.log_count, count, MAX_LOG_RECORDS)
+            && super::guards::fits(state.log_bytes, bytes, MAX_LOG_BYTES);
+    }
+    let reserve_bytes = MAX_PAYLOAD_BYTES
+        .checked_add(HOST_WRAPPER_BYTES)
+        .and_then(|value| value.checked_add(LIMIT_RECORD_BYTES));
+    reserve_bytes.is_some_and(|reserve| {
+        state
+            .log_count
+            .checked_add(count)
+            .is_some_and(|end| end <= MAX_LOG_RECORDS.saturating_sub(2))
+            && state
+                .log_bytes
+                .checked_add(bytes)
+                .is_some_and(|end| end <= MAX_LOG_BYTES.saturating_sub(reserve))
+    })
+}
+
+fn commit_fits(state: &mut State, count: usize, bytes: usize) {
+    let Some(next_count) = state.log_count.checked_add(count) else {
+        return;
+    };
+    let Some(next_bytes) = state.log_bytes.checked_add(bytes) else {
+        return;
+    };
+    state.log_count = next_count;
+    state.log_bytes = next_bytes;
+    state.commit_growth();
+}
+
+fn clear_finished_turn(state: &mut State, out: &mut Out, had_finish: bool) -> bool {
     if state.finished() && !had_finish {
         let turn_errors = out
             .records
@@ -278,15 +350,144 @@ pub(super) fn account(state: &mut State, out: &mut Out, accepted: Option<usize>)
             .truncate(state.errors.len().saturating_sub(turn_errors));
         out.records.clear();
         out.commands.clear();
+        return true;
+    }
+    false
+}
+
+fn kill_running_firings(
+    state: &mut State,
+    started_this_turn: &[crate::ids::FiringId],
+) -> Vec<crate::ids::FiringId> {
+    let firing_count = state.firings.len();
+    let mut killed = Vec::new();
+    let mut index = 0usize;
+    while index < firing_count {
+        let Some(id) = u32::try_from(index + 1).ok().map(crate::ids::FiringId::new) else {
+            index += 1;
+            continue;
+        };
+        let running = state
+            .firing(id)
+            .is_some_and(|firing| firing.stage == super::state::Stage::Running);
+        if running && !started_this_turn.contains(&id) {
+            if let Some(firing) = state.firing_mut(id) {
+                firing.killed = true;
+                firing.cancelled = true;
+            }
+            killed.push(id);
+        }
+        super::state::close(state, id);
+        index += 1;
+    }
+    killed
+}
+
+fn release_acquired_scopes(state: &mut State, acquired_scopes: &[crate::ids::ScopeId]) {
+    for scope in acquired_scopes {
+        if let Some(held) = state.held.get_mut(scope.as_usize()) {
+            *held = false;
+        }
+    }
+}
+
+fn release_held_scopes(state: &mut State, out: &mut Out) {
+    let mut index = 0usize;
+    while index < state.held.len() {
+        if state.held[index] {
+            state.held[index] = false;
+            let Ok(raw) = u32::try_from(index) else {
+                index += 1;
+                continue;
+            };
+            let scope = crate::ids::ScopeId::new(raw);
+            out.commands.push(Command::Release(scope));
+        }
+        index += 1;
+    }
+}
+
+fn never_ran(state: &mut State) -> Vec<crate::ids::NodeId> {
+    state
+        .slots
+        .iter()
+        .enumerate()
+        .filter_map(|(index, slot)| {
+            let node_id = u32::try_from(index).ok().map(crate::ids::NodeId::new)?;
+            (slot.result.is_none() && state.live.active(node_id)).then_some(node_id)
+        })
+        .collect()
+}
+
+fn finish_terminal(state: &mut State, out: &mut Out, had_finish: bool) {
+    if !state.finished() || had_finish {
+        let status = if state.root_cancel || state.root_kill {
+            RunStatus::Cancelled
+        } else {
+            RunStatus::Failed
+        };
+        state.status = status;
+        state.phase = super::state::Phase::Finished;
+        state.restart = None;
+        state.errors.push(ErrorKind::Limit);
+        out.commands.push(Command::Finish {
+            status,
+            restart: None,
+            never_ran: never_ran(state),
+        });
+    }
+}
+
+fn started_this_turn(out: &Out) -> Vec<crate::ids::FiringId> {
+    out.commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Start { firing, .. } => Some(*firing),
+            _ => None,
+        })
+        .collect()
+}
+
+fn acquired_scopes(out: &Out) -> Vec<crate::ids::ScopeId> {
+    out.commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Acquire(scope) => Some(*scope),
+            _ => None,
+        })
+        .collect()
+}
+
+fn discard_turn_controls(out: &mut Out, acquired_scopes: &[crate::ids::ScopeId]) {
+    out.commands.retain(|command| match command {
+        Command::Release(scope) => !acquired_scopes.iter().any(|acquired| acquired == scope),
+        _ => false,
+    });
+}
+
+fn push_kill_commands(out: &mut Out, killed: &[crate::ids::FiringId]) {
+    for firing in killed {
+        out.commands.push(Command::Control {
+            firing: *firing,
+            control: super::protocol::Control::Kill,
+        });
+    }
+}
+
+fn replace_terminal(state: &mut State, out: &mut Out, accepted: Option<usize>, had_finish: bool) {
+    if clear_finished_turn(state, out, had_finish) {
         return;
     }
     if out.records.is_empty() {
         return;
     }
-    let Some(host_bytes) = record_size(&out.records[0], accepted) else {
+    let Some(first_record) = out.records.first() else {
         return;
     };
-    let Some(retained_bytes) = host_bytes.checked_add(limit_bytes) else {
+    let Some(host_bytes) = record_size(first_record, accepted) else {
+        return;
+    };
+    let Some(retained_bytes) = host_bytes.checked_add(LIMIT_RECORD_BYTES) else {
         return;
     };
     if !super::guards::fits(state.log_count, 2, MAX_LOG_RECORDS)
@@ -302,92 +503,45 @@ pub(super) fn account(state: &mut State, out: &mut Out, accepted: Option<usize>)
     state
         .errors
         .truncate(state.errors.len().saturating_sub(turn_errors));
-    let started_this_turn = out
-        .commands
-        .iter()
-        .filter_map(|command| match command {
-            Command::Start { firing, .. } => Some(*firing),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let firing_count = state.firings.len();
-    let mut killed = Vec::new();
-    for index in 0..firing_count {
-        let id = crate::ids::FiringId::new((index as u32).saturating_add(1));
-        let running = state
-            .firing(id)
-            .is_some_and(|firing| firing.stage == super::state::Stage::Running);
-        if running && !started_this_turn.contains(&id) {
-            if let Some(firing) = state.firing_mut(id) {
-                firing.killed = true;
-                firing.cancelled = true;
-            }
-            killed.push(id);
-        }
-        super::state::close(state, id);
-    }
+    let started = started_this_turn(out);
+    let killed = kill_running_firings(state, &started);
     state.additions.clear();
     state.parked.clear();
     state.queue.clear();
     out.records.truncate(1);
-    out.records.push(limit_record);
-    let acquired_scopes = out
+    out.records.push(Record::Error(ErrorKind::Limit));
+    let acquired = acquired_scopes(out);
+    release_acquired_scopes(state, &acquired);
+    discard_turn_controls(out, &acquired);
+    push_kill_commands(out, &killed);
+    release_held_scopes(state, out);
+    finish_terminal(state, out, had_finish);
+    let Some(next_count) = state.log_count.checked_add(2) else {
+        return;
+    };
+    let Some(next_bytes) = state.log_bytes.checked_add(retained_bytes) else {
+        return;
+    };
+    state.log_count = next_count;
+    state.log_bytes = next_bytes;
+}
+
+fn account_inner(state: &mut State, out: &mut Out, accepted: Option<usize>) {
+    let (count, bytes, valid) = measure_records(out, accepted);
+    if fits_reserved(state, count, bytes, valid) {
+        commit_fits(state, count, bytes);
+        return;
+    }
+    state.rollback_growth();
+    let had_finish = out
         .commands
         .iter()
-        .filter_map(|command| match command {
-            Command::Acquire(scope) => Some(*scope),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    for scope in &acquired_scopes {
-        if let Some(held) = state.held.get_mut(scope.as_usize()) {
-            *held = false;
-        }
-    }
-    out.commands.retain(|command| match command {
-        Command::Release(scope) => !acquired_scopes.iter().any(|acquired| acquired == scope),
-        _ => false,
-    });
-    for firing in &killed {
-        out.commands.push(Command::Control {
-            firing: *firing,
-            control: super::protocol::Control::Kill,
-        });
-    }
-    for (index, held) in state.held.iter_mut().enumerate() {
-        if *held {
-            *held = false;
-            out.commands
-                .push(Command::Release(crate::ids::ScopeId::new(index as u32)));
-        }
-    }
-    if !state.finished() || had_finish {
-        let status = if state.root_cancel || state.root_kill {
-            RunStatus::Cancelled
-        } else {
-            RunStatus::Failed
-        };
-        state.status = status;
-        state.phase = super::state::Phase::Finished;
-        state.restart = None;
-        state.errors.push(ErrorKind::Limit);
-        out.commands.push(Command::Finish {
-            status,
-            restart: None,
-            never_ran: state
-                .slots
-                .iter()
-                .enumerate()
-                .filter_map(|(index, slot)| {
-                    (slot.result.is_none()
-                        && state.live.active(crate::ids::NodeId::new(index as u32)))
-                    .then_some(crate::ids::NodeId::new(index as u32))
-                })
-                .collect(),
-        });
-    }
-    state.log_count += 2;
-    state.log_bytes += retained_bytes;
+        .any(|command| matches!(command, Command::Finish { .. }));
+    replace_terminal(state, out, accepted, had_finish);
+}
+
+pub(super) fn account(state: &mut State, out: &mut Out, accepted: Option<usize>) {
+    account_inner(state, out, accepted);
 }
 
 #[cfg(test)]
@@ -402,12 +556,17 @@ mod tests {
 
         let graph = || {
             let mut root = Node::new("root");
-            root.groups = (0..3).map(|id| Group::first(vec![EdgeId::new(id)])).collect();
+            root.groups = (0..3)
+                .map(|id| Group::first(vec![EdgeId::new(id)]))
+                .collect();
             let mut first = Node::new("first");
             let mut second = Node::new("second");
             for fan in [&mut first, &mut second] {
                 fan.join = Join::Any;
-                fan.fanout = Some(Fanout { items: "[1]".into(), ..Fanout::default() });
+                fan.fanout = Some(Fanout {
+                    items: "[1]".into(),
+                    ..Fanout::default()
+                });
             }
             let mut skip = Node::new("skip");
             skip.condition = Some("false".into());
@@ -415,32 +574,71 @@ mod tests {
             crate::check(Graph {
                 entries: vec![NodeId::new(0)],
                 nodes: vec![root, first, skip, second],
-                edges: [(0, 1), (0, 2), (0, 3), (2, 3)].into_iter().enumerate()
-                    .map(|(id, (from, to))| Edge::new(EdgeId::new(id as u32), NodeId::new(from), NodeId::new(to)))
+                edges: [(0, 1), (0, 2), (0, 3), (2, 3)]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(id, (from, to))| {
+                        let edge_id = u32::try_from(id).ok().map(crate::ids::EdgeId::new);
+                        let from_id = u32::try_from(from).ok().map(crate::ids::NodeId::new);
+                        let to_id = u32::try_from(to).ok().map(crate::ids::NodeId::new);
+                        match (edge_id, from_id, to_id) {
+                            (Some(edge_id), Some(from_id), Some(to_id)) => {
+                                Edge::new(edge_id, from_id, to_id)
+                            }
+                            _ => unreachable!(),
+                        }
+                    })
                     .collect(),
                 params: Default::default(),
                 env: Default::default(),
                 ..Graph::default()
-            }).map_err(|issues| format!("{issues:?}"))
+            })
+            .map_err(|issues| format!("{issues:?}"))
         };
         let mut state = start(graph()?);
         let firing = FiringId::new(1);
         let mut out = Out::default();
         for event in [
             Event::default(),
-            Event::Admitted { firing: None, attempt: 0, decision: Admission::Admit },
-            Event::Admitted { firing: Some(firing), attempt: 1, decision: Admission::Admit },
+            Event::Admitted {
+                firing: None,
+                attempt: 0,
+                decision: Admission::Admit,
+            },
+            Event::Admitted {
+                firing: Some(firing),
+                attempt: 1,
+                decision: Admission::Admit,
+            },
             Event::StepStarted { firing, attempt: 1 },
-            Event::Finished { firing, attempt: 1, outcome: Outcome::new(super::super::Status::Success, Value::Null) },
+            Event::Finished {
+                firing,
+                attempt: 1,
+                outcome: Outcome::new(super::super::Status::Success, Value::Null),
+            },
         ] {
             (state, out) = apply(state, event, out);
         }
         state.log_count = MAX_LOG_RECORDS - 3;
         state.log_bytes = MAX_LOG_RECORDS;
-        let choices = (0..3).map(|group| Choice {
-            group, edge: Some(EdgeId::new(group)), draw: None, reason: None, blocked: false,
-        }).collect();
-        let (state, _) = apply(state, Event::Routed { firing, attempt: 1, choices }, out);
+        let choices = (0..3)
+            .map(|group| Choice {
+                group,
+                edge: Some(EdgeId::new(group)),
+                draw: None,
+                reason: None,
+                blocked: false,
+            })
+            .collect();
+        let (state, _) = apply(
+            state,
+            Event::Routed {
+                firing,
+                attempt: 1,
+                choices,
+            },
+            out,
+        );
         assert_eq!(state.errors(), &[ErrorKind::Limit]);
         let bytes = state.snapshot().map_err(|error| error.to_string())?;
         let restored = State::restore(graph()?, &bytes).map_err(|error| error.to_string())?;
@@ -464,19 +662,29 @@ mod tests {
                 params: Default::default(),
                 env: Default::default(),
                 ..Graph::default()
-            }).map_err(|issues| format!("{issues:?}"))?;
+            })
+            .map_err(|issues| format!("{issues:?}"))?;
             let firing = FiringId::new(1);
             let mut state = start(graph);
             let mut out = Out::default();
             for event in [
                 Event::default(),
-                Event::Admitted { firing: None, attempt: 0, decision: Admission::Admit },
-                Event::Admitted { firing: Some(firing), attempt: 1, decision: Admission::Admit },
+                Event::Admitted {
+                    firing: None,
+                    attempt: 0,
+                    decision: Admission::Admit,
+                },
+                Event::Admitted {
+                    firing: Some(firing),
+                    attempt: 1,
+                    decision: Admission::Admit,
+                },
                 Event::StepStarted { firing, attempt: 1 },
             ] {
                 (state, out) = apply(state, event, out);
             }
             state.log_count = MAX_LOG_RECORDS - 2;
+            state.log_bytes = state.log_bytes.max(state.log_count);
             (state, out) = apply(state, stop, out);
             assert!(state.finished());
             assert_eq!(state.log_count, MAX_LOG_RECORDS);
@@ -487,8 +695,10 @@ mod tests {
                 Command::Finish { status: RunStatus::Cancelled, .. },
             ] if *id == firing));
             let late = [Record::Host(Event::default())];
-            assert!(matches!(crate::catch_up(state, &late),
-                Err(crate::ReplayMismatch::SuppressedHost { index: 0 })));
+            assert!(matches!(
+                crate::catch_up(state, &late),
+                Err(crate::ReplayMismatch::SuppressedHost { index: 0 })
+            ));
         }
         Ok(())
     }

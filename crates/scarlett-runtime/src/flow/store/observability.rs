@@ -26,6 +26,10 @@ impl Metrics {
         }
         let mut live_unsupported = live_unsupported;
         live_unsupported.sort_unstable_by_key(|(version, _)| *version);
+        assert!(waiting.is_sorted_by_key(|(shard, _)| *shard));
+        assert!(queue_age_ms.is_sorted_by(|left, right| left.0 <= right.0));
+        assert!(queue_age_ms.iter().all(|(_, age)| *age >= 0));
+        assert!(live_unsupported.is_sorted_by_key(|(version, _)| *version));
         Self {
             waiting,
             queue_age_ms,
@@ -89,9 +93,17 @@ pub async fn unsupported(pool: &PgPool, supported: &[i32]) -> Result<Vec<(i32, i
     .bind(supported)
     .fetch_all(pool)
     .await?;
-    rows.into_iter()
-        .map(|row| Ok((row.try_get("engine_version")?, row.try_get("runs")?)))
-        .collect()
+    let mut results = Vec::with_capacity(rows.len());
+    for row in rows {
+        results.push((row.try_get("engine_version")?, row.try_get("runs")?));
+    }
+    assert!(results.is_sorted_by_key(|(version, _)| *version));
+    assert!(
+        results
+            .iter()
+            .all(|(version, _)| !supported.contains(version))
+    );
+    Ok(results)
 }
 
 pub async fn sample(pool: &PgPool) -> Result<Metrics, sqlx::Error> {
@@ -116,7 +128,7 @@ pub async fn sample(pool: &PgPool) -> Result<Metrics, sqlx::Error> {
     )
     .fetch_all(pool)
     .await?;
-    let mut queue_age_ms = Vec::with_capacity(queue_rows.len());
+    let mut queue_age_ms: Vec<(String, i64)> = Vec::with_capacity(queue_rows.len());
     for row in queue_rows {
         queue_age_ms.push((row.try_get("queue")?, row.try_get("age_ms")?));
     }
@@ -127,6 +139,9 @@ pub async fn sample(pool: &PgPool) -> Result<Metrics, sqlx::Error> {
     .fetch_one(pool)
     .await?;
 
+    assert!(waiting.is_sorted_by_key(|(shard, _)| *shard));
+    assert!(queue_age_ms.is_sorted_by(|left, right| left.0 <= right.0));
+    assert!(queue_age_ms.iter().all(|(_, age)| *age >= 0));
     Ok(Metrics {
         waiting,
         queue_age_ms,
@@ -138,6 +153,17 @@ pub async fn sample(pool: &PgPool) -> Result<Metrics, sqlx::Error> {
 pub async fn sample_with(pool: &PgPool, supported: &[i32]) -> Result<Metrics, sqlx::Error> {
     let mut metrics = sample(pool).await?;
     metrics.live_unsupported = unsupported(pool, supported).await?;
+    assert!(
+        metrics
+            .live_unsupported
+            .is_sorted_by_key(|(version, _)| *version)
+    );
+    assert!(
+        metrics
+            .live_unsupported
+            .iter()
+            .all(|(version, _)| !supported.contains(version))
+    );
     Ok(metrics)
 }
 
@@ -195,7 +221,10 @@ mod tests {
             vec![(7, 2), (3, 1)],
         );
         assert_eq!(metrics.waiting, vec![(1, 3), (2, 1), (2, 4)]);
-        assert_eq!(metrics.queue_age_ms, vec![("cpu".to_owned(), 0), ("model".to_owned(), 11_000)]);
+        assert_eq!(
+            metrics.queue_age_ms,
+            vec![("cpu".to_owned(), 0), ("model".to_owned(), 11_000)]
+        );
         assert_eq!(metrics.halted, 1);
         assert_eq!(metrics.live_unsupported, vec![(3, 1), (7, 2)]);
     }

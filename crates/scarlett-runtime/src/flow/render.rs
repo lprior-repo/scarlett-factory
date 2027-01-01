@@ -10,13 +10,16 @@ struct JsonOut<'a> {
 
 fn duration(ms: i64) -> String {
     let secs = ms.max(0) / 1000;
-    if secs < 60 {
+    assert!(secs >= 0);
+    let out = if secs < 60 {
         format!("{secs}s")
     } else if secs < 3600 {
         format!("{}m {}s", secs / 60, secs % 60)
     } else {
         format!("{}h {}m", secs / 3600, (secs % 3600) / 60)
-    }
+    };
+    assert!(!out.is_empty());
+    out
 }
 
 fn opt_duration(ms: Option<i64>) -> String {
@@ -24,17 +27,22 @@ fn opt_duration(ms: Option<i64>) -> String {
 }
 
 fn instant(ms: i64) -> String {
-    DateTime::from_timestamp_millis(ms)
-        .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true))
-        .unwrap_or_else(|| "n/a".to_owned())
+    let out = match DateTime::from_timestamp_millis(ms) {
+        Some(t) => t.to_rfc3339_opts(SecondsFormat::Secs, true),
+        None => "n/a".to_owned(),
+    };
+    assert!(!out.is_empty());
+    out
 }
 
 fn kind_name(kind: PhaseKind) -> &'static str {
-    match kind {
+    let name = match kind {
         PhaseKind::Resting => "resting",
         PhaseKind::Working => "working",
         PhaseKind::Terminal => "terminal",
-    }
+    };
+    assert!(!name.is_empty());
+    name
 }
 
 fn runs_block(runs: &RunFlow) -> String {
@@ -49,7 +57,7 @@ fn runs_block(runs: &RunFlow) -> String {
             )
         },
     );
-    format!(
+    let out = format!(
         "{:<13}{} started: {} complete, {} error, {} interrupted, {} unknown, {} running\n{:<13}{}\n",
         "runs",
         runs.started,
@@ -60,7 +68,10 @@ fn runs_block(runs: &RunFlow) -> String {
         runs.running,
         "run success",
         success
-    )
+    );
+    assert!(out.starts_with("runs"));
+    assert!(out.ends_with('\n'));
+    out
 }
 
 fn board_block(board: &BoardFlow) -> String {
@@ -104,13 +115,15 @@ fn board_block(board: &BoardFlow) -> String {
         .map_or_else(|| "n/a".to_owned(), |c| format!("{c} (most time in flow)"));
     out.push_str(&format!("{:<13}{}\n", "constraint", constraint));
     out.push('\n');
-    let width = board
+    let width = match board
         .phases
         .iter()
         .map(|p| p.key.chars().count().saturating_add(2))
         .max()
-        .unwrap_or(0)
-        .max(12);
+    {
+        Some(width) => width.max(12),
+        None => 12,
+    };
     out.push_str(&format!(
         "{:<width$}{:<10}{:>4}  {:<10}  {}\n",
         "phase", "kind", "load", "dwell", "in flow"
@@ -125,13 +138,20 @@ fn board_block(board: &BoardFlow) -> String {
             duration(p.flow_dwell_ms)
         ));
     }
+    assert!(out.ends_with('\n'));
+    assert!(!out.is_empty());
     out
 }
 
 pub fn render(report: &FlowReport, malformed: &[String], json: bool) -> String {
     if json {
         let out = JsonOut { report, malformed };
-        return serde_json::to_string_pretty(&out).unwrap_or_default();
+        let rendered = match serde_json::to_string_pretty(&out) {
+            Ok(rendered) => rendered,
+            Err(_) => String::new(),
+        };
+        assert!(!rendered.is_empty());
+        return rendered;
     }
     let mut out = format!(
         "Flow report  {} .. {}\n",
@@ -162,5 +182,7 @@ pub fn render(report: &FlowReport, malformed: &[String], json: bool) -> String {
             malformed.join(", ")
         ));
     }
+    assert!(!out.is_empty());
+    assert!(out.starts_with("Flow report"));
     out
 }

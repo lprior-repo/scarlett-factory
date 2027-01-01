@@ -2,9 +2,13 @@ use std::fmt::Write;
 
 use scarlett_runtime::flow::{
     owner::{self, Owner, StandardPolicy},
-    store::{recovery, types::StepKey},
+    store::{
+        recovery, snapshots,
+        types::{Lease, StepKey},
+    },
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -85,6 +89,86 @@ async fn evidence(pool: &PgPool, run: Uuid) -> Test<(Value, Value)> {
     Ok((report["timeline"].take(), report["outcomes"].take()))
 }
 
+async fn snapshot_checksum(
+    pool: &PgPool,
+    lease: &Lease,
+    snapshot: &snapshots::Snapshot,
+) -> Test<Vec<u8>> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"scarlett.flow.snapshot.v2\0");
+    hasher.update(lease.run_id.as_bytes());
+    hasher.update(lease.execution.to_be_bytes());
+    hasher.update(lease.version.to_be_bytes());
+    hasher.update(u64::try_from(lease.digest.len())?.to_be_bytes());
+    hasher.update(&lease.digest);
+    hasher.update(snapshot.next_seq.to_be_bytes());
+    hasher.update(snapshot.log_bytes.to_be_bytes());
+    let frames: Vec<(i64, i32, Vec<u8>)> = sqlx::query_as(
+        "SELECT first_seq, count, body FROM flow.record
+         WHERE run_id = $1 AND execution = $2 AND first_seq < $3 ORDER BY first_seq",
+    )
+    .bind(lease.run_id)
+    .bind(lease.execution)
+    .bind(snapshot.next_seq)
+    .fetch_all(pool)
+    .await?;
+    let mut next_seq = 0_i64;
+    let mut log_bytes = 0_i64;
+    for (first_seq, count, body) in frames {
+        assert_eq!(first_seq, next_seq);
+        next_seq += i64::from(count);
+        log_bytes += i64::try_from(body.len())?;
+        hasher.update(first_seq.to_be_bytes());
+        hasher.update(count.to_be_bytes());
+        hasher.update(u64::try_from(body.len())?.to_be_bytes());
+        hasher.update(body);
+    }
+    assert_eq!(next_seq, snapshot.next_seq);
+    assert_eq!(log_bytes, snapshot.log_bytes);
+    hasher.update(u64::try_from(snapshot.state.len())?.to_be_bytes());
+    hasher.update(&snapshot.state);
+    Ok(hasher.finalize().to_vec())
+}
+
+async fn publish_unsupported_snapshot(pool: &PgPool, run: Uuid) -> Test {
+    let lease = super::lease(pool, run, FIRST).await?;
+    let cold = recovery::load(pool, &lease).await?;
+    let mut snapshot = snapshots::load(pool, &lease)
+        .await?
+        .ok_or("missing snapshot")?;
+    assert_eq!(cold.snapshot.as_ref(), Some(&snapshot.state));
+    let state = &mut snapshot.state;
+    let magic = b"SCARLETT-FLOW";
+    assert!(state.starts_with(magic));
+    let version = state.get_mut(magic.len()).ok_or("missing version")?;
+    assert_eq!(*version, 1);
+    *version = u8::MAX;
+    let signed_len = state.len().checked_sub(32).ok_or("missing checksum")?;
+    let digest = Sha256::digest(state.get(..signed_len).ok_or("missing body")?);
+    state
+        .get_mut(signed_len..)
+        .ok_or("missing checksum")?
+        .copy_from_slice(&digest);
+    let checksum = snapshot_checksum(pool, &lease, &snapshot).await?;
+    let changed = sqlx::query(
+        "UPDATE flow.snapshot SET state = $1, checksum = $2
+         WHERE run_id = $3 AND execution = $4 AND next_seq = $5",
+    )
+    .bind(&snapshot.state)
+    .bind(checksum)
+    .bind(run)
+    .bind(lease.execution)
+    .bind(snapshot.next_seq)
+    .execute(pool)
+    .await?;
+    assert_eq!(changed.rows_affected(), 1);
+    let accepted = recovery::load(pool, &lease).await?;
+    assert_eq!(accepted.snapshot.as_ref(), Some(&snapshot.state));
+    assert_eq!(accepted.next_seq, cold.next_seq);
+    assert_eq!(accepted.tail, cold.tail);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore]
 async fn snapshot_tail_and_bad_checksum_takeovers_match_uninterrupted_history() -> Test {
@@ -102,6 +186,7 @@ async fn snapshot_tail_and_bad_checksum_takeovers_match_uninterrupted_history() 
     let baseline = owner::start_yaml(pool, PROJECT, "uninterrupted", &source, json!({})).await?;
     let valid = owner::start_yaml(pool, PROJECT, "snapshot", &source, json!({})).await?;
     let damaged = owner::start_yaml(pool, PROJECT, "corrupt", &source, json!({})).await?;
+    let unsupported = owner::start_yaml(pool, PROJECT, "unsupported", &source, json!({})).await?;
     let shard = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
         .bind(baseline)
         .fetch_one(pool)
@@ -118,11 +203,11 @@ async fn snapshot_tail_and_bad_checksum_takeovers_match_uninterrupted_history() 
         "SELECT count(*) FROM flow.step WHERE run_id = ANY($1) AND queue = 'wait'
          AND firing = $2 AND execution = 0 AND attempt = 1 AND state = 'queued'",
     )
-    .bind(&[baseline, valid, damaged][..])
+    .bind(&[baseline, valid, damaged, unsupported][..])
     .bind((NOOPS + 1) as i64)
     .fetch_one(pool)
     .await?;
-    assert_eq!(waiting, 3);
+    assert_eq!(waiting, 4);
     answer(pool, baseline).await?;
     drive_to_idle(&mut first).await?;
 
@@ -156,6 +241,7 @@ async fn snapshot_tail_and_bad_checksum_takeovers_match_uninterrupted_history() 
     assert_eq!(fallback.tail.len() as i64, damaged_lease.next_seq);
     assert_eq!(&fallback.tail[crossing as usize..], cold.tail.as_slice());
 
+    publish_unsupported_snapshot(pool, unsupported).await?;
     super::expire(pool, shard).await?;
     let mut second = Owner::new(
         pool.to_owned(),
@@ -166,9 +252,11 @@ async fn snapshot_tail_and_bad_checksum_takeovers_match_uninterrupted_history() 
     assert!(second.claim(shard).await?);
     answer(pool, valid).await?;
     answer(pool, damaged).await?;
+    answer(pool, unsupported).await?;
     drive_to_idle(&mut second).await?;
     let expected = evidence(pool, baseline).await?;
     assert_eq!(evidence(pool, valid).await?, expected);
     assert_eq!(evidence(pool, damaged).await?, expected);
+    assert_eq!(evidence(pool, unsupported).await?, expected);
     Ok(())
 }

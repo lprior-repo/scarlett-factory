@@ -37,12 +37,19 @@ pub enum QueueError {
 impl std::fmt::Display for QueueError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Full { capacity } => write!(f, "action queue full (capacity {})", capacity.get()),
+            Self::Full { capacity } => {
+                assert!(capacity.get() > 0);
+                assert!(capacity.get() <= MAX_ACTION_QUEUE_CAPACITY);
+                write!(f, "action queue full (capacity {})", capacity.get())
+            }
             Self::InvalidCapacity { requested, reason } => match reason {
                 InvalidQueueCapacity::Zero => {
+                    assert_eq!(*requested, 0);
                     write!(f, "invalid action queue capacity {requested}: zero")
                 }
                 InvalidQueueCapacity::AboveMaximum { maximum } => {
+                    assert!(*maximum > 0);
+                    assert!(requested > maximum);
                     write!(
                         f,
                         "invalid action queue capacity {requested}: above maximum {maximum}"
@@ -64,58 +71,88 @@ pub struct BoundedQueue<T> {
 impl<T> BoundedQueue<T> {
     pub fn new(capacity: usize) -> Result<Self, QueueError> {
         let capacity = parse_capacity(capacity)?;
-        Ok(Self {
-            items: VecDeque::with_capacity(capacity.get()),
-            capacity,
-        })
+        let items = VecDeque::with_capacity(capacity.get());
+        assert!(items.capacity() >= capacity.get());
+        Ok(Self { items, capacity })
     }
 
     pub fn enqueue(&mut self, item: T) -> Result<(), QueueError> {
+        assert!(self.capacity.get() > 0);
+        assert!(self.items.len() <= self.capacity.get());
         if self.items.len() >= self.capacity.get() {
             return Err(QueueError::Full {
                 capacity: self.capacity,
             });
         }
+        let before_len = self.items.len();
         self.items.push_back(item);
+        assert!(self.items.len() > before_len);
+        assert_eq!(self.items.len(), before_len.saturating_add(1));
+        assert!(self.items.len() <= self.capacity.get());
         Ok(())
     }
 
     pub fn dequeue(&mut self) -> Option<T> {
-        self.items.pop_front()
+        assert!(self.capacity.get() > 0);
+        let before = self.items.len();
+        let popped = self.items.pop_front();
+        match &popped {
+            Some(_) => assert_eq!(self.items.len() + 1, before),
+            None => {
+                assert_eq!(before, 0);
+                assert!(self.items.is_empty());
+            }
+        }
+        popped
     }
 
     #[must_use]
     pub fn front(&self) -> Option<&T> {
+        assert!(self.capacity.get() > 0);
+        assert!(self.items.len() <= self.capacity.get());
         self.items.front()
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
+        assert!(self.capacity.get() > 0);
+        assert!(self.items.len() <= self.capacity.get());
         self.items.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
+        assert!(self.capacity.get() > 0);
         self.items.is_empty()
     }
 
     #[must_use]
     pub fn is_full(&self) -> bool {
+        assert!(self.capacity.get() > 0);
         self.items.len() >= self.capacity.get()
     }
 
     #[must_use]
     pub fn capacity(&self) -> usize {
+        assert!(self.capacity.get() > 0);
+        assert!(self.capacity.get() <= MAX_ACTION_QUEUE_CAPACITY);
         self.capacity.get()
     }
 
     #[must_use]
     pub fn remaining_capacity(&self) -> usize {
-        self.capacity.get().saturating_sub(self.items.len())
+        assert!(self.capacity.get() > 0);
+        let remaining = self.capacity.get().saturating_sub(self.items.len());
+        assert!(self.items.len() <= self.capacity.get());
+        assert_eq!(self.items.len() + remaining, self.capacity.get());
+        remaining
     }
 
     pub fn clear(&mut self) {
+        assert!(self.capacity.get() > 0);
         self.items.clear();
+        assert!(self.items.is_empty());
+        assert_eq!(self.items.len(), 0);
     }
 }
 
@@ -126,12 +163,15 @@ pub type InvalidActionQueueCapacity = InvalidQueueCapacity;
 
 fn parse_capacity(capacity: usize) -> Result<QueueCapacity, QueueError> {
     if capacity == 0 {
+        assert_eq!(capacity, 0);
         return Err(QueueError::InvalidCapacity {
             requested: capacity,
             reason: InvalidQueueCapacity::Zero,
         });
     }
+    assert!(capacity > 0);
     if capacity > MAX_ACTION_QUEUE_CAPACITY {
+        assert!(capacity > MAX_ACTION_QUEUE_CAPACITY);
         return Err(QueueError::InvalidCapacity {
             requested: capacity,
             reason: InvalidQueueCapacity::AboveMaximum {
@@ -139,12 +179,14 @@ fn parse_capacity(capacity: usize) -> Result<QueueCapacity, QueueError> {
             },
         });
     }
+    assert!(capacity > 0);
+    assert!(capacity <= MAX_ACTION_QUEUE_CAPACITY);
     Ok(QueueCapacity(capacity))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BoundedQueue, InvalidQueueCapacity, QueueError, MAX_ACTION_QUEUE_CAPACITY};
+    use super::{BoundedQueue, InvalidQueueCapacity, MAX_ACTION_QUEUE_CAPACITY, QueueError};
 
     #[test]
     fn capacity_is_checked() {
@@ -166,9 +208,8 @@ mod tests {
 
     #[test]
     fn fifo_reuses_capacity_after_drain_and_rollover() {
-        let mut queue = match BoundedQueue::new(3) {
-            Ok(queue) => queue,
-            Err(_) => return,
+        let Ok(mut queue) = BoundedQueue::new(3) else {
+            panic!("capacity 3 must be valid");
         };
         assert_eq!(queue.remaining_capacity(), 3);
         for value in 0..3 {
@@ -193,9 +234,8 @@ mod tests {
 
     #[test]
     fn clear_releases_all_slots_for_reuse() {
-        let mut queue = match BoundedQueue::new(2) {
-            Ok(queue) => queue,
-            Err(_) => return,
+        let Ok(mut queue) = BoundedQueue::new(2) else {
+            panic!("capacity 2 must be valid");
         };
         assert_eq!(queue.enqueue(1), Ok(()));
         assert_eq!(queue.enqueue(2), Ok(()));

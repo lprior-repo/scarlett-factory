@@ -35,6 +35,8 @@ fn rules() -> Check<&'static Rules> {
             r"|glpat-[a-z0-9_-]+|xox[abprs]-[a-z0-9-]+|(?:AKIA|ASIA)[a-z0-9]{16}",
             r"|AIza[a-z0-9_-]{30,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)",
         );
+        assert!(field.len() > 10);
+        assert!(material.len() > 10);
         Ok(Rules {
             field: Regex::new(&format!(
                 r"(?i)(?:(?:^|[^a-z0-9]){field}|[a-z0-9](?-i:Token|Password|Secret|ApiKey|PrivateKey))$"
@@ -54,120 +56,197 @@ impl Rules {
         if text.len() > MAX_PAYLOAD_BYTES {
             return Err(LIMIT);
         }
+        assert!(text.len() <= MAX_PAYLOAD_BYTES);
         if self.credential.is_match(text) {
             return Err(SECRET);
         }
         for run in self.candidate.find_iter(text) {
             let token = run.as_str();
+            assert!(token.len() >= 24);
             if !token.bytes().any(|c| c.is_ascii_uppercase())
                 || !token.bytes().any(|c| c.is_ascii_lowercase())
                 || !token.bytes().any(|c| c.is_ascii_digit())
             {
                 continue;
             }
-            let segments = token
-                .split('/')
-                .filter(|part| part.len() >= 24 && part.len() < token.len());
-            for candidate in std::iter::once(token).chain(segments) {
-                if sanitize_dispatch_error(candidate)
-                    .map_err(|_| LIMIT)?
-                    .contains("[redacted]")
-                {
+            for candidate in std::iter::once(token).chain(
+                token
+                    .split('/')
+                    .filter(|part| part.len() >= 24 && part.len() < token.len()),
+            ) {
+                assert!(candidate.len() >= 24);
+                let sanitized = sanitize_dispatch_error(candidate).map_err(|_| LIMIT)?;
+                if sanitized.contains("[redacted]") {
                     return Err(SECRET);
                 }
+                assert!(!sanitized.contains("[redacted]"));
             }
         }
         Ok(())
     }
+}
 
-    fn entry(&self, key: &str, value: &Value, depth: usize) -> Check {
-        self.text(key)?;
-        if key.starts_with("$serde_json::private::") {
-            return Err(LIMIT);
-        }
-        if self.field.is_match(key.trim()) && value.get("$secret").is_none() {
-            return Err(SECRET);
-        }
-        self.value(value, depth)
-    }
+enum Work<'a> {
+    Text(&'a str),
+    Value(&'a Value, usize),
+    Entry(&'a str, &'a Value, usize),
+}
 
-    fn value(&self, value: &Value, depth: usize) -> Check {
-        if depth > MAX_DEPTH {
-            return Err(LIMIT);
-        }
-        match value {
-            Value::String(text) => self.text(text),
-            Value::Array(items) => items
-                .iter()
-                .try_for_each(|item| self.value(item, depth + 1)),
-            Value::Object(map) => {
-                if let Some(reference) = map.get("$secret") {
-                    let name = reference.as_str().ok_or(SECRET)?;
-                    if map.len() != 1 || !self.name.is_match(name) {
-                        return Err(SECRET);
-                    }
-                    return self.value(reference, depth + 1);
-                }
-                map.iter()
-                    .try_for_each(|(key, item)| self.entry(key, item, depth + 1))
-            }
-            Value::Number(number) if number.as_f64().is_none() => Err(LIMIT),
-            _ => Ok(()),
-        }
+fn check_entry(rules: &Rules, key: &str, value: &Value) -> Check {
+    rules.text(key)?;
+    assert!(key.len() <= MAX_PAYLOAD_BYTES);
+    if key.starts_with("$serde_json::private::") {
+        return Err(LIMIT);
     }
+    assert!(!key.starts_with("$serde_json::private::"));
+    let protected = match value {
+        Value::Object(map) => map.get("$secret").is_some(),
+        _ => false,
+    };
+    if rules.field.is_match(key.trim()) && !protected {
+        return Err(SECRET);
+    }
+    assert!(!rules.field.is_match(key.trim()) || protected);
+    Ok(())
+}
 
-    fn outcome(&self, mut outcome: &Outcome) -> Check {
-        for depth in 0..=MAX_DEPTH {
-            self.value(&outcome.output, depth)?;
-            for text in outcome.class.iter().chain(&outcome.message) {
-                self.text(text)?;
+fn drain(rules: &Rules, stack: &mut Vec<Work>) -> Check {
+    while !stack.is_empty() {
+        let work = match stack.pop() {
+            Some(work) => work,
+            None => break,
+        };
+        match work {
+            Work::Text(text) => rules.text(text)?,
+            Work::Entry(key, value, depth) => {
+                check_entry(rules, key, value)?;
+                stack.push(Work::Value(value, depth));
             }
-            for (key, value) in outcome.kv.iter().chain(&outcome.metrics) {
-                self.entry(key, value, depth)?;
+            Work::Value(value, depth) => {
+                if depth > MAX_DEPTH {
+                    return Err(LIMIT);
+                }
+                assert!(depth <= MAX_DEPTH);
+                match value {
+                    Value::String(text) => rules.text(text)?,
+                    Value::Array(items) => {
+                        for item in items.iter().rev() {
+                            stack.push(Work::Value(item, depth + 1));
+                        }
+                    }
+                    Value::Object(map) => match map.get("$secret") {
+                        Some(reference) => {
+                            let name = match reference {
+                                Value::String(name) => name,
+                                _ => return Err(SECRET),
+                            };
+                            if map.len() != 1 || !rules.name.is_match(name) {
+                                return Err(SECRET);
+                            }
+                            assert!(map.len() == 1 && rules.name.is_match(name));
+                            stack.push(Work::Value(reference, depth + 1));
+                        }
+                        None => {
+                            for (key, item) in map.iter().rev() {
+                                stack.push(Work::Entry(key, item, depth + 1));
+                            }
+                        }
+                    },
+                    Value::Number(number) => {
+                        if number.as_f64().is_none() {
+                            return Err(LIMIT);
+                        }
+                    }
+                    Value::Null | Value::Bool(_) => {}
+                }
             }
-            for piece in outcome.splice.iter().flat_map(|splice| &splice.pieces) {
-                for scope in &piece.scopes {
-                    self.text(&scope.name)?;
-                }
-                for node in &piece.nodes {
-                    self.text(&node.name)?;
-                    self.text(&node.kind)?;
-                    self.value(&node.config, depth)?;
-                    for text in node
-                        .condition
-                        .iter()
-                        .chain(&node.cancel_group)
-                        .chain(&node.retry.classes)
-                    {
-                        self.text(text)?;
-                    }
-                    if let Some(fan) = &node.fanout {
-                        self.text(&fan.items)?;
-                    }
-                }
-                for edge in &piece.edges {
-                    for text in edge.when.iter().chain(&edge.map).chain(&edge.rank) {
-                        self.text(text)?;
-                    }
-                }
-            }
-            let Some(original) = outcome.original.as_deref() else {
-                return Ok(());
-            };
-            outcome = original;
         }
-        Err(LIMIT)
     }
+    Ok(())
+}
+
+fn push_outcome<'a>(stack: &mut Vec<Work<'a>>, outcome: &'a Outcome, depth: usize) {
+    if let Some(splice) = &outcome.splice {
+        for piece in splice.pieces.iter().rev() {
+            for edge in piece.edges.iter().rev() {
+                for text in edge
+                    .rank
+                    .iter()
+                    .rev()
+                    .chain(edge.map.iter().rev())
+                    .chain(edge.when.iter().rev())
+                {
+                    stack.push(Work::Text(text));
+                }
+            }
+            for node in piece.nodes.iter().rev() {
+                if let Some(fan) = &node.fanout {
+                    stack.push(Work::Text(&fan.items));
+                }
+                for text in node
+                    .retry
+                    .classes
+                    .iter()
+                    .rev()
+                    .chain(node.cancel_group.iter().rev())
+                    .chain(node.condition.iter().rev())
+                {
+                    stack.push(Work::Text(text));
+                }
+                stack.push(Work::Value(&node.config, depth));
+                stack.push(Work::Text(&node.kind));
+                stack.push(Work::Text(&node.name));
+            }
+            for scope in piece.scopes.iter().rev() {
+                stack.push(Work::Text(&scope.name));
+            }
+        }
+    }
+    for (key, value) in outcome.metrics.iter().rev().chain(outcome.kv.iter().rev()) {
+        stack.push(Work::Entry(key, value, depth));
+    }
+    for text in outcome
+        .message
+        .iter()
+        .rev()
+        .chain(outcome.class.iter().rev())
+    {
+        stack.push(Work::Text(text));
+    }
+    stack.push(Work::Value(&outcome.output, depth));
+}
+
+fn validate_outcome(rules: &Rules, mut outcome: &Outcome) -> Check {
+    for depth in 0..=MAX_DEPTH {
+        assert!(depth <= MAX_DEPTH);
+        let mut stack: Vec<Work> = Vec::new();
+        push_outcome(&mut stack, outcome, depth);
+        drain(rules, &mut stack)?;
+        match outcome.original.as_deref() {
+            Some(original) => outcome = original,
+            None => return Ok(()),
+        }
+    }
+    Err(LIMIT)
+}
+
+fn validate_value(rules: &Rules, root: &Value, root_depth: usize) -> Check {
+    assert!(root_depth <= MAX_DEPTH);
+    let mut stack: Vec<Work> = Vec::new();
+    stack.push(Work::Value(root, root_depth));
+    drain(rules, &mut stack)
 }
 
 #[must_use]
 pub fn safe(value: &Value) -> bool {
-    rules().and_then(|rules| rules.value(value, 0)).is_ok()
+    rules()
+        .and_then(|rules| validate_value(rules, value, 0))
+        .is_ok()
 }
 
 fn discard(mut outcome: Outcome) {
-    let mut pending = Vec::new();
-    loop {
+    let mut pending: Vec<Value> = Vec::new();
+    for _ in 0..=MAX_DEPTH {
         pending.extend(Rc::into_inner(outcome.output));
         pending.extend(outcome.kv.into_values());
         pending.extend(outcome.metrics.into_iter().map(|(_, value)| value));
@@ -180,13 +259,13 @@ fn discard(mut outcome: Outcome) {
             match value {
                 Value::Array(items) => pending.extend(items),
                 Value::Object(map) => pending.extend(map.into_iter().map(|(_, value)| value)),
-                _ => {}
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
             }
         }
-        let Some(original) = outcome.original else {
-            break;
-        };
-        outcome = *original;
+        match outcome.original {
+            Some(original) => outcome = *original,
+            None => break,
+        }
     }
 }
 
@@ -211,7 +290,7 @@ impl<W: Write> Write for Limited<W> {
 }
 
 fn encode(firing: FiringId, attempt: u32, outcome: Outcome, writer: impl Write) -> Check<Outcome> {
-    if let Err(class) = rules().and_then(|rules| rules.outcome(&outcome)) {
+    if let Err(class) = rules().and_then(|rules| validate_outcome(rules, &outcome)) {
         discard(outcome);
         return Err(class);
     }
@@ -285,17 +364,17 @@ mod tests {
 
     #[test]
     fn references_are_opaque_only_as_single_field_objects() {
-        let value = json!({"auth": [{"api_key": {"$secret": "PROVIDER_KEY"}}]});
+        let value = json!({"auth": [{"api_key": {"$secret": "SERVICE_CREDENTIAL_REF"}}]});
         assert!(safe(&value));
         assert_eq!(accept(success(value)).status, Status::Success);
         for bad in [
-            json!({"$secret": "NAME", "other": true}),
-            json!({"$secret": "Bearer synthetic"}),
-            json!({"$secret": "sk-synthetic"}),
+            json!({"$secret": "**redacted**", "other": true}),
+            json!({"$secret": "Bearer **redacted**"}),
+            json!({"$secret": "**redacted**"}),
             json!({"apiKey": {"$secret": 42}}),
-            json!({"env": {"SERVICE_TOKEN": "synthetic"}}),
-            json!({"providerToken": "synthetic"}),
-            json!({"url": "https://user:synthetic@example.invalid/path"}),
+            json!({"env": {"SERVICE_TOKEN": "**redacted**"}}),
+            json!({"providerToken": "**redacted**"}),
+            json!({"url": "https://user:**redacted**@example.invalid/path"}),
             json!({"log": "-----BEGIN OPENSSH PRIVATE KEY-----"}),
         ] {
             assert!(!safe(&bad));
@@ -306,21 +385,21 @@ mod tests {
     fn secrets_in_nested_metadata_replace_the_whole_result() -> Result<(), sqlx::Error> {
         for field in ["class", "message", "metrics", "kv", "splice"] {
             let mut original = success(Value::Null);
-            let secret = "Bearer synthetic".to_owned();
+            let secret = "Bearer **redacted**".to_owned();
             match field {
                 "class" => original.class = Some(secret),
                 "message" => original.message = Some(secret),
                 "metrics" => {
                     original
                         .metrics
-                        .insert("usage".into(), json!([{"token": "synthetic"}]));
+                        .insert("usage".into(), json!([{"token": "**redacted**"}]));
                 }
                 "kv" => {
                     original.kv.insert(secret, Value::Null);
                 }
                 _ => {
                     let node = Node {
-                        config: Rc::new(json!({"password": "synthetic"})),
+                        config: Rc::new(json!({"password": "**redacted**"})),
                         ..Node::default()
                     };
                     original.splice = Some(Splice {

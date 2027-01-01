@@ -224,7 +224,6 @@ fn run_first_attempt(state: State) -> (State, Out) {
 
 #[test]
 fn retry_refire_bad_if_is_node_failure_not_engine_error() -> Result<(), String> {
-    // Truthy on attempt 1 (1 / -1 >= -1), division by zero on attempt 2.
     let state = start(retry_graph("attempt / (attempt - 2) >= -1")?);
     let (state, out) = run_first_attempt(state);
     assert!(out.commands.iter().any(|command| matches!(

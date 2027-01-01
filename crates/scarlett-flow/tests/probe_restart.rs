@@ -3,10 +3,6 @@ use serde_json::json;
 use std::rc::Rc;
 
 fn restart_quorum_graph() -> Graph {
-    // Node 0: root (entry), Join::Any
-    // Node 1: joiner, Join::Quorum(2) with 2 non-restart incoming (edges 0, 2)
-    // Node 2: other, Join::Any
-    // Node 3: restarter, Join::Any, restart edge back to joiner
     let mut root = Node::new("root");
     root.join = Join::Any;
     let mut joiner = Node::new("joiner");
@@ -20,11 +16,11 @@ fn restart_quorum_graph() -> Graph {
         env: Default::default(),
         nodes: vec![root, joiner, other, restarter],
         edges: vec![
-            Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)), // root -> joiner
-            Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2)), // root -> other
-            Edge::new(EdgeId::new(2), NodeId::new(2), NodeId::new(1)), // other -> joiner
-            Edge::new(EdgeId::new(3), NodeId::new(1), NodeId::new(3)), // joiner -> restarter
-            Edge::new(EdgeId::new(4), NodeId::new(3), NodeId::new(1)), // restarter -> joiner (restart)
+            Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
+            Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2)),
+            Edge::new(EdgeId::new(2), NodeId::new(2), NodeId::new(1)),
+            Edge::new(EdgeId::new(3), NodeId::new(1), NodeId::new(3)),
+            Edge::new(EdgeId::new(4), NodeId::new(3), NodeId::new(1)),
         ],
         scopes: vec![Scope::default()],
         entries: vec![NodeId::new(0)],
@@ -79,7 +75,6 @@ fn probe_restart_quorum_reentry() -> Result<(), String> {
     let (state, out) = admit(state, None, 0);
     assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(0) && token.generation == 0 && token.from == FiringId::new(0))));
 
-    // Node 0 (root) firing 1
     let (state, out) = admit(state, Some(FiringId::new(1)), 1);
     assert!(matches!(
         out.commands.as_slice(),
@@ -97,7 +92,6 @@ fn probe_restart_quorum_reentry() -> Result<(), String> {
     );
     assert!(out.commands.iter().any(|command| matches!(command, Command::Resolve { firing: id, .. } if *id == FiringId::new(1))));
 
-    // Route root to joiner (edge 0) and other (edge 1)
     let (state, out) = apply_event(
         state,
         Event::Routed {
@@ -111,10 +105,8 @@ fn probe_restart_quorum_reentry() -> Result<(), String> {
     );
     assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.generation == 0)));
     assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(2) && token.generation == 0)));
-    // Joiner has Quorum(2): only 1 token so far, should NOT have an Admit command yet
     println!("After root routing, commands: {:?}", out.commands);
 
-    // Admit other (firing 2)
     let (state, out) = admit(state, Some(FiringId::new(2)), 1);
     println!("Admit other out: {:?}", out.commands);
     let (state, _) = apply_event(state, Event::StepStarted { firing: FiringId::new(2), attempt: 1 });
@@ -128,7 +120,6 @@ fn probe_restart_quorum_reentry() -> Result<(), String> {
     );
     assert!(out.commands.iter().any(|command| matches!(command, Command::Resolve { firing: id, .. } if *id == FiringId::new(2))));
 
-    // Route other to joiner (edge 2) - now joiner has 2 tokens, should fire
     let (state, out) = apply_event(
         state,
         Event::Routed {
@@ -140,7 +131,6 @@ fn probe_restart_quorum_reentry() -> Result<(), String> {
     println!("After other routing, commands: {:?}", out.commands);
     assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.generation == 0)));
 
-    // Admit joiner (firing 3)
     let (state, out) = admit(state, Some(FiringId::new(3)), 1);
     println!("Admit joiner out: {:?}", out.commands);
     assert!(matches!(
@@ -160,7 +150,6 @@ fn probe_restart_quorum_reentry() -> Result<(), String> {
     );
     assert!(out.commands.iter().any(|command| matches!(command, Command::Resolve { firing: id, .. } if *id == FiringId::new(3))));
 
-    // Route joiner to restarter (edge 3)
     let (state, out) = apply_event(
         state,
         Event::Routed {
@@ -171,7 +160,6 @@ fn probe_restart_quorum_reentry() -> Result<(), String> {
     );
     println!("After joiner routing, commands: {:?}", out.commands);
 
-    // Admit restarter (firing 4)
     let (state, out) = admit(state, Some(FiringId::new(4)), 1);
     println!("Admit restarter out: {:?}", out.commands);
     assert!(matches!(
@@ -190,7 +178,6 @@ fn probe_restart_quorum_reentry() -> Result<(), String> {
     );
     assert!(out.commands.iter().any(|command| matches!(command, Command::Resolve { firing: id, .. } if *id == FiringId::new(4))));
 
-    // Route restarter via restart edge (edge 4) to joiner
     let (_state, out) = apply_event(
         state,
         Event::Routed {
@@ -202,7 +189,6 @@ fn probe_restart_quorum_reentry() -> Result<(), String> {
     println!("After restart routing, commands: {:?}", out.commands);
     println!("After restart routing, records: {:?}", out.records);
 
-    // Now re-enter with entry = joiner (node 1), execution 1
     let fresh = fresh_state()?;
     let (state, out) = apply_event(
         fresh,
@@ -218,11 +204,9 @@ fn probe_restart_quorum_reentry() -> Result<(), String> {
     let (state, out) = admit(state, None, 0);
     println!("Re-entry admit run out: {:?}", out.records);
     println!("Re-entry admit run commands: {:?}", out.commands);
-    // Joiner should be admitted with generation 0 (forced entry)
     assert!(out.records.iter().any(|record| matches!(record, Record::Emitted { to, token } if *to == NodeId::new(1) && token.generation == 0 && token.from == FiringId::new(0))), "re-entry should emit generation 0 token for joiner");
     assert!(out.commands.iter().any(|command| matches!(command, Command::Admit { firing: Some(_), attempt: 1 })), "re-entry should admit joiner without waiting for quorum");
 
-    // Admit joiner firing 1
     let (state, out) = admit(state, Some(FiringId::new(1)), 1);
     println!("Re-entry admit joiner out: {:?}", out.commands);
     assert!(matches!(

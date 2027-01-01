@@ -40,7 +40,7 @@ fn preserves_failure(events: &[Event]) -> bool {
 #[test]
 fn shrinking_keeps_causal_prerequisites_and_failure() {
     let mut simulation = Simulation::new(0x5eed);
-    let input = simulation.next();
+    let input = simulation.draw_next();
     let trace = Trace::new(vec![
         Event::Noise(1),
         Event::Begin,

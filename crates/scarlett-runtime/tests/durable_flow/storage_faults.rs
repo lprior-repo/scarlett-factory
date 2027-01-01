@@ -66,11 +66,13 @@ async fn stale_lease_write_is_rejected() -> Result<(), sqlx::Error> {
     let run_id = start(pool, "stale-lease").await?;
     let first = claim_shard(pool, run_id, "writer-a").await?;
     let first_lease = runs::view(pool, &first, run_id).await?.expect("first lease");
+    super::expire(pool, first.shard).await?;
     let second = claim_shard(pool, run_id, "writer-b").await?;
     let second_lease = runs::view(pool, &second, run_id).await?.expect("second lease");
     assert!(turn::save(pool, &second_lease, &Save { records: vec![record("winner", 0)], ..Save::default() }).await?);
     assert!(!turn::save(pool, &first_lease, &Save { records: vec![record("stale", 0)], ..Save::default() }).await?);
-    let (_, log) = history::load(pool, &second_lease).await?;
+    let current = runs::view(pool, &second, run_id).await?.expect("current lease");
+    let (_, log) = history::load(pool, &current).await?;
     assert_eq!(log, vec![record("winner", 0)]);
     Ok(())
 }
@@ -102,15 +104,19 @@ async fn duplicate_delivery_of_same_record_is_deduped() -> Result<(), sqlx::Erro
     let pool = &db.pool;
     let run_id = start(pool, "duplicate-delivery").await?;
     let shard_lease = claim_shard(pool, run_id, "writer").await?;
+    let original_lease = runs::view(pool, &shard_lease, run_id).await?.expect("original lease");
     save_records(pool, &shard_lease, run_id, vec![record("dup", 0)], None).await?;
     let expected = vec![record("dup", 0)];
     // Simulate a duplicate delivery of the same record at first_seq 0.
-    let body = super::pack(r#"[{"origin":"engine","body":"{\"kind\":\"dup\",\"index\":0}"}]"#);
-    sqlx::query("INSERT INTO flow.record (run_id, execution, first_seq, count, body) VALUES ($1, 0, 0, 1, $2)")
-        .bind(run_id)
-        .bind(body)
-        .execute(pool)
-        .await?;
+    assert!(!turn::save(
+        pool,
+        &original_lease,
+        &Save {
+            records: vec![record("dup", 0)],
+            ..Save::default()
+        }
+    )
+    .await?);
     let lease = runs::view(pool, &shard_lease, run_id).await?.expect("lease");
     let (_, log) = history::load(pool, &lease).await?;
     assert_eq!(log, expected, "duplicate delivery must not duplicate the effect");

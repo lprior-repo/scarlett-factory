@@ -1,39 +1,3 @@
-//! Recorded-case corpus runner (skeleton).
-//!
-//! A recorded case is a JSON document describing one or more recorded
-//! runs. Each run carries the host events it observed, the expressions
-//! evaluated against them, and the validations those expressions must
-//! satisfy. The runner consumes the corpus and emits only pass/fail:
-//! a run passes iff every validation in it passes.
-//!
-//! Format: `scarlett-recorded/1`
-//!
-//! ```json
-//! {
-//!   "format": "scarlett-recorded/1",
-//!   "runs": [
-//!     {
-//!       "id": "sample-001",
-//!       "host_events": [
-//!         { "kind": "timer", "at_ms": 1000, "value": { "tick": 1 } }
-//!       ],
-//!       "expressions": [
-//!         { "name": "first_tick", "source": "inputs.events[0].value.tick" }
-//!       ],
-//!       "validations": [
-//!         { "expression": "inputs.bindings.first_tick", "expect": 1 },
-//!         { "expression": "inputs.events[0].at_ms", "expect": 1000 }
-//!       ]
-//!     }
-//!   ]
-//! }
-//! ```
-//!
-//! Expressions are evaluated against a context built from the run's host
-//! events (`inputs.events`) plus a `inputs.bindings` object populated by
-//! the run's named expressions. A validation passes iff its expression
-//! evaluates successfully and its result equals `expect` exactly (no
-//! coercion).
 
 use scarlett_flow::expr::{evaluate, parse};
 use serde::Deserialize;
@@ -79,7 +43,6 @@ struct Validation {
     expect: Value,
 }
 
-/// Pass/fail only: the runner never reports diagnostics beyond the verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Pass,
@@ -94,9 +57,6 @@ fn load_corpus(text: &str) -> Result<Corpus, String> {
     Ok(corpus)
 }
 
-/// Build the evaluation context for a run: `inputs.events` from the recorded
-/// host events, plus `inputs.bindings` populated by the run's named
-/// expressions.
 fn run_context(run: &Run) -> Result<Value, String> {
     let events: Vec<Value> = run
         .host_events
@@ -121,7 +81,6 @@ fn run_context(run: &Run) -> Result<Value, String> {
     Ok(context)
 }
 
-/// A run passes iff every validation passes.
 fn run_verdict(run: &Run) -> Verdict {
     let context = match run_context(run) {
         Ok(context) => context,
@@ -140,7 +99,6 @@ fn run_verdict(run: &Run) -> Verdict {
     Verdict::Pass
 }
 
-/// Run a whole corpus, emitting only pass/fail per run.
 fn run_corpus(corpus: &Corpus) -> Vec<(String, Verdict)> {
     corpus.runs.iter().map(|run| (run.id.clone(), run_verdict(run))).collect()
 }

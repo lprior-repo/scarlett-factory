@@ -2,7 +2,14 @@ use super::*;
 use std::time::Duration;
 
 fn qid(partition: u32, service: &str, key: &str) -> VQueueId {
-    VQueueId::generate(partition, None, &LimitKey::None, true, service, Some(key))
+    VQueueId::generate(VQueueKey {
+        partition_key: partition,
+        scope: None,
+        limit_key: &LimitKey::None,
+        exclusive: true,
+        service_name: service,
+        key: Some(key),
+    })
 }
 
 fn entry(id: VQueueId, seq: u64, eid: u64) -> VQueueEntry {
@@ -28,8 +35,22 @@ fn vqueue_id_generate_is_deterministic_and_partition_scoped() {
 
 #[test]
 fn vqueue_id_distinguishes_exclusive_from_shared() {
-    let exclusive = VQueueId::generate(1, None, &LimitKey::None, true, "svc", Some("key-1"));
-    let shared = VQueueId::generate(1, None, &LimitKey::None, false, "svc", Some("key-1"));
+    let exclusive = VQueueId::generate(VQueueKey {
+        partition_key: 1,
+        scope: None,
+        limit_key: &LimitKey::None,
+        exclusive: true,
+        service_name: "svc",
+        key: Some("key-1"),
+    });
+    let shared = VQueueId::generate(VQueueKey {
+        partition_key: 1,
+        scope: None,
+        limit_key: &LimitKey::None,
+        exclusive: false,
+        service_name: "svc",
+        key: Some("key-1"),
+    });
     assert_ne!(exclusive, shared);
 }
 
@@ -89,15 +110,18 @@ fn pop_next_respects_run_at_eligibility() {
 fn drr_quantum_limits_batch_to_quantum() {
     let mut q = VQueue::with_config(
         qid(1, "svc", "key-1"),
-        VQueueConfig { quantum: 2, max_inbox: 24, max_running: usize::MAX },
+        VQueueConfig {
+            quantum: 2,
+            max_inbox: 24,
+            max_running: usize::MAX,
+        },
     );
     for seq in 0..3 {
         q.enqueue(entry(q.id().clone(), seq, seq + 1)).unwrap();
     }
-    // First round: deficit tops up to 2, two pops then NeedsCredit.
     assert!(matches!(q.next_decision(now(0)), VQueueDecision::Run(_)));
     assert!(matches!(q.next_decision(now(0)), VQueueDecision::Run(_)));
-    assert!(matches!(q.next_decision(now(0)), VQueueDecision::Run(_))); // deficit topped up again
+    assert!(matches!(q.next_decision(now(0)), VQueueDecision::Run(_)));
     assert_eq!(q.num_running(), 3);
 }
 
@@ -137,7 +161,11 @@ fn duplicate_enqueue_is_rejected() {
 fn inbox_capacity_enforced() {
     let mut q = VQueue::with_config(
         qid(1, "svc", "key-1"),
-        VQueueConfig { quantum: 1, max_inbox: 2, max_running: usize::MAX },
+        VQueueConfig {
+            quantum: 1,
+            max_inbox: 2,
+            max_running: usize::MAX,
+        },
     );
     q.enqueue(entry(q.id().clone(), 0, 1)).unwrap();
     q.enqueue(entry(q.id().clone(), 1, 2)).unwrap();
@@ -175,7 +203,9 @@ fn vqueue_set_skips_ineligible_queue() {
     ))
     .unwrap();
     set.enqueue(entry(b.clone(), 0, 2)).unwrap();
-    assert!(matches!(set.next_decision(now(0)), VQueueSetDecision::Run { queue, .. } if queue == b));
+    assert!(
+        matches!(set.next_decision(now(0)), VQueueSetDecision::Run { queue, .. } if queue == b)
+    );
 }
 
 #[test]

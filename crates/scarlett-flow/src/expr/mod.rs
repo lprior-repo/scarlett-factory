@@ -43,19 +43,19 @@ pub(crate) fn valid_name(n: &str) -> bool {
 }
 
 pub fn parse(source: &str) -> Result<Expr, String> {
-    let source = source.trim();
-    let source = if let Some(inner) = source.strip_prefix("${{") {
-        inner
+    let source_trimmed = source.trim();
+    let inner_trimmed = if let Some(inner) = source_trimmed.strip_prefix("${{") {
+        let inner_unwrapped = inner
             .strip_suffix("}}")
-            .ok_or_else(|| "unterminated expression wrapper".to_owned())?
-            .trim()
+            .ok_or_else(|| "unterminated expression wrapper".to_owned())?;
+        inner_unwrapped.trim()
     } else {
-        source
+        source_trimmed
     };
-    if source.is_empty() {
+    if inner_trimmed.is_empty() {
         return Err("empty expression".to_owned());
     }
-    parser::parse(source)
+    parser::parse(inner_trimmed)
 }
 
 pub fn evaluate(expr: &Expr, ctx: &Value) -> Result<Value, String> {

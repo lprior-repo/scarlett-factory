@@ -1,4 +1,4 @@
-//! Durable on-disk structures for Scarlett.
+#![forbid(unsafe_code)]
 
 pub mod journal_replay;
 pub mod pg_durable;

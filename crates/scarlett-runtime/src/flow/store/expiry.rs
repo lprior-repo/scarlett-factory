@@ -93,12 +93,20 @@ async fn resolve_inner(
     .fetch_all(&mut **tx)
     .await?;
 
+    let row_count = i64::try_from(rows.len())
+        .map_err(|_| sqlx::Error::Protocol("row count overflow".into()))?;
+    let row_count_u64 = u64::try_from(rows.len())
+        .map_err(|_| sqlx::Error::Protocol("row count overflow".into()))?;
     let mut resolved = 0;
     for row in &rows {
         let Some(run_id) = row.try_get::<Option<uuid::Uuid>, _>("run_id")? else {
             continue;
         };
         resolved += 1;
+        assert!(
+            resolved <= row_count_u64,
+            "resolved count exceeds fetched rows"
+        );
         if row.try_get::<bool, _>("already_completed")? {
             return Err(sqlx::Error::Protocol("requeue inbox conflict".into()));
         }
@@ -116,7 +124,7 @@ async fn resolve_inner(
             return Err(sqlx::Error::Protocol("expiry inbox conflict".into()));
         }
     }
-    Ok((resolved, rows.len() as i64 == limit))
+    Ok((resolved, row_count == limit))
 }
 
 pub async fn sweep(pool: &PgPool, limit: i64) -> Result<usize, sqlx::Error> {
@@ -139,8 +147,15 @@ async fn sweep_inner(
     if limit <= 0 {
         return Ok(0);
     }
+    assert!(limit > 0, "sweep requires a positive batch limit");
+    let limit_u64 =
+        u64::try_from(limit).map_err(|_| sqlx::Error::Protocol("limit overflow".into()))?;
     let mut tx = pool.begin().await?;
     let (handled, _) = resolve_inner(&mut tx, None, limit, version).await?;
+    assert!(
+        handled <= limit_u64,
+        "sweep handled more steps than requested"
+    );
     tx.commit().await?;
-    Ok(handled as usize)
+    usize::try_from(handled).map_err(|_| sqlx::Error::Protocol("handled count overflow".into()))
 }

@@ -1,11 +1,16 @@
 #![forbid(unsafe_code)]
 
+const _: () = assert!(usize::BITS >= 32);
+
 use core::num::ParseIntError;
 use core::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 macro_rules! numeric_id {
     ($name:ident) => {
+        const _: () = assert!(core::mem::size_of::<$name>() == 4);
+        const _: () = assert!(core::mem::align_of::<$name>() == 4);
+
         #[derive(
             Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
         )]
@@ -25,7 +30,16 @@ macro_rules! numeric_id {
 
             #[must_use]
             pub const fn as_usize(self) -> usize {
-                self.0 as usize
+                assert!(core::mem::size_of::<Self>() == 4);
+                let [b0, b1, b2, b3] = self.0.to_le_bytes();
+                #[cfg(target_pointer_width = "64")]
+                {
+                    usize::from_le_bytes([b0, b1, b2, b3, 0, 0, 0, 0])
+                }
+                #[cfg(target_pointer_width = "32")]
+                {
+                    usize::from_le_bytes([b0, b1, b2, b3])
+                }
             }
 
             #[must_use]

@@ -1,6 +1,3 @@
-//! Integration tests for the Hatchet fan-out / fan-in, retry and
-//! scheduling patterns in `engine/fanout.rs` (pure-core, deterministic).
-
 #[path = "../src/engine/fanout.rs"]
 mod fanout;
 
@@ -40,9 +37,11 @@ fn fanout_owed_launches_pending_up_to_max_parallel() {
     );
     let commands = Fanout::owed(&state);
     assert_eq!(commands.len(), 2);
-    assert!(commands
-        .iter()
-        .all(|c| matches!(c, FanoutCommand::Launch { .. })));
+    assert!(
+        commands
+            .iter()
+            .all(|c| matches!(c, FanoutCommand::Launch { .. }))
+    );
 }
 
 #[test]
@@ -57,7 +56,9 @@ fn fanout_join_satisfied_only_when_all_settle() {
     );
     let (state, _) = Fanout::apply(
         state,
-        FanoutEvent::ChildStarted { child: ChildId::new(0) },
+        FanoutEvent::ChildStarted {
+            child: ChildId::new(0),
+        },
         FanoutOut::default(),
     );
     let (state, _) = Fanout::apply(
@@ -71,7 +72,9 @@ fn fanout_join_satisfied_only_when_all_settle() {
     assert!(!state.join_satisfied());
     let (state, _) = Fanout::apply(
         state,
-        FanoutEvent::ChildStarted { child: ChildId::new(1) },
+        FanoutEvent::ChildStarted {
+            child: ChildId::new(1),
+        },
         FanoutOut::default(),
     );
     let (state, _) = Fanout::apply(
@@ -99,7 +102,9 @@ fn fanout_fail_fast_marks_band_failed_on_first_failure() {
     );
     let (state, _) = Fanout::apply(
         state,
-        FanoutEvent::ChildStarted { child: ChildId::new(0) },
+        FanoutEvent::ChildStarted {
+            child: ChildId::new(0),
+        },
         FanoutOut::default(),
     );
     let (state, out) = Fanout::apply(
@@ -111,7 +116,11 @@ fn fanout_fail_fast_marks_band_failed_on_first_failure() {
         FanoutOut::default(),
     );
     assert!(state.failed_fast);
-    assert!(out.commands.iter().any(|c| matches!(c, FanoutCommand::FailFast { .. })));
+    assert!(
+        out.commands
+            .iter()
+            .any(|c| matches!(c, FanoutCommand::FailFast { .. }))
+    );
 }
 
 #[test]
@@ -120,12 +129,16 @@ fn fanout_replay_is_deterministic() {
         FanoutEvent::Start {
             items: vec![json!(1), json!(2)],
         },
-        FanoutEvent::ChildStarted { child: ChildId::new(0) },
+        FanoutEvent::ChildStarted {
+            child: ChildId::new(0),
+        },
         FanoutEvent::ChildFinished {
             child: ChildId::new(0),
             outcome: Outcome::success(json!("ok")),
         },
-        FanoutEvent::ChildStarted { child: ChildId::new(1) },
+        FanoutEvent::ChildStarted {
+            child: ChildId::new(1),
+        },
         FanoutEvent::ChildFinished {
             child: ChildId::new(1),
             outcome: Outcome::success(json!("ok")),
@@ -291,6 +304,5 @@ fn scheduler_owed_is_pure_query() {
     let state = Scheduler::start(config);
     let owed = Scheduler::owed(&state, 2500);
     assert_eq!(owed.len(), 3);
-    // Pure query: state unchanged.
     assert_eq!(state.generation, 0);
 }

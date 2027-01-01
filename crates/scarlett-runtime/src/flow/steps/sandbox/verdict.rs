@@ -96,10 +96,22 @@ struct Finding<'a> {
 }
 
 fn digest(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    let hexish = text
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'));
+    let ok = text.len() == 64 && hexish;
+    assert!(implies_hex(text));
+    ok
+}
+
+fn implies_hex(text: &str) -> bool {
+    !text
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        || (text.len() == 64
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
 }
 
 #[derive(Deserialize)]
@@ -126,6 +138,8 @@ struct Invocation {
 
 impl Invocation {
     fn matches(&self, lane: &str) -> bool {
+        assert!(self.argv.len() <= 4096);
+        assert!(self.argv.iter().all(|arg| arg.len() <= 64 * 1024));
         let Some((program, args)) = self.argv.split_first() else {
             return false;
         };
@@ -161,19 +175,24 @@ impl Invocation {
             "Build" => &["cargo", "build", "--workspace", "--release", "--frozen"],
             _ => return false,
         };
-        self.argv
-            .get(..prefix.len())
-            .is_some_and(|args| args == prefix)
+        self.argv.get(..prefix.len()).is_some_and(|args| {
+            assert!(!prefix.is_empty() && prefix.len() <= self.argv.len());
+            args == prefix
+        })
     }
 }
 
 fn clean_evidence(lane: &str, raw: &RawValue) -> bool {
+    assert!(!lane.is_empty());
+    assert!(raw.get().len() <= MAX_REPORT_BYTES);
     if raw.get().len() > 65536 {
         return false;
     }
     let Ok(data) = serde_json::from_str::<Evidence>(raw.get()) else {
         return false;
     };
+    assert!(raw.get().len() <= 65536);
+    assert!(data.command.argv.len() <= 4096);
     matches!(data.exit_status, Termination::Exited { code: 0 })
         && digest(&data.parsed_result_digest)
         && !data.tool_version.trim().is_empty()
@@ -187,6 +206,10 @@ struct Rejects<'a> {
 }
 
 fn failure_kind(raw: &RawValue, skip: Option<&str>) -> StepResult<&'static str> {
+    assert!(raw.get().len() <= MAX_REPORT_BYTES);
+    if let Some(lane) = skip {
+        assert!(!lane.is_empty());
+    }
     let data: Value = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
     let object = data
         .as_object()
@@ -206,12 +229,22 @@ fn failure_kind(raw: &RawValue, skip: Option<&str>) -> StepResult<&'static str> 
         return Err(INVALID);
     }
     match kind.as_str() {
-        "InfraFailure" if fields["reason"].is_string() => Ok("InfraFailure"),
+        "InfraFailure" if fields["reason"].is_string() => {
+            assert!(!tool.is_empty());
+            Ok("InfraFailure")
+        }
         "ToolFailure" if fields["termination"].is_object() || fields["termination"].is_string() => {
+            assert!(!tool.is_empty());
             Ok("ToolFailure")
         }
-        "ResourceFailure" if fields["limit"].is_string() => Ok("ResourceFailure"),
-        "SuspiciousFailure" if fields["evidence"].is_string() => Ok("SuspiciousFailure"),
+        "ResourceFailure" if fields["limit"].is_string() => {
+            assert!(!tool.is_empty());
+            Ok("ResourceFailure")
+        }
+        "SuspiciousFailure" if fields["evidence"].is_string() => {
+            assert!(!tool.is_empty());
+            Ok("SuspiciousFailure")
+        }
         _ => Err(INVALID),
     }
 }
@@ -221,7 +254,11 @@ fn summarize<'a>(
     proof: Option<&Proof<'_>>,
     rejects: &mut Rejects<'a>,
 ) -> StepResult<Value> {
+    assert!(!entry.lane.is_empty());
     let raw = entry.outcome.get();
+    if raw.len() > MAX_REPORT_BYTES {
+        return Err(INVALID);
+    }
     let result = serde_json::from_str::<Evaluation<'_>>(raw).map_err(|_| INVALID)?;
     let mut summary = json!({"lane":entry.lane});
     let (status, evidence) = match result {
@@ -229,6 +266,7 @@ fn summarize<'a>(
             ("Clean", evidence.get())
         }
         Evaluation::Findings(items) if !items.is_empty() => {
+            assert!(items.len() <= 100_000);
             let mut rules = BTreeSet::new();
             let mut rejected = 0usize;
             for item in &items {
@@ -298,6 +336,7 @@ fn summarize<'a>(
 }
 
 fn report_summary(code: i32, bytes: &[u8]) -> StepResult<Value> {
+    assert!(bytes.len() <= MAX_REPORT_BYTES);
     let report: Report<'_> = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
     let mut output = json!({"variant": report.variant, "code":code});
     match (code, report.variant, &report.receipt) {
@@ -349,12 +388,20 @@ fn report_summary(code: i32, bytes: &[u8]) -> StepResult<Value> {
         return Err(INVALID);
     }
     let mut rejects = Rejects {
-        findings: report.code_findings.as_deref().unwrap_or_default(),
-        failures: report.gate_failures.as_deref().unwrap_or_default(),
+        findings: match report.code_findings.as_deref() {
+            Some(findings) => findings,
+            None => &[],
+        },
+        failures: match report.gate_failures.as_deref() {
+            Some(failures) => failures,
+            None => &[],
+        },
         skips: Vec::new(),
     };
     let mut lanes = Vec::with_capacity(RELEASE.len());
-    for (index, entry) in report.per_lane.ok_or(INVALID)?.iter().enumerate() {
+    let per_lane = report.per_lane.ok_or(INVALID)?;
+    assert_eq!(per_lane.len(), RELEASE.len());
+    for (index, entry) in per_lane.iter().enumerate() {
         if entry.lane != RELEASE[index] {
             return Err(INVALID);
         }
@@ -375,7 +422,9 @@ fn report_summary(code: i32, bytes: &[u8]) -> StepResult<Value> {
 }
 
 pub(super) fn project(base: &str, head: &str, result: &Output) -> StepResult<Outcome> {
+    assert!(!base.is_empty() && !head.is_empty());
     let code = result.status.code().ok_or("judge_interrupted")?;
+    assert!(code >= 0);
     let mut summary = match code {
         0..=2 => report_summary(code, &result.stdout)?,
         3 | 4 => {

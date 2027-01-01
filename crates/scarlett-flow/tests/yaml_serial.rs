@@ -240,8 +240,6 @@ fn explicit_max_iterations_is_authoritative_over_budget() -> TestResult {
     let source = SERIAL
         .replace("max_iterations: 3", "max_iterations: 2")
         .replace("    config:", "    budget: {max_firings: 3}\n    config:");
-    // Two items fit the explicit bound; three exceed it even though
-    // budget.max_firings would admit three.
     execute(
         &source,
         json!({"items": ["a", "b"]}),

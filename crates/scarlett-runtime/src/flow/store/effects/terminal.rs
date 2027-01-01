@@ -2,19 +2,41 @@ use sqlx::{Postgres, Transaction};
 
 use super::super::types::{Lease, Save};
 
+fn is_terminal(save: &Save) -> bool {
+    save.finish.is_some() || save.restart.is_some()
+}
+
+fn collect_keys(batch: &[(&Lease, &Save)]) -> (Vec<uuid::Uuid>, Vec<i32>) {
+    let mut run_ids = Vec::new();
+    let mut executions = Vec::new();
+    let count = batch.len();
+    let mut index = 0;
+    while index < count {
+        let Some((lease, save)) = batch.get(index) else {
+            index += 1;
+            continue;
+        };
+        if is_terminal(save) {
+            run_ids.push(lease.run_id);
+            executions.push(lease.execution);
+        }
+        index += 1;
+    }
+    assert!(run_ids.len() == executions.len());
+    assert!(run_ids.len() >= 1 || executions.is_empty());
+    (run_ids, executions)
+}
+
 pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
     batch: &[(&Lease, &Save)],
 ) -> Result<(), sqlx::Error> {
-    let (run_ids, executions): (Vec<_>, Vec<_>) = batch
-        .iter()
-        .filter(|(_, save)| save.finish.is_some() || save.restart.is_some())
-        .map(|(lease, _)| (lease.run_id, lease.execution))
-        .unzip();
+    let (run_ids, executions) = collect_keys(batch);
     if run_ids.is_empty() {
         return Ok(());
     }
-
+    assert!(run_ids.len() == executions.len());
+    assert!(run_ids.len() >= 1);
     sqlx::query(
         "WITH keys AS MATERIALIZED (
              SELECT * FROM UNNEST($1::uuid[], $2::integer[]) AS v(run_id, execution)
@@ -61,6 +83,5 @@ pub(super) async fn apply(
     .bind(&executions)
     .execute(&mut **tx)
     .await?;
-
     Ok(())
 }

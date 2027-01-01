@@ -42,10 +42,6 @@ fn apply_event(state: State, event: Event) -> (State, Out) {
 }
 
 fn restart_quorum_graph() -> Graph {
-    // Node 0: root (entry), Join::Any
-    // Node 1: joiner, Join::Quorum(2) with two non-restart incoming edges (0, 2)
-    // Node 2: other, Join::Any, one group with a normal arm (edge 2) and a
-    // restart arm (edge 3) to the joiner
     let mut root = Node::new("root");
     root.join = Join::Any;
     let mut joiner = Node::new("joiner");
@@ -61,10 +57,10 @@ fn restart_quorum_graph() -> Graph {
         env: Default::default(),
         nodes: vec![root, joiner, other],
         edges: vec![
-            Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)), // root -> joiner
-            Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2)), // root -> other
-            other_edge, // other -> joiner
-            restart, // other -> joiner (restart)
+            Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
+            Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2)),
+            other_edge,
+            restart,
         ],
         scopes: vec![Scope::default()],
         entries: vec![NodeId::new(0)],
@@ -133,10 +129,6 @@ fn start_command<'a>(out: &'a Out) -> Option<&'a Command> {
 
 #[test]
 fn restart_after_join_quorum_miss_fires() -> Result<(), String> {
-    // First execution: root routes to joiner (edge 0) and other (edge 1).
-    // The joiner holds one token and waits for its Quorum(2); the other
-    // arm (edge 2) never arrives because `other` takes the restart arm
-    // (edge 3) instead. That is a join-quorum miss.
     let state = quorum_state()?;
     let (state, out) = apply_event(
         state,
@@ -174,14 +166,11 @@ fn restart_after_join_quorum_miss_fires() -> Result<(), String> {
         record,
         Record::Emitted { to, token } if *to == NodeId::new(2) && token.generation == 0 && token.edge == EdgeId::new(1)
     )));
-    // Quorum(2) is not met: no Admit for the joiner yet (other fires).
     assert!(!out.commands.iter().any(|command| matches!(
         command,
         Command::Admit { firing: Some(id), .. } if *id == FiringId::new(1)
     )));
 
-    // `other` fires, then takes the restart arm only: the joiner never
-    // receives its second (edge 2) token.
     let (state, out) = quorum_admit(state, Some(FiringId::new(2)), 1);
     assert!(matches!(
         start_command(&out),
@@ -197,14 +186,11 @@ fn restart_after_join_quorum_miss_fires() -> Result<(), String> {
         command,
         Command::Finish { restart: Some(node), .. } if *node == NodeId::new(1)
     )));
-    // No Admit for the joiner in the first execution (restart emits Finish).
     assert!(!out.commands.iter().any(|command| matches!(
         command,
         Command::Admit { firing: Some(id), .. } if *id == FiringId::new(3)
     )));
 
-    // Re-entry: the host starts a fresh execution at the restart target.
-    // The joiner must fire without re-accumulating its Quorum(2) tokens.
     let state = quorum_state()?;
     let (state, out) = apply_event(
         state,
@@ -239,9 +225,6 @@ fn restart_after_join_quorum_miss_fires() -> Result<(), String> {
 
 #[test]
 fn restart_reentry_resets_generation_to_zero() -> Result<(), String> {
-    // The joiner fires normally in the first execution (both tokens
-    // arrive), then a restart edge points back at it. On re-entry the
-    // generation must reset to 0 rather than increment.
     let state = quorum_state()?;
     let (state, out) = apply_event(
         state,
@@ -272,8 +255,6 @@ fn restart_reentry_resets_generation_to_zero() -> Result<(), String> {
         record,
         Record::Emitted { to, token } if *to == NodeId::new(1) && token.generation == 0
     )));
-    // Admit `other`, then route it normally (edge 2) so the joiner
-    // receives its second token and fires.
     let (state, out) = quorum_admit(state, Some(FiringId::new(2)), 1);
     assert!(matches!(
         start_command(&out),
@@ -297,9 +278,6 @@ fn restart_reentry_resets_generation_to_zero() -> Result<(), String> {
     let (state, _) = apply_event(state, Event::StepStarted { firing: FiringId::new(3), attempt: 1 });
     let (state, out) = quorum_finish(state, FiringId::new(3), 1, json!({"joiner": true}));
     assert!(out.commands.iter().any(|command| matches!(command, Command::Resolve { firing: id, .. } if *id == FiringId::new(3))));
-    // The joiner has no outgoing group, so the run finishes without a
-    // restart. A fresh re-entry at the joiner must still reset the
-    // generation to 0 (not 1).
     let (_, out) = quorum_admit(state, Some(FiringId::new(3)), 1);
     let _ = out;
     let state = quorum_state()?;

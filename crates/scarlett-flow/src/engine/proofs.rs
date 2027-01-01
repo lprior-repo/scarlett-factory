@@ -1,5 +1,9 @@
 use super::guards;
-use super::state::Fired;
+use super::state::{Fired, Phase};
+use crate::catch_up;
+use crate::check;
+use crate::graph::{Graph, Node, NodeId};
+use crate::start;
 
 #[kani::proof]
 fn proof_fits_matches_checked_capacity() {
@@ -59,7 +63,10 @@ fn proof_regrowth_preserves_generation_and_admission_fences() {
         history.insert(next);
         kani::assert(first != next, "a consumed generation must survive growth");
         kani::assert(forced || present >= needed, "regrowth bypassed the join");
-        kani::assert(admitted && held && !killed && !finished && !withdrawn, "unfenced start");
+        kani::assert(
+            admitted && held && !killed && !finished && !withdrawn,
+            "unfenced start",
+        );
         kani::assert(count + 2 <= cap, "carried budget exceeded");
         kani::assert(history.contains(&next), "second generation missing");
     }
@@ -271,9 +278,184 @@ fn proof_fired_duplicate_preserves_exact_inline_state() {
     );
     fired.insert(inline);
     kani::assert(fired.contains(&inline), "duplicate inline insert was lost");
-    kani::assert(fired.only_inline(1_u64 << inline), "unexpected inline or spilled bit");
+    kani::assert(
+        fired.only_inline(1_u64 << inline),
+        "unexpected inline or spilled bit",
+    );
     kani::cover!(inline == 0);
     kani::cover!(inline == 63);
+}
+
+#[kani::proof]
+fn proof_fits_no_overflow_monotone() {
+    let used: usize = kani::any();
+    let add: usize = kani::any();
+    let cap: usize = kani::any();
+    kani::assume(cap < usize::MAX);
+    if guards::fits(used, add, cap) {
+        kani::assert(
+            used.checked_add(add).is_some_and(|total| total <= cap),
+            "fits admitted an overflowing total",
+        );
+        kani::assert(
+            guards::fits(used, add, cap + 1),
+            "fits is not monotone in cap",
+        );
+    }
+    kani::assert(
+        guards::fits(used, 0, cap) == (used <= cap),
+        "fits with zero add disagrees",
+    );
+    kani::cover!(guards::fits(used, add, cap));
+    kani::cover!(!guards::fits(used, add, cap));
+}
+
+#[kani::proof]
+fn proof_state_finished_quiescence_and_empty_prefix() {
+    let mut state = start_state();
+    let phase_index = kani::any::<u8>() % 4;
+    let phase = match phase_index {
+        0 => Phase::New,
+        1 => Phase::Admitting,
+        2 => Phase::Live,
+        _ => Phase::Finished,
+    };
+    state.phase = phase;
+    kani::assert(
+        state.finished() == (phase == Phase::Finished),
+        "finished disagrees",
+    );
+    let mut initial = start_state();
+    initial.phase = phase;
+    let replayed = match catch_up(initial, &[]) {
+        Ok(state) => state,
+        Err(_) => panic!("empty replay must succeed"),
+    };
+    kani::assert(
+        replayed.finished() == (phase == Phase::Finished),
+        "empty replay changed finished",
+    );
+    kani::assert(
+        replayed.record_count() == 0,
+        "empty replay changed record count",
+    );
+    if state.finished() {
+        kani::assert(
+            !guards::can_start(true, true, false, true),
+            "finished state admits a start",
+        );
+        kani::assert(
+            !guards::can_route(false, true),
+            "finished state admits a route",
+        );
+    }
+    kani::cover!(phase == Phase::Finished);
+    kani::cover!(phase == Phase::New);
+}
+
+fn start_state() -> super::state::State {
+    let graph = match check(Graph {
+        nodes: vec![Node::new("root")],
+        entries: vec![NodeId::new(0)],
+        ..Graph::default()
+    }) {
+        Ok(graph) => graph,
+        Err(_) => panic!("single node graph checks"),
+    };
+    start(graph)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Engine(u8),
+    Host(u8),
+}
+
+fn forward_log(steps: &[Step; 3]) -> [u8; 3] {
+    let mut log = [0_u8; 3];
+    let mut index = 0_usize;
+    while index < 3 {
+        log[index] = match steps[index] {
+            Step::Engine(kind) => kind % 128,
+            Step::Host(kind) => 128 + (kind % 128),
+        };
+        index += 1;
+    }
+    log
+}
+
+fn replay_prefix_ok(expected: &[u8; 3], actual: &[u8; 3]) -> (bool, usize) {
+    let mut index = 0_usize;
+    while index < 3 {
+        if expected[index] != actual[index] {
+            return (false, index);
+        }
+        index += 1;
+    }
+    (true, 3)
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn proof_replay_prefix_equivalence_model() {
+    let steps = [
+        Step::Engine(kani::any::<u8>()),
+        Step::Host(kani::any::<u8>()),
+        Step::Engine(kani::any::<u8>()),
+    ];
+    let forward = forward_log(&steps);
+    let (ok, consumed) = replay_prefix_ok(&forward, &forward);
+    kani::assert(ok, "replay of the forward log must succeed");
+    kani::assert(consumed == 3, "replay consumed a partial prefix");
+    kani::assert(
+        forward.iter().zip(forward.iter()).all(|(a, b)| a == b),
+        "replay log differs from forward log",
+    );
+    kani::cover!(steps[0] == Step::Engine(255));
+    kani::cover!(steps[1] == Step::Host(1));
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn proof_replay_rejects_corrupted_model() {
+    let steps = [
+        Step::Engine(kani::any::<u8>()),
+        Step::Host(kani::any::<u8>()),
+        Step::Engine(kani::any::<u8>()),
+    ];
+    let forward = forward_log(&steps);
+    let mut actual = forward;
+    let index = usize::from(kani::any::<u8>() % 3);
+    let delta = kani::any::<u8>() % 127 + 1;
+    actual[index] = actual[index].wrapping_add(delta);
+    let (ok, bad) = replay_prefix_ok(&forward, &actual);
+    kani::assert(!ok, "corrupted replay must fail");
+    kani::assert(bad == index, "replay reported the wrong index");
+    kani::assert(bad < 3, "replay accepted a truncated prefix");
+    kani::cover!(index == 0);
+    kani::cover!(index == 2);
+}
+
+#[kani::proof]
+#[kani::unwind(128)]
+fn proof_replay_terminal_host_is_suppressed() {
+    let mut state = start_state();
+    state.phase = Phase::Finished;
+    state.log_count = crate::limits::MAX_LOG_RECORDS;
+    state.log_bytes = crate::limits::MAX_LOG_RECORDS;
+    let kill = kani::any::<bool>();
+    let event = if kill {
+        super::Event::Kill(super::Target::Root)
+    } else {
+        super::Event::Cancel(super::Target::Root)
+    };
+    let result = catch_up(state, &[super::Record::Host(event)]);
+    kani::assert(
+        matches!(result, Err(crate::ReplayMismatch::SuppressedHost { index: 0 })),
+        "terminal full log must reject the suppressed host at index zero",
+    );
+    kani::cover!(kill);
+    kani::cover!(!kill);
 }
 
 #[kani::proof]

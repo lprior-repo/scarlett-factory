@@ -1,3 +1,4 @@
+
 use uuid::Uuid;
 
 use super::*;
@@ -7,41 +8,62 @@ const CANCEL_GRACE_MS: i64 = 30_000;
 const MAX_DELAY_MS: u64 = 31_536_000_000;
 
 fn scope_id(scope: ScopeId) -> Result<i32, Error> {
-    i32::try_from(scope.get()).map_err(|_| invalid("invalid workspace scope"))
+    let id = i32::try_from(scope.get()).map_err(|_| invalid("invalid workspace scope"))?;
+    Ok(id)
 }
 
 fn attempt_id(attempt: u32) -> Result<i32, Error> {
-    i32::try_from(attempt).map_err(|_| invalid("invalid step attempt"))
+    let id = i32::try_from(attempt).map_err(|_| invalid("invalid step attempt"))?;
+    Ok(id)
 }
 
 fn timer(firing: FiringId, attempt: u32, kind: &str, delay: u64) -> Result<Timer, Error> {
-    if delay > MAX_DELAY_MS {
-        return Err(invalid("timer limit exceeded"));
-    }
+    assert!(delay <= MAX_DELAY_MS);
+    let delay_ms = i64::try_from(delay).map_err(|_| invalid("invalid timer delay"))?;
     Ok(Timer {
         firing: i64::from(firing.get()),
         attempt: attempt_id(attempt)?,
         kind: kind.to_owned(),
-        delay_ms: delay as i64,
+        delay_ms,
     })
 }
 
-/// Map a random draw into a jittered retry delay.
-///
-/// Given a base delay of `delay_ms`, the result lies in
-/// `[delay_ms.div_ceil(2), delay_ms]` inclusive: the floor is `ceil(delay_ms / 2)`
-/// and the draw selects uniformly over `delay_ms - floor + 1` values. Delays of
-/// at most 1 ms are unjittered.
+fn graph_node<'a>(state: &'a State, node: NodeId) -> Result<&'a scarlett_flow::graph::Node, Error> {
+    let node = state
+        .live()
+        .graph()
+        .nodes
+        .get(node.as_usize())
+        .ok_or_else(|| invalid("invalid step node"))?;
+    Ok(node)
+}
+
 fn jittered_delay(delay_ms: u64, draw: u64) -> u64 {
+    assert!(delay_ms <= MAX_DELAY_MS);
     if delay_ms <= 1 {
         return delay_ms;
     }
     let floor = delay_ms.div_ceil(2);
-    floor + draw % (delay_ms - floor + 1)
+    assert!(floor >= 1);
+    assert!(floor <= delay_ms);
+    let span = match delay_ms.checked_sub(floor).and_then(|v| v.checked_add(1)) {
+        Some(span) => span,
+        None => 1,
+    };
+    assert!(span >= 1);
+    assert!(span <= delay_ms);
+    let result = match floor.checked_add(draw % span) {
+        Some(result) => result,
+        None => floor,
+    };
+    assert!(result >= floor);
+    assert!(result <= delay_ms);
+    result
 }
 
 impl<P: Policy> Turn<'_, P> {
     pub(super) fn acquire(&mut self, active: &Active, scope: ScopeId) -> Result<(), Error> {
+        assert!(i32::try_from(scope.get()).is_ok());
         if active.spaces.contains_key(&scope.get()) || self.acquiring.contains(&scope) {
             return Ok(());
         }
@@ -59,6 +81,7 @@ impl<P: Policy> Turn<'_, P> {
     }
 
     pub(super) fn release(&mut self, active: &mut Active, scope: ScopeId) -> Result<(), Error> {
+        assert!(i32::try_from(scope.get()).is_ok());
         let id = scope_id(scope)?;
         if self.acquiring.remove(&scope) {
             self.save
@@ -78,82 +101,125 @@ impl<P: Policy> Turn<'_, P> {
     }
 
     pub(super) fn observe(&mut self, active: &mut Active, event: &Event) -> Result<(), Error> {
-        if let Event::Acquired(scope) | Event::ScopeFailed(scope) = event {
-            self.acquiring.remove(scope);
-            let mut deferred = false;
-            for command in owed(&active.state) {
-                let Command::Admit {
-                    firing: Some(id),
-                    attempt,
-                } = command
-                else {
-                    continue;
-                };
-                let Some((node, _)) = active.state.attempt(id) else {
-                    continue;
-                };
-                let step = &active.state.live().graph().nodes[node.as_usize()];
-                if step.scope != *scope || step.kind != "model" {
-                    continue;
-                }
-                deferred = true;
-                if matches!(event, Event::Acquired(_)) {
-                    self.command(active, command)?;
-                } else {
-                    self.replies.push_back(Event::Admitted {
-                        firing: Some(id),
-                        attempt,
-                        decision: Admission::Block("workspace acquisition failed".into()),
-                    });
-                }
+        match event {
+            Event::Acquired(scope) | Event::ScopeFailed(scope) => {
+                self.observe_acquire_event(active, *scope, event)?;
             }
-            if !deferred
-                && matches!(event, Event::Acquired(_))
-                && !active.state.held().any(|held| held == *scope)
-            {
-                self.release(active, *scope)?;
-            }
+            _ => {}
         }
         match event {
             Event::ScopeFailed(scope) => {
-                let id = scope_id(*scope)?;
-                self.save
-                    .scopes
-                    .retain(|row| row.id != id || row.state != "acquiring");
-                active.spaces.remove(&scope.get());
-                self.pending.retain(|command| {
-                    if let Command::Start {
-                        firing,
-                        attempt,
-                        scope: pending,
-                        ..
-                    } = command
-                        && pending == scope
-                    {
-                        self.replies.push_back(Event::Finished {
-                            firing: *firing,
-                            attempt: *attempt,
-                            outcome: steps::failure("scope_failed"),
-                        });
-                        return false;
-                    }
-                    true
-                });
+                self.observe_scope_failed(active, *scope)?;
             }
             Event::Finished {
                 firing, attempt, ..
             } => {
-                let id = i64::from(firing.get());
-                let number = attempt_id(*attempt)?;
-                self.save
-                    .signals
-                    .retain(|(f, a, _)| *f != id || *a != number);
-                self.save
-                    .timers
-                    .retain(|t| t.firing != id || t.attempt != number || t.kind == "retry");
+                self.observe_finished(*firing, *attempt)?;
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    fn observe_acquire_event(
+        &mut self,
+        active: &mut Active,
+        scope: ScopeId,
+        event: &Event,
+    ) -> Result<(), Error> {
+        assert!(i32::try_from(scope.get()).is_ok());
+        self.acquiring.remove(&scope);
+        let deferred = self.admit_deferred(active, scope, event)?;
+        if !deferred
+            && matches!(event, Event::Acquired(_))
+            && !active.state.held().any(|held| held == scope)
+        {
+            self.release(active, scope)?;
+        }
+        Ok(())
+    }
+
+    fn admit_deferred(
+        &mut self,
+        active: &mut Active,
+        scope: ScopeId,
+        event: &Event,
+    ) -> Result<bool, Error> {
+        assert!(i32::try_from(scope.get()).is_ok());
+        let commands = owed(&active.state);
+        let mut deferred = false;
+        let mut idx = 0usize;
+        while idx < commands.len() {
+            let command = commands[idx].clone();
+            idx += 1;
+            let Command::Admit {
+                firing: Some(id),
+                attempt,
+            } = command
+            else {
+                continue;
+            };
+            let Some((node, _)) = active.state.attempt(id) else {
+                continue;
+            };
+            let step = graph_node(&active.state, node)?;
+            if step.scope != scope || step.kind != "model" {
+                continue;
+            }
+            deferred = true;
+            if matches!(event, Event::Acquired(_)) {
+                self.command(active, command)?;
+            } else {
+                self.replies.push_back(Event::Admitted {
+                    firing: Some(id),
+                    attempt,
+                    decision: Admission::Block("workspace acquisition failed".into()),
+                });
+            }
+        }
+        Ok(deferred)
+    }
+
+    fn observe_scope_failed(&mut self, active: &mut Active, scope: ScopeId) -> Result<(), Error> {
+        assert!(i32::try_from(scope.get()).is_ok());
+        let id = scope_id(scope)?;
+        self.save
+            .scopes
+            .retain(|row| row.id != id || row.state != "acquiring");
+        active.spaces.remove(&scope.get());
+        let mut idx = 0usize;
+        while idx < self.pending.len() {
+            let command = self.pending[idx].clone();
+            idx += 1;
+            if let Command::Start {
+                firing,
+                attempt,
+                scope: pending,
+                ..
+            } = command
+            {
+                if pending == scope {
+                    self.replies.push_back(Event::Finished {
+                        firing,
+                        attempt,
+                        outcome: steps::failure("scope_failed"),
+                    });
+                    self.pending.retain(|command| !matches!(command, Command::Start { scope: pending, .. } if *pending == scope));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn observe_finished(&mut self, firing: FiringId, attempt: u32) -> Result<(), Error> {
+        let id = i64::from(firing.get());
+        let number = attempt_id(attempt)?;
+        self.save
+            .signals
+            .retain(|(f, a, _)| *f != id || *a != number);
+        self.save
+            .timers
+            .retain(|t| t.firing != id || t.attempt != number || t.kind == "retry");
         Ok(())
     }
 
@@ -163,92 +229,91 @@ impl<P: Policy> Turn<'_, P> {
                 self.pending.push(command);
                 continue;
             }
-            let Command::Start {
-                firing,
-                node,
-                attempt,
-                generation,
-                scope,
-                inputs,
-                config,
-            } = command
-            else {
-                return Err(invalid("invalid pending command"));
-            };
-            let step = active
-                .state
-                .live()
-                .graph()
-                .nodes
-                .get(node.as_usize())
-                .ok_or_else(|| invalid("invalid step node"))?;
-            if active.state.attempt(firing) != Some((node, attempt)) || step.scope != scope {
-                return Err(invalid("step identity mismatch"));
-            }
-            let pin = active.spaces.get(&scope.get());
-            if steps::requires_workspace(&step.kind) && pin.is_none() {
-                return Err(invalid("missing workspace pin"));
-            }
-            let repeat = steps::repeat(&step.kind)?;
-            let queue = steps::queue(&step.kind);
-            let local = step.kind == "noop";
-            let machine = pin.map_or("", |(host, _)| host);
-            let key = StepKey {
-                run_id: active.lease.run_id,
-                execution: active.lease.execution,
-                firing: i64::from(firing.get()),
-                attempt: attempt_id(attempt)?,
-            };
-            let job = Job {
-                kind: step.kind.to_owned(),
-                node: step.name.to_owned(),
-                config: config.as_ref().to_owned(),
-                inputs: inputs
-                    .into_iter()
-                    .map(|token| token.payload.as_ref().to_owned())
-                    .collect(),
-                generation,
-                scope: scope.get(),
-                workspace: pin.map(|(_, path)| path.to_owned()),
-            };
-            let body = serde_json::to_string(&job).map_err(|_| invalid("invalid step job"))?;
-            let failure = if body.len() > limits::MAX_PAYLOAD_BYTES {
-                Some("input_limit")
-            } else if !steps::results::safe(&job.config)
-                || !job.inputs.iter().all(steps::results::safe)
-            {
-                Some("secret_input")
-            } else {
-                None
-            };
-            if let Some(class) = failure {
-                self.replies.push_back(Event::Finished {
-                    firing,
-                    attempt,
-                    outcome: steps::failure(class),
-                });
-                continue;
-            }
-            if let Some(timeout) = step.timeout_ms {
-                self.save
-                    .timers
-                    .push(timer(firing, attempt, "timeout", timeout)?);
-            }
-            self.save.steps.push(QueuedStep {
-                firing: key.firing,
-                attempt: key.attempt,
-                queue: queue.to_owned(),
-                body,
-                machine: machine.to_owned(),
-                repeat,
-            });
-            if local {
-                self.save.local.push((key.firing, key.attempt));
-                self.local.push((key, job));
-            }
-            self.replies
-                .push_back(Event::StepStarted { firing, attempt });
+            self.dispatch_start(active, command)?;
         }
+        Ok(())
+    }
+
+    fn dispatch_start(&mut self, active: &Active, command: Command) -> Result<(), Error> {
+        let Command::Start {
+            firing,
+            node,
+            attempt,
+            generation,
+            scope,
+            inputs,
+            config,
+        } = command
+        else {
+            return Err(invalid("invalid pending command"));
+        };
+        let step = graph_node(&active.state, node)?;
+        assert!(i32::try_from(step.scope.get()).is_ok());
+        if active.state.attempt(firing) != Some((node, attempt)) || step.scope != scope {
+            return Err(invalid("step identity mismatch"));
+        }
+        let pin = active.spaces.get(&scope.get());
+        if steps::requires_workspace(&step.kind) && pin.is_none() {
+            return Err(invalid("missing workspace pin"));
+        }
+        let repeat = steps::repeat(&step.kind)?;
+        let queue = steps::queue(&step.kind);
+        let local = step.kind == "noop";
+        let machine = pin.map_or("", |(host, _)| host);
+        let key = StepKey {
+            run_id: active.lease.run_id,
+            execution: active.lease.execution,
+            firing: i64::from(firing.get()),
+            attempt: attempt_id(attempt)?,
+        };
+        let job = Job {
+            kind: step.kind.to_owned(),
+            node: step.name.to_owned(),
+            config: config.as_ref().to_owned(),
+            inputs: inputs
+                .into_iter()
+                .map(|token| token.payload.as_ref().to_owned())
+                .collect(),
+            generation,
+            scope: scope.get(),
+            workspace: pin.map(|(_, path)| path.to_owned()),
+        };
+        let body = serde_json::to_string(&job).map_err(|_| invalid("invalid step job"))?;
+        let failure = if body.len() > limits::MAX_PAYLOAD_BYTES {
+            Some("input_limit")
+        } else if !steps::results::safe(&job.config) || !job.inputs.iter().all(steps::results::safe)
+        {
+            Some("secret_input")
+        } else {
+            None
+        };
+        if let Some(class) = failure {
+            self.replies.push_back(Event::Finished {
+                firing,
+                attempt,
+                outcome: steps::failure(class),
+            });
+            return Ok(());
+        }
+        if let Some(timeout) = step.timeout_ms {
+            self.save
+                .timers
+                .push(timer(firing, attempt, "timeout", timeout)?);
+        }
+        self.save.steps.push(QueuedStep {
+            firing: key.firing,
+            attempt: key.attempt,
+            queue: queue.to_owned(),
+            body,
+            machine: machine.to_owned(),
+            repeat,
+        });
+        if local {
+            self.save.local.push((key.firing, key.attempt));
+            self.local.push((key, job));
+        }
+        self.replies
+            .push_back(Event::StepStarted { firing, attempt });
         Ok(())
     }
 
@@ -259,13 +324,18 @@ impl<P: Policy> Turn<'_, P> {
         attempt: u32,
         delay_ms: u64,
     ) -> Result<(), Error> {
+        assert!(delay_ms <= MAX_DELAY_MS);
         let (node, _) = state
             .attempt(firing)
             .filter(|(_, current)| *current == attempt)
             .ok_or_else(|| invalid("invalid retry attempt"))?;
+        assert!(node.as_usize() < state.live().graph().nodes.len());
         let mut retry = timer(firing, attempt, "retry", delay_ms)?;
-        if state.live().graph().nodes[node.as_usize()].retry.jitter {
-            retry.delay_ms = jittered_delay(delay_ms, Uuid::new_v4().as_u128() as u64) as i64;
+        if graph_node(state, node)?.retry.jitter {
+            let draw = u64::try_from(Uuid::new_v4().as_u128() % (u128::from(u64::MAX) + 1))
+                .map_err(|_| invalid("invalid jitter draw"))?;
+            retry.delay_ms = i64::try_from(jittered_delay(delay_ms, draw))
+                .map_err(|_| invalid("invalid jittered delay"))?;
         }
         self.save.timers.push(retry);
         Ok(())
@@ -288,25 +358,55 @@ impl<P: Policy> Turn<'_, P> {
         let (node, attempt) = state
             .attempt(firing)
             .ok_or_else(|| invalid("invalid control target"))?;
+        assert!(node.as_usize() < state.live().graph().nodes.len());
         if let Control::Deliver(value) = control {
-            if state.live().graph().nodes[node.as_usize()].kind == "ask"
-                && self.running.contains(&firing)
-            {
-                self.replies.push_back(Event::Finished {
-                    firing,
-                    attempt,
-                    outcome: steps::results::accept(Outcome::new(Status::Success, value)),
-                });
+            return self.control_deliver(state, firing, attempt, value);
+        }
+        if self.control_pending(firing, attempt)? {
+            return Ok(());
+        }
+        if self.control_queued(firing, attempt)? {
+            return Ok(());
+        }
+        self.control_running(state, firing, attempt, control)
+    }
+
+    fn control_deliver(
+        &mut self,
+        state: &State,
+        firing: FiringId,
+        attempt: u32,
+        value: Value,
+    ) -> Result<(), Error> {
+        let (node, _) = state
+            .attempt(firing)
+            .ok_or_else(|| invalid("invalid control target"))?;
+        assert!(node.as_usize() < state.live().graph().nodes.len());
+        if graph_node(state, node)?.kind == "ask" && self.running.contains(&firing) {
+            self.replies.push_back(Event::Finished {
+                firing,
+                attempt,
+                outcome: steps::results::accept(Outcome::new(Status::Success, value)),
+            });
+        }
+        Ok(())
+    }
+
+    fn control_pending(&mut self, firing: FiringId, attempt: u32) -> Result<bool, Error> {
+        let mut idx = 0usize;
+        while idx < self.pending.len() {
+            let command = &self.pending[idx];
+            idx += 1;
+            if matches!(command, Command::Start { firing: id, .. } if *id == firing) {
+                self.pending.remove(idx - 1);
+                self.cancelled(firing, attempt);
+                return Ok(true);
             }
-            return Ok(());
         }
-        if let Some(index) = self.pending.iter().position(
-            |command| matches!(command, Command::Start { firing: id, .. } if *id == firing),
-        ) {
-            self.pending.remove(index);
-            self.cancelled(firing, attempt);
-            return Ok(());
-        }
+        Ok(false)
+    }
+
+    fn control_queued(&mut self, firing: FiringId, attempt: u32) -> Result<bool, Error> {
         let id = i64::from(firing.get());
         let number = attempt_id(attempt)?;
         if self
@@ -326,8 +426,20 @@ impl<P: Policy> Turn<'_, P> {
             self.local
                 .retain(|(key, _)| key.firing != id || key.attempt != number);
             self.cancelled(firing, attempt);
-            return Ok(());
+            return Ok(true);
         }
+        Ok(false)
+    }
+
+    fn control_running(
+        &mut self,
+        _state: &State,
+        firing: FiringId,
+        attempt: u32,
+        control: Control,
+    ) -> Result<(), Error> {
+        let id = i64::from(firing.get());
+        let number = attempt_id(attempt)?;
         if !self.running.contains(&firing) {
             return Ok(());
         }
@@ -363,57 +475,83 @@ mod tests {
 
     #[test]
     fn jittered_delay_stays_within_bounds() {
-        for delay_ms in 2u64..=256 {
+        let mut delay_ms = 2u64;
+        while delay_ms <= 256 {
             let floor = delay_ms.div_ceil(2);
-            for draw in 0..1000 {
+            let mut draw = 0u64;
+            while draw < 1000 {
                 let got = jittered_delay(delay_ms, draw);
-                assert!(
-                    floor <= got && got <= delay_ms,
-                    "delay_ms={delay_ms} draw={draw} got={got} outside [{floor}, {delay_ms}]"
-                );
+                assert!(floor <= got);
+                assert!(got <= delay_ms);
+                draw += 1;
             }
+            delay_ms += 1;
         }
     }
 
     #[test]
     fn jittered_delay_spans_the_full_range() {
-        for delay_ms in 2u64..=64 {
+        let mut delay_ms = 2u64;
+        while delay_ms <= 64 {
             let floor = delay_ms.div_ceil(2);
-            let span: Vec<u64> = (0..delay_ms - floor + 1).map(|draw| jittered_delay(delay_ms, draw)).collect();
-            assert_eq!(span.iter().min().unwrap(), &floor, "delay_ms={delay_ms}");
-            assert_eq!(span.iter().max().unwrap(), &delay_ms, "delay_ms={delay_ms}");
+            let mut min = u64::MAX;
+            let mut max = 0u64;
+            let mut draw = 0u64;
+            while draw <= delay_ms - floor {
+                let got = jittered_delay(delay_ms, draw);
+                if got < min {
+                    min = got;
+                }
+                if got > max {
+                    max = got;
+                }
+                draw += 1;
+            }
+            assert!(min == floor);
+            assert!(max == delay_ms);
+            delay_ms += 1;
         }
     }
 
     #[test]
     fn jittered_delay_extremes_hit_floor_and_ceiling() {
-        for delay_ms in 2u64..=256 {
+        let mut delay_ms = 2u64;
+        while delay_ms <= 256 {
             let floor = delay_ms.div_ceil(2);
-            assert_eq!(jittered_delay(delay_ms, 0), floor);
-            assert_eq!(jittered_delay(delay_ms, delay_ms - floor), delay_ms);
+            assert!(jittered_delay(delay_ms, 0) == floor);
+            assert!(jittered_delay(delay_ms, delay_ms - floor) == delay_ms);
+            delay_ms += 1;
         }
     }
 
     #[test]
     fn jittered_delay_is_deterministic_for_a_seed() {
-        for delay_ms in [2, 3, 100, 101, 10_000] {
-            for draw in [0, 1, 42, 1_000_000, u64::MAX] {
-                assert_eq!(jittered_delay(delay_ms, draw), jittered_delay(delay_ms, draw), "delay_ms={delay_ms} draw={draw}");
+        let delays = [2u64, 3, 100, 101, 10_000];
+        let mut di = 0usize;
+        while di < delays.len() {
+            let delay_ms = delays[di];
+            let draws = [0u64, 1, 42, 1_000_000, u64::MAX];
+            let mut ri = 0usize;
+            while ri < draws.len() {
+                let draw = draws[ri];
+                assert!(jittered_delay(delay_ms, draw) == jittered_delay(delay_ms, draw));
+                ri += 1;
             }
+            di += 1;
         }
     }
 
     #[test]
     fn jittered_delay_varies_with_the_draw() {
-        let delay_ms = 100;
-        assert_ne!(jittered_delay(delay_ms, 1), jittered_delay(delay_ms, 2));
+        let delay_ms = 100u64;
+        assert!(jittered_delay(delay_ms, 1) != jittered_delay(delay_ms, 2));
         let range = delay_ms - delay_ms.div_ceil(2) + 1;
-        assert_eq!(jittered_delay(delay_ms, 5), jittered_delay(delay_ms, 5 + range));
+        assert!(jittered_delay(delay_ms, 5) == jittered_delay(delay_ms, 5 + range));
     }
 
     #[test]
     fn jittered_delay_is_identity_for_trivial_delays() {
-        assert_eq!(jittered_delay(0, 42), 0);
-        assert_eq!(jittered_delay(1, 42), 1);
+        assert!(jittered_delay(0, 42) == 0);
+        assert!(jittered_delay(1, 42) == 1);
     }
 }

@@ -85,7 +85,7 @@ fn fault_schedule_preserves_distinct_seed_decisions() -> Result<(), String> {
     let (second_schedule, _) = seeded_trace(42)?;
     let mut first = Simulation::new(41);
     let mut second = Simulation::new(42);
-    assert_ne!(first.next(), second.next());
+    assert_ne!(first.draw_next(), second.draw_next());
     assert!(first_schedule
         .faults()
         .iter()

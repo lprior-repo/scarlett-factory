@@ -55,7 +55,7 @@ async fn overdue_cancel_grace_head_does_not_hide_later_same_run_work() -> Result
     .execute(&db.pool)
     .await?;
 
-    let claim = steps::claim(&db.pool, "model", "machine-b", "worker-b", 60_000)
+    let claim = steps::claim(&db.pool, "model", "machine-b", "worker-b", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("later eligible step was not claimed".into()))?;
     assert_eq!(claim.key.run_id, run_id);

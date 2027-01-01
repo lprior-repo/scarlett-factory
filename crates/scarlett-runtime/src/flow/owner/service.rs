@@ -12,18 +12,29 @@ const POLL: Duration = Duration::from_secs(1);
 
 impl Partition {
     pub(super) async fn renew_if_due(&mut self, pool: &PgPool) -> Result<bool, sqlx::Error> {
+        assert!(TTL_MS > 0);
+        assert!(RENEW > Duration::ZERO);
         if self.renewed.elapsed() < RENEW {
             return Ok(true);
         }
-        self.renew(pool).await
+        let prior = self.renewed;
+        let renewed = self.renew(pool).await?;
+        if renewed {
+            assert!(self.renewed >= prior);
+        }
+        Ok(renewed)
     }
 
     async fn renew(&mut self, pool: &PgPool) -> Result<bool, sqlx::Error> {
+        assert!(self.lease.shard >= 0);
+        assert!(!self.lease.owner.is_empty());
         let now = Instant::now();
-        if !shard::renew(pool, &self.lease, TTL_MS).await? {
+        let held = shard::renew(pool, &self.lease, TTL_MS).await?;
+        if !held {
             return Ok(false);
         }
         self.renewed = now;
+        assert!(self.renewed >= now);
         Ok(true)
     }
 }
@@ -50,10 +61,13 @@ impl<P: Policy> Owner<P> {
     pub async fn run(&mut self, shutdown: CancellationToken) -> Result<(), sqlx::Error> {
         let result = self.serve(shutdown).await;
         let released = self.release().await;
+        assert!(self.shards.is_empty());
         result.and(released)
     }
 
     async fn serve(&mut self, shutdown: CancellationToken) -> Result<(), sqlx::Error> {
+        let batch_limit = i64::try_from(BATCH).unwrap_or(i64::MAX);
+        assert!(batch_limit > 0);
         if shutdown.is_cancelled() {
             return Ok(());
         }
@@ -69,8 +83,8 @@ impl<P: Policy> Owner<P> {
                 discover = now + POLL;
             }
             if now >= sweep {
-                expiry::sweep_version(&self.pool, BATCH as i64, ENGINE_VERSION).await?;
-                machines::sweep_version(&self.pool, BATCH as i64, ENGINE_VERSION).await?;
+                expiry::sweep_version(&self.pool, batch_limit, ENGINE_VERSION).await?;
+                machines::sweep_version(&self.pool, batch_limit, ENGINE_VERSION).await?;
                 for (version, runs) in
                     observability::unsupported(&self.pool, &[ENGINE_VERSION]).await?
                 {
@@ -79,7 +93,7 @@ impl<P: Policy> Owner<P> {
                 sweep = now + POLL;
             }
             if now >= purge {
-                retention::purge_version(&self.pool, BATCH as i64, ENGINE_VERSION).await?;
+                retention::purge_version(&self.pool, batch_limit, ENGINE_VERSION).await?;
                 purge = now + Duration::from_secs(3600);
             }
             if self.tick().await? > 0 {
@@ -127,6 +141,7 @@ impl<P: Policy> Owner<P> {
             .into_iter()
             .map(|(id, part)| (id, part.lease.lease_no))
             .unzip();
+        assert_eq!(ids.len(), leases.len());
         sqlx::query(
             "UPDATE flow.shard s SET lease_until=clock_timestamp()
              FROM unnest($1::smallint[], $2::bigint[]) AS held(shard, lease_no)

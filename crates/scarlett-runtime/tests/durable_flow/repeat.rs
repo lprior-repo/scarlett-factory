@@ -53,15 +53,15 @@ async fn safe_expiry_requeues_and_claim_no_advances() -> Result<(), sqlx::Error>
         .bind(run_id)
         .fetch_one(pool)
         .await?;
-    shard::claim(pool, shard_id, "repeat-owner", &[1], 60_000).await?;
-    let first = steps::claim(pool, "repeat", "machine-a", "worker-a", 60_000)
+    shard::claim(pool, shard_id, "repeat-owner", &[1], 30_000).await?;
+    let first = steps::claim(pool, "repeat", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing first claim".into()))?;
     assert_eq!(first.repeat, Repeat::Safe);
     assert_eq!(first.claim_no, 1);
     expire(pool, run_id, 1).await?;
     assert!(
-        steps::claim(pool, "repeat", "machine-a", "worker-b", 60_000)
+        steps::claim(pool, "repeat", "machine-a", "worker-b", 30_000)
             .await?
             .is_none()
     );
@@ -76,7 +76,7 @@ async fn safe_expiry_requeues_and_claim_no_advances() -> Result<(), sqlx::Error>
     assert_eq!(reclaimed.try_get::<String, _>("state")?, "queued");
     assert_eq!(reclaimed.try_get::<i64, _>("claim_no")?, 1);
     assert_eq!(reclaimed.try_get::<String, _>("repeat")?, "safe");
-    let second = steps::claim(pool, "repeat", "machine-a", "worker-b", 60_000)
+    let second = steps::claim(pool, "repeat", "machine-a", "worker-b", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing requeued claim".into()))?;
     assert_eq!(second.repeat, Repeat::Safe);
@@ -103,11 +103,11 @@ async fn safe_expiry_preserves_timeout_until_due() -> Result<(), sqlx::Error> {
         .bind(run_id)
         .fetch_one(pool)
         .await?;
-    let shard_fence = shard::claim(pool, shard_id, "repeat-owner", &[1], 60_000)
+    let shard_fence = shard::claim(pool, shard_id, "repeat-owner", &[1], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing shard fence".into()))?;
     let lease = super::lease(pool, run_id, "repeat-owner").await?;
-    let first = steps::claim(pool, "repeat", "machine-a", "worker-a", 60_000)
+    let first = steps::claim(pool, "repeat", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing timeout claim".into()))?;
     sqlx::query(
@@ -126,7 +126,7 @@ async fn safe_expiry_preserves_timeout_until_due() -> Result<(), sqlx::Error> {
     .bind(run_id)
     .fetch_one(pool)
     .await?;
-    let second = steps::claim(pool, "repeat", "machine-a", "worker-b", 60_000)
+    let second = steps::claim(pool, "repeat", "machine-a", "worker-b", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing timeout reclaim".into()))?;
     assert_eq!(second.claim_no, 2);
@@ -181,8 +181,8 @@ async fn check_first_expiry_requeues_for_external_lookup() -> Result<(), sqlx::E
         .bind(run_id)
         .fetch_one(pool)
         .await?;
-    shard::claim(pool, shard_id, "repeat-owner", &[1], 60_000).await?;
-    let claim = steps::claim(pool, "repeat", "machine-a", "worker-a", 60_000)
+    shard::claim(pool, shard_id, "repeat-owner", &[1], 30_000).await?;
+    let claim = steps::claim(pool, "repeat", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing claim".into()))?;
     expire(pool, run_id, 2).await?;
@@ -198,7 +198,7 @@ async fn check_first_expiry_requeues_for_external_lookup() -> Result<(), sqlx::E
     assert_eq!(queued_again.try_get::<i64, _>("claim_no")?, 1);
     assert_eq!(queued_again.try_get::<String, _>("repeat")?, "check_first");
     assert_eq!(expiry::sweep(pool, 10).await?, 0);
-    let second = steps::claim(pool, "repeat", "machine-a", "worker-b", 60_000)
+    let second = steps::claim(pool, "repeat", "machine-a", "worker-b", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing check-first takeover".into()))?;
     assert_eq!(second.repeat, Repeat::CheckFirst);
@@ -235,8 +235,8 @@ async fn never_expiry_settles_uncertain_without_stale_result() -> Result<(), sql
         .bind(run_id)
         .fetch_one(pool)
         .await?;
-    shard::claim(pool, shard_id, "repeat-owner", &[1], 60_000).await?;
-    let claim = steps::claim(pool, "repeat", "machine-a", "worker-a", 60_000)
+    shard::claim(pool, shard_id, "repeat-owner", &[1], 30_000).await?;
+    let claim = steps::claim(pool, "repeat", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing claim".into()))?;
     assert_eq!(claim.claim_no, 1);
@@ -288,7 +288,7 @@ async fn check_first_fifth_loss_settles_worker_lost_once() -> Result<(), sqlx::E
         .bind(run_id)
         .fetch_one(pool)
         .await?;
-    shard::claim(pool, shard_id, "repeat-owner", &[1], 60_000).await?;
+    shard::claim(pool, shard_id, "repeat-owner", &[1], 30_000).await?;
     let mut previous = None;
     for index in 0..5 {
         let claim = steps::claim(
@@ -296,7 +296,7 @@ async fn check_first_fifth_loss_settles_worker_lost_once() -> Result<(), sqlx::E
             "repeat",
             "machine-a",
             &format!("check-first-worker-{index}"),
-            60_000,
+            30_000,
         )
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing check-first claim".into()))?;
@@ -316,7 +316,7 @@ async fn check_first_fifth_loss_settles_worker_lost_once() -> Result<(), sqlx::E
             "repeat",
             "machine-a",
             "check-first-worker-six",
-            60_000
+            30_000
         )
         .await?
         .is_none()
@@ -372,7 +372,7 @@ async fn never_remote_dispatch_at_fifth_claim_is_uncertain_and_safe_is_worker_lo
     }
 
     assert!(
-        steps::claim(pool, "repeat", "machine-a", "next-worker", 60_000)
+        steps::claim(pool, "repeat", "machine-a", "next-worker", 30_000)
             .await?
             .is_none()
     );
@@ -422,11 +422,11 @@ async fn check_first_reclaim_cannot_outlive_due_timeout() -> Result<(), sqlx::Er
         .bind(run_id)
         .fetch_one(pool)
         .await?;
-    let shard_lease = shard::claim(pool, shard_id, "repeat-owner", &[1], 60_000)
+    let shard_lease = shard::claim(pool, shard_id, "repeat-owner", &[1], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing shard fence".into()))?;
     let lease = super::lease(pool, run_id, "repeat-owner").await?;
-    let first = steps::claim(pool, "repeat", "machine-a", "worker-a", 60_000)
+    let first = steps::claim(pool, "repeat", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing first claim".into()))?;
     sqlx::query(
@@ -439,7 +439,7 @@ async fn check_first_reclaim_cannot_outlive_due_timeout() -> Result<(), sqlx::Er
     .await?;
     expire(pool, run_id, 7).await?;
     assert_eq!(expiry::sweep(pool, 10).await?, 1);
-    let second = steps::claim(pool, "repeat", "machine-a", "worker-b", 60_000)
+    let second = steps::claim(pool, "repeat", "machine-a", "worker-b", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("missing reclaimed claim".into()))?;
     assert_eq!(second.claim_no, 2);

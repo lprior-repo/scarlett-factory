@@ -93,6 +93,7 @@ async fn crash_at_every_record_of_small_log() -> Result<(), sqlx::Error> {
         assert!(cold.snapshot.is_none(), "no snapshot expected below cadence at cut {cut}");
         assert_eq!(cold.tail, expected, "snapshot-resume mismatch at cut {cut}");
         assert_eq!(log, cold.tail, "log-resume and snapshot-resume diverge at cut {cut}");
+        super::expire(pool, recovered.shard).await?;
     }
     Ok(())
 }
@@ -124,6 +125,7 @@ async fn crash_at_every_record_after_snapshot_frontier() -> Result<(), sqlx::Err
         let mut reconstructed = expected_prefix;
         reconstructed.extend(cold.tail);
         assert_eq!(log, reconstructed, "log-resume and snapshot-resume diverge at cut {cut}");
+        super::expire(pool, recovered.shard).await?;
     }
     Ok(())
 }

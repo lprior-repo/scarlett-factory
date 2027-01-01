@@ -1,5 +1,108 @@
 use super::*;
 
+pub(super) fn propose(
+    s: &State,
+    id: FiringId,
+    errors: &mut Vec<ErrorKind>,
+) -> Result<Vec<Proposal>, ErrorKind> {
+    let firing = s.firing(id).ok_or(ErrorKind::UnknownFiring)?;
+    let node = s
+        .live()
+        .graph()
+        .nodes
+        .get(firing.node.as_usize())
+        .ok_or(ErrorKind::UnknownFiring)?;
+    let context = env::after(s, id)?;
+    let mut proposals = Vec::with_capacity(node.groups.len());
+    for (group_index, group) in node.groups.iter().enumerate() {
+        let proposal = propose_group(s, group_index, group, &context, errors)?;
+        proposals.push(proposal);
+    }
+    Ok(proposals)
+}
+
+fn propose_group(
+    s: &State,
+    group_index: usize,
+    group: &Group,
+    context: &env::Context<'_>,
+    errors: &mut Vec<ErrorKind>,
+) -> Result<Proposal, ErrorKind> {
+    let selected = select_tier(s, group, context, errors)?;
+    let (tier, rule, candidates) = match selected {
+        Some((tier_index, rule, candidates)) => {
+            let tier = u32::try_from(tier_index).map_err(|_| ErrorKind::UnknownFiring)?;
+            (Some(tier), rule, ordered(rule, candidates, s))
+        }
+        None => (None, Rule::First, Vec::new()),
+    };
+    Ok(Proposal {
+        group: u32::try_from(group_index).map_err(|_| ErrorKind::UnknownFiring)?,
+        tier,
+        rule,
+        candidates,
+    })
+}
+
+fn select_tier(
+    s: &State,
+    group: &Group,
+    context: &env::Context<'_>,
+    errors: &mut Vec<ErrorKind>,
+) -> Result<Option<(usize, Rule, Vec<Candidate>)>, ErrorKind> {
+    for (tier_index, tier) in group.tiers.iter().enumerate() {
+        let candidates = collect_tier_candidates(s, tier, context, errors)?;
+        if let Some(candidates) = candidates {
+            return Ok(Some((tier_index, tier.rule, candidates)));
+        }
+    }
+    Ok(None)
+}
+
+fn collect_tier_candidates(
+    s: &State,
+    tier: &Tier,
+    context: &env::Context<'_>,
+    errors: &mut Vec<ErrorKind>,
+) -> Result<Option<Vec<Candidate>>, ErrorKind> {
+    let mut candidates: Vec<Candidate> = Vec::new();
+    for edge_id in &tier.edges {
+        let Some(edge) = s.live().graph().edges.get(edge_id.as_usize()) else {
+            continue;
+        };
+        if !s.live().edge_active(edge.id) {
+            continue;
+        }
+        if let Some(source) = edge.when.as_deref() {
+            match env::eval(s, source, context) {
+                Ok(value) => {
+                    if !crate::expr::functions::truthy(&value) {
+                        continue;
+                    }
+                }
+                Err(kind) => {
+                    errors.push(kind);
+                    continue;
+                }
+            }
+        }
+        let candidate = to_candidate(s, edge, context)?;
+        if tier.rule == Rule::LowestRank && candidate.rank.is_none() {
+            continue;
+        }
+        if tier.rule == Rule::First {
+            candidates.push(candidate);
+            return Ok(Some(candidates));
+        }
+        candidates.push(candidate);
+    }
+    if candidates.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(candidates))
+    }
+}
+
 fn parse_rank(
     s: &State,
     source: Option<&String>,
@@ -11,8 +114,10 @@ fn parse_rank(
     let value = env::eval(s, source, context)?;
     match value {
         Value::Null => Ok(None),
-        Value::Number(number) => number.as_i64().ok_or(ErrorKind::Evaluation).map(Some),
-        _ => Err(ErrorKind::Evaluation),
+        Value::Number(number) => number.as_i64().map(Some).ok_or(ErrorKind::Evaluation),
+        Value::Bool(_) | Value::String(_) | Value::Array(_) | Value::Object(_) => {
+            Err(ErrorKind::Evaluation)
+        }
     }
 }
 
@@ -33,131 +138,225 @@ fn to_candidate(
 
 fn ordered(rule: Rule, mut candidates: Vec<Candidate>, s: &State) -> Vec<Candidate> {
     match rule {
-        Rule::WeightedRandom | Rule::First => candidates,
-        Rule::HighestWeight => {
-            let names = |target: NodeId| {
-                s.live()
-                    .graph()
-                    .nodes
-                    .get(target.as_usize())
-                    .map_or("", |node| node.name.as_str())
-            };
-            let mut best: Option<usize> = None;
-            for (index, item) in candidates.iter().enumerate() {
-                let better = match best {
-                    None => true,
-                    Some(previous) => {
-                        let prior = &candidates[previous];
-                        item.weight > prior.weight
-                            || (item.weight == prior.weight
-                                && names(item.target) < names(prior.target))
-                    }
-                };
-                if better {
-                    best = Some(index);
-                }
+        Rule::WeightedRandom | Rule::First => {},
+        Rule::HighestWeight => ordered_by_weight(&mut candidates, s),
+        Rule::LowestRank => ordered_by_rank(&mut candidates),
+    }
+    candidates
+}
+
+fn ordered_by_weight(candidates: &mut [Candidate], s: &State) {
+    let mut best: Option<usize> = None;
+    for (index, item) in candidates.iter().enumerate() {
+        let better = match best {
+            None => true,
+            Some(previous) => {
+                let prior = &candidates[previous];
+                item.weight > prior.weight
+                    || (item.weight == prior.weight
+                        && node_name(s, item.target) < node_name(s, prior.target))
             }
-            move_winner_to_front(&mut candidates, best);
-            candidates
-        }
-        Rule::LowestRank => {
-            let mut best: Option<usize> = None;
-            for (index, item) in candidates.iter().enumerate() {
-                let Some(rank) = item.rank else { continue };
-                let better = best.is_none()
-                    || best.map_or(true, |previous| {
-                        rank < candidates[previous].rank.unwrap_or(i64::MAX)
-                    });
-                if better {
-                    best = Some(index);
-                }
-            }
-            move_winner_to_front(&mut candidates, best);
-            candidates
+        };
+        if better {
+            best = Some(index);
         }
     }
+    move_winner_to_front(candidates, best);
+}
+
+fn ordered_by_rank(candidates: &mut [Candidate]) {
+    let mut best: Option<usize> = None;
+    for (index, item) in candidates.iter().enumerate() {
+        let Some(rank) = item.rank else {
+            continue;
+        };
+        let better = match best {
+            None => true,
+            Some(previous) => candidates[previous].rank.is_some_and(|prior| rank < prior),
+        };
+        if better {
+            best = Some(index);
+        }
+    }
+    move_winner_to_front(candidates, best);
+}
+
+fn node_name(s: &State, target: NodeId) -> &str {
+    let Some(node) = s.live().graph().nodes.get(target.as_usize()) else {
+        return "";
+    };
+    &node.name
 }
 
 fn move_winner_to_front(candidates: &mut [Candidate], best: Option<usize>) {
-    if let Some(index) = best {
-        candidates[..=index].rotate_right(1);
-    }
+    let Some(index) = best else {
+        return;
+    };
+    let prefix = &mut candidates[..index + 1];
+    prefix.rotate_right(1);
 }
 
-pub(super) fn propose(
-    s: &State,
-    id: FiringId,
-    errors: &mut Vec<ErrorKind>,
-) -> Result<Vec<Proposal>, ErrorKind> {
+pub(super) fn validate(s: &State, id: FiringId, choices: &[Choice]) -> Result<(), ErrorKind> {
     let firing = s.firing(id).ok_or(ErrorKind::UnknownFiring)?;
+    if choices.len() != firing.groups.len() {
+        return Err(ErrorKind::InvalidRouting);
+    }
     let node = s
         .live()
         .graph()
         .nodes
         .get(firing.node.as_usize())
         .ok_or(ErrorKind::UnknownFiring)?;
-    let context = env::after(s, id)?;
-    let mut proposals = Vec::with_capacity(node.groups.len());
-    for (group_index, group) in node.groups.iter().enumerate() {
-        let mut selected = None;
-        for (tier_index, tier) in group.tiers.iter().enumerate() {
-            let mut candidates = None;
-            for edge_id in &tier.edges {
-                let Some(edge) = s.live().graph().edges.get(edge_id.as_usize()) else {
-                    continue;
-                };
-                if !s.live().edge_active(edge.id) {
-                    continue;
-                }
-                if let Some(source) = edge.when.as_deref() {
-                    let value = match env::eval(s, source, &context) {
-                        Ok(value) => value,
-                        Err(kind) => {
-                            errors.push(kind);
-                            continue;
-                        }
-                    };
-                    if !crate::expr::functions::truthy(&value) {
-                        continue;
-                    }
-                }
-                let candidate = to_candidate(s, edge, &context)?;
-                if tier.rule == Rule::LowestRank && candidate.rank.is_none() {
-                    continue;
-                }
-                if tier.rule == Rule::First {
-                    let mut first = Vec::with_capacity(1);
-                    first.push(candidate);
-                    candidates = Some(first);
-                    break;
-                }
-                candidates.get_or_insert_with(Vec::new).push(candidate);
-            }
-            if let Some(candidates) = candidates {
-                selected = Some((tier_index, tier.rule, candidates));
-                break;
-            }
-        }
-        let (tier, rule, candidates) = match selected {
-            Some((tier_index, rule, candidates)) => {
-                (Some(tier_index as u32), rule, ordered(rule, candidates, s))
-            }
-            None => (None, Rule::First, Vec::new()),
+    let issued = s.issued_groups.get(&id);
+    let groups = issued.unwrap_or(&node.groups);
+    for (index, proposal) in firing.groups.iter().enumerate() {
+        let choice = choices.get(index).ok_or(ErrorKind::InvalidRouting)?;
+        let validator = Validator {
+            s,
+            firing,
+            groups,
+            index,
+            proposal,
+            choice,
         };
-        proposals.push(Proposal {
-            group: group_index as u32,
-            tier,
-            rule,
-            candidates,
-        });
+        validate_group(&validator)?;
     }
-    Ok(proposals)
+    Ok(())
+}
+
+struct Validator<'a> {
+    s: &'a State,
+    firing: &'a Firing,
+    groups: &'a [Group],
+    index: usize,
+    proposal: &'a Proposal,
+    choice: &'a Choice,
+}
+
+fn validate_group(v: &Validator) -> Result<(), ErrorKind> {
+    let group = validate_group_header(v)?;
+    let explained = v
+        .choice
+        .reason
+        .as_deref()
+        .is_some_and(|reason| !reason.trim().is_empty());
+    validate_trace_reason(v.s, v.firing, group, v.choice)?;
+    if v.choice.blocked {
+        if !explained || v.choice.edge.is_some() || v.choice.draw.is_some() {
+            return Err(ErrorKind::InvalidRouting);
+        }
+        return Ok(());
+    }
+    let Some(edge) = v.choice.edge else {
+        if !v.proposal.candidates.is_empty() || v.choice.draw.is_some() {
+            return Err(ErrorKind::InvalidRouting);
+        }
+        return Ok(());
+    };
+    validate_edge_choice(v, group, edge, explained)
+}
+
+fn validate_group_header<'a>(v: &Validator<'a>) -> Result<&'a Group, ErrorKind> {
+    let index = u32::try_from(v.index).map_err(|_| ErrorKind::InvalidRouting)?;
+    if v.choice.group != index || v.proposal.group != index {
+        return Err(ErrorKind::InvalidRouting);
+    }
+    let group = v.groups.get(v.index).ok_or(ErrorKind::InvalidRouting)?;
+    Ok(group)
+}
+
+fn validate_trace_reason(
+    s: &State,
+    firing: &Firing,
+    group: &Group,
+    choice: &Choice,
+) -> Result<(), ErrorKind> {
+    let Some(reason) = choice.reason.as_deref() else {
+        return Ok(());
+    };
+    let Some(edges) = trace_edges(reason).map_err(|_| ErrorKind::InvalidRouting)? else {
+        return Ok(());
+    };
+    for edge in &edges {
+        let in_group = group.tiers.iter().any(|tier| tier.edges.contains(edge));
+        if !in_group || (!s.issued_groups.contains_key(&firing.id) && !s.live().edge_active(*edge))
+        {
+            return Err(ErrorKind::InvalidRouting);
+        }
+    }
+    Ok(())
+}
+
+fn validate_edge_choice(
+    v: &Validator,
+    group: &Group,
+    edge: EdgeId,
+    explained: bool,
+) -> Result<(), ErrorKind> {
+    if v.choice.draw.is_some() && v.proposal.rule != Rule::WeightedRandom {
+        return Err(ErrorKind::InvalidRouting);
+    }
+    let in_group = group.tiers.iter().any(|tier| tier.edges.contains(&edge));
+    if !in_group || (!v.s.issued_groups.contains_key(&v.firing.id) && !v.s.live().edge_active(edge))
+    {
+        return Err(ErrorKind::InvalidRouting);
+    }
+    let graph_edge =
+        v.s.live()
+            .graph()
+            .edges
+            .get(edge.as_usize())
+            .ok_or(ErrorKind::InvalidRouting)?;
+    if graph_edge.restart && (v.firing.cancelled || v.firing.killed || v.s.restart.is_some()) {
+        return Err(ErrorKind::InvalidRouting);
+    }
+    if graph_edge.restart {
+        return Ok(());
+    }
+    validate_edge_winner(v, edge, explained)
+}
+
+fn validate_edge_winner(v: &Validator, edge: EdgeId, explained: bool) -> Result<(), ErrorKind> {
+    let graph_edge =
+        v.s.live()
+            .graph()
+            .edges
+            .get(edge.as_usize())
+            .ok_or(ErrorKind::InvalidRouting)?;
+    if graph_edge.restart && (v.firing.cancelled || v.firing.killed || v.s.restart.is_some()) {
+        return Err(ErrorKind::InvalidRouting);
+    }
+    let candidate = v.proposal.candidates.iter().find(|item| item.edge == edge);
+    if candidate.is_none() {
+        if !explained || v.choice.draw.is_some() {
+            return Err(ErrorKind::InvalidRouting);
+        }
+        return Ok(());
+    }
+    if v.proposal.rule == Rule::WeightedRandom {
+        let Some(draw) = v.choice.draw else {
+            return Err(ErrorKind::InvalidRouting);
+        };
+        if weighted_winner(&v.proposal.candidates, draw) != Some(edge) {
+            return Err(ErrorKind::InvalidRouting);
+        }
+    } else if v.choice.draw.is_none()
+        && v.proposal
+            .candidates
+            .first()
+            .is_none_or(|winner| winner.edge != edge)
+        && !explained
+    {
+        return Err(ErrorKind::InvalidRouting);
+    }
+    Ok(())
 }
 
 fn weighted_winner(candidates: &[Candidate], draw: u64) -> Option<EdgeId> {
-    let total = candidates.iter().try_fold(0u64, |sum, candidate| {
-        sum.checked_add(u64::from(candidate.weight))
-    })?;
+    let mut total: u64 = 0;
+    for candidate in candidates {
+        total = total.checked_add(u64::from(candidate.weight))?;
+    }
     if total == 0 {
         return None;
     }
@@ -167,7 +366,7 @@ fn weighted_winner(candidates: &[Candidate], draw: u64) -> Option<EdgeId> {
         if remaining < weight {
             return Some(candidate.edge);
         }
-        remaining -= weight;
+        remaining = remaining.checked_sub(weight)?;
     }
     None
 }
@@ -188,7 +387,7 @@ fn trace_edges(reason: &str) -> Result<Option<Vec<EdgeId>>, ()> {
     if !has_override {
         return Ok(None);
     }
-    let mut edges = Vec::with_capacity(entries.len());
+    let mut edges: Vec<EdgeId> = Vec::with_capacity(entries.len());
     for entry in entries {
         let object = entry.as_object().ok_or(())?;
         if let Some(override_value) = object.get("override") {
@@ -203,93 +402,4 @@ fn trace_edges(reason: &str) -> Result<Option<Vec<EdgeId>>, ()> {
         }
     }
     Ok(Some(edges))
-}
-pub(super) fn validate(s: &State, id: FiringId, choices: &[Choice]) -> Result<(), ErrorKind> {
-    let firing = s.firing(id).ok_or(ErrorKind::UnknownFiring)?;
-    if choices.len() != firing.groups.len() {
-        return Err(ErrorKind::InvalidRouting);
-    }
-    let node = s
-        .live()
-        .graph()
-        .nodes
-        .get(firing.node.as_usize())
-        .ok_or(ErrorKind::UnknownFiring)?;
-    let issued = s.issued_groups.get(&id);
-    let groups = issued.unwrap_or(&node.groups);
-    for (index, (proposal, choice)) in firing.groups.iter().zip(choices).enumerate() {
-        if choice.group != index as u32 || proposal.group != choice.group {
-            return Err(ErrorKind::InvalidRouting);
-        }
-        let group = groups.get(index).ok_or(ErrorKind::InvalidRouting)?;
-        let explained = choice
-            .reason
-            .as_deref()
-            .is_some_and(|reason| !reason.trim().is_empty());
-        if let Some(reason) = choice.reason.as_deref() {
-            if let Some(edges) = trace_edges(reason).map_err(|_| ErrorKind::InvalidRouting)? {
-                for edge in edges {
-                    let in_group = group.tiers.iter().any(|tier| tier.edges.contains(&edge));
-                    if !in_group || (issued.is_none() && !s.live().edge_active(edge)) {
-                        return Err(ErrorKind::InvalidRouting);
-                    }
-                }
-            }
-        }
-        if choice.blocked {
-            if !explained || choice.edge.is_some() || choice.draw.is_some() {
-                return Err(ErrorKind::InvalidRouting);
-            }
-            continue;
-        }
-        let Some(edge) = choice.edge else {
-            if !proposal.candidates.is_empty() || choice.draw.is_some() {
-                return Err(ErrorKind::InvalidRouting);
-            }
-            continue;
-        };
-        if choice.draw.is_some() && proposal.rule != Rule::WeightedRandom {
-            return Err(ErrorKind::InvalidRouting);
-        }
-        let in_group = group.tiers.iter().any(|tier| tier.edges.contains(&edge));
-        if !in_group || (issued.is_none() && !s.live().edge_active(edge)) {
-            return Err(ErrorKind::InvalidRouting);
-        }
-        let graph_edge = s
-            .live()
-            .graph()
-            .edges
-            .get(edge.as_usize())
-            .ok_or(ErrorKind::InvalidRouting)?;
-        if graph_edge.restart && (firing.cancelled || firing.killed || s.restart.is_some()) {
-            return Err(ErrorKind::InvalidRouting);
-        }
-        if graph_edge.restart {
-            continue;
-        }
-        let candidate = proposal.candidates.iter().find(|item| item.edge == edge);
-        if candidate.is_none() {
-            if !explained || choice.draw.is_some() {
-                return Err(ErrorKind::InvalidRouting);
-            }
-            continue;
-        }
-        if proposal.rule == Rule::WeightedRandom {
-            let Some(draw) = choice.draw else {
-                return Err(ErrorKind::InvalidRouting);
-            };
-            if weighted_winner(&proposal.candidates, draw) != Some(edge) {
-                return Err(ErrorKind::InvalidRouting);
-            }
-        } else if choice.draw.is_none()
-            && proposal
-                .candidates
-                .first()
-                .is_none_or(|winner| winner.edge != edge)
-            && !explained
-        {
-            return Err(ErrorKind::InvalidRouting);
-        }
-    }
-    Ok(())
 }

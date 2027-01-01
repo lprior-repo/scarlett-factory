@@ -21,7 +21,11 @@ pub(super) fn parse(
             "if" => {
                 node.condition = Some(match value {
                     Value::Bool(flag) => flag.to_string(),
-                    _ => text(value, "if")?.to_owned(),
+                    Value::Null
+                    | Value::Number(_)
+                    | Value::String(_)
+                    | Value::Array(_)
+                    | Value::Object(_) => text(value, "if")?.to_owned(),
                 });
             }
             "scope" => {
@@ -60,22 +64,7 @@ pub(super) fn parse(
 fn parse_action(fields: &Map<String, Value>, node: &mut Node) -> Result<(), String> {
     let config = fields.get("config");
     if let Some(run) = fields.get("run") {
-        if fields.contains_key("step") || config.is_some() {
-            return Err("run cannot be combined with step or config".to_owned());
-        }
-        node.kind = "process".to_owned();
-        let settings = match run {
-            Value::String(command) if !command.trim().is_empty() => {
-                Value::Object(Map::from_iter([("command".to_owned(), run.to_owned())]))
-            }
-            Value::Object(settings) => {
-                validate_settings("process", settings)?;
-                run.to_owned()
-            }
-            _ => return Err("run must be a nonblank command or process settings".to_owned()),
-        };
-        *Rc::make_mut(&mut node.config) = settings;
-        return Ok(());
+        return parse_run(fields, run, config, node);
     }
     let Some(step) = fields.get("step") else {
         if config.is_some() {
@@ -83,20 +72,39 @@ fn parse_action(fields: &Map<String, Value>, node: &mut Node) -> Result<(), Stri
         }
         return Ok(());
     };
+    parse_step(step, config, node)
+}
+
+fn parse_run(
+    fields: &Map<String, Value>,
+    run: &Value,
+    config: Option<&Value>,
+    node: &mut Node,
+) -> Result<(), String> {
+    if fields.contains_key("step") || config.is_some() {
+        return Err("run cannot be combined with step or config".to_owned());
+    }
+    node.kind = "process".to_owned();
+    let settings = match run {
+        Value::String(command) if !command.trim().is_empty() => {
+            Value::Object(Map::from_iter([("command".to_owned(), run.to_owned())]))
+        }
+        Value::Object(settings) => {
+            validate_settings("process", settings)?;
+            run.to_owned()
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::String(_) => {
+            return Err("run must be a nonblank command or process settings".to_owned());
+        }
+    };
+    *Rc::make_mut(&mut node.config) = settings;
+    Ok(())
+}
+
+fn parse_step(step: &Value, config: Option<&Value>, node: &mut Node) -> Result<(), String> {
     let kind = text(step, "step")?;
     if kind == "noop" {
-        match config {
-            None => return Ok(()),
-            Some(Value::Object(_) | Value::Null) => {}
-            Some(Value::String(source)) if source.trim_start().starts_with("${{") => {
-                expr::parse(source).map_err(|error| format!("invalid noop config: {error}"))?;
-            }
-            _ => {
-                return Err(
-                    "noop config must be an object, null, or a wrapped expression".to_owned(),
-                );
-            }
-        }
+        validate_noop_config(config)?;
     } else {
         let settings = config
             .and_then(Value::as_object)
@@ -104,10 +112,23 @@ fn parse_action(fields: &Map<String, Value>, node: &mut Node) -> Result<(), Stri
         validate_settings(kind, settings)?;
         node.kind = kind.to_owned();
     }
-    if let Some(config) = config {
-        *Rc::make_mut(&mut node.config) = config.to_owned();
+    if let Some(step_config) = config {
+        *Rc::make_mut(&mut node.config) = step_config.to_owned();
     }
     Ok(())
+}
+
+fn validate_noop_config(config: Option<&Value>) -> Result<(), String> {
+    match config {
+        None | Some(Value::Object(_) | Value::Null) => Ok(()),
+        Some(Value::String(source)) if source.trim_start().starts_with("${{") => {
+            expr::parse(source).map_err(|error| format!("invalid noop config: {error}"))?;
+            Ok(())
+        }
+        Some(Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::String(_)) => {
+            Err("noop config must be an object, null, or a wrapped expression".to_owned())
+        }
+    }
 }
 
 fn validate_settings(kind: &str, settings: &Map<String, Value>) -> Result<(), String> {
@@ -124,61 +145,97 @@ fn validate_settings(kind: &str, settings: &Map<String, Value>) -> Result<(), St
         _ => return Err(format!("unknown step kind: {kind}")),
     };
     if kind == "workflow" {
-        if required
-            .iter()
-            .filter(|key| settings.contains_key(**key))
-            .count()
-            != 1
-        {
-            return Err("workflow requires exactly one child reference".to_owned());
-        }
-        if settings.contains_key("input") && settings.contains_key("context") {
-            return Err("workflow accepts input or context, not both".to_owned());
-        }
+        validate_workflow_settings(required, settings)?;
     }
-    let mut found = false;
     for (key, value) in settings {
-        if kind == "workflow" && matches!(key.as_str(), "context" | "input") {
+        if validate_special_setting(kind, key, value)? {
             continue;
         }
-        if kind == "process" && key == "args" {
-            if !value
-                .as_array()
-                .is_some_and(|args| args.iter().all(Value::is_string))
-            {
-                return Err("process args must be a list of strings".to_owned());
-            }
-            continue;
-        }
-        if kind == "process" && key == "env" {
-            if !value.as_object().is_some_and(|vars| {
-                vars.iter().all(|(name, value)| {
-                    !name.is_empty() && !name.contains(['=', '\0']) && value.is_string()
-                })
-            }) {
-                return Err("process env must be a mapping of strings".to_owned());
-            }
-            continue;
-        }
-        let needed = required.contains(&key.as_str());
-        if !needed && !optional.contains(&key.as_str()) {
-            return Err(format!("unknown {kind} setting: {key}"));
-        }
-        let valid = match value {
-            Value::String(text) => !needed || !text.trim().is_empty(),
-            Value::Object(reference) if reference.len() == 1 => reference
-                .get("$secret")
-                .and_then(Value::as_str)
-                .is_some_and(|name| !name.trim().is_empty()),
-            _ => false,
-        };
-        if !valid {
-            return Err(format!("invalid {kind} setting: {key}"));
-        }
-        found |= needed;
+        validate_standard_setting(kind, key, value, required, optional)?;
     }
-    if !found {
-        return Err(format!("{kind} requires {}", required.join(" or ")));
+    Ok(())
+}
+
+fn validate_special_setting(kind: &str, key: &str, value: &Value) -> Result<bool, String> {
+    if kind == "workflow" && (key == "context" || key == "input") {
+        return Ok(true);
+    }
+    if kind == "process" {
+        if key == "args" {
+            validate_process_args(value)?;
+            return Ok(true);
+        }
+        if key == "env" {
+            validate_process_env(value)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn validate_standard_setting(
+    kind: &str,
+    key: &str,
+    value: &Value,
+    required: &[&str],
+    optional: &[&str],
+) -> Result<(), String> {
+    let needed = required.contains(&key);
+    if !needed && !optional.contains(&key) {
+        return Err(format!("unknown {kind} setting: {key}"));
+    }
+    if !valid_setting_value(needed, value) {
+        return Err(format!("invalid {kind} setting: {key}"));
+    }
+    Ok(())
+}
+
+fn valid_setting_value(needed: bool, value: &Value) -> bool {
+    match value {
+        Value::String(text) => !needed || !text.trim().is_empty(),
+        Value::Object(reference) if reference.len() == 1 => reference
+            .get("$secret")
+            .and_then(Value::as_str)
+            .is_some_and(|name| !name.trim().is_empty()),
+        _ => false,
+    }
+}
+
+fn validate_workflow_settings(
+    required: &[&str],
+    settings: &Map<String, Value>,
+) -> Result<(), String> {
+    let count = required
+        .iter()
+        .filter(|key| settings.contains_key(**key))
+        .count();
+    if count != 1 {
+        return Err("workflow requires exactly one child reference".to_owned());
+    }
+    if settings.contains_key("input") && settings.contains_key("context") {
+        return Err("workflow accepts input or context, not both".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_process_args(value: &Value) -> Result<(), String> {
+    let Some(args) = value.as_array() else {
+        return Err("process args must be a list of strings".to_owned());
+    };
+    if args.iter().any(|arg| !arg.is_string()) {
+        return Err("process args must be a list of strings".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_process_env(value: &Value) -> Result<(), String> {
+    let Some(vars) = value.as_object() else {
+        return Err("process env must be a mapping of strings".to_owned());
+    };
+    for (name, entry) in vars {
+        if name.is_empty() || name.contains(['=', '\0']) || !entry.is_string() {
+            return Err("process env must be a mapping of strings".to_owned());
+        }
     }
     Ok(())
 }
@@ -187,19 +244,29 @@ fn parse_join(value: &Value) -> Result<Join, String> {
     match value {
         Value::String(name) if name == "all" => Ok(Join::All),
         Value::String(name) if name == "any" => Ok(Join::Any),
-        Value::Object(fields) if fields.len() == 1 && fields.contains_key("quorum") => Ok(
-            Join::Quorum(positive_u32(&fields["quorum"], "join.quorum")?),
-        ),
-        _ => Err("join must be all, any, or {quorum: n}".to_owned()),
+        Value::Object(fields) => {
+            if fields.len() != 1 {
+                return Err("join must be all, any, or {quorum: n}".to_owned());
+            }
+            let Some(quorum) = fields.get("quorum") else {
+                return Err("join must be all, any, or {quorum: n}".to_owned());
+            };
+            let number = positive_u32(quorum, "join.quorum")?;
+            Ok(Join::Quorum(number))
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::String(_) => {
+            Err("join must be all, any, or {quorum: n}".to_owned())
+        }
     }
 }
 
 fn parse_budget(value: &Value, node: &mut Node) -> Result<(), String> {
-    for (key, value) in object(value, "budget")? {
+    let fields = object(value, "budget")?;
+    for (key, entry) in fields {
         match key.as_str() {
-            "max_firings" => node.max_firings = positive_u32(value, "budget.max_firings")?,
+            "max_firings" => node.max_firings = positive_u32(entry, "budget.max_firings")?,
             "timeout" => {
-                let millis = duration(value, "budget.timeout")?;
+                let millis = duration(entry, "budget.timeout")?;
                 if millis == 0 {
                     return Err("budget.timeout must be positive".to_owned());
                 }
@@ -217,26 +284,25 @@ fn parse_retry(value: &Value) -> Result<Retry, String> {
         return Err("retry.delay and retry.initial cannot both be set".to_owned());
     }
     let mut retry = Retry::default();
-    for (key, value) in fields {
+    for (key, entry) in fields {
         match key.as_str() {
-            "attempts" => retry.attempts = positive_u32(value, "retry.attempts")?,
-            "delay" => retry.initial_ms = duration(value, "retry.delay")?,
-            "initial" => retry.initial_ms = duration(value, "retry.initial")?,
-            "factor" => retry.factor = positive_u32(value, "retry.factor")?,
-            "max" => retry.max_ms = duration(value, "retry.max")?,
+            "attempts" => retry.attempts = positive_u32(entry, "retry.attempts")?,
+            "delay" => retry.initial_ms = duration(entry, "retry.delay")?,
+            "initial" => retry.initial_ms = duration(entry, "retry.initial")?,
+            "factor" => retry.factor = positive_u32(entry, "retry.factor")?,
+            "max" => retry.max_ms = duration(entry, "retry.max")?,
             "classes" => {
-                let classes = value
+                let classes = entry
                     .as_array()
                     .ok_or_else(|| "retry.classes must be a list".to_owned())?;
-                retry.classes = classes
-                    .iter()
-                    .map(|class| text(class, "retry.classes").map(str::to_owned))
-                    .collect::<Result<_, _>>()?;
+                for class in classes {
+                    retry.classes.push(text(class, "retry.classes")?.to_owned());
+                }
             }
-            "accept_partial" => retry.accept_partial = boolean(value, "retry.accept_partial")?,
-            "on_failure" => retry.on_failure = boolean(value, "retry.on_failure")?,
-            "on_timeout" => retry.on_timeout = boolean(value, "retry.on_timeout")?,
-            "jitter" => retry.jitter = boolean(value, "retry.jitter")?,
+            "accept_partial" => retry.accept_partial = boolean(entry, "retry.accept_partial")?,
+            "on_failure" => retry.on_failure = boolean(entry, "retry.on_failure")?,
+            "on_timeout" => retry.on_timeout = boolean(entry, "retry.on_timeout")?,
+            "jitter" => retry.jitter = boolean(entry, "retry.jitter")?,
             _ => return Err(format!("unknown retry key: {key}")),
         }
     }
@@ -252,26 +318,28 @@ fn parse_retry(value: &Value) -> Result<Retry, String> {
 fn parse_fanout(value: &Value, ids: &BTreeMap<String, NodeId>) -> Result<Fanout, String> {
     let fields = object(value, "for_each")?;
     let mut fanout = Fanout::default();
-    for (key, value) in fields {
+    for (key, entry) in fields {
         match key.as_str() {
             "items" => {
-                fanout.items = match value {
-                    Value::Array(_) => serde_json::to_string(value).map_err(|e| e.to_string())?,
+                fanout.items = match entry {
+                    Value::Array(_) => serde_json::to_string(entry).map_err(|e| e.to_string())?,
                     Value::String(source) => source.to_owned(),
-                    _ => return Err("for_each.items must be a list or expression".to_owned()),
+                    Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => {
+                        return Err("for_each.items must be a list or expression".to_owned());
+                    }
                 };
             }
-            "max_parallel" => fanout.max_parallel = positive_u32(value, "for_each.max_parallel")?,
+            "max_parallel" => fanout.max_parallel = positive_u32(entry, "for_each.max_parallel")?,
             "until" => {
-                let name = text(value, "for_each.until")?;
+                let name = text(entry, "for_each.until")?;
                 fanout.until = Some(
                     *ids.get(name)
                         .ok_or_else(|| format!("unknown for_each.until node: {name}"))?,
                 );
             }
-            "fail_fast" => fanout.fail_fast = boolean(value, "for_each.fail_fast")?,
+            "fail_fast" => fanout.fail_fast = boolean(entry, "for_each.fail_fast")?,
             "parallel" => {
-                if !boolean(value, "for_each.parallel")? {
+                if !boolean(entry, "for_each.parallel")? {
                     return Err("serial for_each requires lowering before node parsing".to_owned());
                 }
             }
@@ -285,44 +353,61 @@ fn parse_fanout(value: &Value, ids: &BTreeMap<String, NodeId>) -> Result<Fanout,
 }
 
 fn object<'a>(value: &'a Value, field: &str) -> Result<&'a Map<String, Value>, String> {
-    value
-        .as_object()
-        .ok_or_else(|| format!("{field} must be an object"))
+    let Some(fields) = value.as_object() else {
+        return Err(format!("{field} must be an object"));
+    };
+    Ok(fields)
 }
 
 fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str, String> {
-    value
-        .as_str()
-        .filter(|text| !text.trim().is_empty())
-        .ok_or_else(|| format!("{field} must be a nonblank string"))
+    let Some(text) = value.as_str() else {
+        return Err(format!("{field} must be a nonblank string"));
+    };
+    if text.trim().is_empty() {
+        return Err(format!("{field} must be a nonblank string"));
+    }
+    Ok(text)
 }
 
 fn boolean(value: &Value, field: &str) -> Result<bool, String> {
-    value
-        .as_bool()
-        .ok_or_else(|| format!("{field} must be boolean"))
+    let Some(flag) = value.as_bool() else {
+        return Err(format!("{field} must be boolean"));
+    };
+    Ok(flag)
 }
 
 fn positive_u32(value: &Value, field: &str) -> Result<u32, String> {
-    value
-        .as_u64()
-        .and_then(|number| u32::try_from(number).ok())
-        .filter(|number| *number > 0)
-        .ok_or_else(|| format!("{field} must be a positive 32-bit integer"))
+    let Some(number) = value.as_u64() else {
+        return Err(format!("{field} must be a positive 32-bit integer"));
+    };
+    let number =
+        u32::try_from(number).map_err(|_| format!("{field} must be a positive 32-bit integer"))?;
+    if number == 0 {
+        return Err(format!("{field} must be a positive 32-bit integer"));
+    }
+    Ok(number)
 }
 
 fn duration(value: &Value, field: &str) -> Result<u64, String> {
     const MAX_MS: u64 = 365 * 86_400_000;
     let invalid = || format!("invalid {field} duration");
     if let Some(millis) = value.as_u64() {
-        return (millis <= MAX_MS).then_some(millis).ok_or_else(invalid);
+        if millis > MAX_MS {
+            return Err(invalid());
+        }
+        return Ok(millis);
     }
-    let source = value.as_str().ok_or_else(invalid)?.trim();
-    let (number, unit) = source.split_at(
-        source
-            .find(|c: char| !c.is_ascii_digit())
-            .ok_or_else(invalid)?,
-    );
+    let Some(source) = value.as_str() else {
+        return Err(invalid());
+    };
+    let source = source.trim();
+    let Some(split) = source.find(|c: char| !c.is_ascii_digit()) else {
+        return Err(invalid());
+    };
+    let (number, unit) = source.split_at(split);
+    if number.is_empty() {
+        return Err(invalid());
+    }
     let multiplier = match unit {
         "ms" | "millis" => 1,
         "s" => 1_000,
@@ -331,10 +416,15 @@ fn duration(value: &Value, field: &str) -> Result<u64, String> {
         "d" => 86_400_000,
         _ => return Err(invalid()),
     };
-    number
+    let Some(millis) = number
         .parse::<u64>()
         .ok()
         .and_then(|n| n.checked_mul(multiplier))
-        .filter(|millis| *millis <= MAX_MS)
-        .ok_or_else(invalid)
+    else {
+        return Err(invalid());
+    };
+    if millis > MAX_MS {
+        return Err(invalid());
+    }
+    Ok(millis)
 }

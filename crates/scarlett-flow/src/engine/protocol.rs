@@ -16,27 +16,74 @@ pub enum Status {
     Cancelled,
 }
 
+const _: () = assert!(core::mem::size_of::<Status>() == core::mem::size_of::<u8>());
+
 impl Status {
     #[must_use]
     pub const fn success(self) -> bool {
-        matches!(self, Self::Success | Self::PartialSuccess)
+        match self {
+            Self::Success | Self::PartialSuccess => {
+                assert!(matches!(self, Self::Success | Self::PartialSuccess));
+                assert!(!matches!(
+                    self,
+                    Self::Failure | Self::TimedOut | Self::Skipped | Self::Cancelled
+                ));
+                true
+            }
+            Self::Failure | Self::TimedOut | Self::Skipped | Self::Cancelled => {
+                assert!(matches!(
+                    self,
+                    Self::Failure | Self::TimedOut | Self::Skipped | Self::Cancelled
+                ));
+                assert!(!matches!(self, Self::Success | Self::PartialSuccess));
+                false
+            }
+        }
     }
 
     #[must_use]
     pub const fn failed(self) -> bool {
-        matches!(self, Self::Failure | Self::TimedOut)
+        match self {
+            Self::Failure | Self::TimedOut => {
+                assert!(matches!(self, Self::Failure | Self::TimedOut));
+                assert!(!matches!(
+                    self,
+                    Self::Success | Self::PartialSuccess | Self::Skipped | Self::Cancelled
+                ));
+                true
+            }
+            Self::Success | Self::PartialSuccess | Self::Skipped | Self::Cancelled => {
+                assert!(matches!(
+                    self,
+                    Self::Success | Self::PartialSuccess | Self::Skipped | Self::Cancelled
+                ));
+                assert!(!matches!(self, Self::Failure | Self::TimedOut));
+                false
+            }
+        }
     }
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
-        match self {
+        assert!(matches!(
+            self,
+            Self::Success
+                | Self::PartialSuccess
+                | Self::Failure
+                | Self::TimedOut
+                | Self::Skipped
+                | Self::Cancelled
+        ));
+        let text = match self {
             Self::Success => "success",
             Self::PartialSuccess => "partial_success",
             Self::Failure => "failure",
             Self::TimedOut => "timed_out",
             Self::Skipped => "skipped",
             Self::Cancelled => "cancelled",
-        }
+        };
+        assert!(text.len() >= 4);
+        text
     }
 }
 
@@ -47,6 +94,8 @@ pub enum RunStatus {
     Failed,
     Cancelled,
 }
+
+const _: () = assert!(core::mem::size_of::<RunStatus>() == core::mem::size_of::<u8>());
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Outcome {
@@ -66,7 +115,7 @@ pub struct Outcome {
 impl Outcome {
     #[must_use]
     pub fn new(status: Status, output: Value) -> Self {
-        Self {
+        let outcome = Self {
             status,
             output: Rc::new(output),
             class: None,
@@ -75,7 +124,20 @@ impl Outcome {
             metrics: Map::new(),
             original: None,
             splice: None,
-        }
+        };
+        assert!(matches!(
+            outcome.status,
+            Status::Success
+                | Status::PartialSuccess
+                | Status::Failure
+                | Status::TimedOut
+                | Status::Skipped
+                | Status::Cancelled
+        ));
+        assert!(outcome.original.is_none());
+        assert!(outcome.splice.is_none());
+        assert!(Rc::strong_count(&outcome.output) == 1);
+        outcome
     }
 }
 
@@ -130,13 +192,19 @@ mod tests {
 
 impl Default for Status {
     fn default() -> Self {
-        Self::Success
+        let status = Self::Success;
+        assert!(matches!(status, Self::Success));
+        assert!(!matches!(status, Self::Failure | Self::TimedOut));
+        status
     }
 }
 
 impl Default for RunStatus {
     fn default() -> Self {
-        Self::Success
+        let status = Self::Success;
+        assert!(matches!(status, Self::Success));
+        assert!(!matches!(status, Self::Failed | Self::Cancelled));
+        status
     }
 }
 
@@ -251,12 +319,21 @@ pub enum Event {
 
 impl Default for Event {
     fn default() -> Self {
-        Self::Started {
+        let event = Self::Started {
             context: Rc::new(Value::Object(serde_json::Map::new())),
             entry: None,
             execution: 0,
             max_executions: 32,
-        }
+        };
+        assert!(matches!(&event, Self::Started { .. }));
+        assert!(matches!(
+            &event,
+            Self::Started {
+                max_executions: 32,
+                ..
+            }
+        ));
+        event
     }
 }
 

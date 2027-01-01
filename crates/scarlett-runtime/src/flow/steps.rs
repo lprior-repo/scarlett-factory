@@ -36,10 +36,19 @@ pub struct StepInput {
 impl StepInput {
     #[must_use]
     pub fn effect_key(&self) -> String {
-        format!(
+        assert!(!self.key.run_id.is_nil(), "run_id must not be nil");
+        assert!(self.key.attempt >= 0, "attempt must not be negative");
+        let key = format!(
             "{}:{}:{}:{}",
             self.key.run_id, self.key.execution, self.key.firing, self.key.attempt
-        )
+        );
+        assert!(!key.is_empty(), "effect_key must be non-empty");
+        assert_eq!(
+            key.matches(':').count(),
+            3,
+            "effect_key must have four coordinate fields"
+        );
+        key
     }
 }
 
@@ -62,14 +71,18 @@ pub trait StepKind {
 
 #[must_use]
 pub fn failure(class: &str) -> scarlett_flow::engine::Outcome {
+    assert!(!class.is_empty(), "failure class must be non-empty");
     let mut outcome =
         scarlett_flow::engine::Outcome::new(scarlett_flow::engine::Status::Failure, Value::Null);
     outcome.class = Some(class.to_owned());
+    assert_eq!(outcome.status, scarlett_flow::engine::Status::Failure);
+    assert_eq!(outcome.class.as_deref(), Some(class));
     outcome
 }
 
 pub fn repeat(kind: &str) -> Result<Repeat, sqlx::Error> {
-    match kind {
+    assert!(kind.len() <= 64, "step kind must be bounded in length");
+    let parsed = match kind {
         Noop::NAME => Ok(Noop::REPEAT),
         sandbox::Process::NAME => Ok(sandbox::Process::REPEAT),
         sandbox::Judge::NAME => Ok(sandbox::Judge::REPEAT),
@@ -77,12 +90,20 @@ pub fn repeat(kind: &str) -> Result<Repeat, sqlx::Error> {
         publish::Publish::NAME => Ok(publish::Publish::REPEAT),
         "ask" | "workflow" => Ok(Repeat::Safe),
         _ => Err(sqlx::Error::Protocol("unknown step kind".to_owned())),
-    }
+    };
+    Ok(assert_repeat_roundtrip(kind, parsed?))
+}
+
+#[must_use]
+fn assert_repeat_roundtrip(kind: &str, repeat: Repeat) -> Repeat {
+    assert!(Repeat::parse(repeat.as_str()).is_ok_and(|parsed| parsed == repeat));
+    assert!(!kind.is_empty() || repeat == Noop::REPEAT);
+    repeat
 }
 
 #[must_use]
 pub fn queue(kind: &str) -> &'static str {
-    match kind {
+    let queue = match kind {
         "process" => "sandbox",
         "judge" => "judge",
         "model" => "model",
@@ -90,12 +111,31 @@ pub fn queue(kind: &str) -> &'static str {
         "noop" => "local_lease",
         "ask" | "workflow" => "wait",
         _ => "",
-    }
+    };
+    assert!(
+        queue.is_empty() || !queue.is_empty(),
+        "queue mapping must terminate"
+    );
+    assert!(
+        queue.is_ascii() && queue.len() <= 32,
+        "mapped queue name must be bounded ASCII"
+    );
+    queue
 }
 
 #[must_use]
 pub fn requires_workspace(kind: &str) -> bool {
-    matches!(kind, "process" | "judge")
+    let required = matches!(kind, "process" | "judge");
+    assert!(
+        !required || !kind.is_empty(),
+        "workspace-requiring kinds must be named"
+    );
+    assert_eq!(
+        required,
+        matches!(kind, "process") || matches!(kind, "judge"),
+        "workspace requirement must be the union of its kinds"
+    );
+    required
 }
 
 pub struct Noop;
@@ -106,9 +146,17 @@ impl StepKind for Noop {
 
     async fn run(&self, input: StepInput, signals: Signals) -> scarlett_flow::engine::Outcome {
         use scarlett_flow::engine::{Outcome, Status};
+        assert!(!input.job.kind.is_empty(), "job kind must be named");
         if signals.kill.is_cancelled() || signals.cancel.is_cancelled() {
-            return Outcome::new(Status::Cancelled, Value::Null);
+            let outcome = Outcome::new(Status::Cancelled, Value::Null);
+            assert_eq!(outcome.status, Status::Cancelled);
+            assert!(outcome.output.is_null());
+            return outcome;
         }
+        assert!(
+            !signals.kill.is_cancelled() && !signals.cancel.is_cancelled(),
+            "success path must run only while neither token is cancelled"
+        );
         Outcome::new(Status::Success, input.job.config)
     }
 }

@@ -6,16 +6,22 @@ const SCHEMA_LOCK_KEY: i64 = 7_383_917_204_611;
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 
 fn migrations() -> [&'static str; 3] {
-    [SCHEMA_SQL, FLOW_AWAKEABLES_DDL, FLOW_PROMISES_DDL]
+    let migrations = [SCHEMA_SQL, FLOW_AWAKEABLES_DDL, FLOW_PROMISES_DDL];
+    assert!(migrations.len() == 3);
+    assert!(migrations.iter().all(|migration| !migration.is_empty()));
+    migrations
 }
 
 pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let migrations = migrations();
+    assert!(migrations.len() == 3);
+    assert!(migrations.iter().all(|migration| !migration.is_empty()));
     let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(SCHEMA_LOCK_KEY)
         .execute(&mut *tx)
         .await?;
-    for migration in migrations() {
+    for migration in migrations {
         sqlx::raw_sql(migration).execute(&mut *tx).await?;
     }
     tx.commit().await

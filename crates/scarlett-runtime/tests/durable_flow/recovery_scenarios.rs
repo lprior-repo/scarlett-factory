@@ -1,5 +1,5 @@
 use scarlett_runtime::flow::store::types::{Lease, Record, Save, ShardLease, StepKey};
-use scarlett_runtime::flow::store::{history, runs, shard, steps, timers, turn, waits};
+use scarlett_runtime::flow::store::{history, inbox, runs, shard, steps, timers, turn, waits};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -91,7 +91,7 @@ async fn step_state(pool: &PgPool, run_id: Uuid, firing: i64, attempt: i32) -> R
 async fn kill_service_mid_run_recovers_from_log() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-kill-service", "one").await?;
+    let run_id = start(pool, "recovery-kill-service", "one").await?;
     let shard_lease = claim_shard(pool, run_id, "service-a").await?;
     save_records(pool, &shard_lease, run_id, vec![record("first", 0), record("second", 1)]).await?;
     let expected = vec![record("first", 0), record("second", 1)];
@@ -109,12 +109,12 @@ async fn kill_service_mid_run_recovers_from_log() -> Result<(), sqlx::Error> {
 async fn kill_worker_during_timed_wait_reclaims_after_takeover() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-kill-worker-wait", "one").await?;
+    let run_id = start(pool, "recovery-kill-worker-wait", "one").await?;
     queue_step(pool, run_id, 1, 0, "cpu", "worker").await?;
-    queue_timer(pool, run_id, 1, 0, "timeout", "1 second").await?;
     let shard_lease = claim_shard(pool, run_id, "worker-a").await?;
     let claimed = steps::claim(pool, "cpu", "worker", "worker-a", 30_000).await?.expect("worker claim");
     assert_eq!(claimed.key.firing, 1);
+    queue_timer(pool, run_id, 1, 0, "timeout", "1 second").await?;
     super::expire(pool, shard_lease.shard).await?;
     let recovered = claim_shard(pool, run_id, "worker-b").await?;
     let due = timers::due(pool, &recovered, 10).await?;
@@ -129,11 +129,11 @@ async fn kill_worker_during_timed_wait_reclaims_after_takeover() -> Result<(), s
 async fn retry_to_success_completes_once() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-retry-success", "one").await?;
+    let run_id = start(pool, "recovery-retry-success", "one").await?;
     queue_step(pool, run_id, 1, 0, "cpu", "worker").await?;
     let claim = steps::claim(pool, "cpu", "worker", "worker", 30_000).await?.expect("attempt 0 claim");
     assert!(steps::complete(pool, &claim, r#"{"result":"ok"}"#).await?);
-    assert_eq!(step_state(pool, run_id, 1, 0).await?, "completed");
+    assert_eq!(step_state(pool, run_id, 1, 0).await?, "done");
     let again = steps::claim(pool, "cpu", "worker", "worker", 30_000).await?;
     assert!(again.is_none(), "finished effect must not be claimed again");
     Ok(())
@@ -144,7 +144,7 @@ async fn retry_to_success_completes_once() -> Result<(), sqlx::Error> {
 async fn retry_to_exhaustion_stops_after_last_attempt() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-retry-exhaustion", "one").await?;
+    let run_id = start(pool, "recovery-retry-exhaustion", "one").await?;
     queue_step(pool, run_id, 1, 0, "cpu", "worker").await?;
     queue_step(pool, run_id, 1, 1, "cpu", "worker").await?;
     queue_step(pool, run_id, 1, 2, "cpu", "worker").await?;
@@ -164,7 +164,7 @@ async fn retry_to_exhaustion_stops_after_last_attempt() -> Result<(), sqlx::Erro
 async fn finished_effect_not_rerun_after_requeue() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-finished-effect", "one").await?;
+    let run_id = start(pool, "recovery-finished-effect", "one").await?;
     queue_step(pool, run_id, 1, 0, "cpu", "worker").await?;
     let claim = steps::claim(pool, "cpu", "worker", "worker", 30_000).await?.expect("claim");
     assert!(steps::complete(pool, &claim, r#"{"result":"done"}"#).await?);
@@ -174,8 +174,8 @@ async fn finished_effect_not_rerun_after_requeue() -> Result<(), sqlx::Error> {
         .await?;
     let replay = steps::claim(pool, "cpu", "worker", "worker", 30_000).await?;
     assert!(replay.is_some(), "requeue simulates a duplicate delivery");
-    assert!(steps::complete(pool, &replay.unwrap(), r#"{"result":"done"}"#).await?);
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.step WHERE run_id = $1 AND execution = 0 AND firing = 1 AND attempt = 0 AND state = 'completed'")
+    assert!(!steps::complete(pool, &replay.unwrap(), r#"{"result":"done"}"#).await?);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key = 'step:0:1:0'")
         .bind(run_id)
         .fetch_one(pool)
         .await?;
@@ -188,7 +188,7 @@ async fn finished_effect_not_rerun_after_requeue() -> Result<(), sqlx::Error> {
 async fn kill_pause_resume_keeps_log_identity() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-pause-resume", "one").await?;
+    let run_id = start(pool, "recovery-pause-resume", "one").await?;
     let shard_lease = claim_shard(pool, run_id, "owner-a").await?;
     save_records(pool, &shard_lease, run_id, vec![record("pause", 0), record("resume", 1)]).await?;
     let expected = vec![record("pause", 0), record("resume", 1)];
@@ -204,10 +204,11 @@ async fn kill_pause_resume_keeps_log_identity() -> Result<(), sqlx::Error> {
 async fn restart_from_earlier_point_replays_from_genesis() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-restart-earlier", "one").await?;
+    let run_id = start(pool, "recovery-restart-earlier", "one").await?;
     let shard_lease = claim_shard(pool, run_id, "owner").await?;
     let lease = runs::view(pool, &shard_lease, run_id).await?.expect("lease");
-    assert!(turn::save(pool, &lease, &Save { records: vec![record("genesis", 0)], restart: Some(r#"{"restart":"from-zero"}"#.into()), ..Save::default() }).await?);
+    let pending = inbox::pending(pool, &lease).await?;
+    assert!(turn::save(pool, &lease, &Save { applied: pending.iter().map(|message| message.id).collect(), records: vec![record("genesis", 0)], restart: Some(r#"{"restart":"from-zero"}"#.into()), ..Save::default() }).await?);
     let next = runs::view(pool, &shard_lease, run_id).await?.expect("restart lease");
     assert_eq!(next.execution, 1);
     assert_eq!(next.next_seq, 0);
@@ -219,7 +220,7 @@ async fn restart_from_earlier_point_replays_from_genesis() -> Result<(), sqlx::E
 async fn concurrency_limit_one_running_per_shard() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-concurrency-limit", "one").await?;
+    let run_id = start(pool, "recovery-concurrency-limit", "one").await?;
     queue_step(pool, run_id, 1, 0, "cpu", "worker").await?;
     queue_step(pool, run_id, 2, 0, "cpu", "worker").await?;
     let first = steps::claim(pool, "cpu", "worker", "worker", 30_000).await?.expect("first claim");
@@ -239,8 +240,8 @@ async fn concurrency_limit_one_running_per_shard() -> Result<(), sqlx::Error> {
 async fn nested_run_kill_recovers_child_only() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let parent = start(pool, "restate-nested", "parent").await?;
-    let child = crate::seed_run(pool, "restate-nested", "child", r#"{"nodes":[]}"#, 1, "{}", Some(parent)).await?;
+    let parent = start(pool, "recovery-nested", "parent").await?;
+    let child = crate::seed_run(pool, "recovery-nested", "child", r#"{"nodes":[]}"#, 1, "{}", Some(parent)).await?;
     let shard_lease = claim_shard(pool, child, "child-owner").await?;
     save_records(pool, &shard_lease, child, vec![record("child", 0)]).await?;
     let expected = vec![record("child", 0)];
@@ -258,14 +259,14 @@ async fn nested_run_kill_recovers_child_only() -> Result<(), sqlx::Error> {
 async fn cancel_while_waiting_keeps_wait_unanswered() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-cancel-waiting", "one").await?;
+    let run_id = start(pool, "recovery-cancel-waiting", "one").await?;
     queue_step(pool, run_id, 1, 0, "wait", "waiter").await?;
     sqlx::query("UPDATE flow.run SET status = 'cancelled', finished_at = clock_timestamp() WHERE run_id = $1")
         .bind(run_id)
         .execute(pool)
         .await?;
     let key = StepKey { run_id, execution: 0, firing: 1, attempt: 0 };
-    assert!(!waits::answer(pool, "restate-cancel-waiting", key, r#"{"answer":1}"#).await?);
+    assert!(!waits::answer(pool, "recovery-cancel-waiting", key, r#"{"answer":1}"#).await?);
     assert_eq!(step_state(pool, run_id, 1, 0).await?, "queued");
     Ok(())
 }
@@ -275,11 +276,11 @@ async fn cancel_while_waiting_keeps_wait_unanswered() -> Result<(), sqlx::Error>
 async fn duplicate_start_by_key_returns_same_run() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let first = start(pool, "restate-duplicate-start", "key").await?;
-    let second = start(pool, "restate-duplicate-start", "key").await?;
+    let first = start(pool, "recovery-duplicate-start", "key").await?;
+    let second = start(pool, "recovery-duplicate-start", "key").await?;
     assert_eq!(first, second);
     let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE project_id = $1 AND start_key = $2")
-        .bind("restate-duplicate-start")
+        .bind("recovery-duplicate-start")
         .bind("key")
         .fetch_one(pool)
         .await?;
@@ -292,7 +293,7 @@ async fn duplicate_start_by_key_returns_same_run() -> Result<(), sqlx::Error> {
 async fn late_timer_for_removed_run_is_ignored() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-late-timer", "one").await?;
+    let run_id = start(pool, "recovery-late-timer", "one").await?;
     queue_timer(pool, run_id, 1, 0, "timeout", "1 second").await?;
     let shard_lease = claim_shard(pool, run_id, "owner").await?;
     let due = timers::due(pool, &shard_lease, 10).await?;
@@ -308,9 +309,9 @@ async fn late_timer_for_removed_run_is_ignored() -> Result<(), sqlx::Error> {
 async fn out_of_order_timers_fire_by_due_at() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;
-    let run_id = start(pool, "restate-out-of-order-timers", "one").await?;
-    queue_timer(pool, run_id, 3, 0, "timeout", "3 seconds").await?;
-    queue_timer(pool, run_id, 1, 0, "timeout", "1 second").await?;
+    let run_id = start(pool, "recovery-out-of-order-timers", "one").await?;
+    queue_timer(pool, run_id, 3, 0, "timeout", "1 second").await?;
+    queue_timer(pool, run_id, 1, 0, "timeout", "3 seconds").await?;
     queue_timer(pool, run_id, 2, 0, "timeout", "2 seconds").await?;
     let shard_lease = claim_shard(pool, run_id, "owner").await?;
     let due = timers::due(pool, &shard_lease, 10).await?;

@@ -17,6 +17,8 @@ pub async fn compare_run(
     execution: Option<i32>,
     source: &str,
 ) -> Result<Value, Error> {
+    assert!(!project.is_empty());
+    assert!(!source.is_empty());
     let candidate = api::definition(source)?;
     let history = api::read_log(pool, project, run, execution, false)
         .await?
@@ -25,6 +27,8 @@ pub async fn compare_run(
 }
 
 fn effect<'a>(state: &'a State, command: &Command) -> Option<(&'a str, &'a str, Option<u64>)> {
+    assert!(!state.live().graph().nodes.is_empty());
+    assert!(!state.live().graph().scopes.is_empty());
     let graph = state.live().graph();
     match command {
         Command::Admit {
@@ -39,7 +43,10 @@ fn effect<'a>(state: &'a State, command: &Command) -> Option<(&'a str, &'a str, 
             Some((&def.name, &def.kind, def.timeout_ms))
         }
         Command::Acquire(scope) | Command::Release(scope) => {
-            let queue = scope_queue(graph, *scope).unwrap_or_default();
+            let queue = match scope_queue(graph, *scope) {
+                Some(queue) => queue,
+                None => "",
+            };
             Some((&graph.scopes.get(scope.as_usize())?.name, queue, None))
         }
         _ => None,
@@ -52,15 +59,27 @@ fn same_completions(
     completed: &mut usize,
     bytes: &mut Vec<u8>,
 ) -> Result<bool, Error> {
-    let mut trials = proposed.completions_from(*completed);
-    for result in original.completions_from(*completed) {
+    let start = *completed;
+    let mut trials = proposed.completions_from(start);
+    for result in original.completions_from(start) {
         let Some(trial) = trials.next() else {
             return Ok(false);
         };
-        if !same_bytes(&result, &trial, bytes)?
-            || original.live().graph().nodes[result.0.as_usize()].name
-                != proposed.live().graph().nodes[trial.0.as_usize()].name
-        {
+        let original_name = original
+            .live()
+            .graph()
+            .nodes
+            .get(result.0.as_usize())
+            .map(|node| &node.name);
+        let proposed_name = proposed
+            .live()
+            .graph()
+            .nodes
+            .get(trial.0.as_usize())
+            .map(|node| &node.name);
+        assert!(original_name.is_some());
+        assert!(proposed_name.is_some());
+        if !same_bytes(&result, &trial, bytes)? || original_name != proposed_name {
             return Ok(false);
         }
         *completed += 1;
@@ -81,7 +100,7 @@ fn compare(history: api::ExecutionLog, candidate: CheckedGraph) -> Result<Value,
     let mut cursor = 0;
     let mut completed = 0;
     while cursor < history.records.len() {
-        let Record::Host(event) = &history.records[cursor] else {
+        let Record::Host(event) = history.records.get(cursor).ok_or_else(invalid)? else {
             return Err(invalid());
         };
         if cursor != 0

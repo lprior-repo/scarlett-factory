@@ -7,14 +7,19 @@ pub async fn heartbeat(pool: &PgPool, machine: &str) -> Result<bool, sqlx::Error
     if machine.is_empty() {
         return Ok(false);
     }
-    sqlx::query_scalar(
+    assert!(
+        !machine.is_empty(),
+        "non-empty machine id reached the query"
+    );
+    let was_lost: bool = sqlx::query_scalar(
         "INSERT INTO flow.machine (machine, seen_at) VALUES ($1, clock_timestamp())
          ON CONFLICT (machine) DO UPDATE SET seen_at = clock_timestamp(), lost_at = NULL
          RETURNING old.lost_at IS NOT NULL",
     )
     .bind(machine)
     .fetch_one(pool)
-    .await
+    .await?;
+    Ok(was_lost)
 }
 
 pub async fn sweep(pool: &PgPool, limit: i64) -> Result<u64, sqlx::Error> {
@@ -26,6 +31,7 @@ pub(crate) async fn sweep_version(
     limit: i64,
     version: i32,
 ) -> Result<u64, sqlx::Error> {
+    assert!(version > 0, "engine version is positive");
     sweep_inner(pool, limit, Some(version)).await
 }
 
@@ -33,6 +39,7 @@ async fn sweep_inner(pool: &PgPool, limit: i64, version: Option<i32>) -> Result<
     if limit <= 0 {
         return Ok(0);
     }
+    assert!(limit > 0, "sweep limit must be positive after the guard");
     let mut tx = pool.begin().await?;
     let rows = sqlx::query(
         "WITH stale AS (
@@ -59,15 +66,28 @@ async fn sweep_inner(pool: &PgPool, limit: i64, version: Option<i32>) -> Result<
     .bind(version)
     .fetch_all(&mut *tx)
     .await?;
+    let swept = rows.len();
+    assert!(
+        swept
+            <= match usize::try_from(limit) {
+                Ok(v) => v,
+                Err(_) => panic!("limit exceeds usize range"),
+            },
+        "swept machines must not exceed the limit"
+    );
     if !rows.is_empty() {
         let machines = rows
             .iter()
             .map(|row| row.try_get::<&str, _>("machine"))
             .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(machines.len(), swept, "every swept row yields a machine id");
         recover(&mut tx, &machines, None, version).await?;
     }
     tx.commit().await?;
-    Ok(rows.len() as u64)
+    Ok(match u64::try_from(swept) {
+        Ok(v) => v,
+        Err(_) => panic!("swept exceeds u64 range"),
+    })
 }
 
 pub async fn lost(pool: &PgPool, machine: &str, limit: i64) -> Result<usize, sqlx::Error> {
@@ -86,6 +106,14 @@ pub async fn lost(pool: &PgPool, machine: &str, limit: i64) -> Result<usize, sql
     } else {
         recover(&mut tx, &[machine], Some(limit), None).await?
     };
+    assert!(
+        settled
+            <= match usize::try_from(limit) {
+                Ok(v) => v,
+                Err(_) => panic!("limit exceeds usize range"),
+            },
+        "settled count exceeds the limit"
+    );
     tx.commit().await?;
     Ok(settled)
 }
@@ -96,6 +124,10 @@ async fn recover(
     limit: Option<i64>,
     version: Option<i32>,
 ) -> Result<usize, sqlx::Error> {
+    assert!(
+        !machines.is_empty(),
+        "recovery requires at least one machine"
+    );
     let shards: Vec<i16> = sqlx::query_scalar(
         "SELECT shard FROM flow.shard
          WHERE shard IN (
@@ -115,7 +147,27 @@ async fn recover(
     if shards.is_empty() {
         return Ok(0);
     }
+    assert!(!shards.is_empty(), "loaded shards before settling work");
+    let count = settle_steps(tx, &shards, machines, limit).await?;
+    let cap =
+        i64::try_from(count).map_err(|_| sqlx::Error::Protocol("step count overflow".into()))?;
+    assert!(cap >= 0, "settled step count is non-negative");
+    let remaining = limit.map(|bound| bound - cap);
+    if remaining == Some(0) {
+        return Ok(count);
+    }
+    let scope_count = settle_scopes(tx, &shards, machines, remaining).await?;
+    let total = count + scope_count;
+    assert!(total >= count, "scope settlement only adds to the total");
+    Ok(total)
+}
 
+async fn settle_steps(
+    tx: &mut Transaction<'_, Postgres>,
+    shards: &[i16],
+    machines: &[&str],
+    limit: Option<i64>,
+) -> Result<usize, sqlx::Error> {
     let steps = sqlx::query_as::<_, (Uuid, i32, i64, i32, String)>(
         "WITH targets AS MATERIALIZED (
              SELECT s.run_id, s.execution, s.firing, s.attempt, s.signal
@@ -154,28 +206,60 @@ async fn recover(
          )
          SELECT * FROM settled ORDER BY run_id, execution, firing, attempt",
     )
-    .bind(&shards)
+    .bind(shards)
     .bind(machines)
     .bind(limit)
     .fetch_all(&mut **tx)
     .await?;
     let count = steps.len();
     for (run_id, execution, firing, attempt, class) in steps {
-        let key = format!("step:{execution}:{firing}:{attempt}");
-        let body = format!(
-            "{{\"class\":\"{class}\",\"execution\":{execution},\"firing\":{firing},\"attempt\":{attempt}}}"
-        );
-        if !enqueue_locked(tx, run_id, &key, &body).await? {
-            return Err(sqlx::Error::Protocol(
-                "workspace_lost step inbox conflict".into(),
-            ));
-        }
+        let loss = StepLoss {
+            run_id,
+            execution,
+            firing,
+            attempt,
+            class,
+        };
+        enqueue_step_loss(tx, loss).await?;
     }
+    Ok(count)
+}
 
-    let remaining = limit.map(|limit| limit - count as i64);
-    if remaining == Some(0) {
-        return Ok(count);
+struct StepLoss {
+    run_id: Uuid,
+    execution: i32,
+    firing: i64,
+    attempt: i32,
+    class: String,
+}
+
+async fn enqueue_step_loss(
+    tx: &mut Transaction<'_, Postgres>,
+    loss: StepLoss,
+) -> Result<(), sqlx::Error> {
+    assert!(
+        !loss.class.is_empty(),
+        "settled steps always carry a loss class"
+    );
+    let key = format!("step:{}:{}:{}", loss.execution, loss.firing, loss.attempt);
+    let body = format!(
+        "{{\"class\":\"{}\",\"execution\":{},\"firing\":{},\"attempt\":{}}}",
+        loss.class, loss.execution, loss.firing, loss.attempt
+    );
+    if !enqueue_locked(tx, loss.run_id, &key, &body).await? {
+        return Err(sqlx::Error::Protocol(
+            "workspace_lost step inbox conflict".into(),
+        ));
     }
+    Ok(())
+}
+
+async fn settle_scopes(
+    tx: &mut Transaction<'_, Postgres>,
+    shards: &[i16],
+    machines: &[&str],
+    limit: Option<i64>,
+) -> Result<usize, sqlx::Error> {
     let scopes = sqlx::query(
         "WITH targets AS (
              SELECT s.run_id, s.execution, s.scope, s.instance, s.machine, s.sandbox_ref,
@@ -197,40 +281,66 @@ async fn recover(
          )
          SELECT * FROM settled ORDER BY run_id, execution, scope, instance",
     )
-    .bind(&shards)
+    .bind(shards)
     .bind(machines)
-    .bind(remaining)
+    .bind(limit)
     .fetch_all(&mut **tx)
     .await?;
-    let total = count + scopes.len();
+    let count = scopes.len();
     for row in scopes {
-        if row.try_get::<&str, _>("state")? == "releasing"
-            || !row.try_get::<bool, _>("current_run")?
-        {
+        let state = row.try_get::<&str, _>("state")?;
+        let current_run = row.try_get::<bool, _>("current_run")?;
+        if state == "releasing" || !current_run {
             continue;
         }
-        let run_id: Uuid = row.try_get("run_id")?;
-        let execution: i32 = row.try_get("execution")?;
-        let scope: i32 = row.try_get("scope")?;
-        let instance: i32 = row.try_get("instance")?;
-        let machine: &str = row.try_get("machine")?;
-        let sandbox_ref: Option<&str> = row.try_get("sandbox_ref")?;
-        let key = format!("scope:{execution}:{scope}:{instance}:lost");
-        let body = serde_json::json!({
-            "state": "failed",
-            "scope": scope,
-            "execution": execution,
-            "instance": instance,
-            "machine": machine,
-            "sandbox_ref": sandbox_ref,
-            "class": "workspace_lost",
-        })
-        .to_string();
-        if !enqueue_locked(tx, run_id, &key, &body).await? {
-            return Err(sqlx::Error::Protocol(
-                "workspace_lost scope inbox conflict".into(),
-            ));
-        }
+        let loss = ScopeLoss {
+            run_id: row.try_get("run_id")?,
+            execution: row.try_get("execution")?,
+            scope: row.try_get("scope")?,
+            instance: row.try_get("instance")?,
+            machine: row.try_get::<String, _>("machine")?,
+            sandbox_ref: row.try_get::<Option<String>, _>("sandbox_ref")?,
+        };
+        enqueue_scope_loss(tx, loss).await?;
     }
-    Ok(total)
+    Ok(count)
+}
+
+struct ScopeLoss {
+    run_id: Uuid,
+    execution: i32,
+    scope: i32,
+    instance: i32,
+    machine: String,
+    sandbox_ref: Option<String>,
+}
+
+async fn enqueue_scope_loss(
+    tx: &mut Transaction<'_, Postgres>,
+    loss: ScopeLoss,
+) -> Result<(), sqlx::Error> {
+    assert!(
+        !loss.machine.is_empty(),
+        "lost scopes keep their machine id"
+    );
+    let key = format!(
+        "scope:{}:{}:{}:lost",
+        loss.execution, loss.scope, loss.instance
+    );
+    let body = serde_json::json!({
+        "state": "failed",
+        "scope": loss.scope,
+        "execution": loss.execution,
+        "instance": loss.instance,
+        "machine": loss.machine,
+        "sandbox_ref": loss.sandbox_ref,
+        "class": "workspace_lost",
+    })
+    .to_string();
+    if !enqueue_locked(tx, loss.run_id, &key, &body).await? {
+        return Err(sqlx::Error::Protocol(
+            "workspace_lost scope inbox conflict".into(),
+        ));
+    }
+    Ok(())
 }

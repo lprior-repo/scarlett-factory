@@ -3,10 +3,6 @@ use serde_json::{json, Value};
 use std::rc::Rc;
 
 fn restart_quorum_graph() -> Graph {
-    // Node 0: root (entry), Join::Any
-    // Node 1: joiner, Join::Quorum(2) with 2 non-restart incoming (edges 0, 2)
-    // Node 2: other, Join::Any
-    // Node 3: restarter, Join::Any, restart edge back to joiner
     let mut root = Node::new("root");
     root.join = Join::Any;
     let mut joiner = Node::new("joiner");
@@ -20,11 +16,11 @@ fn restart_quorum_graph() -> Graph {
         env: Default::default(),
         nodes: vec![root, joiner, other, restarter],
         edges: vec![
-            Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)), // root -> joiner
-            Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2)), // root -> other
-            Edge::new(EdgeId::new(2), NodeId::new(2), NodeId::new(1)), // other -> joiner
-            Edge::new(EdgeId::new(3), NodeId::new(1), NodeId::new(3)), // joiner -> restarter
-            Edge::new(EdgeId::new(4), NodeId::new(3), NodeId::new(1)), // restarter -> joiner (restart)
+            Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),
+            Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2)),
+            Edge::new(EdgeId::new(2), NodeId::new(2), NodeId::new(1)),
+            Edge::new(EdgeId::new(3), NodeId::new(1), NodeId::new(3)),
+            Edge::new(EdgeId::new(4), NodeId::new(3), NodeId::new(1)),
         ],
         scopes: vec![Scope::default()],
         entries: vec![NodeId::new(0)],
@@ -122,9 +118,6 @@ fn assert_start(out: &Out, firing: FiringId, node: NodeId, generation: u32, inpu
     }
 }
 
-/// Drive the first execution until the joiner fires once (generation 0,
-/// two Quorum inputs) and the restarter routes via the restart edge.
-/// Returns the state and the `Out` of the restart routing.
 fn first_execution_to_restart() -> Result<(State, Out), String> {
     let state = fresh_state()?;
     let (state, out) = start_entry(state, NodeId::new(0), 0);
@@ -134,13 +127,11 @@ fn first_execution_to_restart() -> Result<(State, Out), String> {
     assert_start(&out, FiringId::new(1), NodeId::new(0), 0, 1);
     let (state, _) = run(state, FiringId::new(1), 1, json!({"root": true}));
     let (state, out) = route(state, FiringId::new(1), 1, vec![choice(0, EdgeId::new(0)), choice(1, EdgeId::new(1))]);
-    // Joiner has one token only: no Admit for the joiner yet.
     assert!(!out.commands.iter().any(|command| matches!(command, Command::Admit { firing: Some(id), .. } if *id == FiringId::new(3))));
     let (state, out) = admit(state, Some(FiringId::new(2)), 1);
     assert_start(&out, FiringId::new(2), NodeId::new(2), 0, 1);
     let (state, _) = run(state, FiringId::new(2), 1, json!({"other": true}));
     let (state, out) = route(state, FiringId::new(2), 1, vec![choice(0, EdgeId::new(2))]);
-    // Second token arrives: joiner Admit appears.
     assert!(out.commands.iter().any(|command| matches!(command, Command::Admit { firing: Some(id), attempt } if *id == FiringId::new(3) && *attempt == 1)));
     let (state, out) = admit(state, Some(FiringId::new(3)), 1);
     assert_start(&out, FiringId::new(3), NodeId::new(1), 0, 2);
@@ -153,7 +144,6 @@ fn first_execution_to_restart() -> Result<(State, Out), String> {
     Ok((state, out))
 }
 
-/// Drive a fresh re-entry at the joiner (node 1), execution 1.
 fn reentry_at_joiner() -> Result<(State, Out), String> {
     let state = fresh_state()?;
     let (state, out) = start_entry(state, NodeId::new(1), 1);
@@ -166,11 +156,8 @@ fn reentry_at_joiner() -> Result<(State, Out), String> {
 #[test]
 fn restart_after_joiner_fired_skips_join() -> Result<(), String> {
     let (_state, out) = first_execution_to_restart()?;
-    // The restart routing finishes the run with a restart at the joiner.
     assert!(out.commands.iter().any(|command| matches!(command, Command::Finish { restart: Some(node), .. } if *node == NodeId::new(1))));
 
-    // Re-entry: the joiner fires with a single forced entry input,
-    // skipping its Quorum(2) join (no second token).
     let (_state, out) = reentry_at_joiner()?;
     let start = start_command(&out).expect("joiner Start missing on re-entry");
     match start {
@@ -189,11 +176,9 @@ fn restart_after_joiner_fired_skips_join() -> Result<(), String> {
 
 #[test]
 fn generation_resets_to_zero_on_restart() -> Result<(), String> {
-    // First execution: joiner fires at generation 0.
     let (_state, out) = first_execution_to_restart()?;
     assert!(out.commands.iter().any(|command| matches!(command, Command::Finish { restart: Some(node), .. } if *node == NodeId::new(1))));
 
-    // Re-entry: generation resets to 0 (not 1).
     let (_state, out) = reentry_at_joiner()?;
     let start = start_command(&out).expect("joiner Start missing on re-entry");
     match start {
@@ -212,7 +197,6 @@ fn generation_resets_to_zero_on_restart() -> Result<(), String> {
 
 #[test]
 fn joiner_waits_for_quorum_without_restart() -> Result<(), String> {
-    // Control: without a restart, the joiner does NOT fire on one token.
     let state = fresh_state()?;
     let (state, _) = start_entry(state, NodeId::new(0), 0);
     let (state, _) = admit(state, None, 0);

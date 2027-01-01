@@ -1,16 +1,7 @@
-//! Timer queue for Scarlett durable state.
-//!
-//! A priority queue of timers ordered by their wake-up time. The earliest
-//! timer is popped first; [`TimerQueue::await_timer`] sleeps until the
-//! earliest entry is due and then returns it. Ported from the Restate
-//! timer-queue design, renamed to `scarlett_*` and stripped of its
-//! original attribution.
-
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 use std::time::SystemTime;
 
-/// A single timer entry: a payload scheduled to wake at `sleep_until`.
 #[derive(Debug)]
 pub struct TimerEntry<T> {
     sleep_until: SystemTime,
@@ -19,15 +10,16 @@ pub struct TimerEntry<T> {
 
 impl<T> TimerEntry<T> {
     pub fn new(sleep_until: SystemTime, payload: T) -> Self {
-        Self { sleep_until, payload }
+        Self {
+            sleep_until,
+            payload,
+        }
     }
 
-    /// Consume the entry and return its payload.
     pub fn into_inner(self) -> T {
         self.payload
     }
 
-    /// The instant at which this entry wakes.
     pub fn sleep_until(&self) -> SystemTime {
         self.sleep_until
     }
@@ -53,7 +45,6 @@ impl<T> PartialEq for TimerEntry<T> {
 
 impl<T> Eq for TimerEntry<T> {}
 
-/// A heap of [`TimerEntry`]s ordered by wake-up time, earliest first.
 #[derive(Debug)]
 pub struct TimerQueue<T>(BinaryHeap<Reverse<TimerEntry<T>>>);
 
@@ -76,27 +67,60 @@ impl<T> TimerQueue<T> {
         self.0.len()
     }
 
-    /// Schedule `payload` to wake at `sleep_until`.
     pub fn sleep_until(&mut self, sleep_until: SystemTime, payload: T) {
+        self.assert_heap_ordered();
         self.0.push(Reverse(TimerEntry {
             sleep_until,
             payload,
-        }))
+        }));
+        self.assert_heap_ordered();
     }
 
-    /// Wait until the earliest entry is due and return it.
-    ///
-    /// If the queue is empty, awaits forever (pending future).
-    pub async fn await_timer(&mut self) -> TimerEntry<T> {
-        if let Some(Reverse(TimerEntry { sleep_until, .. })) = self.0.peek() {
-            let system_now = SystemTime::now();
-            if let Ok(sleep) = sleep_until.duration_since(system_now) {
-                tokio::time::sleep(sleep).await;
-            }
+    pub fn pop_ready(&mut self, now: SystemTime) -> Option<TimerEntry<T>> {
+        self.assert_heap_ordered();
+        let earliest = self.0.peek().map(|Reverse(entry)| entry.sleep_until);
+        let earliest = earliest?;
+        if earliest > now {
+            return None;
+        }
+        let Some(Reverse(entry)) = self.0.pop() else {
+            unreachable!("peeked timer entry vanished before pop");
+        };
+        self.assert_heap_ordered();
+        Some(entry)
+    }
 
-            self.0.pop().unwrap().0
-        } else {
-            std::future::pending().await
+    #[allow(clippy::disallowed_methods)]
+    pub async fn await_timer(&mut self) -> TimerEntry<T> {
+        self.await_timer_with_now(SystemTime::now).await
+    }
+
+    pub async fn await_timer_with_now<F>(&mut self, mut now: F) -> TimerEntry<T>
+    where
+        F: FnMut() -> SystemTime,
+    {
+        self.assert_heap_ordered();
+        let earliest = self.0.peek().map(|Reverse(entry)| entry.sleep_until);
+        let Some(expected) = earliest else {
+            std::future::pending::<()>().await;
+            unreachable!("pending future never resolves");
+        };
+        let clock_now = now();
+        if let Ok(delay) = expected.duration_since(clock_now) {
+            tokio::time::sleep(delay).await;
+        }
+        let Some(Reverse(entry)) = self.0.pop() else {
+            unreachable!("peeked timer entry vanished before pop");
+        };
+        self.assert_heap_ordered();
+        entry
+    }
+
+    fn assert_heap_ordered(&self) {
+        if let Some(Reverse(earliest)) = self.0.peek() {
+            for Reverse(entry) in self.0.iter() {
+                assert!(earliest.sleep_until <= entry.sleep_until);
+            }
         }
     }
 }
@@ -107,6 +131,7 @@ impl<T> FromIterator<(SystemTime, T)> for TimerQueue<T> {
         for (time, payload) in iter {
             tq.sleep_until(time, payload);
         }
+        tq.assert_heap_ordered();
         tq
     }
 }

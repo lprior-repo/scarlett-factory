@@ -7,6 +7,18 @@ use super::types::{Repeat, StepClaim, StepKey, validate_json};
 
 const MAX_TTL_MS: i64 = 30_000;
 
+fn claim_params_valid(machine: &str, owner: &str, ttl_ms: i64) -> bool {
+    assert!(MAX_TTL_MS > 0);
+    assert!(MAX_TTL_MS < i64::MAX);
+    !machine.is_empty() && !owner.is_empty() && ttl_ms > 0 && ttl_ms <= MAX_TTL_MS
+}
+
+fn renew_params_valid(owner: &str, ttl_ms: i64) -> bool {
+    assert!(MAX_TTL_MS > 0);
+    assert!(MAX_TTL_MS < i64::MAX);
+    !owner.is_empty() && ttl_ms > 0 && ttl_ms <= MAX_TTL_MS
+}
+
 pub async fn claim(
     pool: &PgPool,
     queue: &str,
@@ -25,58 +37,27 @@ pub(crate) async fn claim_for(
     ttl_ms: i64,
     version: Option<i32>,
 ) -> Result<Option<StepClaim>, sqlx::Error> {
-    if machine.is_empty() || owner.is_empty() || ttl_ms <= 0 || ttl_ms > MAX_TTL_MS {
+    if !claim_params_valid(machine, owner, ttl_ms) {
         return Err(sqlx::Error::Protocol(
             "invalid step claim parameters".into(),
         ));
     }
+    assert!(ttl_ms > 0);
+    assert!(ttl_ms <= MAX_TTL_MS);
     let mut tx = pool.begin().await?;
     for pinned in [true, false] {
-        let row = sqlx::query(
-            "SELECT s.run_id,s.execution,s.firing,s.attempt,s.body,s.claim_no,s.repeat
-             FROM flow.step s JOIN flow.run r USING (run_id, execution, shard)
-             JOIN flow.shard h USING (shard, engine_version)
-             WHERE r.status='running' AND s.queue=$1 AND s.queue <> 'wait'
-               AND ($3::integer IS NULL OR r.engine_version=$3)
-               AND (s.queue <> 'local_lease' OR s.local_lease IS NULL)
-               AND s.state='queued' AND s.machine=$2
-               AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=s.run_id AND t.execution=s.execution AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= statement_timestamp())
-             ORDER BY s.created_at,s.run_id,s.execution,s.firing,s.attempt
-             LIMIT 1 FOR UPDATE OF s SKIP LOCKED",
-        )
-        .bind(queue).bind(if pinned { machine } else { "" }).bind(version)
-        .fetch_optional(&mut *tx).await?;
+        let row = fetch_candidate(&mut tx, queue, machine, version, pinned).await?;
         let Some(row) = row else { continue };
-        let run_id: Uuid = row.try_get("run_id")?;
-        let execution: i32 = row.try_get("execution")?;
-        let firing: i64 = row.try_get("firing")?;
-        let attempt: i32 = row.try_get("attempt")?;
-        let claim_no = row
-            .try_get::<i64, _>("claim_no")?
-            .checked_add(1)
-            .ok_or_else(|| sqlx::Error::Protocol("claim generation overflow".into()))?;
-        let updated = sqlx::query("UPDATE flow.step SET state='running',claim_no=$5,claimed_by=$6,claim_until=clock_timestamp()+($7::bigint*interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='queued' AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp())")
-            .bind(run_id).bind(execution).bind(firing).bind(attempt).bind(claim_no).bind(owner).bind(ttl_ms).execute(&mut *tx).await?;
-        if updated.rows_affected() != 1 {
+        let claim_no = next_claim_no(&row)?;
+        let affected = update_claimed(&mut tx, &row, claim_no, owner, ttl_ms).await?;
+        if affected != 1 {
             if pinned {
                 tx.rollback().await?;
                 tx = pool.begin().await?;
             }
             continue;
         }
-        let result = StepClaim {
-            key: StepKey {
-                run_id,
-                execution,
-                firing,
-                attempt,
-            },
-            claim_no,
-            owner: owner.to_owned(),
-            body: unpack(&row.try_get::<Vec<u8>, _>("body")?)?,
-            repeat: Repeat::parse(&row.try_get::<String, _>("repeat")?)?,
-            signal: None,
-        };
+        let result = build_claim(row, claim_no, owner)?;
         tx.commit().await?;
         return Ok(Some(result));
     }
@@ -84,18 +65,142 @@ pub(crate) async fn claim_for(
     Ok(None)
 }
 
+async fn fetch_candidate(
+    tx: &mut Transaction<'_, Postgres>,
+    queue: &str,
+    machine: &str,
+    version: Option<i32>,
+    pinned: bool,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    assert!(!pinned || !machine.is_empty());
+    match version {
+        None => {}
+        Some(v) => assert!(v > 0),
+    }
+    let machine = if pinned { machine } else { "" };
+    let row = sqlx::query(
+        "SELECT s.run_id,s.execution,s.firing,s.attempt,s.body,s.claim_no,s.repeat
+         FROM flow.step s JOIN flow.run r USING (run_id, execution, shard)
+         JOIN flow.shard h USING (shard, engine_version)
+         WHERE r.status='running' AND s.queue=$1 AND s.queue <> 'wait'
+           AND ($3::integer IS NULL OR r.engine_version=$3)
+           AND (s.queue <> 'local_lease' OR s.local_lease IS NULL)
+           AND s.state='queued' AND s.machine=$2
+           AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=s.run_id AND t.execution=s.execution AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= statement_timestamp())
+         ORDER BY s.created_at,s.run_id,s.execution,s.firing,s.attempt
+         LIMIT 1 FOR UPDATE OF s SKIP LOCKED",
+    )
+    .bind(queue)
+    .bind(machine)
+    .bind(version)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row)
+}
+
+fn next_claim_no(row: &sqlx::postgres::PgRow) -> Result<i64, sqlx::Error> {
+    let claim_no = row
+        .try_get::<i64, _>("claim_no")?
+        .checked_add(1)
+        .ok_or_else(|| sqlx::Error::Protocol("claim generation overflow".into()))?;
+    assert!(claim_no >= 1);
+    Ok(claim_no)
+}
+
+async fn update_claimed(
+    tx: &mut Transaction<'_, Postgres>,
+    row: &sqlx::postgres::PgRow,
+    claim_no: i64,
+    owner: &str,
+    ttl_ms: i64,
+) -> Result<u64, sqlx::Error> {
+    assert!(claim_no >= 1);
+    assert!(ttl_ms > 0);
+    assert!(ttl_ms <= MAX_TTL_MS);
+    let run_id: Uuid = row.try_get("run_id")?;
+    let execution: i32 = row.try_get("execution")?;
+    let firing: i64 = row.try_get("firing")?;
+    let attempt: i32 = row.try_get("attempt")?;
+    let updated = sqlx::query("UPDATE flow.step SET state='running',claim_no=$5,claimed_by=$6,claim_until=clock_timestamp()+($7::bigint*interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='queued' AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp())")
+        .bind(run_id)
+        .bind(execution)
+        .bind(firing)
+        .bind(attempt)
+        .bind(claim_no)
+        .bind(owner)
+        .bind(ttl_ms)
+        .execute(&mut **tx)
+        .await?;
+    Ok(updated.rows_affected())
+}
+
+fn build_claim(
+    row: sqlx::postgres::PgRow,
+    claim_no: i64,
+    owner: &str,
+) -> Result<StepClaim, sqlx::Error> {
+    assert!(claim_no >= 1);
+    assert!(!owner.is_empty());
+    let run_id: Uuid = row.try_get("run_id")?;
+    let execution: i32 = row.try_get("execution")?;
+    let firing: i64 = row.try_get("firing")?;
+    let attempt: i32 = row.try_get("attempt")?;
+    Ok(StepClaim {
+        key: StepKey {
+            run_id,
+            execution,
+            firing,
+            attempt,
+        },
+        claim_no,
+        owner: owner.to_owned(),
+        body: unpack(&row.try_get::<Vec<u8>, _>("body")?)?,
+        repeat: Repeat::parse(&row.try_get::<String, _>("repeat")?)?,
+        signal: None,
+    })
+}
+
 pub async fn renew(
     pool: &PgPool,
     claim: &StepClaim,
     ttl_ms: i64,
 ) -> Result<Option<String>, sqlx::Error> {
-    if claim.owner.is_empty() || ttl_ms <= 0 || ttl_ms > MAX_TTL_MS {
+    if !renew_params_valid(&claim.owner, ttl_ms) {
         return Err(sqlx::Error::Protocol(
             "invalid step renewal parameters".into(),
         ));
     }
+    assert!(ttl_ms > 0);
+    assert!(ttl_ms <= MAX_TTL_MS);
+    if claim.claim_no < 1 {
+        return Ok(None);
+    }
     let mut tx = pool.begin().await?;
-    let locked = sqlx::query(
+    let locked = lock_claim(&mut tx, claim).await?;
+    let Some(_) = locked else {
+        tx.rollback().await?;
+        return Ok(None);
+    };
+    let row = renew_update(&mut tx, claim, ttl_ms).await?;
+    let Some(row) = row else {
+        tx.rollback().await?;
+        return Ok(None);
+    };
+    let signal = row.try_get::<Option<String>, _>("signal")?;
+    tx.commit().await?;
+    match signal {
+        Some(value) => Ok(Some(value)),
+        None => Ok(Some(String::new())),
+    }
+}
+
+async fn lock_claim(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StepClaim,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    assert!(claim.claim_no >= 1);
+    assert!(!claim.owner.is_empty());
+    let row = sqlx::query(
         "SELECT 1 FROM flow.step
          WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4
            AND state='running' AND claim_no=$5 AND claimed_by=$6
@@ -107,29 +212,79 @@ pub async fn renew(
     .bind(claim.key.attempt)
     .bind(claim.claim_no)
     .bind(&claim.owner)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    let Some(_) = locked else {
-        tx.rollback().await?;
-        return Ok(None);
-    };
+    Ok(row)
+}
+
+async fn renew_update(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StepClaim,
+    ttl_ms: i64,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    assert!(ttl_ms > 0);
+    assert!(ttl_ms <= MAX_TTL_MS);
     let row = sqlx::query("UPDATE flow.step SET claim_until = clock_timestamp() + ($6::bigint * interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='running' AND claim_no=$5 AND claimed_by=$7 AND claim_until > clock_timestamp() AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp()) RETURNING signal")
-        .bind(claim.key.run_id).bind(claim.key.execution).bind(claim.key.firing).bind(claim.key.attempt)
-        .bind(claim.claim_no).bind(ttl_ms).bind(&claim.owner)
-        .fetch_optional(&mut *tx).await?;
-    let Some(row) = row else {
-        tx.rollback().await?;
-        return Ok(None);
-    };
-    let signal = row.try_get::<Option<String>, _>("signal")?;
-    tx.commit().await?;
-    Ok(Some(signal.unwrap_or_default()))
+        .bind(claim.key.run_id)
+        .bind(claim.key.execution)
+        .bind(claim.key.firing)
+        .bind(claim.key.attempt)
+        .bind(claim.claim_no)
+        .bind(ttl_ms)
+        .bind(&claim.owner)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(row)
 }
 
 pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bool, sqlx::Error> {
     validate_json(body, super::types::MAX_PAYLOAD)?;
+    assert!(body.len() > 0);
+    if claim.claim_no < 1 || claim.owner.is_empty() {
+        return Ok(false);
+    }
+    assert!(claim.claim_no >= 1);
     let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
-    let locked = sqlx::query(
+    let locked = lock_complete(&mut tx, claim).await?;
+    let Some(locked) = locked else {
+        tx.rollback().await?;
+        return Ok(false);
+    };
+    let until: chrono::DateTime<chrono::Utc> = locked.try_get("claim_until")?;
+    let now: chrono::DateTime<chrono::Utc> = fetch_now(&mut tx).await?;
+    let signal: Option<String> = locked.try_get("signal")?;
+    if until <= now || signal.is_some() {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let due = fetch_due(&mut tx, claim).await?;
+    if due.is_some() {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let row = update_complete(&mut tx, claim).await?;
+    let Some(_) = row else {
+        tx.rollback().await?;
+        return Ok(false);
+    };
+    let key = step_key(claim);
+    let inserted = enqueue_locked(&mut tx, claim.key.run_id, &key, body).await?;
+    if !inserted {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    delete_timers(&mut tx, claim).await?;
+    tx.commit().await?;
+    Ok(inserted)
+}
+
+async fn lock_complete(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StepClaim,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    assert!(claim.claim_no >= 1);
+    assert!(!claim.owner.is_empty());
+    let row = sqlx::query(
         "SELECT signal, claim_until FROM flow.step
          WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4
            AND state='running' AND claim_no=$5 AND claimed_by=$6
@@ -141,28 +296,45 @@ pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bo
     .bind(claim.key.attempt)
     .bind(claim.claim_no)
     .bind(&claim.owner)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    let Some(locked) = locked else {
-        tx.rollback().await?;
-        return Ok(false);
-    };
-    let until: chrono::DateTime<chrono::Utc> = locked.try_get("claim_until")?;
+    Ok(row)
+}
+
+async fn fetch_now(
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<chrono::DateTime<chrono::Utc>, sqlx::Error> {
     let now: chrono::DateTime<chrono::Utc> = sqlx::query("SELECT clock_timestamp() AS now")
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?
         .try_get("now")?;
-    if until <= now || locked.try_get::<Option<String>, _>("signal")?.is_some() {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    let due = sqlx::query("SELECT 1 FROM flow.timer WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND kind IN ('timeout','cancel_grace') AND due_at <= clock_timestamp()")
-        .bind(claim.key.run_id).bind(claim.key.execution).bind(claim.key.firing).bind(claim.key.attempt)
-        .fetch_optional(&mut *tx).await?;
-    if due.is_some() {
-        tx.rollback().await?;
-        return Ok(false);
-    }
+    assert!(now.timestamp() >= 0);
+    assert!(now.timestamp_subsec_nanos() < 1_000_000_000);
+    Ok(now)
+}
+
+async fn fetch_due(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StepClaim,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    assert!(claim.claim_no >= 1);
+    assert!(!claim.owner.is_empty());
+    let row = sqlx::query("SELECT 1 FROM flow.timer WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND kind IN ('timeout','cancel_grace') AND due_at <= clock_timestamp()")
+        .bind(claim.key.run_id)
+        .bind(claim.key.execution)
+        .bind(claim.key.firing)
+        .bind(claim.key.attempt)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(row)
+}
+
+async fn update_complete(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StepClaim,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    assert!(claim.claim_no >= 1);
+    assert!(!claim.owner.is_empty());
     let row = sqlx::query(
         "UPDATE flow.step SET state = 'done', claimed_by = NULL, claim_until = NULL
          WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4
@@ -177,21 +349,26 @@ pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bo
     .bind(claim.key.attempt)
     .bind(claim.claim_no)
     .bind(&claim.owner)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    let Some(_) = row else {
-        tx.rollback().await?;
-        return Ok(false);
-    };
-    let key = format!(
+    Ok(row)
+}
+
+fn step_key(claim: &StepClaim) -> String {
+    assert!(claim.key.execution >= 0);
+    assert!(claim.key.attempt >= 0);
+    format!(
         "step:{}:{}:{}",
         claim.key.execution, claim.key.firing, claim.key.attempt
-    );
-    let inserted = enqueue_locked(&mut tx, claim.key.run_id, &key, body).await?;
-    if !inserted {
-        tx.rollback().await?;
-        return Ok(false);
-    }
+    )
+}
+
+async fn delete_timers(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StepClaim,
+) -> Result<(), sqlx::Error> {
+    assert!(claim.claim_no >= 1);
+    assert!(!claim.owner.is_empty());
     sqlx::query(
         "DELETE FROM flow.timer
          WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4
@@ -201,10 +378,9 @@ pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bo
     .bind(claim.key.execution)
     .bind(claim.key.firing)
     .bind(claim.key.attempt)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
-    Ok(inserted)
+    Ok(())
 }
 
 pub async fn acknowledge_cancel(pool: &PgPool, claim: &StepClaim) -> Result<bool, sqlx::Error> {
@@ -221,36 +397,87 @@ async fn acknowledge_signal(
     expected: &str,
     class: &str,
 ) -> Result<bool, sqlx::Error> {
+    assert!(!expected.is_empty());
+    assert!(!class.is_empty());
+    if claim.claim_no < 1 || claim.owner.is_empty() {
+        return Ok(false);
+    }
+    assert!(claim.claim_no >= 1);
     let mut tx = pool.begin().await?;
-    let locked = sqlx::query("SELECT signal FROM flow.step WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='running' AND claim_no=$5 AND claimed_by=$6 FOR UPDATE")
-        .bind(claim.key.run_id).bind(claim.key.execution).bind(claim.key.firing).bind(claim.key.attempt).bind(claim.claim_no).bind(&claim.owner).fetch_optional(&mut *tx).await?;
+    let locked = lock_signal(&mut tx, claim).await?;
     let Some(locked) = locked else {
         tx.rollback().await?;
         return Ok(false);
     };
-    if locked.try_get::<Option<String>, _>("signal")?.as_deref() != Some(expected) {
+    let signal: Option<String> = locked.try_get("signal")?;
+    match signal {
+        Some(value) if value == expected => {}
+        Some(_) => {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        None => {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+    }
+    let done = update_signal_done(&mut tx, claim).await?;
+    let Some(_) = done else {
         tx.rollback().await?;
         return Ok(false);
-    }
-    let done = sqlx::query("UPDATE flow.step SET state='done',claimed_by=NULL,claim_until=NULL WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='running' AND claim_no=$5 AND claimed_by=$6 AND claim_until > clock_timestamp() AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp()) RETURNING execution")
-        .bind(claim.key.run_id).bind(claim.key.execution).bind(claim.key.firing).bind(claim.key.attempt).bind(claim.claim_no).bind(&claim.owner).fetch_optional(&mut *tx).await?;
-    if done.is_none() {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    let body = format!(
-        "{{\"class\":\"{}\",\"execution\":{},\"firing\":{},\"attempt\":{}}}",
-        class, claim.key.execution, claim.key.firing, claim.key.attempt
-    );
-    let key = format!(
-        "step:{}:{}:{}",
-        claim.key.execution, claim.key.firing, claim.key.attempt
-    );
+    };
+    let body = signal_body(claim, class);
+    let key = step_key(claim);
     if !enqueue_locked(&mut tx, claim.key.run_id, &key, &body).await? {
         tx.rollback().await?;
         return Ok(false);
     }
-    sqlx::query("DELETE FROM flow.timer WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND kind IN ('timeout','cancel_grace')").bind(claim.key.run_id).bind(claim.key.execution).bind(claim.key.firing).bind(claim.key.attempt).execute(&mut *tx).await?;
+    delete_timers(&mut tx, claim).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+async fn lock_signal(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StepClaim,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    assert!(claim.claim_no >= 1);
+    assert!(!claim.owner.is_empty());
+    let row = sqlx::query("SELECT signal FROM flow.step WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='running' AND claim_no=$5 AND claimed_by=$6 FOR UPDATE")
+        .bind(claim.key.run_id)
+        .bind(claim.key.execution)
+        .bind(claim.key.firing)
+        .bind(claim.key.attempt)
+        .bind(claim.claim_no)
+        .bind(&claim.owner)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(row)
+}
+
+async fn update_signal_done(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StepClaim,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    assert!(claim.claim_no >= 1);
+    assert!(!claim.owner.is_empty());
+    let row = sqlx::query("UPDATE flow.step SET state='done',claimed_by=NULL,claim_until=NULL WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='running' AND claim_no=$5 AND claimed_by=$6 AND claim_until > clock_timestamp() AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp()) RETURNING execution")
+        .bind(claim.key.run_id)
+        .bind(claim.key.execution)
+        .bind(claim.key.firing)
+        .bind(claim.key.attempt)
+        .bind(claim.claim_no)
+        .bind(&claim.owner)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(row)
+}
+
+fn signal_body(claim: &StepClaim, class: &str) -> String {
+    assert!(!class.is_empty());
+    assert!(claim.claim_no >= 1);
+    format!(
+        "{{\"class\":\"{}\",\"execution\":{},\"firing\":{},\"attempt\":{}}}",
+        class, claim.key.execution, claim.key.firing, claim.key.attempt
+    )
 }

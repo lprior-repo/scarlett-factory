@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use futures_util::TryStreamExt;
-
+use scarlett_flow::graph::Graph;
 use scarlett_flow::{
     CheckedGraph, Command, Event, Record, State, catch_up, check, limits, owed, replay,
 };
@@ -13,6 +13,7 @@ use super::{Active, ENGINE_VERSION, Partition, wire};
 use crate::flow::steps::results;
 use crate::flow::store::{self, codec, group, history, reconcile, shard, types};
 use types::{Lease, StepKey};
+use uuid::Uuid;
 
 const INVALID: &str = "invalid workflow recovery";
 
@@ -39,9 +40,10 @@ fn corrupt(reason: &str) -> bool {
 }
 
 fn checked(bytes: &[u8]) -> Result<CheckedGraph, Error> {
-    let graph = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    let graph = serde_json::from_slice::<Graph>(bytes).map_err(|_| invalid())?;
     let checked = check(graph).map_err(|_| invalid())?;
-    if serde_json::to_vec(checked.graph()).map_err(|_| invalid())? != bytes {
+    let canonical = serde_json::to_vec(checked.graph()).map_err(|_| invalid())?;
+    if canonical != bytes {
         return Err(invalid());
     }
     Ok(checked)
@@ -54,13 +56,16 @@ fn start_context(bytes: &[u8]) -> Result<Value, Error> {
     };
     let Record::Host(Event::Started {
         context,
-        execution: 0,
-        entry: None,
+        execution,
+        entry,
         ..
     }) = wire::decode(&input).map_err(|_| invalid())?
     else {
         return Err(invalid());
     };
+    if execution != 0 || entry.is_some() {
+        return Err(invalid());
+    }
     let context = Rc::into_inner(context).ok_or_else(invalid)?;
     if !results::safe(&context) {
         return Err(invalid());
@@ -74,6 +79,35 @@ struct Playback {
     bytes: usize,
 }
 
+fn validate_playback_shape(state: &State, count: usize) -> Result<(), Error> {
+    if count > limits::MAX_LOG_RECORDS
+        || state.record_count() != count
+        || state.unverified().next().is_some()
+        || state.finished()
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn validate_start_record(
+    offset: usize,
+    log_len: usize,
+    lease: &Lease,
+    execution: u32,
+    input: &Rc<Value>,
+    context: &Value,
+) -> Result<(), Error> {
+    if offset != 0
+        || log_len != 0
+        || i32::try_from(execution) != Ok(lease.execution)
+        || input.as_ref() != context
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 fn play(
     lease: &Lease,
     graph: &[u8],
@@ -83,14 +117,20 @@ fn play(
 ) -> Result<Playback, Error> {
     let count = usize::try_from(lease.next_seq).map_err(|_| invalid())?;
     let offset = base.as_ref().map_or(0, State::record_count);
-    if offset.checked_add(records.len()) != Some(count) {
+    if count > limits::MAX_LOG_RECORDS || offset.checked_add(records.len()) != Some(count) {
         return Err(invalid());
     }
-    let mut bytes = 0;
-    let mut log = Vec::with_capacity(records.len());
-    for stored in records {
-        bytes += stored.body.len();
-        let record = wire::decode(&stored).map_err(|_| invalid())?;
+    let records_len = records.len();
+    let mut bytes = 0usize;
+    let mut log = Vec::with_capacity(records_len);
+    let mut index = 0usize;
+    while index < records_len {
+        let stored = records.get(index).ok_or_else(invalid)?;
+        bytes = bytes.checked_add(stored.body.len()).ok_or_else(invalid)?;
+        if bytes > limits::MAX_LOG_BYTES {
+            return Err(invalid());
+        }
+        let record = wire::decode(stored).map_err(|_| invalid())?;
         match &record {
             Record::Host(
                 Event::Started {
@@ -104,32 +144,36 @@ fn play(
                     ..
                 },
             ) => {
-                if offset != 0
-                    || !log.is_empty()
-                    || i32::try_from(*execution) != Ok(lease.execution)
-                    || input.as_ref() != context
-                {
-                    return Err(invalid());
-                }
+                validate_start_record(offset, log.len(), lease, *execution, input, context)?;
             }
             _ if offset == 0 && log.is_empty() => return Err(invalid()),
             _ => {}
         }
         log.push(record);
+        index = index.checked_add(1).ok_or_else(invalid)?;
     }
     let state = match base {
         Some(state) => catch_up(state, &log),
         None => replay(checked(graph)?, &log),
     }
     .map_err(|_| invalid())?;
-    if state.record_count() != count || state.unverified().next().is_some() || state.finished() {
-        return Err(invalid());
-    }
+    validate_playback_shape(&state, count)?;
     Ok(Playback {
         state,
         records: log.len(),
         bytes,
     })
+}
+
+fn base_state_is_valid(state: &State, next_seq: i64) -> bool {
+    if state.record_count() > limits::MAX_LOG_RECORDS
+        || i64::try_from(state.record_count()) != Ok(next_seq)
+        || state.unverified().next().is_some()
+        || state.finished()
+    {
+        return false;
+    }
+    true
 }
 
 async fn playback(
@@ -145,11 +189,9 @@ async fn playback(
     };
     let restored = State::restore(checked(graph)?, &bytes);
     drop(bytes);
-    let base = restored.ok().filter(|state| {
-        i64::try_from(state.record_count()) == Ok(cold.next_seq)
-            && state.unverified().next().is_none()
-            && !state.finished()
-    });
+    let base = restored
+        .ok()
+        .filter(|state| base_state_is_valid(state, cold.next_seq));
     let Some(base) = base else {
         drop(cold.tail);
         let all = history::tail(pool, lease, 0).await?;
@@ -159,13 +201,39 @@ async fn playback(
     if audit {
         let all = history::tail(pool, lease, 0).await?;
         let full = play(lease, graph, context, None, all)?;
-        if full.state.snapshot().map_err(|_| invalid())?
-            != resumed.state.snapshot().map_err(|_| invalid())?
+        let full_snapshot = full.state.snapshot().map_err(|_| invalid())?;
+        let resumed_snapshot = resumed.state.snapshot().map_err(|_| invalid())?;
+        let prefix_records = usize::try_from(cold.next_seq).map_err(|_| invalid())?;
+        if full_snapshot != resumed_snapshot
+            || resumed.records.checked_add(prefix_records) != Some(full.records)
+            || resumed.bytes > full.bytes
         {
             return Err(invalid());
         }
     }
     Ok(resumed)
+}
+
+fn validate_held_row(
+    scope: u32,
+    shard: i16,
+    machine: &str,
+    path: &str,
+    scopes_len: usize,
+    lease_shard: i16,
+) -> Result<(), Error> {
+    let Ok(scope_index) = usize::try_from(scope) else {
+        return Err(invalid());
+    };
+    if shard != lease_shard
+        || scope_index >= scopes_len
+        || machine.is_empty()
+        || path.is_empty()
+        || path.len() > 4096
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 async fn held(
@@ -184,51 +252,164 @@ async fn held(
     .bind(lease.execution)
     .fetch_all(pool)
     .await?;
+    let row_count = rows.len();
+    let scopes_len = state.live().graph().scopes.len();
     let mut spaces = BTreeMap::new();
-    for row in rows {
+    let mut index = 0usize;
+    while index < row_count {
+        let row = rows.get(index).ok_or_else(invalid)?;
         let scope = u32::try_from(row.try_get::<i32, _>("scope")?).map_err(|_| invalid())?;
+        let shard = row.try_get::<i16, _>("shard")?;
         let machine = row
             .try_get::<Option<String>, _>("machine")?
             .ok_or_else(invalid)?;
         let path = row
             .try_get::<Option<String>, _>("sandbox_ref")?
             .ok_or_else(invalid)?;
-        if row.try_get::<i16, _>("shard")? != lease.shard
-            || scope as usize >= state.live().graph().scopes.len()
-            || machine.is_empty()
-            || path.is_empty()
-            || path.len() > 4096
-        {
+        validate_held_row(scope, shard, &machine, &path, scopes_len, lease.shard)?;
+        if spaces.insert(scope, (machine, path)).is_some() {
             return Err(invalid());
         }
-        spaces.insert(scope, (machine, path));
+        index = index.checked_add(1).ok_or_else(invalid)?;
     }
     Ok(spaces)
 }
 
+fn step_key_from_start(lease: &Lease, firing: u32, attempt: u32) -> Result<StepKey, Error> {
+    let key = StepKey {
+        run_id: lease.run_id,
+        execution: lease.execution,
+        firing: i64::from(firing),
+        attempt: i32::try_from(attempt).map_err(|_| invalid())?,
+    };
+    Ok(key)
+}
+
 fn started(lease: &Lease, state: &State) -> Result<Vec<StepKey>, Error> {
+    let commands = owed(state);
+    let command_count = commands.len();
     let mut keys = Vec::new();
-    for command in owed(state) {
+    let mut index = 0usize;
+    while index < command_count {
+        let command = commands.get(index).ok_or_else(invalid)?;
         if let Command::Start {
             firing, attempt, ..
         } = command
         {
-            keys.push(StepKey {
-                run_id: lease.run_id,
-                execution: lease.execution,
-                firing: i64::from(firing.get()),
-                attempt: i32::try_from(attempt).map_err(|_| invalid())?,
-            });
+            keys.push(step_key_from_start(lease, firing.get(), *attempt)?);
         }
+        index = index.checked_add(1).ok_or_else(invalid)?;
+    }
+    if keys.len() > limits::MAX_LOG_RECORDS {
+        return Err(invalid());
     }
     Ok(keys)
+}
+
+struct PrefetchRow {
+    project: String,
+    graph: CheckedGraph,
+    runs: Vec<Uuid>,
+    inputs: Vec<Vec<u8>>,
+    digest: Vec<u8>,
+}
+
+fn decode_prefetch_row(row: sqlx::postgres::PgRow) -> Result<Option<PrefetchRow>, Error> {
+    let project: String = row.try_get("project_id")?;
+    if !valid_project(&project, row.try_get("slot")?) {
+        return Ok(None);
+    }
+    let Ok(graph) = checked(row.try_get("body")?) else {
+        return Ok(None);
+    };
+    let runs: Vec<Uuid> = row.try_get("runs")?;
+    let inputs: Vec<Vec<u8>> = row.try_get("inputs")?;
+    let digest: Vec<u8> = row.try_get("graph_digest")?;
+    Ok(Some(PrefetchRow {
+        project,
+        graph,
+        runs,
+        inputs,
+        digest,
+    }))
+}
+
+fn prefetch_lease(part: &Partition, run_id: Uuid, digest: &[u8]) -> Lease {
+    Lease {
+        run_id,
+        shard: part.lease.shard,
+        execution: 0,
+        next_seq: 0,
+        lease_no: part.lease.lease_no,
+        owner: part.lease.owner.to_owned(),
+        digest: digest.to_owned(),
+        version: ENGINE_VERSION,
+    }
+}
+
+fn insert_prefetch_active(
+    part: &mut Partition,
+    lease: Lease,
+    project: String,
+    context: Value,
+    graph: CheckedGraph,
+) {
+    let run_id = lease.run_id;
+    part.cold.remove(&run_id);
+    part.active.insert(
+        run_id,
+        Active {
+            lease,
+            project,
+            context,
+            state: scarlett_flow::start(graph),
+            spaces: BTreeMap::new(),
+            records_since_snapshot: 0,
+            bytes_since_snapshot: 0,
+        },
+    );
+}
+
+fn activate_prefetch_row(part: &mut Partition, row: PrefetchRow) -> Result<(), Error> {
+    if row.runs.len() != row.inputs.len() {
+        return Err(invalid());
+    }
+    let runs_len = row.runs.len();
+    let mut pair_index = 0usize;
+    while pair_index < runs_len {
+        let run_id = row.runs.get(pair_index).ok_or_else(invalid)?.clone();
+        let input = row.inputs.get(pair_index).ok_or_else(invalid)?.clone();
+        let Ok(context) = start_context(&input) else {
+            pair_index = pair_index.checked_add(1).ok_or_else(invalid)?;
+            continue;
+        };
+        let lease = prefetch_lease(part, run_id, &row.digest);
+        if part
+            .cold
+            .get(&run_id)
+            .is_some_and(|expected| *expected != lease)
+        {
+            pair_index = pair_index.checked_add(1).ok_or_else(invalid)?;
+            continue;
+        }
+        insert_prefetch_active(
+            part,
+            lease,
+            row.project.to_owned(),
+            context,
+            row.graph.clone(),
+        );
+        pair_index = pair_index.checked_add(1).ok_or_else(invalid)?;
+    }
+    Ok(())
 }
 
 pub(super) async fn prefetch_starts(
     pool: &PgPool,
     part: &mut Partition,
-    ids: &[uuid::Uuid],
+    ids: &[Uuid],
 ) -> Result<(), Error> {
+    let max_workflow_bytes = i32::try_from(limits::MAX_WORKFLOW_BYTES).map_err(|_| invalid())?;
     let mut rows = sqlx::query(
         "WITH fresh AS (
              SELECT r.graph_digest, r.project_id, array_agg(r.run_id ORDER BY r.run_id) AS runs,
@@ -253,65 +434,80 @@ pub(super) async fn prefetch_starts(
     .bind(part.lease.shard)
     .bind(ENGINE_VERSION)
     .bind(part.lease.lease_no)
-    .bind(&part.lease.owner)
-    .bind(limits::MAX_WORKFLOW_BYTES as i32)
+    .bind(part.lease.owner.to_owned())
+    .bind(max_workflow_bytes)
     .fetch(pool);
-    while let Some(row) = rows.try_next().await? {
-        let project: String = row.try_get("project_id")?;
-        if !valid_project(&project, row.try_get("slot")?) {
-            continue;
-        }
-        let Ok(graph) = checked(row.try_get("body")?) else {
-            continue;
+    let mut row_index = 0usize;
+    while row_index < limits::MAX_LOG_RECORDS {
+        let Some(row) = rows.try_next().await? else {
+            break;
         };
-        let runs: Vec<uuid::Uuid> = row.try_get("runs")?;
-        let inputs: Vec<Vec<u8>> = row.try_get("inputs")?;
-        let digest: Vec<u8> = row.try_get("graph_digest")?;
-        let graphs = std::iter::repeat_n(graph, runs.len());
-        for ((run_id, input), graph) in runs.into_iter().zip(inputs).zip(graphs) {
-            let Ok(context) = start_context(&input) else {
-                continue;
-            };
-            let lease = Lease {
-                run_id,
-                shard: part.lease.shard,
-                execution: 0,
-                next_seq: 0,
-                lease_no: part.lease.lease_no,
-                owner: part.lease.owner.to_owned(),
-                digest: digest.to_owned(),
-                version: ENGINE_VERSION,
-            };
-            if part
-                .cold
-                .get(&run_id)
-                .is_some_and(|expected| *expected != lease)
-            {
-                continue;
-            }
-            part.cold.remove(&run_id);
-            part.active.insert(
-                run_id,
-                Active {
-                    lease,
-                    project: project.to_owned(),
-                    context,
-                    state: scarlett_flow::start(graph),
-                    spaces: BTreeMap::new(),
-                    records_since_snapshot: 0,
-                    bytes_since_snapshot: 0,
-                },
-            );
+        if let Some(row) = decode_prefetch_row(row)? {
+            activate_prefetch_row(part, row)?;
         }
+        row_index = row_index.checked_add(1).ok_or_else(invalid)?;
     }
     Ok(())
 }
 
 fn valid_project(project: &str, slot: i16) -> bool {
-    !project.is_empty()
-        && project.len() <= 256
-        && !project.chars().any(char::is_control)
-        && slot == shard::for_project(project)
+    if project.is_empty() || project.len() > 256 || project.chars().any(char::is_control) {
+        return false;
+    }
+    slot == shard::for_project(project)
+}
+
+struct LoadedRecovery {
+    project: String,
+    context: Value,
+    played: Playback,
+    spaces: BTreeMap<u32, (String, String)>,
+    keys: Vec<StepKey>,
+}
+
+async fn load_recovered(
+    pool: &PgPool,
+    lease: &Lease,
+    audit: bool,
+) -> Result<LoadedRecovery, Error> {
+    let max_workflow_bytes = i32::try_from(limits::MAX_WORKFLOW_BYTES).map_err(|_| invalid())?;
+    let row = sqlx::query(
+        "SELECT r.project_id, s.slot, g.body AS graph, i.body AS input
+         FROM flow.run r JOIN flow.shard s USING (shard)
+         JOIN flow.graph g ON g.digest = r.graph_digest
+         JOIN flow.inbox i ON i.run_id = r.run_id AND i.shard = r.shard AND i.dedupe_key = 'start'
+         WHERE r.run_id = $1 AND r.shard = $2 AND r.engine_version = $3 AND s.engine_version = $3
+           AND r.graph_digest = $4 AND sha256(g.body) = $4
+           AND octet_length(g.body) <= $5 AND octet_length(i.body) <= $5
+           AND (i.applied_at IS NOT NULL) = (r.execution > 0 OR r.next_seq > 0)",
+    )
+    .bind(lease.run_id)
+    .bind(lease.shard)
+    .bind(lease.version)
+    .bind(&lease.digest)
+    .bind(max_workflow_bytes)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(invalid)?;
+    let project: String = row.try_get("project_id")?;
+    if !valid_project(&project, row.try_get("slot")?) {
+        return Err(invalid());
+    }
+    let context = start_context(row.try_get("input")?)?;
+    let graph: &[u8] = row.try_get("graph")?;
+    let played = playback(pool, lease, graph, &context, audit).await?;
+    let spaces = held(pool, lease, &played.state).await?;
+    let keys = started(lease, &played.state)?;
+    if played.records > played.state.record_count() {
+        return Err(invalid());
+    }
+    Ok(LoadedRecovery {
+        project,
+        context,
+        played,
+        spaces,
+        keys,
+    })
 }
 
 pub(super) async fn load(
@@ -322,44 +518,22 @@ pub(super) async fn load(
     if lease.version != ENGINE_VERSION {
         return Ok(None);
     }
-    let recovered = async {
-        if !(0..limits::MAX_EXECUTIONS as i32).contains(&lease.execution)
-            || !(0..=limits::MAX_LOG_RECORDS as i64).contains(&lease.next_seq)
-        {
-            return Err(invalid());
-        }
-        let row = sqlx::query(
-            "SELECT r.project_id, s.slot, g.body AS graph, i.body AS input
-             FROM flow.run r JOIN flow.shard s USING (shard)
-             JOIN flow.graph g ON g.digest = r.graph_digest
-             JOIN flow.inbox i ON i.run_id = r.run_id AND i.shard = r.shard AND i.dedupe_key = 'start'
-             WHERE r.run_id = $1 AND r.shard = $2 AND r.engine_version = $3 AND s.engine_version = $3
-               AND r.graph_digest = $4 AND sha256(g.body) = $4
-               AND octet_length(g.body) <= $5 AND octet_length(i.body) <= $5
-               AND (i.applied_at IS NOT NULL) = (r.execution > 0 OR r.next_seq > 0)",
-        )
-        .bind(lease.run_id)
-        .bind(lease.shard)
-        .bind(lease.version)
-        .bind(&lease.digest)
-        .bind(limits::MAX_WORKFLOW_BYTES as i32)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(invalid)?;
-        let project: String = row.try_get("project_id")?;
-        if !valid_project(&project, row.try_get("slot")?) {
-            return Err(invalid());
-        }
-        let context = start_context(row.try_get("input")?)?;
-        let graph: &[u8] = row.try_get("graph")?;
-        let played = playback(pool, &lease, graph, &context, audit).await?;
-        let spaces = held(pool, &lease, &played.state).await?;
-        let keys = started(&lease, &played.state)?;
-        Ok((project, context, played, spaces, keys))
+    let max_executions = i32::try_from(limits::MAX_EXECUTIONS).map_err(|_| invalid())?;
+    let max_records = i64::try_from(limits::MAX_LOG_RECORDS).map_err(|_| invalid())?;
+    if !(0..max_executions).contains(&lease.execution)
+        || !(0..=max_records).contains(&lease.next_seq)
+    {
+        return Err(invalid());
     }
-    .await;
+    let recovered = load_recovered(pool, &lease, audit).await;
     let (project, context, played, spaces, keys) = match recovered {
-        Ok(recovered) => recovered,
+        Ok(recovered) => (
+            recovered.project,
+            recovered.context,
+            recovered.played,
+            recovered.spaces,
+            recovered.keys,
+        ),
         Err(Error::Protocol(reason)) if corrupt(&reason) => {
             group::halt(pool, &lease, INVALID).await?;
             return Ok(None);

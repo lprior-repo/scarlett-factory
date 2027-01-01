@@ -110,7 +110,8 @@ ExpireShard ==
 
 CommitBatch ==
   /\ batchState = Prepared
-  /\ effectPhase = "none"
+  \* A failed final fence rolls back staged effects as well as an empty batch.
+  /\ effectPhase \in {"none", "staged"}
   /\ batchOwner # NONE
   /\ (shardOwner # batchOwner \/ shardLeaseNo # batchLeaseNo \/ shardUntil <= clock)
   /\ staleRejects' = staleRejects + 1
@@ -270,6 +271,12 @@ NoLaunchBeforeCommit ==
 StaleCommitRejected ==
   staleRejected => batchState # Committed
 
+\* Expiry or takeover must not strand a prepared transaction after staging.
+StalePreparedCanReject ==
+  (batchState = Prepared /\ batchOwner # NONE
+    /\ (shardOwner # batchOwner \/ shardLeaseNo # batchLeaseNo \/ shardUntil <= clock))
+    => ENABLED CommitBatch
+
 ExpiryRequiresRollover ==
   shardOwner = NONE => shardUntil <= clock
 
@@ -290,7 +297,8 @@ ExpiredCommitRejected ==
   staleRejected /\ staleRejects > 0
 
 Safety == TypeOK /\ FreshCommitOwnsShard /\ NoPartialBatch /\ NoLaunchBeforeCommit
-  /\ StaleCommitRejected /\ ExpiryRequiresRollover /\ AllEffectsAtomic
+  /\ StaleCommitRejected /\ StalePreparedCanReject
+  /\ ExpiryRequiresRollover /\ AllEffectsAtomic
 
 Spec == Init /\ [][Next]_vars
 THEOREM Spec => []Safety

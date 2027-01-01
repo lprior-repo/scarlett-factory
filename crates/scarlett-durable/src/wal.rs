@@ -1,59 +1,47 @@
-//! Append-only write-ahead log (WAL) for durable state.
-//!
-//! A WAL is a directory of segment files. Each segment is a sequence of
-//! CRC-protected frames appended at the tail. Writers append frames and
-//! fsync before acknowledging; readers replay the log from the first
-//! segment, stopping at the first torn or corrupt frame. On open, the
-//! last segment is recovered by truncating any torn tail so appends can
-//! resume at the next log sequence number (LSN).
-
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-/// Segment file prefix; segment files are named `wal-<start_lsn:020>.log`.
 const SEGMENT_PREFIX: &str = "wal-";
 const SEGMENT_SUFFIX: &str = ".log";
 
-/// Segment header magic, followed by a version word and the start LSN.
 const HEADER_MAGIC: [u8; 8] = *b"SCARWAL1";
 const HEADER_VERSION: u32 = 1;
-const HEADER_LEN: usize = 8 + 4 + 8;
+const HEADER_LEN: usize = 20;
 
-/// Frame magic marking the start of a record frame.
-const FRAME_MAGIC: u32 = 0x4C4F47A1; // "LOG!" little-endian
+const _: () = assert!(HEADER_LEN == 8 + 4 + 8);
+const _: () = assert!(HEADER_MAGIC.len() == 8);
 
-/// Frame header: magic, payload length, CRC32 of the payload.
+const FRAME_MAGIC: u32 = 0x4C4F47A1;
 const FRAME_HEADER_LEN: usize = 12;
-/// Minimum payload: the LSN word.
 const FRAME_PAYLOAD_MIN: usize = 8;
 
-/// Errors reported by the WAL.
+const _: () = assert!(FRAME_HEADER_LEN == 4 + 4 + 4);
+const _: () = assert!(FRAME_PAYLOAD_MIN == 8);
+
+const MAX_U32_USIZE: usize = 0xFFFF_FFFF;
+const _: () = assert!(MAX_U32_USIZE == 4294967295);
+
 #[derive(Debug, thiserror::Error)]
 pub enum WalError {
-    /// Underlying file system error.
     #[error("io error: {0}")]
     Io(#[from] io::Error),
-    /// Segment header is missing or malformed.
     #[error("bad segment header: {0}")]
     BadHeader(String),
-    /// Frame magic mismatch at offset {0:#x}.
     #[error("bad frame magic at offset {0:#x}")]
     BadMagic(u64),
-    /// Frame extends past end of file (torn write).
     #[error("truncated frame at offset {0:#x}")]
     Truncated(u64),
-    /// Payload CRC32 mismatch at offset {0:#x}.
     #[error("bad crc32 at offset {0:#x}")]
     BadCrc(u64),
-    /// Payload too short to hold an LSN.
     #[error("short frame payload at offset {0:#x}")]
     ShortPayload(u64),
+    #[error("overflow: {0}")]
+    Overflow(String),
 }
 
 pub type Result<T> = std::result::Result<T, WalError>;
 
-/// A single WAL record: a log sequence number and its payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WalRecord {
     pub lsn: u64,
@@ -62,69 +50,120 @@ pub struct WalRecord {
 
 impl WalRecord {
     pub fn new(lsn: u64, data: Vec<u8>) -> Self {
+        assert!(data.len() <= MAX_U32_USIZE);
+        assert!(data.len() <= usize::MAX - FRAME_PAYLOAD_MIN);
+        assert!(data.len() + FRAME_PAYLOAD_MIN <= MAX_U32_USIZE);
         Self { lsn, data }
     }
 }
 
-/// CRC-32 (IEEE 802.3) over `data`, used to detect torn or corrupt frames.
+fn checked_add_usize(a: usize, b: usize) -> Result<usize> {
+    a.checked_add(b)
+        .ok_or_else(|| WalError::Overflow("usize add overflow".to_string()))
+}
+
+fn checked_add_u64(a: u64, b: u64) -> Result<u64> {
+    a.checked_add(b)
+        .ok_or_else(|| WalError::Overflow("u64 add overflow".to_string()))
+}
+
+fn usize_to_u64(v: usize) -> Result<u64> {
+    u64::try_from(v).map_err(|_| WalError::Overflow("usize to u64 overflow".to_string()))
+}
+
+fn u32_to_usize(v: u32) -> Result<usize> {
+    usize::try_from(v).map_err(|_| WalError::Overflow("u32 to usize overflow".to_string()))
+}
+
+fn get_slice(buf: &[u8], start: usize, len: usize) -> Result<&[u8]> {
+    assert!(start <= buf.len());
+    let end = checked_add_usize(start, len)?;
+    let offset = u64::try_from(start).map_err(|_| WalError::Truncated(u64::MAX))?;
+    buf.get(start..end).ok_or(WalError::Truncated(offset))
+}
+
+fn le_u32(buf: &[u8], pos: usize) -> Result<u32> {
+    assert!(pos <= buf.len());
+    let slice = get_slice(buf, pos, 4)?;
+    let mut arr = [0u8; 4];
+    arr.copy_from_slice(slice);
+    Ok(u32::from_le_bytes(arr))
+}
+
+fn le_u64(buf: &[u8], pos: usize) -> Result<u64> {
+    assert!(pos <= buf.len());
+    let slice = get_slice(buf, pos, 8)?;
+    let mut arr = [0u8; 8];
+    arr.copy_from_slice(slice);
+    Ok(u64::from_le_bytes(arr))
+}
+
 fn crc32_ieee(data: &[u8]) -> u32 {
-    const TABLE: [u32; 256] = {
-        let mut table = [0u32; 256];
-        let mut i = 0;
-        while i < 256 {
-            let mut crc = i as u32;
-            let mut j = 0;
-            while j < 8 {
-                crc = if crc & 1 != 0 { 0xEDB88320 ^ (crc >> 1) } else { crc >> 1 };
-                j += 1;
-            }
-            table[i] = crc;
-            i += 1;
+    let mut table = [0u32; 256];
+    for i in 0..=u8::MAX {
+        let mut crc = u32::from(i);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                0xEDB88320 ^ (crc >> 1)
+            } else {
+                crc >> 1
+            };
         }
-        table
-    };
-    let mut crc = 0xFFFF_FFFF;
+        table[usize::from(i)] = crc;
+    }
+    let mut crc: u32 = 0xFFFF_FFFF;
     for &byte in data {
-        crc = TABLE[((crc ^ byte as u32) & 0xFF) as usize] ^ (crc >> 8);
+        let low_byte = crc.to_le_bytes()[0] ^ byte;
+        let idx = usize::from(low_byte);
+        assert!(idx < 256);
+        crc = table[idx] ^ (crc >> 8);
     }
     crc ^ 0xFFFF_FFFF
 }
 
-/// Encode one record as a frame: header + LSN + payload.
 fn encode_frame(record: &WalRecord) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(8 + record.data.len());
+    assert!(record.data.len() <= usize::MAX - FRAME_HEADER_LEN - FRAME_PAYLOAD_MIN);
+    assert!(record.data.len() <= MAX_U32_USIZE - FRAME_PAYLOAD_MIN);
+    let payload_len = record.data.len() + FRAME_PAYLOAD_MIN;
+    let mut payload = Vec::with_capacity(payload_len);
     payload.extend_from_slice(&record.lsn.to_le_bytes());
     payload.extend_from_slice(&record.data);
-    let mut frame = Vec::with_capacity(FRAME_HEADER_LEN + payload.len());
+    let frame_len = FRAME_HEADER_LEN + payload_len;
+    let mut frame = Vec::with_capacity(frame_len);
+    let crc = crc32_ieee(&payload);
+    let Ok(payload_len_u32) = u32::try_from(payload_len) else {
+        unreachable!("payload_len asserted to fit u32");
+    };
     frame.extend_from_slice(&FRAME_MAGIC.to_le_bytes());
-    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    frame.extend_from_slice(&crc32_ieee(&payload).to_le_bytes());
+    frame.extend_from_slice(&payload_len_u32.to_le_bytes());
+    frame.extend_from_slice(&crc.to_le_bytes());
     frame.extend_from_slice(&payload);
     frame
 }
 
-/// Decode the frame at `buf[pos..]`. Returns the record and the offset of
-/// the next frame, or an error describing why the tail is torn.
 fn decode_frame(buf: &[u8], pos: usize) -> Result<(WalRecord, usize)> {
+    assert!(pos <= buf.len());
     if buf.len() - pos < FRAME_HEADER_LEN {
-        return Err(WalError::Truncated(pos as u64));
+        return Err(WalError::Truncated(usize_to_u64(pos)?));
     }
-    let magic = u32::from_le_bytes(buf[pos..pos + 4].try_into().unwrap());
+    let magic = le_u32(buf, pos)?;
     if magic != FRAME_MAGIC {
-        return Err(WalError::BadMagic(pos as u64));
+        return Err(WalError::BadMagic(usize_to_u64(pos)?));
     }
-    let len = u32::from_le_bytes(buf[pos + 4..pos + 8].try_into().unwrap()) as usize;
-    let crc = u32::from_le_bytes(buf[pos + 8..pos + 12].try_into().unwrap());
-    let end = pos + FRAME_HEADER_LEN + len;
+    let len = u32_to_usize(le_u32(buf, pos + 4)?)?;
+    let crc = le_u32(buf, pos + 8)?;
+    let payload_pos = checked_add_usize(pos, FRAME_HEADER_LEN)?;
+    let end = checked_add_usize(payload_pos, len)?;
     if len < FRAME_PAYLOAD_MIN || buf.len() < end {
-        return Err(WalError::Truncated(pos as u64));
+        return Err(WalError::Truncated(usize_to_u64(pos)?));
     }
-    let payload = &buf[pos + FRAME_HEADER_LEN..end];
+    let payload = get_slice(buf, payload_pos, len)?;
     if crc32_ieee(payload) != crc {
-        return Err(WalError::BadCrc(pos as u64));
+        return Err(WalError::BadCrc(usize_to_u64(pos)?));
     }
-    let lsn = u64::from_le_bytes(payload[..8].try_into().unwrap());
-    Ok((WalRecord::new(lsn, payload[8..].to_vec()), end))
+    let lsn = le_u64(payload, 0)?;
+    let data = payload[FRAME_PAYLOAD_MIN..].to_vec();
+    Ok((WalRecord::new(lsn, data), end))
 }
 
 fn segment_path(dir: &Path, start_lsn: u64) -> PathBuf {
@@ -132,11 +171,12 @@ fn segment_path(dir: &Path, start_lsn: u64) -> PathBuf {
 }
 
 fn parse_segment_start(name: &str) -> Option<u64> {
-    let stem = name.strip_prefix(SEGMENT_PREFIX)?.strip_suffix(SEGMENT_SUFFIX)?;
+    let stem = name
+        .strip_prefix(SEGMENT_PREFIX)?
+        .strip_suffix(SEGMENT_SUFFIX)?;
     stem.parse::<u64>().ok()
 }
 
-/// List segment files in `dir`, ordered by start LSN.
 fn list_segments(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
     let mut segments = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -151,27 +191,38 @@ fn list_segments(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
     Ok(segments)
 }
 
-/// Scan a segment file from `HEADER_LEN` to the last valid frame.
-/// Returns `(last_valid_end, next_lsn)` where `next_lsn` is one past the
-/// last valid record, or the header start LSN when no valid frames exist.
+fn validate_header(buf: &[u8]) -> Result<u64> {
+    if buf.len() < HEADER_LEN {
+        return Err(WalError::BadHeader("short segment header".into()));
+    }
+    let magic = get_slice(buf, 0, 8)?;
+    if magic != HEADER_MAGIC {
+        return Err(WalError::BadHeader("bad segment header".into()));
+    }
+    let version = le_u32(buf, 8)?;
+    if version != HEADER_VERSION {
+        return Err(WalError::BadHeader("bad segment header".into()));
+    }
+    le_u64(buf, 12)
+}
+
 fn scan_valid_tail(path: &Path) -> Result<(u64, u64)> {
     let mut file = File::open(path)?;
     let mut buf = Vec::new();
     file.read_to_end(&mut buf)?;
-    if buf.len() < HEADER_LEN || buf[..8] != HEADER_MAGIC
-        || u32::from_le_bytes(buf[8..12].try_into().unwrap()) != HEADER_VERSION
-    {
-        return Err(WalError::BadHeader("bad segment header".into()));
-    }
-    let start_lsn = u64::from_le_bytes(buf[12..20].try_into().unwrap());
+    let start_lsn = validate_header(&buf)?;
     let mut pos = HEADER_LEN;
-    let mut last_valid_end = HEADER_LEN as u64;
+    let mut last_valid_end = usize_to_u64(HEADER_LEN)?;
     let mut next_lsn = start_lsn;
+    assert!(next_lsn >= 1);
     while pos < buf.len() {
+        assert!(pos >= HEADER_LEN);
         match decode_frame(&buf, pos) {
             Ok((record, end)) => {
-                last_valid_end = end as u64;
-                next_lsn = record.lsn + 1;
+                assert!(record.lsn >= next_lsn);
+                assert!(record.lsn < u64::MAX);
+                last_valid_end = usize_to_u64(end)?;
+                next_lsn = checked_add_u64(record.lsn, 1)?;
                 pos = end;
             }
             Err(_) => break,
@@ -180,57 +231,52 @@ fn scan_valid_tail(path: &Path) -> Result<(u64, u64)> {
     Ok((last_valid_end, next_lsn))
 }
 
-/// Truncate `path` to `len` bytes, removing any torn tail.
 fn truncate_to(path: &Path, len: u64) -> Result<()> {
     let file = OpenOptions::new().write(true).open(path)?;
     file.set_len(len)?;
     file.sync_all()?;
+    assert!(file.metadata().is_ok_and(|metadata| metadata.len() == len));
     Ok(())
 }
 
-/// A directory of WAL segments.
 pub struct Wal {
     dir: PathBuf,
     next_lsn: u64,
 }
 
 impl Wal {
-    /// Create or recover a WAL in `dir`. On recovery the last segment's
-    /// torn tail (if any) is truncated so appends resume cleanly.
     pub fn open(dir: &Path) -> Result<Self> {
         fs::create_dir_all(dir)?;
         let segments = list_segments(dir)?;
-        let mut wal = Self { dir: dir.to_path_buf(), next_lsn: 1 };
+        let mut wal = Self {
+            dir: dir.to_path_buf(),
+            next_lsn: 1,
+        };
         if let Some((start, path)) = segments.last() {
-            let (valid_end, next_lsn) = scan_valid_tail(&path)?;
-            let file_len = fs::metadata(&path)?.len();
+            assert!(*start >= 1);
+            let (valid_end, next_lsn) = scan_valid_tail(path)?;
+            let file_len = fs::metadata(path)?.len();
             if file_len > valid_end {
-                truncate_to(&path, valid_end)?;
+                truncate_to(path, valid_end)?;
             }
             wal.next_lsn = next_lsn;
-            let _ = start;
         }
         Ok(wal)
     }
 
-    /// Open the append writer for the current tail segment.
     pub fn writer(&self) -> Result<WalWriter> {
         WalWriter::open(&self.dir, self.next_lsn)
     }
 
-    /// Open a replay reader over all segments, oldest first.
     pub fn reader(&self) -> Result<WalReader> {
         WalReader::open(&self.dir)
     }
 
-    /// The LSN the next appended record will receive.
     pub fn next_lsn(&self) -> u64 {
         self.next_lsn
     }
 }
 
-/// Append-only writer. Each `append` writes a frame, flushes, and fsyncs
-/// before returning, so a returned record survives a crash.
 pub struct WalWriter {
     file: BufWriter<File>,
     next_lsn: u64,
@@ -238,11 +284,9 @@ pub struct WalWriter {
 
 impl WalWriter {
     fn open(dir: &Path, next_lsn: u64) -> Result<Self> {
+        assert!(next_lsn >= 1);
         let path = segment_path(dir, next_lsn);
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
+        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
         if file.metadata()?.len() == 0 {
             let mut header = Vec::with_capacity(HEADER_LEN);
             header.extend_from_slice(&HEADER_MAGIC);
@@ -251,31 +295,46 @@ impl WalWriter {
             file.write_all(&header)?;
             file.sync_all()?;
         }
-        Ok(Self { file: BufWriter::new(file), next_lsn })
+        Ok(Self {
+            file: BufWriter::new(file),
+            next_lsn,
+        })
     }
 
-    /// Append one record, fsync, and return it with its assigned LSN.
     pub fn append(&mut self, data: &[u8]) -> Result<WalRecord> {
+        assert!(self.next_lsn < u64::MAX);
+        assert!(self.next_lsn >= 1);
         let record = WalRecord::new(self.next_lsn, data.to_vec());
         self.file.write_all(&encode_frame(&record))?;
         self.file.flush()?;
         self.file.get_ref().sync_all()?;
-        self.next_lsn += 1;
+        self.next_lsn = checked_add_u64(self.next_lsn, 1)?;
         Ok(record)
     }
 
-    /// Append a batch of records with a single fsync.
     pub fn append_batch(&mut self, records: &[WalRecord]) -> Result<()> {
+        assert!(self.next_lsn >= 1);
+        let previous_next = self.next_lsn;
+        assert!(
+            records
+                .first()
+                .is_none_or(|record| record.lsn >= previous_next)
+        );
+        assert!(records.first().is_none_or(|record| record.lsn < u64::MAX));
+        assert!(records.windows(2).all(|pair| pair[1].lsn > pair[0].lsn));
         for record in records {
+            assert!(record.lsn >= 1);
+            assert!(record.lsn < u64::MAX);
             self.file.write_all(&encode_frame(record))?;
         }
         self.file.flush()?;
         self.file.get_ref().sync_all()?;
-        self.next_lsn = records.last().map(|r| r.lsn + 1).unwrap_or(self.next_lsn);
+        if let Some(last) = records.last() {
+            self.next_lsn = checked_add_u64(last.lsn, 1)?;
+        }
         Ok(())
     }
 
-    /// Flush and fsync pending buffered frames.
     pub fn sync(&mut self) -> Result<()> {
         self.file.flush()?;
         self.file.get_ref().sync_all()?;
@@ -283,8 +342,6 @@ impl WalWriter {
     }
 }
 
-/// Sequential replay reader. Yields records from the first segment to the
-/// last, stopping at the first torn or corrupt frame (the log tail).
 pub struct WalReader {
     segments: Vec<(u64, PathBuf)>,
     segment_idx: usize,
@@ -295,54 +352,68 @@ pub struct WalReader {
 impl WalReader {
     pub fn open(dir: &Path) -> Result<Self> {
         let segments = list_segments(dir)?;
-        let mut reader = Self { segments, segment_idx: 0, buf: Vec::new(), pos: HEADER_LEN };
+        let mut reader = Self {
+            segments,
+            segment_idx: 0,
+            buf: Vec::new(),
+            pos: HEADER_LEN,
+        };
         reader.load_segment()?;
         Ok(reader)
     }
 
     fn load_segment(&mut self) -> Result<()> {
+        if self.segments.is_empty() {
+            return Ok(());
+        }
+        assert!(self.segment_idx < self.segments.len());
         self.buf.clear();
         self.pos = HEADER_LEN;
         if let Some((_, path)) = self.segments.get(self.segment_idx) {
             let mut file = File::open(path)?;
             file.read_to_end(&mut self.buf)?;
-            if self.buf.len() < HEADER_LEN || self.buf[..8] != HEADER_MAGIC
-                || u32::from_le_bytes(self.buf[8..12].try_into().unwrap()) != HEADER_VERSION
-            {
-                return Err(WalError::BadHeader("bad segment header".into()));
-            }
+            validate_header(&self.buf)?;
         }
         Ok(())
     }
 
-    /// Read the next valid record, or `None` at the end of the log or at a
-    /// torn/corrupt tail.
-    pub fn next(&mut self) -> Result<Option<WalRecord>> {
-        loop {
-            if self.pos >= self.buf.len() {
-                self.segment_idx += 1;
-                if self.segment_idx >= self.segments.len() {
-                    return Ok(None);
-                }
-                self.load_segment()?;
-                continue;
+    pub fn next_record(&mut self) -> Result<Option<WalRecord>> {
+        if self.segments.is_empty() {
+            return Ok(None);
+        }
+        while self.segment_idx < self.segments.len() {
+            assert!(self.segment_idx < self.segments.len());
+            assert!(self.pos >= HEADER_LEN);
+            assert!(self.pos <= self.buf.len());
+            if self.pos < self.buf.len() {
+                return self.read_record();
             }
-            match decode_frame(&self.buf, self.pos) {
-                Ok((record, end)) => {
-                    self.pos = end;
-                    return Ok(Some(record));
-                }
-                Err(_) => return Ok(None),
+            self.segment_idx += 1;
+            if self.segment_idx >= self.segments.len() {
+                return Ok(None);
             }
+            self.load_segment()?;
+        }
+        Ok(None)
+    }
+
+    fn read_record(&mut self) -> Result<Option<WalRecord>> {
+        assert!(self.pos >= HEADER_LEN);
+        match decode_frame(&self.buf, self.pos) {
+            Ok((record, end)) => {
+                self.pos = end;
+                Ok(Some(record))
+            }
+            Err(_) => Ok(None),
         }
     }
 
-    /// Replay every valid record in the log, oldest first.
     pub fn replay_all(&mut self) -> Result<Vec<WalRecord>> {
         let mut records = Vec::new();
-        while let Some(record) = self.next()? {
+        while let Some(record) = self.next_record()? {
             records.push(record);
         }
+        assert!(records.windows(2).all(|pair| pair[1].lsn > pair[0].lsn));
         Ok(records)
     }
 }

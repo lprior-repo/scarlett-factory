@@ -34,7 +34,7 @@ case "${1:-all}" in
       cargo test --locked --no-fail-fast --workspace
     SCARLETT_DST_CASES=100000 "$SCARLETT_CARGO" test --locked --release -p scarlett-flow --test dst_random -- --nocapture
     "$SCARLETT_CARGO" test --locked --release -p scarlett-flow --test recorded_cases -- --nocapture
-    "$SCARLETT_CARGO" test --locked --release -p scarlett-flow --test fanout_hatchet -- --nocapture
+    "$SCARLETT_CARGO" test --locked --release -p scarlett-flow --test fanout_patterns -- --nocapture
     ;;
   web-wasm)
     require wasm

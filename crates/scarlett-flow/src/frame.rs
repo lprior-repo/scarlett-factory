@@ -5,6 +5,10 @@ use crate::value::SlotCell;
 
 const MAX_FRAME_SLOTS: usize = 65_535;
 
+const _: () = assert!(MAX_FRAME_SLOTS < usize::MAX);
+const _: () = assert!(MAX_FRAME_SLOTS.checked_add(1).is_some());
+const _: () = assert!(MAX_FRAME_SLOTS > 0);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     cells: Box<[SlotCell]>,
@@ -15,25 +19,38 @@ impl Frame {
         if slots > MAX_FRAME_SLOTS {
             return Err("frame slot limit exceeded".to_owned());
         }
+        assert!(slots <= MAX_FRAME_SLOTS);
+        assert!(slots < usize::MAX);
         let mut cells = Vec::new();
         cells
             .try_reserve_exact(slots)
             .map_err(|_| "frame allocation failed".to_owned())?;
         cells.resize_with(slots, SlotCell::empty);
-        Ok(Self {
-            cells: cells.into_boxed_slice(),
-        })
+        assert_eq!(cells.len(), slots);
+        let boxed = cells.into_boxed_slice();
+        assert_eq!(boxed.len(), slots);
+        Ok(Self { cells: boxed })
     }
 
     pub fn reset(&mut self) {
+        let expected = self.cells.len();
         for cell in &mut self.cells {
             *cell = SlotCell::empty();
         }
+        assert_eq!(self.cells.len(), expected);
+        assert!(self.cells.iter().all(|cell| !cell.is_initialized()));
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.cells.len()
+        let length = self.cells.len();
+        assert!(length <= MAX_FRAME_SLOTS);
+        length
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.cells.is_empty()
     }
 
     #[must_use]
@@ -46,6 +63,7 @@ impl Frame {
             return Err("slot out of bounds".to_owned());
         };
         *destination = cell;
+        assert!(self.read(slot).is_some());
         Ok(())
     }
 }
@@ -121,9 +139,11 @@ mod kani_proofs {
     #[kani::proof]
     #[kani::unwind(17)]
     fn valid_slot_write_and_read() {
-        let count = 16_u32;
-        let slot = SlotId::new(kani::any::<u32>() % count);
-        let Ok(mut frame) = Frame::new(count as usize) else {
+        let count = 16_usize;
+        let raw = kani::any::<u32>();
+        let index = raw % 16;
+        let slot = SlotId::new(index);
+        let Ok(mut frame) = Frame::new(count) else {
             return;
         };
         assert!(

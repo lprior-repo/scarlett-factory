@@ -88,6 +88,14 @@ impl QuotaGuard {
                 limit: self.limits.max_payload_bytes,
             });
         }
+        assert!(
+            self.usage.payload_bytes <= next,
+            "payload usage must never decrease"
+        );
+        assert!(
+            bytes <= next,
+            "charged payload bytes must be counted in the new usage"
+        );
         self.usage.payload_bytes = next;
         Ok(())
     }
@@ -113,6 +121,14 @@ impl QuotaGuard {
                 limit: self.limits.max_log_bytes,
             });
         }
+        assert!(
+            self.usage.log_records <= next_records,
+            "log record usage must never decrease"
+        );
+        assert!(
+            self.usage.log_bytes <= next_bytes,
+            "log byte usage must never decrease"
+        );
         self.usage.log_records = next_records;
         self.usage.log_bytes = next_bytes;
         Ok(())
@@ -154,6 +170,18 @@ impl QuotaGuard {
                 limit: self.limits.max_log_bytes,
             });
         }
+        assert!(
+            self.usage.payload_bytes <= next_payload,
+            "payload usage must never decrease"
+        );
+        assert!(
+            self.usage.log_records <= next_records,
+            "log record usage must never decrease"
+        );
+        assert!(
+            self.usage.log_bytes <= next_log_bytes,
+            "log byte usage must never decrease"
+        );
         self.usage.payload_bytes = next_payload;
         self.usage.log_records = next_records;
         self.usage.log_bytes = next_log_bytes;

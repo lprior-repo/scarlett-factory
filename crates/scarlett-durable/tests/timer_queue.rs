@@ -1,4 +1,3 @@
-//! Integration tests for `scarlett_durable::timer_queue`.
 
 use scarlett_durable::timer_queue::{TimerQueue, TimerEntry};
 use std::time::{Duration, SystemTime};

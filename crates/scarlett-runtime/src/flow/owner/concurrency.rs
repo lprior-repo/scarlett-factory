@@ -65,6 +65,7 @@ impl ConcurrencyController {
         if max_runs == 0 {
             return Err(ConcurrencyError::ZeroMaxRuns);
         }
+        assert!(max_runs > 0);
         Ok(Self {
             max_runs,
             strategy,
@@ -79,7 +80,9 @@ impl ConcurrencyController {
         run_id: u64,
         concurrency_key: impl Into<String>,
     ) -> Result<Vec<DispatchAction>, ConcurrencyError> {
+        assert!(self.max_runs > 0);
         let concurrency_key = concurrency_key.into();
+        assert!(!concurrency_key.is_empty());
         if self.locations.contains_key(&run_id) {
             return Err(ConcurrencyError::DuplicateRun(run_id));
         }
@@ -95,14 +98,19 @@ impl ConcurrencyController {
     }
 
     pub fn dispatch(&mut self) -> Option<DispatchAction> {
+        assert!(self.max_runs > 0);
         if self.strategy != ConcurrencyStrategy::GroupRoundRobin {
             return None;
         }
         let key = self.next_key()?;
+        assert!(!key.is_empty());
         let state = self.keys.get_mut(&key)?;
+        assert!(state.queued.len() > 0);
         let run_id = state.queued.pop_front()?;
         state.active.push_back(run_id);
+        assert!(state.active.len() > 0);
         self.round_robin_cursor = Some(key.clone());
+        assert!(self.round_robin_cursor.is_some());
         Some(DispatchAction::Start {
             run_id,
             concurrency_key: key,
@@ -110,11 +118,13 @@ impl ConcurrencyController {
     }
 
     pub fn complete(&mut self, run_id: u64) -> Result<(), ConcurrencyError> {
+        assert!(self.max_runs > 0);
         let key = self
             .locations
             .get(&run_id)
             .cloned()
             .ok_or(ConcurrencyError::UnknownRun(run_id))?;
+        assert!(!key.is_empty());
         let state = self
             .keys
             .get_mut(&key)
@@ -122,6 +132,7 @@ impl ConcurrencyController {
         let Some(index) = state.active.iter().position(|active| *active == run_id) else {
             return Err(ConcurrencyError::NotRunning(run_id));
         };
+        assert!(index < state.active.len());
         if state.active.remove(index) != Some(run_id) {
             return Err(ConcurrencyError::NotRunning(run_id));
         }
@@ -144,10 +155,12 @@ impl ConcurrencyController {
     }
 
     pub fn max_runs(&self) -> usize {
+        assert!(self.max_runs > 0);
         self.max_runs
     }
 
     pub fn strategy(&self) -> ConcurrencyStrategy {
+        assert!(self.max_runs > 0);
         self.strategy
     }
 
@@ -156,13 +169,16 @@ impl ConcurrencyController {
         run_id: u64,
         concurrency_key: String,
     ) -> Result<Vec<DispatchAction>, ConcurrencyError> {
+        assert!(self.max_runs > 0);
+        assert!(!concurrency_key.is_empty());
         let mut actions = Vec::new();
         if self.running(&concurrency_key) >= self.max_runs {
-            let cancelled = self
-                .keys
-                .get_mut(&concurrency_key)
-                .map(|state| state.active.drain(..).collect::<Vec<_>>())
-                .unwrap_or_default();
+            assert!(self.running(&concurrency_key) > 0);
+            let cancelled = if let Some(state) = self.keys.get_mut(&concurrency_key) {
+                state.active.drain(..).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
             for cancelled_run in cancelled {
                 if self.locations.remove(&cancelled_run).is_none() {
                     return Err(ConcurrencyError::UnknownRun(cancelled_run));
@@ -181,9 +197,13 @@ impl ConcurrencyController {
         run_id: u64,
         concurrency_key: String,
     ) -> Result<Vec<DispatchAction>, ConcurrencyError> {
+        assert!(self.max_runs > 0);
+        assert!(!concurrency_key.is_empty());
         if self.running(&concurrency_key) >= self.max_runs {
+            assert!(self.running(&concurrency_key) > 0);
             return Ok(vec![DispatchAction::Cancel { run_id }]);
         }
+        assert!(self.running(&concurrency_key) < self.max_runs);
         Ok(vec![self.start(run_id, concurrency_key)?])
     }
 
@@ -192,6 +212,8 @@ impl ConcurrencyController {
         run_id: u64,
         concurrency_key: String,
     ) -> Result<DispatchAction, ConcurrencyError> {
+        assert!(self.max_runs > 0);
+        assert!(!concurrency_key.is_empty());
         self.track(run_id, &concurrency_key)?;
         self.keys
             .entry(concurrency_key.clone())
@@ -199,6 +221,7 @@ impl ConcurrencyController {
             .active
             .push_back(run_id);
         self.round_robin_cursor = Some(concurrency_key.clone());
+        assert!(self.round_robin_cursor.is_some());
         Ok(DispatchAction::Start {
             run_id,
             concurrency_key,
@@ -210,6 +233,8 @@ impl ConcurrencyController {
         run_id: u64,
         concurrency_key: String,
     ) -> Result<DispatchAction, ConcurrencyError> {
+        assert!(self.max_runs > 0);
+        assert!(!concurrency_key.is_empty());
         self.track(run_id, &concurrency_key)?;
         self.keys
             .entry(concurrency_key.clone())
@@ -233,6 +258,7 @@ impl ConcurrencyController {
     }
 
     fn next_key(&self) -> Option<String> {
+        assert!(self.max_runs > 0);
         let after_cursor = self.round_robin_cursor.as_ref().and_then(|cursor| {
             self.keys
                 .iter()
@@ -291,12 +317,15 @@ impl RateLimiter {
         if burst == 0 {
             return Err(RateLimitError::ZeroBurst);
         }
+        assert!(burst > 0);
         if refill == 0 {
             return Err(RateLimitError::ZeroRefill);
         }
+        assert!(refill > 0);
         if refill_window.is_zero() {
             return Err(RateLimitError::ZeroWindow);
         }
+        assert!(!refill_window.is_zero());
         Ok(Self {
             burst,
             refill,
@@ -306,64 +335,87 @@ impl RateLimiter {
     }
 
     pub fn allow(&mut self, concurrency_key: impl Into<String>, now: Instant) -> bool {
-        let burst = self.burst;
-        let refill = self.refill;
-        let window = self.window;
+        assert!(self.burst > 0);
+        assert!(self.refill > 0);
+        let concurrency_key = concurrency_key.into();
         let bucket = self
             .buckets
-            .entry(concurrency_key.into())
+            .entry(concurrency_key)
             .or_insert_with(|| Bucket {
-                tokens: burst,
+                tokens: self.burst,
                 remainder: 0,
                 last_refill: now,
             });
-        Self::refill_bucket(bucket, now, burst, refill, window);
+        assert!(bucket.tokens <= self.burst);
+        Self::refill_bucket(self.burst, self.refill, self.window, bucket, now);
+        assert!(bucket.tokens <= self.burst);
         if bucket.tokens == 0 {
             return false;
         }
+        assert!(bucket.tokens > 0);
         bucket.tokens -= 1;
+        assert!(bucket.tokens < self.burst);
         true
     }
 
     pub fn remaining(&mut self, concurrency_key: &str, now: Instant) -> u32 {
-        let burst = self.burst;
-        let refill = self.refill;
-        let window = self.window;
+        assert!(self.burst > 0);
+        assert!(self.refill > 0);
         let Some(bucket) = self.buckets.get_mut(concurrency_key) else {
-            return burst;
+            return self.burst;
         };
-        Self::refill_bucket(bucket, now, burst, refill, window);
+        assert!(bucket.tokens <= self.burst);
+        Self::refill_bucket(self.burst, self.refill, self.window, bucket, now);
+        assert!(bucket.tokens <= self.burst);
         bucket.tokens
     }
 
-    fn refill_bucket(
-        bucket: &mut Bucket,
-        now: Instant,
-        burst: u32,
-        refill: u32,
-        refill_window: Duration,
-    ) {
+    fn refill_bucket(burst: u32, refill: u32, period: Duration, bucket: &mut Bucket, now: Instant) {
+        assert!(burst > 0);
+        assert!(refill > 0);
+        assert!(period.as_nanos() > 0);
         if now <= bucket.last_refill {
             return;
         }
+        assert!(now > bucket.last_refill);
         let elapsed = now.duration_since(bucket.last_refill).as_nanos();
-        let window = refill_window.as_nanos();
-        let total = elapsed
-            .saturating_mul(u128::from(refill))
-            .saturating_add(bucket.remainder);
+        assert!(elapsed > 0);
+        let window = period.as_nanos();
+        assert!(window > 0);
+        let total = match elapsed
+            .checked_mul(u128::from(refill))
+            .and_then(|value| value.checked_add(bucket.remainder))
+        {
+            Some(total) => total,
+            None => return,
+        };
         let gained = total / window;
         bucket.remainder = total % window;
+        assert!(bucket.remainder < window);
         bucket.last_refill = now;
-        let missing = u128::from(burst - bucket.tokens);
+        let missing = match u128::from(burst).checked_sub(u128::from(bucket.tokens)) {
+            Some(missing) => missing,
+            None => u128::from(burst),
+        };
+        assert!(missing <= u128::from(burst));
         if gained >= missing {
             bucket.tokens = burst;
             bucket.remainder = 0;
             return;
         }
+        assert!(gained < missing);
         match u32::try_from(gained) {
-            Ok(gained) => bucket.tokens = bucket.tokens.saturating_add(gained),
+            Ok(gained) => {
+                let Some(next) = bucket.tokens.checked_add(gained) else {
+                    bucket.tokens = burst;
+                    return;
+                };
+                assert!(next <= burst);
+                bucket.tokens = next;
+            }
             Err(_) => bucket.tokens = burst,
         }
+        assert!(bucket.tokens <= burst);
     }
 }
 

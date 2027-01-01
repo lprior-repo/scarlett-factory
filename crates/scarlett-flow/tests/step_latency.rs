@@ -1,18 +1,3 @@
-//! Step-latency measurement: median `apply()` time on a straight chain graph.
-//!
-//! Builds a chain of N nodes (node i -> node i+1, one group, one edge),
-//! drives it through the engine, times every `apply()` call with
-//! `std::time::Instant`, and reports the median. Sanity gate: median < 10 us/step.
-//!
-//! Measurement methodology: a warmup phase drives the first
-//! [`WARMUP_FIRINGS`] firings untimed so caches, the allocator and the
-//! reusable [`Out`] buffers are hot before timing begins. The timed phase
-//! then measures steady-state `apply()` cost. The `Out` buffer is reused
-//! across calls (as the engine intends: `apply` clears it at entry), and
-//! the `Finished` outcome is a prebuilt, minimal `Value::Null` payload
-//! cloned per event, so the measurement reflects engine dispatch cost
-//! rather than per-event JSON construction.
-
 use scarlett_flow::check::check;
 use scarlett_flow::engine::*;
 use scarlett_flow::graph::{Edge, Graph, Group, Node};
@@ -21,18 +6,62 @@ use serde_json::json;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// Number of chain nodes (node 0 .. node N-1, plus a sink at node N).
-/// Capped by the checker's NodeLimit (2000 nodes total).
 const CHAIN_NODES: usize = 1999;
 
-/// Number of firings driven untimed to warm caches, the allocator and the
-/// reusable `Out` buffers before the timed phase. Warmup firings are
-/// ordinary chain firings; the timed phase continues from firing
-/// `WARMUP_FIRINGS + 1`.
 const WARMUP_FIRINGS: u32 = 64;
 
-/// Sanity gate for the median `apply()` time (not the 1 us target).
 const MEDIAN_GATE: Duration = Duration::from_micros(10);
+
+const SAMPLES_PER_KIND: usize = CHAIN_NODES - WARMUP_FIRINGS as usize + 1;
+
+struct Samples {
+    admitted: Vec<Duration>,
+    started: Vec<Duration>,
+    finished: Vec<Duration>,
+    routed: Vec<Duration>,
+}
+
+impl Samples {
+    fn new() -> Self {
+        Self {
+            admitted: Vec::with_capacity(SAMPLES_PER_KIND),
+            started: Vec::with_capacity(SAMPLES_PER_KIND),
+            finished: Vec::with_capacity(SAMPLES_PER_KIND),
+            routed: Vec::with_capacity(SAMPLES_PER_KIND),
+        }
+    }
+
+    fn report(mut self) -> Vec<Duration> {
+        let mut mixed = Vec::with_capacity(SAMPLES_PER_KIND * 4);
+        let mut medians = Vec::with_capacity(4);
+        for (kind, samples) in [
+            ("admitted", &mut self.admitted),
+            ("started", &mut self.started),
+            ("finished", &mut self.finished),
+            ("routed", &mut self.routed),
+        ] {
+            assert_eq!(samples.len(), SAMPLES_PER_KIND, "{kind} sample count");
+            samples.sort_unstable();
+            let median = samples[samples.len() / 2];
+            let p95 = samples[(samples.len() * 95).div_ceil(100) - 1];
+            println!(
+                "step-latency: kind={kind} apply() calls={} median={median:?} p95={p95:?}",
+                samples.len()
+            );
+            medians.push((kind, median));
+            mixed.extend_from_slice(samples);
+        }
+        if !cfg!(debug_assertions) {
+            for (kind, median) in medians {
+                assert!(
+                    median < MEDIAN_GATE,
+                    "{kind} median apply() time {median:?} exceeds sanity gate {MEDIAN_GATE:?}"
+                );
+            }
+        }
+        mixed
+    }
+}
 
 fn chain(n: usize) -> Graph {
     let mut nodes = Vec::with_capacity(n + 1);
@@ -86,15 +115,21 @@ fn bootstrap(checked: scarlett_flow::check::CheckedGraph) -> State {
     .0
 }
 
-/// Drive one event through `apply`, reusing `out` (cleared at entry by the
-/// engine) so the timed region measures dispatch, not fresh allocation.
 fn drive(state: State, event: Event, out: &mut Out) -> State {
     let (next, next_out) = apply(state, event, std::mem::take(out));
     *out = next_out;
     next
 }
 
-fn timed_apply(state: State, event: Event, out: &mut Out, samples: &mut Vec<Duration>) -> State {
+fn timed_apply(state: State, event: Event, out: &mut Out, samples: &mut Samples) -> State {
+    let samples = match &event {
+        Event::Admitted { .. } => &mut samples.admitted,
+        Event::StepStarted { .. } => &mut samples.started,
+        Event::Finished { .. } => &mut samples.finished,
+        Event::Routed { .. } => &mut samples.routed,
+        _ => panic!("only chain lifecycle events are measured"),
+    };
+    assert!(samples.len() < SAMPLES_PER_KIND);
     let start = Instant::now();
     let next = drive(state, event, out);
     samples.push(start.elapsed());
@@ -111,8 +146,6 @@ fn chain_choice(firing: u32) -> Choice {
     }
 }
 
-/// Drive one full chain firing (Admit -> StepStarted -> Finished -> Routed)
-/// untimed. Used only for the warmup phase.
 fn warmup_firing(state: State, firing: u32, out: &mut Out, success: &Outcome) -> State {
     let state = drive(
         state,
@@ -151,13 +184,11 @@ fn warmup_firing(state: State, firing: u32, out: &mut Out, success: &Outcome) ->
     )
 }
 
-/// Drive one full chain firing (Admit -> StepStarted -> Finished -> Routed)
-/// timed. Used for the timed phase.
 fn timed_firing(
     state: State,
     firing: u32,
     out: &mut Out,
-    samples: &mut Vec<Duration>,
+    samples: &mut Samples,
     success: &Outcome,
 ) -> State {
     let state = timed_apply(
@@ -203,27 +234,24 @@ fn timed_firing(
 
 #[test]
 fn chain_apply_median_under_gate() {
-    let checked = check(chain(CHAIN_NODES)).expect("chain graph must pass the checker");
+    let checked = match check(chain(CHAIN_NODES)) {
+        Ok(checked) => checked,
+        Err(error) => panic!("chain graph must pass the checker: {error:?}"),
+    };
     let mut state = bootstrap(checked);
     let mut out = Out::default();
-    // Prebuilt minimal success outcome: cloned per Finished event so the
-    // timed region measures engine dispatch, not JSON construction.
     let success = Outcome::new(Status::Success, serde_json::Value::Null);
 
-    // Warmup: drive the first WARMUP_FIRINGS firings untimed so caches,
-    // the allocator and the reusable Out buffers are hot.
     for firing in 1..=WARMUP_FIRINGS {
         state = warmup_firing(state, firing, &mut out, &success);
     }
 
-    let mut samples = Vec::with_capacity(((CHAIN_NODES as u32 - WARMUP_FIRINGS) as usize) * 4 + 4);
+    let mut samples = Samples::new();
 
-    // Chain nodes WARMUP_FIRINGS..N-1: firing f routes node f-1 -> node f.
     for firing in (WARMUP_FIRINGS + 1)..=CHAIN_NODES as u32 {
         state = timed_firing(state, firing, &mut out, &mut samples, &success);
     }
 
-    // Sink node N (firing N+1), no outgoing group.
     let sink = FiringId::new(CHAIN_NODES as u32 + 1);
     state = timed_apply(
         state,
@@ -266,6 +294,7 @@ fn chain_apply_median_under_gate() {
     );
     assert!(state.finished());
 
+    let mut samples = samples.report();
     samples.sort_unstable();
     let count = samples.len();
     assert!(count > 0, "timed phase must record samples");

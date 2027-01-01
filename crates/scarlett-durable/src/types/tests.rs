@@ -10,7 +10,6 @@ fn partition_id_bounds_and_next() {
         PartitionId::new_unchecked(41).next(),
         PartitionId::new_unchecked(42)
     );
-    // next() saturates at MAX instead of wrapping to 0.
     assert_eq!(PartitionId::MAX.next(), PartitionId::MAX);
     assert_eq!(
         PartitionId::new_unchecked(u16::MAX - 1).next(),
@@ -50,7 +49,6 @@ fn partition_id_orders_numerically() {
         ]
     );
     assert!(PartitionId::new_unchecked(1) < PartitionId::new_unchecked(2));
-    // Hash + Eq agree: duplicates collapse in a set.
     let set: BTreeSet<PartitionId> = ids.into_iter().collect();
     assert_eq!(set.len(), 3);
 }
@@ -112,7 +110,6 @@ fn state_machine_id_display_and_equality() {
     assert_eq!(id, StateMachineId::new(7, 42));
     assert_ne!(id, StateMachineId::new(7, 43));
     assert_ne!(id, StateMachineId::new(8, 42));
-    // Copy: using the id twice does not move it.
     let _ = id;
     let _ = id;
 }
@@ -243,7 +240,6 @@ fn state_machine_state_set_get_remove_clear() {
         Some(b"1".as_slice())
     );
 
-    // Overwriting replaces the value without growing the table.
     state.set(StateKey::new("a"), Bytes::from_slice(b"1'"));
     assert_eq!(state.len(), 2);
     assert_eq!(
@@ -303,14 +299,12 @@ fn partition_state_hosts_state_machines() {
         Some(b"v".as_slice())
     );
 
-    // Mutable access sees the same state.
     partition
         .get_state_machine_mut(&id)
         .expect("hosted")
         .set(StateKey::new("k2"), Bytes::from_slice(b"w"));
     assert_eq!(partition.get_state_machine(&id).unwrap().len(), 2);
 
-    // Re-inserting under the same id replaces, not duplicates.
     partition.insert_state_machine(StateMachineState::new(id));
     assert_eq!(partition.state_machine_count(), 1);
     assert!(partition.get_state_machine(&id).unwrap().is_empty());

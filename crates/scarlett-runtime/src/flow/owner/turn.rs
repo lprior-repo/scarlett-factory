@@ -29,6 +29,8 @@ struct Turn<'a, P> {
     running: BTreeSet<FiringId>,
 }
 
+const MAX_TURN_ITERATIONS: usize = limits::MAX_LOG_RECORDS;
+
 pub(super) fn prepare(
     mut active: Active,
     ready: Ready,
@@ -66,7 +68,10 @@ pub(super) fn prepare(
     let mut inputs = ready.events.into_iter().peekable();
     let mut recheck = ready.recheck.into_iter();
     let mut out = Out::default();
+    let mut iterations = 0;
     loop {
+        iterations += 1;
+        assert!(iterations <= MAX_TURN_ITERATIONS);
         let incoming_stop = matches!(inputs.peek(), Some(Event::Cancel(_) | Event::Kill(_)));
         let event = if active.state.finished() || incoming_stop {
             inputs.next()
@@ -359,18 +364,22 @@ impl<P: Policy> Turn<'_, P> {
             let execution = u32::try_from(active.lease.execution)
                 .ok()
                 .and_then(|current| current.checked_add(1))
-                .filter(|next| (*next as usize) < limits::MAX_EXECUTIONS)
+                .filter(|next| {
+                    usize::try_from(*next).is_ok_and(|value| value < limits::MAX_EXECUTIONS)
+                })
                 .ok_or_else(|| invalid("execution limit exceeded"))?;
             let context = active
                 .state
                 .live()
                 .graph()
                 .merge_context(&std::mem::take(&mut active.context));
+            let max_executions = u32::try_from(limits::MAX_EXECUTIONS)
+                .map_err(|_| invalid("invalid execution limit"))?;
             let event = Event::Started {
                 context: Rc::new(context),
                 entry: Some(entry),
                 execution,
-                max_executions: limits::MAX_EXECUTIONS as u32,
+                max_executions,
             };
             let body = serde_json::to_string(&event).map_err(|_| invalid("invalid restart"))?;
             if body.len() > limits::MAX_PAYLOAD_BYTES {

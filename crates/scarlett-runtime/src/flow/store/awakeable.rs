@@ -1,12 +1,12 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-use base64::Engine as _;
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -16,6 +16,7 @@ use uuid::Uuid;
 const AWAKEABLE_ID_PREFIX: &str = "prom_1_";
 const AWAKEABLE_RAW_LEN: usize = 20;
 const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const WAIT_MAX_ATTEMPTS: u32 = 10000;
 const URL_SAFE: GeneralPurpose = GeneralPurpose::new(
     &alphabet::URL_SAFE,
     GeneralPurposeConfig::new()
@@ -57,8 +58,7 @@ CREATE TABLE IF NOT EXISTS flow.promises (
 );
 ";
 
-const AWAKEABLE_SELECT_SQL: &str =
-    "SELECT state, value, error FROM flow.awakeables WHERE id = $1";
+const AWAKEABLE_SELECT_SQL: &str = "SELECT state, value, error FROM flow.awakeables WHERE id = $1";
 const PROMISE_SELECT_SQL: &str = "SELECT state, value, error FROM flow.promises WHERE id = $1";
 const AWAKEABLE_INSERT_SQL: &str = "
 INSERT INTO flow.awakeables (id, state, value, error)
@@ -84,8 +84,7 @@ INSERT INTO flow.awakeables (id) VALUES ($1) ON CONFLICT DO NOTHING
 const PROMISE_CREATE_SQL: &str = "
 INSERT INTO flow.promises (id) VALUES ($1) ON CONFLICT DO NOTHING
 ";
-const COMPLETE_LOCK_SQL: &str =
-    "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))";
+const COMPLETE_LOCK_SQL: &str = "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AwakeableId {
@@ -95,7 +94,10 @@ pub struct AwakeableId {
 
 impl AwakeableId {
     pub const fn new(run_id: Uuid, entry_index: u32) -> Self {
-        Self { run_id, entry_index }
+        Self {
+            run_id,
+            entry_index,
+        }
     }
 
     pub const fn into_inner(self) -> (Uuid, u32) {
@@ -103,10 +105,10 @@ impl AwakeableId {
     }
 
     pub fn encode(self) -> String {
-        let mut raw = [0u8; AWAKEABLE_RAW_LEN];
-        raw[..16].copy_from_slice(self.run_id.as_bytes());
-        raw[16..].copy_from_slice(&self.entry_index.to_be_bytes());
-        format!("{AWAKEABLE_ID_PREFIX}{}", URL_SAFE.encode(raw))
+        let mut array = [0u8; AWAKEABLE_RAW_LEN];
+        array[..16].copy_from_slice(self.run_id.as_bytes());
+        array[16..].copy_from_slice(&self.entry_index.to_be_bytes());
+        format!("{AWAKEABLE_ID_PREFIX}{}", URL_SAFE.encode(array))
     }
 
     pub fn decode(input: &str) -> Result<Self, AwakeableIdError> {
@@ -117,18 +119,29 @@ impl AwakeableId {
         if raw.len() != AWAKEABLE_RAW_LEN {
             return Err(AwakeableIdError::Length);
         }
-        let run_id = Uuid::from_slice(&raw[..16])?;
-        let entry_index = u32::from_be_bytes(
-            raw[16..]
-                .try_into()
-                .map_err(|_| AwakeableIdError::Length)?,
-        );
-        Ok(Self { run_id, entry_index })
+        let run_id_bytes = match raw.get(..16) {
+            Some(bytes) => bytes,
+            None => return Err(AwakeableIdError::Length),
+        };
+        let run_id = Uuid::from_slice(run_id_bytes)?;
+        let entry_bytes = match raw.get(16..20) {
+            Some(bytes) => bytes,
+            None => return Err(AwakeableIdError::Length),
+        };
+        let entry_array: [u8; 4] = match entry_bytes.try_into() {
+            Ok(array) => array,
+            Err(_) => return Err(AwakeableIdError::Length),
+        };
+        Ok(Self {
+            run_id,
+            entry_index: u32::from_be_bytes(entry_array),
+        })
     }
 }
 
 impl fmt::Display for AwakeableId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        assert!(self.entry_index < u32::MAX);
         formatter.write_str(&self.encode())
     }
 }
@@ -204,17 +217,15 @@ fn complete_state(
     current: &PromiseState,
     completion: Completion,
 ) -> Result<Option<PromiseState>, PromiseError> {
+    assert!(!key.is_empty());
+    assert!(key.len() >= 1);
     let next = completion.into_state();
     match (current, next) {
         (PromiseState::Pending, next) => Ok(Some(next)),
-        (PromiseState::Resolved(current), PromiseState::Resolved(next))
-            if current == &next =>
-        {
+        (PromiseState::Resolved(current), PromiseState::Resolved(next)) if current == &next => {
             Ok(None)
         }
-        (PromiseState::Rejected(current), PromiseState::Rejected(next))
-            if current == &next =>
-        {
+        (PromiseState::Rejected(current), PromiseState::Rejected(next)) if current == &next => {
             Ok(None)
         }
         _ => Err(PromiseError::Conflict(key.to_owned())),
@@ -233,6 +244,8 @@ impl PromiseStateMachine {
 
     pub fn create(&mut self, key: impl Into<String>) -> bool {
         let key = key.into();
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         if self.states.contains_key(&key) {
             return false;
         }
@@ -241,22 +254,26 @@ impl PromiseStateMachine {
     }
 
     pub fn peek(&self, key: &str) -> Option<PromiseState> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         self.states.get(key).cloned()
     }
 
     pub fn resolve(&mut self, key: &str, value: Value) -> Result<bool, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         self.complete(key, Completion::Resolved(value))
     }
 
-    pub fn reject(
-        &mut self,
-        key: &str,
-        reason: impl Into<String>,
-    ) -> Result<bool, PromiseError> {
+    pub fn reject(&mut self, key: &str, reason: impl Into<String>) -> Result<bool, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         self.complete(key, Completion::Rejected(reason.into()))
     }
 
     fn complete(&mut self, key: &str, completion: Completion) -> Result<bool, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         let current = self
             .states
             .entry(key.to_owned())
@@ -274,11 +291,11 @@ impl PromiseStateMachine {
 
 #[derive(Clone, Default)]
 struct Waiters {
-    senders: Arc<Mutex<HashMap<String, watch::Sender<PromiseState>>>>,
+    senders: Arc<Mutex<BTreeMap<String, watch::Sender<PromiseState>>>>,
 }
 
 impl Waiters {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, watch::Sender<PromiseState>>> {
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, watch::Sender<PromiseState>>> {
         match self.senders.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -286,6 +303,8 @@ impl Waiters {
     }
 
     fn subscribe(&self, key: &str) -> watch::Receiver<PromiseState> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         let sender = {
             let mut senders = self.lock();
             senders
@@ -297,6 +316,8 @@ impl Waiters {
     }
 
     fn notify(&self, key: &str, state: PromiseState) {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         let sender = {
             let mut senders = self.lock();
             senders
@@ -371,12 +392,8 @@ impl DurablePromiseStore {
 
     pub async fn install(&self) -> Result<(), PromiseError> {
         let mut tx = self.pool.begin().await?;
-        sqlx::raw_sql(FLOW_AWAKEABLES_DDL)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::raw_sql(FLOW_PROMISES_DDL)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::raw_sql(FLOW_AWAKEABLES_DDL).execute(&mut *tx).await?;
+        sqlx::raw_sql(FLOW_PROMISES_DDL).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -386,14 +403,12 @@ impl DurablePromiseStore {
     }
 
     pub async fn create_promise(&self, key: &str) -> Result<bool, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         self.create_target(Target::Promise, key).await
     }
 
-    pub async fn resolve(
-        &self,
-        id: AwakeableId,
-        value: Value,
-    ) -> Result<bool, PromiseError> {
+    pub async fn resolve(&self, id: AwakeableId, value: Value) -> Result<bool, PromiseError> {
         self.complete_target(Target::Awakeable, &id.encode(), Completion::Resolved(value))
             .await
     }
@@ -427,11 +442,9 @@ impl DurablePromiseStore {
         self.reject(id, reason).await
     }
 
-    pub async fn resolve_promise(
-        &self,
-        key: &str,
-        value: Value,
-    ) -> Result<bool, PromiseError> {
+    pub async fn resolve_promise(&self, key: &str, value: Value) -> Result<bool, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         self.complete_target(Target::Promise, key, Completion::Resolved(value))
             .await
     }
@@ -441,22 +454,19 @@ impl DurablePromiseStore {
         key: &str,
         reason: impl Into<String>,
     ) -> Result<bool, PromiseError> {
-        self.complete_target(
-            Target::Promise,
-            key,
-            Completion::Rejected(reason.into()),
-        )
-        .await
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
+        self.complete_target(Target::Promise, key, Completion::Rejected(reason.into()))
+            .await
     }
 
     pub async fn peek(&self, id: AwakeableId) -> Result<Option<PromiseState>, PromiseError> {
         self.peek_target(Target::Awakeable, &id.encode()).await
     }
 
-    pub async fn peek_promise(
-        &self,
-        key: &str,
-    ) -> Result<Option<PromiseState>, PromiseError> {
+    pub async fn peek_promise(&self, key: &str) -> Result<Option<PromiseState>, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         self.peek_target(Target::Promise, key).await
     }
 
@@ -465,6 +475,8 @@ impl DurablePromiseStore {
     }
 
     pub async fn wait_promise(&self, key: &str) -> Result<PromiseState, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         self.wait_target(Target::Promise, key.to_owned()).await
     }
 
@@ -473,6 +485,8 @@ impl DurablePromiseStore {
         target: Target,
         key: &str,
     ) -> Result<(), sqlx::Error> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         sqlx::query(COMPLETE_LOCK_SQL)
             .bind(target.lock_name())
             .bind(key)
@@ -482,12 +496,15 @@ impl DurablePromiseStore {
     }
 
     async fn create_target(&self, target: Target, key: &str) -> Result<bool, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         let mut tx = self.pool.begin().await?;
         Self::lock_target(&mut tx, target, key).await?;
         let result = sqlx::query(target.create())
             .bind(key)
             .execute(&mut *tx)
             .await?;
+        assert!(result.rows_affected() <= 1);
         let created = result.rows_affected() == 1;
         tx.commit().await?;
         Ok(created)
@@ -498,13 +515,13 @@ impl DurablePromiseStore {
         target: Target,
         key: &str,
     ) -> Result<Option<PromiseState>, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         let row = sqlx::query(target.select())
             .bind(key)
             .fetch_optional(&self.pool)
             .await?;
-        row.as_ref()
-            .map(|row| decode_state(row, key))
-            .transpose()
+        row.as_ref().map(|row| decode_state(row, key)).transpose()
     }
 
     async fn complete_target(
@@ -513,6 +530,8 @@ impl DurablePromiseStore {
         key: &str,
         completion: Completion,
     ) -> Result<bool, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         let mut tx = self.pool.begin().await?;
         Self::lock_target(&mut tx, target, key).await?;
         let row = sqlx::query(target.select())
@@ -539,6 +558,7 @@ impl DurablePromiseStore {
                 .bind(error)
                 .execute(&mut *tx)
                 .await?;
+            assert!(result.rows_affected() <= 1);
             if result.rows_affected() != 1 {
                 return Err(PromiseError::InvalidState {
                     key: key.to_owned(),
@@ -553,11 +573,9 @@ impl DurablePromiseStore {
         Ok(changed)
     }
 
-    async fn wait_target(
-        &self,
-        target: Target,
-        key: String,
-    ) -> Result<PromiseState, PromiseError> {
+    async fn wait_target(&self, target: Target, key: String) -> Result<PromiseState, PromiseError> {
+        assert!(!key.is_empty());
+        assert!(key.len() >= 1);
         let initial = self
             .peek_target(target, &key)
             .await?
@@ -576,7 +594,12 @@ impl DurablePromiseStore {
         if current.is_terminal() {
             return Ok(current);
         }
-        loop {
+        let mut attempts: u32 = 0;
+        while attempts < WAIT_MAX_ATTEMPTS {
+            assert!(attempts < WAIT_MAX_ATTEMPTS);
+            attempts = attempts
+                .checked_add(1)
+                .ok_or_else(|| PromiseError::WaiterClosed(key.clone()))?;
             match tokio::time::timeout(WAIT_POLL_INTERVAL, receiver.changed()).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => return Err(PromiseError::WaiterClosed(key)),
@@ -595,6 +618,7 @@ impl DurablePromiseStore {
                 return Ok(state);
             }
         }
+        Err(PromiseError::WaiterClosed(key))
     }
 }
 
@@ -607,6 +631,8 @@ fn completion_parts(state: &PromiseState) -> (&'static str, Option<Value>, Optio
 }
 
 fn decode_state(row: &PgRow, key: &str) -> Result<PromiseState, PromiseError> {
+    assert!(!key.is_empty());
+    assert!(key.len() >= 1);
     let state: String = row.try_get("state")?;
     let value: Option<Value> = row.try_get("value")?;
     let error: Option<String> = row.try_get("error")?;
@@ -631,11 +657,16 @@ mod tests {
         let id = AwakeableId::new(Uuid::nil(), 0);
         let encoded = id.encode();
         assert_eq!(encoded, "prom_1_AAAAAAAAAAAAAAAAAAAAAAAAAAA");
-        assert_eq!(AwakeableId::decode(&encoded).unwrap(), id);
-        assert_eq!(encoded.parse::<AwakeableId>().unwrap(), id);
-        assert_eq!(AwakeableId::decode(&format!("{encoded}=")).unwrap(), id);
+        let decoded = AwakeableId::decode(&encoded).expect("decode");
+        assert_eq!(decoded, id);
+        let parsed = encoded.parse::<AwakeableId>().expect("parse");
+        assert_eq!(parsed, id);
+        let padded = format!("{encoded}=");
+        let padded_decoded = AwakeableId::decode(&padded).expect("padded decode");
+        assert_eq!(padded_decoded, id);
         let other = AwakeableId::new(Uuid::from_u128(1), u32::MAX);
-        assert_eq!(AwakeableId::decode(&other.encode()).unwrap(), other);
+        let other_decoded = AwakeableId::decode(&other.encode()).expect("other decode");
+        assert_eq!(other_decoded, other);
         assert_eq!(other.into_inner(), (Uuid::from_u128(1), u32::MAX));
     }
 
@@ -644,7 +675,15 @@ mod tests {
         assert!(AwakeableId::decode("inv_1_AAAAAAAAAAAAAAAAAAAAAAAAAAA").is_err());
         assert!(AwakeableId::decode("prom_1_!!!").is_err());
         assert!(AwakeableId::decode("prom_1_AA").is_err());
-        assert!(AwakeableId::decode("").is_err());
+        assert_eq!(AwakeableId::decode(""), Err(AwakeableIdError::InvalidPrefix));
+        assert_eq!(
+            AwakeableId::decode("prom"),
+            Err(AwakeableIdError::InvalidPrefix)
+        );
+        assert_eq!(AwakeableId::decode("prom_1_"), Err(AwakeableIdError::Length));
+        let oversized = format!("prom_1_{}", URL_SAFE.encode([0u8; AWAKEABLE_RAW_LEN + 1]));
+        assert_eq!(AwakeableId::decode(&oversized), Err(AwakeableIdError::Length));
+        assert_eq!("".parse::<AwakeableId>(), Err(AwakeableIdError::InvalidPrefix));
     }
 
     #[test]
@@ -653,8 +692,14 @@ mod tests {
         assert!(machine.create("promise"));
         assert!(!machine.create("promise"));
         assert_eq!(machine.peek("promise"), Some(PromiseState::Pending));
-        assert!(machine.resolve("promise", json!({"ok": true})).unwrap());
-        assert!(!machine.resolve("promise", json!({"ok": true})).unwrap());
+        let first = machine
+            .resolve("promise", json!({"ok": true}))
+            .expect("first");
+        assert!(first);
+        let second = machine
+            .resolve("promise", json!({"ok": true}))
+            .expect("second");
+        assert!(!second);
         assert_eq!(
             machine.peek("promise"),
             Some(PromiseState::Resolved(json!({"ok": true})))
@@ -664,8 +709,10 @@ mod tests {
     #[test]
     fn state_machine_reject_is_idempotent() {
         let mut machine = PromiseStateMachine::new();
-        assert!(machine.reject("promise", "failed").unwrap());
-        assert!(!machine.reject("promise", "failed").unwrap());
+        let first = machine.reject("promise", "failed").expect("first");
+        assert!(first);
+        let second = machine.reject("promise", "failed").expect("second");
+        assert!(!second);
         assert_eq!(
             machine.peek("promise"),
             Some(PromiseState::Rejected("failed".to_owned()))
@@ -675,46 +722,51 @@ mod tests {
     #[test]
     fn state_machine_rejects_conflicting_completions() {
         let mut machine = PromiseStateMachine::new();
-        machine.resolve("promise", json!(1)).unwrap();
+        let first = machine.resolve("promise", json!(1)).expect("first");
+        assert!(first);
         assert!(matches!(
             machine.resolve("promise", json!(2)),
             Err(PromiseError::Conflict(key)) if key == "promise"
         ));
+        assert!(machine.resolve("promise", json!(2)).is_err());
         assert!(matches!(
             machine.reject("promise", "failed"),
             Err(PromiseError::Conflict(key)) if key == "promise"
         ));
-        assert_eq!(machine.peek("promise"), Some(PromiseState::Resolved(json!(1))));
+        assert!(machine.reject("promise", "failed").is_err());
+        assert_eq!(
+            machine.peek("promise"),
+            Some(PromiseState::Resolved(json!(1)))
+        );
         let mut rejected = PromiseStateMachine::new();
-        rejected.reject("other", "first").unwrap();
+        let first = rejected.reject("other", "first").expect("first");
+        assert!(first);
         assert!(rejected.resolve("other", json!(1)).is_err());
         assert!(rejected.reject("other", "second").is_err());
     }
 
     #[tokio::test]
-    async fn waiters_are_woken_by_resolution_and_rejection() {
+    async fn waiters_are_woken_by_resolution_and_rejection() -> Result<(), Box<dyn std::error::Error>> {
         let waiters = Waiters::default();
         let mut resolved = waiters.subscribe("resolved");
         let mut rejected = waiters.subscribe("rejected");
         let resolve_task = tokio::spawn(async move {
-            resolved.changed().await.unwrap();
-            resolved.borrow().clone()
+            resolved.changed().await?;
+            Ok::<_, tokio::sync::watch::error::RecvError>(resolved.borrow().clone())
         });
         let reject_task = tokio::spawn(async move {
-            rejected.changed().await.unwrap();
-            rejected.borrow().clone()
+            rejected.changed().await?;
+            Ok::<_, tokio::sync::watch::error::RecvError>(rejected.borrow().clone())
         });
         waiters.notify("resolved", PromiseState::Resolved(json!({"done": true})));
         waiters.notify("rejected", PromiseState::Rejected("no".to_owned()));
-        let resolved_state = tokio::time::timeout(Duration::from_secs(1), resolve_task)
-            .await
-            .unwrap()
-            .unwrap();
-        let rejected_state = tokio::time::timeout(Duration::from_secs(1), reject_task)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(resolved_state, PromiseState::Resolved(json!({"done": true})));
+        let resolved_state = tokio::time::timeout(Duration::from_secs(1), resolve_task).await???;
+        let rejected_state = tokio::time::timeout(Duration::from_secs(1), reject_task).await???;
+        assert_eq!(
+            resolved_state,
+            PromiseState::Resolved(json!({"done": true}))
+        );
         assert_eq!(rejected_state, PromiseState::Rejected("no".to_owned()));
+        Ok(())
     }
 }

@@ -1,227 +1,394 @@
-use serde_json::{Number, Value};
+use serde_json::{Map, Number, Value};
 use std::borrow::Cow;
+use std::cmp::Ordering;
 
-pub(crate) fn resolve_name(ctx: &Value, name: &str) -> Value {
-    if let Some(value) = ctx.get(name) {
-        return owned_value(value);
-    }
-    match name {
-        "input" => ctx.get("token").map(owned_value).unwrap_or(Value::Null),
-        "token" => ctx.get("input").map(owned_value).unwrap_or(Value::Null),
-        _ => Value::Null,
+const MAX_STRING_BYTES: usize = 256 * 1024;
+const MAX_STACK_NODES: usize = 1_048_576;
+const MAX_STACK_STEPS: usize = 4_194_304;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ValueKind {
+    Null,
+    Bool,
+    Number,
+    String,
+    Array,
+    Object,
+}
+
+fn kind_of(value: &Value) -> ValueKind {
+    match value {
+        Value::Null => ValueKind::Null,
+        Value::Bool(_) => ValueKind::Bool,
+        Value::Number(_) => ValueKind::Number,
+        Value::String(_) => ValueKind::String,
+        Value::Array(_) => ValueKind::Array,
+        Value::Object(_) => ValueKind::Object,
     }
 }
 
+fn assert_value_shape(value: &Value) {
+    let kind = kind_of(value);
+    assert!(kind != ValueKind::Null || value.is_null());
+    assert!(kind != ValueKind::Bool || value.is_boolean());
+    assert!(kind != ValueKind::Number || value.is_number());
+    assert!(kind != ValueKind::String || value.is_string());
+    assert!(kind != ValueKind::Array || value.is_array());
+    assert!(kind != ValueKind::Object || value.is_object());
+}
+
+pub(crate) fn resolve_name(ctx: &Value, name: &str) -> Value {
+    assert!(name.len() <= MAX_STRING_BYTES);
+    let direct = ctx.get(name).map(owned_value);
+    let resolved = match name {
+        "input" => direct.or_else(|| ctx.get("token").map(owned_value)),
+        "token" => direct.or_else(|| ctx.get("input").map(owned_value)),
+        _other => direct,
+    };
+    let result = match resolved {
+        Some(value) => value,
+        None => Value::Null,
+    };
+    assert_value_shape(&result);
+    result
+}
+
 pub(super) fn owned_value(value: &Value) -> Value {
+    assert_value_shape(value);
     let mut result = Value::Null;
-    let mut stack = vec![(value, &mut result)];
+    let mut stack: Vec<(&Value, &mut Value)> = vec![(value, &mut result)];
+    let mut steps = 0usize;
     while let Some((src, dest)) = stack.pop() {
+        steps = steps.saturating_add(1);
+        assert!(
+            steps <= MAX_STACK_STEPS,
+            "owned_value step budget exhausted"
+        );
+        assert!(
+            stack.len() <= MAX_STACK_NODES,
+            "owned_value stack budget exhausted"
+        );
+        assert_value_shape(src);
         match src {
-            Value::Number(n) => *dest = owned_number(n),
+            Value::Number(number) => *dest = owned_number(number),
             Value::Array(items) => {
-                *dest = Value::Array(vec![Value::Null; items.len()]);
+                let slots: Vec<Value> = vec![Value::Null; items.len()];
+                assert_eq!(slots.len(), items.len());
+                *dest = Value::Array(slots);
+                assert!(matches!(dest, Value::Array(_)));
                 if let Value::Array(out) = dest {
+                    assert_eq!(out.len(), items.len());
                     stack.extend(items.iter().zip(out));
                 }
             }
             Value::Object(fields) => {
-                *dest = Value::Object(fields.keys().map(|k| (k.to_owned(), Value::Null)).collect());
+                let out_map: Map<String, Value> = fields
+                    .keys()
+                    .map(|key| (key.to_owned(), Value::Null))
+                    .collect();
+                assert_eq!(out_map.len(), fields.len());
+                *dest = Value::Object(out_map);
+                assert!(matches!(dest, Value::Object(_)));
                 if let Value::Object(out) = dest {
+                    assert_eq!(out.len(), fields.len());
                     stack.extend(fields.values().zip(out.values_mut()));
                 }
             }
-            _ => *dest = src.clone(),
+            Value::Null => *dest = Value::Null,
+            Value::Bool(flag) => *dest = Value::Bool(*flag),
+            Value::String(text) => *dest = Value::String(text.clone()),
         }
     }
+    assert!(stack.is_empty());
+    assert_value_shape(&result);
     result
 }
 
 fn owned_number(number: &Number) -> Value {
-    if let Some(value) = number.as_i64() {
-        return Value::Number(value.into());
-    }
-    if let Some(value) = number.as_u64() {
-        return Value::Number(value.into());
-    }
-    if let Ok(parsed) = number.to_string().parse::<Number>() {
-        return Value::Number(parsed);
-    }
-    number
-        .as_f64()
-        .and_then(Number::from_f64)
-        .map(Value::Number)
-        .unwrap_or(Value::Null)
+    let result = Value::Number(number.clone());
+    assert!(result.is_number());
+    assert_eq!(result.as_number(), Some(number));
+    result
 }
 
 pub(crate) fn index_value(base: &Value, index: &Value) -> Result<Value, String> {
-    match base {
+    assert_value_shape(base);
+    assert_value_shape(index);
+    let result = match base {
         Value::Array(items) => {
-            let i = index
+            let raw = index
                 .as_u64()
                 .ok_or_else(|| "array index must be a nonnegative integer".to_string())?;
-            let i = usize::try_from(i).map_err(|_| "array index overflow".to_string())?;
-            Ok(items.get(i).map(owned_value).unwrap_or(Value::Null))
+            let position = usize::try_from(raw).map_err(|_| "array index overflow".to_string())?;
+            assert!(usize::try_from(raw).is_ok());
+            assert_eq!(usize::try_from(raw), Ok(position));
+            Ok(match items.get(position) {
+                Some(value) => owned_value(value),
+                None => Value::Null,
+            })
         }
-        Value::Object(map) => Ok(map
-            .get(
-                index
-                    .as_str()
-                    .ok_or_else(|| "object index must be text".to_string())?,
-            )
-            .map(owned_value)
-            .unwrap_or(Value::Null)),
-        _ => Ok(Value::Null),
+        Value::Object(map) => {
+            let key = index
+                .as_str()
+                .ok_or_else(|| "object index must be text".to_string())?;
+            Ok(match map.get(key) {
+                Some(value) => owned_value(value),
+                None => Value::Null,
+            })
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Ok(Value::Null),
+    };
+    if let Ok(value) = &result {
+        assert_value_shape(value);
     }
+    result
 }
 
 pub(crate) fn unary(op: &str, value: &Value) -> Result<Value, String> {
-    match op {
+    assert_value_shape(value);
+    let result = match op {
         "!" => Ok(Value::Bool(!super::functions::truthy(value))),
         "not" => Ok(Value::Bool(!super::functions::truthy(value))),
         "-" => number_neg(value),
-        "+" => number_value(value).map(|number| owned_number(number)),
-        _ => Err(format!("unknown unary operator {op}")),
+        "+" => number_value(value).map(owned_number),
+        other => {
+            assert!(!(other == "!" || other == "not" || other == "-" || other == "+"));
+            Err(format!("unknown unary operator {op}"))
+        }
+    };
+    if let Ok(value) = &result {
+        assert_value_shape(value);
     }
+    result
 }
 
-pub(crate) fn numeric_compare(a: &Number, b: &Number) -> Option<std::cmp::Ordering> {
-    match (integer_value(a), integer_value(b)) {
+pub(crate) fn numeric_compare(a: &Number, b: &Number) -> Option<Ordering> {
+    assert!(
+        a.as_i64().is_some() || a.as_u64().is_some() || a.as_f64().is_some(),
+        "left number must be representable"
+    );
+    assert!(
+        b.as_i64().is_some() || b.as_u64().is_some() || b.as_f64().is_some(),
+        "right number must be representable"
+    );
+    let left = integer_value(a);
+    let right = integer_value(b);
+    let ordering = match (left, right) {
         (Some(x), Some(y)) => x.partial_cmp(&y),
         (Some(x), None) => b.as_f64().and_then(|y| integer_float_compare(x, y)),
         (None, Some(y)) => a
             .as_f64()
-            .and_then(|x| integer_float_compare(y, x).map(|o| o.reverse())),
+            .and_then(|x| integer_float_compare(y, x).map(Ordering::reverse)),
         (None, None) => a
             .as_f64()
             .and_then(|x| b.as_f64().and_then(|y| x.partial_cmp(&y))),
-    }
+    };
+    ordering
 }
 
-fn integer_float_compare(integer: i128, float: f64) -> Option<std::cmp::Ordering> {
+struct FloatParts {
+    negative: bool,
+    exponent: i32,
+    fraction: u64,
+}
+
+fn float_parts(float: f64) -> Option<FloatParts> {
+    assert!(
+        float.is_finite(),
+        "float must be finite before decomposition"
+    );
+    let bits = float.to_bits();
+    let negative = bits >> 63 != 0;
+    let exponent_raw = (bits >> 52) & 0x7ff;
+    let exponent = i32::try_from(exponent_raw).ok()?;
+    let fraction = bits & ((1u64 << 52) - 1);
+    assert!(fraction < (1u64 << 52));
+    Some(FloatParts {
+        negative,
+        exponent,
+        fraction,
+    })
+}
+
+fn float_mantissa(parts: &FloatParts) -> Option<(u128, i32)> {
+    if parts.exponent == 0 {
+        assert!(parts.fraction < (1u64 << 52));
+        return Some((u128::from(parts.fraction), -1074i32));
+    }
+    assert!(parts.exponent >= 1);
+    let shift = parts.exponent.checked_sub(1075)?;
+    Some((u128::from((1u64 << 52) | parts.fraction), shift))
+}
+
+fn integer_float_compare(integer: i128, float: f64) -> Option<Ordering> {
     if !float.is_finite() {
         return None;
     }
-    let bits = float.to_bits();
-    let negative = bits >> 63 != 0;
-    let exponent = ((bits >> 52) & 0x7ff) as i32;
-    let fraction = bits & ((1u64 << 52) - 1);
-    if exponent == 0 && fraction == 0 {
+    assert!(float.is_finite());
+    let parts = float_parts(float)?;
+    if parts.exponent == 0 && parts.fraction == 0 {
         return integer.partial_cmp(&0);
     }
-    let (mantissa, shift) = if exponent == 0 {
-        (fraction as u128, -1074i32)
-    } else {
-        ((1u64 << 52 | fraction) as u128, exponent - 1023 - 52)
-    };
-    let sign = if negative { -1i8 } else { 1 };
+    let (mantissa, shift) = float_mantissa(&parts)?;
+    assert!(mantissa > 0);
     if shift >= 0 {
-        let magnitude_bits =
-            128usize.saturating_sub(mantissa.leading_zeros() as usize) + shift as usize;
-        let integer_negative = integer < 0;
-        if integer_negative != negative {
-            return if integer_negative {
-                Some(std::cmp::Ordering::Less)
-            } else {
-                Some(std::cmp::Ordering::Greater)
-            };
-        }
-        let integer_mag = integer.unsigned_abs();
-        let float_mag = mantissa.checked_shl(shift as u32).unwrap_or(u128::MAX);
-        return if magnitude_bits > 127 {
-            Some(if negative {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Less
-            })
+        return integer_vs_large_float(integer, parts.negative, mantissa, shift);
+    }
+    integer_vs_small_float(integer, parts.negative, mantissa, shift)
+}
+
+fn integer_vs_large_float(
+    integer: i128,
+    negative: bool,
+    mantissa: u128,
+    shift: i32,
+) -> Option<Ordering> {
+    let shift_u32 = u32::try_from(shift).ok()?;
+    let shift_usize = usize::try_from(shift_u32).ok()?;
+    let leading = usize::try_from(mantissa.leading_zeros()).ok()?;
+    let magnitude_bits = 128usize.saturating_sub(leading).checked_add(shift_usize)?;
+    assert!(magnitude_bits >= shift_usize);
+    let integer_negative = integer < 0;
+    if integer_negative != negative {
+        return if integer_negative {
+            Some(Ordering::Less)
         } else {
-            integer_mag
-                .partial_cmp(&float_mag)
-                .map(|o| if sign < 0 { o.reverse() } else { o })
+            Some(Ordering::Greater)
         };
     }
-    let fraction_bits = (-shift) as u32;
+    assert_eq!(integer_negative, negative);
+    let integer_magnitude = integer.unsigned_abs();
+    if magnitude_bits > 127 {
+        return Some(if negative {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        });
+    }
+    assert!(magnitude_bits <= 127);
+    let float_magnitude = mantissa.checked_shl(shift_u32)?;
+    let ordering = integer_magnitude.cmp(&float_magnitude);
+    Some(if negative {
+        ordering.reverse()
+    } else {
+        ordering
+    })
+}
+
+fn integer_vs_small_float(
+    integer: i128,
+    negative: bool,
+    mantissa: u128,
+    shift: i32,
+) -> Option<Ordering> {
+    assert!(shift < 0);
+    let magnitude = shift.checked_neg()?;
+    assert!(magnitude > 0);
+    let fraction_bits = u32::try_from(magnitude).ok()?;
+    assert!(fraction_bits >= 1);
     let whole = mantissa >> fraction_bits.min(127);
     let remainder = if fraction_bits >= 128 {
         mantissa
     } else {
+        assert!(fraction_bits < 128);
         mantissa & ((1u128 << fraction_bits) - 1)
     };
     let integer_negative = integer < 0;
     if integer_negative != negative {
         return if integer_negative {
-            Some(std::cmp::Ordering::Less)
+            Some(Ordering::Less)
         } else {
-            Some(std::cmp::Ordering::Greater)
+            Some(Ordering::Greater)
         };
     }
-    let magnitude = integer.unsigned_abs();
-    let order = magnitude
-        .partial_cmp(&whole)
-        .unwrap_or(std::cmp::Ordering::Equal);
-    let order = if order == std::cmp::Ordering::Equal && remainder != 0 {
-        std::cmp::Ordering::Less
+    assert_eq!(integer_negative, negative);
+    let integer_magnitude = integer.unsigned_abs();
+    let mut ordering = integer_magnitude.cmp(&whole);
+    if ordering == Ordering::Equal && remainder != 0 {
+        ordering = Ordering::Less;
+    }
+    assert!(!(ordering == Ordering::Equal && remainder != 0));
+    Some(if negative {
+        ordering.reverse()
     } else {
-        order
-    };
-    Some(if sign < 0 { order.reverse() } else { order })
+        ordering
+    })
 }
 
 fn number_value(v: &Value) -> Result<&Number, String> {
+    assert_value_shape(v);
     match v {
         Value::Number(number) => Ok(number),
-        _ => Err("expected number".to_string()),
+        Value::Null | Value::Bool(_) | Value::String(_) | Value::Array(_) | Value::Object(_) => {
+            Err("expected number".to_string())
+        }
     }
 }
 
 fn integer_value(n: &Number) -> Option<i128> {
-    n.as_i64()
+    assert!(
+        n.as_i64().is_some() || n.as_u64().is_some() || n.as_f64().is_some(),
+        "number must be representable"
+    );
+    let value = n
+        .as_i64()
         .map(i128::from)
-        .or_else(|| n.as_u64().map(i128::from))
+        .or_else(|| n.as_u64().map(i128::from));
+    value
 }
+
 fn integer_json(n: i128) -> Option<Value> {
-    i64::try_from(n)
-        .map(|v| Value::Number(v.into()))
-        .ok()
-        .or_else(|| u64::try_from(n).map(|v| Value::Number(v.into())).ok())
+    let as_i64 = i64::try_from(n).ok().map(|v| Value::Number(v.into()));
+    let as_u64 = u64::try_from(n).ok().map(|v| Value::Number(v.into()));
+    let value = as_i64.or(as_u64);
+    if let Some(found) = &value {
+        assert_value_shape(found);
+    }
+    value
 }
 
 fn number_neg(v: &Value) -> Result<Value, String> {
+    assert_value_shape(v);
     let n = number_value(v)?;
     if let Some(x) = integer_value(n) {
-        return integer_json(
-            x.checked_neg()
-                .ok_or_else(|| "integer overflow".to_string())?,
-        )
-        .ok_or_else(|| "integer overflow".to_string());
+        let negated = x
+            .checked_neg()
+            .ok_or_else(|| "integer overflow".to_string())?;
+        assert!(x != i128::MIN, "only i128::MIN overflows on negation");
+        return integer_json(negated).ok_or_else(|| "integer overflow".to_string());
     }
     let x = n.as_f64().ok_or_else(|| "invalid number".to_string())?;
+    assert!(x.is_finite());
     Number::from_f64(-x)
         .map(Value::Number)
         .ok_or_else(|| "invalid number".to_string())
 }
 
-const MAX_STRING_BYTES: usize = 256 * 1024;
-
 fn serialized_string_len(text: &str) -> Option<usize> {
-    text.bytes().try_fold(2usize, |size, byte| {
+    let total = text.bytes().try_fold(2usize, |size, byte| {
         let escaped = match byte {
-            b'"' | 0x5c | 0x08 | 0x0c | 0x0a | 0x0d | 0x09 => 2,
-            0x00..=0x1f => 6,
-            _ => 1,
+            b'"' | 0x5c | 0x08 | 0x0c | 0x0a | 0x0d | 0x09 => 2usize,
+            0x00..=0x1f => 6usize,
+            other => {
+                assert!(other > 0x1f);
+                1usize
+            }
         };
         size.checked_add(escaped)
-    })
+    })?;
+    assert!(total >= 2);
+    assert!(total >= text.len());
+    Some(total)
 }
 
 fn joined(left: &str, right: &str) -> Result<Value, String> {
-    let serialized_len = serialized_string_len(left)
-        .and_then(|left_len| {
-            serialized_string_len(right).and_then(|right_len| {
-                left_len
-                    .checked_add(right_len)
-                    .and_then(|total| total.checked_sub(2))
-            })
-        })
+    let left_len = serialized_string_len(left)
+        .ok_or_else(|| "string result exceeds byte limit".to_string())?;
+    let right_len = serialized_string_len(right)
+        .ok_or_else(|| "string result exceeds byte limit".to_string())?;
+    let serialized_len = left_len
+        .checked_add(right_len)
+        .and_then(|total| total.checked_sub(2))
         .ok_or_else(|| "string result exceeds byte limit".to_string())?;
     if serialized_len > MAX_STRING_BYTES {
         return Err("string result exceeds byte limit".into());
@@ -233,86 +400,128 @@ fn joined(left: &str, right: &str) -> Result<Value, String> {
     let mut out = String::with_capacity(capacity);
     out.push_str(left);
     out.push_str(right);
+    assert_eq!(out.len(), capacity);
+    assert_eq!(out, format!("{left}{right}"));
     Ok(Value::String(out))
 }
 
 pub(crate) fn add(a: &Value, b: &Value) -> Result<Value, String> {
-    if let (Some(x), Some(y)) = (a.as_str(), b.as_str()) {
-        return joined(x, y);
+    assert_value_shape(a);
+    assert_value_shape(b);
+    let result = if let (Some(x), Some(y)) = (a.as_str(), b.as_str()) {
+        joined(x, y)
+    } else if a.is_string() || b.is_string() {
+        joined(&display(a), &display(b))
+    } else {
+        assert!(!a.is_string());
+        assert!(!b.is_string());
+        arithmetic("+", a, b)
+    };
+    if let Ok(value) = &result {
+        assert_value_shape(value);
     }
-    if a.is_string() || b.is_string() {
-        return joined(&display(a), &display(b));
-    }
-    arithmetic("+", a, b)
+    result
 }
 
 fn display(value: &Value) -> Cow<'_, str> {
-    match value {
+    assert_value_shape(value);
+    let shown: Cow<'_, str> = match value {
         Value::Null => Cow::Borrowed(""),
         Value::String(text) => Cow::Borrowed(text),
         Value::Bool(flag) => Cow::Owned(flag.to_string()),
         Value::Number(number) => Cow::Owned(number.to_string()),
         Value::Array(_) | Value::Object(_) => Cow::Owned(value.to_string()),
-    }
+    };
+    shown
 }
 
 pub(crate) fn arithmetic(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
+    assert!(op == "+" || op == "-" || op == "*" || op == "/" || op == "%");
+    assert_value_shape(a);
+    assert_value_shape(b);
     let na = number_value(a)?;
     let nb = number_value(b)?;
-    let na_i64 = na.as_i64();
-    let nb_i64 = nb.as_i64();
-    if let (Some(x), Some(y)) = (na_i64, nb_i64) {
-        let z = match op {
-            "+" => x.checked_add(y),
-            "-" => x.checked_sub(y),
-            "*" => x.checked_mul(y),
-            "/" => {
-                if y == 0 {
-                    return Err("division by zero".into());
-                }
-                x.checked_div(y)
-            }
-            "%" => {
-                if y == 0 {
-                    return Err("division by zero".into());
-                }
-                x.checked_rem(y)
-            }
-            _ => None,
-        }
-        .ok_or_else(|| "integer overflow".to_string())?;
-        return Ok(Value::Number(z.into()));
+    let result = if let (Some(x), Some(y)) = (na.as_i64(), nb.as_i64()) {
+        i64_arithmetic(op, x, y)
+    } else if let (Some(x), Some(y)) = (integer_value(na), integer_value(nb)) {
+        i128_arithmetic(op, x, y)
+    } else {
+        float_arithmetic(op, na, nb)
+    };
+    if let Ok(value) = &result {
+        assert_value_shape(value);
     }
-    let na_integer = na_i64
-        .map(i128::from)
-        .or_else(|| na.as_u64().map(i128::from));
-    let nb_integer = nb_i64
-        .map(i128::from)
-        .or_else(|| nb.as_u64().map(i128::from));
-    if let (Some(x), Some(y)) = (na_integer, nb_integer) {
-        let z = match op {
-            "+" => x.checked_add(y),
-            "-" => x.checked_sub(y),
-            "*" => x.checked_mul(y),
-            "/" => {
-                if y == 0 {
-                    return Err("division by zero".into());
-                }
-                x.checked_div(y)
+    result
+}
+
+fn i64_arithmetic(op: &str, x: i64, y: i64) -> Result<Value, String> {
+    assert!(op == "+" || op == "-" || op == "*" || op == "/" || op == "%");
+    let z = match op {
+        "+" => x.checked_add(y),
+        "-" => x.checked_sub(y),
+        "*" => x.checked_mul(y),
+        "/" => {
+            if y == 0 {
+                return Err("division by zero".into());
             }
-            "%" => {
-                if y == 0 {
-                    return Err("division by zero".into());
-                }
-                x.checked_rem(y)
-            }
-            _ => None,
+            assert!(y != 0);
+            x.checked_div(y)
         }
-        .ok_or_else(|| "integer overflow".to_string())?;
-        return integer_json(z).ok_or_else(|| "integer overflow".to_string());
+        "%" => {
+            if y == 0 {
+                return Err("division by zero".into());
+            }
+            assert!(y != 0);
+            x.checked_rem(y)
+        }
+        other => {
+            assert!(
+                !(other == "+" || other == "-" || other == "*" || other == "/" || other == "%")
+            );
+            None
+        }
     }
-    let x = na.as_f64().ok_or_else(|| "invalid number".to_string())?;
-    let y = nb.as_f64().ok_or_else(|| "invalid number".to_string())?;
+    .ok_or_else(|| "integer overflow".to_string())?;
+    Ok(Value::Number(z.into()))
+}
+
+fn i128_arithmetic(op: &str, x: i128, y: i128) -> Result<Value, String> {
+    assert!(op == "+" || op == "-" || op == "*" || op == "/" || op == "%");
+    let z = match op {
+        "+" => x.checked_add(y),
+        "-" => x.checked_sub(y),
+        "*" => x.checked_mul(y),
+        "/" => {
+            if y == 0 {
+                return Err("division by zero".into());
+            }
+            assert!(y != 0);
+            x.checked_div(y)
+        }
+        "%" => {
+            if y == 0 {
+                return Err("division by zero".into());
+            }
+            assert!(y != 0);
+            x.checked_rem(y)
+        }
+        other => {
+            assert!(
+                !(other == "+" || other == "-" || other == "*" || other == "/" || other == "%")
+            );
+            None
+        }
+    }
+    .ok_or_else(|| "integer overflow".to_string())?;
+    integer_json(z).ok_or_else(|| "integer overflow".to_string())
+}
+
+fn float_arithmetic(op: &str, a: &Number, b: &Number) -> Result<Value, String> {
+    assert!(op == "+" || op == "-" || op == "*" || op == "/" || op == "%");
+    let x = a.as_f64().ok_or_else(|| "invalid number".to_string())?;
+    let y = b.as_f64().ok_or_else(|| "invalid number".to_string())?;
+    assert!(x.is_finite());
+    assert!(y.is_finite());
     if (op == "/" || op == "%") && y == 0.0 {
         return Err("division by zero".into());
     }
@@ -322,39 +531,112 @@ pub(crate) fn arithmetic(op: &str, a: &Value, b: &Value) -> Result<Value, String
         "*" => x * y,
         "/" => x / y,
         "%" => x % y,
-        _ => return Err("unknown arithmetic operator".into()),
+        other => {
+            assert!(
+                !(other == "+" || other == "-" || other == "*" || other == "/" || other == "%")
+            );
+            return Err("unknown arithmetic operator".into());
+        }
     };
+    if !z.is_finite() {
+        return Err("invalid numeric result".into());
+    }
     Number::from_f64(z)
         .map(Value::Number)
         .ok_or_else(|| "invalid numeric result".into())
 }
 
 pub(crate) fn exact_equal(a: &Value, b: &Value) -> bool {
-    let mut stack = vec![(a, b)];
-    while let Some(pair) = stack.pop() {
-        match pair {
-            (Value::Null, Value::Null) => {}
-            (Value::Bool(a), Value::Bool(b)) if a == b => {}
-            (Value::String(a), Value::String(b)) if a == b => {}
-            (Value::Number(a), Value::Number(b)) if exact_number_equal(a, b) => {}
-            (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
-                stack.extend(a.iter().zip(b))
+    assert_value_shape(a);
+    assert_value_shape(b);
+    let mut stack: Vec<(&Value, &Value)> = vec![(a, b)];
+    let mut steps = 0usize;
+    while let Some((left, right)) = stack.pop() {
+        steps = steps.saturating_add(1);
+        assert!(
+            steps <= MAX_STACK_STEPS,
+            "exact_equal step budget exhausted"
+        );
+        assert!(
+            stack.len() <= MAX_STACK_NODES,
+            "exact_equal stack budget exhausted"
+        );
+        let left_kind = kind_of(left);
+        let right_kind = kind_of(right);
+        if left_kind != right_kind {
+            return false;
+        }
+        assert_eq!(left_kind, right_kind);
+        match left_kind {
+            ValueKind::Null => {}
+            ValueKind::Bool => {
+                let Value::Bool(x) = left else { return false };
+                let Value::Bool(y) = right else { return false };
+                if x != y {
+                    return false;
+                }
             }
-            (Value::Object(a), Value::Object(b)) if a.len() == b.len() => {
-                for (key, value) in a {
-                    let Some(other) = b.get(key) else {
+            ValueKind::Number => {
+                let Value::Number(x) = left else { return false };
+                let Value::Number(y) = right else {
+                    return false;
+                };
+                if !exact_number_equal(x, y) {
+                    return false;
+                }
+            }
+            ValueKind::String => {
+                let Value::String(x) = left else { return false };
+                let Value::String(y) = right else {
+                    return false;
+                };
+                if x != y {
+                    return false;
+                }
+            }
+            ValueKind::Array => {
+                let Value::Array(x) = left else { return false };
+                let Value::Array(y) = right else { return false };
+                if x.len() != y.len() {
+                    return false;
+                }
+                assert_eq!(x.len(), y.len());
+                for (item_left, item_right) in x.iter().zip(y.iter()) {
+                    stack.push((item_left, item_right));
+                }
+            }
+            ValueKind::Object => {
+                let Value::Object(x) = left else { return false };
+                let Value::Object(y) = right else {
+                    return false;
+                };
+                if x.len() != y.len() {
+                    return false;
+                }
+                assert_eq!(x.len(), y.len());
+                for (key, value) in x {
+                    let Some(other) = y.get(key) else {
                         return false;
                     };
                     stack.push((value, other));
                 }
             }
-            _ => return false,
         }
+        assert!(stack.len() <= MAX_STACK_NODES);
     }
+    assert!(stack.is_empty());
     true
 }
 
 fn exact_number_equal(left: &Number, right: &Number) -> bool {
+    assert!(
+        left.as_i64().is_some() || left.as_u64().is_some() || left.as_f64().is_some(),
+        "left number must be representable"
+    );
+    assert!(
+        right.as_i64().is_some() || right.as_u64().is_some() || right.as_f64().is_some(),
+        "right number must be representable"
+    );
     let left_i64 = left.as_i64();
     let right_i64 = right.as_i64();
     match (left_i64, right_i64) {
@@ -371,24 +653,42 @@ fn exact_number_equal(left: &Number, right: &Number) -> bool {
     }
     match (left.as_f64(), right.as_f64()) {
         (Some(a), Some(b)) => a.to_bits() == b.to_bits(),
-        _ => false,
+        (Some(_), None) | (None, Some(_)) | (None, None) => false,
     }
 }
-pub(crate) fn compare(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
-    let ordering = if let (Some(x), Some(y)) = (a.as_str(), b.as_str()) {
-        x.partial_cmp(y)
+
+fn compare_ordering(a: &Value, b: &Value) -> Option<Option<Ordering>> {
+    if let (Some(x), Some(y)) = (a.as_str(), b.as_str()) {
+        Some(x.partial_cmp(y))
     } else if a.is_number() && b.is_number() {
-        a.as_number()
-            .and_then(|x| b.as_number().and_then(|y| numeric_compare(x, y)))
+        Some(
+            a.as_number()
+                .and_then(|x| b.as_number().and_then(|y| numeric_compare(x, y))),
+        )
     } else {
+        None
+    }
+}
+
+pub(crate) fn compare(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
+    assert!(op == "<" || op == "<=" || op == ">" || op == ">=");
+    assert_value_shape(a);
+    assert_value_shape(b);
+    let Some(ordering) = compare_ordering(a, b) else {
+        assert!(!(a.is_string() && b.is_string()));
+        assert!(!(a.is_number() && b.is_number()));
         return Err("comparison requires two numbers or two strings".into());
     };
     let ordering = ordering.ok_or_else(|| "invalid comparison".to_string())?;
-    Ok(Value::Bool(match op {
+    let flag = match op {
         "<" => ordering.is_lt(),
         "<=" => ordering.is_le(),
         ">" => ordering.is_gt(),
         ">=" => ordering.is_ge(),
-        _ => false,
-    }))
+        other => {
+            assert!(!(other == "<" || other == "<=" || other == ">" || other == ">="));
+            false
+        }
+    };
+    Ok(Value::Bool(flag))
 }

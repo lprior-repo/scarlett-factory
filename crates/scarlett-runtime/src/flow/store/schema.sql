@@ -81,6 +81,10 @@ CREATE TABLE IF NOT EXISTS flow.run (
 
 CREATE INDEX IF NOT EXISTS run_live ON flow.run (shard) WHERE status = 'running';
 CREATE UNIQUE INDEX IF NOT EXISTS run_id_shard ON flow.run (run_id, shard);
+CREATE INDEX IF NOT EXISTS run_project_created ON flow.run
+    (project_id, created_at DESC, run_id DESC);
+CREATE INDEX IF NOT EXISTS run_project_status_created ON flow.run
+    (project_id, status, created_at DESC, run_id DESC);
 
 CREATE TABLE IF NOT EXISTS flow.record (
     run_id uuid NOT NULL REFERENCES flow.run ON DELETE CASCADE,

@@ -1,5 +1,7 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
+use scarlett_flow::limits::MAX_LOG_RECORDS;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
@@ -8,14 +10,29 @@ use super::types::{Lease, Message, Save, ShardLease};
 
 pub(super) const MAX_DEDUPE_KEY: usize = 1024;
 
+fn protocol(message: &'static str) -> sqlx::Error {
+    assert!(!message.is_empty());
+    assert!(message.len() <= 256);
+    sqlx::Error::Protocol(message.into())
+}
+
+fn is_strictly_increasing(values: &[i64]) -> bool {
+    values
+        .iter()
+        .zip(values.iter().skip(1))
+        .all(|(prev, next)| prev < next)
+}
+
 pub(super) async fn enqueue_locked(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
     key: &str,
     body: &str,
 ) -> Result<bool, sqlx::Error> {
+    assert!(MAX_DEDUPE_KEY > 0);
+    assert!(MAX_DEDUPE_KEY <= 4096);
     if key.is_empty() || key.len() > MAX_DEDUPE_KEY {
-        return Err(sqlx::Error::Protocol("invalid dedupe key".into()));
+        return Err(protocol("invalid dedupe key"));
     }
     let inserted = sqlx::query("INSERT INTO flow.inbox (shard, run_id, dedupe_key, body) SELECT r.shard, r.run_id, $2, $3 FROM flow.run r WHERE r.run_id = $1 AND r.status = 'running' ON CONFLICT (run_id, dedupe_key) DO NOTHING")
         .bind(run).bind(key).bind(pack(body)?).execute(&mut **tx).await?.rows_affected() == 1;
@@ -29,6 +46,8 @@ pub(super) async fn enqueue_locked(
 }
 
 pub(super) fn validate_external_key(key: &str) -> Result<(), sqlx::Error> {
+    assert!(MAX_DEDUPE_KEY > 0);
+    assert!(MAX_DEDUPE_KEY <= 4096);
     if key.is_empty()
         || key.len() > MAX_DEDUPE_KEY
         || key.contains('\0')
@@ -48,8 +67,10 @@ pub(super) fn validate_external_key(key: &str) -> Result<(), sqlx::Error> {
             ))
         )
     {
-        return Err(sqlx::Error::Protocol("invalid external dedupe key".into()));
+        return Err(protocol("invalid external dedupe key"));
     }
+    assert!(key.len() <= MAX_DEDUPE_KEY);
+    assert!(!key.is_empty());
     Ok(())
 }
 
@@ -59,9 +80,13 @@ pub(super) async fn wake_parent(
     child: Uuid,
     status: &str,
 ) -> Result<bool, sqlx::Error> {
+    assert!(!status.is_empty());
+    assert!(status.len() <= 64);
     let key = format!("child:{child}");
     let body =
         format!("{{\"event\":\"child.finished\",\"run_id\":\"{child}\",\"status\":\"{status}\"}}");
+    assert!(!key.is_empty());
+    assert!(key.len() <= MAX_DEDUPE_KEY);
     if enqueue_locked(tx, parent, &key, &body).await? {
         return Ok(true);
     }
@@ -73,66 +98,90 @@ pub(super) async fn wake_parent(
         .await
 }
 
-pub(super) async fn apply_batch(
-    tx: &mut Transaction<'_, Postgres>,
+fn collect_acknowledgements(
     batch: &[(&Lease, &Save)],
-) -> Result<(), sqlx::Error> {
+) -> Result<(Vec<Uuid>, Vec<i64>), sqlx::Error> {
+    assert!(batch.len() <= 512);
     let mut runs = Vec::new();
     let mut ids = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: BTreeSet<(Uuid, i64)> = BTreeSet::new();
     for (lease, save) in batch {
-        if save.applied.windows(2).any(|w| w[0] >= w[1]) {
-            return Err(sqlx::Error::Protocol(
-                "reversed inbox acknowledgements".into(),
-            ));
+        assert!(save.applied.len() <= MAX_LOG_RECORDS);
+        if !is_strictly_increasing(&save.applied) {
+            return Err(protocol("reversed inbox acknowledgements"));
         }
         for id in &save.applied {
+            assert!(*id >= 0);
             if !seen.insert((lease.run_id, *id)) {
-                return Err(sqlx::Error::Protocol(
-                    "duplicate inbox acknowledgement".into(),
-                ));
+                return Err(protocol("duplicate inbox acknowledgement"));
             }
             runs.push(lease.run_id);
             ids.push(*id);
         }
     }
-    if !ids.is_empty() {
-        let n = sqlx::query("UPDATE flow.inbox i SET applied_at = clock_timestamp() FROM unnest($1::uuid[], $2::bigint[]) a(run_id, inbox_id) WHERE i.run_id=a.run_id AND i.inbox_id=a.inbox_id AND i.applied_at IS NULL").bind(&runs).bind(&ids).execute(&mut **tx).await?.rows_affected();
-        if n != ids.len() as u64 {
-            return Err(sqlx::Error::Protocol(
-                "inbox acknowledgement mismatch".into(),
-            ));
-        }
+    assert!(runs.len() == ids.len());
+    assert!(runs.len() <= 512 * MAX_LOG_RECORDS);
+    Ok((runs, ids))
+}
+
+async fn apply_acknowledgements(
+    tx: &mut Transaction<'_, Postgres>,
+    runs: Vec<Uuid>,
+    ids: Vec<i64>,
+) -> Result<(), sqlx::Error> {
+    assert!(runs.len() == ids.len());
+    assert!(runs.len() <= 512 * MAX_LOG_RECORDS);
+    if ids.is_empty() {
+        return Ok(());
     }
+    let n = sqlx::query("UPDATE flow.inbox i SET applied_at = clock_timestamp() FROM unnest($1::uuid[], $2::bigint[]) a(run_id, inbox_id) WHERE i.run_id=a.run_id AND i.inbox_id=a.inbox_id AND i.applied_at IS NULL").bind(&runs).bind(&ids).execute(&mut **tx).await?.rows_affected();
+    let expected =
+        u64::try_from(ids.len()).map_err(|_| protocol("inbox acknowledgement overflow"))?;
+    if n != expected {
+        return Err(protocol("inbox acknowledgement mismatch"));
+    }
+    Ok(())
+}
+
+async fn wake_terminal_parents(
+    tx: &mut Transaction<'_, Postgres>,
+    batch: &[(&Lease, &Save)],
+) -> Result<(), sqlx::Error> {
+    assert!(batch.len() <= 512);
     let terminal: Vec<Uuid> = batch
         .iter()
         .filter_map(|(l, s)| s.finish.as_ref().map(|_| l.run_id))
         .collect();
-    if !terminal.is_empty() {
-        if sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM flow.inbox WHERE run_id=ANY($1::uuid[]) AND applied_at IS NULL)").bind(&terminal).fetch_one(&mut **tx).await? { return Err(sqlx::Error::Protocol("terminal save has unapplied inbox messages".into())); }
-        let rows = sqlx::query_as::<_, (Uuid, Uuid, String)>(
-            "SELECT p.run_id, c.run_id, c.status
-             FROM flow.run c
-             JOIN flow.run p ON p.run_id = c.parent_run AND p.project_id = c.project_id
-             WHERE c.run_id = ANY($1::uuid[])
-               AND c.status IN ('success', 'failed', 'cancelled', 'halted')
-               AND p.status = 'running' AND p.run_id <> ALL($1::uuid[])
-             ORDER BY p.run_id, c.run_id FOR SHARE OF p",
-        )
-        .bind(&terminal)
-        .fetch_all(&mut **tx)
-        .await?;
-        for (parent, child, status) in rows {
-            if !wake_parent(tx, parent, child, &status).await? {
-                return Err(sqlx::Error::Protocol("inbox dedupe collision".into()));
-            }
+    assert!(terminal.len() <= batch.len());
+    if terminal.is_empty() {
+        return Ok(());
+    }
+    if sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM flow.inbox WHERE run_id=ANY($1::uuid[]) AND applied_at IS NULL)").bind(&terminal).fetch_one(&mut **tx).await? {
+        return Err(protocol("terminal save has unapplied inbox messages"));
+    }
+    let rows = sqlx::query_as::<_, (Uuid, Uuid, String)>("SELECT p.run_id, c.run_id, c.status FROM flow.run c JOIN flow.run p ON p.run_id = c.parent_run AND p.project_id = c.project_id WHERE c.run_id = ANY($1::uuid[]) AND c.status IN ('success', 'failed', 'cancelled', 'halted') AND p.status = 'running' AND p.run_id <> ALL($1::uuid[]) ORDER BY p.run_id, c.run_id FOR SHARE OF p").bind(&terminal).fetch_all(&mut **tx).await?;
+    assert!(rows.len() <= terminal.len());
+    for (parent, child, status) in rows {
+        if !wake_parent(tx, parent, child, &status).await? {
+            return Err(protocol("inbox dedupe collision"));
         }
     }
     Ok(())
 }
 
+pub(super) async fn apply_batch(
+    tx: &mut Transaction<'_, Postgres>,
+    batch: &[(&Lease, &Save)],
+) -> Result<(), sqlx::Error> {
+    assert!(batch.len() <= 512);
+    let (runs, ids) = collect_acknowledgements(batch)?;
+    apply_acknowledgements(tx, runs, ids).await?;
+    wake_terminal_parents(tx, batch).await
+}
+
 pub async fn send(pool: &PgPool, run: Uuid, key: &str, body: &str) -> Result<bool, sqlx::Error> {
     validate_external_key(key)?;
+    assert!(key.len() <= MAX_DEDUPE_KEY);
     let mut tx = pool.begin().await?;
     let live = sqlx::query_scalar::<_, bool>(
         "SELECT status='running' FROM flow.run WHERE run_id=$1 FOR SHARE",
@@ -198,6 +247,7 @@ async fn gather_with<T>(
     limit: i64,
     item: impl Fn(Uuid, &str, Message) -> T,
 ) -> Result<Vec<T>, sqlx::Error> {
+    let bounded = limit.clamp(0, 512);
     let rows = sqlx::query(
         "WITH eligible AS (
              SELECT i.inbox_id,
@@ -230,7 +280,7 @@ async fn gather_with<T>(
     .bind(lease.shard)
     .bind(lease.lease_no)
     .bind(&lease.owner)
-    .bind(limit.clamp(0, 512))
+    .bind(bounded)
     .fetch_all(pool)
     .await?;
     rows.into_iter()
@@ -251,8 +301,17 @@ pub(crate) async fn full_page(
     pool: &PgPool,
     lease: &Lease,
 ) -> Result<Vec<(String, Message)>, sqlx::Error> {
-    use scarlett_flow::limits::{MAX_LOG_BYTES, MAX_LOG_RECORDS};
+    use scarlett_flow::limits::MAX_LOG_BYTES;
 
+    assert!(MAX_LOG_BYTES > 0);
+    assert!(MAX_LOG_RECORDS > 0);
+    let max_bytes =
+        i64::try_from(MAX_LOG_BYTES).map_err(|_| protocol("inbox byte limit overflow"))?;
+    let max_records =
+        i64::try_from(MAX_LOG_RECORDS).map_err(|_| protocol("inbox record limit overflow"))?;
+    let max_records_plus_one = max_records
+        .checked_add(1)
+        .ok_or_else(|| protocol("inbox record limit overflow"))?;
     let rows = sqlx::query(
         "SELECT inbox_id, dedupe_key,
                 CASE WHEN sum(octet_length(body)) OVER (ORDER BY inbox_id) <= $3 THEN body END AS body
@@ -263,21 +322,19 @@ pub(crate) async fn full_page(
     )
     .bind(lease.run_id)
     .bind(lease.shard)
-    .bind(MAX_LOG_BYTES as i64)
-    .bind(MAX_LOG_RECORDS as i64 + 1)
+    .bind(max_bytes)
+    .bind(max_records_plus_one)
     .bind(lease.execution.to_string())
     .fetch_all(pool)
     .await?;
     if rows.len() > MAX_LOG_RECORDS {
-        return Err(sqlx::Error::Protocol(
-            "inbox exceeds execution limit".into(),
-        ));
+        return Err(protocol("inbox exceeds execution limit"));
     }
     rows.into_iter()
         .map(|row| {
-            let bytes = row.try_get::<Option<&[u8]>, _>("body")?.ok_or_else(|| {
-                sqlx::Error::Protocol("inbox exceeds execution byte limit".into())
-            })?;
+            let bytes = row
+                .try_get::<Option<&[u8]>, _>("body")?
+                .ok_or_else(|| protocol("inbox exceeds execution byte limit"))?;
             Ok((
                 row.try_get("dedupe_key")?,
                 Message {

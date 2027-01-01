@@ -18,18 +18,22 @@ impl BoundedCounter {
     pub const fn new(limit: u64) -> Self {
         Self { current: 0, limit }
     }
+
     #[must_use]
     pub const fn current(self) -> u64 {
         self.current
     }
+
     #[must_use]
     pub const fn used(self) -> u64 {
         self.current
     }
+
     #[must_use]
     pub const fn limit(self) -> u64 {
         self.limit
     }
+
     #[must_use]
     pub const fn remaining(self) -> u64 {
         self.limit.saturating_sub(self.current)
@@ -49,6 +53,7 @@ impl BoundedCounter {
     pub fn try_increment(&mut self) -> Result<(), CounterLimitError> {
         self.try_add(1)
     }
+
     pub fn reset(&mut self) {
         self.current = 0;
     }
@@ -89,27 +94,34 @@ impl FlowCounters {
             step_slots: BoundedCounter::new(step_slots_limit),
         }
     }
+
     #[must_use]
     pub const fn usage(&self) -> &UsageCounter {
         &self.usage
     }
+
     #[must_use]
     pub const fn admissions(&self) -> &AdmissionCounter {
         &self.admissions
     }
+
     #[must_use]
     pub const fn step_slots(&self) -> &StepSlotCounter {
         &self.step_slots
     }
+
     pub fn admit(&mut self) -> Result<(), CounterLimitError> {
         self.admissions.try_increment()
     }
+
     pub fn add_usage(&mut self, amount: u64) -> Result<(), CounterLimitError> {
         self.usage.try_add(amount)
     }
+
     pub fn allocate_step_slot(&mut self) -> Result<(), CounterLimitError> {
         self.step_slots.try_increment()
     }
+
     #[must_use]
     pub const fn snapshot(&self) -> CounterSnapshot {
         CounterSnapshot {
@@ -118,6 +130,7 @@ impl FlowCounters {
             step_slots: self.step_slots.current(),
         }
     }
+
     pub fn reset(&mut self) {
         self.usage.reset();
         self.admissions.reset();

@@ -8,40 +8,59 @@ const MAX_RECORDS: i64 = 100_000;
 const MAX_LOG_BYTES: i64 = 64 * 1024 * 1024;
 const PAGE_SIZE: i64 = 64;
 
+const MAX_REPLAY_RECORD_PREALLOC: usize = 100_000;
+
+struct RunFields {
+    digest: Vec<u8>,
+    execution: i32,
+    next_seq: i64,
+    log_bytes: i64,
+}
+
+struct PageRequest {
+    log_bytes: i64,
+    from_seq: i64,
+    verified_prefix_bytes: Option<i64>,
+}
+
+struct PageState {
+    expected: i64,
+    bytes: i64,
+    cursor: i64,
+    records: Vec<Record>,
+}
+
 pub async fn load(pool: &PgPool, lease: &Lease) -> Result<(String, Vec<Record>), sqlx::Error> {
     let mut tx = begin_read(pool).await?;
-    let run = run_row(&mut tx, lease, false).await?;
-    let digest: Vec<u8> = run.try_get("graph_digest")?;
-    let execution: i32 = run.try_get("execution")?;
-    let next_seq: i64 = run.try_get("next_seq")?;
-    let log_bytes: i64 = run.try_get("log_bytes")?;
-    fence(&run, lease, execution, next_seq, log_bytes, &digest)?;
-    validate_run_bounds(next_seq, log_bytes)?;
-    let graph_row = sqlx::query("SELECT source, body FROM flow.graph WHERE digest = $1")
-        .bind(&digest)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| corrupt("missing graph"))?;
-    let graph: String = graph_row.try_get("source")?;
-    let compiled: Vec<u8> = graph_row.try_get("body")?;
-    if sha2::Sha256::digest(&compiled)[..] != digest[..] {
-        return Err(corrupt("graph digest mismatch"));
-    }
-    let records = page_records(&mut tx, lease, log_bytes, 0, None).await?;
+    let run = checked_run(&mut tx, lease, false).await?;
+    let graph = fetch_graph(&mut tx, &run.digest).await?;
+    let records = page_records(
+        &mut tx,
+        lease,
+        &PageRequest {
+            log_bytes: run.log_bytes,
+            from_seq: 0,
+            verified_prefix_bytes: None,
+        },
+    )
+    .await?;
     tx.commit().await?;
     Ok((graph, records))
 }
 
 pub async fn tail(pool: &PgPool, lease: &Lease, from_seq: i64) -> Result<Vec<Record>, sqlx::Error> {
     let mut tx = begin_read(pool).await?;
-    let run = run_row(&mut tx, lease, false).await?;
-    let digest: Vec<u8> = run.try_get("graph_digest")?;
-    let execution: i32 = run.try_get("execution")?;
-    let next_seq: i64 = run.try_get("next_seq")?;
-    let log_bytes: i64 = run.try_get("log_bytes")?;
-    fence(&run, lease, execution, next_seq, log_bytes, &digest)?;
-    validate_run_bounds(next_seq, log_bytes)?;
-    let records = page_records(&mut tx, lease, log_bytes, from_seq, None).await?;
+    let run = checked_run(&mut tx, lease, false).await?;
+    let records = page_records(
+        &mut tx,
+        lease,
+        &PageRequest {
+            log_bytes: run.log_bytes,
+            from_seq,
+            verified_prefix_bytes: None,
+        },
+    )
+    .await?;
     tx.commit().await?;
     Ok(records)
 }
@@ -53,15 +72,17 @@ pub(super) async fn recovery_tail(
     prefix_bytes: i64,
 ) -> Result<Vec<Record>, sqlx::Error> {
     let mut tx = begin_read(pool).await?;
-    let run = run_row(&mut tx, lease, true).await?;
-    let digest: Vec<u8> = run.try_get("graph_digest")?;
-    let execution: i32 = run.try_get("execution")?;
-    let next_seq: i64 = run.try_get("next_seq")?;
-    let log_bytes: i64 = run.try_get("log_bytes")?;
-    fence(&run, lease, execution, next_seq, log_bytes, &digest)?;
-    verify_graph_digest(&run)?;
-    validate_run_bounds(next_seq, log_bytes)?;
-    let records = page_records(&mut tx, lease, log_bytes, from_seq, Some(prefix_bytes)).await?;
+    let run = checked_run(&mut tx, lease, true).await?;
+    let records = page_records(
+        &mut tx,
+        lease,
+        &PageRequest {
+            log_bytes: run.log_bytes,
+            from_seq,
+            verified_prefix_bytes: Some(prefix_bytes),
+        },
+    )
+    .await?;
     tx.commit().await?;
     Ok(records)
 }
@@ -72,6 +93,38 @@ async fn begin_read(pool: &PgPool) -> Result<Transaction<'_, Postgres>, sqlx::Er
         .execute(&mut *tx)
         .await?;
     Ok(tx)
+}
+
+async fn checked_run(
+    tx: &mut Transaction<'_, Postgres>,
+    lease: &Lease,
+    verify_graph: bool,
+) -> Result<RunFields, sqlx::Error> {
+    let row = run_row(tx, lease, verify_graph).await?;
+    let digest: Vec<u8> = row.try_get("graph_digest")?;
+    let execution: i32 = row.try_get("execution")?;
+    let next_seq: i64 = row.try_get("next_seq")?;
+    let log_bytes: i64 = row.try_get("log_bytes")?;
+    fence(
+        &row,
+        lease,
+        &RunFields {
+            digest: digest.clone(),
+            execution,
+            next_seq,
+            log_bytes,
+        },
+    )?;
+    if verify_graph {
+        verify_graph_digest(&row).await?;
+    }
+    validate_run_bounds(next_seq, log_bytes)?;
+    Ok(RunFields {
+        digest,
+        execution,
+        next_seq,
+        log_bytes,
+    })
 }
 
 async fn run_row(
@@ -94,7 +147,26 @@ async fn run_row(
         .await?
         .ok_or_else(|| corrupt("missing run"))
 }
-fn verify_graph_digest(row: &sqlx::postgres::PgRow) -> Result<(), sqlx::Error> {
+
+async fn fetch_graph(
+    tx: &mut Transaction<'_, Postgres>,
+    digest: &[u8],
+) -> Result<String, sqlx::Error> {
+    let graph_row = sqlx::query("SELECT source, body FROM flow.graph WHERE digest = $1")
+        .bind(digest)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| corrupt("missing graph"))?;
+    let graph: String = graph_row.try_get("source")?;
+    let compiled: Vec<u8> = graph_row.try_get("body")?;
+    let computed = sha2::Sha256::digest(&compiled);
+    if &computed[..] != digest {
+        return Err(corrupt("graph digest mismatch"));
+    }
+    Ok(graph)
+}
+
+async fn verify_graph_digest(row: &sqlx::postgres::PgRow) -> Result<(), sqlx::Error> {
     let present: bool = row.try_get("graph_present")?;
     if !present {
         return Err(corrupt("missing graph"));
@@ -109,21 +181,31 @@ fn verify_graph_digest(row: &sqlx::postgres::PgRow) -> Result<(), sqlx::Error> {
 async fn page_records(
     tx: &mut Transaction<'_, Postgres>,
     lease: &Lease,
-    log_bytes: i64,
-    from_seq: i64,
-    verified_prefix_bytes: Option<i64>,
+    request: &PageRequest,
 ) -> Result<Vec<Record>, sqlx::Error> {
-    let (mut expected, mut bytes) = match verified_prefix_bytes {
-        Some(bytes) => (from_seq, bytes),
+    let (expected, bytes) = match request.verified_prefix_bytes {
+        Some(prefix) => (request.from_seq, prefix),
         None => (0, 0),
     };
-    if !(0..=lease.next_seq).contains(&from_seq) || !(0..=log_bytes).contains(&bytes) {
+    if !(0..=lease.next_seq).contains(&request.from_seq)
+        || !(0..=request.log_bytes).contains(&bytes)
+    {
         return Err(corrupt("record bounds"));
     }
-    let capacity = usize::try_from(lease.next_seq - from_seq).map_err(|_| corrupt("record bounds"))?;
-    let mut records = Vec::with_capacity(capacity);
-    let mut cursor = expected;
-    loop {
+    let page_size = usize::try_from(PAGE_SIZE).map_err(|_| corrupt("page size"))?;
+    let capacity = match usize::try_from(lease.next_seq - request.from_seq) {
+        Ok(value) => value.min(MAX_REPLAY_RECORD_PREALLOC),
+        Err(_) => return Err(corrupt("record bounds")),
+    };
+    let mut state = PageState {
+        expected,
+        bytes,
+        cursor: expected,
+        records: Vec::with_capacity(capacity),
+    };
+    let remaining = lease.next_seq - state.expected;
+    let max_pages = (remaining / PAGE_SIZE) + 2;
+    for _ in 0..max_pages {
         let rows = sqlx::query(
             "SELECT first_seq, count,
                     CASE WHEN SUM(octet_length(body)) OVER (ORDER BY first_seq ROWS UNBOUNDED PRECEDING) <= $5
@@ -135,60 +217,74 @@ async fn page_records(
         )
         .bind(lease.run_id)
         .bind(lease.execution)
-        .bind(cursor)
+        .bind(state.cursor)
         .bind(PAGE_SIZE)
-        .bind(log_bytes - bytes)
+        .bind(request.log_bytes - state.bytes)
         .fetch_all(&mut **tx)
         .await?;
         let page_len = rows.len();
         for row in rows {
-            let first: i64 = row.try_get("first_seq")?;
-            let count: i32 = row.try_get("count")?;
-            if count <= 0 {
-                return Err(corrupt("record bounds"));
-            }
-            if first != expected {
-                return Err(corrupt(if first > expected {
-                    "record gap"
-                } else {
-                    "record overlap"
-                }));
-            }
-            let end = first
-                .checked_add(i64::from(count))
-                .ok_or_else(|| corrupt("record bounds"))?;
-            if end > lease.next_seq {
-                return Err(corrupt("extraneous record"));
-            }
-            let body = row
-                .try_get::<Option<&[u8]>, _>("body")?
-                .ok_or_else(|| corrupt("log byte count mismatch"))?;
-            bytes = bytes
-                .checked_add(i64::try_from(body.len()).map_err(|_| corrupt("log byte overflow"))?)
-                .ok_or_else(|| corrupt("log byte overflow"))?;
-            let batch = codec::decode(body)?;
-            if batch.len() != usize::try_from(count).map_err(|_| corrupt("record count mismatch"))? {
-                return Err(corrupt("record count mismatch"));
-            }
-            if end > from_seq {
-                let skip = usize::try_from((from_seq - first).max(0))
-                    .map_err(|_| corrupt("record bounds"))?;
-                records.extend(batch.into_iter().skip(skip));
-            }
-            expected = end;
-            cursor = first + 1;
+            apply_row(&mut state, lease, request.from_seq, row)?;
         }
-        if page_len < usize::try_from(PAGE_SIZE).map_err(|_| corrupt("page size"))? {
+        if page_len < page_size {
             break;
         }
     }
-    if expected != lease.next_seq {
+    if state.expected != lease.next_seq {
         return Err(corrupt("record gap"));
     }
-    if bytes != log_bytes {
+    if state.bytes != request.log_bytes {
         return Err(corrupt("log byte count mismatch"));
     }
-    Ok(records)
+    Ok(state.records)
+}
+
+fn apply_row(
+    state: &mut PageState,
+    lease: &Lease,
+    from_seq: i64,
+    row: sqlx::postgres::PgRow,
+) -> Result<(), sqlx::Error> {
+    let first: i64 = row.try_get("first_seq")?;
+    let count: i32 = row.try_get("count")?;
+    if count <= 0 {
+        return Err(corrupt("record bounds"));
+    }
+    if first != state.expected {
+        return Err(corrupt(if first > state.expected {
+            "record gap"
+        } else {
+            "record overlap"
+        }));
+    }
+    let end = first
+        .checked_add(i64::from(count))
+        .ok_or_else(|| corrupt("record bounds"))?;
+    if end > lease.next_seq {
+        return Err(corrupt("extraneous record"));
+    }
+    let body = row
+        .try_get::<Option<&[u8]>, _>("body")?
+        .ok_or_else(|| corrupt("log byte count mismatch"))?;
+    let body_len = i64::try_from(body.len()).map_err(|_| corrupt("log byte overflow"))?;
+    state.bytes = state
+        .bytes
+        .checked_add(body_len)
+        .ok_or_else(|| corrupt("log byte overflow"))?;
+    let batch = codec::decode(body)?;
+    if batch.len() != usize::try_from(count).map_err(|_| corrupt("record count mismatch"))? {
+        return Err(corrupt("record count mismatch"));
+    }
+    if end > from_seq {
+        let skip =
+            usize::try_from((from_seq - first).max(0)).map_err(|_| corrupt("record bounds"))?;
+        state.records.extend(batch.into_iter().skip(skip));
+    }
+    state.expected = end;
+    state.cursor = end;
+    assert!(state.expected == end);
+    assert!(state.cursor == end);
+    Ok(())
 }
 
 fn validate_run_bounds(next_seq: i64, log_bytes: i64) -> Result<(), sqlx::Error> {
@@ -198,26 +294,19 @@ fn validate_run_bounds(next_seq: i64, log_bytes: i64) -> Result<(), sqlx::Error>
     Ok(())
 }
 
-fn fence(
-    row: &sqlx::postgres::PgRow,
-    lease: &Lease,
-    execution: i32,
-    next_seq: i64,
-    log_bytes: i64,
-    digest: &[u8],
-) -> Result<(), sqlx::Error> {
+fn fence(row: &sqlx::postgres::PgRow, lease: &Lease, run: &RunFields) -> Result<(), sqlx::Error> {
     let owner: Option<String> = row.try_get("lease_owner")?;
     let live: bool = row.try_get("live")?;
     let version: i32 = row.try_get("engine_version")?;
     let status: String = row.try_get("status")?;
     let lease_no: i64 = row.try_get("lease_no")?;
     let shard: i16 = row.try_get("shard")?;
-    if execution != lease.execution
+    if run.execution != lease.execution
         || shard != lease.shard
-        || next_seq != lease.next_seq
-        || digest != lease.digest.as_slice()
-        || log_bytes < 0
-        || log_bytes > MAX_LOG_BYTES
+        || run.next_seq != lease.next_seq
+        || run.digest != lease.digest
+        || run.log_bytes < 0
+        || run.log_bytes > MAX_LOG_BYTES
         || lease_no != lease.lease_no
         || owner.as_deref() != Some(lease.owner.as_str())
         || !live

@@ -21,6 +21,19 @@ pub(crate) fn resolve_request_auth(request: &Request) -> Result<RequestAuth, Req
     if !factory_request_gate::local_request(request) {
         return Err(RequestAuthError::AuthRequired);
     }
+    local_identity()
+}
+
+pub(crate) fn resolve_native_flow_read_auth(
+    request: &Request,
+) -> Result<RequestAuth, RequestAuthError> {
+    if !factory_request_gate::native_flow_read(request) {
+        return Err(RequestAuthError::AuthRequired);
+    }
+    local_identity()
+}
+
+fn local_identity() -> Result<RequestAuth, RequestAuthError> {
     let org_id = LOCAL_ORG_ID
         .filter(|org_id| !org_id.is_empty())
         .ok_or(RequestAuthError::OrgRequired)?;

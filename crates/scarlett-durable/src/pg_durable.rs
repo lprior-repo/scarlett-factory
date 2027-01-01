@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use thiserror::Error;
 
@@ -15,7 +16,12 @@ impl ExecutionId {
     }
 
     fn next(self) -> Self {
-        Self(self.0.saturating_add(1))
+        let next = self.0.checked_add(1);
+        assert!(next.is_some());
+        match next {
+            Some(v) => Self(v),
+            None => Self(self.0),
+        }
     }
 }
 
@@ -85,6 +91,7 @@ pub struct HistoryEventLog {
 
 impl HistoryEventLog {
     pub fn new() -> Self {
+        assert!(HistoryEventLog::default().events.is_empty());
         Self::default()
     }
 
@@ -137,7 +144,11 @@ impl ReplayCursor {
 
     pub fn next<'a>(&mut self, log: &'a HistoryEventLog) -> Option<&'a HistoryEvent> {
         let event = log.events.get(self.position)?;
-        self.position += 1;
+        let next = self.position.checked_add(1);
+        assert!(next.is_some());
+        if let Some(v) = next {
+            self.position = v;
+        }
         Some(event)
     }
 
@@ -164,6 +175,7 @@ impl OrchestrationInstance {
         execution_id: ExecutionId,
         input: Vec<u8>,
     ) -> Self {
+        assert!(execution_id.value() >= 1);
         let instance_id = instance_id.into();
         let history = HistoryEventLog::from_events(vec![HistoryEvent::OrchestrationStarted {
             instance_id: instance_id.clone(),
@@ -179,6 +191,7 @@ impl OrchestrationInstance {
     }
 
     pub fn continue_as_new(&mut self, new_input: Vec<u8>) -> HistoryEvent {
+        assert!(self.execution_id.value() >= 1);
         self.execution_id = self.execution_id.next();
         let event = HistoryEvent::ContinuedAsNew {
             new_execution_id: self.execution_id,
@@ -194,6 +207,7 @@ impl OrchestrationInstance {
     }
 
     pub fn replay(&self) -> ReplayCursor {
+        assert!(!self.history.is_empty());
         ReplayCursor::new()
     }
 }
@@ -241,6 +255,7 @@ struct QueuedOrchestration {
 
 impl QueuedOrchestration {
     fn new(instance: OrchestrationInstance) -> Self {
+        assert!(!instance.history.is_empty());
         Self {
             instance,
             lease: None,
@@ -251,6 +266,7 @@ impl QueuedOrchestration {
 
 impl OrchestrationQueue {
     pub fn new() -> Self {
+        assert!(OrchestrationQueue::default().entries.is_empty());
         Self::default()
     }
 
@@ -312,6 +328,7 @@ pub struct ActivityQueue {
 
 impl ActivityQueue {
     pub fn new() -> Self {
+        assert!(ActivityQueue::default().entries.is_empty());
         Self::default()
     }
 
@@ -350,6 +367,8 @@ pub struct WorkItemBatch {
 
 impl WorkItemBatch {
     pub fn new() -> Self {
+        assert!(WorkItemBatch::default().history_events.is_empty());
+        assert!(WorkItemBatch::default().activities.is_empty());
         Self::default()
     }
 
@@ -394,6 +413,7 @@ impl WorkItemQueue {
         &mut self,
         instance: OrchestrationInstance,
     ) -> Result<(), PgDurableError> {
+        assert!(!instance.history.is_empty());
         self.orchestration_queue.push(instance)
     }
 
@@ -489,7 +509,11 @@ impl WorkItemQueue {
     }
 
     fn next_token(&mut self) -> LockToken {
-        self.next_lock_token = self.next_lock_token.saturating_add(1);
+        let next = self.next_lock_token.checked_add(1);
+        assert!(next.is_some());
+        if let Some(v) = next {
+            self.next_lock_token = v;
+        }
         LockToken(self.next_lock_token)
     }
 
@@ -540,32 +564,59 @@ impl WorkItemQueue {
         instance_id: &str,
         batch: &WorkItemBatch,
     ) -> Result<(), PgDurableError> {
-        let mut activity_ids = std::collections::BTreeSet::new();
-        for activity in &batch.activities {
+        self.validate_activities(batch)?;
+        self.validate_timers(batch)?;
+        self.validate_sub_orchestrations(instance_id, batch)
+    }
+
+    fn validate_activities(&self, batch: &WorkItemBatch) -> Result<(), PgDurableError> {
+        let mut seen = BTreeSet::new();
+        let mut index = 0usize;
+        while index < batch.activities.len() {
+            let activity = &batch.activities[index];
             if self
                 .activity_queue
                 .entries
                 .contains_key(&activity.activity_id)
-                || !activity_ids.insert(activity.activity_id)
+                || !seen.insert(activity.activity_id)
             {
                 return Err(PgDurableError::ActivityAlreadyQueued(activity.activity_id));
             }
+            index += 1;
         }
-        let mut timer_ids = std::collections::BTreeSet::new();
-        for timer in &batch.timers {
-            if self.timers.contains_key(&timer.timer_id) || !timer_ids.insert(timer.timer_id) {
+        Ok(())
+    }
+
+    fn validate_timers(&self, batch: &WorkItemBatch) -> Result<(), PgDurableError> {
+        let mut seen = BTreeSet::new();
+        let mut index = 0usize;
+        while index < batch.timers.len() {
+            let timer = &batch.timers[index];
+            if self.timers.contains_key(&timer.timer_id) || !seen.insert(timer.timer_id) {
                 return Err(PgDurableError::TimerAlreadyQueued(timer.timer_id));
             }
+            index += 1;
         }
-        let mut sub_instance_ids = std::collections::BTreeSet::new();
-        for sub in &batch.sub_orchestrations {
+        Ok(())
+    }
+
+    fn validate_sub_orchestrations(
+        &self,
+        instance_id: &str,
+        batch: &WorkItemBatch,
+    ) -> Result<(), PgDurableError> {
+        let mut seen = BTreeSet::new();
+        let mut index = 0usize;
+        while index < batch.sub_orchestrations.len() {
+            let sub = &batch.sub_orchestrations[index];
             let id = &sub.instance_id;
             if id == instance_id
                 || self.orchestration_queue.contains(id)
-                || !sub_instance_ids.insert(id.clone())
+                || !seen.insert(id.clone())
             {
                 return Err(PgDurableError::SubOrchestrationAlreadyQueued(id.clone()));
             }
+            index += 1;
         }
         Ok(())
     }
@@ -579,8 +630,11 @@ impl WorkItemQueue {
             .orchestration_queue
             .get_mut(instance_id)
             .ok_or_else(|| PgDurableError::InstanceNotFound(instance_id.to_owned()))?;
-        for event in events {
+        let mut index = 0usize;
+        while index < events.len() {
+            let event = events[index].clone();
             instance.history.append(event);
+            index += 1;
         }
         Ok(())
     }
@@ -589,15 +643,21 @@ impl WorkItemQueue {
         &mut self,
         activities: Vec<Activity>,
     ) -> Result<(), PgDurableError> {
-        for activity in activities {
+        let mut index = 0usize;
+        while index < activities.len() {
+            let activity = activities[index].clone();
             self.activity_queue.push(activity)?;
+            index += 1;
         }
         Ok(())
     }
 
     fn enqueue_batch_timers(&mut self, timers: Vec<Timer>) -> Result<(), PgDurableError> {
-        for timer in timers {
+        let mut index = 0usize;
+        while index < timers.len() {
+            let timer = timers[index].clone();
             self.insert_timer(timer)?;
+            index += 1;
         }
         Ok(())
     }
@@ -614,8 +674,11 @@ impl WorkItemQueue {
         &mut self,
         sub_orchestrations: Vec<OrchestrationInstance>,
     ) -> Result<(), PgDurableError> {
-        for sub in sub_orchestrations {
+        let mut index = 0usize;
+        while index < sub_orchestrations.len() {
+            let sub = sub_orchestrations[index].clone();
             self.orchestration_queue.push(sub)?;
+            index += 1;
         }
         Ok(())
     }
@@ -699,18 +762,26 @@ impl PgSchemaPlan {
     }
 
     pub fn query_templates(&self) -> &PgQueryTemplates {
+        assert!(!self.queries.orchestration_queue.is_empty());
+        assert!(!self.queries.activity_queue.is_empty());
         &self.queries
     }
 
     pub fn orchestration_queue_query(&self) -> &'static str {
+        assert!(!self.queries.orchestration_queue.is_empty());
+        assert!(!self.queries.activity_queue.is_empty());
         self.queries.orchestration_queue
     }
 
     pub fn activity_queue_query(&self) -> &'static str {
+        assert!(!self.queries.activity_queue.is_empty());
+        assert!(!self.queries.timers.is_empty());
         self.queries.activity_queue
     }
 
     pub fn timer_query(&self) -> &'static str {
+        assert!(!self.queries.timers.is_empty());
+        assert!(!self.queries.orchestration_queue.is_empty());
         self.queries.timers
     }
 }
@@ -724,19 +795,39 @@ mod tests {
     }
 
     fn task_scheduled(task_id: u64) -> HistoryEvent {
+        let byte = match u8::try_from(task_id % 256) {
+            Ok(v) => v,
+            Err(_) => panic!("task id byte conversion failed"),
+        };
         HistoryEvent::TaskScheduled {
             task_id,
             name: "work".to_owned(),
-            input: vec![task_id as u8],
+            input: vec![byte],
+        }
+    }
+
+    fn expect_ok<T>(result: Result<T, PgDurableError>) -> T {
+        assert!(result.is_ok());
+        match result {
+            Ok(v) => v,
+            Err(_) => panic!("expected Ok"),
+        }
+    }
+
+    fn expect_some<T>(opt: Option<T>) -> T {
+        assert!(opt.is_some());
+        match opt {
+            Some(v) => v,
+            None => panic!("expected Some"),
         }
     }
 
     #[test]
     fn lock_fencing_rejects_stale_tokens() {
         let mut queue = WorkItemQueue::new();
-        queue.enqueue_orchestration(instance("orders")).unwrap();
-        let first = queue.acquire_work_item("orders").unwrap();
-        let renewed = queue.renew_lock("orders", first).unwrap();
+        expect_ok(queue.enqueue_orchestration(instance("orders")));
+        let first = expect_ok(queue.acquire_work_item("orders"));
+        let renewed = expect_ok(queue.renew_lock("orders", first));
         assert_ne!(first, renewed);
         assert_eq!(
             queue.complete_work_item("orders", first, WorkItemBatch::new()),
@@ -746,25 +837,23 @@ mod tests {
             })
         );
         assert_eq!(queue.lease("orders"), Some(renewed));
-        queue
-            .complete_work_item("orders", renewed, WorkItemBatch::new())
-            .unwrap();
+        expect_ok(queue.complete_work_item("orders", renewed, WorkItemBatch::new()));
         assert_eq!(queue.lease("orders"), None);
     }
 
     #[test]
     fn abandoned_lock_can_be_reacquired_and_old_token_is_stale() {
         let mut queue = WorkItemQueue::new();
-        queue.enqueue_orchestration(instance("orders")).unwrap();
-        let first = queue.acquire_work_item("orders").unwrap();
-        queue.abandon_work_item("orders", first).unwrap();
-        let second = queue.acquire_work_item("orders").unwrap();
+        expect_ok(queue.enqueue_orchestration(instance("orders")));
+        let first = expect_ok(queue.acquire_work_item("orders"));
+        expect_ok(queue.abandon_work_item("orders", first));
+        let second = expect_ok(queue.acquire_work_item("orders"));
         assert_ne!(first, second);
         assert!(matches!(
             queue.abandon_work_item("orders", first),
             Err(PgDurableError::StaleLock { .. })
         ));
-        queue.abandon_work_item("orders", second).unwrap();
+        expect_ok(queue.abandon_work_item("orders", second));
     }
 
     #[test]
@@ -800,28 +889,43 @@ mod tests {
         });
         let mut first = ReplayCursor::new();
         let mut second = ReplayCursor::new();
-        let first_events = std::iter::from_fn(|| first.next(&log).cloned()).collect::<Vec<_>>();
-        let second_events = std::iter::from_fn(|| second.next(&log).cloned()).collect::<Vec<_>>();
+        let mut first_events: Vec<HistoryEvent> = Vec::new();
+        let mut index = 0usize;
+        while index < log.len() {
+            let event = expect_some(first.next(&log));
+            first_events.push(event.clone());
+            index += 1;
+        }
+        let mut second_events: Vec<HistoryEvent> = Vec::new();
+        let mut index = 0usize;
+        while index < log.len() {
+            let event = expect_some(second.next(&log));
+            second_events.push(event.clone());
+            index += 1;
+        }
         assert_eq!(first_events, second_events);
         assert_eq!(first_events, log.events());
         assert_eq!(first.remaining(&log), 0);
         first.reset();
         assert_eq!(first.position(), 0);
-        assert_eq!(first.next(&log), log.events().first());
+        assert_eq!(
+            expect_some(first.next(&log).cloned()),
+            expect_some(log.events().first().cloned())
+        );
     }
 
     #[test]
     fn work_item_batch_commits_history_and_outbound_work_together() {
         let mut queue = WorkItemQueue::new();
-        queue.enqueue_orchestration(instance("orders")).unwrap();
-        let token = queue.acquire_work_item("orders").unwrap();
+        expect_ok(queue.enqueue_orchestration(instance("orders")));
+        let token = expect_ok(queue.acquire_work_item("orders"));
         let batch = WorkItemBatch::new()
             .with_history_events(vec![task_scheduled(11)])
             .with_activities(vec![Activity::new(12, "charge", vec![12])])
             .with_timers(vec![Timer::new(13, 100)])
             .with_sub_orchestrations(vec![instance("child")]);
-        queue.complete_work_item("orders", token, batch).unwrap();
-        assert_eq!(queue.instance("orders").unwrap().history.len(), 2);
+        expect_ok(queue.complete_work_item("orders", token, batch));
+        assert_eq!(expect_some(queue.instance("orders")).history.len(), 2);
         assert!(queue.activity_queue().get(12).is_some());
         assert!(queue.timers().contains_key(&13));
         assert!(queue.orchestration_queue().contains("child"));
@@ -831,11 +935,9 @@ mod tests {
     #[test]
     fn invalid_batch_rolls_back_every_change() {
         let mut queue = WorkItemQueue::new();
-        queue.enqueue_orchestration(instance("orders")).unwrap();
-        queue
-            .enqueue_activity(Activity::new(12, "existing", vec![]))
-            .unwrap();
-        let token = queue.acquire_work_item("orders").unwrap();
+        expect_ok(queue.enqueue_orchestration(instance("orders")));
+        expect_ok(queue.enqueue_activity(Activity::new(12, "existing", vec![])));
+        let token = expect_ok(queue.acquire_work_item("orders"));
         let before = queue.clone();
         let batch = WorkItemBatch::new()
             .with_history_events(vec![task_scheduled(11)])
@@ -843,10 +945,10 @@ mod tests {
                 Activity::new(14, "new", vec![14]),
                 Activity::new(12, "duplicate", vec![12]),
             ]);
-        assert!(matches!(
+        assert_eq!(
             queue.complete_work_item("orders", token, batch),
             Err(PgDurableError::ActivityAlreadyQueued(12))
-        ));
+        );
         assert_eq!(queue.orchestration_queue, before.orchestration_queue);
         assert_eq!(queue.activity_queue, before.activity_queue);
         assert_eq!(queue.timers, before.timers);
@@ -856,17 +958,17 @@ mod tests {
     #[test]
     fn execution_completion_releases_lock_and_prevents_reacquire() {
         let mut queue = WorkItemQueue::new();
-        queue.enqueue_orchestration(instance("orders")).unwrap();
-        let token = queue.acquire_work_item("orders").unwrap();
-        queue
-            .complete_work_item(
+        expect_ok(queue.enqueue_orchestration(instance("orders")));
+        let token = expect_ok(queue.acquire_work_item("orders"));
+        expect_ok(
+            queue.complete_work_item(
                 "orders",
                 token,
                 WorkItemBatch::new().with_history_events(vec![HistoryEvent::ExecutionCompleted {
                     result: vec![1],
                 }]),
-            )
-            .unwrap();
+            ),
+        );
         assert_eq!(queue.lease("orders"), None);
         assert_eq!(
             queue.acquire_work_item("orders"),
@@ -882,6 +984,7 @@ mod tests {
                 .iter()
                 .all(|statement| statement.contains("IF NOT EXISTS"))
         );
+        assert!(plan.ddl.len() == 9);
         for table in [
             "instances",
             "history",

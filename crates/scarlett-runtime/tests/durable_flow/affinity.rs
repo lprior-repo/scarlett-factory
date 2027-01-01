@@ -57,23 +57,23 @@ async fn claim_prefers_machine_then_global_and_excludes_other_machine() -> Resul
     let global_key = seed(pool, "render", "", 2, 20, "queued").await?;
     let other_key = seed(pool, "render", "machine-b", 3, 40, "queued").await?;
 
-    let first = steps::claim(pool, "render", "machine-a", "worker-a", 60_000)
+    let first = steps::claim(pool, "render", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("machine-affine claim missing".into()))?;
     assert_eq!(first.key, machine_key);
     assert!(steps::complete(pool, &first, "{\"ok\":true}").await?);
 
-    let second = steps::claim(pool, "render", "machine-a", "worker-a", 60_000)
+    let second = steps::claim(pool, "render", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("global claim missing".into()))?;
     assert_eq!(second.key, global_key);
     assert!(steps::complete(pool, &second, "{\"ok\":true}").await?);
     assert!(
-        steps::claim(pool, "render", "machine-a", "worker-a", 60_000)
+        steps::claim(pool, "render", "machine-a", "worker-a", 30_000)
             .await?
             .is_none()
     );
-    let other = steps::claim(pool, "render", "machine-b", "worker-b", 60_000)
+    let other = steps::claim(pool, "render", "machine-b", "worker-b", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("other-machine claim missing".into()))?;
     assert_eq!(other.key, other_key);
@@ -88,16 +88,16 @@ async fn claim_keeps_queues_isolated() -> Result<(), sqlx::Error> {
     let cpu_key = seed(pool, "cpu", "machine-a", 1, 10, "queued").await?;
     let gpu_key = seed(pool, "gpu", "machine-a", 2, 10, "queued").await?;
 
-    let cpu = steps::claim(pool, "cpu", "machine-a", "cpu-worker", 60_000)
+    let cpu = steps::claim(pool, "cpu", "machine-a", "cpu-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("cpu claim missing".into()))?;
     assert_eq!(cpu.key, cpu_key);
     assert!(
-        steps::claim(pool, "cpu", "machine-a", "cpu-worker-2", 60_000)
+        steps::claim(pool, "cpu", "machine-a", "cpu-worker-2", 30_000)
             .await?
             .is_none()
     );
-    let gpu = steps::claim(pool, "gpu", "machine-a", "gpu-worker", 60_000)
+    let gpu = steps::claim(pool, "gpu", "machine-a", "gpu-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("gpu claim missing".into()))?;
     assert_eq!(gpu.key, gpu_key);
@@ -114,14 +114,14 @@ async fn claim_uses_oldest_machine_affine_step_and_skips_in_flight_head() -> Res
     let oldest_queued = seed(pool, "batch", "machine-a", 2, 80, "queued").await?;
     let newer_queued = seed(pool, "batch", "machine-a", 3, 20, "queued").await?;
 
-    let claim = steps::claim(pool, "batch", "machine-a", "batch-worker", 60_000)
+    let claim = steps::claim(pool, "batch", "machine-a", "batch-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("queued claim missing".into()))?;
     assert_eq!(claim.key, oldest_queued);
     assert_ne!(claim.key, in_flight);
     assert!(steps::complete(pool, &claim, "{\"ok\":true}").await?);
 
-    let next = steps::claim(pool, "batch", "machine-a", "batch-worker", 60_000)
+    let next = steps::claim(pool, "batch", "machine-a", "batch-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("second queued claim missing".into()))?;
     assert_eq!(next.key, newer_queued);
@@ -142,13 +142,13 @@ async fn concurrent_machine_claimers_keep_pinned_and_wildcard_steps_owned_correc
     let a_pool = pool.clone();
     let a_task = tokio::spawn(async move {
         a_barrier.wait().await;
-        steps::claim(&a_pool, "compile", "machine-a", "owner-a", 60_000).await
+        steps::claim(&a_pool, "compile", "machine-a", "owner-a", 30_000).await
     });
     let b_barrier = barrier.clone();
     let b_pool = pool.clone();
     let b_task = tokio::spawn(async move {
         b_barrier.wait().await;
-        steps::claim(&b_pool, "compile", "machine-b", "owner-b", 60_000).await
+        steps::claim(&b_pool, "compile", "machine-b", "owner-b", 30_000).await
     });
     barrier.wait().await;
     let a = a_task
@@ -202,15 +202,15 @@ async fn releasing_scope_stays_on_machine_until_reclaimed_and_old_claim_cannot_r
         .await?;
     sqlx::query("INSERT INTO flow.scope (run_id, shard, execution, scope, queue, state, machine, sandbox_ref, claim_no, claim_until, claimed_by) VALUES ($1, $2, 0, 9, 'sandbox', 'releasing', 'machine-a', 'sandbox://held', 3, clock_timestamp() - interval '1 second', 'old-owner')").bind(run_id).bind(shard).execute(pool).await?;
     assert!(
-        workspaces::claim(pool, "sandbox", "machine-b", "owner-b", 60_000)
+        workspaces::claim(pool, "sandbox", "machine-b", "owner-b", 30_000)
             .await?
             .is_none()
     );
-    let first = workspaces::claim(pool, "sandbox", "machine-a", "owner-a", 60_000)
+    let first = workspaces::claim(pool, "sandbox", "machine-a", "owner-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("machine-a reclaim missing".into()))?;
     sqlx::query("UPDATE flow.scope SET claim_until = clock_timestamp() - interval '1 second' WHERE run_id = $1 AND execution = 0 AND scope = 9").bind(run_id).execute(pool).await?;
-    let second = workspaces::claim(pool, "sandbox", "machine-a", "owner-a-2", 60_000)
+    let second = workspaces::claim(pool, "sandbox", "machine-a", "owner-a-2", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("second machine-a reclaim missing".into()))?;
     assert!(second.claim_no > first.claim_no);

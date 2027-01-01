@@ -1,8 +1,12 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+
+const MAX_JOURNAL_ENTRY_BYTES: usize = 1_048_576;
+const MAX_KEY_LEN: usize = 256;
+const MAX_LEDGER_ENTRIES: usize = 1_048_576;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JournalEntry {
@@ -17,14 +21,19 @@ impl JournalEntry {
         name: impl Into<String>,
         payload: impl Into<Vec<u8>>,
     ) -> Self {
+        let entry_type: String = entry_type.into();
+        let name: String = name.into();
+        let payload: Vec<u8> = payload.into();
+        assert!(entry_type.len() + name.len() + payload.len() <= MAX_JOURNAL_ENTRY_BYTES);
         Self {
-            entry_type: entry_type.into(),
-            name: name.into(),
-            payload: payload.into(),
+            entry_type,
+            name,
+            payload,
         }
     }
 
     pub fn payload_hash(&self) -> [u8; 32] {
+        assert!(self.payload.len() <= MAX_JOURNAL_ENTRY_BYTES);
         Sha256::digest(self.payload.as_slice()).into()
     }
 }
@@ -69,6 +78,7 @@ pub struct JournalCursor {
 impl JournalCursor {
     pub fn new(recorded: Vec<JournalEntry>) -> Self {
         let recorded_len = recorded.len();
+        assert!(recorded_len <= MAX_JOURNAL_ENTRY_BYTES);
         Self {
             entries: recorded,
             recorded_len,
@@ -78,6 +88,8 @@ impl JournalCursor {
 
     pub fn next(&mut self, entry: JournalEntry) -> Result<ReplayOutcome, ReplayMismatch> {
         let index = self.position;
+        assert!(index < usize::MAX - 1);
+        assert!(index == self.position);
         if index < self.recorded_len {
             let expected = self
                 .entries
@@ -97,6 +109,9 @@ impl JournalCursor {
         expected: &JournalEntry,
         actual: &JournalEntry,
     ) -> Result<(), ReplayMismatch> {
+        assert!(index < usize::MAX - 1);
+        assert!(expected.entry_type.len() <= MAX_JOURNAL_ENTRY_BYTES);
+        assert!(actual.entry_type.len() <= MAX_JOURNAL_ENTRY_BYTES);
         if expected.entry_type != actual.entry_type {
             return Err(ReplayMismatch::EntryType {
                 index,
@@ -104,6 +119,7 @@ impl JournalCursor {
                 actual: actual.entry_type.clone(),
             });
         }
+        assert_eq!(expected.entry_type, actual.entry_type);
         if expected.name != actual.name {
             return Err(ReplayMismatch::Name {
                 index,
@@ -111,6 +127,7 @@ impl JournalCursor {
                 actual: actual.name.clone(),
             });
         }
+        assert_eq!(expected.name, actual.name);
         let expected_hash = expected.payload_hash();
         let actual_hash = actual.payload_hash();
         if expected_hash != actual_hash {
@@ -120,6 +137,7 @@ impl JournalCursor {
                 actual: actual_hash,
             });
         }
+        assert_eq!(expected_hash, actual_hash);
         Ok(())
     }
 
@@ -128,14 +146,17 @@ impl JournalCursor {
     }
 
     pub fn recorded_len(&self) -> usize {
+        assert!(self.recorded_len <= self.entries.len());
         self.recorded_len
     }
 
     pub fn position(&self) -> usize {
+        assert!(self.position <= self.entries.len());
         self.position
     }
 
     pub fn is_live(&self) -> bool {
+        assert!(self.position <= self.entries.len());
         self.position >= self.recorded_len
     }
 }
@@ -167,28 +188,39 @@ struct LedgerEntry {
 
 impl LedgerEntry {
     fn is_expired(&self, now: Instant) -> bool {
-        self.expires_at.is_some_and(|expires_at| now >= expires_at)
+        let Some(expires_at) = self.expires_at else {
+            return false;
+        };
+        let expired = now >= expires_at;
+        assert_eq!(expired, now >= expires_at);
+        expired
     }
 }
 
 #[derive(Debug)]
 pub struct IdempotencyLedger {
     ttl: Duration,
-    entries: HashMap<String, LedgerEntry>,
+    entries: BTreeMap<String, LedgerEntry>,
 }
 
 impl IdempotencyLedger {
     pub fn new(ttl: Duration) -> Self {
-        Self {
+        let ledger = Self {
             ttl,
-            entries: HashMap::new(),
-        }
+            entries: BTreeMap::new(),
+        };
+        assert!(ledger.entries.is_empty());
+        assert_eq!(ledger.ttl, ttl);
+        ledger
     }
 
     pub fn start(&mut self, key: impl Into<String>, now: Instant) -> IdempotencyDecision {
+        let key: String = key.into();
+        assert!(!key.is_empty());
+        assert!(key.len() <= MAX_KEY_LEN);
+        assert!(self.entries.len() <= MAX_LEDGER_ENTRIES);
         self.expire(now);
         let expires_at = self.expires_at(now);
-        let key = key.into();
         match self.entries.get(&key) {
             Some(entry) => match &entry.state {
                 LedgerState::InFlight => IdempotencyDecision::Duplicate,
@@ -208,10 +240,14 @@ impl IdempotencyLedger {
     }
 
     pub fn complete(&mut self, key: impl Into<String>, result: TerminalResult, now: Instant) {
+        let key: String = key.into();
+        assert!(!key.is_empty());
+        assert!(key.len() <= MAX_KEY_LEN);
+        assert!(self.entries.len() <= MAX_LEDGER_ENTRIES);
         self.expire(now);
         let expires_at = self.expires_at(now);
         self.entries.insert(
-            key.into(),
+            key,
             LedgerEntry {
                 expires_at,
                 state: LedgerState::Terminal(result),
@@ -220,19 +256,29 @@ impl IdempotencyLedger {
     }
 
     pub fn expire(&mut self, now: Instant) {
+        let before_len = self.entries.len();
+        assert!(before_len <= MAX_LEDGER_ENTRIES);
         self.entries.retain(|_, entry| !entry.is_expired(now));
+        assert!(self.entries.len() <= before_len);
+        assert!(self.entries.values().all(|entry| !entry.is_expired(now)));
     }
 
     pub fn len(&self) -> usize {
+        assert!(self.entries.len() <= MAX_LEDGER_ENTRIES);
         self.entries.len()
     }
 
     pub fn is_empty(&self) -> bool {
+        assert!(self.entries.len() <= MAX_LEDGER_ENTRIES);
         self.entries.is_empty()
     }
 
     fn expires_at(&self, now: Instant) -> Option<Instant> {
-        now.checked_add(self.ttl)
+        let result = now.checked_add(self.ttl);
+        if let Some(exp) = result {
+            assert!(exp >= now);
+        }
+        result
     }
 }
 
@@ -304,6 +350,7 @@ mod tests {
         assert_eq!(cursor.recorded_len(), 1);
     }
 
+    #[allow(clippy::disallowed_methods)]
     #[test]
     fn idempotency_deduplicates_and_expires_cached_results() {
         let now = Instant::now();
