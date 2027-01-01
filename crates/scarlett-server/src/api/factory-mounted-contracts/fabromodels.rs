@@ -1,9 +1,8 @@
 use super::*;
 
 /// Seeds a project owned by the local identity. `model_scope` is the raw
-/// `factory_projects.model_scope` column value (`user`, `factory`, or NULL for
-/// the default hybrid scope).
-async fn seed_project(fx: &Fixture, model_scope: Option<&str>) -> TestResult<String> {
+/// `factory_projects.model_scope` column value (`user`, `factory`, `hybrid`).
+async fn seed_project(fx: &Fixture, model_scope: &str) -> TestResult<String> {
     let project = uuid::Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, created_at, updated_at) \
@@ -108,7 +107,7 @@ async fn models_routes_require_a_known_project() -> TestResult {
 async fn models_and_providers_are_served_from_the_embedded_registry() -> TestResult {
     let fx = fixture().await?;
     let router = catalog_router(&fx);
-    let project = seed_project(&fx, None).await?;
+    let project = seed_project(&fx, "hybrid").await?;
 
     let (status, providers) =
         with_project(&router, Method::GET, "/api/v1/providers", &project, None).await?;
@@ -163,8 +162,8 @@ async fn models_and_providers_are_served_from_the_embedded_registry() -> TestRes
 async fn user_model_scope_hides_organization_credentials() -> TestResult {
     let fx = fixture().await?;
     let router = catalog_router(&fx);
-    let hybrid = seed_project(&fx, None).await?;
-    let personal = seed_project(&fx, Some("user")).await?;
+    let hybrid = seed_project(&fx, "hybrid").await?;
+    let personal = seed_project(&fx, "user").await?;
     // Organization-level key only; no personal row for the local user.
     seed_credential(&fx, "openai-codex", None, "synthetic-org-key").await?;
 
