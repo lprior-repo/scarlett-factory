@@ -44,7 +44,10 @@ impl ProjectScope {
         principal: &ApiPrincipal,
         requested: Option<&str>,
     ) -> Result<Self, ApiError> {
-        let project_id = requested.map(parse_project).transpose()?.ok_or_else(project_required)?;
+        let project_id = requested
+            .map(parse_project)
+            .transpose()?
+            .ok_or_else(project_required)?;
         if !principal.allows_project(project_id) {
             return Err(project_not_found());
         }
@@ -55,7 +58,12 @@ impl ProjectScope {
         .bind(project_id)
         .fetch_one(pool)
         .await
-        .map_err(|_| ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "Project lookup failed"))?;
+        .map_err(|_| {
+            ApiError::new(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "Project lookup failed",
+            )
+        })?;
         if !exists {
             return Err(project_not_found());
         }
@@ -117,17 +125,11 @@ fn project_not_found() -> ApiError {
 
 #[cfg(test)]
 mod tests {
+    use super::super::principal::PrincipalKind;
     use super::*;
-    use crate::units::parity::principal::PrincipalKind;
 
     fn principal(projects: Vec<Uuid>) -> ApiPrincipal {
-        ApiPrincipal::new(
-            "org",
-            "user",
-            projects,
-            None,
-            PrincipalKind::Local,
-        )
+        ApiPrincipal::new("org", "user", projects, None, PrincipalKind::Local)
     }
 
     #[tokio::test]
@@ -137,7 +139,9 @@ mod tests {
             .unwrap_or_else(|error| panic!("pool: {error}"));
         let project = Uuid::new_v4();
         let mut principal = principal(vec![project]);
-        let missing = ProjectScope::resolve(&pool, &principal, None).await.unwrap_err();
+        let missing = ProjectScope::resolve(&pool, &principal, None)
+            .await
+            .unwrap_err();
         assert_eq!(missing.status(), axum::http::StatusCode::BAD_REQUEST);
         principal = ApiPrincipal::new(
             "org",
@@ -146,19 +150,40 @@ mod tests {
             Some(project),
             PrincipalKind::Local,
         );
-        let defaulted = ProjectScope::resolve(&pool, &principal, None).await.unwrap_err();
+        let defaulted = ProjectScope::resolve(&pool, &principal, None)
+            .await
+            .unwrap_err();
         assert_eq!(defaulted.status(), axum::http::StatusCode::BAD_REQUEST);
     }
 
     #[test]
     fn websocket_extraction_ignores_unrelated_tokens_but_rejects_malformed_projects() {
         let mut headers = HeaderMap::new();
-        headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, "scarlett.v1,other".parse().unwrap());
+        headers.insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            "scarlett.v1,other".parse().unwrap(),
+        );
         assert!(websocket_project(&headers).unwrap().is_none());
-        let mut raw = axum::http::HeaderValue::from_bytes(b"scarlett.v1,scarlett.project.\xff").unwrap();
-        assert_eq!(websocket_project(&HeaderMap::from_iter([(axum::http::header::SEC_WEBSOCKET_PROTOCOL, raw.clone())])).unwrap_err().status(), axum::http::StatusCode::NOT_FOUND);
+        let mut raw =
+            axum::http::HeaderValue::from_bytes(b"scarlett.v1,scarlett.project.\xff").unwrap();
+        assert_eq!(
+            websocket_project(&HeaderMap::from_iter([(
+                axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+                raw.clone()
+            )]))
+            .unwrap_err()
+            .status(),
+            axum::http::StatusCode::NOT_FOUND
+        );
         raw = axum::http::HeaderValue::from_bytes(b"\xff").unwrap();
-        assert!(websocket_project(&HeaderMap::from_iter([(axum::http::header::SEC_WEBSOCKET_PROTOCOL, raw)])).unwrap().is_none());
+        assert!(
+            websocket_project(&HeaderMap::from_iter([(
+                axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+                raw
+            )]))
+            .unwrap()
+            .is_none()
+        );
     }
 
     #[test]
@@ -168,21 +193,45 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.append(ProjectScope::HEADER, first.to_string().parse().unwrap());
         headers.append(ProjectScope::HEADER, second.to_string().parse().unwrap());
-        assert_eq!(websocket_project(&headers).unwrap_err().status(), axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            websocket_project(&headers).unwrap_err().status(),
+            axum::http::StatusCode::BAD_REQUEST
+        );
         headers.clear();
-        headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, format!("scarlett.project.{first},other,scarlett.project.{second}").parse().unwrap());
-        assert_eq!(websocket_project(&headers).unwrap_err().status(), axum::http::StatusCode::BAD_REQUEST);
-        headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, format!("scarlett.project.{first}").parse().unwrap());
+        headers.insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            format!("scarlett.project.{first},other,scarlett.project.{second}")
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(
+            websocket_project(&headers).unwrap_err().status(),
+            axum::http::StatusCode::BAD_REQUEST
+        );
+        headers.insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            format!("scarlett.project.{first}").parse().unwrap(),
+        );
         headers.insert(ProjectScope::HEADER, second.to_string().parse().unwrap());
-        assert_eq!(websocket_project(&headers).unwrap_err().status(), axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            websocket_project(&headers).unwrap_err().status(),
+            axum::http::StatusCode::BAD_REQUEST
+        );
     }
 
     #[tokio::test]
     async fn ordinary_http_resolution_ignores_the_websocket_subprotocol() {
         let pool = sqlx::PgPool::connect_lazy("postgres://localhost/scarlett").unwrap();
         let mut headers = HeaderMap::new();
-        headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, format!("scarlett.project.{}", Uuid::new_v4()).parse().unwrap());
-        let error = ProjectScope::resolve(&pool, &principal(vec![]), None).await.unwrap_err();
+        headers.insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            format!("scarlett.project.{}", Uuid::new_v4())
+                .parse()
+                .unwrap(),
+        );
+        let error = ProjectScope::resolve(&pool, &principal(vec![]), None)
+            .await
+            .unwrap_err();
         assert_eq!(error.status(), axum::http::StatusCode::BAD_REQUEST);
         assert_eq!(headers.get(ProjectScope::HEADER), None);
     }

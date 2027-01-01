@@ -13,6 +13,14 @@ impl ConnectionMetadata {
         Self { peer, local }
     }
 
+    pub fn peer(self) -> SocketAddr {
+        self.peer
+    }
+
+    pub fn local(self) -> SocketAddr {
+        self.local
+    }
+
     pub fn is_loopback(self) -> bool {
         self.peer.ip().is_loopback() && self.local.ip().is_loopback()
     }
@@ -20,11 +28,12 @@ impl ConnectionMetadata {
 
 pub fn local_operator<'a>(view: impl Into<RequestView<'a>>) -> bool {
     let view = view.into();
-    if view
-        .headers
-        .keys()
-        .any(|name| matches!(name.as_str(), "forwarded" | "x-forwarded-for" | "x-forwarded-host" | "x-forwarded-proto"))
-    {
+    if view.headers.keys().any(|name| {
+        matches!(
+            name.as_str(),
+            "forwarded" | "x-forwarded-for" | "x-forwarded-host" | "x-forwarded-proto"
+        )
+    }) {
         return false;
     }
     view.extensions
@@ -49,18 +58,34 @@ mod tests {
 
     #[test]
     fn only_real_loopback_connections_are_local_operators() {
-        assert!(local_operator(&request("127.0.0.1".parse().unwrap(), "::1".parse().unwrap())));
-        assert!(!local_operator(&request("192.0.2.1".parse().unwrap(), "127.0.0.1".parse().unwrap())));
-        assert!(!local_operator(&request("127.0.0.1".parse().unwrap(), "192.0.2.1".parse().unwrap())));
+        assert!(local_operator(&request(
+            "127.0.0.1".parse().unwrap(),
+            "::1".parse().unwrap()
+        )));
+        assert!(!local_operator(&request(
+            "192.0.2.1".parse().unwrap(),
+            "127.0.0.1".parse().unwrap()
+        )));
+        assert!(!local_operator(&request(
+            "127.0.0.1".parse().unwrap(),
+            "192.0.2.1".parse().unwrap()
+        )));
     }
 
     #[test]
     fn forwarded_headers_cannot_create_a_local_operator() {
-        let mut forwarded_request = request("127.0.0.1".parse().unwrap(), "127.0.0.1".parse().unwrap());
-        forwarded_request.headers_mut().insert("x-forwarded-for", "127.0.0.1".parse().unwrap());
+        let mut forwarded_request =
+            request("127.0.0.1".parse().unwrap(), "127.0.0.1".parse().unwrap());
+        forwarded_request
+            .headers_mut()
+            .insert("x-forwarded-for", "127.0.0.1".parse().unwrap());
         assert!(!local_operator(&forwarded_request));
-        let mut remote_request = request("192.0.2.1".parse().unwrap(), "127.0.0.1".parse().unwrap());
-        remote_request.headers_mut().insert("forwarded", "for=127.0.0.1;host=localhost;proto=http".parse().unwrap());
+        let mut remote_request =
+            request("192.0.2.1".parse().unwrap(), "127.0.0.1".parse().unwrap());
+        remote_request.headers_mut().insert(
+            "forwarded",
+            "for=127.0.0.1;host=localhost;proto=http".parse().unwrap(),
+        );
         assert!(!local_operator(&remote_request));
     }
 

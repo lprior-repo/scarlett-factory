@@ -323,6 +323,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn accepted_requests_carry_real_connection_addresses() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let observed = std::sync::Arc::new(tokio::sync::Mutex::new(None));
+        let service_observed = observed.clone();
+        let service = service_fn(move |request: Request<Incoming>| {
+            let observed = service_observed.clone();
+            async move {
+                *observed.lock().await = request.extensions().get::<ConnectionMetadata>().copied();
+                Ok::<_, Infallible>(Response::new(Body::empty()))
+            }
+        });
+        let serving = tokio::spawn(serve(listener, service, std::future::pending()));
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let peer = stream.local_addr().unwrap();
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        serving.abort();
+        let metadata = observed.lock().await.unwrap();
+        assert_eq!(metadata.peer(), peer);
+        assert_eq!(metadata.local(), address);
+        assert!(metadata.is_loopback());
+    }
+
+    #[tokio::test]
     async fn shutdown_does_not_wait_for_connections_without_a_request() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
