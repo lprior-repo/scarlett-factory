@@ -200,6 +200,11 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    for migration in api_additive::ADDITIVE_MIGRATIONS {
+        sqlx::raw_sql(migration)
+            .execute(&mut *transaction)
+            .await?;
+    }
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
@@ -533,6 +538,8 @@ async fn apply(
     Ok(())
 }
 
+#[path = "factory-fresh-schema/api_additive.rs"]
+mod api_additive;
 #[path = "factory-fresh-schema/ledger.rs"]
 mod ledger;
 #[path = "factory-fresh-schema/rename.rs"]

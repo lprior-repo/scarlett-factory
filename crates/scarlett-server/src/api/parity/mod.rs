@@ -13,6 +13,22 @@ use super::{factory_request_gate, native_json};
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod mastra;
 
+pub mod error;
+pub mod page;
+pub mod principal;
+pub mod project;
+pub mod request_id;
+pub mod scope_audit;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod foundation_tests;
+
+pub use error::{ApiError, ErrorIssue, HttpError};
+pub use page::{Page, PageCursor, PageRequest};
+pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind};
+pub use project::ProjectScope;
+pub use request_id::RequestId;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Family {
     Fabro,
