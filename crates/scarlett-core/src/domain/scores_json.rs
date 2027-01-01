@@ -81,7 +81,8 @@ impl JsObject {
 }
 
 fn array_index(key: &[u16]) -> Option<u32> {
-    if key.is_empty() || key.len() > 10 || (key.first() == Some(&u16::from(b'0')) && key.len() > 1) {
+    if key.is_empty() || key.len() > 10 || (key.first() == Some(&u16::from(b'0')) && key.len() > 1)
+    {
         return None;
     }
     let mut value = 0_u64;

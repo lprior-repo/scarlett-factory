@@ -602,7 +602,10 @@ pub(crate) fn tool_provider_config_issues(field: &str, value: &Value) -> Vec<Iss
     issues
 }
 
-pub(crate) fn connection_label_rule_issues(field: &str, connections: &Map<String, Value>) -> Vec<Issue> {
+pub(crate) fn connection_label_rule_issues(
+    field: &str,
+    connections: &Map<String, Value>,
+) -> Vec<Issue> {
     let mut issues = Vec::new();
     for (toolkit, list) in connections {
         let Some(list) = list.as_array().filter(|list| list.len() >= 2) else {
@@ -744,7 +747,12 @@ pub(crate) fn default_options_static(field: &str, value: Option<&Value>) -> Vec<
     issues
 }
 
-pub(crate) fn push_boolean_field(issues: &mut Vec<Issue>, map: &Map<String, Value>, field: &str, key: &str) {
+pub(crate) fn push_boolean_field(
+    issues: &mut Vec<Issue>,
+    map: &Map<String, Value>,
+    field: &str,
+    key: &str,
+) {
     if let Some(value) = map.get(key).filter(|value| !value.is_boolean()) {
         issues.push(expected_issue(
             &format!("{field}.{key}"),
@@ -808,7 +816,11 @@ pub(crate) fn default_options_issues(body: &Map<String, Value>) -> Vec<Issue> {
     })
 }
 
-pub(crate) fn optional(map: &Map<String, Value>, key: &str, valid: impl Fn(&Value) -> bool) -> bool {
+pub(crate) fn optional(
+    map: &Map<String, Value>,
+    key: &str,
+    valid: impl Fn(&Value) -> bool,
+) -> bool {
     map.get(key).is_none_or(valid)
 }
 

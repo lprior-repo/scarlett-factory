@@ -1,7 +1,6 @@
+pub use crate::domain::stored_agent_schema::helpers::*;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
-pub use crate::domain::stored_agent_schema::helpers::*;
-
 
 pub(crate) fn memory_config_valid(map: &Map<String, Value>) -> bool {
     optional(map, "options", |value| {
@@ -48,7 +47,11 @@ pub(crate) fn memory_static_issues(field: &str, value: Option<&Value>) -> Vec<Is
     }
 }
 
-pub(crate) fn memory_config_issues(field: &str, path: &str, map: &Map<String, Value>) -> Vec<Issue> {
+pub(crate) fn memory_config_issues(
+    field: &str,
+    path: &str,
+    map: &Map<String, Value>,
+) -> Vec<Issue> {
     if !memory_config_valid(map) {
         return vec![aborted_issue(field, "Invalid input")];
     }
@@ -91,7 +94,11 @@ pub(crate) fn memory_config_issues(field: &str, path: &str, map: &Map<String, Va
     issues
 }
 
-pub(crate) fn optional_valid(map: &Map<String, Value>, key: &str, valid: fn(&Value) -> bool) -> bool {
+pub(crate) fn optional_valid(
+    map: &Map<String, Value>,
+    key: &str,
+    valid: fn(&Value) -> bool,
+) -> bool {
     map.get(key).is_none_or(valid)
 }
 
@@ -324,7 +331,11 @@ pub(crate) fn processor_graph_empty_phases(graph: &Value, prefix: &str, out: &mu
     }
 }
 
-pub(crate) fn processor_field_issues(body: &Map<String, Value>, field: &str, issues: &mut Vec<Value>) {
+pub(crate) fn processor_field_issues(
+    body: &Map<String, Value>,
+    field: &str,
+    issues: &mut Vec<Value>,
+) {
     let Some(value) = body.get(field) else {
         return;
     };

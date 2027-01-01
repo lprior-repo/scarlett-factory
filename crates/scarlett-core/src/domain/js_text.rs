@@ -576,7 +576,9 @@ mod tests {
     #[test]
     fn json_value_empty_input_returns_parse_error_not_ok_null() {
         assert_eq!(
-            json_value(b"").err().map(|units| String::from_utf16_lossy(&units)),
+            json_value(b"")
+                .err()
+                .map(|units| String::from_utf16_lossy(&units)),
             Some("Unexpected end of JSON input".to_owned())
         );
     }
