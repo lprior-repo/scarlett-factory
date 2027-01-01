@@ -9,8 +9,21 @@ use crate::flow::store::{expiry, inbox, machines, observability, retention, shar
 
 const RENEW: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_secs(1);
+const TTL: Duration = Duration::from_millis(30_000);
 
 impl Partition {
+    fn busy_held(&self) -> bool {
+        self.renewed.elapsed() < TTL
+    }
+
+    fn outcome_held(&self, outcome: shard::RenewOutcome) -> bool {
+        match outcome {
+            shard::RenewOutcome::Renewed => true,
+            shard::RenewOutcome::Busy => self.busy_held(),
+            shard::RenewOutcome::Lost => false,
+        }
+    }
+
     pub(super) async fn renew_if_due(&mut self, pool: &PgPool) -> Result<bool, sqlx::Error> {
         assert!(TTL_MS > 0);
         assert!(RENEW > Duration::ZERO);
@@ -19,20 +32,10 @@ impl Partition {
         }
         let prior = self.renewed;
         let outcome = self.renew(pool).await?;
-        match outcome {
-            shard::RenewOutcome::Renewed => {
-                assert!(self.renewed >= prior);
-                Ok(true)
-            }
-            shard::RenewOutcome::Busy => {
-                let ttl_ms = match u64::try_from(TTL_MS) {
-                    Ok(value) => value,
-                    Err(_) => 0,
-                };
-                Ok(self.renewed.elapsed() < Duration::from_millis(ttl_ms))
-            }
-            shard::RenewOutcome::Lost => Ok(false),
+        if outcome == shard::RenewOutcome::Renewed {
+            assert!(self.renewed >= prior);
         }
+        Ok(self.outcome_held(outcome))
     }
 
     async fn renew(&mut self, pool: &PgPool) -> Result<shard::RenewOutcome, sqlx::Error> {
@@ -57,7 +60,8 @@ impl<P: Policy> Owner<P> {
         let mut lost = Vec::new();
         for (&id, part) in &mut self.shards {
             if force || part.renewed.elapsed() >= RENEW {
-                if part.renew(&self.pool).await? == shard::RenewOutcome::Lost {
+                let outcome = part.renew(&self.pool).await?;
+                if !part.outcome_held(outcome) {
                     lost.push(id);
                 }
             }

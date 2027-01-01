@@ -170,3 +170,71 @@ async fn lost_lease_is_dropped_and_owner_cannot_save() -> Result<(), Box<dyn std
     .await?);
     Ok(())
 }
+
+#[tokio::test]
+async fn busy_renewal_past_lease_lifetime_drops_only_that_shard()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let (first_project, second_project) = distinct_projects()?;
+    let source = include_str!("../../../scarlett-flow/examples/branching.yaml");
+    let first_run = owner::start_yaml(pool, &first_project, "stale-busy", source, json!({})).await?;
+    let second_run = owner::start_yaml(pool, &second_project, "stale-busy", source, json!({})).await?;
+    let first_shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(first_run)
+        .fetch_one(pool)
+        .await?;
+    let second_shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(second_run)
+        .fetch_one(pool)
+        .await?;
+    assert_ne!(first_shard, second_shard);
+    let mut driver = Owner::new(
+        pool.to_owned(),
+        "stale-busy-owner".into(),
+        "stale-busy-machine".into(),
+        StandardPolicy::default(),
+    );
+    assert!(driver.claim(first_shard).await?);
+    assert!(driver.claim(second_shard).await?);
+    let first_no = lease_no(pool, first_shard).await?;
+    let second_no = lease_no(pool, second_shard).await?;
+    sqlx::query(
+        "UPDATE flow.shard SET lease_until = clock_timestamp() + interval '1 second' WHERE shard = $1",
+    )
+    .bind(first_shard)
+    .execute(pool)
+    .await?;
+    let guard = lock_shard(pool, first_shard).await?;
+    assert_eq!(
+        shard::renew_outcome(
+            pool,
+            &ShardLease { shard: first_shard, lease_no: first_no, owner: "stale-busy-owner".into() },
+            30_000,
+        )
+        .await?,
+        shard::RenewOutcome::Busy
+    );
+    assert!(driver.renew().await?);
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+    drop(guard);
+    assert!(!driver.renew().await?);
+    let first_live: bool = sqlx::query_scalar(
+        "SELECT COALESCE(lease_until > clock_timestamp(), false) FROM flow.shard WHERE shard = $1",
+    )
+    .bind(first_shard)
+    .fetch_one(pool)
+    .await?;
+    assert!(!first_live);
+    assert_eq!(
+        shard::renew_outcome(
+            pool,
+            &ShardLease { shard: second_shard, lease_no: second_no, owner: "stale-busy-owner".into() },
+            30_000,
+        )
+        .await?,
+        shard::RenewOutcome::Renewed
+    );
+    Ok(())
+}
