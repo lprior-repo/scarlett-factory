@@ -76,6 +76,7 @@ impl<'a, P: Policy> Drive<'a, P> {
                 Command::Start { scope, .. } => Some(*scope),
                 _ => None,
             })
+            .chain(active.acquiring.iter().map(|scope| ScopeId::new(*scope)))
             .collect();
         let turn = Turn {
             policy,
@@ -503,6 +504,7 @@ impl<P: Policy> Turn<'_, P> {
         self.save.scopes.clear();
         self.local.clear();
         active.spaces.clear();
+        active.acquiring.clear();
         if let Some(entry) = restart {
             let execution = u32::try_from(active.lease.execution)
                 .ok()

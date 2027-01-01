@@ -46,6 +46,7 @@ pub(super) struct Active {
     pub state: State,
     pub context: Value,
     pub spaces: BTreeMap<u32, (String, String)>,
+    pub acquiring: BTreeSet<u32>,
     pub records_since_snapshot: usize,
     pub bytes_since_snapshot: usize,
 }
@@ -562,6 +563,11 @@ impl Partition {
             return Ok(());
         }
         assert!(!save.records.is_empty());
+        for row in save.scopes.iter().filter(|row| row.state == "acquiring") {
+            let scope = u32::try_from(row.id)
+                .map_err(|_| sqlx::Error::Protocol("invalid workspace scope".into()))?;
+            active.acquiring.insert(scope);
+        }
         let record_count = i64::try_from(save.records.len())
             .map_err(|_| sqlx::Error::Protocol("workflow sequence overflow".into()))?;
         active.lease.next_seq = active

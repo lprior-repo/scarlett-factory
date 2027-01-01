@@ -83,7 +83,13 @@ impl<P: Policy> Turn<'_, P> {
     pub(super) fn release(&mut self, active: &mut Active, scope: ScopeId) -> Result<(), Error> {
         assert!(i32::try_from(scope.get()).is_ok());
         let id = scope_id(scope)?;
-        if self.acquiring.remove(&scope) {
+        let queued = self
+            .save
+            .scopes
+            .iter()
+            .any(|row| row.id == id && row.state == "acquiring");
+        if queued {
+            self.acquiring.remove(&scope);
             self.save
                 .scopes
                 .retain(|row| row.id != id || row.state != "acquiring");
@@ -129,6 +135,7 @@ impl<P: Policy> Turn<'_, P> {
     ) -> Result<(), Error> {
         assert!(i32::try_from(scope.get()).is_ok());
         self.acquiring.remove(&scope);
+        active.acquiring.remove(&scope.get());
         let deferred = self.admit_deferred(active, scope, event)?;
         if !deferred
             && matches!(event, Event::Acquired(_))
@@ -187,6 +194,7 @@ impl<P: Policy> Turn<'_, P> {
             .scopes
             .retain(|row| row.id != id || row.state != "acquiring");
         active.spaces.remove(&scope.get());
+        active.acquiring.remove(&scope.get());
         let (stranded, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
             .into_iter()
             .partition(|command| matches!(command, Command::Start { scope: pending, .. } if *pending == scope));

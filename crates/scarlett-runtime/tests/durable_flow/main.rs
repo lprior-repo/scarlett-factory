@@ -65,6 +65,7 @@ mod owner_later;
 mod owner_local;
 mod owner_lost;
 mod owner_notify;
+mod owner_acquire_inflight;
 mod owner_paid_acquire;
 mod owner_readmit;
 mod owner_receipt;
