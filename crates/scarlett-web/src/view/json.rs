@@ -43,28 +43,33 @@ fn offset_of(text: &str, line: usize, column: usize) -> usize {
         .take(line.saturating_sub(1))
         .map(str::len)
         .sum();
-    let mut offset = line_start
+    let wanted = line_start
         .saturating_add(column.saturating_sub(1))
         .min(text.len());
-    while !text.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
+    text.char_indices()
+        .map(|(index, _)| index)
+        .chain(std::iter::once(text.len()))
+        .take_while(|index| *index <= wanted)
+        .last()
+        .map_or(0, |index| index)
 }
 
 pub(crate) fn position_of(text: &str, offset: usize) -> (usize, usize) {
-    let before = &text[..offset.min(text.len())];
+    let before = text.get(..offset).map_or(text, |head| head);
     let line = before.matches('\n').count() + 1;
     let line_start = before.rfind('\n').map_or(0, |index| index + 1);
-    let column = before[line_start..].chars().count() + 1;
+    let column = before
+        .get(line_start..)
+        .map_or(0, |tail| tail.chars().count())
+        + 1;
     (line, column)
 }
 
 fn strip_position(message: &str) -> String {
-    match message.rfind(" at line ") {
-        Some(index) => message[..index].to_owned(),
-        None => message.to_owned(),
-    }
+    let end = message
+        .rfind(" at line ")
+        .map_or(message.len(), |index| index);
+    String::from(message.get(..end).map_or(message, |head| head))
 }
 
 #[component]
