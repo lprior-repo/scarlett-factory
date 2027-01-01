@@ -1,0 +1,354 @@
+use dioxus::prelude::*;
+use wasm_bindgen::JsCast;
+
+use super::api;
+use super::common::{
+    Direction, EmptyFilters, Notice, PageTitle, ResourceError, ScorerSort, focus, scorer_name,
+    sort_label, visible_scorers,
+};
+use super::{
+    EMPTY_NO_SCORERS, EMPTY_NO_SCORERS_HINT, SCORERS_DOCUMENTATION_URL, SHORTCUT_CREATE_KEY,
+    ScorersRoutes, TITLE_SCORERS,
+};
+
+fn list_url(
+    routes: &ScorersRoutes,
+    query: &str,
+    source: &str,
+    sort: ScorerSort,
+    direction: Direction,
+) -> String {
+    format!(
+        "{}{}",
+        routes.list(),
+        api::query(&[
+            ("q", query.to_owned()),
+            (
+                "source",
+                (source != "all")
+                    .then(|| source.to_owned())
+                    .unwrap_or_default()
+            ),
+            ("sort", sort.as_str().to_owned()),
+            ("dir", direction.as_str().to_owned()),
+        ])
+    )
+}
+
+fn typing_target(event: &Event<KeyboardData>) -> bool {
+    event
+        .data()
+        .downcast::<web_sys::Event>()
+        .and_then(|event| event.target())
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .is_some_and(|element| {
+            matches!(
+                element.tag_name().to_ascii_lowercase().as_str(),
+                "input" | "textarea" | "select"
+            ) || element.get_attribute("contenteditable").as_deref() == Some("true")
+        })
+}
+
+#[component]
+pub fn ScorersListPage(
+    project_id: String,
+    #[props(default)] q: Option<String>,
+    #[props(default)] source: Option<String>,
+    #[props(default)] sort: Option<String>,
+    #[props(default)] dir: Option<String>,
+) -> Element {
+    let routes = ScorersRoutes::new(project_id);
+    let load_project_id = routes.project_id.clone();
+    let query = q.unwrap_or_default();
+    let filter_routes = routes.clone();
+    let source = source
+        .filter(|source| matches!(source.as_str(), "code" | "stored" | "fs"))
+        .unwrap_or_else(|| "all".to_owned());
+    let filter_source = source.clone();
+    let sort = ScorerSort::parse(sort.as_deref()).unwrap_or_default();
+    let direction = if dir.as_deref() == Some("desc") {
+        Direction::Desc
+    } else {
+        Direction::Asc
+    };
+    let navigator = use_navigator();
+    let mut scorer_reload = use_signal(|| 0_u64);
+    let mut package_reload = use_signal(|| 0_u64);
+    let scorers = use_resource(move || {
+        let load_project_id = load_project_id.clone();
+        let _ = scorer_reload();
+        async move { api::list_scorers(&load_project_id).await }
+    });
+    let packages = use_resource(move || {
+        let _ = package_reload();
+        async move { api::system_packages().await }
+    });
+    let mut active_row = use_signal(|| 0_usize);
+    let create_path = routes.create();
+    let create_shortcut = create_path.clone();
+    let packages_enabled = packages.read().as_ref().and_then(|result| result.as_ref().ok()).is_some_and(|packages| packages.cms_enabled);
+    let rows = scorers
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map(|scorers| visible_scorers(scorers, &query, &source, sort, direction))
+        .unwrap_or_default();
+    let row_count = rows.len();
+    let has_filters = !query.is_empty() || source != "all";
+    let clear = {
+        let navigator = navigator.clone();
+        let routes = routes.clone();
+        move || {
+            active_row.set(0);
+            navigator.replace(list_url(&routes, "", "all", sort, direction));
+        }
+    };
+    let mut clear_button = clear.clone();
+    let clear_empty = clear.clone();
+    rsx! {
+        main {
+            class: "s15-page",
+            onkeydown: move |event: Event<KeyboardData>| {
+                if packages_enabled
+                    && event.key().to_string().eq_ignore_ascii_case(SHORTCUT_CREATE_KEY)
+                    && !typing_target(&event)
+                    && !event.modifiers().ctrl()
+                    && !event.modifiers().meta()
+                    && !event.modifiers().alt()
+                {
+                    event.prevent_default();
+                    navigator.push(create_shortcut.clone());
+                    return;
+                }
+                if typing_target(&event) || row_count == 0 {
+                    return;
+                }
+                let current = active_row();
+                let next = match event.key() {
+                    Key::ArrowDown => Some((current + 1).min(row_count - 1)),
+                    Key::ArrowUp => Some(current.saturating_sub(1)),
+                    Key::Home => Some(0),
+                    Key::End => Some(row_count - 1),
+                    Key::PageDown => Some((current + 10).min(row_count - 1)),
+                    Key::PageUp => Some(current.saturating_sub(10)),
+                    _ => None,
+                };
+                if let Some(next) = next {
+                    event.prevent_default();
+                    active_row.set(next);
+                    focus(&format!("s15-scorer-row-{next}"));
+                }
+            },
+            div { class: "s15-header",
+                PageTitle { id: "s15-title", title: TITLE_SCORERS.to_owned() }
+                if packages.read().as_ref().and_then(|result| result.as_ref().ok()).is_some_and(|packages| packages.cms_enabled) {
+                    Link {
+                        class: "s15-button s15-primary",
+                        to: routes.create(),
+                        title: "Create a scorer",
+                        aria_label: "New scorer",
+                        "New scorer"
+                    }
+                }
+            }
+            nav { class: "s15-breadcrumbs", aria_label: "Breadcrumb", Link { to: routes.list(), "Scorers" } }
+            if let Some(Err(error)) = packages.read().as_ref() {
+                div {
+                    Notice { message: format!("Failed to check scorer creation availability: {error}"), error: true }
+                    button { r#type: "button", onclick: move |_| package_reload += 1, "Retry" }
+                }
+            }
+            section { class: "s15-toolbar", aria_label: "Scorer filters",
+                label { r#for: "s15-search", "Search scorers" }
+                input {
+                    id: "s15-search",
+                    r#type: "search",
+                    placeholder: "Search by scorer name",
+                    value: query.clone(),
+                    oninput: move |event| {
+                        active_row.set(0);
+                        navigator.replace(list_url(&filter_routes, &event.value(), &filter_source, sort, direction));
+                    }
+                }
+                label { r#for: "s15-source", "Source" }
+                select {
+                    id: "s15-source",
+                    aria_label: "Source",
+                    value: source.clone(),
+                    onchange: move |event| {
+                        active_row.set(0);
+                        navigator.replace(list_url(&routes, &query, &event.value(), sort, direction));
+                    },
+                    option { value: "all", "All sources" }
+                    option { value: "code", "Code" }
+                    option { value: "stored", "Stored" }
+                }
+                if has_filters {
+                    button { r#type: "button", aria_label: "Clear filters", title: "Clear filters", onclick: move |_| clear_button(), "Clear filters" }
+                }
+            }
+            match &*scorers.read() {
+                None => rsx! { ScorersSkeleton {} },
+                Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "scorers", onretry: move |_| scorer_reload += 1 } },
+                Some(Ok(scorers)) if scorers.is_empty() => rsx! {
+                    section { class: "s15-state",
+                        h2 { "{EMPTY_NO_SCORERS}" }
+                        p { "{EMPTY_NO_SCORERS_HINT}" }
+                        a { href: SCORERS_DOCUMENTATION_URL, target: "_blank", rel: "noreferrer", "Scorers documentation" }
+                    }
+                },
+                Some(Ok(_)) if rows.is_empty() => rsx! { EmptyFilters { onclear: clear_empty } },
+                Some(Ok(_)) => rsx! { ScorerTable { rows, sort, direction, routes: routes.clone(), active_row, query: query.clone(), source: source.clone() } },
+            }
+        }
+    }
+}
+
+#[component]
+fn ScorersSkeleton() -> Element {
+    rsx! {
+        div { class: "s15-table s15-skeleton", role: "status", aria_label: "Loading scorers",
+            span { "Loading scorers…" }
+            span { "Loading scorers…" }
+            span { "Loading scorers…" }
+        }
+    }
+}
+
+#[component]
+fn ScorerTable(
+    rows: Vec<(String, super::models::ScorerEntry)>,
+    sort: ScorerSort,
+    direction: Direction,
+    routes: ScorersRoutes,
+    active_row: Signal<usize>,
+    query: String,
+    source: String,
+) -> Element {
+    let navigator = use_navigator();
+    rsx! {
+        div { class: "s15-table-scroll",
+            div { class: "s15-table s15-scorer-table", role: "table", aria_label: "Scorers",
+                div { class: "s15-table-row s15-table-head", role: "row",
+                    SortButton { label: "Name", column: ScorerSort::Name, sort, direction, routes: routes.clone(), query: query.clone(), source: source.clone() }
+                    span { role: "columnheader", "Description" }
+                    SortButton { label: "Source", column: ScorerSort::Source, sort, direction, routes: routes.clone(), query: query.clone(), source: source.clone() }
+                    SortButton { label: "Agents", column: ScorerSort::Agents, sort, direction, routes: routes.clone(), query: query.clone(), source: source.clone() }
+                    SortButton { label: "Workflows", column: ScorerSort::Workflows, sort, direction, routes: routes.clone(), query, source }
+                }
+                for (index, (id, scorer)) in rows.iter().cloned().enumerate() {
+                    a {
+                        key: "{id}",
+                        id: "s15-scorer-row-{index}",
+                        class: "s15-table-row",
+                        role: "row",
+                        href: routes.detail(&id),
+                        tabindex: if active_row() == index { 0 } else { -1 },
+                        onclick: {
+                            let routes = routes.clone();
+                            move |event| {
+                            if event.modifiers().ctrl() || event.modifiers().meta() || event.modifiers().shift() || event.modifiers().alt() {
+                                return;
+                            }
+                            event.prevent_default();
+                            navigator.push(routes.detail(&id));
+                            }
+                        },
+                        onfocus: move |_| active_row.set(index),
+                        span { role: "cell",
+                            "{scorer_name(&id, &scorer)}"
+                            if scorer.scorer.config.scorer_type.as_deref() == Some("trajectory") {
+                                span { class: "s15-badge s15-trajectory", "trajectory" }
+                            }
+                        }
+                        span { role: "cell", "{scorer.scorer.config.description}" }
+                        span { role: "cell", span { class: "s15-badge", "{scorer.source}" } }
+                        span { role: "cell", "{scorer_count_label(scorer.agent_ids.len())}" }
+                        span { role: "cell", "{scorer_count_label(scorer.workflow_ids.len())}" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn SortButton(
+    label: &'static str,
+    column: ScorerSort,
+    sort: ScorerSort,
+    direction: Direction,
+    routes: ScorersRoutes,
+    query: String,
+    source: String,
+) -> Element {
+    let navigator = use_navigator();
+    let next_direction = if sort == column {
+        direction.toggle()
+    } else {
+        Direction::Asc
+    };
+    rsx! {
+        button {
+            r#type: "button",
+            role: "columnheader",
+            aria_label: sort_label(label, column, Some(sort), direction),
+            onclick: move |_| {
+                navigator.replace(list_url(&routes, &query, &source, column, next_direction));
+            },
+            "{label}"
+        }
+    }
+}
+
+fn scorer_count_label(count: usize) -> String {
+    if count == 0 {
+        String::new()
+    } else {
+        count.to_string()
+    }
+}
+
+fn parse_list_query(query: &str) -> (String, String) {
+    let mut search = String::new();
+    let mut source = "all".to_owned();
+    for (key, value) in urlencoded(query) {
+        match key.as_str() {
+            "q" => search = value,
+            "source" => source = value,
+            _ => {}
+        }
+    }
+    (search, source)
+}
+
+fn urlencoded(query: &str) -> Vec<(String, String)> {
+    query
+        .trim_start_matches('?')
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (decode(key), decode(value))
+        })
+        .collect()
+}
+
+fn decode(value: &str) -> String {
+    percent_encoding::percent_decode_str(&value.replace('+', " "))
+        .decode_utf8_lossy()
+        .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_query_round_trip_preserves_filters() {
+        assert_eq!(
+            parse_list_query("?q=tone+judge&source=stored"),
+            ("tone judge".to_owned(), "stored".to_owned())
+        );
+    }
+}
