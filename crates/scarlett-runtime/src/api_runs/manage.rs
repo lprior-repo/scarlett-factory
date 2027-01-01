@@ -27,9 +27,10 @@ async fn lock(
     run: Uuid,
 ) -> Result<Locked, ApiRunError> {
     let row = sqlx::query(
-        "SELECT m.title, m.parent_run, m.archived_at, f.status
+        "SELECT m.title, m.parent_run, m.archived_at,
+                CASE WHEN m.control_status <> '' THEN m.control_status ELSE f.status END AS status
          FROM public.scarlett_api_runs m
-         JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
+         LEFT JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
          WHERE m.org = $1 AND m.project_id = $2 AND m.run_id = $3
          FOR UPDATE OF m",
     )
@@ -39,12 +40,18 @@ async fn lock(
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ApiRunError::NotFound)?;
-    let status = from_flow(&row.try_get::<String, _>("status")?)?;
+    let status = row.try_get::<Option<String>, _>("status")?;
+    let terminal = match status.as_deref() {
+        None | Some("") | Some("submitted") | Some("pending") | Some("runnable") => false,
+        Some("paused") => false,
+        Some("failed" | "dead" | "succeeded") => true,
+        Some(status) => from_flow(status)?.is_terminal(),
+    };
     Ok(Locked {
         title: row.try_get("title")?,
         parent: row.try_get("parent_run")?,
         archived_at: row.try_get("archived_at")?,
-        terminal: status.is_terminal(),
+        terminal,
     })
 }
 
