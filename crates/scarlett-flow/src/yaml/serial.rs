@@ -122,11 +122,11 @@ fn check_node_budget(
 }
 
 fn pick_plan(name: &str, nodes: &Fields, ordinal: &mut usize) -> Result<Plan, String> {
-    assert!(*ordinal <= MAX_GRAPH_NODES);
     let mut plan = None;
-    for _ in 0..=MAX_GRAPH_NODES {
-        assert!(*ordinal < MAX_GRAPH_NODES);
-        *ordinal += 1;
+    for _ in 0..MAX_GRAPH_NODES {
+        *ordinal = ordinal
+            .checked_add(1)
+            .ok_or_else(|| format!("{name}: serial for_each name collision"))?;
         let candidate = Plan::new(*ordinal);
         if !candidate.collides(nodes) {
             plan = Some(candidate);
@@ -134,7 +134,7 @@ fn pick_plan(name: &str, nodes: &Fields, ordinal: &mut usize) -> Result<Plan, St
         }
     }
     let Some(plan) = plan else {
-        return Err(format!("{name}: serial for_each name collision"));
+        return Err("serial for_each name collision".into());
     };
     Ok(plan)
 }
@@ -241,12 +241,13 @@ fn redirect(
     ordinary: bool,
     remaining: usize,
 ) -> Result<(), &'static str> {
-    assert!(remaining > 0);
     let mut stack: Vec<(&mut Value, bool, usize)> = Vec::with_capacity(64);
     stack.push((value, ordinary, remaining));
     let mut steps = 0usize;
     while let Some((value, ordinary, remaining)) = stack.pop() {
-        assert!(steps < MAX_ROUTE_STEPS);
+        if steps >= MAX_ROUTE_STEPS {
+            return Err("route nesting too large");
+        }
         steps += 1;
         let next = remaining.checked_sub(1).ok_or("route nesting too deep")?;
         match value {
@@ -266,8 +267,6 @@ fn redirect(
 }
 
 fn positive(value: Option<&Value>, field: &str) -> Result<u32, String> {
-    assert!(value.is_some());
-    assert!(!field.is_empty());
     value
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
@@ -309,13 +308,14 @@ fn expand(
         advance,
         limit,
         calls,
-    });
-    Ok(())
+    })
 }
 
 fn validate_each_keys(each: &Fields) -> Result<(), String> {
     for key in each.keys() {
-        assert!(!key.is_empty());
+        if key.is_empty() {
+            return Err("unsupported serial for_each key: empty".into());
+        }
         if !matches!(key.as_str(), "items" | "parallel" | "max_iterations") {
             return Err(format!("unsupported serial for_each key: {key}"));
         }
@@ -483,7 +483,7 @@ fn set_budget(fields: &mut Fields, budget: u32) {
 }
 
 impl Header<'_> {
-    fn install(&mut self, state: HeaderState) {
+    fn install(&mut self, state: HeaderState) -> Result<(), String> {
         let HeaderState {
             state,
             advance,
@@ -494,7 +494,7 @@ impl Header<'_> {
         let visits = calls
             .checked_mul(limit)
             .and_then(|v| v.checked_add(calls))
-            .unwrap_or(u32::MAX);
+            .ok_or("serial for_each header budget overflow")?;
         set_budget(self.head, visits);
         set_budget(self.result, calls);
         self.seed.insert("config".to_owned(), Value::Object(state));
@@ -507,6 +507,7 @@ impl Header<'_> {
         self.result
             .insert("config".to_owned(), Value::from("${{ inputs[0] }}"));
         self.push_generated();
+        Ok(())
     }
 
     fn install_head(&mut self, limit: u32) {
@@ -533,13 +534,29 @@ impl Header<'_> {
         } else {
             "success()"
         };
+        let arm = json!({
+            "when": when,
+            "to": self.plan.head,
+            "back": true,
+            "map": advance
+        });
+        if self.body.get("tolerates_failure") != Some(&Value::Bool(true)) {
+            self.body.insert("next".to_owned(), arm);
+            return;
+        }
+        let failed = advance.replacen(
+            "concat(input.results, [output])",
+            "concat(input.results, [{status: 'failure', output: output}])",
+            1,
+        );
         self.body.insert(
-            "next".to_owned(),
+            "select".into(),
             json!({
-                "when": when,
-                "to": self.plan.head,
-                "back": true,
-                "map": advance
+                "fallthrough": "error",
+                "arms": [
+                    arm,
+                    {"when": "failure()", "to": self.plan.head, "back": true, "map": failed}
+                ]
             }),
         );
     }
@@ -587,12 +604,13 @@ fn push_binding_fields<'a>(stack: &mut Vec<(&'a mut Value, usize)>, fields: &'a 
 
 impl Bindings {
     fn render(&mut self, value: &mut Value, remaining: usize) -> Result<(), &'static str> {
-        assert!(remaining > 0);
         let mut stack: Vec<(&mut Value, usize)> = Vec::with_capacity(64);
         stack.push((value, remaining));
         let mut steps = 0usize;
         while let Some((value, remaining)) = stack.pop() {
-            assert!(steps < MAX_ROUTE_STEPS);
+            if steps >= MAX_ROUTE_STEPS {
+                return Err("binding nesting too large");
+            }
             steps += 1;
             let next = remaining.checked_sub(1).ok_or("binding nesting too deep")?;
             match value {
@@ -610,7 +628,6 @@ impl Bindings {
     }
 
     fn rewrite(&mut self, text: &mut String, raw: bool, seed: bool) {
-        assert!(text.len() <= 1 << 20);
         let bytes = text.as_bytes();
         let mut cursor = 0;
         let mut copied = 0;
