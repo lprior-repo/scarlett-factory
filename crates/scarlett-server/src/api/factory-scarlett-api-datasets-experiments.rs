@@ -1184,8 +1184,8 @@ pub(super) async fn submit_result(
             item_id,
             ExperimentResultDefaults {
                 item_version: dataset_version.map_or(0, |version| version),
-                organization_id,
-                project_id,
+                organization_id.clone(),
+                project_id.clone(),
                 item_input,
                 item_ground_truth,
                 item_metadata,
@@ -1193,8 +1193,17 @@ pub(super) async fn submit_result(
             },
         )
         .await?;
+        if let Some(scores) = body.get("scores").and_then(Value::as_array) {
+            for score in scores {
+                let Some(scorer_id) = score.get("scorerId").and_then(Value::as_str) else { continue };
+                let score_value = score.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+                let id = format!("expscore:{experiment_id}:{item_id}:{}:{scorer_id}", body.get("attempt").and_then(Value::as_i64).unwrap_or(0));
+                sqlx::query(r#"INSERT INTO public.scarlett_scorers ("id","userId","organizationId","scorerId","entityId","entityType","runId",scorer,score,input,output,entity,source,"createdAt","updatedAt","createdAtZ","updatedAtZ") VALUES ($1,'local',$2,$3,$4,'EXTERNAL',$5,'{}'::jsonb,$6,'{}'::jsonb,'{}'::jsonb,'{}'::jsonb,'TEST',now(),now(),now(),now()) ON CONFLICT ("id") DO UPDATE SET score=EXCLUDED.score"#).bind(&id).bind(organization_id.clone().unwrap_or_default()).bind(scorer_id).bind(item_id).bind(experiment_id).bind(score_value).execute(&mut *transaction).await?;
+            }
+        }
+        let wrapped = json!({"result": result, "scoreFailures": []});
         transaction.commit().await?;
-        Ok(native_json(StatusCode::OK, result, &headers))
+        Ok(native_json(StatusCode::OK, wrapped, &headers))
     }
     .await;
     match outcome {
