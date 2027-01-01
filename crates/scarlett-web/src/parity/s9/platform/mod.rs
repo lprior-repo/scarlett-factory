@@ -1,0 +1,145 @@
+mod administration;
+mod catalog;
+mod live_events;
+mod overview;
+
+use std::sync::Arc;
+
+use super::{AccessContext, api::PlatformClient};
+
+pub use administration::{
+    integrations_screen, monitoring_screen, sandboxes_screen, security_screen, server_screen,
+    storage_screen,
+};
+pub use catalog::models_screen;
+pub use live_events::live_events_screen;
+pub use overview::{settings_index, v2_settings_placeholder};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NavItem {
+    pub name: &'static str,
+    pub href: &'static str,
+    pub description: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NavSection {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub items: &'static [NavItem],
+}
+
+pub const GENERAL: &[NavItem] = &[
+    NavItem {
+        name: "Models",
+        href: "/settings/models",
+        description: "LLM providers and credentials.",
+    },
+    NavItem {
+        name: "Integrations",
+        href: "/settings/integrations",
+        description: "Slack, GitHub, and other services.",
+    },
+    NavItem {
+        name: "Sandboxes",
+        href: "/settings/sandboxes",
+        description: "Where workflow stages execute.",
+    },
+];
+pub const WORKFLOWS: &[NavItem] = &[
+    NavItem {
+        name: "Environments",
+        href: "/settings/environments",
+        description: "Server-managed runtime definitions for runs.",
+    },
+    NavItem {
+        name: "MCP servers",
+        href: "/settings/mcps",
+        description: "Server-managed MCP servers you can enable by name in workflows.",
+    },
+    NavItem {
+        name: "Variables",
+        href: "/settings/variables",
+        description: "Non-sensitive values for run config interpolation.",
+    },
+    NavItem {
+        name: "Secrets",
+        href: "/settings/secrets",
+        description: "Write-only values for workflow runs.",
+    },
+];
+pub const ADMINISTRATION: &[NavItem] = &[
+    NavItem {
+        name: "Server",
+        href: "/settings/server",
+        description: "URLs, listen address, scheduler.",
+    },
+    NavItem {
+        name: "Security",
+        href: "/settings/security",
+        description: "Authentication methods and access.",
+    },
+    NavItem {
+        name: "Storage",
+        href: "/settings/storage",
+        description: "Database, runs, and artifacts.",
+    },
+    NavItem {
+        name: "Monitoring",
+        href: "/settings/monitoring",
+        description: "CPU, memory, disk, concurrency.",
+    },
+];
+pub const DIAGNOSTICS: &[NavItem] = &[NavItem {
+    name: "Live Events",
+    href: "/settings/live-events",
+    description: "Real-time event stream.",
+}];
+pub const NAV_SECTIONS: &[NavSection] = &[
+    NavSection {
+        key: "general",
+        label: "General",
+        items: GENERAL,
+    },
+    NavSection {
+        key: "workflows",
+        label: "Workflows",
+        items: WORKFLOWS,
+    },
+    NavSection {
+        key: "administration",
+        label: "Administration",
+        items: ADMINISTRATION,
+    },
+    NavSection {
+        key: "diagnostics",
+        label: "",
+        items: DIAGNOSTICS,
+    },
+];
+
+pub fn project_path(access: &AccessContext, suffix: &str) -> String {
+    let project = access.project_id.as_deref().unwrap_or("");
+    format!("/factories/{project}{suffix}")
+}
+
+pub fn client_scope(client: Arc<dyn PlatformClient>) -> Arc<dyn PlatformClient> {
+    client
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_navigation_has_all_twelve_upstream_cards() {
+        let cards = NAV_SECTIONS
+            .iter()
+            .flat_map(|section| section.items)
+            .collect::<Vec<_>>();
+        assert_eq!(cards.len(), 12);
+        assert_eq!(cards[0].description, "LLM providers and credentials.");
+        assert_eq!(cards[11].name, "Live Events");
+        assert_eq!(NAV_SECTIONS[3].label, "");
+    }
+}
