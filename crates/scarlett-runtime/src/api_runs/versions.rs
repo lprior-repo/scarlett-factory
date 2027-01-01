@@ -62,6 +62,8 @@ pub enum VersionError {
     DependencyInvalid(WorkflowVersionId),
     #[error("workflow dependency closure contains a cycle at `{0}`")]
     DependencyCycle(WorkflowVersionId),
+    #[error("workflow version `{0}` collides with different stored content")]
+    VersionCollision(WorkflowVersionId),
     #[error("workflow dependency closure exceeds 512 versions")]
     DependencyClosureTooLarge,
     #[error("workflow version `{0}` was not found")]
@@ -131,9 +133,7 @@ impl TryFrom<&[u8]> for WorkflowVersionId {
     type Error = VersionError;
 
     fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        let bytes: [u8; 32] = value
-            .try_into()
-            .map_err(|_| VersionError::InvalidId)?;
+        let bytes: [u8; 32] = value.try_into().map_err(|_| VersionError::InvalidId)?;
         Ok(Self(bytes))
     }
 }
@@ -189,8 +189,8 @@ impl WorkflowVersion {
             line: error.line,
             column: error.column,
         })?;
-        let bytes = serde_json::to_vec(self)
-            .map_err(|error| VersionError::Invalid(error.to_string()))?;
+        let bytes =
+            serde_json::to_vec(self).map_err(|error| VersionError::Invalid(error.to_string()))?;
         if bytes.len() > MAX_VERSION_BYTES {
             return Err(VersionError::TooLarge(bytes.len()));
         }
@@ -199,7 +199,8 @@ impl WorkflowVersion {
 
     #[must_use]
     pub fn id(&self) -> Result<WorkflowVersionId, VersionError> {
-        self.validate().map(|bytes| WorkflowVersionId::from_bytes(&bytes))
+        self.validate()
+            .map(|bytes| WorkflowVersionId::from_bytes(&bytes))
     }
 }
 
@@ -211,7 +212,9 @@ fn validate_path(path: &str) -> Result<(), VersionError> {
         || path.contains('\\')
         || path.contains('\0')
     {
-        return Err(VersionError::Invalid(format!("invalid workflow path `{path}`")));
+        return Err(VersionError::Invalid(format!(
+            "invalid workflow path `{path}`"
+        )));
     }
     let components: Vec<_> = path.split('/').collect();
     if components.len() > MAX_PATH_COMPONENTS
@@ -219,17 +222,19 @@ fn validate_path(path: &str) -> Result<(), VersionError> {
             .iter()
             .any(|part| part.is_empty() || *part == "." || *part == "..")
     {
-        return Err(VersionError::Invalid(format!("invalid workflow path `{path}`")));
+        return Err(VersionError::Invalid(format!(
+            "invalid workflow path `{path}`"
+        )));
     }
     Ok(())
 }
 
 fn is_dot(path: &str, source: &str) -> bool {
-    let extension_dot = path
-        .rsplit_once('.')
-        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("fabro")
+    let extension_dot = path.rsplit_once('.').is_some_and(|(_, extension)| {
+        extension.eq_ignore_ascii_case("fabro")
             || extension.eq_ignore_ascii_case("dot")
-            || extension.eq_ignore_ascii_case("gv"));
+            || extension.eq_ignore_ascii_case("gv")
+    });
     let trimmed = source.trim_start();
     extension_dot
         || trimmed.starts_with("digraph ")
@@ -260,7 +265,10 @@ pub fn workflow_name(entrypoint: &str, source: &str) -> String {
         entrypoint
             .rsplit('/')
             .next()
-            .and_then(|file| file.rsplit_once('.').map_or(Some(file), |(stem, _)| Some(stem)))
+            .and_then(|file| {
+                file.rsplit_once('.')
+                    .map_or(Some(file), |(stem, _)| Some(stem))
+            })
             .unwrap_or(entrypoint)
             .to_owned()
     })
@@ -299,25 +307,47 @@ pub async fn create(
     let source = &version.files[&version.entrypoint];
     let name = workflow_name(&version.entrypoint, source);
     let slug = workflow_slug(&name);
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO public.scarlett_api_workflow_versions
          (org, project_id, workflow_version_id, entrypoint, workflow_name, workflow_slug, canonical_bytes, dependencies)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (org, project_id, workflow_version_id) DO NOTHING",
+         ON CONFLICT (org, project_id, workflow_version_id) DO NOTHING
+         RETURNING workflow_version_id",
     )
     .bind(scope.org())
     .bind(scope.project())
     .bind(id.as_bytes().as_slice())
     .bind(&version.entrypoint)
-    .bind(name)
-    .bind(slug)
+    .bind(&name)
+    .bind(&slug)
     .bind(&canonical)
     .bind(serde_json::to_value(&version.workflow_dependencies).map_err(|error| {
         VersionError::Invalid(error.to_string())
     })?)
-    .execute(pool)
+    .fetch_optional(pool)
     .await?;
-    get(pool, scope, id).await
+    let stored = get(pool, scope, id).await?;
+    if inserted.is_none() {
+        ensure_same_content(&stored, &version.entrypoint, &name, &slug, &canonical)?;
+    }
+    Ok(stored)
+}
+
+fn ensure_same_content(
+    stored: &StoredVersion,
+    entrypoint: &str,
+    name: &str,
+    slug: &str,
+    canonical: &[u8],
+) -> Result<(), VersionError> {
+    if stored.entrypoint != entrypoint
+        || stored.name != name
+        || stored.slug != slug
+        || stored.canonical_bytes != canonical
+    {
+        return Err(VersionError::VersionCollision(stored.id));
+    }
+    Ok(())
 }
 
 async fn validate_dependencies(
@@ -325,32 +355,71 @@ async fn validate_dependencies(
     scope: &ProjectScope,
     version: &WorkflowVersion,
 ) -> Result<(), VersionError> {
+    let mut closure = BTreeMap::new();
     let mut pending: Vec<_> = version.workflow_dependencies.values().copied().collect();
-    let mut visited = BTreeSet::new();
     while let Some(id) = pending.pop() {
-        if !visited.insert(id) {
+        if closure.contains_key(&id) {
             continue;
         }
-        if visited.len() > MAX_DEPENDENCIES {
+        if closure.len() >= MAX_DEPENDENCIES {
             return Err(VersionError::DependencyClosureTooLarge);
         }
-        let stored = get(pool, scope, id)
-            .await
-            .map_err(|error| match error {
-                VersionError::NotFound(_) => VersionError::DependencyNotFound(id),
-                other => other,
-            })?;
+        let stored = get(pool, scope, id).await.map_err(|error| match error {
+            VersionError::NotFound(_) => VersionError::DependencyNotFound(id),
+            other => other,
+        })?;
         let dependency: WorkflowVersion = serde_json::from_slice(&stored.canonical_bytes)
             .map_err(|_| VersionError::DependencyInvalid(id))?;
         dependency
             .validate()
             .map_err(|_| VersionError::DependencyInvalid(id))?;
-        if dependency.workflow_dependencies.values().any(|child| *child == id) {
-            return Err(VersionError::DependencyCycle(id));
-        }
-        pending.extend(dependency.workflow_dependencies.values().copied());
+        let children: BTreeSet<_> = dependency.workflow_dependencies.values().copied().collect();
+        pending.extend(children.iter().copied());
+        closure.insert(id, children);
+    }
+    if let Some(id) = dependency_cycle(&closure) {
+        return Err(VersionError::DependencyCycle(id));
     }
     Ok(())
+}
+
+fn dependency_cycle(
+    closure: &BTreeMap<WorkflowVersionId, BTreeSet<WorkflowVersionId>>,
+) -> Option<WorkflowVersionId> {
+    let mut finished = BTreeSet::new();
+    for root in closure.keys() {
+        if finished.contains(root) {
+            continue;
+        }
+        let mut active = BTreeSet::new();
+        let mut stack = vec![(*root, false)];
+        while let Some((id, exiting)) = stack.pop() {
+            if exiting {
+                active.remove(&id);
+                finished.insert(id);
+                continue;
+            }
+            if finished.contains(&id) {
+                continue;
+            }
+            if !active.insert(id) {
+                return Some(id);
+            }
+            stack.push((id, true));
+            if let Some(children) = closure.get(&id) {
+                for child in children.iter().rev() {
+                    if finished.contains(child) {
+                        continue;
+                    }
+                    if active.contains(child) {
+                        return Some(child);
+                    }
+                    stack.push((*child, false));
+                }
+            }
+        }
+    }
+    None
 }
 
 pub async fn get(
@@ -409,7 +478,9 @@ fn decode(row: sqlx::postgres::PgRow) -> Result<StoredVersion, VersionError> {
         name: row.try_get("workflow_name")?,
         slug: row.try_get("workflow_slug")?,
         canonical_bytes: row.try_get("canonical_bytes")?,
-        dependencies: row.try_get::<sqlx::types::Json<BTreeMap<String, WorkflowVersionId>>, _>("dependencies")?.0,
+        dependencies: row
+            .try_get::<sqlx::types::Json<BTreeMap<String, WorkflowVersionId>>, _>("dependencies")?
+            .0,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -423,7 +494,7 @@ mod tests {
 
     use super::*;
 
-    const YAML: &str = "name: example\nentry: start\nnodes:\n  start: {step: noop, config: {}}\n";
+    const YAML: &str = "version: scarlett/v1\nname: example\nwhen:\n  manual: {}\nsteps:\n  - id: start\n    step: noop\n";
     static MIGRATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     async fn pool() -> PgPool {
@@ -434,10 +505,12 @@ mod tests {
             .connect(&url)
             .await
             .unwrap();
-        sqlx::raw_sql(include_str!("../../../../migrations/0120-api-workflow-versions.sql"))
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../../../migrations/0120-api-workflow-versions.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
         drop(_migration);
         pool
     }
@@ -522,5 +595,76 @@ mod tests {
             .collect();
         assert_eq!(versions[0].id, versions[1].id);
         assert_eq!(list(&pool, &scope, 10, 0).await.unwrap().len(), 1);
+    }
+
+    fn id(byte: u8) -> WorkflowVersionId {
+        WorkflowVersionId::from_bytes(&[byte])
+    }
+
+    #[test]
+    fn detects_cycles_anywhere_in_the_dependency_closure() {
+        let acyclic = BTreeMap::from([
+            (id(1), BTreeSet::from([id(2), id(3)])),
+            (id(2), BTreeSet::from([id(3)])),
+            (id(3), BTreeSet::new()),
+        ]);
+        assert_eq!(dependency_cycle(&acyclic), None);
+        let direct = BTreeMap::from([(id(1), BTreeSet::from([id(1)]))]);
+        assert_eq!(dependency_cycle(&direct), Some(id(1)));
+        let indirect = BTreeMap::from([
+            (id(1), BTreeSet::from([id(2)])),
+            (id(2), BTreeSet::from([id(3)])),
+            (id(3), BTreeSet::from([id(1)])),
+        ]);
+        assert_eq!(dependency_cycle(&indirect), Some(id(1)));
+        let converging = BTreeMap::from([
+            (id(1), BTreeSet::from([id(2), id(3)])),
+            (id(2), BTreeSet::from([id(4)])),
+            (id(3), BTreeSet::from([id(4)])),
+            (id(4), BTreeSet::new()),
+        ]);
+        assert_eq!(dependency_cycle(&converging), None);
+        assert_eq!(dependency_cycle(&BTreeMap::new()), None);
+    }
+
+    #[test]
+    fn rejects_a_version_id_that_collides_with_different_content() {
+        let version = version(YAML);
+        let canonical = version.validate().unwrap();
+        let stored = StoredVersion {
+            id: id(9),
+            entrypoint: version.entrypoint.clone(),
+            name: workflow_name(&version.entrypoint, YAML),
+            slug: workflow_slug("example"),
+            canonical_bytes: canonical.clone(),
+            dependencies: BTreeMap::new(),
+            created_at: 0,
+        };
+        assert!(
+            ensure_same_content(
+                &stored,
+                &version.entrypoint,
+                &stored.name,
+                &stored.slug,
+                &canonical
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            ensure_same_content(&stored, "other.yaml", &stored.name, &stored.slug, &canonical),
+            Err(VersionError::VersionCollision(id)) if id == stored.id
+        ));
+        assert!(matches!(
+            ensure_same_content(&stored, &version.entrypoint, &stored.name, &stored.slug, b"other"),
+            Err(VersionError::VersionCollision(id)) if id == stored.id
+        ));
+    }
+
+    #[test]
+    fn accepts_scarlett_v1_step_workflows() {
+        let created = version(YAML);
+        assert!(created.validate().is_ok());
+        assert_eq!(workflow_name(&created.entrypoint, YAML), "example");
+        assert_eq!(workflow_slug("Example Workflow"), "example-workflow");
     }
 }
