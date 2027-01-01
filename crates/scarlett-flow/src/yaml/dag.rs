@@ -129,6 +129,7 @@ impl Dag {
                 return Err(at.error(path, "use needs to specify DAG edges"));
             }
         }
+        policy::reject_unsupported(&fields).map_err(|e| at.error(path, e))?;
         let had_needs = fields.contains_key("needs");
         let rejoin = std::mem::take(&mut self.rejoin) && !had_needs;
         let needs = match fields.remove("needs") {
@@ -187,7 +188,7 @@ impl Dag {
                 .get_mut(name)
                 .and_then(Value::as_object_mut)
                 .ok_or("dependency must refer to an earlier step")?;
-            let guarded = policy::fallible(parent);
+            let guarded = policy::guarded(parent);
             let routes = parent
                 .entry("parallel")
                 .or_insert_with(|| Value::Array(Vec::new()));

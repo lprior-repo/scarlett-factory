@@ -590,3 +590,120 @@ fn failed_together_branch_stops_later_steps_with_and_without_finish() -> TestRes
     assert_unhandled_failure("together", true, &ran, &["left_after", "after", "end"])?;
     assert_unhandled_failure("together", false, &ran, &["left_after", "after"])
 }
+
+fn flow_with(middle: &str, with_finish: bool) -> String {
+    let tail = if with_finish { FINISH } else { "" };
+    format!(
+        "version: scarlett/v1\nsteps:\n  - id: seed\n    set: {{output: base, value: '20'}}\n{middle}  - id: after\n    set: {{output: total, value: '$base + 22'}}\n{tail}"
+    )
+}
+
+fn fails_bad(name: &str, _: u32, _: Option<u64>) -> Outcome {
+    if name == "bad" {
+        Outcome::new(Status::Failure, json!({"code": 1}))
+    } else {
+        Outcome::new(Status::Success, json!("fine"))
+    }
+}
+
+fn assert_continues(middle: &str, with_finish: bool, label: &str) -> TestResult {
+    let (run, checked) = drive(&flow_with(middle, with_finish), fails_bad)?;
+    let started: Vec<&str> = run.started.iter().map(|(name, _)| name.as_str()).collect();
+    assert!(started.contains(&"after"), "{label} finish={with_finish}: {started:?}");
+    let Some((status, never)) = run.finish.clone() else {
+        return Err("run did not finish".into());
+    };
+    assert_eq!(status, RunStatus::Success, "{label} finish={with_finish}: {never:?}");
+    assert_eq!(output(&run, &checked, "after"), Some(json!(42)));
+    assert_replays(&run, &checked)
+}
+
+#[test]
+fn a_step_skipped_by_if_lets_the_next_step_run_with_and_without_finish() -> TestResult {
+    for middle in [
+        "  - id: opt\n    run: echo\n    if: 'false'\n",
+        "  - id: opt\n    step: noop\n    config: '${{ nodes.seed.output + 1 }}'\n    if: 'false'\n",
+    ] {
+        assert_continues(middle, true, middle)?;
+        assert_continues(middle, false, middle)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn tolerates_failure_lets_the_workflow_continue_with_and_without_finish() -> TestResult {
+    let middle = "  - id: bad\n    run: work\n    tolerates_failure: true\n";
+    assert_continues(middle, true, "tolerates_failure")?;
+    assert_continues(middle, false, "tolerates_failure")
+}
+
+#[test]
+fn tolerates_failure_with_an_on_error_handler_keeps_the_guarded_edge() -> TestResult {
+    let middle = "  - id: bad\n    run: work\n    tolerates_failure: true\n    on_error:\n      - id: handler\n        set: {output: handled, value: '1'}\n";
+    let (run, _) = drive(&flow_with(middle, true), fails_bad)?;
+    let started: Vec<&str> = run.started.iter().map(|(name, _)| name.as_str()).collect();
+    assert!(started.contains(&"handler"), "{started:?}");
+    assert!(started.contains(&"after"), "{started:?}");
+    Ok(())
+}
+
+#[test]
+fn retry_timeout_and_on_error_are_rejected_on_steps_that_are_not_actions() {
+    for extra in [
+        "retry: {attempts: 2}",
+        "timeout: 1s",
+        "on_error: [{id: h, run: x}]",
+    ] {
+        for step in [
+            format!("  - id: plain\n    step: noop\n    {extra}\n"),
+            format!("  - id: plain\n    {extra}\n"),
+        ] {
+            let error = rejected(&flow_with(&step, false));
+            assert!(
+                error.to_string().contains("apply only to run or engine steps"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn choose_workflows_name_themselves_when_rejecting_policies() {
+    let source = "version: scarlett/v1\nsteps:\n  - id: seed\n    run: x\n    retry: {attempts: 2}\n  - id: pick\n    choose:\n      - when: 'true'\n        steps:\n          - id: end\n            finish: {result: seed}\n";
+    let error = rejected(source);
+    assert!(error.to_string().contains("in workflows that use choose"), "{error}");
+}
+
+#[test]
+fn a_handler_cannot_start_with_ask() {
+    let middle = "  - id: bad\n    run: work\n    on_error:\n      - id: question\n        ask: {question: why, output: reply}\n";
+    let error = rejected(&flow_with(middle, false));
+    assert!(error.to_string().contains("handler steps cannot declare"), "{error}");
+    assert!(error.to_string().contains("ask"), "{error}");
+}
+
+#[test]
+fn references_to_fan_out_copies_literal_hash_names_and_spliced_nodes_are_accepted() -> TestResult {
+    let sources = [
+        "nodes:\n  a:\n    step: noop\n    for_each: {items: '[1]'}\n    next: body\n  body: {step: noop}\n  c:\n    step: noop\n    config: \"${{ nodes['body#0'].output }}\"\n",
+        "nodes:\n  a: {step: noop}\n  'a#1': {step: noop}\n  c:\n    step: noop\n    config: \"${{ nodes['a#1'].output }}\"\n",
+        "nodes:\n  a: {step: noop, splice: append}\n  c:\n    step: noop\n    config: ${{ nodes.added.output }}\n",
+    ];
+    for source in sources {
+        yaml::load(source).map_err(|error| format!("{error}\n{source}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failing_set_before_choose_stops_the_steps_after_it() -> TestResult {
+    let source = "version: scarlett/v1\nsteps:\n  - id: seed\n    set: {output: base, value: '20'}\n  - id: bad\n    set: {output: broken, value: '1 / 0'}\n  - id: after\n    set: {output: total, value: '$base + 22'}\n  - id: pick\n    choose:\n      branches:\n        - when: '$total > 1'\n          steps:\n            - id: high\n              set: {output: code, value: '3'}\n            - id: finish_high\n              finish: {result: code}\n      otherwise: fallback\n  - id: fallback\n    set: {output: other, value: '1'}\n  - id: done\n    finish: {result: other}\n";
+    let (run, _) = drive_with(source, always_fail, true)?;
+    let started: Vec<&str> = run.started.iter().map(|(name, _)| name.as_str()).collect();
+    assert!(!started.contains(&"after"), "{started:?}");
+    let Some((status, _)) = run.finish.clone() else {
+        return Err("run did not finish".into());
+    };
+    assert_eq!(status, RunStatus::Failed);
+    Ok(())
+}

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::expr::{self, Expr};
-use crate::graph::Graph;
+use crate::graph::{Graph, Permission};
 use crate::ids::NodeId;
 
 use super::Issue;
@@ -16,15 +16,15 @@ const CODE: &str = "UnknownNodeReference";
 pub(super) fn inspect(graph: &Graph, errors: &mut Vec<Issue>) {
     assert!(graph.nodes.len() <= MAX_VISITS);
     let names: BTreeSet<&str> = graph.nodes.iter().map(|node| node.name.as_str()).collect();
-    let fanouts: BTreeSet<&str> = graph
+    let copied = copied_names(graph);
+    let open = graph
         .nodes
         .iter()
-        .filter(|node| node.fanout.is_some())
-        .map(|node| node.name.as_str())
-        .collect();
+        .any(|node| node.splice != Permission::Deny);
     let known = Known {
         names: &names,
-        fanouts: &fanouts,
+        copied: &copied,
+        open,
     };
     for (index, node) in graph.nodes.iter().enumerate() {
         let id = match u32::try_from(index) {
@@ -131,16 +131,44 @@ fn expression_end(text: &str, body: usize) -> Option<usize> {
     None
 }
 
+fn copied_names(graph: &Graph) -> BTreeSet<&str> {
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut pending: Vec<usize> = Vec::new();
+    for (index, node) in graph.nodes.iter().enumerate() {
+        if node.fanout.is_some() && seen.insert(index) {
+            pending.push(index);
+        }
+    }
+    while let Some(current) = pending.pop() {
+        for edge in graph.edges.iter().filter(|edge| edge.from.as_usize() == current) {
+            if seen.insert(edge.to.as_usize()) {
+                pending.push(edge.to.as_usize());
+            }
+        }
+    }
+    graph
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| seen.contains(index))
+        .map(|(_, node)| node.name.as_str())
+        .collect()
+}
+
 struct Known<'a> {
     names: &'a BTreeSet<&'a str>,
-    fanouts: &'a BTreeSet<&'a str>,
+    copied: &'a BTreeSet<&'a str>,
+    open: bool,
 }
 
 impl Known<'_> {
     fn missing(&self, name: &str) -> bool {
-        match name.split_once('#') {
-            Some((base, _)) => !self.fanouts.contains(base),
-            None => !self.names.contains(name),
+        if self.open || self.names.contains(name) {
+            return false;
+        }
+        match name.rsplit_once('#') {
+            Some((base, _)) => !self.copied.contains(base),
+            None => true,
         }
     }
 }

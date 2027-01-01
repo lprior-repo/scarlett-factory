@@ -7,14 +7,33 @@ pub(super) const MAX_RETRY_ATTEMPTS: u64 = 100;
 pub(super) const MAX_HANDLER_STEPS: usize = 64;
 
 const FAILED: &str = "status == 'failure' || status == 'timed_out'";
-const SUCCEEDED: &str = "status == 'success' || status == 'partial_success'";
-const FORBIDDEN_MESSAGE: &str = "handler steps cannot declare needs, on_error, finish, together, choose, for_each, splice, retry or timeout";
-const FORBIDDEN_IN_HANDLER: [&str; 9] = [
-    "needs", "on_error", "finish", "together", "choose", "for_each", "splice", "retry", "timeout",
+const SUCCEEDED: &str =
+    "status == 'success' || status == 'partial_success' || status == 'skipped'";
+const FORBIDDEN_MESSAGE: &str = "handler steps cannot declare needs, on_error, finish, ask, together, choose, for_each, splice, retry or timeout";
+const FORBIDDEN_IN_HANDLER: [&str; 10] = [
+    "needs", "on_error", "finish", "ask", "together", "choose", "for_each", "splice", "retry", "timeout",
 ];
 
 pub(super) struct Policy {
     pub handler: Option<Vec<Value>>,
+}
+
+pub(super) fn action_step(fields: &Fields) -> bool {
+    fields.contains_key("run")
+        || fields
+            .get("step")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind != "noop")
+}
+
+pub(super) fn reject_unsupported(fields: &Fields) -> Result<(), &'static str> {
+    let declared = ["retry", "timeout", "on_error"]
+        .iter()
+        .any(|key| fields.contains_key(*key));
+    if declared && !action_step(fields) {
+        return Err("retry, timeout and on_error apply only to run or engine steps, not to noop, set, finish, ask or bare steps");
+    }
+    Ok(())
 }
 
 pub(super) fn take(fields: &mut Fields) -> Result<Policy, &'static str> {
@@ -45,6 +64,22 @@ pub(super) fn take(fields: &mut Fields) -> Result<Policy, &'static str> {
     Ok(Policy {
         handler: Some(steps),
     })
+}
+
+pub(super) fn guarded(fields: &Fields) -> bool {
+    fallible(fields) && (!tolerated(fields) || has_handler(fields))
+}
+
+fn has_handler(fields: &Fields) -> bool {
+    fields
+        .get("parallel")
+        .and_then(Value::as_array)
+        .and_then(|routes| routes.first())
+        .is_some_and(|route| route.get("map").is_some())
+}
+
+fn tolerated(fields: &Fields) -> bool {
+    fields.get("tolerates_failure").and_then(Value::as_bool) == Some(true)
 }
 
 pub(super) fn fallible(fields: &Fields) -> bool {
@@ -148,6 +183,11 @@ pub(super) fn attach(
         .and_then(Value::as_array_mut)
         .and_then(|routes| routes.first_mut())
         .ok_or_else(|| at.error(path, "invalid route"))?;
+    if let Value::String(target) = edge {
+        let mut arm = Fields::new();
+        arm.insert("to".into(), Value::from(target.as_str()));
+        *edge = Value::Object(arm);
+    }
     let Value::Object(arm) = edge else {
         return Err(at.error(path, "invalid route"));
     };
