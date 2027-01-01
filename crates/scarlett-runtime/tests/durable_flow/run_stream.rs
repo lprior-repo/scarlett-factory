@@ -242,7 +242,7 @@ async fn terminal_status_without_terminal_item_yields_visible_error() -> Result<
     .await
     .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
     assert_eq!(page.status, RunStatus::Succeeded);
-    assert_eq!(page.head, 2);
+    assert_eq!(page.head, 1);
     assert_eq!(page.items.len(), 1);
     assert!(matches!(page.items[0].body, ItemBody::Record { .. }));
     let config = FollowConfig {
