@@ -10,6 +10,7 @@ use crate::pg::native_database::connect_options;
 pub mod awakeable;
 pub mod budget;
 pub mod codec;
+pub mod delete;
 mod effects;
 pub mod expiry;
 pub mod group;
