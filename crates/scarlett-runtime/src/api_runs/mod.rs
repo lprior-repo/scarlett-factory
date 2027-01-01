@@ -3,6 +3,7 @@ mod legacy;
 mod manage;
 mod status;
 mod store;
+mod timing;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -20,6 +21,7 @@ pub use store::{
     GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL,
     get, list, list_workflow, run_exists, source, start,
 };
+pub use timing::{RunTiming, timing};
 
 pub const PAGE_MAX: usize = 100;
 pub const MAX_ORG_BYTES: usize = 256;
