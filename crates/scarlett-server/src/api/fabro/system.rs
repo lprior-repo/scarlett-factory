@@ -23,8 +23,10 @@ mod settings;
 mod vault;
 
 pub use model::*;
-pub use resources::{CpuSample, CgroupMemory, DiskSample, HostResources, MemorySample, ResourceSampler};
-pub use runs::{PrunePlan, RunRecord, RunStatus, RunStore, SystemRunStore};
+pub use resources::{
+    CgroupMemory, CpuSample, DiskSample, HostResources, MemorySample, ResourceSampler,
+};
+pub use runs::{ParentScopeHeld, PrunePlan, RunRecord, RunStatus, RunStore, SystemRunStore};
 pub use settings::*;
 pub use vault::{SecretNameLookup, VaultNameLookup, VaultNameSnapshot};
 
@@ -51,7 +53,9 @@ impl SystemError {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Conflict(_) => StatusCode::CONFLICT,
-            Self::Store(_) | Self::Vault(_) | Self::Resources(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Store(_) | Self::Vault(_) | Self::Resources(_) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         }
     }
 }
@@ -98,12 +102,18 @@ impl SystemState {
         errors: Arc<dyn ErrorEncoder>,
         started_at: Instant,
     ) -> Self {
-        Self { runs, settings, vault, resources, authorization, errors, started_at }
+        Self {
+            runs,
+            settings,
+            vault,
+            resources,
+            authorization,
+            errors,
+            started_at,
+        }
     }
 }
 
-/// Process start used for uptime reporting, captured once at server init rather than
-/// when each SystemState value is constructed.
 pub fn process_started_at() -> Instant {
     static STARTED_AT: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
     *STARTED_AT
@@ -116,7 +126,10 @@ pub struct RequestScope {
 }
 
 pub trait RequestAuthorization: Send + Sync {
-    fn authorize<'a>(&'a self, headers: &'a HeaderMap) -> Pin<Box<dyn Future<Output = Result<RequestScope, SystemError>> + Send + 'a>>;
+    fn authorize<'a>(
+        &'a self,
+        headers: &'a HeaderMap,
+    ) -> Pin<Box<dyn Future<Output = Result<RequestScope, SystemError>> + Send + 'a>>;
 }
 
 #[derive(Clone)]
@@ -127,7 +140,9 @@ impl AuthorizedScope {
         if self.0.host_global_allowed {
             Ok(())
         } else {
-            Err(SystemError::Forbidden("host-global system data requires an unrestricted principal".to_owned()))
+            Err(SystemError::Forbidden(
+                "host-global system data requires an unrestricted principal".to_owned(),
+            ))
         }
     }
 
@@ -150,13 +165,41 @@ pub struct Operation {
 }
 
 pub const OPERATIONS: [Operation; 7] = [
-    Operation { method: RouteMethod::Get, path: "/api/v1/settings", operation_id: "retrieveServerSettings" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/system/info", operation_id: "getSystemInfo" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/system/integrations", operation_id: "getSystemIntegrations" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/system/resources", operation_id: "getSystemResources" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/system/df", operation_id: "getSystemDiskUsage" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/system/repair/runs", operation_id: "getSystemRepairRuns" },
-    Operation { method: RouteMethod::Post, path: "/api/v1/system/prune/runs", operation_id: "pruneRuns" },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/settings",
+        operation_id: "retrieveServerSettings",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/system/info",
+        operation_id: "getSystemInfo",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/system/integrations",
+        operation_id: "getSystemIntegrations",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/system/resources",
+        operation_id: "getSystemResources",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/system/df",
+        operation_id: "getSystemDiskUsage",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/system/repair/runs",
+        operation_id: "getSystemRepairRuns",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/system/prune/runs",
+        operation_id: "pruneRuns",
+    },
 ];
 
 fn routes(state: SystemState) -> Router {
@@ -190,21 +233,32 @@ fn error_response(state: &SystemState, error: &SystemError, headers: &HeaderMap)
     state.errors.encode(error, headers)
 }
 
-async fn get_server_settings(State(state): State<SystemState>, scope: axum::Extension<AuthorizedScope>, headers: HeaderMap) -> Response {
+async fn get_server_settings(
+    State(state): State<SystemState>,
+    scope: axum::Extension<AuthorizedScope>,
+    headers: HeaderMap,
+) -> Response {
     match scope.require_host_global() {
         Ok(()) => Json(state.settings.settings().redacted()).into_response(),
         Err(error) => error_response(&state, &error, &headers),
     }
 }
 
-async fn get_system_info(State(state): State<SystemState>, scope: axum::Extension<AuthorizedScope>, headers: HeaderMap) -> Response {
+async fn get_system_info(
+    State(state): State<SystemState>,
+    scope: axum::Extension<AuthorizedScope>,
+    headers: HeaderMap,
+) -> Response {
     match system_info(&state, &scope).await {
         Ok(body) => Json(body).into_response(),
         Err(error) => error_response(&state, &error, &headers),
     }
 }
 
-async fn system_info(state: &SystemState, scope: &AuthorizedScope) -> Result<SystemInfoResponse, SystemError> {
+async fn system_info(
+    state: &SystemState,
+    scope: &AuthorizedScope,
+) -> Result<SystemInfoResponse, SystemError> {
     scope.require_host_global()?;
     let settings = state.settings.settings();
     let counts = state.runs.counts(scope.project_id()).await?;
@@ -224,40 +278,63 @@ async fn system_info(state: &SystemState, scope: &AuthorizedScope) -> Result<Sys
     })
 }
 
-async fn get_system_integrations(State(state): State<SystemState>, scope: axum::Extension<AuthorizedScope>, headers: HeaderMap) -> Response {
+async fn get_system_integrations(
+    State(state): State<SystemState>,
+    scope: axum::Extension<AuthorizedScope>,
+    headers: HeaderMap,
+) -> Response {
     match integrations(&state, &scope).await {
         Ok(body) => Json(body).into_response(),
         Err(error) => error_response(&state, &error, &headers),
     }
 }
 
-async fn integrations(state: &SystemState, scope: &AuthorizedScope) -> Result<SystemIntegrationsResponse, SystemError> {
+async fn integrations(
+    state: &SystemState,
+    scope: &AuthorizedScope,
+) -> Result<SystemIntegrationsResponse, SystemError> {
     scope.require_host_global()?;
     let settings = state.settings.settings();
-    let vault = state.vault.snapshot().await.map_err(|_| SystemError::Vault("secret store operation failed".to_owned()))?;
+    let vault = state
+        .vault
+        .snapshot()
+        .await
+        .map_err(|_| SystemError::Vault("secret store operation failed".to_owned()))?;
     let github = vault::github_status(&settings.server.integrations.github, &vault);
     let slack = vault::slack_status(&settings.server.integrations.slack, &vault);
-    Ok(SystemIntegrationsResponse { data: vec![github, slack] })
+    Ok(SystemIntegrationsResponse {
+        data: vec![github, slack],
+    })
 }
 
-async fn get_system_resources(State(state): State<SystemState>, scope: axum::Extension<AuthorizedScope>, headers: HeaderMap) -> Response {
+async fn get_system_resources(
+    State(state): State<SystemState>,
+    scope: axum::Extension<AuthorizedScope>,
+    headers: HeaderMap,
+) -> Response {
     match resources_response(&state, &scope).await {
         Ok(body) => Json(body).into_response(),
         Err(error) => error_response(&state, &error, &headers),
     }
 }
 
-async fn resources_response(state: &SystemState, scope: &AuthorizedScope) -> Result<SystemResourcesResponse, SystemError> {
+async fn resources_response(
+    state: &SystemState,
+    scope: &AuthorizedScope,
+) -> Result<SystemResourcesResponse, SystemError> {
     scope.require_host_global()?;
     let settings = state.settings.settings();
     let storage_root = settings.server.storage.root;
-    // D7: fabro_managed_bytes/reclaimable are host-global across ALL projects (O2);
-    // only the per-project df endpoint (O4) and info counts (O1) are project-scoped.
-    let (managed_bytes, reclaimable_bytes) = state.resources.managed_usage(state.runs.as_ref(), &storage_root).await?;
+    let (managed_bytes, reclaimable_bytes) = state
+        .resources
+        .managed_usage(state.runs.as_ref(), &storage_root)
+        .await?;
     let sampler = state.resources.clone();
-    tokio::task::spawn_blocking(move || sampler.sample(&storage_root, managed_bytes, reclaimable_bytes))
-        .await
-        .map_err(|error| SystemError::Resources(error.to_string()))?
+    tokio::task::spawn_blocking(move || {
+        sampler.sample(&storage_root, managed_bytes, reclaimable_bytes)
+    })
+    .await
+    .map_err(|error| SystemError::Resources(error.to_string()))?
 }
 
 #[derive(Debug, Deserialize)]
@@ -278,35 +355,79 @@ async fn get_system_df(
     }
 }
 
-async fn disk_usage(store: &dyn RunStore, project_id: &str, verbose: bool) -> Result<DiskUsageResponse, SystemError> {
+async fn disk_usage(
+    store: &dyn RunStore,
+    project_id: &str,
+    verbose: bool,
+) -> Result<DiskUsageResponse, SystemError> {
     summarize_disk_usage(store.list(project_id).await?, verbose)
 }
 
-/// Host-global disk usage across every project, used by the resources endpoint.
 pub async fn host_disk_usage(store: &dyn RunStore) -> Result<DiskUsageResponse, SystemError> {
     summarize_disk_usage(store.list_all().await?, false)
 }
 
-fn summarize_disk_usage(mut records: Vec<RunRecord>, verbose: bool) -> Result<DiskUsageResponse, SystemError> {
-    records.sort_by(|left, right| right.started_at.cmp(&left.started_at).then_with(|| right.id.cmp(&left.id)));
-    let runs = records.iter().map(|record| {
-        DiskUsageRunRow {
+fn summarize_disk_usage(
+    mut records: Vec<RunRecord>,
+    verbose: bool,
+) -> Result<DiskUsageResponse, SystemError> {
+    records.sort_by(|left, right| {
+        right
+            .started_at
+            .cmp(&left.started_at)
+            .then_with(|| right.id.cmp(&left.id))
+    });
+    let runs = records
+        .iter()
+        .map(|record| DiskUsageRunRow {
             run_id: record.id.clone(),
             workflow_name: record.workflow_name.clone(),
             status: record.status.as_str().to_owned(),
-            start_time: record.started_at.map(|time| time.to_rfc3339()).unwrap_or_default(),
+            start_time: record
+                .started_at
+                .map(|time| time.to_rfc3339())
+                .unwrap_or_default(),
             size_bytes: saturating_i64(record.size_bytes),
             reclaimable: !record.status.is_active(),
-        }
-    }).collect::<Vec<_>>();
+        })
+        .collect::<Vec<_>>();
     let active = runs.iter().filter(|run| !run.reclaimable).count();
-    let size = runs.iter().try_fold(0_u64, |total, run| total.checked_add(run.size_bytes.max(0) as u64)).ok_or_else(|| SystemError::Store("run size overflow".to_owned()))?;
-    let reclaimable = runs.iter().filter(|run| run.reclaimable).try_fold(0_u64, |total, run| total.checked_add(run.size_bytes.max(0) as u64)).ok_or_else(|| SystemError::Store("run size overflow".to_owned()))?;
+    let size = runs
+        .iter()
+        .try_fold(0_u64, |total, run| {
+            total.checked_add(run.size_bytes.max(0) as u64)
+        })
+        .ok_or_else(|| SystemError::Store("run size overflow".to_owned()))?;
+    let reclaimable = runs
+        .iter()
+        .filter(|run| run.reclaimable)
+        .try_fold(0_u64, |total, run| {
+            total.checked_add(run.size_bytes.max(0) as u64)
+        })
+        .ok_or_else(|| SystemError::Store("run size overflow".to_owned()))?;
     Ok(DiskUsageResponse {
         summary: vec![
-            DiskUsageSummaryRow { kind: "runs", count: Some(saturating_i64(runs.len())), active: Some(saturating_i64(active)), size_bytes: saturating_i64(size), reclaimable_bytes: Some(saturating_i64(reclaimable)) },
-            DiskUsageSummaryRow { kind: "logs", count: Some(0), active: None, size_bytes: 0, reclaimable_bytes: Some(0) },
-            DiskUsageSummaryRow { kind: "other", count: None, active: None, size_bytes: 0, reclaimable_bytes: Some(0) },
+            DiskUsageSummaryRow {
+                kind: "runs",
+                count: Some(saturating_i64(runs.len())),
+                active: Some(saturating_i64(active)),
+                size_bytes: saturating_i64(size),
+                reclaimable_bytes: Some(saturating_i64(reclaimable)),
+            },
+            DiskUsageSummaryRow {
+                kind: "logs",
+                count: Some(0),
+                active: None,
+                size_bytes: 0,
+                reclaimable_bytes: Some(0),
+            },
+            DiskUsageSummaryRow {
+                kind: "other",
+                count: None,
+                active: None,
+                size_bytes: 0,
+                reclaimable_bytes: Some(0),
+            },
         ],
         total_size_bytes: saturating_i64(size),
         total_reclaimable_bytes: saturating_i64(reclaimable),
@@ -315,7 +436,11 @@ fn summarize_disk_usage(mut records: Vec<RunRecord>, verbose: bool) -> Result<Di
 }
 
 async fn get_system_repair_runs() -> Response {
-    Json(SystemRepairRunsResponse { runs: Vec::new(), total_count: 0 }).into_response()
+    Json(SystemRepairRunsResponse {
+        runs: Vec::new(),
+        total_count: 0,
+    })
+    .into_response()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -336,14 +461,23 @@ fn default_dry_run() -> bool {
     true
 }
 
-async fn prune_runs(State(state): State<SystemState>, scope: axum::Extension<AuthorizedScope>, headers: HeaderMap, Json(body): Json<PruneRunsRequest>) -> Response {
+async fn prune_runs(
+    State(state): State<SystemState>,
+    scope: axum::Extension<AuthorizedScope>,
+    headers: HeaderMap,
+    Json(body): Json<PruneRunsRequest>,
+) -> Response {
     match prune(&state, &scope, &body).await {
         Ok(body) => Json(body).into_response(),
         Err(error) => error_response(&state, &error, &headers),
     }
 }
 
-async fn prune(state: &SystemState, scope: &AuthorizedScope, request: &PruneRunsRequest) -> Result<PruneRunsResponse, SystemError> {
+async fn prune(
+    state: &SystemState,
+    scope: &AuthorizedScope,
+    request: &PruneRunsRequest,
+) -> Result<PruneRunsResponse, SystemError> {
     let now = Utc::now();
     let plan = runs::plan_prune(state.runs.as_ref(), scope.project_id(), request, now).await?;
     if request.dry_run {
@@ -380,5 +514,11 @@ where
     i64: TryFrom<T>,
     T: PartialOrd + From<u8> + Copy,
 {
-    i64::try_from(value).unwrap_or_else(|_| if value < T::from(0) { i64::MIN } else { i64::MAX })
+    i64::try_from(value).unwrap_or_else(|_| {
+        if value < T::from(0) {
+            i64::MIN
+        } else {
+            i64::MAX
+        }
+    })
 }

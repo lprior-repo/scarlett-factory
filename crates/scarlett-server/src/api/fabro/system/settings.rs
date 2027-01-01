@@ -111,8 +111,15 @@ pub struct ServerArtifactsSettings {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ObjectStoreSettings {
-    Local { root: String },
-    S3 { bucket: String, region: String, endpoint: Option<String>, path_style: bool },
+    Local {
+        root: String,
+    },
+    S3 {
+        bucket: String,
+        region: String,
+        endpoint: Option<String>,
+        path_style: bool,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
@@ -166,7 +173,10 @@ pub struct SlackIntegrationSettings {
 
 impl Default for SlackIntegrationSettings {
     fn default() -> Self {
-        Self { enabled: true, default_channel: None }
+        Self {
+            enabled: true,
+            default_channel: None,
+        }
     }
 }
 

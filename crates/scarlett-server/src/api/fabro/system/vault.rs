@@ -2,11 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 
-use crate::api::fabro::system::settings::{GithubIntegrationSettings, GithubIntegrationStrategy, SlackIntegrationSettings};
+use crate::api::fabro::system::settings::{
+    GithubIntegrationSettings, GithubIntegrationStrategy, SlackIntegrationSettings,
+};
 use crate::api::fabro::system::{SystemError, SystemIntegrationStatus};
 
 pub trait SecretNameLookup: Send + Sync {
-    fn snapshot(&self) -> Pin<Box<dyn Future<Output = Result<VaultNameSnapshot, SystemError>> + Send + '_>>;
+    fn snapshot(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Result<VaultNameSnapshot, SystemError>> + Send + '_>>;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -45,36 +49,53 @@ pub struct VaultNameLookup {
 
 impl Default for VaultNameLookup {
     fn default() -> Self {
-        Self { snapshot: Ok(VaultNameSnapshot::default()) }
+        Self {
+            snapshot: Ok(VaultNameSnapshot::default()),
+        }
     }
 }
 
 impl VaultNameLookup {
     pub fn from_names(names: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self { snapshot: Ok(VaultNameSnapshot::from_names(names)) }
+        Self {
+            snapshot: Ok(VaultNameSnapshot::from_names(names)),
+        }
     }
 
     pub fn from_presence(entries: impl IntoIterator<Item = (impl Into<String>, bool)>) -> Self {
-        Self { snapshot: Ok(VaultNameSnapshot::from_presence(entries)) }
+        Self {
+            snapshot: Ok(VaultNameSnapshot::from_presence(entries)),
+        }
     }
 
     pub fn failing(message: impl Into<String>) -> Self {
-        Self { snapshot: Err(message.into()) }
+        Self {
+            snapshot: Err(message.into()),
+        }
     }
 }
 
 impl SecretNameLookup for VaultNameLookup {
-    fn snapshot(&self) -> Pin<Box<dyn Future<Output = Result<VaultNameSnapshot, SystemError>> + Send + '_>> {
+    fn snapshot(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Result<VaultNameSnapshot, SystemError>> + Send + '_>> {
         Box::pin(async move { self.snapshot.clone().map_err(SystemError::Vault) })
     }
 }
 
-pub fn github_status(settings: &GithubIntegrationSettings, vault: &VaultNameSnapshot) -> SystemIntegrationStatus {
+pub fn github_status(
+    settings: &GithubIntegrationSettings,
+    vault: &VaultNameSnapshot,
+) -> SystemIntegrationStatus {
     let mut metadata = BTreeMap::new();
-    metadata.insert("strategy".to_owned(), match settings.strategy {
-        GithubIntegrationStrategy::Token => "token",
-        GithubIntegrationStrategy::App => "app",
-    }.to_owned());
+    metadata.insert(
+        "strategy".to_owned(),
+        match settings.strategy {
+            GithubIntegrationStrategy::Token => "token",
+            GithubIntegrationStrategy::App => "app",
+        }
+        .to_owned(),
+    );
     if let Some(slug) = &settings.slug {
         metadata.insert("slug".to_owned(), slug.clone());
     }
@@ -107,10 +128,24 @@ pub fn github_status(settings: &GithubIntegrationSettings, vault: &VaultNameSnap
     }
     missing_credentials.sort();
     let configured = missing_credentials.is_empty();
-    status("github", true, configured, if configured { "configured" } else { "missing_credentials" }, missing_credentials, metadata)
+    status(
+        "github",
+        true,
+        configured,
+        if configured {
+            "configured"
+        } else {
+            "missing_credentials"
+        },
+        missing_credentials,
+        metadata,
+    )
 }
 
-pub fn slack_status(settings: &SlackIntegrationSettings, vault: &VaultNameSnapshot) -> SystemIntegrationStatus {
+pub fn slack_status(
+    settings: &SlackIntegrationSettings,
+    vault: &VaultNameSnapshot,
+) -> SystemIntegrationStatus {
     let mut metadata = BTreeMap::new();
     if let Some(channel) = &settings.default_channel {
         metadata.insert("default_channel".to_owned(), channel.clone());
@@ -125,9 +160,35 @@ pub fn slack_status(settings: &SlackIntegrationSettings, vault: &VaultNameSnapsh
         .collect::<Vec<_>>();
     missing_credentials.sort();
     let configured = missing_credentials.is_empty();
-    status("slack", true, configured, if configured { "configured" } else { "missing_credentials" }, missing_credentials, metadata)
+    status(
+        "slack",
+        true,
+        configured,
+        if configured {
+            "configured"
+        } else {
+            "missing_credentials"
+        },
+        missing_credentials,
+        metadata,
+    )
 }
 
-fn status(provider: &'static str, enabled: bool, configured: bool, state: &'static str, missing_credentials: Vec<String>, metadata: BTreeMap<String, String>) -> SystemIntegrationStatus {
-    SystemIntegrationStatus { provider, enabled, configured, status: state, missing_credentials, connection: None, metadata }
+fn status(
+    provider: &'static str,
+    enabled: bool,
+    configured: bool,
+    state: &'static str,
+    missing_credentials: Vec<String>,
+    metadata: BTreeMap<String, String>,
+) -> SystemIntegrationStatus {
+    SystemIntegrationStatus {
+        provider,
+        enabled,
+        configured,
+        status: state,
+        missing_credentials,
+        connection: None,
+        metadata,
+    }
 }
