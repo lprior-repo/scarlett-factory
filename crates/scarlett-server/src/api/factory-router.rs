@@ -31,8 +31,6 @@ mod api_background_task_routes;
 mod api_builder_routes;
 #[path = "factory-api-data-routes.rs"]
 mod api_data_routes;
-#[path = "factory-api-discovery-routes.rs"]
-mod api_discovery_routes;
 #[path = "factory-api-mcp-routes.rs"]
 mod api_mcp_routes;
 #[path = "factory-api-memory-routes.rs"]
@@ -989,7 +987,7 @@ pub(super) fn router_with_provider_registry(
     let routes = Router::new()
         .merge(verification::routes())
         .merge(api_root_routes::router())
-        .merge(api_discovery_routes::router())
+        .merge(super::parity::mastra::ma01::router())
         .merge(agent_api_routes::router())
         .merge(api_auth_routes::router())
         .merge(api_background_task_routes::stream_router())

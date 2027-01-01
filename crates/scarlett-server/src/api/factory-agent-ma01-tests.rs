@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use tower::ServiceExt as _;
 
-use super::LIGHT_PATH;
-use crate::units::factory_scarlett_api_agents::ma01_routes;
+const LIGHT_PATH: &str = "/api/agents/list/light";
 
 struct Fixture {
     pool: sqlx::PgPool,
@@ -39,16 +38,11 @@ fn router(fx: &Fixture) -> Router {
         tokio::sync::watch::channel(false).1,
     );
     crate::units::router(
-        storage.clone(),
+        storage,
         Arc::default(),
         Arc::new(tokio::sync::Notify::new()),
         crate::units::Original::Disabled,
         runtime,
-    )
-    .merge(
-        ma01_routes::router()
-            .layer(axum::Extension(storage))
-            .with_state::<()>(crate::units::Original::Disabled),
     )
 }
 

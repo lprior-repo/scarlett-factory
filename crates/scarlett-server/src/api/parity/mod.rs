@@ -272,7 +272,7 @@ mod tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Mastra)
                 .count(),
-            80
+            79
         );
         assert_eq!(
             OPERATIONS
@@ -287,7 +287,7 @@ mod tests {
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            2
+            3
         );
         let keys = OPERATIONS
             .iter()
@@ -351,14 +351,14 @@ mod tests {
         assert_eq!(existing.status(), StatusCode::IM_A_TEAPOT);
         let mastra = app
             .clone()
-            .oneshot(local_request(Method::GET, "/api/agents/list/light"))
+            .oneshot(local_request(Method::GET, "/api/knowledge"))
             .await?;
         assert_eq!(mastra.status(), StatusCode::NOT_IMPLEMENTED);
         let body = axum::body::to_bytes(mastra.into_body(), 4096).await?;
         let body: serde_json::Value = serde_json::from_slice(&body)?;
         assert_eq!(body["error"], "Not implemented");
-        assert_eq!(body["operation"], "LIST_AGENTS_LIGHT_ROUTE");
-        assert_eq!(body["slice"], "MA01");
+        assert_eq!(body["operation"], "LIST_KNOWLEDGE_ROUTE");
+        assert_eq!(body["slice"], "MA08");
         let fabro = app
             .oneshot(local_request(Method::GET, "/api/v1/runs"))
             .await?;

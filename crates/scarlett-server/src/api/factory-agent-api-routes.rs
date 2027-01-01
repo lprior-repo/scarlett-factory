@@ -8,26 +8,6 @@ use super::*;
 pub(super) fn router() -> Router<Original> {
     Router::new()
         .route(
-            "/api/agents/{agent_id}/model",
-            post(factory_scarlett_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/model/reset",
-            post(factory_scarlett_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/models/reorder",
-            post(factory_scarlett_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/models/{model_config_id}",
-            post(factory_scarlett_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/clone",
-            post(factory_scarlett_api_stored_agents::clone_agent),
-        )
-        .route(
             "/api/agents/{agent_id}/threads/{thread_id}/objective",
             any(factory_route_registry::fallback)
                 .get(agent_reads::objective)
@@ -48,34 +28,6 @@ pub(super) fn router() -> Router<Original> {
         .route(
             "/api/agents/{agent_id}/browser/stream-ticket",
             post(browser::ticket),
-        )
-        .route(
-            "/api/agents/providers",
-            any(factory_scarlett_api_agents::list_agent_providers),
-        )
-        .route(
-            "/api/agents/{agent_id}/instructions/enhance",
-            any(factory_scarlett_api_agents::enhance_instructions),
-        )
-        .route(
-            "/api/agents/{agent_id}",
-            any(factory_scarlett_api_agents::get_agent),
-        )
-        .route(
-            "/api/agents/{agent_id}/plans/file",
-            any(factory_scarlett_api_agents::get_agent_plan),
-        )
-        .route(
-            "/api/agents/{agent_id}/skills/{skill_name}",
-            any(factory_scarlett_api_agents::get_agent_skill),
-        )
-        .route(
-            "/api/agents/{agent_id}/tools/{tool_id}",
-            any(factory_scarlett_api_agents::get_agent_tool),
-        )
-        .route(
-            "/api/agents/{agent_id}/tools/{tool_id}/execute",
-            any(factory_scarlett_api_agents::execute_agent_tool),
         )
         .route(
             "/api/agents/{agent_id}/voice/listener",

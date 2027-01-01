@@ -54,6 +54,35 @@ fn effective<'a>(selection: Option<&'a Selection>, agent: &'a Value) -> Option<(
     ))
 }
 
+fn candidates(selection: Option<&Selection>, agent: &Value) -> Vec<String> {
+    if let Some(model) = selection.and_then(|s| s.model.clone()) {
+        return vec![model];
+    }
+    let list = selection
+        .and_then(|s| s.list.as_ref())
+        .or_else(|| agent.get("modelList"))
+        .and_then(Value::as_array)
+        .filter(|entries| !entries.is_empty());
+    match list {
+        Some(entries) => entries
+            .iter()
+            .filter(|entry| entry["enabled"] != false)
+            .filter_map(|entry| {
+                let model = entry.get("model").unwrap_or(entry);
+                Some(format!(
+                    "{}/{}",
+                    model["provider"].as_str()?,
+                    model["modelId"].as_str()?
+                ))
+            })
+            .collect(),
+        None => effective(selection, agent)
+            .map(|(provider, id)| format!("{provider}/{id}"))
+            .into_iter()
+            .collect(),
+    }
+}
+
 fn project(selection: Option<&Selection>, agent: &mut Value) {
     if let Some((provider, id)) = effective(selection, agent) {
         let (provider, id) = (json!(provider), json!(id));
@@ -186,6 +215,14 @@ impl Selections {
         };
         let selection = map.as_ref().and_then(|map| current(map, id, agent));
         Ok(effective(selection, agent).map(|(provider, id)| format!("{provider}/{id}")))
+    }
+    pub(in crate::units) async fn candidates(
+        &self,
+        id: &str,
+        agent: &Value,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        let map = self.map().await?.read().await;
+        Ok(candidates(current(&map, id, agent), agent))
     }
     async fn change(
         &self,

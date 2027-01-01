@@ -1,6 +1,11 @@
-use axum::Router;
+use axum::{
+    Router,
+    routing::{any, post},
+};
 
-use crate::units::parity::{Operation, router_for};
+use crate::units::{
+    Original, factory_scarlett_api_agents, factory_scarlett_api_stored_agents, parity::Operation,
+};
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -19,7 +24,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/agents/list/light",
         slice: "MA01",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -145,40 +150,59 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
 ];
 
-pub(crate) fn router() -> Router {
-    router_for(OPERATIONS)
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::{
-        body::Body,
-        http::{Request, StatusCode},
-    };
-    use tower::ServiceExt;
-
-    use super::{OPERATIONS, router};
-    use crate::units::parity::sample_path;
-
-    #[tokio::test]
-    async fn every_ma01_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
-    {
-        assert_eq!(OPERATIONS.len(), 14);
-        let app = router();
-        for operation in OPERATIONS {
-            let request = Request::builder()
-                .method(operation.method)
-                .uri(sample_path(operation.path))
-                .body(Body::empty())?;
-            let response = app.clone().oneshot(request).await?;
-            assert_eq!(
-                response.status(),
-                StatusCode::NOT_IMPLEMENTED,
-                "{} {}",
-                operation.method,
-                operation.path
-            );
-        }
-        Ok(())
-    }
+pub(crate) fn router() -> Router<Original> {
+    Router::new()
+        .route("/api/agents", any(factory_scarlett_api_agents::list_agents))
+        .route(
+            "/api/agents/list/light",
+            any(factory_scarlett_api_agents::list_agents_light),
+        )
+        .route(
+            "/api/agents/{agent_id}/model",
+            post(factory_scarlett_api_stored_agents::models::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/model/reset",
+            post(factory_scarlett_api_stored_agents::models::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/models/reorder",
+            post(factory_scarlett_api_stored_agents::models::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/models/{model_config_id}",
+            post(factory_scarlett_api_stored_agents::models::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/clone",
+            post(factory_scarlett_api_stored_agents::clone_agent),
+        )
+        .route(
+            "/api/agents/providers",
+            any(factory_scarlett_api_agents::list_agent_providers),
+        )
+        .route(
+            "/api/agents/{agent_id}/instructions/enhance",
+            any(factory_scarlett_api_agents::enhance_instructions),
+        )
+        .route(
+            "/api/agents/{agent_id}",
+            any(factory_scarlett_api_agents::get_agent),
+        )
+        .route(
+            "/api/agents/{agent_id}/plans/file",
+            any(factory_scarlett_api_agents::get_agent_plan),
+        )
+        .route(
+            "/api/agents/{agent_id}/skills/{skill_name}",
+            any(factory_scarlett_api_agents::get_agent_skill),
+        )
+        .route(
+            "/api/agents/{agent_id}/tools/{tool_id}",
+            any(factory_scarlett_api_agents::get_agent_tool),
+        )
+        .route(
+            "/api/agents/{agent_id}/tools/{tool_id}/execute",
+            any(factory_scarlett_api_agents::execute_agent_tool),
+        )
 }
