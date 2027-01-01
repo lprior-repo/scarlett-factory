@@ -156,8 +156,13 @@ async fn one_unreadable_agent_does_not_hide_the_others() -> TestResult {
 #[tokio::test]
 async fn providers_return_catalog_metadata() -> TestResult {
     let fx = fixture().await?;
-    let (status, body) =
-        send(&unscoped_router(&fx), Method::GET, "/api/agents/providers", None).await?;
+    let (status, body) = send(
+        &unscoped_router(&fx),
+        Method::GET,
+        "/api/agents/providers",
+        None,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     if matches!(
         std::env::var("AUTO_BLOCK_EXTERNAL_PROVIDERS").as_deref(),
@@ -172,9 +177,17 @@ async fn providers_return_catalog_metadata() -> TestResult {
         .cloned()
         .ok_or("openai missing")?;
     let entry = openai.as_object_mut().ok_or("provider must be an object")?;
-    assert!(entry.remove("connected").is_some_and(|value| value.is_boolean()));
+    assert!(
+        entry
+            .remove("connected")
+            .is_some_and(|value| value.is_boolean())
+    );
     assert!(entry.remove("models").is_some_and(|value| value.is_array()));
-    assert!(entry.remove("modelReleaseDates").is_some_and(|value| value.is_object()));
+    assert!(
+        entry
+            .remove("modelReleaseDates")
+            .is_some_and(|value| value.is_object())
+    );
     assert_eq!(
         openai,
         json!({
@@ -202,14 +215,13 @@ async fn clone_returns_the_new_stored_agent() -> TestResult {
     let record = body.as_object_mut().ok_or("clone must be an object")?;
     for generated in ["createdAt", "updatedAt", "resolvedVersionId"] {
         assert!(
-            record.remove(generated).is_some_and(|value| value.is_string()),
+            record
+                .remove(generated)
+                .is_some_and(|value| value.is_string()),
             "{generated}"
         );
     }
-    assert_eq!(
-        body,
-        json!({"id":"kit-copy"})
-    );
+    assert_eq!(body, json!({"id":"kit-copy"}));
     let (status, missing) = send(
         &router,
         Method::POST,

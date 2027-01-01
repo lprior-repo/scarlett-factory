@@ -11,6 +11,7 @@ use super::factory_scarlett_api_agents::{
     agent_is_registered, agent_not_found, json_type_name, malformed_json,
     optional_string_schema_issue, root_not_object, route_gate_failure, string_schema_issue,
 };
+use super::parity::mastra::stored_scope::StoredScope;
 use super::{
     ProjectReads, factory_request_gate,
     factory_web_voice::agent::{self, Action},
@@ -39,7 +40,14 @@ pub(super) async fn get_listener(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    dispatch(&storage, &agent_id, request.headers(), Action::Listener).await
+    dispatch(
+        &storage,
+        StoredScope::of(request.extensions()),
+        &agent_id,
+        request.headers(),
+        Action::Listener,
+    )
+    .await
 }
 
 pub(super) async fn speak(
@@ -51,11 +59,19 @@ pub(super) async fn speak(
     if let Some(response) = post_gate(&request) {
         return response;
     }
+    let scope = StoredScope::of(request.extensions()).cloned();
     let body = match read_body(request, &headers, speak_issues).await {
         Ok(body) => body,
         Err(response) => return response,
     };
-    dispatch(&storage, &agent_id, &headers, Action::Speak(body)).await
+    dispatch(
+        &storage,
+        scope.as_ref(),
+        &agent_id,
+        &headers,
+        Action::Speak(body),
+    )
+    .await
 }
 
 pub(super) async fn listen(
@@ -67,21 +83,30 @@ pub(super) async fn listen(
     if let Some(response) = post_gate(&request) {
         return response;
     }
+    let scope = StoredScope::of(request.extensions()).cloned();
     let body = match read_body(request, &headers, listen_issues).await {
         Ok(body) => body,
         Err(response) => return response,
     };
-    dispatch(&storage, &agent_id, &headers, Action::Listen(body)).await
+    dispatch(
+        &storage,
+        scope.as_ref(),
+        &agent_id,
+        &headers,
+        Action::Listen(body),
+    )
+    .await
 }
 
 async fn dispatch(
     storage: &ProjectReads,
+    scope: Option<&StoredScope>,
     agent_id: &str,
     headers: &HeaderMap,
     action: Action,
 ) -> Response {
     if !agent_is_registered(agent_id) {
-        match published(storage, agent_id).await {
+        match published(storage, scope, agent_id).await {
             Ok(Some(_)) => {}
             Ok(None) => return agent_not_found(agent_id, headers),
             Err(_) => {
@@ -246,20 +271,13 @@ mod tests {
     }
 }
 
-async fn published(storage: &ProjectReads, id: &str) -> Result<Option<Value>, sqlx::Error> {
+async fn published(
+    storage: &ProjectReads,
+    scope: Option<&StoredScope>,
+    id: &str,
+) -> Result<Option<Value>, sqlx::Error> {
     if let Some(agent) = super::factory_scarlett_api_agents::rendered_agent("agents", id) {
         return Ok(Some(agent));
     }
-    Ok(
-        super::factory_scarlett_api_stored_agents::get_resolved(&storage.pool, id, "published")
-            .await?
-            .filter(|agent| {
-                agent["status"] == "published"
-                    && super::factory_scarlett_api_agent_generate::visible(
-                        agent["authorId"].as_str(),
-                        agent["visibility"].as_str(),
-                        super::factory_request_auth::LOCAL_USER_ID,
-                    )
-            }),
-    )
+    super::factory_scarlett_api_stored_agents::published_agent_in(&storage.pool, scope, id).await
 }

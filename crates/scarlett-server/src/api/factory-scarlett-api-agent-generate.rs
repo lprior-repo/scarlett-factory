@@ -350,12 +350,11 @@ pub(super) async fn dispatch(
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref);
             let scope = super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
-            let model = match Selections::generation(selections, scope, agent_id, &agent, false)
-                .await
-            {
-                Ok(model) => model,
-                Err(error) => return selection_unavailable(&error, &headers),
-            };
+            let model =
+                match Selections::generation(selections, scope, agent_id, &agent, false).await {
+                    Ok(model) => model,
+                    Err(error) => return selection_unavailable(&error, &headers),
+                };
             (agent, model, ToolPolicy::Unspecified)
         }
         None => match stored::resolve(

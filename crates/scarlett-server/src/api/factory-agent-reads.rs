@@ -102,8 +102,9 @@ pub(super) async fn suspended_runs(
         );
     };
     if !factory_scarlett_api_agents::agent_is_registered(&agent_id) {
-        match super::factory_scarlett_api_stored_agents::get_resolved(
+        match super::factory_scarlett_api_stored_agents::get_resolved_in(
             &storage.pool,
+            super::parity::mastra::stored_scope::StoredScope::of(request.extensions()),
             &agent_id,
             "published",
         )

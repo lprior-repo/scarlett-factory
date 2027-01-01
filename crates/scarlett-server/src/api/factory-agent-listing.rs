@@ -7,9 +7,7 @@ use crate::units::factory_scarlett_api_stored_agents as stored_agents;
 
 pub(in crate::units) async fn list_agents(
     Extension(storage): Extension<ProjectReads>,
-    Extension(models): Extension<
-        std::sync::Arc<stored_agents::models::Selections>,
-    >,
+    Extension(models): Extension<std::sync::Arc<stored_agents::models::Selections>>,
     request: Request,
 ) -> Response {
     if let Some(response) = route_gate_failure(&request) {

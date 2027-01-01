@@ -10,10 +10,10 @@ use std::sync::OnceLock;
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 #[path = "factory-agent-create-workflow.rs"]
 mod create_workflow;
-#[path = "factory-agent-direct-inbox.rs"]
-mod direct_inbox;
 #[path = "factory-agent-detail.rs"]
 mod detail;
+#[path = "factory-agent-direct-inbox.rs"]
+mod direct_inbox;
 #[path = "factory-agent-listing.rs"]
 mod listing;
 #[path = "factory-agent-provider-listing.rs"]

@@ -6,10 +6,11 @@ use sqlx::PgPool;
 use super::super::factory_personal_models;
 use super::super::factory_scarlett_api_agents::{agent_is_registered, rendered_agent};
 use super::super::factory_scarlett_api_stored_agents::{
-    get_resolved,
+    get_resolved_in,
     models::Selections,
     tool_policy::{ToolPolicy, ToolSupport},
 };
+use super::super::parity::mastra::stored_scope::StoredScope;
 use super::{
     Create, body_issue, compose, empty_container, error, internal, plain_memory, unsupported,
     valid_model_id,
@@ -31,6 +32,7 @@ pub(super) fn visible(author: Option<&str>, visibility: Option<&str>, caller: &s
 
 pub(super) async fn resolve(
     pool: &PgPool,
+    scope: Option<&StoredScope>,
     selections: Option<&Selections>,
     id: &str,
     input: &Create<'_>,
@@ -39,9 +41,9 @@ pub(super) async fn resolve(
     query: Option<&str>,
 ) -> Result<Agent, Response> {
     if agent_is_registered(id) {
-        return registered(pool, selections, id, input.model, headers).await;
+        return registered(pool, selections, scope, id, input.model, headers).await;
     }
-    let config = get_resolved(pool, id, "published")
+    let config = get_resolved_in(pool, scope, id, "published")
         .await
         .map_err(|source| internal(headers, &source))?;
     let mut config = config
@@ -155,6 +157,7 @@ fn valid_model(model: &str) -> bool {
 pub(super) async fn registered(
     pool: &PgPool,
     selections: Option<&Selections>,
+    scope: Option<&StoredScope>,
     id: &str,
     requested: Option<&str>,
     headers: &HeaderMap,
@@ -167,7 +170,7 @@ pub(super) async fn registered(
     let model = match requested {
         Some(model) => Some(model.to_owned()),
         None => {
-            let selected = Selections::generation(selections, CODE_AGENT, &config, false)
+            let selected = Selections::generation(selections, scope, CODE_AGENT, &config, false)
                 .await
                 .map_err(|source| internal(headers, &source))?;
             match selected {

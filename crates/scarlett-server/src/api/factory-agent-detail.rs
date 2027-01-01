@@ -1,8 +1,9 @@
 use super::{
-    Extension, Path, ProjectReads, Request, Response, StatusCode, Value, agent_plan_file, browser,
-    invalid_query, json, native_json, normalized_query, not_found, optional_execution_enum_issue,
-    optional_string_schema_issue, rendered_agent, required_execution_type_issue,
-    resolve_request_auth, route_gate_failure, serialized_read, snapshot_unavailable, StoredScope,
+    Extension, Path, ProjectReads, Request, Response, StatusCode, StoredScope, Value,
+    agent_plan_file, browser, invalid_query, json, native_json, normalized_query, not_found,
+    optional_execution_enum_issue, optional_string_schema_issue, rendered_agent,
+    required_execution_type_issue, resolve_request_auth, route_gate_failure, serialized_read,
+    snapshot_unavailable,
 };
 use crate::units::factory_scarlett_api_stored_agents as stored;
 

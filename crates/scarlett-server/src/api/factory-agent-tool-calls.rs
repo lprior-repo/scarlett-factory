@@ -1,10 +1,10 @@
 use super::{
     Extension, HeaderMap, Method, Path, ProjectReads, REGISTRY_SNAPSHOT, Request, RequestAuth,
-    Response, StatusCode, Value, agent_detail, browser, create_workflow, direct_inbox,
+    Response, StatusCode, StoredScope, Value, agent_detail, browser, create_workflow, direct_inbox,
     factory_request_gate, factory_scarlett_task_tools, json, json_type_name, malformed_json,
     native_json, not_found, registry, resolve_request_auth, root_not_expected, root_not_object,
     route_gate_failure, save_workflow, serialized_read, snapshot_unavailable, workflow_management,
-    workspace_reads, StoredScope,
+    workspace_reads,
 };
 
 pub(in crate::units) fn listing_name(tool_id: &str) -> Option<&'static str> {
@@ -257,13 +257,21 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
                     .to_owned())));
             }
             if self.task_read_only
-                && !matches!(tool, crate::units::factory_scarlett_task_tools::TaskTool::Check)
+                && !matches!(
+                    tool,
+                    crate::units::factory_scarlett_task_tools::TaskTool::Check
+                )
             {
                 return Ok(Some(Err("Task memory is read-only".to_owned())));
             }
             let result = if let Some(thread) = self.task_thread {
-                crate::units::factory_scarlett_task_store::answer(&self.builder.pool, thread, tool, &args)
-                    .await
+                crate::units::factory_scarlett_task_store::answer(
+                    &self.builder.pool,
+                    thread,
+                    tool,
+                    &args,
+                )
+                .await
             } else {
                 serde_json::from_str(&tool.http_answer(&args)).map_err(|error| {
                     scarlett_runtime::turn::FactoryError::new(format!(

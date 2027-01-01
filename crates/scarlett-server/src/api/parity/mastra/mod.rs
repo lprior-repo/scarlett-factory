@@ -20,3 +20,5 @@ pub(crate) mod ma19;
 pub(crate) mod ma20;
 pub(crate) mod ma21;
 pub(crate) mod ma22;
+pub(crate) mod stored_query;
+pub(crate) mod stored_scope;

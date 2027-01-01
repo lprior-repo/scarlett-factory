@@ -243,7 +243,10 @@ async fn start_run(mut state: StartState, project: String, approved: Approval) {
 /// so the caller falls back to the generic Rejected status message.
 /// Rendered as a text node only, never as raw HTML.
 fn rejection_message(message: Option<&str>) -> Option<String> {
-    let text: String = message?.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let text: String = message?
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;

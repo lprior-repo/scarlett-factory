@@ -1,7 +1,6 @@
 use crate::contracts::utf16_json_error_position::{
     Utf16JsonErrorPosition, utf16_json_error_position, utf16_json_error_position_units,
 };
-
 #[derive(Clone, Copy)]
 enum Fault {
     End,
@@ -21,40 +20,30 @@ enum Fault {
     Token,
     Trailing,
 }
-
 #[derive(Clone, Copy)]
 struct Failure {
     at: usize,
     fault: Fault,
 }
-
 struct JsonScan<'a> {
     units: &'a [u16],
     at: usize,
 }
-
 type JsonStep = Result<(), Failure>;
-
 const EXPECTED_PROPERTY_OR_BRACE: &str = "Expected property name or '}' in JSON";
 const EXPECTED_DOUBLE_QUOTED_PROPERTY: &str = "Expected double-quoted property name in JSON";
 const EXPECTED_COLON: &str = "Expected ':' after property name in JSON";
 const EXPECTED_COMMA_OR_BRACE: &str = "Expected ',' or '}' after property value in JSON";
 const EXPECTED_COMMA_OR_BRACKET: &str = "Expected ',' or ']' after array element in JSON";
-
-/// Returns the V8-style JSON parse diagnostic for UTF-8 text.
 pub fn json_parse_error(source: &str) -> Option<String> {
     let text = source.strip_prefix('\u{feff}').unwrap_or(source);
     let units: Vec<u16> = text.encode_utf16().collect();
     json_parse_error_units(&units, Some(text)).map(|message| String::from_utf16_lossy(&message))
 }
-
-/// Returns the V8-style JSON parse diagnostic as UTF-16 code units.
-/// A leading BOM is ignored, as it is by JSON.parse.
 pub fn json_parse_error_utf16(source: &[u16]) -> Option<Vec<u16>> {
     let units = source.strip_prefix(&[0xFEFF]).unwrap_or(source);
     json_parse_error_units(units, None)
 }
-
 fn json_parse_error_units(units: &[u16], text: Option<&str>) -> Option<Vec<u16>> {
     let mut parser = JsonScan { units, at: 0 };
     parser
@@ -62,30 +51,24 @@ fn json_parse_error_units(units: &[u16], text: Option<&str>) -> Option<Vec<u16>>
         .err()
         .map(|failure| render_failure(units, failure, text))
 }
-
 impl JsonScan<'_> {
     fn byte_at(&self, at: usize) -> Option<u8> {
         self.units.get(at).and_then(|&unit| u8::try_from(unit).ok())
     }
-
     fn byte(&self) -> Option<u8> {
         self.byte_at(self.at)
     }
-
     fn at_byte(&self, expected: u8) -> bool {
         self.byte() == Some(expected)
     }
-
     fn at_digit(&self) -> bool {
         matches!(self.byte(), Some(b'0'..=b'9'))
     }
-
     fn skip_whitespace(&mut self) {
         while matches!(self.byte(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
             self.at += 1;
         }
     }
-
     fn document(&mut self) -> JsonStep {
         let mut open: Vec<bool> = Vec::new();
         'value: loop {
@@ -161,7 +144,6 @@ impl JsonScan<'_> {
         }
         Ok(())
     }
-
     fn key(&mut self, fault: Fault) -> JsonStep {
         if !self.at_byte(b'"') {
             return Err(self.fail(fault));
@@ -174,7 +156,6 @@ impl JsonScan<'_> {
         self.at += 1;
         Ok(())
     }
-
     fn literal(&mut self, word: &[u8]) -> JsonStep {
         for &expected in word {
             if !self.at_byte(expected) {
@@ -184,7 +165,6 @@ impl JsonScan<'_> {
         }
         Ok(())
     }
-
     fn string(&mut self) -> JsonStep {
         self.at += 1;
         loop {
@@ -205,7 +185,6 @@ impl JsonScan<'_> {
             }
         }
     }
-
     fn escape(&mut self) -> JsonStep {
         match self.byte() {
             Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => {
@@ -226,7 +205,6 @@ impl JsonScan<'_> {
             _ => Err(self.fail(Fault::Escape)),
         }
     }
-
     fn number(&mut self) -> JsonStep {
         if self.at_byte(b'-') {
             self.at += 1;
@@ -261,18 +239,15 @@ impl JsonScan<'_> {
         }
         Ok(())
     }
-
     fn digits(&mut self) {
         while self.at_digit() {
             self.at += 1;
         }
     }
-
     fn fail(&self, fault: Fault) -> Failure {
         Failure { at: self.at, fault }
     }
 }
-
 fn render_failure(source: &[u16], failure: Failure, text: Option<&str>) -> Vec<u16> {
     let position = || {
         text.and_then(|text| {
@@ -301,7 +276,6 @@ fn render_failure(source: &[u16], failure: Failure, text: Option<&str>) -> Vec<u
     };
     positioned(prefix, position())
 }
-
 fn utf16_offset_to_byte(source: &str, offset: usize) -> Option<usize> {
     let mut units = 0;
     for (byte, character) in source.char_indices() {
@@ -315,7 +289,6 @@ fn utf16_offset_to_byte(source: &str, offset: usize) -> Option<usize> {
     }
     (units == offset).then_some(source.len())
 }
-
 fn positioned(prefix: &str, position: Option<Utf16JsonErrorPosition>) -> Vec<u16> {
     let Some(Utf16JsonErrorPosition {
         position,
@@ -329,7 +302,6 @@ fn positioned(prefix: &str, position: Option<Utf16JsonErrorPosition>) -> Vec<u16
         "{prefix} at position {position} (line {line} column {column})"
     ))
 }
-
 fn unexpected_token(
     units: &[u16],
     at: usize,
@@ -388,15 +360,12 @@ fn unexpected_token(
         }
     }
 }
-
 fn js_units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
-
 #[cfg(test)]
 mod tests {
     use super::{json_parse_error, json_parse_error_utf16};
-
     #[test]
     fn classifies_native_grammar_errors_with_utf16_positions() {
         [
@@ -467,7 +436,6 @@ mod tests {
             assert_eq!(json_parse_error(source).as_deref(), Some(expected))
         });
     }
-
     #[test]
     fn accepts_json_and_formats_trailing_tokens() {
         ["null", "true", "[1, {\"x\": -2.5e+4}]", "\"\\uD800\""]
@@ -478,13 +446,11 @@ mod tests {
             Some("Unexpected non-whitespace character after JSON at position 4 (line 1 column 5)")
         );
     }
-
     #[test]
     fn handles_nesting_well_beyond_native_recursion_depth() {
         let depth = 1_024;
         let valid = format!("{}0{}", "[".repeat(depth), "]".repeat(depth));
         assert_eq!(json_parse_error(&valid), None);
-
         let invalid = format!("{}0", "[".repeat(depth));
         let expected = format!(
             "Expected ',' or ']' after array element in JSON at position {} (line 1 column {})",
@@ -496,7 +462,6 @@ mod tests {
             Some(expected.as_str())
         );
     }
-
     #[test]
     fn utf16_entry_point_preserves_lone_surrogates_and_bom_offsets() {
         let source = [0xD800];

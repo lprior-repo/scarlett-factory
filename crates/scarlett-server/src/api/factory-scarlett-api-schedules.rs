@@ -580,6 +580,7 @@ async fn create_schedule(
     request: axum::extract::Request,
     caller: Option<&RequestAuth>,
 ) -> Response {
+    let scope = super::parity::mastra::stored_scope::StoredScope::of(request.extensions()).cloned();
     let (body, headers) = match request_json_body(request).await {
         Ok(value) => value,
         Err(response) => return response,
@@ -623,7 +624,7 @@ async fn create_schedule(
             &headers,
         );
     };
-    schedule_agent::create(pool, body, agent_id, caller, &headers).await
+    schedule_agent::create(pool, scope.as_ref(), body, agent_id, caller, &headers).await
 }
 
 fn schedule_id_from_path<'a>(path: &'a str, suffix: &str) -> Option<&'a str> {

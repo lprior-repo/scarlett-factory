@@ -146,8 +146,7 @@ pub(in crate::units) async fn execute(
     tenant: &str,
 ) -> Result<Value, Response> {
     for model in models {
-        let Some((provider_id, model_id)) =
-            model.split_once('/').filter(|(_, id)| !id.is_empty())
+        let Some((provider_id, model_id)) = model.split_once('/').filter(|(_, id)| !id.is_empty())
         else {
             continue;
         };

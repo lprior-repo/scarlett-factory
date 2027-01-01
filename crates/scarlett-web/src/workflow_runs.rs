@@ -5,7 +5,7 @@ mod reads;
 
 use dioxus::prelude::*;
 
-use crate::{ErrorNotice, Route};
+use crate::{routes::Route, shell::ErrorNotice};
 use reads::{PAGE_SIZE, RunDetail, RunPage, run_detail, run_page, workflows};
 
 pub(super) use definition::WorkflowDefinition;
