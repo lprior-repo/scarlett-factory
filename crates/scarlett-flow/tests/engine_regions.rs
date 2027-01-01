@@ -270,3 +270,130 @@ fn hand_built_graph_with_a_fanout_in_a_loop_still_passes_the_plain_check() -> Te
     scarlett_flow::check(graph).map_err(|issues| format!("{issues:?}"))?;
     Ok(())
 }
+
+const EMPTY_CHAIN: &str = r#"entry: each
+finish: final
+nodes:
+  each:
+    step: noop
+    for_each: {items: "${{ input }}", parallel: true, until: sink}
+    config: {v: "${{ item }}"}
+    next: sink
+  sink:
+    step: noop
+    join: all
+    config: {received: "${{ input }}"}
+    next: final
+  final:
+    step: noop
+    config: {after: "${{ input.received }}"}
+"#;
+
+fn names(run: &Run) -> Vec<&str> {
+    run.started.iter().map(|(name, _)| name.as_str()).collect()
+}
+
+#[test]
+fn empty_list_gives_success_with_empty_output_and_the_next_step_runs() -> TestResult {
+    let run = execute(EMPTY_CHAIN, json!([]))?;
+    assert_eq!(run.errors, 0);
+    assert_eq!(run.status, RunStatus::Success);
+    assert_eq!(
+        run.started,
+        vec![
+            ("sink".to_owned(), json!({"received": []})),
+            ("final".to_owned(), json!({"after": []})),
+        ]
+    );
+    Ok(())
+}
+
+fn shared_exit(join: &str) -> String {
+    format!(
+        r#"entries: [each, side]
+finish: sink
+nodes:
+  side: {{step: noop, config: {{s: 1}}, next: sink}}
+  each:
+    step: noop
+    for_each: {{items: "${{{{ input }}}}", parallel: true, until: sink}}
+    config: {{v: "${{{{ item }}}}"}}
+    next: sink
+  sink:
+    step: noop
+    join: {join}
+    config: {{received: "${{{{ input }}}}"}}
+"#
+    )
+}
+
+#[test]
+fn empty_list_does_not_stall_an_exit_that_also_has_an_outside_input() -> TestResult {
+    for join in ["all", "any"] {
+        let run = execute(&shared_exit(join), json!([]))?;
+        assert_eq!(run.errors, 0, "{join}");
+        assert_eq!(run.status, RunStatus::Success, "{join}");
+        assert_eq!(names(&run).last().copied(), Some("sink"), "{join}");
+    }
+    Ok(())
+}
+
+#[test]
+fn non_empty_list_with_an_outside_input_still_waits_for_every_copy() -> TestResult {
+    let run = execute(&shared_exit("all"), json!([7, 8]))?;
+    assert_eq!(run.errors, 0);
+    assert_eq!(run.status, RunStatus::Success);
+    let sinks = names(&run).iter().filter(|name| **name == "sink").count();
+    assert_eq!(sinks, 1);
+    Ok(())
+}
+
+const TWO_EDGES: &str = r#"entry: each
+finish: sink
+nodes:
+  each:
+    step: noop
+    for_each: {items: "${{ input }}", parallel: true, until: sink}
+    parallel: [left, right]
+  left: {step: noop, next: sink}
+  right: {step: noop, next: sink}
+  sink:
+    step: noop
+    join: all
+    config: {received: "${{ input }}"}
+"#;
+
+#[test]
+fn empty_list_with_two_region_edges_into_one_exit_runs_the_exit_once() -> TestResult {
+    let run = execute(TWO_EDGES, json!([]))?;
+    assert_eq!(run.errors, 0);
+    assert_eq!(run.status, RunStatus::Success);
+    assert_eq!(run.started, vec![("sink".to_owned(), json!({"received": []}))]);
+    Ok(())
+}
+
+const TWO_EXITS: &str = r#"entry: each
+finish: sink
+nodes:
+  each:
+    step: noop
+    for_each: {items: "${{ input }}", parallel: true, until: sink}
+    parallel: [left, right]
+  left: {step: noop, next: sink}
+  right: {step: noop, next: other}
+  sink:
+    step: noop
+    join: all
+    config: {received: "${{ input }}"}
+  other:
+    step: noop
+    join: all
+    config: {other: "${{ input }}"}
+"#;
+
+#[test]
+fn a_region_with_two_distinct_exits_is_rejected() -> TestResult {
+    let message = rejection(TWO_EXITS)?;
+    assert!(message.contains("InvalidRegion"), "{message}");
+    Ok(())
+}
