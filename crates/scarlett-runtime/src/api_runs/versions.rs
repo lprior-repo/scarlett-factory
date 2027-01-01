@@ -668,6 +668,65 @@ mod tests {
         assert_eq!(dependency_cycle(&converging), None);
     }
 
+    fn reference_visit(node: usize, adjacency: &[[bool; 4]; 4], states: &mut [u8; 4]) -> bool {
+        states[node] = 1;
+        for child in 0..4 {
+            if !adjacency[node][child] {
+                continue;
+            }
+            match states[child] {
+                1 => return true,
+                0 if reference_visit(child, adjacency, states) => return true,
+                _ => {}
+            }
+        }
+        states[node] = 2;
+        false
+    }
+
+    fn reference_cycle(adjacency: &[[bool; 4]; 4]) -> bool {
+        let mut states = [0; 4];
+        for node in 0..4 {
+            if states[node] == 0 && reference_visit(node, adjacency, &mut states) {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn matches_reference_for_every_four_node_graph() {
+        let ids = [id(1), id(2), id(3), id(4)];
+        for mask in 0..(1_u32 << 16) {
+            let mut adjacency = [[false; 4]; 4];
+            let mut closure = BTreeMap::new();
+            for source in 0..4 {
+                let mut children = BTreeSet::new();
+                for target in 0..4 {
+                    let edge = source * 4 + target;
+                    if mask & (1_u32 << edge) == 0 {
+                        continue;
+                    }
+                    adjacency[source][target] = true;
+                    children.insert(ids[target]);
+                }
+                closure.insert(ids[source], children);
+            }
+            let actual = dependency_cycle(&closure);
+            assert_eq!(
+                actual.is_some(),
+                reference_cycle(&adjacency),
+                "cycle presence differs for graph {mask:#06x}"
+            );
+            if let Some(cycle) = actual {
+                assert!(
+                    reaches(&closure, cycle, cycle),
+                    "returned ID cannot reach itself in graph {mask:#06x}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn rejects_a_version_id_that_collides_with_different_content() {
         let version = version(YAML);
