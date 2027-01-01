@@ -86,6 +86,7 @@ async fn fetch_candidate(
            AND ($3::integer IS NULL OR r.engine_version=$3)
            AND (s.queue <> 'local_lease' OR s.local_lease IS NULL)
            AND s.state='queued' AND s.machine=$2
+           AND NOT EXISTS (SELECT 1 FROM flow.hold p WHERE p.run_id=s.run_id)
            AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=s.run_id AND t.execution=s.execution AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= statement_timestamp())
          ORDER BY s.created_at,s.run_id,s.execution,s.firing,s.attempt
          LIMIT 1 FOR UPDATE OF s SKIP LOCKED",

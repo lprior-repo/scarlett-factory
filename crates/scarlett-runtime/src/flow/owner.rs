@@ -10,7 +10,7 @@ use uuid::Uuid;
 use self::concurrency::{ConcurrencyController, ConcurrencyError, DispatchAction, RateLimiter};
 use super::steps::{Job, Noop, Signals, StepInput, StepKind, results};
 use super::store::{
-    budget, group, inbox,
+    budget, group, holds, inbox,
     observability::Counters,
     rejections::{self, Rejection}, runs, shard, timers,
     types::{Lease, Message, Save, Scope, ShardLease, StepKey},
@@ -56,6 +56,8 @@ pub(super) struct Active {
 pub(super) struct Ready {
     pub events: Vec<Event>,
     pub recheck: BTreeSet<(FiringId, u32)>,
+    pub held: bool,
+    pub released: bool,
     pub applied: Vec<i64>,
     pub rejected: Vec<Rejection>,
     pub completed: Vec<(StepKey, i64)>,
@@ -230,6 +232,8 @@ impl<P: Policy> Owner<P> {
     ) -> Result<(usize, bool), sqlx::Error> {
         assert!(*remaining <= BATCH);
         let inputs = self.gather(part, *remaining).await?;
+        let runs: Vec<Uuid> = inputs.keys().take(*remaining).copied().collect();
+        let held = holds::among(&self.pool, &runs).await?;
         let mut views = BTreeMap::<String, PolicyView>::new();
         let mut pending = Vec::new();
         for (run, input) in inputs.into_iter().take(*remaining) {
@@ -242,7 +246,7 @@ impl<P: Policy> Owner<P> {
                 part.local.remove(&run);
                 continue;
             };
-            let ready = match input
+            let mut ready = match input
                 .translate(
                     &self.pool,
                     &mut active,
@@ -258,6 +262,7 @@ impl<P: Policy> Owner<P> {
                 }
                 Err(error) => return Err(error),
             };
+            ready.held = held.contains(&run);
             self.settle(part, run, active, ready, &mut views, &mut pending).await?;
         }
         let (saved, owned) = self.commit_pending(part, pending).await?;
@@ -313,7 +318,7 @@ impl<P: Policy> Owner<P> {
         views: &mut BTreeMap<String, PolicyView>,
         pending: &mut Vec<Pending>,
     ) -> Result<(), sqlx::Error> {
-        if ready.events.is_empty() && ready.recheck.is_empty() {
+        if ready.events.is_empty() && ready.recheck.is_empty() && !ready.released {
             return self.idle(part, run, active, &ready).await;
         }
         self.ensure_view(views, &active.project).await?;

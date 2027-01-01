@@ -27,6 +27,7 @@ struct Turn<'a, P> {
     pending: Vec<Command>,
     acquiring: BTreeSet<ScopeId>,
     running: BTreeSet<FiringId>,
+    held: bool,
 }
 
 const MAX_TURN_ITERATIONS: usize = limits::MAX_LOG_RECORDS;
@@ -64,9 +65,11 @@ pub(super) fn prepare(
         pending,
         acquiring,
         running: BTreeSet::new(),
+        held: ready.held,
     };
+    let mut released = ready.released && !ready.held;
     let mut inputs = ready.events.into_iter().peekable();
-    let mut recheck = ready.recheck.into_iter();
+    let mut recheck = ready.recheck;
     let mut out = Out::default();
     let mut iterations = 0;
     loop {
@@ -82,7 +85,10 @@ pub(super) fn prepare(
             Some(event) => event,
             None if active.state.finished() => break,
             None => {
-                if let Some((id, attempt)) = recheck.next() {
+                if std::mem::take(&mut released) {
+                    recheck.extend(awaiting_admission(&active.state));
+                }
+                if let Some((id, attempt)) = recheck.pop_first() {
                     let firing = Some(id);
                     if active.state.awaits_decision(&Event::Admitted {
                         firing,
@@ -191,9 +197,22 @@ pub(super) fn prepare(
     })
 }
 
+fn awaiting_admission(state: &State) -> impl Iterator<Item = (FiringId, u32)> {
+    owed(state).into_iter().filter_map(|command| match command {
+        Command::Admit {
+            firing: Some(firing),
+            attempt,
+        } => Some((firing, attempt)),
+        _ => None,
+    })
+}
+
 impl<P: Policy> Turn<'_, P> {
     fn command(&mut self, active: &mut Active, command: Command) -> Result<(), Error> {
         match command {
+            Command::Admit {
+                firing: Some(_), ..
+            } if self.held => {}
             Command::Admit { firing, attempt } => {
                 let node = firing
                     .map(|id| {

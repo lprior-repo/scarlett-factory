@@ -14,6 +14,7 @@ mod effects;
 pub mod expiry;
 pub mod group;
 pub mod history;
+pub mod holds;
 pub mod inbox;
 pub mod machines;
 pub mod observability;

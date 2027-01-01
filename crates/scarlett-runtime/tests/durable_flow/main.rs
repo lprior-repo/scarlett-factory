@@ -37,6 +37,7 @@ mod grace_queue;
 mod group;
 mod group_faults;
 mod history;
+mod holds;
 mod inbox;
 mod lease_busy;
 mod limits;
