@@ -28,11 +28,11 @@ impl From<PlanFailure> for WriteFailure {
 }
 
 impl WriteFailure {
-    fn response(self, dataset_id: &str, message: &str, headers: &HeaderMap) -> Response {
+    fn response(self, message: &str, headers: &HeaderMap) -> Response {
         match self {
             Self::MissingDataset => native_json(
                 StatusCode::NOT_FOUND,
-                json!({"error":format!("Dataset not found: {dataset_id}")}),
+                json!({"error":"Dataset not found"}),
                 headers,
             ),
             Self::Plan(PlanFailure::Corrupt(external_id)) => {
@@ -161,7 +161,7 @@ pub(super) async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) 
     }
     match write_single(pool, dataset_id, &item, &context).await {
         Ok(body) => native_raw_json(StatusCode::OK, body, &headers),
-        Err(failure) => failure.response(dataset_id, SINGLE_ERROR, &headers),
+        Err(failure) => failure.response(SINGLE_ERROR, &headers),
     }
 }
 
@@ -224,7 +224,10 @@ pub(super) async fn batch_add_items(pool: &PgPool, request: Request, dataset_id:
     let Some(items) = value.get("items").and_then(Value::as_array) else {
         return native_json(
             StatusCode::BAD_REQUEST,
-            json!({"error":"items is required"}),
+            json!({
+                "error":"Invalid request body",
+                "issues":[validation_issue(&value, "items", "array")]
+            }),
             &headers,
         );
     };
@@ -233,18 +236,18 @@ pub(super) async fn batch_add_items(pool: &PgPool, request: Request, dataset_id:
     }
     let mut tx = match pool.begin().await {
         Ok(tx) => tx,
-        Err(error) => return WriteFailure::from(error).response(dataset_id, BATCH_ERROR, &headers),
+        Err(error) => return WriteFailure::from(error).response(BATCH_ERROR, &headers),
     };
     let owner = match lock_owner(&mut tx, dataset_id).await {
         Ok(owner) => owner,
-        Err(failure) => return failure.response(dataset_id, BATCH_ERROR, &headers),
+        Err(failure) => return failure.response(BATCH_ERROR, &headers),
     };
     if let Some(rejection) = items.iter().find_map(reject_item) {
         return item_rejection_response(rejection, &headers);
     }
     match write_batch(tx, dataset_id, items, &owner).await {
         Ok(body) => native_raw_json(StatusCode::OK, body, &headers),
-        Err(failure) => failure.response(dataset_id, BATCH_ERROR, &headers),
+        Err(failure) => failure.response(BATCH_ERROR, &headers),
     }
 }
 

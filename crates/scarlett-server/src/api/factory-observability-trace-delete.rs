@@ -107,7 +107,10 @@ fn received(value: Option<&Value>) -> &'static str {
 /// back the spans, the events, and the trigger-written outbox markers
 /// together. A lost commit acknowledgement does not reveal whether the
 /// cascade committed; neither path can leave just one table changed.
-async fn cascade(pool: &PgPool, trace_ids: &[String]) -> Result<(StatusCode, Value), String> {
+pub(super) async fn cascade(
+    pool: &PgPool,
+    trace_ids: &[String],
+) -> Result<(StatusCode, Value), String> {
     let mut connection = pool.acquire().await.map_err(db)?;
     // SQLx may send BEGIN before installing its rollback depth. Do not return
     // a connection cancelled in that interval to the shared pool.

@@ -1,14 +1,11 @@
 use super::*;
 use crate::units::factory_json_schema::schema_issues;
-
-/// The schemas a dataset asks its items to follow. Without one, anything goes.
 pub(super) struct ItemSchemas {
     input: Option<Value>,
     ground_truth: Option<Value>,
 }
 
 impl ItemSchemas {
-    /// Read under the dataset lock, so an item cannot slip in while the schema changes.
     pub(super) async fn load(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         dataset_id: &str,
@@ -25,12 +22,51 @@ impl ItemSchemas {
         })
     }
 
-    /// Checks the fields `item` carries, so an update is judged only on what it changes.
+    pub(super) fn changed_by(&self, patch: &Value) -> Option<Self> {
+        let changed = |field: &str, stored: &Option<Value>| {
+            patch
+                .get(field)
+                .map(|next| (!next.is_null()).then(|| next.clone()))
+                .filter(|next| next != stored)
+        };
+        let input = changed("inputSchema", &self.input);
+        let ground_truth = changed("groundTruthSchema", &self.ground_truth);
+        if input.is_none() && ground_truth.is_none() {
+            return None;
+        }
+        Some(Self {
+            input: input.unwrap_or_else(|| self.input.clone()),
+            ground_truth: ground_truth.unwrap_or_else(|| self.ground_truth.clone()),
+        })
+    }
+
+    pub(super) fn errors(
+        &self,
+        input: &Value,
+        ground_truth: Option<&Value>,
+    ) -> Option<(&'static str, Vec<Value>)> {
+        [
+            ("input", &self.input, Some(input)),
+            ("groundTruth", &self.ground_truth, ground_truth),
+        ]
+        .into_iter()
+        .find_map(|(field, schema, value)| {
+            let issues = schema_issues(value?, schema.as_ref()?, "");
+            (!issues.is_empty()).then(|| {
+                (
+                    field,
+                    issues
+                        .iter()
+                        .take(5)
+                        .map(|issue| pointer_issue(issue))
+                        .collect(),
+                )
+            })
+        })
+    }
     pub(super) fn check(&self, item: &Value) -> Result<(), String> {
         self.check_at(item, "")
     }
-
-    /// Names the items by position; one bad item refuses the whole batch.
     pub(super) fn check_batch(&self, items: &[Value]) -> Result<(), String> {
         items
             .iter()
@@ -53,4 +89,13 @@ impl ItemSchemas {
             issues.join("; ")
         ))
     }
+}
+
+fn pointer_issue(issue: &str) -> Value {
+    let (path, message) = issue.split_once(": ").unwrap_or(("", issue));
+    let pointer = path
+        .trim_start_matches('.')
+        .replace(['.', '['], "/")
+        .replace(']', "");
+    json!({"path":format!("/{}", pointer.trim_start_matches('/')),"code":"custom","message":message})
 }

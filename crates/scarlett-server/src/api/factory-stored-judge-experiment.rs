@@ -304,9 +304,10 @@ async fn persist_experiment(
     sqlx::query(
         r#"INSERT INTO public.scarlett_scorers
            (id,"userId","organizationId","scorerId","entityId","entityType","runId",scorer,score,reason,
-            input,output,entity,source,"datasetId","datasetItemId","analyzeStepResult",metadata,
+            input,output,entity,source,"datasetId","datasetItemId","analyzeStepResult",metadata,"projectId",
             "createdAt","updatedAt","createdAtZ","updatedAtZ")
-           VALUES ($1,$2,$3,$4,$5,'DATASET_ITEM',$6,$7,$8,$9,$10,$11,$12,'EVAL',$13,$5,$14,$15,$16,$16,$17,$17)"#,
+           VALUES ($1,$2,$3,$4,$5,'DATASET_ITEM',$6,$7,$8,$9,$10,$11,$12,'EVAL',$13,$5,$14,$15,
+            (SELECT "projectId" FROM public.scarlett_experiments WHERE id=$6),$16,$16,$17,$17)"#,
     )
     .bind(id)
     .bind(run.user_id)

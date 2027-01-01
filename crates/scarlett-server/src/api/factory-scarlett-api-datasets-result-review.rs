@@ -1,4 +1,4 @@
-use super::super::analysis::targeted_results::experiment_result_projection;
+use super::super::super::analysis::targeted_results::experiment_result_projection;
 use super::*;
 
 pub(super) enum ReviewMutation {
@@ -76,9 +76,9 @@ pub(super) async fn persist_result_review(
               AND (e."organizationId" IS NULL OR e."organizationId"=$4)
         )
         UPDATE scarlett_experiment_results r SET
-            status=COALESCE($5,r.status),
+            status=CASE WHEN $8 THEN $5 ELSE r.status END,
             tags=CASE WHEN owned.purged THEN NULL ELSE COALESCE($6,r.tags) END,
-            comment=CASE WHEN owned.purged THEN NULL ELSE COALESCE($7,r.comment) END
+            comment=CASE WHEN owned.purged THEN NULL WHEN $9 THEN $7 ELSE r.comment END
         FROM owned WHERE r.id=owned.id AND NOT owned.managed
         RETURNING {projection}"#,
     );
@@ -90,6 +90,8 @@ pub(super) async fn persist_result_review(
         .bind(patch.get("status").and_then(Value::as_str))
         .bind(patch.get("tags").map(Json))
         .bind(patch.get("comment").and_then(Value::as_str))
+        .bind(patch.get("status").is_some())
+        .bind(patch.get("comment").is_some())
         .fetch_optional(&mut *transaction)
         .await?;
     transaction.commit().await?;

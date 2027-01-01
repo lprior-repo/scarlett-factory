@@ -20,6 +20,34 @@ pub(super) fn schema_issues(value: &Value, schema: &Value, root: &str) -> Vec<St
     check.issues
 }
 
+pub(super) fn unsupported_schema_pattern(schema: &Value) -> Option<(&str, String)> {
+    let mut pending = vec![schema];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(fields) => {
+                if let Some(Value::String(pattern)) = fields.get("pattern")
+                    && let Err(error) = regex::Regex::new(pattern)
+                {
+                    let text = error.to_string();
+                    let reason = text.lines().last().unwrap_or_default();
+                    return Some((pattern, reason.trim_start_matches("error: ").to_owned()));
+                }
+                pending.extend(
+                    fields
+                        .iter()
+                        .filter(|(key, _)| {
+                            !matches!(key.as_str(), "const" | "default" | "enum" | "examples")
+                        })
+                        .map(|(_, field)| field),
+                );
+            }
+            Value::Array(items) => pending.extend(items),
+            _ => {}
+        }
+    }
+    None
+}
+
 struct Check<'a> {
     root: &'a Value,
     /// References followed without moving to a child value; meeting one again

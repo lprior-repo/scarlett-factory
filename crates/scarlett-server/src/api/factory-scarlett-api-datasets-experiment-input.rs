@@ -21,11 +21,13 @@ pub(super) fn create_experiment_version(value: &Value) -> Result<Option<i32>, Ve
     if let Some(start) = value.get("start").filter(|start| !start.is_boolean()) {
         issues.push(json!({"field":"start","message":format!("Invalid input: expected boolean, received {}", json_type_name(Some(start)))}));
     }
-    if value
-        .get("targetType")
-        .is_some_and(|target| !matches!(target.as_str(), Some("agent" | "workflow" | "scorer")))
-    {
-        issues.push(json!({"field":"targetType","message":"Invalid option: expected one of \"agent\"|\"workflow\"|\"scorer\""}));
+    if value.get("targetType").is_some_and(|target| {
+        !matches!(
+            target.as_str(),
+            Some("agent" | "agent-controller" | "workflow" | "scorer")
+        )
+    }) {
+        issues.push(json!({"field":"targetType","message":"Invalid option: expected one of \"agent\"|\"agent-controller\"|\"workflow\"|\"scorer\""}));
     }
     if let Some(target_id) = value.get("targetId").filter(|target| !target.is_string()) {
         issues.push(json!({"field":"targetId","message":format!("Invalid input: expected string, received {}", json_type_name(Some(target_id)))}));
@@ -91,8 +93,11 @@ fn agent_model_issues(model: &Value, input: &Value) -> Vec<Value> {
     }
     [
         (
-            input.get("targetType").and_then(Value::as_str) != Some("agent"),
-            "agentModel is only supported when targetType is \"agent\"",
+            !matches!(
+                input.get("targetType").and_then(Value::as_str),
+                Some("agent" | "agent-controller")
+            ),
+            "agentModel is only supported when targetType is \"agent\" or \"agent-controller\"",
         ),
         (
             input.get("start").and_then(Value::as_bool) == Some(false),

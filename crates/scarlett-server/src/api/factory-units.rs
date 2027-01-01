@@ -254,6 +254,8 @@ mod factory_scarlett_api_background_tasks;
 mod factory_scarlett_api_builder;
 #[path = "factory-scarlett-api-datasets.rs"]
 pub(crate) mod factory_scarlett_api_datasets;
+#[path = "factory-scarlett-eval-scope.rs"]
+mod factory_scarlett_eval_scope;
 pub(crate) use factory_scarlett_api_datasets::managed::ManagedDatasetRuntime;
 pub(crate) use factory_scarlett_api_datasets::targeted_scoring::ScoringRuntime;
 #[path = "factory-observability-trace-aggregate.rs"]

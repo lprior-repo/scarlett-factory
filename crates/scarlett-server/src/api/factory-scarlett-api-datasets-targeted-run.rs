@@ -30,6 +30,7 @@ pub(in super::super) async fn run_experiment_item(
     let Some(RunOptions {
         attempt,
         mut context,
+        agent_model,
     }) = RunOptions::parse(request).await
     else {
         return failure(&headers, StatusCode::BAD_REQUEST, "Invalid request body");
@@ -44,7 +45,7 @@ pub(in super::super) async fn run_experiment_item(
         Ok(Err(rejection)) => return rejected(&headers, key, rejection),
         Err(error) => return storage_error(&headers, error),
     };
-    if let Err((status, message)) = admit(&capture, auth.as_ref()) {
+    if let Err((status, message)) = admit(&capture, agent_model, auth.as_ref()) {
         return failure(&headers, status, message);
     }
     let started_at = Utc::now();
@@ -122,6 +123,7 @@ tokio::task_local! {
 struct RunOptions {
     attempt: i32,
     context: Map<String, Value>,
+    agent_model: bool,
 }
 
 impl RunOptions {
@@ -142,7 +144,26 @@ impl RunOptions {
             Some(value) => parse_attempt(value)?,
             None => 0,
         };
-        Some(Self { attempt, context })
+        let agent_model = match fields.get("agentModel") {
+            None => false,
+            Some(model) => {
+                let named = |field: &str| {
+                    model
+                        .get(field)
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| !name.is_empty())
+                };
+                if !named("provider") || !named("modelId") {
+                    return None;
+                }
+                true
+            }
+        };
+        Some(Self {
+            attempt,
+            context,
+            agent_model,
+        })
     }
 }
 
@@ -155,7 +176,11 @@ fn parse_attempt(value: &Value) -> Option<i32> {
     }
 }
 
-fn admit(capture: &Capture, auth: Option<&RequestAuth>) -> Result<(), (StatusCode, String)> {
+fn admit(
+    capture: &Capture,
+    agent_model: bool,
+    auth: Option<&RequestAuth>,
+) -> Result<(), (StatusCode, String)> {
     let (Some(target_type), Some(target_id)) = (
         capture.binding.target_type.as_deref(),
         capture.binding.target_id.as_deref(),
@@ -165,6 +190,12 @@ fn admit(capture: &Capture, auth: Option<&RequestAuth>) -> Result<(), (StatusCod
             "Targeted experiment binding is incomplete".to_owned(),
         ));
     };
+    if agent_model && !matches!(target_type, "agent" | "agent-controller") {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "agentModel is only supported for agent and agent-controller targets".to_owned(),
+        ));
+    }
     let registered = match target_type {
         "workflow" => workflow_is_registered(target_id),
         "agent" => agent_is_registered(target_id),
