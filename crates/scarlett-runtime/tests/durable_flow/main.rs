@@ -45,6 +45,7 @@ mod metrics;
 mod mastra_support;
 mod mastra_restart;
 mod owner_api_errors;
+mod mastra_rejections;
 mod mastra_suspend;
 mod mastra_suspend_scale;
 mod native_acceptance;
