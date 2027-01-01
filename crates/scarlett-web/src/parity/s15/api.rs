@@ -191,7 +191,7 @@ pub async fn providers(project_id: &str) -> Result<ProviderList, ClientError> {
 
 pub async fn stored_scorer(project_id: &str, id: &str) -> Result<StoredScorer, ClientError> {
     get(
-        &format!("{}/?status=draft", stored_path(id)),
+        &format!("{}?status=draft", stored_path(id)),
         Some(project_id),
     )
     .await
@@ -369,6 +369,14 @@ mod tests {
         assert_eq!(
             scores_path("scorer", 1, None, EntityType::All),
             "/api/scores/scorer/scorer?page=1&perPage=25"
+        );
+    }
+
+    #[test]
+    fn draft_lookup_uses_the_mounted_resource_path_without_an_extra_slash() {
+        assert_eq!(
+            format!("{}?status=draft", stored_path("tone judge")),
+            "/api/stored/scorers/tone%20judge?status=draft"
         );
     }
 

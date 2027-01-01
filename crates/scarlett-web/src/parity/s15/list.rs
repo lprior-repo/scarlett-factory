@@ -38,7 +38,7 @@ fn list_url(
 fn typing_target(event: &Event<KeyboardData>) -> bool {
     event
         .data()
-        .downcast::<web_sys::Event>()
+        .downcast::<web_sys::KeyboardEvent>()
         .and_then(|event| event.target())
         .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
         .is_some_and(|element| {
@@ -181,9 +181,14 @@ pub fn ScorersListPage(
                     id: "s15-source",
                     aria_label: "Source",
                     value: source.clone(),
-                    onchange: move |event| {
-                        active_row.set(0);
-                        navigator.replace(list_url(&routes, &query, &event.value(), sort, direction));
+                    onchange: {
+                        let navigator = navigator.clone();
+                        let routes = routes.clone();
+                        let query = query.clone();
+                        move |event| {
+                            active_row.set(0);
+                            navigator.replace(list_url(&routes, &query, &event.value(), sort, direction));
+                        }
                     },
                     option { value: "all", "All sources" }
                     option { value: "code", "Code" }
@@ -249,15 +254,16 @@ fn ScorerTable(
                         class: "s15-table-row",
                         role: "row",
                         href: routes.detail(&id),
-                        tabindex: if active_row() == index { 0 } else { -1 },
+                           tabindex: if active_row() == index { 0 } else { -1 },
                         onclick: {
                             let routes = routes.clone();
+                            let id = id.clone();
                             move |event| {
-                            if event.modifiers().ctrl() || event.modifiers().meta() || event.modifiers().shift() || event.modifiers().alt() {
-                                return;
-                            }
-                            event.prevent_default();
-                            navigator.push(routes.detail(&id));
+                                if event.modifiers().ctrl() || event.modifiers().meta() || event.modifiers().shift() || event.modifiers().alt() {
+                                    return;
+                                }
+                                event.prevent_default();
+                                navigator.push(routes.detail(&id));
                             }
                         },
                         onfocus: move |_| active_row.set(index),
