@@ -9,7 +9,12 @@ use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
-use crate::limits::MAX_GRAPH_EDGES;
+use crate::limits::{MAX_GRAPH_EDGES, MAX_LOG_RECORDS};
+
+const INLINE_BITS: u32 = 64;
+const _: () = assert!(INLINE_BITS == 64);
+const _: () = assert!(MAX_LOG_RECORDS <= 4_294_967_295);
+const _: () = assert!(MAX_GRAPH_EDGES >= 4);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Phase {
@@ -38,7 +43,10 @@ pub(super) struct Fired {
 impl Fired {
     #[cfg(kani)]
     pub(super) fn from_inline(bits: u64) -> Self {
-        Self { inline: bits, extended: Vec::new() }
+        Self {
+            inline: bits,
+            extended: Vec::new(),
+        }
     }
 
     #[cfg(kani)]
@@ -47,29 +55,41 @@ impl Fired {
     }
 
     pub(super) fn contains(&self, generation: &u32) -> bool {
-        if *generation < 64 {
-            return self.inline & (1_u64 << generation) != 0;
+        if *generation < INLINE_BITS {
+            return self.inline & (1_u64 << (*generation % INLINE_BITS)) != 0;
         }
-        let word = (*generation as usize / 64) - 1;
+        let Some(word) = (*generation / INLINE_BITS).checked_sub(1) else {
+            return false;
+        };
+        let Some(word) = usize::try_from(word).ok() else {
+            return false;
+        };
         self.extended
             .get(word)
-            .is_some_and(|bits| bits & (1_u64 << (generation % 64)) != 0)
+            .is_some_and(|bits| bits & (1_u64 << (*generation % INLINE_BITS)) != 0)
     }
 
     pub(super) fn insert(&mut self, generation: u32) {
-        if generation < 64 {
-            self.inline |= 1_u64 << generation;
+        if generation < INLINE_BITS {
+            self.inline |= 1_u64 << (generation % INLINE_BITS);
             return;
         }
-        let word = (generation as usize / 64) - 1;
+        let Some(word) = (generation / INLINE_BITS).checked_sub(1) else {
+            return;
+        };
+        let Some(word) = usize::try_from(word).ok() else {
+            return;
+        };
         if self.extended.len() <= word {
             self.extended.resize(word + 1, 0);
         }
-        self.extended[word] |= 1_u64 << (generation % 64);
+        if let Some(bits) = self.extended.get_mut(word) {
+            *bits |= 1_u64 << (generation % INLINE_BITS);
+        }
     }
 
     pub(super) fn bounded(&self) -> bool {
-        self.extended.len() <= crate::limits::MAX_LOG_RECORDS / 64
+        self.extended.len() <= MAX_LOG_RECORDS / 64
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -77,7 +97,7 @@ impl Fired {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Slot {
     #[serde(skip)]
@@ -94,25 +114,6 @@ pub(super) struct Slot {
     pub(super) band: Option<usize>,
     pub(super) copy: usize,
     pub(super) added_by: Option<FiringId>,
-}
-
-impl Default for Slot {
-    fn default() -> Self {
-        Self {
-            incoming: 0,
-            open: 0,
-            pending: BTreeMap::new(),
-            fired: Fired::default(),
-            count: 0,
-            result: None,
-            last_final: None,
-            cancelled: false,
-            killed: false,
-            band: None,
-            copy: 0,
-            added_by: None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -237,23 +238,27 @@ pub(super) struct StoredState {
 pub fn start(graph: CheckedGraph) -> State {
     let admitted_digest = graph.digest();
     let live = LiveGraph::new(graph);
-    let node_count = live.graph().nodes.len();
-    let entry_count = live.graph().entries.len();
+    let graph_ref = live.graph();
+    let node_count = graph_ref.nodes.len();
+    let entry_count = graph_ref.entries.len();
+    let scope_count = graph_ref.scopes.len();
     let queue_capacity = entry_count.min(MAX_GRAPH_EDGES);
-    let scope_count = live.graph().scopes.len();
-    let node_ids = live
-        .graph()
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(index, node)| (node.name.to_owned(), NodeId::new(index as u32)))
-        .collect();
+    let mut node_ids: BTreeMap<String, NodeId> = BTreeMap::new();
+    for (index, node) in graph_ref.nodes.iter().enumerate() {
+        let Some(converted) = u32::try_from(index).ok() else {
+            continue;
+        };
+        node_ids
+            .entry(node.name.to_owned())
+            .or_insert_with(|| NodeId::new(converted));
+    }
     let mut slots = vec![Slot::default(); node_count];
-    for edge in &live.graph().edges {
-        if !edge.back && !edge.restart {
-            if let Some(slot) = slots.get_mut(edge.to.as_usize()) {
-                slot.incoming = slot.incoming.saturating_add(1);
-            }
+    for edge in graph_ref.edges.iter() {
+        if edge.back || edge.restart {
+            continue;
+        }
+        if let Some(slot) = slots.get_mut(edge.to.as_usize()) {
+            slot.incoming = slot.incoming.saturating_add(1);
         }
     }
     State {
@@ -347,7 +352,7 @@ impl State {
     pub fn held(&self) -> impl Iterator<Item = ScopeId> + '_ {
         self.held.iter().enumerate().filter_map(|(index, held)| {
             held.then_some(index)
-                .and_then(|index| u32::try_from(index).ok().map(ScopeId::new))
+                .and_then(|value| u32::try_from(value).ok().map(ScopeId::new))
         })
     }
 
@@ -360,13 +365,10 @@ impl State {
             return RunStatus::Failed;
         }
         if let Some(node) = self.live.graph().finish {
-            return self.result(node).map_or(RunStatus::Failed, |result| {
-                if result.status.success() {
-                    RunStatus::Success
-                } else {
-                    RunStatus::Failed
-                }
-            });
+            return match self.result(node) {
+                Some(result) if result.status.success() => RunStatus::Success,
+                _ => RunStatus::Failed,
+            };
         }
         if self.untolerated {
             return RunStatus::Failed;
@@ -390,12 +392,18 @@ impl State {
     }
 
     pub(super) fn firing(&self, id: FiringId) -> Option<&Firing> {
-        let index = id.get().checked_sub(1)? as usize;
+        let Some(index) = id.get().checked_sub(1).and_then(|value| usize::try_from(value).ok())
+        else {
+            return None;
+        };
         self.firings.get(index).filter(|firing| firing.id == id)
     }
 
     pub(super) fn firing_mut(&mut self, id: FiringId) -> Option<&mut Firing> {
-        let index = id.get().checked_sub(1)? as usize;
+        let Some(index) = id.get().checked_sub(1).and_then(|value| usize::try_from(value).ok())
+        else {
+            return None;
+        };
         self.firings.get_mut(index).filter(|firing| firing.id == id)
     }
 
@@ -405,12 +413,15 @@ impl State {
     }
 
     pub(super) fn resize(&mut self) {
-        let graph = self.live.graph();
+        let graph = self.live.graph().clone();
         let old_len = self.node_ids.len();
         for (index, node) in graph.nodes.iter().enumerate().skip(old_len) {
+            let Some(converted) = u32::try_from(index).ok() else {
+                continue;
+            };
             self.node_ids
                 .entry(node.name.to_owned())
-                .or_insert_with(|| NodeId::new(index as u32));
+                .or_insert_with(|| NodeId::new(converted));
         }
         if self.slots.len() < graph.nodes.len() {
             self.slots.resize_with(graph.nodes.len(), Slot::default);
@@ -424,10 +435,10 @@ impl State {
         if self.scope_marks.len() != graph.scopes.len() {
             self.scope_marks.resize(graph.scopes.len(), false);
         }
-        for slot in &mut self.slots {
+        for slot in self.slots.iter_mut() {
             slot.incoming = 0;
         }
-        for edge in &graph.edges {
+        for edge in graph.edges.iter() {
             if !self.live.edge_active(edge.id) || edge.back || edge.restart {
                 continue;
             }
@@ -443,14 +454,7 @@ impl State {
 
     pub(super) fn remember_growth(&mut self, old: LiveGraph) {
         if self.pending_routes != 0 {
-            for item in self.firings.iter().filter(|item| item.stage == Stage::Routing) {
-                let index = item.node.as_usize();
-                if let Some(previous) = old.graph().nodes.get(index) {
-                    if self.live.graph().nodes.get(index).is_some_and(|node| node.groups != previous.groups) {
-                        self.issued_groups.entry(item.id).or_insert_with(|| previous.groups.to_owned());
-                    }
-                }
-            }
+            self.capture_routing_changes(&old);
         }
         if self.growth_undo.is_none() {
             self.growth_undo = Some(Box::new((
@@ -462,6 +466,37 @@ impl State {
         }
     }
 
+    fn capture_routing_changes(&mut self, old: &LiveGraph) {
+        let routing: Vec<FiringId> = self
+            .firings
+            .iter()
+            .filter(|item| item.stage == Stage::Routing)
+            .map(|item| item.id)
+            .collect();
+        for id in routing {
+            let index = self.firing(id).map(|item| item.node.as_usize());
+            if let Some(index) = index
+                && let Some(previous) = old.graph().nodes.get(index)
+            {
+                self.capture_routing_change(id, index, previous);
+            }
+        }
+    }
+
+    fn capture_routing_change(&mut self, id: FiringId, index: usize, previous: &crate::graph::Node) {
+        let changed = self
+            .live
+            .graph()
+            .nodes
+            .get(index)
+            .is_some_and(|node| node.groups != previous.groups);
+        if changed {
+            self.issued_groups
+                .entry(id)
+                .or_insert_with(|| previous.groups.to_owned());
+        }
+    }
+
     pub(super) fn commit_growth(&mut self) {
         self.growth_undo = None;
     }
@@ -469,49 +504,86 @@ impl State {
     fn rollback_completions(&mut self, completed_len: usize, old_node_count: usize) {
         use std::collections::BTreeSet;
 
-        let (kept, discarded) = self.completed.split_at(completed_len);
-        let completion = |id: &FiringId| {
-            let firing = &self.firings[id.get() as usize - 1];
-            Some((firing, firing.outcome.as_ref()?))
-        };
+        let mut keys = BTreeSet::<String>::new();
         let mut nodes = BTreeSet::new();
-        let mut keys = BTreeSet::<&String>::new();
-        for (firing, outcome) in discarded.iter().filter_map(completion) {
+        for index in completed_len..self.completed.len() {
+            let Some(id) = self.completed.get(index) else {
+                continue;
+            };
+            let Some(firing) = self.firing(*id) else {
+                continue;
+            };
             if firing.node.as_usize() < old_node_count {
                 nodes.insert(firing.node);
             }
-            keys.extend(outcome.kv.keys());
+            for key in firing
+                .outcome
+                .as_ref()
+                .into_iter()
+                .flat_map(|outcome| outcome.kv.keys())
+            {
+                keys.insert(key.clone());
+            }
         }
-
-        for (firing, outcome) in kept.iter().rev().filter_map(completion) {
-            if nodes.is_empty() && keys.is_empty() {
-                break;
+        let mut kept_indices = Vec::new();
+        for index in 0..completed_len {
+            let Some(id) = self.completed.get(index) else {
+                continue;
+            };
+            if self.firing(*id).is_none() {
+                continue;
             }
-            if nodes.remove(&firing.node) {
-                let slot = &mut self.slots[firing.node.as_usize()];
+            let Some(firing_index) = id.get().checked_sub(1).and_then(|value| usize::try_from(value).ok())
+            else {
+                continue;
+            };
+            kept_indices.push(firing_index);
+        }
+        for index in kept_indices.iter().rev() {
+            let Some(firing) = self.firings.get(*index) else {
+                continue;
+            };
+            let Some(outcome) = firing.outcome.as_ref() else {
+                continue;
+            };
+            let node = firing.node;
+            let id = firing.id;
+            let generation = firing.generation;
+            let attempt = firing.attempt;
+            let status = outcome.status;
+            let output = Rc::clone(&outcome.output);
+            let kv: Vec<(String, Value)> = outcome
+                .kv
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            if nodes.remove(&node)
+                && let Some(slot) = self.slots.get_mut(node.as_usize())
+            {
                 slot.result = Some(super::protocol::NodeResult {
-                    status: outcome.status,
-                    output: Rc::clone(&outcome.output),
-                    generation: firing.generation,
-                    attempts: firing.attempt,
+                    status,
+                    output,
+                    generation,
+                    attempts: attempt,
                 });
-                slot.last_final = Some(firing.id);
+                slot.last_final = Some(id);
             }
-            if !keys.is_empty() {
-                for (key, value) in &outcome.kv {
-                    if let Some(current) = keys.take(key).and_then(|k| self.kv.get_mut(k)) {
-                        *current = value.to_owned();
-                    }
+            for (key, value) in kv {
+                if keys.remove(&key)
+                    && let Some(current) = self.kv.get_mut(key.as_str())
+                {
+                    *current = value;
                 }
             }
         }
-        for node in nodes {
-            let slot = &mut self.slots[node.as_usize()];
-            slot.result = None;
-            slot.last_final = None;
+        for node in nodes.iter() {
+            if let Some(slot) = self.slots.get_mut(node.as_usize()) {
+                slot.result = None;
+                slot.last_final = None;
+            }
         }
-        for key in keys {
-            self.kv.remove(key);
+        for key in keys.iter() {
+            self.kv.remove(key.as_str());
         }
         self.completed.truncate(completed_len);
     }
@@ -527,50 +599,55 @@ impl State {
         self.bands.truncate(bands_len);
         self.rollback_completions(completed_len, old_node_count);
         self.firings.truncate(firings_len);
-        self.issued_groups.retain(|id, _| id.as_usize() <= firings_len);
+        self.issued_groups
+            .retain(|id, _groups| id.as_usize() <= firings_len);
         self.slots.truncate(old_node_count);
         self.held.truncate(old_scope_count);
         self.scope_demand.truncate(old_scope_count);
         self.scope_marks.truncate(old_scope_count);
         self.node_ids
-            .retain(|_, node| node.as_usize() < old_node_count);
+            .retain(|_name, node| node.as_usize() < old_node_count);
         self.parked
-            .retain(|(node, _)| node.as_usize() < old_node_count);
+            .retain(|(node, _generation)| node.as_usize() < old_node_count);
         self.queue.clear();
         self.open = 0;
         self.running = 0;
         self.pending_routes = 0;
         self.scope_demand.fill(0);
-        for slot in &mut self.slots {
+        for slot in self.slots.iter_mut() {
             slot.open = 0;
         }
         for index in 0..self.firings.len() {
-            let (stage, node) = {
-                let firing = &self.firings[index];
-                (firing.stage, firing.node)
+            let Some(firing) = self.firings.get(index) else {
+                continue;
             };
+            let (stage, node) = (firing.stage, firing.node);
             if stage == Stage::Done {
                 continue;
             }
             self.open = self.open.saturating_add(1);
             match stage {
-                Stage::Running => self.running = self.running.saturating_add(1),
-                Stage::Routing => self.pending_routes = self.pending_routes.saturating_add(1),
+                Stage::Running => {
+                    self.running = self.running.saturating_add(1);
+                }
+                Stage::Routing => {
+                    self.pending_routes = self.pending_routes.saturating_add(1);
+                }
                 Stage::Admitting | Stage::Waiting | Stage::Done => {}
             }
             if let Some(slot) = self.slots.get_mut(node.as_usize()) {
                 slot.open = slot.open.saturating_add(1);
             }
-            if let Some(scope) = self
+            let scope = self
                 .live
                 .graph()
                 .nodes
                 .get(node.as_usize())
-                .map(|node| node.scope)
+                .map(|node| node.scope);
+            if let Some(scope) = scope
+                && let Some(demand) = self.scope_demand.get_mut(scope.as_usize())
             {
-                if let Some(demand) = self.scope_demand.get_mut(scope.as_usize()) {
-                    *demand = demand.saturating_add(1);
-                }
+                *demand = demand.saturating_add(1);
             }
         }
         self.resize();
@@ -604,29 +681,6 @@ pub(super) fn opened(state: &mut State, node: NodeId) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::Fired;
-
-    #[test]
-    fn fired_tracks_word_boundaries_and_sparse_generations() {
-        let mut fired = Fired::default();
-        assert!(fired.is_empty());
-
-        for generation in [127, 64, 0, 10_000, 63, 64, 127] {
-            fired.insert(generation);
-        }
-
-        for generation in [0, 63, 64, 127, 10_000] {
-            assert!(fired.contains(&generation));
-        }
-        for generation in [1, 62, 65, 126, 128, 9_999] {
-            assert!(!fired.contains(&generation));
-        }
-        assert!(!fired.is_empty());
-    }
-}
-
 pub(super) fn close(state: &mut State, id: FiringId) {
     let empty_config = Rc::clone(&state.empty_config);
     let Some(firing) = state.firing_mut(id) else {
@@ -646,6 +700,7 @@ pub(super) fn close(state: &mut State, id: FiringId) {
         state.pending_routes = state.pending_routes.saturating_sub(1);
         state.issued_groups.remove(&id);
     }
+    let capacity = inputs.capacity();
     inputs.clear();
     let graph = state.live.graph();
     let bound = graph
@@ -653,16 +708,42 @@ pub(super) fn close(state: &mut State, id: FiringId) {
         .len()
         .saturating_add(graph.entries.len())
         .clamp(4, MAX_GRAPH_EDGES);
-    if inputs.capacity() <= bound && inputs.capacity() > state.input_scratch.capacity() {
+    if capacity <= bound && capacity > state.input_scratch.capacity() {
         state.input_scratch = inputs;
     }
     state.open = state.open.saturating_sub(1);
     if let Some(slot) = state.slots.get_mut(node) {
         slot.open = slot.open.saturating_sub(1);
     }
-    if let Some(definition) = graph.nodes.get(node) {
+    let definition = graph.nodes.get(node);
+    if let Some(definition) = definition {
         if let Some(demand) = state.scope_demand.get_mut(definition.scope.as_usize()) {
             *demand = demand.saturating_sub(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Fired;
+
+    #[test]
+    fn fired_tracks_word_boundaries_and_sparse_generations() {
+        let mut fired = Fired::default();
+        assert!(fired.is_empty());
+        assert!(fired.bounded());
+
+        for generation in [127, 64, 0, 10_000, 63, 64, 127] {
+            fired.insert(generation);
+        }
+
+        for generation in [0, 63, 64, 127, 10_000] {
+            assert!(fired.contains(&generation));
+        }
+        for generation in [1, 62, 65, 126, 128, 9_999] {
+            assert!(!fired.contains(&generation));
+        }
+        assert!(!fired.is_empty());
+        assert!(fired.bounded());
     }
 }

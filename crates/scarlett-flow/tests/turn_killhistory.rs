@@ -8,6 +8,8 @@ fn apply_event(state: State, event: Event) -> (State, Out) {
 
 fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("work")],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

@@ -3,6 +3,8 @@ use serde_json::json;
 
 fn roots(nodes: Vec<Node>) -> Graph {
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         entries: (0..nodes.len() as u32).map(NodeId::new).collect(),
         nodes,
         ..Graph::default()

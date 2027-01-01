@@ -1,21 +1,292 @@
 use super::*;
 
+const MAX_PARENT_HOPS: usize = 256;
+
 fn items_value(s: &State, n: NodeId, g: u32, inputs: &[Token]) -> Result<Value, ErrorKind> {
-    let Some(node) = s.live.graph().nodes.get(n.as_usize()) else {
-        return Err(ErrorKind::Expansion);
-    };
-    let Some(fan) = node.fanout.as_ref() else {
-        return Err(ErrorKind::Expansion);
-    };
+    let node = s
+        .live
+        .graph()
+        .nodes
+        .get(n.as_usize())
+        .ok_or(ErrorKind::Expansion)?;
+    let fan = node.fanout.as_ref().ok_or(ErrorKind::Expansion)?;
     let context = env::inputs(s, n, g, inputs, 1);
     env::eval(s, &fan.items, &context)
 }
 
 fn item_list(value: Value) -> Result<Vec<Value>, ErrorKind> {
-    match value {
-        Value::Array(values) => Ok(values),
-        _ => Err(ErrorKind::Expansion),
+    if let Value::Array(values) = value {
+        Ok(values)
+    } else {
+        Err(ErrorKind::Expansion)
     }
+}
+
+fn parallel_limit(requested: u32) -> usize {
+    match usize::try_from(requested.max(1)) {
+        Ok(limit) => limit,
+        Err(_) => usize::MAX,
+    }
+}
+
+fn fan_profile(node: Option<&Node>) -> (usize, bool) {
+    match node.and_then(|node| node.fanout.as_ref()) {
+        None => (1, false),
+        Some(fan) => (parallel_limit(fan.max_parallel), fan.fail_fast),
+    }
+}
+
+fn settled_chain(s: &State, band_index: usize, copy: usize, member: &[NodeId]) -> bool {
+    let open_elsewhere = member.iter().any(|node| {
+        s.slots
+            .get(node.as_usize())
+            .is_some_and(|slot| slot.open != 0)
+            || super::splice::holds(s, *node)
+    });
+    if open_elsewhere {
+        return false;
+    }
+    let parked_pending = member.iter().any(|node| {
+        let Some(slot) = s.slots.get(node.as_usize()) else {
+            return false;
+        };
+        slot.pending.values().any(|tokens| !tokens.is_empty())
+            && s.parked.iter().any(|(parked, _)| {
+                s.slots.get(parked.as_usize()).is_some_and(|parked_slot| {
+                    parked_slot.band == Some(band_index) && parked_slot.copy == copy
+                })
+            })
+    });
+    if parked_pending {
+        return false;
+    }
+    s.bands.iter().enumerate().all(|(index, nested)| {
+        index == band_index || nested.active_count == 0 || !member.contains(&nested.parent)
+    })
+}
+
+fn copy_settled(s: &State, band_index: usize, copy: usize) -> bool {
+    let Some(band) = s.bands.get(band_index) else {
+        return false;
+    };
+    let Some(member) = band.members.get(copy) else {
+        return false;
+    };
+    settled_chain(s, band_index, copy, member)
+}
+
+fn release_band(s: &mut State, index: usize, copy: usize) -> bool {
+    let settled = copy_settled(s, index, copy);
+    let Some(band) = s.bands.get_mut(index) else {
+        return false;
+    };
+    let was_active = matches!(band.active.get(copy), Some(true));
+    if !settled || !was_active {
+        return false;
+    }
+    let Some(active) = band.active.get_mut(copy) else {
+        return false;
+    };
+    *active = false;
+    band.active_count = band.active_count.saturating_sub(1);
+    if let Some(closed) = band.closed.get_mut(copy) {
+        *closed = true;
+    }
+    true
+}
+
+fn resume_parked(s: &mut State, o: &mut Out) -> bool {
+    let mut resumed = false;
+    let parked = s.parked.len();
+    for _ in 0..parked {
+        let Some((n, generation)) = s.parked.pop_front() else {
+            break;
+        };
+        if permit(s, n) {
+            tokens::resume(s, n, generation, o);
+            resumed = true;
+        } else {
+            s.parked.push_back((n, generation));
+        }
+    }
+    resumed
+}
+
+pub(super) fn promote(s: &mut State, o: &mut Out) -> bool {
+    let mut released = false;
+    let band_total = s.bands.len();
+    for index in 0..band_total {
+        let active_count = s.bands.get(index).map_or(0, |band| band.active_count);
+        if active_count == 0 {
+            continue;
+        }
+        let copies = s.bands.get(index).map_or(0, |band| band.members.len());
+        for copy in 0..copies {
+            if release_band(s, index, copy) {
+                released = true;
+            }
+        }
+    }
+    if released {
+        let resumed = resume_parked(s, o);
+        released || resumed
+    } else {
+        false
+    }
+}
+
+pub(super) fn permit(s: &mut State, n: NodeId) -> bool {
+    let Some(slot) = s.slots.get(n.as_usize()) else {
+        return false;
+    };
+    let Some(index) = slot.band else {
+        return true;
+    };
+    let copy = slot.copy;
+    let Some(band) = s.bands.get_mut(index) else {
+        return false;
+    };
+    if matches!(band.active.get(copy), Some(true)) {
+        return true;
+    }
+    if band.limit == usize::MAX || band.active_count < band.limit {
+        if let Some(active) = band.active.get_mut(copy) {
+            *active = true;
+            band.active_count = band.active_count.saturating_add(1);
+        }
+        return true;
+    }
+    false
+}
+
+pub(super) fn failed(s: &mut State, mut n: NodeId, _o: &mut Out) {
+    for _ in 0..MAX_PARENT_HOPS {
+        let Some(slot) = s.slots.get(n.as_usize()) else {
+            break;
+        };
+        let Some(parent) = fail_parent(s, slot.band, slot.added_by) else {
+            break;
+        };
+        if parent >= n {
+            break;
+        }
+        n = parent;
+    }
+}
+
+fn fail_parent(
+    s: &mut State,
+    band_index: Option<usize>,
+    added_by: Option<FiringId>,
+) -> Option<NodeId> {
+    if let Some(index) = band_index {
+        if let Some(band) = s.bands.get_mut(index) {
+            let parent = band.parent;
+            let trigger = band.fail_fast && !band.failed;
+            band.failed = true;
+            if trigger {
+                s.enqueue(Record::FailFast(parent));
+            }
+            return Some(parent);
+        }
+    }
+    added_by.and_then(|id| s.firing(id)).map(|owner| owner.node)
+}
+
+fn seed_payload(inputs: Vec<Token>) -> Rc<Value> {
+    match inputs
+        .iter()
+        .find_map(|token| (!token.payload.is_null()).then(|| Rc::clone(&token.payload)))
+    {
+        Some(payload) => payload,
+        None => Rc::new(Value::Null),
+    }
+}
+
+fn admission_quota(s: &State, count: usize, payload: &Value) -> Result<(), ErrorKind> {
+    let Some(seed_bytes) = super::quota::size(payload) else {
+        return Ok(());
+    };
+    let remaining = crate::limits::MAX_LOG_BYTES.saturating_sub(s.log_bytes);
+    if seed_bytes != 0 && count > remaining / seed_bytes {
+        return Err(ErrorKind::Limit);
+    }
+    Ok(())
+}
+
+fn band_from_members(
+    parent: NodeId,
+    members: Vec<Vec<NodeId>>,
+    limit: usize,
+    fail_fast: bool,
+    value: &[Value],
+) -> Band {
+    let count = members.len();
+    Band {
+        parent,
+        members,
+        limit,
+        fail_fast,
+        failed: false,
+        active: vec![false; count],
+        active_count: 0,
+        closed: vec![false; count],
+        items: value.iter().map(|item| Rc::new(item.to_owned())).collect(),
+    }
+}
+
+fn link_slots(s: &mut State, band_index: usize, templates: &[NodeId], count: usize) {
+    let State { bands, slots, .. } = s;
+    let Some(band) = bands.get(band_index) else {
+        return;
+    };
+    for (copy, member) in band.members.iter().enumerate().take(count) {
+        for (template, node_id) in templates.iter().zip(member.iter()) {
+            if let Ok([source, slot]) =
+                slots.get_disjoint_mut([template.as_usize(), node_id.as_usize()])
+            {
+                slot.band = Some(band_index);
+                slot.copy = copy;
+                slot.cancelled = source.cancelled;
+                slot.killed = source.killed;
+                slot.added_by = source.added_by;
+            }
+        }
+    }
+}
+
+fn emitted_tokens(
+    s: &mut State,
+    generation: u32,
+    count: usize,
+    payload: &mut Rc<Value>,
+) -> Result<(), ErrorKind> {
+    let Some(band_index) = s.bands.len().checked_sub(1) else {
+        return Err(ErrorKind::Expansion);
+    };
+    for copy in 0..count {
+        let Some(entry) = s
+            .bands
+            .get(band_index)
+            .and_then(|band| band.members.get(copy))
+            .and_then(|member| member.first().copied())
+        else {
+            return Err(ErrorKind::Expansion);
+        };
+        let last = copy.checked_add(1) == Some(count);
+        let token = Token {
+            edge: EdgeId::new(u32::MAX.saturating_sub(entry.get())),
+            from: FiringId::new(0),
+            generation,
+            payload: if last {
+                std::mem::replace(payload, Rc::new(Value::Null))
+            } else {
+                Rc::clone(payload)
+            },
+        };
+        s.enqueue(Record::Emitted { to: entry, token });
+    }
+    Ok(())
 }
 
 pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Token>, o: &mut Out) {
@@ -27,16 +298,10 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
         }
     };
     let count = value.len();
-    let mut payload = inputs
-        .into_iter()
-        .find_map(|token| (!token.payload.is_null()).then_some(token.payload))
-        .unwrap_or_else(|| Rc::new(Value::Null));
-    let remaining = crate::limits::MAX_LOG_BYTES.saturating_sub(s.log_bytes);
-    if let Some(seed_bytes) = super::quota::size(&payload) {
-        if seed_bytes != 0 && count > remaining / seed_bytes {
-            s.error(ErrorKind::Limit, o);
-            return;
-        }
+    let payload = seed_payload(inputs);
+    if admission_quota(s, count, &payload).is_err() {
+        s.error(ErrorKind::Limit, o);
+        return;
     }
     let super::region::Piece {
         growth,
@@ -74,189 +339,24 @@ pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Toke
         s.error(ErrorKind::Expansion, o);
         return;
     };
-    let fan = node.fanout.as_ref();
-    let (limit, fail_fast) = fan.map_or((1, false), |f| {
-        let limit = match usize::try_from(f.max_parallel.max(1)) {
-            Ok(limit) => limit,
-            Err(_) => usize::MAX,
-        };
-        (limit, f.fail_fast)
-    });
-    let band_index = s.bands.len();
-    let expanded_members: Vec<Vec<NodeId>> = members
-        .iter()
-        .map(|member| member.iter().copied().collect())
-        .collect();
-    s.bands.push(Band {
-        parent: n,
-        members,
-        limit,
-        fail_fast,
-        failed: false,
-        active: vec![false; count],
-        active_count: 0,
-        closed: vec![false; count],
-        items: value.iter().map(|item| Rc::new(item.to_owned())).collect(),
-    });
-    for (copy, member) in s.bands[band_index].members.iter().enumerate() {
-        for (template, node_id) in templates.iter().zip(member) {
-            if let Ok([source, slot]) = s
-                .slots
-                .get_disjoint_mut([template.as_usize(), node_id.as_usize()])
-            {
-                slot.band = Some(band_index);
-                slot.copy = copy;
-                slot.cancelled = source.cancelled;
-                slot.killed = source.killed;
-                slot.added_by = source.added_by;
-            }
-        }
-    }
+    let (limit, fail_fast) = fan_profile(Some(node));
+    let expanded_members: Vec<Vec<NodeId>> = members.iter().map(|member| member.to_vec()).collect();
+    let band = band_from_members(n, members, limit, fail_fast, &value);
+    s.bands.push(band);
+    let Some(band_index) = s.bands.len().checked_sub(1) else {
+        s.error(ErrorKind::Expansion, o);
+        return;
+    };
+    link_slots(s, band_index, &templates, count);
     s.enqueue(Record::Expanded {
         node: n,
         generation,
         copies: expanded_members,
         items: Rc::new(Value::Array(value)),
     });
-    for copy in 0..count {
-        let Some(entry) = s.bands[band_index]
-            .members
-            .get(copy)
-            .and_then(|member| member.first().copied())
-        else {
-            s.error(ErrorKind::Expansion, o);
-            return;
-        };
-        s.enqueue(Record::Emitted {
-            to: entry,
-            token: Token {
-                edge: EdgeId::new(u32::MAX.saturating_sub(entry.get())),
-                from: FiringId::new(0),
-                generation,
-                payload: if copy + 1 == count {
-                    std::mem::replace(&mut payload, Rc::new(Value::Null))
-                } else {
-                    Rc::clone(&payload)
-                },
-            },
-        });
-    }
-}
-
-pub(super) fn permit(s: &mut State, n: NodeId) -> bool {
-    let Some(slot) = s.slots.get(n.as_usize()) else {
-        return false;
-    };
-    let Some(index) = slot.band else { return true };
-    let copy = slot.copy;
-    let Some(band) = s.bands.get_mut(index) else {
-        return false;
-    };
-    if band.active.get(copy).copied().unwrap_or(false) {
-        return true;
-    }
-    if band.limit == usize::MAX || band.active_count < band.limit {
-        if let Some(active) = band.active.get_mut(copy) {
-            *active = true;
-            band.active_count = band.active_count.saturating_add(1);
-        }
-        return true;
-    }
-    false
-}
-
-fn copy_settled(s: &State, band_index: usize, copy: usize) -> bool {
-    let Some(band) = s.bands.get(band_index) else {
-        return false;
-    };
-    let Some(member) = band.members.get(copy) else {
-        return false;
-    };
-    if member.iter().any(|node| {
-        s.slots
-            .get(node.as_usize())
-            .is_some_and(|slot| slot.open != 0)
-            || super::splice::holds(s, *node)
-    }) {
-        return false;
-    }
-    if member.iter().any(|node| {
-        let Some(slot) = s.slots.get(node.as_usize()) else {
-            return false;
-        };
-        slot.pending.values().any(|tokens| !tokens.is_empty())
-            && s.parked.iter().any(|(parked, _)| {
-                s.slots.get(parked.as_usize()).is_some_and(|parked_slot| {
-                    parked_slot.band == Some(band_index) && parked_slot.copy == copy
-                })
-            })
-    }) {
-        return false;
-    }
-    s.bands.iter().enumerate().all(|(index, nested)| {
-        index == band_index || nested.active_count == 0 || !member.contains(&nested.parent)
-    })
-}
-
-pub(super) fn promote(s: &mut State, o: &mut Out) -> bool {
-    let mut released = false;
-    for index in 0..s.bands.len() {
-        if s.bands[index].active_count == 0 {
-            continue;
-        }
-        let copies = s.bands[index].members.len();
-        for copy in 0..copies {
-            if !s.bands[index].active.get(copy).copied().unwrap_or(false) {
-                continue;
-            }
-            if copy_settled(s, index, copy) {
-                if let Some(active) = s.bands[index].active.get_mut(copy) {
-                    *active = false;
-                    s.bands[index].active_count = s.bands[index].active_count.saturating_sub(1);
-                    released = true;
-                }
-                if let Some(closed) = s.bands[index].closed.get_mut(copy) {
-                    *closed = true;
-                }
-            }
-        }
-    }
-    let mut resumed = false;
-    if released {
-        let parked = s.parked.len();
-        for _ in 0..parked {
-            let Some((n, generation)) = s.parked.pop_front() else {
-                break;
-            };
-            if permit(s, n) {
-                tokens::resume(s, n, generation, o);
-                resumed = true;
-            } else {
-                s.parked.push_back((n, generation));
-            }
-        }
-    }
-    released || resumed
-}
-
-pub(super) fn failed(s: &mut State, mut n: NodeId, _o: &mut Out) {
-    while let Some(slot) = s.slots.get(n.as_usize()) {
-        let parent = if let Some(band) = slot.band.and_then(|index| s.bands.get_mut(index)) {
-            let parent = band.parent;
-            let trigger = band.fail_fast && !band.failed;
-            band.failed = true;
-            if trigger {
-                s.enqueue(Record::FailFast(parent));
-            }
-            parent
-        } else if let Some(owner) = slot.added_by.and_then(|id| s.firing(id)) {
-            owner.node
-        } else {
-            break;
-        };
-        if parent >= n {
-            break;
-        }
-        n = parent;
+    let mut payload = payload;
+    if emitted_tokens(s, generation, count, &mut payload).is_err() {
+        s.error(ErrorKind::Expansion, o);
+        return;
     }
 }

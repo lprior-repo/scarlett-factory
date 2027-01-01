@@ -1,0 +1,125 @@
+# Recorded-input fixture only. Ask answers stand in for operator and repository
+# actions, not authenticated identities. Judge policy belongs to the worker.
+name: verified-slice
+finish: report
+nodes:
+  preflight:
+    step: ask
+    config: {question: 'Ready for an isolated change?'}
+    next: {to: spec_gate, when: "full_success() && output == true"}
+  spec_gate:
+    step: ask
+    config: {question: 'Supply the gated specification digest'}
+    next: {to: spec_review, when: 'full_success() && len(output) == 64'}
+  spec_review:
+    step: ask
+    config: {question: 'Confirm reviewed specification digest', prompt: '${{ input }}'}
+    next: {to: freeze, when: 'full_success() && output == input'}
+  freeze:
+    step: noop
+    config: {spec: '${{ input }}'}
+    next: implement
+  implement:
+    step: ask
+    config: {question: 'Supply candidate commit and source digest for frozen specification', prompt: '${{ input.spec }}'}
+    next: {to: verify, when: 'full_success() && len(output.commit) == 40 && len(output.source_digest) == 64'}
+  verify:
+    join: any
+    budget: {max_firings: 2}
+    step: judge
+    config: {commit: '${{ input.commit }}'}
+    select:
+      - when: >-
+          full_success() && output.variant == 'Pass' && output.commit == input.commit &&
+          output.receipt.scope == 'Release' && output.receipt.schema_version == 1 &&
+          output.receipt.source_digest == input.source_digest &&
+          len(output.receipt.policy_digest) == 64 && len(output.receipt.toolchain_digest) == 64 &&
+          len(output.receipt.cargo_lock_digest) == 64 && len(output.receipt.lanes) == 10
+        to: gates
+        map: output.receipt.lanes
+      - to: report_failure
+  gates:
+    budget: {max_firings: 2}
+    step: noop
+    config:
+      ordered: >-
+        ${{ pluck(input, 'lane') == ['Fmt', 'Compile', 'Clippy', 'AstGrep', 'Dylint',
+        'PanicScan', 'PolicyScan', 'Test', 'Deny', 'Build'] }}
+      clean: >-
+        ${{ pluck(input, 'clean') == [true, true, true, true, true, true, true, true, true, true] }}
+      evidence: >-
+        ${{ len(input[0].evidence_digest) == 64 && len(input[1].evidence_digest) == 64 &&
+        len(input[2].evidence_digest) == 64 && len(input[3].evidence_digest) == 64 &&
+        len(input[4].evidence_digest) == 64 && len(input[5].evidence_digest) == 64 &&
+        len(input[6].evidence_digest) == 64 && len(input[7].evidence_digest) == 64 &&
+        len(input[8].evidence_digest) == 64 && len(input[9].evidence_digest) == 64 }}
+    select:
+      - when: full_success() && output.ordered && output.clean && output.evidence
+        to: candidate
+      - to: report_failure
+  candidate:
+    budget: {max_firings: 2}
+    step: noop
+    config: {tree: '${{ nodes.verify.output.receipt.source_digest }}'}
+    parallel: [review_a, review_b]
+  review_a:
+    budget: {max_firings: 2}
+    step: ask
+    config: {question: 'Independent correctness review', prompt: '${{ input.tree }}'}
+    next: reviews
+  review_b:
+    budget: {max_firings: 2}
+    step: ask
+    config: {question: 'Independent evidence review', prompt: '${{ input.tree }}'}
+    next: reviews
+  reviews:
+    budget: {max_firings: 2}
+    join: all
+    step: noop
+    config:
+      a: '${{ nodes.review_a.output }}'
+      b: '${{ nodes.review_b.output }}'
+      tree: '${{ nodes.candidate.output.tree }}'
+    select:
+      - when: >-
+          full_success() && nodes.review_a.status == 'success' && nodes.review_b.status == 'success' &&
+          output.a.tree == output.tree && output.b.tree == output.tree &&
+          len(output.a.reviewer) > 0 && len(output.b.reviewer) > 0 &&
+          matches(output.a.reviewer, '^[a-z0-9_-]{1,64}$') && matches(output.b.reviewer, '^[a-z0-9_-]{1,64}$') &&
+          output.a.reviewer != output.b.reviewer &&
+          output.a.approved == true && output.b.approved == true
+        to: certify
+      - when: generation == 0 && (output.a.approved == false || output.b.approved == false)
+        to: repair
+      - to: report_failure
+  repair:
+    budget: {max_firings: 1}
+    step: ask
+    config: {question: 'Supply repaired candidate commit and source digest', prompt: '${{ input.tree }}'}
+    select:
+      - when: >-
+          full_success() && len(output.commit) == 40 && len(output.source_digest) == 64 &&
+          output.commit != nodes.verify.output.commit && output.source_digest != input.tree
+        to: verify
+        back: true
+      - to: report_failure
+  certify:
+    step: judge
+    config: {commit: '${{ nodes.verify.output.commit }}'}
+    select:
+      - when: >-
+          full_success() && output.variant == 'Pass' && output.commit == nodes.verify.output.commit &&
+          output.receipt == nodes.verify.output.receipt
+        to: report
+      - to: report_failure
+  report:
+    step: noop
+    config:
+      spec: '${{ nodes.freeze.output.spec }}'
+      commit: '${{ input.commit }}'
+      receipt: '${{ input.receipt }}'
+      reviews: '${{ nodes.reviews.output }}'
+  report_failure:
+    join: any
+    step: noop
+    config: {verdict: 'not certified', round: '${{ generation }}'}

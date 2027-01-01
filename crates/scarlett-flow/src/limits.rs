@@ -24,6 +24,80 @@ pub const MAX_SNAPSHOT_BYTES: usize = ATT3_MAX_SNAPSHOT_BYTES;
 pub const MAX_EXECUTIONS: usize = ATT3_MAX_EXECUTIONS;
 pub const MAX_NESTED_RUN_DEPTH: usize = ATT3_MAX_NESTED_RUN_DEPTH;
 
+const _: () = assert!(ATT3_MAX_GRAPH_NODES > 0);
+const _: () = assert!(ATT3_MAX_GRAPH_EDGES > 0);
+const _: () = assert!(ATT3_MAX_WORKFLOW_BYTES > 0);
+const _: () = assert!(ATT3_MAX_PAYLOAD_BYTES > 0);
+const _: () = assert!(ATT3_MAX_RUNNING_STEPS > 0);
+const _: () = assert!(ATT3_MAX_LOG_RECORDS > 0);
+const _: () = assert!(ATT3_MAX_LOG_BYTES > 0);
+const _: () = assert!(ATT3_MAX_SNAPSHOT_RECORDS > 0);
+const _: () = assert!(ATT3_MAX_SNAPSHOT_BYTES > 0);
+const _: () = assert!(ATT3_MAX_EXECUTIONS > 0);
+const _: () = assert!(ATT3_MAX_NESTED_RUN_DEPTH > 0);
+const _: () = assert!(MAX_GRAPH_NODES > 0);
+const _: () = assert!(MAX_GRAPH_EDGES > 0);
+const _: () = assert!(MAX_WORKFLOW_BYTES > 0);
+const _: () = assert!(MAX_PAYLOAD_BYTES > 0);
+const _: () = assert!(MAX_RUNNING_STEPS > 0);
+const _: () = assert!(MAX_LOG_RECORDS > 0);
+const _: () = assert!(MAX_LOG_BYTES > 0);
+const _: () = assert!(MAX_SNAPSHOT_RECORDS > 0);
+const _: () = assert!(MAX_SNAPSHOT_BYTES > 0);
+const _: () = assert!(MAX_EXECUTIONS > 0);
+const _: () = assert!(MAX_NESTED_RUN_DEPTH > 0);
+const _: () = assert!(MAX_GRAPH_NODES == ATT3_MAX_GRAPH_NODES);
+const _: () = assert!(MAX_GRAPH_EDGES == ATT3_MAX_GRAPH_EDGES);
+const _: () = assert!(MAX_WORKFLOW_BYTES == ATT3_MAX_WORKFLOW_BYTES);
+const _: () = assert!(MAX_PAYLOAD_BYTES == ATT3_MAX_PAYLOAD_BYTES);
+const _: () = assert!(MAX_RUNNING_STEPS == ATT3_MAX_RUNNING_STEPS);
+const _: () = assert!(MAX_LOG_RECORDS == ATT3_MAX_LOG_RECORDS);
+const _: () = assert!(MAX_LOG_BYTES == ATT3_MAX_LOG_BYTES);
+const _: () = assert!(MAX_SNAPSHOT_RECORDS == ATT3_MAX_SNAPSHOT_RECORDS);
+const _: () = assert!(MAX_SNAPSHOT_BYTES == ATT3_MAX_SNAPSHOT_BYTES);
+const _: () = assert!(MAX_EXECUTIONS == ATT3_MAX_EXECUTIONS);
+const _: () = assert!(MAX_NESTED_RUN_DEPTH == ATT3_MAX_NESTED_RUN_DEPTH);
+const _: () = assert!(MAX_NESTED_RUN_DEPTH < MAX_EXECUTIONS);
+const _: () = assert!(MAX_EXECUTIONS < MAX_SNAPSHOT_RECORDS);
+const _: () = assert!(MAX_SNAPSHOT_RECORDS < MAX_RUNNING_STEPS);
+const _: () = assert!(MAX_RUNNING_STEPS < MAX_GRAPH_NODES);
+const _: () = assert!(MAX_GRAPH_NODES < MAX_LOG_RECORDS);
+const _: () = assert!(MAX_LOG_RECORDS > MAX_GRAPH_EDGES);
+const _: () = assert!(MAX_GRAPH_NODES < MAX_GRAPH_EDGES);
+const _: () = assert!(MAX_NESTED_RUN_DEPTH < MAX_SNAPSHOT_RECORDS);
+const _: () = assert!(MAX_NESTED_RUN_DEPTH < MAX_RUNNING_STEPS);
+const _: () = assert!(MAX_NESTED_RUN_DEPTH < MAX_GRAPH_NODES);
+const _: () = assert!(MAX_NESTED_RUN_DEPTH < MAX_LOG_RECORDS);
+const _: () = assert!(MAX_NESTED_RUN_DEPTH < MAX_GRAPH_EDGES);
+const _: () = assert!(MAX_EXECUTIONS < MAX_RUNNING_STEPS);
+const _: () = assert!(MAX_EXECUTIONS < MAX_GRAPH_NODES);
+const _: () = assert!(MAX_EXECUTIONS < MAX_LOG_RECORDS);
+const _: () = assert!(MAX_EXECUTIONS < MAX_GRAPH_EDGES);
+const _: () = assert!(MAX_SNAPSHOT_RECORDS < MAX_GRAPH_NODES);
+const _: () = assert!(MAX_SNAPSHOT_RECORDS < MAX_LOG_RECORDS);
+const _: () = assert!(MAX_SNAPSHOT_RECORDS < MAX_GRAPH_EDGES);
+const _: () = assert!(MAX_RUNNING_STEPS < MAX_LOG_RECORDS);
+const _: () = assert!(MAX_RUNNING_STEPS < MAX_GRAPH_EDGES);
+const _: () = assert!(MAX_PAYLOAD_BYTES < MAX_WORKFLOW_BYTES);
+const _: () = assert!(MAX_WORKFLOW_BYTES < MAX_SNAPSHOT_BYTES);
+const _: () = assert!(MAX_SNAPSHOT_BYTES < MAX_LOG_BYTES);
+const _: () = assert!(MAX_PAYLOAD_BYTES < MAX_SNAPSHOT_BYTES);
+const _: () = assert!(MAX_PAYLOAD_BYTES < MAX_LOG_BYTES);
+const _: () = assert!(MAX_WORKFLOW_BYTES < MAX_LOG_BYTES);
+const _: () = assert!(ATT3_MAX_NESTED_RUN_DEPTH < ATT3_MAX_EXECUTIONS);
+const _: () = assert!(ATT3_MAX_EXECUTIONS < ATT3_MAX_SNAPSHOT_RECORDS);
+const _: () = assert!(ATT3_MAX_SNAPSHOT_RECORDS < ATT3_MAX_RUNNING_STEPS);
+const _: () = assert!(ATT3_MAX_RUNNING_STEPS < ATT3_MAX_GRAPH_NODES);
+const _: () = assert!(ATT3_MAX_GRAPH_NODES < ATT3_MAX_LOG_RECORDS);
+const _: () = assert!(ATT3_MAX_LOG_RECORDS > ATT3_MAX_GRAPH_EDGES);
+const _: () = assert!(ATT3_MAX_GRAPH_NODES < ATT3_MAX_GRAPH_EDGES);
+const _: () = assert!(ATT3_MAX_PAYLOAD_BYTES < ATT3_MAX_WORKFLOW_BYTES);
+const _: () = assert!(ATT3_MAX_WORKFLOW_BYTES < ATT3_MAX_SNAPSHOT_BYTES);
+const _: () = assert!(ATT3_MAX_SNAPSHOT_BYTES < ATT3_MAX_LOG_BYTES);
+const _: () = assert!(ATT3_MAX_PAYLOAD_BYTES < ATT3_MAX_SNAPSHOT_BYTES);
+const _: () = assert!(ATT3_MAX_PAYLOAD_BYTES < ATT3_MAX_LOG_BYTES);
+const _: () = assert!(ATT3_MAX_WORKFLOW_BYTES < ATT3_MAX_LOG_BYTES);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
     pub max_nodes: usize,
@@ -58,7 +132,6 @@ impl Default for Limits {
 }
 
 impl Limits {
-    #[must_use]
     pub const fn validate(&self) -> Result<(), &'static str> {
         if self.max_nodes > MAX_GRAPH_NODES {
             return Err("max_nodes exceeds ATT3 bound");
@@ -96,6 +169,7 @@ impl Limits {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         max_nodes: usize,
         max_edges: usize,
@@ -173,19 +247,25 @@ mod tests {
 
     #[test]
     fn smaller_quotas_are_accepted() {
-        let mut limits = Limits::default();
-        limits.max_nodes = 1;
-        limits.max_payload_bytes = 0;
+        let limits = Limits {
+            max_nodes: 1,
+            max_payload_bytes: 0,
+            ..Default::default()
+        };
         assert_eq!(limits.validate(), Ok(()));
     }
 
     #[test]
     fn values_above_each_bound_are_rejected() {
-        let mut limits = Limits::default();
-        limits.max_edges = MAX_GRAPH_EDGES + 1;
+        let limits = Limits {
+            max_edges: MAX_GRAPH_EDGES + 1,
+            ..Default::default()
+        };
         assert!(limits.validate().is_err());
-        limits.max_edges = MAX_GRAPH_EDGES;
-        limits.max_log_bytes = MAX_LOG_BYTES + 1;
+        let limits = Limits {
+            max_log_bytes: MAX_LOG_BYTES + 1,
+            ..Default::default()
+        };
         assert!(limits.validate().is_err());
     }
 }

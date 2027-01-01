@@ -35,10 +35,19 @@ async fn purge_inner(
     if age_ms < 0 || limit <= 0 {
         return Ok(0);
     }
+    assert!(limit > 0, "purge requires a positive batch limit");
+    let limit_usize = match usize::try_from(limit) {
+        Ok(value) => value,
+        Err(_) => return Ok(0),
+    };
+    assert!(
+        limit_usize > 0,
+        "purge requires a representable batch limit"
+    );
     let mut tx = pool.begin().await?;
     let mut deleted = 0usize;
     let mut purged_graph_digests = Vec::new();
-    while deleted < limit as usize {
+    while deleted < limit_usize {
         let candidate = sqlx::query(
             "SELECT r.run_id, r.graph_digest FROM flow.run r \
              JOIN flow.shard h USING (shard, engine_version) \
@@ -92,10 +101,14 @@ async fn purge_inner(
         if removed != 1 {
             break;
         }
+        deleted += 1;
+        assert!(
+            deleted <= limit_usize,
+            "purge deleted more runs than requested"
+        );
         if version.is_some() {
             purged_graph_digests.push(graph_digest);
         }
-        deleted += 1;
     }
     let graph_rows = if version.is_some() {
         if purged_graph_digests.is_empty() {
@@ -158,7 +171,9 @@ pub async fn metrics(pool: &PgPool) -> Result<Metrics, sqlx::Error> {
     .await?;
     let mut queue_age_ms = BTreeMap::new();
     for row in rows {
-        queue_age_ms.insert(row.try_get("queue")?, row.try_get("age_ms")?);
+        let age = row.try_get::<i64, _>("age_ms")?;
+        assert!(age >= 0, "queue age must never be negative");
+        queue_age_ms.insert(row.try_get("queue")?, age);
     }
     Ok(Metrics {
         ready,

@@ -1,10 +1,27 @@
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::codec::pack;
 use super::shard;
 use super::types::{Lease, MAX_PAYLOAD, ShardLease, validate_json};
+
+const MAX_NAME_BYTES: usize = 256;
+const MAX_PARENT_DEPTH: i32 = 8;
+const GRAPH_ATTEMPTS: usize = 2;
+
+fn start_args_valid(project: &str, key: &str, source: &str, compiled: &[u8], version: i32) -> bool {
+    assert!(MAX_NAME_BYTES > 0);
+    assert!(scarlett_flow::limits::MAX_WORKFLOW_BYTES > 0);
+    !project.is_empty()
+        && project.len() <= MAX_NAME_BYTES
+        && !key.is_empty()
+        && key.len() <= MAX_NAME_BYTES
+        && version > 0
+        && source.len() <= scarlett_flow::limits::MAX_WORKFLOW_BYTES
+        && !compiled.is_empty()
+        && compiled.len() <= scarlett_flow::limits::MAX_WORKFLOW_BYTES
+}
 
 pub async fn start_compiled(
     pool: &PgPool,
@@ -16,17 +33,11 @@ pub async fn start_compiled(
     input: &str,
     parent: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
-    if project.is_empty()
-        || project.len() > 256
-        || key.is_empty()
-        || key.len() > 256
-        || version <= 0
-        || source.len() > scarlett_flow::limits::MAX_WORKFLOW_BYTES
-        || compiled.is_empty()
-        || compiled.len() > scarlett_flow::limits::MAX_WORKFLOW_BYTES
-    {
+    if !start_args_valid(project, key, source, compiled, version) {
         return Err(sqlx::Error::Protocol("invalid start arguments".into()));
     }
+    assert!(version > 0);
+    assert!(compiled.len() <= scarlett_flow::limits::MAX_WORKFLOW_BYTES);
     validate_json(input, MAX_PAYLOAD)?;
     let input_bytes = pack(input)?;
     let digest: [u8; 32] = Sha256::digest(compiled).into();
@@ -41,28 +52,8 @@ pub async fn start_compiled(
     .bind(version)
     .fetch_one(&mut *tx)
     .await?;
-    let existing = || {
-        sqlx::query(
-            "SELECT r.run_id, r.graph_digest, r.engine_version, r.parent_run, i.body
-             FROM flow.run r
-             LEFT JOIN flow.inbox i ON i.run_id = r.run_id AND i.dedupe_key = 'start'
-             WHERE r.project_id = $1 AND r.start_key = $2 FOR SHARE OF r",
-        )
-        .bind(project)
-        .bind(key)
-    };
-    let check_pins = |row: sqlx::postgres::PgRow| -> Result<Uuid, sqlx::Error> {
-        if row.try_get::<&[u8], _>("graph_digest")? != digest
-            || row.try_get::<i32, _>("engine_version")? != version
-            || row.try_get::<Option<Uuid>, _>("parent_run")? != parent
-            || row.try_get::<Option<&[u8]>, _>("body")? != Some(input_bytes.as_slice())
-        {
-            return Err(sqlx::Error::Protocol("start conflict".into()));
-        }
-        row.try_get("run_id")
-    };
-    if let Some(row) = existing().fetch_optional(&mut *tx).await? {
-        let run_id = check_pins(row)?;
+    if let Some(row) = fetch_existing(&mut tx, project, key).await? {
+        let run_id = check_pins(&row, &digest, version, parent, &input_bytes)?;
         tx.rollback().await?;
         return Ok(run_id);
     }
@@ -70,67 +61,186 @@ pub async fn start_compiled(
         return Err(sqlx::Error::Protocol("retired engine version".into()));
     }
     if let Some(parent_id) = parent {
-        let parent_status: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM flow.run WHERE run_id = $1 AND project_id = $2 FOR SHARE",
-        )
-        .bind(parent_id)
-        .bind(project)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if parent_status.as_deref() != Some("running") {
-            return Err(sqlx::Error::Protocol("terminal parent".into()));
-        }
-        let depth: Option<i32> = sqlx::query_scalar("WITH RECURSIVE c(run_id,parent_run,depth) AS (SELECT run_id,parent_run,0 FROM flow.run WHERE run_id=$1 AND project_id=$2 UNION ALL SELECT r.run_id,r.parent_run,c.depth+1 FROM flow.run r JOIN c ON r.run_id=c.parent_run WHERE r.project_id=$2 AND c.depth<8) SELECT max(depth) FROM c").bind(parent_id).bind(project).fetch_one(&mut *tx).await?;
-        if depth.is_none() || depth >= Some(8) {
-            return Err(sqlx::Error::Protocol("parent depth limit".into()));
-        }
+        assert_parent_child(&mut tx, parent_id, project).await?;
     }
-    let mut graph_pinned = false;
-    for _ in 0..2 {
-        if sqlx::query("SELECT digest FROM flow.graph WHERE digest = $1 FOR KEY SHARE")
-            .bind(digest.as_slice())
-            .fetch_optional(&mut *tx)
-            .await?
-            .is_some()
-        {
-            graph_pinned = true;
-            break;
-        }
-        let inserted_graph = sqlx::query("INSERT INTO flow.graph (digest,source,body) VALUES ($1,$2,$3) ON CONFLICT (digest) DO NOTHING")
-            .bind(digest.as_slice())
-            .bind(source)
-            .bind(compiled)
-            .execute(&mut *tx)
-            .await?;
-        if inserted_graph.rows_affected() > 0 {
-            graph_pinned = true;
-            break;
-        }
-    }
+    let graph_pinned = pin_graph(&mut tx, &digest, source, compiled).await?;
     if !graph_pinned {
         return Err(sqlx::Error::Protocol(
             "graph unavailable during start".into(),
         ));
     }
-    let run_id = Uuid::new_v4();
-    let inserted = sqlx::query("INSERT INTO flow.run (run_id,shard,project_id,start_key,graph_digest,engine_version,parent_run) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (project_id,start_key) DO NOTHING").bind(run_id).bind(shard_id).bind(project).bind(key).bind(digest.as_slice()).bind(version).bind(parent).execute(&mut *tx).await?;
-    if inserted.rows_affected() == 0 {
-        let run_id = check_pins(existing().fetch_one(&mut *tx).await?)?;
+    let run_id = insert_run(&mut tx, shard_id, project, key, &digest, version, parent).await?;
+    let Some(run_id) = run_id else {
+        let row = fetch_existing(&mut tx, project, key)
+            .await?
+            .ok_or_else(|| sqlx::Error::Protocol("start row vanished after conflict".into()))?;
+        let run_id = check_pins(&row, &digest, version, parent, &input_bytes)?;
         tx.rollback().await?;
         return Ok(run_id);
+    };
+    insert_inbox(&mut tx, shard_id, run_id, input_bytes).await?;
+    notify_shard(&mut tx, shard_id).await?;
+    tx.commit().await?;
+    Ok(run_id)
+}
+
+async fn fetch_existing(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    key: &str,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    assert!(!project.is_empty());
+    assert!(!key.is_empty());
+    let row = sqlx::query(
+        "SELECT r.run_id, r.graph_digest, r.engine_version, r.parent_run, i.body
+         FROM flow.run r
+         LEFT JOIN flow.inbox i ON i.run_id = r.run_id AND i.dedupe_key = 'start'
+         WHERE r.project_id = $1 AND r.start_key = $2 FOR SHARE OF r",
+    )
+    .bind(project)
+    .bind(key)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row)
+}
+
+fn check_pins(
+    row: &sqlx::postgres::PgRow,
+    digest: &[u8; 32],
+    version: i32,
+    parent: Option<Uuid>,
+    input_bytes: &[u8],
+) -> Result<Uuid, sqlx::Error> {
+    assert!(version > 0);
+    assert!(digest.len() == 32);
+    if row.try_get::<&[u8], _>("graph_digest")? != digest.as_slice()
+        || row.try_get::<i32, _>("engine_version")? != version
+        || row.try_get::<Option<Uuid>, _>("parent_run")? != parent
+        || row.try_get::<Option<&[u8]>, _>("body")? != Some(input_bytes)
+    {
+        return Err(sqlx::Error::Protocol("start conflict".into()));
     }
+    row.try_get("run_id")
+}
+
+async fn assert_parent_child(
+    tx: &mut Transaction<'_, Postgres>,
+    parent_id: Uuid,
+    project: &str,
+) -> Result<(), sqlx::Error> {
+    assert!(!project.is_empty());
+    let parent_status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM flow.run WHERE run_id = $1 AND project_id = $2 FOR SHARE",
+    )
+    .bind(parent_id)
+    .bind(project)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if parent_status.as_deref() != Some("running") {
+        return Err(sqlx::Error::Protocol("terminal parent".into()));
+    }
+    let depth: Option<i32> = sqlx::query_scalar("WITH RECURSIVE c(run_id,parent_run,depth) AS (SELECT run_id,parent_run,0 FROM flow.run WHERE run_id=$1 AND project_id=$2 UNION ALL SELECT r.run_id,r.parent_run,c.depth+1 FROM flow.run r JOIN c ON r.run_id=c.parent_run WHERE r.project_id=$2 AND c.depth<8) SELECT max(depth) FROM c")
+        .bind(parent_id)
+        .bind(project)
+        .fetch_one(&mut **tx)
+        .await?;
+    if depth.is_none() || depth >= Some(MAX_PARENT_DEPTH) {
+        return Err(sqlx::Error::Protocol("parent depth limit".into()));
+    }
+    let depth = match depth {
+        Some(d) => d,
+        None => 0,
+    };
+    assert!(depth >= 0);
+    assert!(depth < MAX_PARENT_DEPTH);
+    Ok(())
+}
+
+async fn pin_graph(
+    tx: &mut Transaction<'_, Postgres>,
+    digest: &[u8; 32],
+    source: &str,
+    compiled: &[u8],
+) -> Result<bool, sqlx::Error> {
+    assert!(!compiled.is_empty());
+    assert!(compiled.len() <= scarlett_flow::limits::MAX_WORKFLOW_BYTES);
+    for _ in 0..GRAPH_ATTEMPTS {
+        if sqlx::query("SELECT digest FROM flow.graph WHERE digest = $1 FOR KEY SHARE")
+            .bind(digest.as_slice())
+            .fetch_optional(&mut **tx)
+            .await?
+            .is_some()
+        {
+            return Ok(true);
+        }
+        let inserted_graph = sqlx::query("INSERT INTO flow.graph (digest,source,body) VALUES ($1,$2,$3) ON CONFLICT (digest) DO NOTHING")
+            .bind(digest.as_slice())
+            .bind(source)
+            .bind(compiled)
+            .execute(&mut **tx)
+            .await?;
+        if inserted_graph.rows_affected() > 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+async fn insert_run(
+    tx: &mut Transaction<'_, Postgres>,
+    shard_id: i16,
+    project: &str,
+    key: &str,
+    digest: &[u8; 32],
+    version: i32,
+    parent: Option<Uuid>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    assert!(version > 0);
+    assert!(digest.len() == 32);
+    let run_id = Uuid::new_v4();
+    let inserted = sqlx::query("INSERT INTO flow.run (run_id,shard,project_id,start_key,graph_digest,engine_version,parent_run) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (project_id,start_key) DO NOTHING")
+        .bind(run_id)
+        .bind(shard_id)
+        .bind(project)
+        .bind(key)
+        .bind(digest.as_slice())
+        .bind(version)
+        .bind(parent)
+        .execute(&mut **tx)
+        .await?;
+    if inserted.rows_affected() == 0 {
+        return Ok(None);
+    }
+    Ok(Some(run_id))
+}
+
+async fn insert_inbox(
+    tx: &mut Transaction<'_, Postgres>,
+    shard_id: i16,
+    run_id: Uuid,
+    input_bytes: Vec<u8>,
+) -> Result<(), sqlx::Error> {
+    assert!(!input_bytes.is_empty());
+    assert!(!run_id.is_nil());
     sqlx::query("INSERT INTO flow.inbox (shard,run_id,dedupe_key,body) VALUES ($1,$2,'start',$3)")
         .bind(shard_id)
         .bind(run_id)
         .bind(input_bytes)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
+    Ok(())
+}
+
+async fn notify_shard(
+    tx: &mut Transaction<'_, Postgres>,
+    shard_id: i16,
+) -> Result<(), sqlx::Error> {
+    assert!(shard_id >= 0);
     sqlx::query("SELECT pg_notify('scarlett_flow', $1)")
         .bind(shard_id.to_string())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    tx.commit().await?;
-    Ok(run_id)
+    Ok(())
 }
 
 pub async fn view(
@@ -138,6 +248,8 @@ pub async fn view(
     lease: &ShardLease,
     run_id: Uuid,
 ) -> Result<Option<Lease>, sqlx::Error> {
+    assert!(!lease.owner.is_empty());
+    assert!(lease.lease_no >= 1);
     let row = sqlx::query(
         "SELECT r.run_id, r.shard, r.execution, r.next_seq, s.lease_no, r.graph_digest, r.engine_version
          FROM flow.run r JOIN flow.shard s USING (shard, engine_version)

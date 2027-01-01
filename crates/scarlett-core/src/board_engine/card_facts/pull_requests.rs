@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use super::{field, present};
@@ -52,8 +54,8 @@ fn closed_unmerged(source: &Value) -> bool {
 pub(super) fn trusted(metadata: &Value, source: &Value) -> bool {
     let key = format!(
         "{}:{}",
-        field(source, "provider").map_or_else(|| "undefined".to_owned(), js_string),
-        field(source, "externalId").map_or_else(|| "undefined".to_owned(), js_string),
+        field(source, "provider").map_or_else(|| Cow::Borrowed("undefined"), js_string),
+        field(source, "externalId").map_or_else(|| Cow::Borrowed("undefined"), js_string),
     );
     let listed = field(metadata, "untrustedPullRequests").and_then(Value::as_array);
     !listed.is_some_and(|list| {

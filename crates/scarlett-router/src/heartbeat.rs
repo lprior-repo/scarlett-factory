@@ -1,7 +1,8 @@
 use crate::benchmark::{Benchmarks, wanted_targets};
+use crate::elog;
 use crate::{
     TARGETS,
-    net::{MAX_PAGE, get},
+    net::{MAX_PAGE, SCAN_CONCURRENCY, get},
     valid,
 };
 use ai_deals_core::{
@@ -9,7 +10,7 @@ use ai_deals_core::{
     domain::{CAP, Millis, ModelId, Score},
 };
 use anyhow::{Context, Result, ensure};
-use futures_util::future::join_all;
+use futures_util::{StreamExt, stream};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -80,17 +81,25 @@ impl SpeedCache {
     ) {
         self.0.retain(|m, _| models.contains(m.as_str()));
         let due = self.due(at, models);
-        let pages = join_all(due.iter().map(|m| {
-            let url = crate::plan::join_base(base, &format!("api/analytics/performance/{m}"));
-            async move { get(http, &url).await }
-        }))
-        .await;
+        let urls: Vec<String> = due
+            .iter()
+            .map(|m| crate::plan::join_base(base, &format!("api/analytics/performance/{m}")))
+            .collect();
+        let tasks: Vec<_> = urls.into_iter().map(|url| fetch_page(http, url)).collect();
+        let pages = stream::iter(tasks)
+            .buffered(SCAN_CONCURRENCY)
+            .collect::<Vec<_>>()
+            .await;
         for (model, page) in due.into_iter().zip(pages) {
             if let Some(parsed) = page.ok().and_then(|p| speeds(&p).ok()) {
                 self.0.insert(model.to_owned(), (at, parsed));
             }
         }
     }
+}
+
+async fn fetch_page(http: &reqwest::Client, url: String) -> Result<Vec<u8>> {
+    Ok(get(http, &url).await?.to_vec())
 }
 
 async fn market(
@@ -108,15 +117,35 @@ async fn market(
     Ok(Market::parse(model, score, &page, speeds, now())?)
 }
 
+async fn fetch_market(
+    http: &reqwest::Client,
+    model: ModelId,
+    score: Score,
+    speeds: &Speeds,
+    base: &str,
+) -> (ModelId, Result<Market>) {
+    (
+        model.clone(),
+        market(http, model, score, speeds, base).await,
+    )
+}
+
 pub async fn poll(
     http: &reqwest::Client,
     dir: &Path,
     cache: &mut SpeedCache,
     base: &str,
 ) -> Result<Heartbeat> {
-    let raw = tokio::fs::read(dir.join("benchmarks.json"))
-        .await
-        .context("reading benchmarks")?;
+    let path = dir.join("benchmarks.json");
+    ensure!(
+        tokio::fs::metadata(&path)
+            .await
+            .context("reading benchmarks")?
+            .len()
+            <= MAX_PAGE as u64,
+        "oversized benchmarks"
+    );
+    let raw = tokio::fs::read(&path).await.context("reading benchmarks")?;
     ensure!(raw.len() <= MAX_PAGE, "oversized benchmarks");
     let scores = serde_json::from_slice(&raw)?;
     with_scores(http, &scores, cache, base).await
@@ -132,12 +161,15 @@ pub(crate) async fn with_scores(
     ensure!(scores.recent(at.get()), "no recent benchmark scores");
     let local = Score::try_from(scores.local_score()?)?;
     let catalog = match get(http, &crate::plan::join_base(base, "api/markets")).await {
-        Ok(page) => affordable(&page).unwrap_or_else(|e| {
-            eprintln!("Surplus catalog unreadable: {e:#}");
-            BTreeSet::new()
-        }),
+        Ok(page) => match affordable(&page) {
+            Ok(page) => page,
+            Err(e) => {
+                elog!("Surplus catalog unreadable: {e:#}");
+                BTreeSet::new()
+            }
+        },
         Err(e) => {
-            eprintln!("Surplus catalog unavailable: {e:#}");
+            elog!("Surplus catalog unavailable: {e:#}");
             BTreeSet::new()
         }
     };
@@ -147,15 +179,20 @@ pub(crate) async fn with_scores(
     cache.refresh(http, at, base, &models).await;
     let empty = Speeds::new();
     let lookup = now();
-    let books = join_all(wanted.into_iter().map(|(model, score)| {
-        let speeds = cache.cached(model.as_str(), lookup).map_or(&empty, |s| s);
-        let name = model.clone();
-        async move { (name, market(http, model, score, speeds, base).await) }
-    }))
-    .await;
+    let tasks: Vec<_> = wanted
+        .into_iter()
+        .map(|(model, score)| {
+            let speeds = cache.cached(model.as_str(), lookup).map_or(&empty, |s| s);
+            fetch_market(http, model, score, speeds, base)
+        })
+        .collect();
+    let books = stream::iter(tasks)
+        .buffered(SCAN_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
     let markets = books
         .into_iter()
-        .filter_map(|(model, r)| r.inspect_err(|e| eprintln!("Skipping {model}: {e:#}")).ok())
+        .filter_map(|(model, r)| r.inspect_err(|e| elog!("Skipping {model}: {e:#}")).ok())
         .collect();
     Ok(Heartbeat::new(at, local, markets))
 }
@@ -201,9 +238,9 @@ mod tests {
     fn catalog_admits_text_models_with_any_ask_within_the_cap() {
         let page = serde_json::json!({"markets":[
             {"model":"claude-opus-5","media_unit":null,"best_output_per_1m":3_946_850,
-             "providers":[{"best_output_per_1m":20_000}]},
-            {"model":"gpt-6-sol","media_unit":null,"best_output_per_1m":20_001},
-            {"model":"glm-5.4","media_unit":null,"best_output_per_1m":20_000},
+             "providers":[{"best_output_per_1m":50_000}]},
+            {"model":"gpt-6-sol","media_unit":null,"best_output_per_1m":50_001},
+            {"model":"glm-5.4","media_unit":null,"best_output_per_1m":50_000},
             {"model":"embed","media_unit":"1M tokens","best_output_per_1m":0},
             {"model":"","media_unit":null,"best_output_per_1m":0}
         ]});

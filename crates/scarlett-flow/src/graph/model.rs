@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::rc::Rc;
 
 use crate::ids::{EdgeId, NodeId, ScopeId};
@@ -19,6 +19,10 @@ pub struct Graph {
     pub entries: Vec<NodeId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<NodeId>,
+    #[serde(default)]
+    pub params: Map<String, Value>,
+    #[serde(default)]
+    pub env: Map<String, Value>,
 }
 
 impl Default for Graph {
@@ -29,6 +33,8 @@ impl Default for Graph {
             scopes: vec![Scope::default()],
             entries: Vec::new(),
             finish: None,
+            params: Map::new(),
+            env: Map::new(),
         }
     }
 }
@@ -65,6 +71,8 @@ pub struct Node {
         skip_serializing_if = "is_default_max_firings"
     )]
     pub max_firings: u32,
+    #[serde(default)]
+    pub budget_explicit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -77,6 +85,8 @@ pub struct Node {
     pub run_on_cancel: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub tolerates_failure: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fresh_workspace: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_group: Option<String>,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -117,12 +127,14 @@ impl Node {
             join: Join::default(),
             condition: None,
             max_firings: 1,
+            budget_explicit: false,
             timeout_ms: None,
             retry: Retry::default(),
             groups: Vec::new(),
             fanout: None,
             run_on_cancel: false,
             tolerates_failure: false,
+            fresh_workspace: false,
             cancel_group: None,
             splice: Permission::default(),
         }
@@ -132,6 +144,25 @@ impl Node {
 impl Default for Node {
     fn default() -> Self {
         Self::new(String::new())
+    }
+}
+
+impl Graph {
+    pub fn merge_context(&self, caller: &Value) -> Value {
+        let mut merged = match caller.as_object() {
+            Some(object) => object.clone(),
+            None => Map::new(),
+        };
+        let sections = [("params", &self.params), ("env", &self.env)];
+        for (key, defaults) in sections {
+            let mut values = defaults.clone();
+            values.remove(crate::yaml::inputs::KEY);
+            if let Some(overrides) = merged.get(key).and_then(Value::as_object) {
+                values.extend(overrides.clone());
+            }
+            merged.insert(key.to_owned(), Value::Object(values));
+        }
+        Value::Object(merged)
     }
 }
 
@@ -180,18 +211,13 @@ impl Default for Edge {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Join {
+    #[default]
     All,
     Any,
     Quorum(u32),
-}
-
-impl Default for Join {
-    fn default() -> Self {
-        Self::All
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -220,35 +246,21 @@ impl Default for Group {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tier {
     #[serde(default, skip_serializing_if = "is_default")]
     pub rule: Rule,
     pub edges: Vec<EdgeId>,
 }
 
-impl Default for Tier {
-    fn default() -> Self {
-        Self {
-            rule: Rule::default(),
-            edges: Vec::new(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rule {
+    #[default]
     First,
     HighestWeight,
     LowestRank,
     WeightedRandom,
-}
-
-impl Default for Rule {
-    fn default() -> Self {
-        Self::First
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -364,17 +376,13 @@ impl Default for Retry {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
+    #[default]
     Deny,
     Append,
     ReplaceOwn,
     ReplacePending,
-}
-
-impl Default for Permission {
-    fn default() -> Self {
-        Self::Deny
-    }
+    ReplaceAll,
 }

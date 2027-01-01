@@ -104,7 +104,8 @@ async fn begin(pool: &PgPool) -> Result<Transaction<'_, Postgres>, sqlx::Error> 
 #[tokio::test]
 #[ignore = "requires a disposable local PostgreSQL database"]
 async fn binds_actual_parent_and_locks_only_the_fenced_durable_generation() -> TestResult {
-    factory_schema::with_factory_pool_ddl("lineage", "", |pool, _| async move {
+    let url = factory_schema::disposable_test_url()?;
+    crate::support::with_scratch_database_at(&url, "SELECT 1", |pool| async move {
         schema_setup(&pool).await?;
         let pending_id = uuid(1);
         let binding_id = uuid(2);
@@ -150,7 +151,8 @@ async fn binds_actual_parent_and_locks_only_the_fenced_durable_generation() -> T
 #[tokio::test]
 #[ignore = "requires a disposable local PostgreSQL database"]
 async fn ambiguous_older_lineage_cannot_be_bound_or_locked() -> TestResult {
-    factory_schema::with_factory_pool_ddl("lineage-legacy", "", |pool, _| async move {
+    let url = factory_schema::disposable_test_url()?;
+    crate::support::with_scratch_database_at(&url, "SELECT 1", |pool| async move {
         schema_setup(&pool).await?;
         let pending_id = uuid(11);
         let binding_id = uuid(12);

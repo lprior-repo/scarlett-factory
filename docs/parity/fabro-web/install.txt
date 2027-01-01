@@ -1,0 +1,2 @@
+fabro-web:install#index | pending | install | apps/fabro-web/app/install-router.tsx:13 | InstallApp | - | -
+fabro-web:install:* | pending | install | apps/fabro-web/app/install-router.tsx:17 | InstallApp | - | -

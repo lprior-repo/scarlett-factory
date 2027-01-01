@@ -15,6 +15,8 @@ fn retry_graph() -> Graph {
         ..Retry::default()
     };
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

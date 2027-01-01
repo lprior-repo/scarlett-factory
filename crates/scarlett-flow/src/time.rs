@@ -31,6 +31,7 @@ impl LogicalTime {
 
     #[must_use]
     pub const fn from_millis(millis: u64) -> Self {
+        assert!(Self(millis).as_millis() == millis);
         Self(millis)
     }
 
@@ -41,25 +42,58 @@ impl LogicalTime {
 
     pub const fn checked_add(self, duration: LogicalDuration) -> Result<Self, TimeError> {
         match self.0.checked_add(duration.as_millis()) {
-            Some(value) => Ok(Self(value)),
-            None => Err(TimeError::Overflow),
+            Some(value) => {
+                assert!(value >= self.0);
+                assert!(matches!(value.checked_sub(self.0), Some(v) if v == duration.as_millis()));
+                Ok(Self(value))
+            }
+            None => {
+                assert!(self.0 != 0);
+                assert!(duration.as_millis() != 0);
+                assert!(self.0.checked_add(duration.as_millis()).is_none());
+                Err(TimeError::Overflow)
+            }
         }
     }
 
     pub const fn checked_sub(self, duration: LogicalDuration) -> Result<Self, TimeError> {
         match self.0.checked_sub(duration.as_millis()) {
-            Some(value) => Ok(Self(value)),
-            None => Err(TimeError::Overflow),
+            Some(value) => {
+                assert!(value <= self.0);
+                assert!(matches!(value.checked_add(duration.as_millis()), Some(v) if v == self.0));
+                Ok(Self(value))
+            }
+            None => {
+                assert!(duration.as_millis() > self.0);
+                assert!(self.0.checked_sub(duration.as_millis()).is_none());
+                assert!(duration.as_millis() != 0);
+                Err(TimeError::Overflow)
+            }
         }
     }
 
     pub const fn duration_since(self, earlier: Self) -> Result<LogicalDuration, TimeError> {
         match self.0.checked_sub(earlier.0) {
-            Some(value) => Ok(LogicalDuration(value)),
-            None => Err(TimeError::Overflow),
+            Some(value) => {
+                assert!(value <= self.0);
+                assert!(matches!(value.checked_add(earlier.0), Some(v) if v == self.0));
+                Ok(LogicalDuration(value))
+            }
+            None => {
+                assert!(earlier.0 > self.0);
+                assert!(self.0.checked_sub(earlier.0).is_none());
+                assert!(earlier.0 != 0);
+                Err(TimeError::Overflow)
+            }
         }
     }
 }
+
+const _: () = assert!(LogicalTime::EPOCH.as_millis() == 0);
+const _: () = assert!(matches!(
+    LogicalTime::EPOCH.checked_add(LogicalDuration::ZERO),
+    Ok(time) if time.as_millis() == 0
+));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct LogicalDuration(u64);
@@ -70,13 +104,25 @@ impl LogicalDuration {
 
     #[must_use]
     pub const fn from_millis(millis: u64) -> Self {
+        assert!(Self(millis).as_millis() == millis);
         Self(millis)
     }
 
     pub const fn from_seconds(seconds: u64) -> Result<Self, TimeError> {
         match seconds.checked_mul(Self::MILLIS_PER_SECOND) {
-            Some(value) => Ok(Self(value)),
-            None => Err(TimeError::Overflow),
+            Some(value) => {
+                assert!(value >= seconds);
+                assert!(
+                    matches!(value.checked_div(Self::MILLIS_PER_SECOND), Some(v) if v == seconds)
+                );
+                Ok(Self(value))
+            }
+            None => {
+                assert!(seconds != 0);
+                assert!(seconds.checked_mul(Self::MILLIS_PER_SECOND).is_none());
+                assert!(Self::MILLIS_PER_SECOND != 0);
+                Err(TimeError::Overflow)
+            }
         }
     }
 
@@ -87,7 +133,8 @@ impl LogicalDuration {
         if seconds < 0.0 {
             return Err(TimeError::Negative);
         }
-        Self::from_millis_f64(seconds * 1_000.0)
+        let millis = seconds * 1_000.0;
+        Self::from_millis_f64(millis)
     }
 
     pub fn from_millis_f64(millis: f64) -> Result<Self, TimeError> {
@@ -103,7 +150,10 @@ impl LogicalDuration {
         if millis >= 18_446_744_073_709_551_616.0 {
             return Err(TimeError::Overflow);
         }
-        Ok(Self(millis as u64))
+        match millis_f64_to_u64(millis) {
+            Some(value) => Ok(Self(value)),
+            None => Err(TimeError::Overflow),
+        }
     }
 
     #[must_use]
@@ -113,11 +163,67 @@ impl LogicalDuration {
 
     pub const fn checked_add(self, other: Self) -> Result<Self, TimeError> {
         match self.0.checked_add(other.0) {
-            Some(value) => Ok(Self(value)),
-            None => Err(TimeError::Overflow),
+            Some(value) => {
+                assert!(value >= self.0);
+                assert!(matches!(value.checked_sub(self.0), Some(v) if v == other.0));
+                Ok(Self(value))
+            }
+            None => {
+                assert!(self.0 != 0);
+                assert!(other.0 != 0);
+                assert!(self.0.checked_add(other.0).is_none());
+                Err(TimeError::Overflow)
+            }
         }
     }
 }
+
+fn millis_f64_to_u64(millis: f64) -> Option<u64> {
+    assert!(millis.is_finite());
+    assert!(millis >= 0.0);
+    assert!(millis.fract() == 0.0);
+    assert!(millis < 18_446_744_073_709_551_616.0);
+    if millis == 0.0 {
+        return Some(0);
+    }
+    assert!(millis >= 1.0);
+    assert!(millis - 1.0 >= 0.0);
+    let bits = millis.to_bits();
+    assert!(bits.checked_shr(63) == Some(0));
+    let exponent_and_sign = bits.checked_shr(52)?;
+    assert!(exponent_and_sign <= 2_047);
+    let exponent = exponent_and_sign & 0x7ff;
+    assert!(exponent >= 1_023);
+    assert!(exponent <= 1_086);
+    assert!(exponent.checked_sub(1_023).is_some());
+    let fraction = bits & 0x000f_ffff_ffff_ffff;
+    let implicit_bit = u64::checked_shl(1, 52)?;
+    let significand = implicit_bit.checked_add(fraction)?;
+    let Ok(exponent_as_i64) = i64::try_from(exponent) else {
+        return None;
+    };
+    let effective_shift = exponent_as_i64.checked_sub(1_075)?;
+    if effective_shift >= 0 {
+        let Ok(shift) = u32::try_from(effective_shift) else {
+            return None;
+        };
+        let value = significand.checked_shl(shift)?;
+        Some(value)
+    } else {
+        let Ok(shift) = u32::try_from(effective_shift.checked_neg()?) else {
+            return None;
+        };
+        let value = significand.checked_shr(shift)?;
+        Some(value)
+    }
+}
+
+const _: () = assert!(LogicalDuration::ZERO.as_millis() == 0);
+const _: () = assert!(LogicalDuration::MILLIS_PER_SECOND == 1_000);
+const _: () = assert!(matches!(
+    LogicalDuration::from_seconds(1),
+    Ok(duration) if duration.as_millis() == 1_000
+));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LogicalDeadline(LogicalTime);
@@ -129,8 +235,20 @@ impl LogicalDeadline {
 
     pub const fn after(start: LogicalTime, delay: LogicalDuration) -> Result<Self, TimeError> {
         match start.checked_add(delay) {
-            Ok(time) => Ok(Self(time)),
-            Err(error) => Err(error),
+            Ok(time) => {
+                assert!(time.as_millis() >= start.as_millis());
+                assert!(matches!(
+                    time.as_millis().checked_sub(start.as_millis()),
+                    Some(v) if v == delay.as_millis()
+                ));
+                Ok(Self(time))
+            }
+            Err(error) => {
+                assert!(start.as_millis().checked_add(delay.as_millis()).is_none());
+                assert!(delay.as_millis() != 0);
+                assert!(matches!(error, TimeError::Overflow));
+                Err(error)
+            }
         }
     }
 
@@ -151,19 +269,43 @@ impl LogicalDeadline {
 
     pub const fn remaining(self, now: LogicalTime) -> Option<LogicalDuration> {
         if self.is_due(now) {
+            assert!(now.as_millis() >= self.as_millis());
+            assert!(now.as_millis().checked_sub(self.as_millis()).is_some());
             None
         } else {
             match self.0.duration_since(now) {
-                Ok(duration) => Some(duration),
-                Err(_) => None,
+                Ok(duration) => {
+                    assert!(duration.as_millis() > 0);
+                    assert!(matches!(
+                        now.as_millis().checked_add(duration.as_millis()),
+                        Some(v) if v == self.as_millis()
+                    ));
+                    Some(duration)
+                }
+                Err(_) => {
+                    assert!(now.as_millis() < self.as_millis());
+                    assert!(self.as_millis().checked_sub(now.as_millis()).is_some());
+                    None
+                }
             }
         }
     }
 
     pub const fn delay(self, now: LogicalTime) -> LogicalDuration {
         match self.remaining(now) {
-            Some(duration) => duration,
-            None => LogicalDuration::ZERO,
+            Some(duration) => {
+                assert!(duration.as_millis() > 0);
+                assert!(matches!(
+                    now.as_millis().checked_add(duration.as_millis()),
+                    Some(v) if v == self.as_millis()
+                ));
+                duration
+            }
+            None => {
+                assert!(now.as_millis() >= self.as_millis());
+                assert!(LogicalDuration::ZERO.as_millis() == 0);
+                LogicalDuration::ZERO
+            }
         }
     }
 }
@@ -244,7 +386,7 @@ mod tests {
         let predecessor = f64::from_bits(0x43ef_ffff_ffff_ffff);
         assert_eq!(
             LogicalDuration::from_millis_f64(predecessor),
-            Ok(LogicalDuration::from_millis(u64::MAX - 2_047))
+            Ok(LogicalDuration::from_millis(18446744073709549568))
         );
         assert_eq!(
             LogicalDuration::from_millis_f64(18_446_744_073_709_551_616.0),
@@ -275,11 +417,18 @@ mod verification {
     fn add_never_wraps_successfully() {
         let time = kani::any::<u64>();
         let millis = kani::any::<u64>();
-        if let Ok(result) =
-            LogicalTime::from_millis(time).checked_add(LogicalDuration::from_millis(millis))
-        {
-            assert!(result.as_millis() >= time);
-            assert_eq!(result.as_millis() - time, millis);
+        match LogicalTime::from_millis(time).checked_add(LogicalDuration::from_millis(millis)) {
+            Ok(result) => {
+                assert!(result.as_millis() >= time);
+                assert!(result.as_millis().checked_sub(time) == Some(millis));
+                assert!(result.as_millis().checked_add(0) == Some(result.as_millis()));
+            }
+            Err(error) => {
+                assert!(time.checked_add(millis).is_none());
+                assert!(time != 0);
+                assert!(millis != 0);
+                assert!(matches!(error, TimeError::Overflow));
+            }
         }
     }
 
@@ -288,18 +437,25 @@ mod verification {
         let now = kani::any::<u64>();
         let at = kani::any::<u64>();
         let deadline = LogicalDeadline::at(LogicalTime::from_millis(at));
-        let expected_remaining = if now >= at { None } else { Some(at - now) };
-        assert_eq!(deadline.is_due(LogicalTime::from_millis(now)), now >= at);
-        assert_eq!(
-            deadline
-                .remaining(LogicalTime::from_millis(now))
-                .map(LogicalDuration::as_millis),
-            expected_remaining
-        );
-        assert_eq!(
-            deadline.delay(LogicalTime::from_millis(now)).as_millis(),
-            at.saturating_sub(now)
-        );
+        assert!(deadline.is_due(LogicalTime::from_millis(now)) == (now >= at));
+        assert!(now >= at || at.checked_sub(now).is_some());
+        assert!(now < at || now.checked_sub(at).is_some());
+        match deadline.remaining(LogicalTime::from_millis(now)) {
+            Some(duration) => {
+                assert!(at > now);
+                assert!(at.checked_sub(now) == Some(duration.as_millis()));
+                assert!(duration.as_millis().checked_add(now) == Some(at));
+                assert!(
+                    deadline.delay(LogicalTime::from_millis(now)).as_millis()
+                        == duration.as_millis()
+                );
+            }
+            None => {
+                assert!(now >= at);
+                assert!(now.checked_sub(at).is_some());
+                assert!(deadline.delay(LogicalTime::from_millis(now)).as_millis() == 0);
+            }
+        }
     }
 
     #[kani::proof]
@@ -309,7 +465,9 @@ mod verification {
         let expected = time.checked_add(millis).ok_or(TimeError::Overflow);
         let actual =
             LogicalTime::from_millis(time).checked_add(LogicalDuration::from_millis(millis));
-        assert_eq!(actual.map(LogicalTime::as_millis), expected);
+        assert!(actual.map(LogicalTime::as_millis) == expected);
+        assert!(actual.is_ok() == time.checked_add(millis).is_some());
+        assert!(actual.is_err() == time.checked_add(millis).is_none());
     }
 
     #[kani::proof]
@@ -319,9 +477,13 @@ mod verification {
         let expected = time.checked_sub(other).ok_or(TimeError::Overflow);
         let actual =
             LogicalTime::from_millis(time).checked_sub(LogicalDuration::from_millis(other));
-        assert_eq!(actual.map(LogicalTime::as_millis), expected);
+        assert!(actual.map(LogicalTime::as_millis) == expected);
+        assert!(actual.is_ok() == time.checked_sub(other).is_some());
+        assert!(actual.is_err() == time.checked_sub(other).is_none());
         let elapsed =
             LogicalTime::from_millis(time).duration_since(LogicalTime::from_millis(other));
-        assert_eq!(elapsed.map(LogicalDuration::as_millis), expected);
+        assert!(elapsed.map(LogicalDuration::as_millis) == expected);
+        assert!(elapsed.is_ok() == time.checked_sub(other).is_some());
+        assert!(elapsed.is_err() == time.checked_sub(other).is_none());
     }
 }

@@ -6,6 +6,7 @@ use std::rc::Rc;
 fn graph_with(kind: &str, config: serde_json::Value) -> Graph {
     let mut graph = Graph::default();
     graph.nodes.push(Node {
+        budget_explicit: false,
         kind: kind.to_owned(),
         config: Rc::new(config),
         ..Node::new("step")
@@ -171,6 +172,7 @@ fn supported_typed_step_settings_are_accepted() {
     }
 }
 
+#[test]
 fn noop_preserves_deep_json_and_secret_reference() {
     fn preserved_config() -> serde_json::Value {
         json!({

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::pg::native_database::connect_options;
 
+pub mod awakeable;
 pub mod budget;
 pub mod codec;
 mod effects;
@@ -18,6 +19,7 @@ pub mod machines;
 pub mod observability;
 pub mod projects;
 pub mod reconcile;
+pub mod rejections;
 pub mod recovery;
 pub mod retention;
 pub mod runs;
@@ -32,6 +34,8 @@ pub mod types;
 pub mod waits;
 pub mod workspaces;
 pub mod writer;
+
+pub use awakeable::DurablePromiseStore;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
@@ -62,8 +66,6 @@ WHERE b.org_id = $1 AND b.factory_project_id = $2 \
                   WHERE t.id = b.id AND t.org_id = b.org_id AND t.factory_project_id = b.factory_project_id) \
 ORDER BY b.id";
 
-// A run event stores the card id in work_item_id. Runs closed without an end
-// event still have the time they were closed, until their row is cleaned up.
 const RUNS_SQL: &str = "SELECT COALESCE(s.work_item_id, s.card_id, '') AS card_id, s.at AS started_at, \
   e.at AS ended_at, e.outcome, o.closed_at, o.kickoff_id IS NOT NULL AS tracked \
 FROM scarlett.event s \
@@ -92,11 +94,15 @@ struct RawStay {
 }
 
 pub fn work_board() -> Board {
-    let phase = |key: &str, kind: PhaseKind| Phase {
-        key: key.to_owned(),
-        kind,
+    assert!(!"work".is_empty());
+    let phase = |key: &str, kind: PhaseKind| {
+        assert!(!key.is_empty());
+        Phase {
+            key: key.to_owned(),
+            kind,
+        }
     };
-    Board {
+    let board = Board {
         key: "work".to_owned(),
         phases: vec![
             phase("intake", PhaseKind::Resting),
@@ -107,18 +113,31 @@ pub fn work_board() -> Board {
             phase("done", PhaseKind::Terminal),
             phase("canceled", PhaseKind::Terminal),
         ],
-    }
+    };
+    assert!(board.key == "work");
+    assert!(board.phases.len() >= 2);
+    board
 }
 
 pub async fn connect(database_url: &str) -> Result<PgPool, StoreError> {
+    if database_url.is_empty() {
+        return Err(StoreError::InvalidUrl);
+    }
     let options = connect_options(database_url).map_err(|_| StoreError::InvalidUrl)?;
-    let after_scheme = database_url
-        .split_once("://")
-        .map_or(database_url, |(_, rest)| rest);
-    let past_authority = after_scheme
-        .find(['/', '?', '#'])
-        .and_then(|end| after_scheme.get(end..))
-        .unwrap_or("");
+    let after_scheme = match database_url.split_once("://") {
+        Some((_, rest)) => rest,
+        None => database_url,
+    };
+    let past_authority = match after_scheme.find(['/', '?', '#']) {
+        Some(end) => match after_scheme.get(end..) {
+            Some(rest) => rest,
+            None => "",
+        },
+        None => "",
+    };
+    if !past_authority.is_empty() && !past_authority.starts_with('/') {
+        return Err(StoreError::InvalidUrl);
+    }
     if past_authority.contains('@') {
         return Err(StoreError::InvalidUrl);
     }
@@ -127,7 +146,10 @@ pub async fn connect(database_url: &str) -> Result<PgPool, StoreError> {
         "{}:{}/{}",
         options.get_host(),
         options.get_port(),
-        options.get_database().unwrap_or("")
+        match options.get_database() {
+            Some(db) => db,
+            None => "",
+        }
     );
     PgPoolOptions::new()
         .max_connections(2)
@@ -145,21 +167,32 @@ fn query_error(e: sqlx::Error) -> StoreError {
 }
 
 fn millis(text: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|t| t.timestamp_millis())
+    assert!(!text.is_empty());
+    let parsed = chrono::DateTime::parse_from_rfc3339(text).ok()?;
+    assert!(parsed.timestamp_millis() >= 0);
+    Some(parsed.timestamp_millis())
 }
 
 fn parse_history(value: serde_json::Value) -> Option<Vec<Stay>> {
     let raw: Vec<RawStay> = serde_json::from_value(value).ok()?;
+    assert!(
+        raw.iter()
+            .all(|s| !s.stage.is_empty() && !s.entered_at.is_empty())
+    );
     raw.into_iter()
         .map(|s| {
+            assert!(!s.stage.is_empty() && !s.entered_at.is_empty());
+            let entered_ms = millis(&s.entered_at)?;
+            assert!(entered_ms >= 0);
             let exited_ms = match s.exited_at {
                 Some(text) => Some(millis(&text)?),
                 None => None,
             };
+            if let Some(ms) = exited_ms {
+                assert!(ms >= 0);
+            }
             Some(Stay {
-                entered_ms: millis(&s.entered_at)?,
+                entered_ms,
                 stage: s.stage,
                 exited_ms,
             })
@@ -176,40 +209,57 @@ fn run_outcome(text: &str) -> RunOutcome {
     }
 }
 
+fn row_to_run(row: &sqlx::postgres::PgRow) -> Result<Run, sqlx::Error> {
+    let started_at: DateTime<Utc> = row.try_get("started_at")?;
+    assert!(started_at.timestamp_millis() >= 0);
+    let ended_at: Option<DateTime<Utc>> = row.try_get("ended_at")?;
+    let outcome: Option<&str> = row.try_get("outcome")?;
+    let closed_at: Option<i64> = row.try_get("closed_at")?;
+    let end = match (ended_at, closed_at) {
+        (Some(at), _) => RunEnd::At {
+            ended_ms: at.timestamp_millis(),
+            outcome: match outcome {
+                Some(text) => run_outcome(text),
+                None => RunOutcome::Unknown,
+            },
+        },
+        (None, Some(closed_ms)) => RunEnd::At {
+            ended_ms: closed_ms,
+            outcome: RunOutcome::Unknown,
+        },
+        (None, None) if row.try_get("tracked")? => RunEnd::Open,
+        (None, None) => RunEnd::Lost,
+    };
+    let card_id: String = row.try_get("card_id")?;
+    assert!(
+        started_at.timestamp_millis() >= 0
+            && ended_at.map_or(true, |at| at.timestamp_millis() >= 0)
+    );
+    Ok(Run {
+        card_id,
+        started_ms: started_at.timestamp_millis(),
+        end,
+    })
+}
+
 async fn load_runs(pool: &PgPool, org_id: &str, project_id: &str) -> Result<Vec<Run>, sqlx::Error> {
+    assert!(!org_id.is_empty());
+    assert!(!project_id.is_empty());
     let rows = sqlx::query(RUNS_SQL)
         .bind(org_id)
         .bind(project_id)
         .fetch_all(pool)
         .await?;
-    rows.iter()
-        .map(|row| {
-            let started_at: DateTime<Utc> = row.try_get("started_at")?;
-            let ended_at: Option<DateTime<Utc>> = row.try_get("ended_at")?;
-            let outcome: Option<&str> = row.try_get("outcome")?;
-            let closed_at: Option<i64> = row.try_get("closed_at")?;
-            let end = match (ended_at, closed_at) {
-                (Some(at), _) => RunEnd::At {
-                    ended_ms: at.timestamp_millis(),
-                    outcome: outcome.map_or(RunOutcome::Unknown, run_outcome),
-                },
-                (None, Some(closed_ms)) => RunEnd::At {
-                    ended_ms: closed_ms,
-                    outcome: RunOutcome::Unknown,
-                },
-                (None, None) if row.try_get("tracked")? => RunEnd::Open,
-                (None, None) => RunEnd::Lost,
-            };
-            Ok(Run {
-                card_id: row.try_get("card_id")?,
-                started_ms: started_at.timestamp_millis(),
-                end,
-            })
-        })
-        .collect()
+    rows.iter().map(row_to_run).collect()
 }
 
-pub async fn load(pool: &PgPool, org_id: &str, project_id: &str) -> Result<Loaded, StoreError> {
+async fn load_boards(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+) -> Result<Vec<Board>, StoreError> {
+    assert!(!org_id.is_empty());
+    assert!(!project_id.is_empty());
     let phase_rows = sqlx::query(PHASES_SQL)
         .bind(org_id)
         .bind(project_id)
@@ -224,6 +274,8 @@ pub async fn load(pool: &PgPool, org_id: &str, project_id: &str) -> Result<Loade
         let Some(kind) = PhaseKind::parse(&kind) else {
             continue;
         };
+        assert!(!board_key.is_empty());
+        assert!(!phase_key.is_empty());
         let phase = Phase {
             key: phase_key,
             kind,
@@ -239,7 +291,17 @@ pub async fn load(pool: &PgPool, org_id: &str, project_id: &str) -> Result<Loade
     if !boards.iter().any(|b| b.key == "work") {
         boards.push(work_board());
     }
+    assert!(boards.iter().any(|b| b.key == "work"));
+    Ok(boards)
+}
 
+async fn load_cards(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+) -> Result<(Vec<Card>, Vec<String>), StoreError> {
+    assert!(!org_id.is_empty());
+    assert!(!project_id.is_empty());
     let card_rows = sqlx::query(CARDS_SQL)
         .bind(org_id)
         .bind(project_id)
@@ -263,6 +325,15 @@ pub async fn load(pool: &PgPool, org_id: &str, project_id: &str) -> Result<Loade
             None => malformed.push(id),
         }
     }
+    assert!(cards.len() + malformed.len() == card_rows.len());
+    Ok((cards, malformed))
+}
+
+pub async fn load(pool: &PgPool, org_id: &str, project_id: &str) -> Result<Loaded, StoreError> {
+    assert!(!org_id.is_empty());
+    assert!(!project_id.is_empty());
+    let boards = load_boards(pool, org_id, project_id).await?;
+    let (cards, malformed) = load_cards(pool, org_id, project_id).await?;
     let runs = load_runs(pool, org_id, project_id)
         .await
         .map_err(query_error)?;

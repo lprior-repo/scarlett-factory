@@ -157,7 +157,7 @@ pub(super) async fn github(
             response(StatusCode::ACCEPTED, acknowledged(ignored), &parts.headers)
         }
         Err(error) => {
-            eprintln!("[Scarlett Factory] POST /web/github/webhook failed: {error}");
+            tracing::error!("[Scarlett Factory] POST /web/github/webhook failed: {error}");
             github_routing_failed(&parts.headers)
         }
     }
@@ -204,7 +204,7 @@ async fn github_ingress(
     parsed: &ParsedWebhook,
 ) -> Result<GithubIngress, OrderError> {
     let metadata = normalize(&parsed.event, &parsed.delivery_id, &parsed.payload);
-    eprintln!("[GitHub Webhook] {}", github_log(&metadata));
+    tracing::error!("[GitHub Webhook] {}", github_log(&metadata));
     if parsed.event == "push" {
         return Ok(GithubIngress::Acknowledged(true));
     }
@@ -513,7 +513,7 @@ pub(super) async fn gitlab(
                 "event": &event.event,
                 "payload": &event.payload,
             }));
-            eprintln!(
+            tracing::error!(
                 "[GitLab Webhook] {metadata} deliveryId={}",
                 event.delivery_id
             );

@@ -69,7 +69,7 @@ pub(super) async fn read(
         }
         Ok(true) => {}
         Err(error) => {
-            eprintln!("Native intake project lookup error: {error}");
+            tracing::error!("Native intake project lookup error: {error}");
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "Internal Server Error"}),
@@ -99,7 +99,7 @@ pub(super) async fn read(
             )
         }
         Err(error) => {
-            eprintln!("Native intake history read error: {error}");
+            tracing::error!("Native intake history read error: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "Internal Server Error"}),

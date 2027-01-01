@@ -1,0 +1,21 @@
+[package]
+name = "scarlett-flow-slice"
+version = "0.1.0"
+edition = "2024"
+description = "Independently certified slice: bind recorded judge outputs to owner output shapes, candidate binding, failure handling"
+
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
+blake3 = "1"
+sha2 = "0.10.9"
+
+[[bin]]
+name = "scarlett-flow-slice"
+path = "src/main.rs"
+
+[lib]
+name = "scarlett_flow_slice"
+path = "src/lib.rs"

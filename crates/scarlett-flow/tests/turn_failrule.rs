@@ -15,6 +15,8 @@ fn graph(
     }
     let terminal_node = Node::new("terminal");
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, terminal_node],
         edges: if linked_terminal {
             vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))]

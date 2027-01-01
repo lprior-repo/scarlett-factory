@@ -201,7 +201,7 @@ pub(super) async fn handle(
         metadata: json!({}),
     };
     if let Err(error) = factory_audit_write::record(pool, event, headers).await {
-        eprintln!("Native board create audit failed: {error}");
+        tracing::error!("Native board create audit failed: {error}");
     }
     super::factory_board_routes::mutation_board_response(
         factory_board_reads::get(pool, LOCAL, &project, Some(&board.key)).await,

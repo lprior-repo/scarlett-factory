@@ -330,7 +330,13 @@ async fn board_and_card_page_show_the_pull_request_review() -> Res<()> {
         return Err(format!("{error}\n{log}").into());
     }
     let pool = sqlx::PgPool::connect(&database_url).await?;
-    let (project, card) = reviewed_card(&http, &origin, &pool).await?;
+    let mut headers = rig_reqwest::reqwest::header::HeaderMap::new();
+    headers.insert("origin", origin.parse()?);
+    let setup = Client::builder()
+        .no_proxy()
+        .default_headers(headers)
+        .build()?;
+    let (project, card) = reviewed_card(&setup, &origin, &pool).await?;
 
     let port = free_port()?;
     let driver = format!("http://127.0.0.1:{port}");

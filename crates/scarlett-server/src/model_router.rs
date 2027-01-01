@@ -1,4 +1,3 @@
-//! Settings for the model router hosted in this process.
 
 use scarlett_router::{
     embedded::{Config, Embedded},
@@ -39,7 +38,6 @@ fn settings(read: impl Fn(&str) -> Option<String>) -> Result<Option<Settings>, S
         .trim()
         .parse()
         .map_err(|error| format!("{LISTEN} is invalid: {error}"))?;
-    // Funding policies name the endpoint, so a random port cannot work.
     if !listen.ip().is_loopback() || listen.port() == 0 {
         return Err(format!(
             "{LISTEN} needs a loopback address and a fixed port, such as 127.0.0.1:11410"
@@ -67,7 +65,6 @@ fn settings(read: impl Fn(&str) -> Option<String>) -> Result<Option<Settings>, S
     Ok(Some(settings))
 }
 
-/// The base URL turns call. `start` has already refused invalid settings.
 pub(crate) fn turn_provider_url() -> Option<String> {
     match settings(var) {
         Ok(Some(settings)) => Some(settings.endpoint()),
@@ -80,7 +77,6 @@ pub(crate) fn turn_model() -> Option<String> {
     var(MODEL).or_else(|| var(LISTEN).map(|_| "auto".to_owned()))
 }
 
-/// Starts the router when `SCARLETT_ROUTER_LISTEN` is set.
 pub(crate) async fn start() -> Result<Option<Embedded>, std::io::Error> {
     let Some(Settings { listen, local }) = settings(var).map_err(std::io::Error::other)? else {
         return Ok(None);

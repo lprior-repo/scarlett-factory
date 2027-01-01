@@ -99,8 +99,7 @@ pub fn auth_provider_id(provider: &str) -> &str {
 }
 
 pub fn js_round(n: f64) -> f64 {
-    let floor = n.floor();
-    if n - floor >= 0.5 { floor + 1.0 } else { floor }
+    super::thresholds::js_round(n)
 }
 
 pub fn js_number(n: f64) -> Value {

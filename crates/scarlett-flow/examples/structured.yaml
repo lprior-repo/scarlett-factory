@@ -1,0 +1,31 @@
+version: scarlett/v1
+name: structured-calculation
+when:
+  manual: {}
+steps:
+  - id: seed
+    set:
+      output: base
+      value: '20'
+  - id: split
+    together:
+      branches:
+        - label: multiply
+          steps:
+            - id: double
+              set:
+                output: product
+                value: '$base * 2'
+        - label: increment
+          steps:
+            - id: delta
+              set:
+                output: offset
+                value: '2'
+  - id: combine
+    set:
+      output: answer
+      value: '$product + $offset'
+  - id: done
+    finish:
+      result: answer

@@ -16,6 +16,8 @@ fn quorum_graph() -> Graph {
     join.join = Join::Quorum(2);
     join.groups = vec![Group::first(vec![EdgeId::new(3)])];
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![a, b, c, join, Node::new("finish")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(3)),

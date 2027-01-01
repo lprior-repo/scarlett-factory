@@ -1,13 +1,6 @@
 use serde_json::{Map, Value};
 
-const PULL_REQUEST_SOURCES: [&str; 2] = ["github-pr", "gitlab-pr"];
-
-pub fn is_pull_request_card(item: &Value) -> bool {
-    item.get("source")
-        .and_then(Value::as_str)
-        .map(|source| PULL_REQUEST_SOURCES.contains(&source))
-        .unwrap_or(false)
-}
+pub use crate::contracts::factory_contract_events::is_pull_request_card;
 
 pub fn source_external_id(source: &Value) -> String {
     let source_type = source
@@ -92,6 +85,15 @@ fn branch_number(metadata: Option<&Map<String, Value>>, key: &str) -> Option<i64
         .map(|n| n as i64)
 }
 
+fn trimmed_identifier(metadata: Option<&Map<String, Value>>) -> Option<String> {
+    let identifier = metadata
+        .and_then(|m| m.get("identifier"))
+        .and_then(Value::as_str)?
+        .trim()
+        .to_lowercase();
+    (!identifier.is_empty()).then_some(identifier)
+}
+
 pub fn work_item_branch(item: &Value) -> String {
     let source = item.get("source").and_then(Value::as_str);
     let id = item.get("id").and_then(Value::as_str).unwrap_or("");
@@ -99,90 +101,38 @@ pub fn work_item_branch(item: &Value) -> String {
         .get("workItem")
         .and_then(|wi| wi.get("metadata"))
         .and_then(Value::as_object);
-
-    if let Some(number) = source
-        .filter(|s| *s == "github-issue")
-        .and_then(|_| branch_number(metadata_map, "githubIssueNumber"))
-    {
-        let suffix = item_suffix(id);
-        if !suffix.is_empty() {
-            return format!("factory/issue-{number}-{suffix}");
-        }
-        return format!("factory/issue-{number}");
-    }
-    if let Some(number) = source
-        .filter(|s| *s == "github-pr")
-        .and_then(|_| branch_number(metadata_map, "githubPullRequestNumber"))
-    {
-        let suffix = item_suffix(id);
-        if !suffix.is_empty() {
-            return format!("factory/pr-{number}-{suffix}");
-        }
-        return format!("factory/pr-{number}");
-    }
-    if let Some(identifier) = source.filter(|s| *s == "linear-issue").and_then(|_| {
-        metadata_map
-            .and_then(|m| m.get("identifier"))
-            .and_then(Value::as_str)
-    }) {
-        let identifier = identifier.trim().to_lowercase();
-        if !identifier.is_empty() {
-            return format!("factory/linear-{identifier}");
-        }
-    }
-    if let Some(identifier) = source
-        .filter(|s| *s == "incidentio-follow-up")
-        .and_then(|_| {
-            metadata_map
-                .and_then(|m| m.get("identifier"))
-                .and_then(Value::as_str)
-        })
-    {
-        let identifier = identifier.trim().to_lowercase();
-        if !identifier.is_empty() {
-            return format!("factory/incidentio-{identifier}");
-        }
-    }
-    if let Some(number) = source
-        .filter(|s| *s == "gitlab-pr")
-        .and_then(|_| branch_number(metadata_map, "gitlabMergeRequestIid"))
-    {
-        let suffix = item_suffix(id);
-        if !suffix.is_empty() {
-            return format!("factory/gitlab-mr-{number}-{suffix}");
-        }
-    }
-    if let Some(number) = source
-        .filter(|s| *s == "gitlab-issue")
-        .and_then(|_| branch_number(metadata_map, "gitlabIssueIid"))
-    {
-        return format!("factory/gitlab-issue-{number}");
-    }
-    if let Some(identifier) = source
-        .filter(|s| *s == "vanta-vulnerability")
-        .and_then(|_| {
-            metadata_map
-                .and_then(|m| m.get("identifier"))
-                .and_then(Value::as_str)
-        })
-    {
-        let identifier = identifier.trim().to_lowercase();
-        if !identifier.is_empty() {
-            return format!("factory/vanta-{identifier}");
-        }
-    }
-    if let Some(identifier) = source.filter(|s| *s == "detail-finding").and_then(|_| {
-        metadata_map
-            .and_then(|m| m.get("identifier"))
-            .and_then(Value::as_str)
-    }) {
-        let identifier = identifier.trim().to_lowercase();
-        if !identifier.is_empty() {
-            return format!("factory/detail-{identifier}");
-        }
-    }
     let suffix = item_suffix(id);
-    format!("factory/{suffix}")
+    let identifier = trimmed_identifier(metadata_map);
+    let branch = match source {
+        Some("github-issue") => branch_number(metadata_map, "githubIssueNumber").map(|number| {
+            if suffix.is_empty() {
+                format!("factory/issue-{number}")
+            } else {
+                format!("factory/issue-{number}-{suffix}")
+            }
+        }),
+        Some("github-pr") => branch_number(metadata_map, "githubPullRequestNumber").map(|number| {
+            if suffix.is_empty() {
+                format!("factory/pr-{number}")
+            } else {
+                format!("factory/pr-{number}-{suffix}")
+            }
+        }),
+        Some("linear-issue") => identifier.map(|id| format!("factory/linear-{id}")),
+        Some("incidentio-follow-up") => identifier.map(|id| format!("factory/incidentio-{id}")),
+        Some("gitlab-pr") => branch_number(metadata_map, "gitlabMergeRequestIid")
+            .filter(|_| !suffix.is_empty())
+            .map(|number| format!("factory/gitlab-mr-{number}-{suffix}")),
+        Some("gitlab-issue") => branch_number(metadata_map, "gitlabIssueIid")
+            .map(|number| format!("factory/gitlab-issue-{number}")),
+        Some("vanta-vulnerability") => identifier.map(|id| format!("factory/vanta-{id}")),
+        Some("detail-finding") => identifier.map(|id| format!("factory/detail-{id}")),
+        _ => None,
+    };
+    match branch {
+        Some(branch) => branch,
+        None => format!("factory/{suffix}"),
+    }
 }
 
 pub fn has_pull_request(item: &Value) -> bool {

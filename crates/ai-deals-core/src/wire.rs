@@ -40,7 +40,12 @@ const CONTROLS: [&str; 17] = [
     "stream_options",
     "chat_template_kwargs",
 ];
-const TEMPLATE_CONTROLS: [&str; 3] = ["enable_thinking", "reasoning_effort", "thinking"];
+const TEMPLATE_CONTROLS: [&str; 4] = [
+    "enable_thinking",
+    "reasoning_effort",
+    "thinking",
+    "reasoning",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum BodyError {
@@ -96,7 +101,6 @@ pub struct Body<'a> {
     pub session: Option<SessionId>,
     pub stream: bool,
     pub lane: Lane,
-    /// The model from `only/<model>`.
     pub only: Option<ModelId>,
     pub requested: Option<Tokens>,
 }
@@ -302,8 +306,6 @@ impl<'a> Body<'a> {
         self.shared_len
     }
 
-    /// Identifies a conversation whose client sends no session id. The messages
-    /// before the first reply stay the same on every later turn.
     pub fn opening(&self) -> Option<SessionId> {
         let messages = self.shared.iter().rfind(|f| f.key == "messages")?;
         let raw = match &messages.raw {
@@ -439,7 +441,6 @@ impl<'de> Deserialize<'de> for Choices {
                 mut seq: A,
             ) -> Result<Choices, A::Error> {
                 let mut result = Choices::default();
-                // Consume every choice: malformed trailing data invalidates the event.
                 while let Some(choice) = seq.next_element::<Choice>()? {
                     result.finished |= choice.finish_reason.is_some();
                     result.visible |= choice.delta.is_some_and(Delta::shown)
@@ -580,7 +581,6 @@ impl Precommit {
         PRECOMMIT_LIMIT - self.buf.len()
     }
 
-    /// Retain at most the scan window. The relay forwards the remainder separately.
     pub fn push(&mut self, chunk: &[u8]) -> Verdict {
         let take = chunk.len().min(self.remaining());
         self.buf.extend_from_slice(&chunk[..take]);
@@ -608,7 +608,6 @@ impl Precommit {
         Verdict::Pending
     }
 
-    /// The bytes held so far.
     pub fn bytes(&self) -> &[u8] {
         &self.buf
     }
@@ -723,11 +722,17 @@ impl Tail {
     }
 
     fn classify_status(data: &[u8]) -> (bool, bool) {
-        let failed = classify(data) == Event::Failed;
-        let completed = data == b"[DONE]"
-            || (memchr::memmem::find(data, b"\"finish_reason\"").is_some()
-                && serde_json::from_slice::<Chunk>(data).is_ok_and(|chunk| chunk.choices.finished));
-        (failed, completed)
+        if data == b"[DONE]" {
+            return (false, true);
+        }
+        match serde_json::from_slice::<Chunk>(data) {
+            Ok(chunk) => (
+                chunk.error.is_some(),
+                memchr::memmem::find(data, b"\"finish_reason\"").is_some()
+                    && chunk.choices.finished,
+            ),
+            Err(_) => (false, false),
+        }
     }
 
     fn pending_usage(&self) -> Option<Usage> {
@@ -906,6 +911,16 @@ mod tests {
             ),
             "{text}"
         );
+    }
+
+    #[test]
+    fn stray_reasoning_template_control_is_stripped() {
+        let body =
+            Body::parse(br#"{"chat_template_kwargs":{"reasoning":{"effort":"high"},"keep":1}}"#)
+                .unwrap();
+        let v = render(&body, Attempt::Cloud(route().into()));
+        assert_eq!(v["chat_template_kwargs"], serde_json::json!({"keep":1}));
+        assert!(v["chat_template_kwargs"].get("reasoning").is_none());
     }
 
     #[test]
@@ -1146,7 +1161,6 @@ mod tests {
         let direct = Body::parse(direct_json.as_bytes()).unwrap();
         assert_eq!(direct.session.as_ref().map(SessionId::as_str), Some(key_64));
 
-        // Non-SessionId characters (e.g. '/', ':') and >160-byte keys hash deterministically.
         let special = Body::parse(
             br#"{"model":"auto","prompt_cache_key":"org/proj:session/42","messages":[]}"#,
         )
@@ -1173,7 +1187,6 @@ mod tests {
         assert!(oversized_id.starts_with("cache-"), "{oversized_id}");
         assert_eq!(oversized_id.len(), 22);
 
-        // Empty, whitespace-only, or non-string prompt_cache_key does not set session.
         for raw in [
             br#"{"model":"auto","prompt_cache_key":"","messages":[]}"#.as_slice(),
             br#"{"model":"auto","prompt_cache_key":"   ","messages":[]}"#,
@@ -1184,7 +1197,6 @@ mod tests {
             assert_eq!(body.session, None, "{}", String::from_utf8_lossy(raw));
         }
 
-        // ai_deals_session wins regardless of JSON field order.
         let before = Body::parse(
             br#"{"model":"auto","ai_deals_session":"body-sess","prompt_cache_key":"cache-k","messages":[]}"#,
         )

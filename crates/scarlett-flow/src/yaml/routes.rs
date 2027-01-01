@@ -11,6 +11,7 @@ pub(crate) fn parse(
     ids: &BTreeMap<String, NodeId>,
     edges: &mut Vec<Edge>,
 ) -> Result<Vec<Group>, String> {
+    assert!(edges.len() <= MAX_GRAPH_EDGES);
     let mut routes = ["next", "select", "tiers", "parallel"]
         .into_iter()
         .filter_map(|key| fields.get(key).map(|value| (key, value)));
@@ -37,7 +38,10 @@ pub(crate) fn parse(
                 let group = match branch {
                     Value::Object(fields) if fields.contains_key("select") => {
                         reject_unknown(fields, &["select", "fallthrough"])?;
-                        builder.select(&fields["select"], fallthrough(fields, error)?)?
+                        let select_value = fields
+                            .get("select")
+                            .ok_or_else(|| "select route is missing".to_owned())?;
+                        builder.select(select_value, fallthrough(fields, error)?)?
                     }
                     Value::Object(fields) if !fields.contains_key("to") => {
                         builder.choice(fields, error)?
@@ -71,6 +75,9 @@ impl Builder<'_> {
     }
 
     fn single(&mut self, value: &Value, fallthrough_error: bool) -> Result<Group, String> {
+        if self.edges.len() >= MAX_GRAPH_EDGES {
+            return Err("edge limit exceeded".into());
+        }
         let edge = match value {
             Value::String(name) => self.edge(name)?,
             _ => self.arm(value)?,
@@ -92,22 +99,27 @@ impl Builder<'_> {
 
     fn choice(&mut self, fields: &Map<String, Value>, error: bool) -> Result<Group, String> {
         reject_unknown(fields, &["policy", "arms", "tiers", "fallthrough"])?;
-        let error = fallthrough(fields, error)?;
+        if fields.is_empty() {
+            return Err("select requires arms or tiers".into());
+        }
+        let resolved_error = fallthrough(fields, error)?;
         let policy = match fields.get("policy") {
             None => None,
             Some(Value::String(name)) if name == "first" || name == "tiers" => Some(name.as_str()),
             _ => return Err("select policy must be first or tiers".to_owned()),
         };
         match (fields.get("arms"), fields.get("tiers"), policy) {
-            (Some(arms), None, None | Some("first")) => self.first(arms, error),
-            (None, Some(tiers), None | Some("tiers")) => self.tiers(tiers, error),
+            (Some(arms), None, None | Some("first")) => self.first(arms, resolved_error),
+            (None, Some(tiers), None | Some("tiers")) => self.tiers(tiers, resolved_error),
             _ => Err("select requires exactly one of arms (first) or tiers (tiers)".to_owned()),
         }
     }
 
     fn first(&mut self, arms: &Value, fallthrough_error: bool) -> Result<Group, String> {
+        assert!(self.edges.len() <= MAX_GRAPH_EDGES);
+        let tier = self.tier(arms, Rule::First, true)?;
         Ok(Group {
-            tiers: vec![self.tier(arms, Rule::First, true)?],
+            tiers: vec![tier],
             fallthrough_error,
         })
     }
@@ -119,6 +131,9 @@ impl Builder<'_> {
             let fields = item
                 .as_object()
                 .ok_or_else(|| "tier must be a mapping".to_owned())?;
+            if fields.is_empty() {
+                return Err("tier requires arms".to_owned());
+            }
             reject_unknown(fields, &["rule", "arms"])?;
             let rule = match fields.get("rule").and_then(Value::as_str) {
                 Some("first") => Rule::First,
@@ -129,7 +144,7 @@ impl Builder<'_> {
             };
             let arms = fields
                 .get("arms")
-                .ok_or_else(|| "tier requires arms".to_owned())?;
+                .ok_or("tier requires arms")?;
             tiers.push(self.tier(arms, rule, index + 1 == items.len())?);
         }
         Ok(Group {
@@ -155,6 +170,7 @@ impl Builder<'_> {
     }
 
     fn edge(&self, name: &str) -> Result<Edge, String> {
+        assert!(self.edges.len() <= MAX_GRAPH_EDGES);
         if self.edges.len() >= MAX_GRAPH_EDGES {
             return Err("edge limit exceeded".to_owned());
         }
@@ -162,11 +178,9 @@ impl Builder<'_> {
             .ids
             .get(name)
             .ok_or_else(|| format!("unknown route target: {name}"))?;
-        Ok(Edge::new(
-            EdgeId::new(self.edges.len() as u32),
-            self.from,
-            *to,
-        ))
+        let index =
+            u32::try_from(self.edges.len()).map_err(|_| "edge limit exceeded".to_owned())?;
+        Ok(Edge::new(EdgeId::new(index), self.from, *to))
     }
 
     fn arm(&self, value: &Value) -> Result<Edge, String> {
@@ -177,6 +191,9 @@ impl Builder<'_> {
             fields,
             &["to", "when", "map", "back", "restart", "weight", "rank"],
         )?;
+        if self.edges.len() >= MAX_GRAPH_EDGES {
+            return Err("edge limit exceeded".into());
+        }
         let name = fields
             .get("to")
             .and_then(Value::as_str)
@@ -233,15 +250,15 @@ fn expression(fields: &Map<String, Value>, key: &str) -> Result<Option<String>, 
         Some(Value::String(value)) => value.trim(),
         _ => return Err(format!("{key} must be an expression")),
     };
-    let source = match source.strip_prefix("${{") {
+    let trimmed = match source.strip_prefix("${{") {
         Some(inner) => inner
             .strip_suffix("}}")
             .ok_or_else(|| format!("unterminated {key} expression"))?
             .trim(),
         None => source,
     };
-    if source.is_empty() || source.starts_with("${{") {
+    if trimmed.is_empty() || trimmed.starts_with("${{") {
         return Err(format!("invalid {key} expression"));
     }
-    Ok(Some(source.to_owned()))
+    Ok(Some(trimmed.to_owned()))
 }

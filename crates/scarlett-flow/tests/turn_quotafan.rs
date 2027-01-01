@@ -29,6 +29,8 @@ fn graph() -> Graph {
     finish.join = Join::Any;
 
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![trigger, fan, finish],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

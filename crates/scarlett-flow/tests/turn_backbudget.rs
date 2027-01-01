@@ -25,6 +25,8 @@ fn graph(max_firings: u32) -> Result<scarlett_flow::CheckedGraph, String> {
     nodes[0].groups = vec![Group::first(vec![EdgeId::new(0)])];
     nodes[1].groups = vec![Group::first(vec![EdgeId::new(1), EdgeId::new(2)])];
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![Default::default()],

@@ -21,6 +21,27 @@ impl Eq for SlotValue {}
 
 impl fmt::Display for SlotValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        assert!(matches!(
+            self,
+            Self::Null
+                | Self::Bool(_)
+                | Self::I64(_)
+                | Self::F64(_)
+                | Self::Symbol(_)
+                | Self::List(_)
+                | Self::Object(_)
+                | Self::Blob(_)
+        ));
+        assert!(
+            matches!(self, Self::Null)
+                || matches!(self, Self::Bool(_))
+                || matches!(self, Self::I64(_))
+                || matches!(self, Self::F64(_))
+                || matches!(self, Self::Symbol(_))
+                || matches!(self, Self::List(_))
+                || matches!(self, Self::Object(_))
+                || matches!(self, Self::Blob(_))
+        );
         match self {
             Self::Null => write!(f, "null"),
             Self::Bool(v) => write!(f, "{v}"),
@@ -46,6 +67,17 @@ pub enum ConstValue {
 
 impl ConstValue {
     pub fn to_slot_value(&self) -> SlotValue {
+        assert!(matches!(
+            self,
+            Self::Null | Self::Bool(_) | Self::I64(_) | Self::F64(_) | Self::Symbol(_)
+        ));
+        assert!(
+            matches!(self, Self::Null)
+                || matches!(self, Self::Bool(_))
+                || matches!(self, Self::I64(_))
+                || matches!(self, Self::F64(_))
+                || matches!(self, Self::Symbol(_))
+        );
         match self {
             Self::Null => SlotValue::Null,
             Self::Bool(v) => SlotValue::Bool(*v),
@@ -59,6 +91,27 @@ impl ConstValue {
 impl SlotValue {
     #[must_use]
     pub const fn type_name(&self) -> &'static str {
+        assert!(matches!(
+            self,
+            Self::Null
+                | Self::Bool(_)
+                | Self::I64(_)
+                | Self::F64(_)
+                | Self::Symbol(_)
+                | Self::List(_)
+                | Self::Object(_)
+                | Self::Blob(_)
+        ));
+        assert!(
+            matches!(self, Self::Null)
+                || matches!(self, Self::Bool(_))
+                || matches!(self, Self::I64(_))
+                || matches!(self, Self::F64(_))
+                || matches!(self, Self::Symbol(_))
+                || matches!(self, Self::List(_))
+                || matches!(self, Self::Object(_))
+                || matches!(self, Self::Blob(_))
+        );
         match self {
             Self::Null => "null",
             Self::Bool(_) => "boolean",
@@ -71,6 +124,27 @@ impl SlotValue {
     }
     #[must_use]
     pub const fn is_true(&self) -> bool {
+        assert!(matches!(
+            self,
+            Self::Null
+                | Self::Bool(_)
+                | Self::I64(_)
+                | Self::F64(_)
+                | Self::Symbol(_)
+                | Self::List(_)
+                | Self::Object(_)
+                | Self::Blob(_)
+        ));
+        assert!(
+            matches!(self, Self::Bool(_))
+                || matches!(self, Self::Null)
+                || matches!(self, Self::I64(_))
+                || matches!(self, Self::F64(_))
+                || matches!(self, Self::Symbol(_))
+                || matches!(self, Self::List(_))
+                || matches!(self, Self::Object(_))
+                || matches!(self, Self::Blob(_))
+        );
         matches!(self, Self::Bool(true))
     }
 }

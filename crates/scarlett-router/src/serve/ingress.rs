@@ -84,7 +84,6 @@ async fn receive(budget: Arc<Semaphore>, body: Body) -> Result<Upload, BoxError>
     let bytes = match first {
         Some(chunk) => chunk,
         None if buffer.len() == buffer.capacity() => Bytes::from(buffer),
-        // Unknown-length uploads must not keep uncharged spare capacity.
         None => Bytes::from(buffer.into_boxed_slice()),
     };
     drop(charge.split(charge.num_permits() - received));

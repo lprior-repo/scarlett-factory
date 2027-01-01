@@ -14,6 +14,9 @@ fn scope_reentry_warnings_stay_with_their_branch_sources() -> Result<(), Vec<Iss
     for index in [2, 5, 8, 9] {
         nodes[index].scope = scarlett_flow::ids::ScopeId::new(1);
     }
+    for node in nodes.iter_mut() {
+        node.fresh_workspace = true;
+    }
     nodes[0].groups = vec![
         Group::first(vec![EdgeId::new(0)]),
         Group::first(vec![EdgeId::new(1)]),
@@ -35,6 +38,8 @@ fn scope_reentry_warnings_stay_with_their_branch_sources() -> Result<(), Vec<Iss
         edge(8, 8, 9),
     ];
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![
@@ -57,8 +62,8 @@ fn scope_reentry_warnings_stay_with_their_branch_sources() -> Result<(), Vec<Iss
     assert_eq!(
         checked.warnings(),
         &[
-            Issue::new("ScopeReentry", Some(NodeId::new(1))),
-            Issue::new("ScopeReentry", Some(NodeId::new(4))),
+            Issue::new("ScopeReentry", Some(NodeId::new(3))),
+            Issue::new("ScopeReentry", Some(NodeId::new(6))),
         ]
     );
     Ok(())

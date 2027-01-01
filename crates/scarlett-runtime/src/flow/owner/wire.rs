@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use scarlett_flow::engine::{Admission, Status};
+use scarlett_flow::engine::{Admission, Status, Target};
 use scarlett_flow::ids::{FiringId, ScopeId};
 use scarlett_flow::limits::MAX_EXECUTIONS;
 use scarlett_flow::{Event, Record, State};
@@ -20,10 +20,12 @@ struct Compare<'a>(&'a [u8]);
 
 impl Write for Compare<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let before = self.0.len();
         self.0 = self
             .0
             .strip_prefix(bytes)
             .ok_or(io::ErrorKind::InvalidData)?;
+        assert!(self.0.len() < before || bytes.is_empty());
         Ok(bytes.len())
     }
 
@@ -39,6 +41,7 @@ pub(super) fn same_bytes<T: Serialize + ?Sized>(
 ) -> Result<bool, Error> {
     scratch.clear();
     serde_json::to_writer(&mut *scratch, expected).map_err(|_| invalid())?;
+    assert!(!scratch.is_empty());
     let mut comparison = Compare(scratch);
     match serde_json::to_writer(&mut comparison, actual) {
         Ok(()) => Ok(comparison.0.is_empty()),
@@ -52,11 +55,13 @@ fn canonical<'a, T: Deserialize<'a> + Serialize>(body: &'a str) -> Result<T, Err
         return Err(invalid());
     }
     let value: T = serde_json::from_str(body).map_err(|_| invalid())?;
+    assert!(body.len() <= MAX_PAYLOAD);
     let mut comparison = Compare(body.as_bytes());
     serde_json::to_writer(&mut comparison, &value).map_err(|_| invalid())?;
     if !comparison.0.is_empty() {
         return Err(invalid());
     }
+    assert!(comparison.0.is_empty());
     Ok(value)
 }
 
@@ -69,6 +74,8 @@ pub(super) fn encode(record: &Record) -> Result<Stored, Error> {
     if body.len() > MAX_PAYLOAD {
         return Err(invalid());
     }
+    assert!(origin == "host" || origin == "engine");
+    assert!(body.len() <= MAX_PAYLOAD);
     Ok(Stored {
         origin: origin.to_owned(),
         body,
@@ -90,12 +97,18 @@ fn number(text: &str) -> Result<u32, Error> {
     if text.starts_with('+') || (text.starts_with('0') && text.len() > 1) {
         return Err(invalid());
     }
-    text.parse().map_err(|_| invalid())
+    let value = text.parse().map_err(|_| invalid())?;
+    assert!(!(text.starts_with('0') && text.len() > 1));
+    assert!(!text.starts_with('+'));
+    Ok(value)
 }
 
 fn component(key: &str) -> Result<(u32, &str), Error> {
     let (first, rest) = key.split_once(':').ok_or_else(invalid)?;
-    Ok((number(first)?, rest))
+    let value = number(first)?;
+    assert!(key.contains(':'));
+    assert!(!first.is_empty());
+    Ok((value, rest))
 }
 
 fn started(active: &Active, execution: u32, body: &str) -> Result<Event, Error> {
@@ -109,14 +122,17 @@ fn started(active: &Active, execution: u32, body: &str) -> Result<Event, Error> 
     else {
         return Err(invalid());
     };
+    let limit = usize::try_from(*max_executions).map_err(|_| invalid())?;
     if active.lease.next_seq != 0
         || *actual != execution
-        || *max_executions as usize != MAX_EXECUTIONS
+        || limit != MAX_EXECUTIONS
         || entry.is_some() != (execution != 0)
         || entry.is_some_and(|node| !active.state.live().active(node))
     {
         return Err(invalid());
     }
+    assert_eq!(active.lease.next_seq, 0);
+    assert_eq!(limit, MAX_EXECUTIONS);
     Ok(event)
 }
 
@@ -139,10 +155,18 @@ fn workspace(active: &mut Active, key: &str, execution: u32, body: &str) -> Resu
     let instance = number(lost.map_or(suffix, |value| value))?;
     let notice: Workspace<'_> = canonical(body)?;
     let id = ScopeId::new(scope);
+    let known = active
+        .state
+        .live()
+        .graph()
+        .scopes
+        .get(id.as_usize())
+        .is_some();
+    let valid_instance = u32::try_from(notice.instance).ok() == Some(instance);
     if notice.scope != scope
         || notice.execution != execution
         || notice.instance <= 0
-        || notice.instance as u32 != instance
+        || !valid_instance
         || notice.machine.is_empty()
         || notice.machine.len() > 256
         || notice.machine.contains('\0')
@@ -150,16 +174,12 @@ fn workspace(active: &mut Active, key: &str, execution: u32, body: &str) -> Resu
             .sandbox_ref
             .as_ref()
             .is_some_and(|path| path.is_empty() || path.len() > 4096 || path.contains('\0'))
-        || active
-            .state
-            .live()
-            .graph()
-            .scopes
-            .get(id.as_usize())
-            .is_none()
+        || !known
     {
         return Err(invalid());
     }
+    assert!(notice.instance > 0);
+    assert!(known);
     match (
         notice.state,
         lost.is_some(),
@@ -188,6 +208,8 @@ struct Loss<'a> {
 }
 
 fn finished(firing: FiringId, attempt: u32, status: Status, class: &str) -> Event {
+    assert!(firing.get() != 0);
+    assert!(attempt != 0);
     let mut outcome = steps::failure(class);
     outcome.status = status;
     Event::Finished {
@@ -211,6 +233,7 @@ fn receipt(
     if attempt == 0 || attempt > current {
         return Err(invalid());
     }
+    assert!(attempt <= current);
     let event = if queued_control || body.starts_with("{\"class\":") {
         let loss: Loss<'_> = canonical(body)?;
         if loss.execution != execution || loss.firing != firing || loss.attempt != attempt {
@@ -221,6 +244,7 @@ fn receipt(
             "uncertain" | "worker_lost" | "workspace_lost" if !queued_control => Status::Failure,
             _ => return Err(invalid()),
         };
+        assert!(loss.attempt == attempt);
         finished(firing, attempt, status, loss.class)
     } else {
         let Event::Finished {
@@ -244,6 +268,7 @@ fn receipt(
         if matches!(kind.as_str(), "ask" | "workflow") && outcome.splice.is_some() {
             return Err(invalid());
         }
+        assert_eq!(actual, firing);
         Event::Finished {
             firing,
             attempt,
@@ -258,6 +283,8 @@ fn control(state: &State, request: &str, body: &str) -> Result<Option<Event>, Er
         return Err(invalid());
     }
     let event = canonical(body)?;
+    assert!(!request.is_empty());
+    assert!(request.len() <= 256);
     let pending = match &event {
         Event::Cancel(_) | Event::Kill(_) | Event::Deliver { .. } => true,
         Event::Admitted {
@@ -310,7 +337,20 @@ fn child(key: &str, body: &str) -> Result<(), Error> {
     {
         return Err(invalid());
     }
+    assert_eq!(notice.event, "child.finished");
+    assert!(Uuid::try_parse(key).is_ok());
     Ok(())
+}
+
+fn execution_cancel(value: &str, execution: u32, body: &str) -> Result<Event, Error> {
+    if number(value)? != execution {
+        return Err(invalid());
+    }
+    let event = canonical(body)?;
+    if !matches!(event, Event::Cancel(Target::Root)) {
+        return Err(invalid());
+    }
+    Ok(event)
 }
 
 pub(super) fn inbox(
@@ -320,7 +360,10 @@ pub(super) fn inbox(
     ready: &mut Ready,
 ) -> Result<(), Error> {
     let execution = u32::try_from(active.lease.execution).map_err(|_| invalid())?;
-    if execution as usize >= MAX_EXECUTIONS || msg.id <= 0 || msg.body.len() > MAX_PAYLOAD {
+    if usize::try_from(execution).is_ok_and(|value| value >= MAX_EXECUTIONS)
+        || msg.id <= 0
+        || msg.body.len() > MAX_PAYLOAD
+    {
         return Err(invalid());
     }
     let body = msg.body.as_str();
@@ -334,6 +377,8 @@ pub(super) fn inbox(
     } else if let Some(value) = key.strip_prefix("child:") {
         child(value, body)?;
         None
+    } else if let Some(value) = key.strip_prefix("external:cancel:") {
+        Some(execution_cancel(value, execution, body)?)
     } else if let Some(value) = key.strip_prefix("external:recheck:") {
         let (version, request) = component(value)?;
         let (firing, attempt): (FiringId, u32) = canonical(body)?;
@@ -371,20 +416,22 @@ pub(super) fn inbox(
     if let Some(event) = event {
         ready.events.push(event);
     }
+    assert!(msg.id > 0);
+    assert!(usize::try_from(execution).is_ok_and(|value| value < MAX_EXECUTIONS));
     ready.applied.push(msg.id);
     Ok(())
 }
 
 pub(super) fn timer(key: StepKey, kind: String, ready: &mut Ready) -> Result<(), Error> {
-    let firing = FiringId::new(u32::try_from(key.firing).map_err(|_| invalid())?);
+    let firing_number = u32::try_from(key.firing).map_err(|_| invalid())?;
     let attempt = u32::try_from(key.attempt).map_err(|_| invalid())?;
-    if key.execution < 0
-        || key.execution as usize >= MAX_EXECUTIONS
-        || firing.get() == 0
-        || attempt == 0
-    {
+    let execution = usize::try_from(key.execution).map_err(|_| invalid())?;
+    let firing = FiringId::new(firing_number);
+    if execution >= MAX_EXECUTIONS || firing.get() == 0 || attempt == 0 {
         return Err(invalid());
     }
+    assert!(firing.get() != 0);
+    assert!(execution < MAX_EXECUTIONS);
     let event = match kind.as_str() {
         "retry" => Event::Elapsed { firing, attempt },
         "timeout" | "cancel_grace" => {
@@ -411,6 +458,24 @@ mod tests {
     use super::*;
     use scarlett_flow::engine::ErrorKind;
     use serde_json::Value;
+
+    #[test]
+    fn execution_cancel_requires_exact_execution_and_root_cancel() -> Result<(), Error> {
+        let body = serde_json::to_string(&Event::Cancel(Target::Root)).map_err(|_| invalid())?;
+        assert!(matches!(
+            execution_cancel("1", 1, &body)?,
+            Event::Cancel(Target::Root)
+        ));
+        for key in ["", "01", "+1", "-1", "1:extra", "2", "0"] {
+            assert!(execution_cancel(key, 1, &body).is_err(), "{key}");
+        }
+        for event in [Event::Kill(Target::Root), Event::RejectedPayload] {
+            let body = serde_json::to_string(&event).map_err(|_| invalid())?;
+            assert!(execution_cancel("1", 1, &body).is_err());
+        }
+        assert!(execution_cancel("1", 1, &format!("{body} ")).is_err());
+        Ok(())
+    }
 
     #[test]
     fn host_event_and_engine_record_have_distinct_canonical_shapes() -> Result<(), Error> {
@@ -487,6 +552,23 @@ mod tests {
     }
 
     #[test]
+    fn leftover_messages_from_an_earlier_execution_are_stale_not_malformed() {
+        use crate::flow::store::rejections::Reason;
+        assert_eq!(external_rejection("external:control:0:ask", 1), Some(Reason::Stale));
+        assert_eq!(external_rejection("external:cancel:0", 2), Some(Reason::Stale));
+        assert_eq!(external_rejection("external:recheck:1:x", 2), Some(Reason::Stale));
+        assert_eq!(external_rejection("external:control:1:ask", 1), Some(Reason::Malformed));
+        assert_eq!(external_rejection("external:control:2:ask", 1), Some(Reason::Malformed));
+        assert_eq!(external_rejection("external:control:nope", 1), Some(Reason::Malformed));
+        assert_eq!(external_rejection("external:approve", 1), Some(Reason::UnknownKey));
+        assert_eq!(external_rejection("approve", 0), Some(Reason::UnknownKey));
+        assert_eq!(external_rejection("approve:again", 0), Some(Reason::UnknownKey));
+        assert_eq!(external_rejection("step:0:9:1", 0), None);
+        assert_eq!(external_rejection("internal:x", 0), None);
+        assert_eq!(external_rejection("start", 0), None);
+    }
+
+    #[test]
     fn competing_deadlines_finish_the_attempt_only_once() -> Result<(), Error> {
         let key = StepKey {
             run_id: Uuid::nil(),
@@ -503,4 +585,26 @@ mod tests {
         );
         Ok(())
     }
+}
+
+pub(super) fn external_rejection(key: &str, execution: u32) -> Option<crate::flow::store::rejections::Reason> {
+    use crate::flow::store::rejections::Reason;
+    let Some(subkind) = key.strip_prefix("external:") else {
+        let owner_written = key == "start"
+            || ["step:", "scope:", "child:", "restart:", "control:", "internal:", "machine:"]
+                .iter()
+                .any(|prefix| key.starts_with(prefix));
+        return (!owner_written).then_some(Reason::UnknownKey);
+    };
+    for prefix in ["control:", "cancel:", "recheck:"] {
+        if let Some(rest) = subkind.strip_prefix(prefix) {
+            let earlier = rest
+                .split(':')
+                .next()
+                .map(str::parse::<u32>)
+                .is_some_and(|parsed| matches!(parsed, Ok(value) if value < execution));
+            return Some(if earlier { Reason::Stale } else { Reason::Malformed });
+        }
+    }
+    Some(Reason::UnknownKey)
 }

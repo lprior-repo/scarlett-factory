@@ -94,6 +94,7 @@ pub enum OutcomeError {
         settled: bool,
     },
     Malformed(&'static str),
+    Exhausted { attempts: u32 },
 }
 
 impl From<DependencyError> for OutcomeError {
@@ -114,9 +115,7 @@ pub fn apply_phase_outcome(
     deps: &OutcomeDeps<'_>,
     binding: &Binding<'_>,
 ) -> Result<bool, OutcomeError> {
-    let mut attempt = 0_u32;
-    loop {
-        attempt += 1;
+    for attempt in 1..=MAX_ATTEMPTS {
         let Some(card) = deps.store.get_card(binding.org_id, binding.work_item_id)? else {
             return Ok(false);
         };
@@ -148,6 +147,7 @@ pub fn apply_phase_outcome(
             }
         }
     }
+    Err(OutcomeError::Exhausted { attempts: MAX_ATTEMPTS })
 }
 
 enum ReviewStep {

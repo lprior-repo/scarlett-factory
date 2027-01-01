@@ -78,6 +78,8 @@ proptest! {
             let before_graph = {
                 let graph = live.graph();
                 Graph {
+                    params: Default::default(),
+                    env: Default::default(),
                     nodes: graph.nodes.to_owned(),
                     edges: graph.edges.to_owned(),
                     scopes: graph.scopes.to_owned(),

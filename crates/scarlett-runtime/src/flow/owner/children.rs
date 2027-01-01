@@ -14,6 +14,12 @@ use crate::flow::store::types::{ShardLease, StepKey};
 use crate::flow::store::{codec, shard, waits};
 
 const PAGE: usize = 64;
+const PAGE_LIMIT: i64 = 64;
+const MAX_PAGES: usize = 65_536;
+
+const fn page_limit() -> i64 {
+    PAGE_LIMIT
+}
 
 fn invalid() -> sqlx::Error {
     sqlx::Error::Protocol("invalid nested workflow".into())
@@ -52,20 +58,29 @@ fn compile(source: String, context: Value, parent_digest: Vec<u8>) -> Option<Sta
     {
         return None;
     }
+    let Ok(context) = scarlett_flow::yaml::inputs::resolve(checked.graph(), context) else {
+        return None;
+    };
     let graph = serde_json::to_vec(checked.graph()).ok()?;
     if graph.len() > MAX_WORKFLOW_BYTES {
         return None;
     }
+    assert!(graph.len() <= MAX_WORKFLOW_BYTES);
+    assert!(source.len() <= MAX_WORKFLOW_BYTES);
     let event = Event::Started {
         context: Rc::new(context),
         entry: None,
         execution: 0,
-        max_executions: scarlett_flow::limits::MAX_EXECUTIONS as u32,
+        max_executions: match u32::try_from(scarlett_flow::limits::MAX_EXECUTIONS) {
+            Ok(limit) => limit,
+            Err(_) => return None,
+        },
     };
     let body = serde_json::to_string(&event).ok()?;
     if body.len() > MAX_PAYLOAD_BYTES {
         return None;
     }
+    assert!(body.len() <= MAX_PAYLOAD_BYTES);
     Some(Start {
         parent_digest,
         source,
@@ -90,7 +105,7 @@ async fn prepare(
              UNION ALL
              SELECT p.parent_run, l.depth+1 FROM lineage l
              JOIN flow.run p ON p.run_id=l.parent_run AND p.project_id=$2
-             WHERE l.depth+1 < $3
+             WHERE l.depth+1 <= $3
          )
          SELECT g.digest, g.body FROM flow.run p JOIN flow.graph g ON g.digest=p.graph_digest
          WHERE p.run_id=$1 AND p.project_id=$2 AND p.engine_version=$4 AND sha256(g.body)=g.digest
@@ -98,7 +113,10 @@ async fn prepare(
     )
     .bind(key.run_id)
     .bind(project)
-    .bind(MAX_NESTED_RUN_DEPTH as i32)
+    .bind(match i32::try_from(MAX_NESTED_RUN_DEPTH) {
+        Ok(depth) => depth,
+        Err(_) => return Err(invalid()),
+    })
     .bind(ENGINE_VERSION)
     .fetch_optional(pool)
     .await?;
@@ -107,6 +125,8 @@ async fn prepare(
     };
     let digest: Vec<u8> = parent.try_get("digest")?;
     let graph: Graph = serde_json::from_slice(parent.try_get("body")?).map_err(|_| invalid())?;
+    assert!(!digest.is_empty());
+    assert!(!graph.nodes.is_empty());
     let approved = graph.nodes.iter().any(|node| {
         node.kind == "workflow" && node.name == job.node && reference(&node.config) == Some(request)
     });
@@ -159,6 +179,8 @@ async fn prepare(
     let Some(start) = compile(source, context, digest) else {
         return Ok(None);
     };
+    assert!(!start.digest.is_empty());
+    assert!(!start.source.is_empty());
     if let Some((bytes, hash)) = pinned
         && (bytes != start.graph || hash.as_slice() != start.digest.as_slice())
     {
@@ -174,6 +196,8 @@ async fn launch(
     key: StepKey,
     start: Start,
 ) -> Result<bool, sqlx::Error> {
+    assert!(lease.lease_no >= 0);
+    assert!(!lease.owner.is_empty());
     let mut tx = pool.begin().await?;
     if !shard::fence(&mut tx, lease).await? {
         return Ok(false);
@@ -188,7 +212,8 @@ async fn launch(
                            AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace')
                            AND t.due_at<=clock_timestamp())
            AND NOT EXISTS (SELECT 1 FROM flow.inbox i WHERE i.run_id=p.run_id AND i.applied_at IS NULL
-                           AND i.dedupe_key LIKE 'external:control:%')
+                           AND (i.dedupe_key LIKE 'external:control:%'
+                                OR i.dedupe_key LIKE 'external:cancel:%'))
          FOR SHARE OF p,s",
     )
     .bind(key.run_id)
@@ -241,6 +266,7 @@ async fn launch(
         return Ok(false);
     }
     tx.commit().await?;
+    assert!(!child.is_nil());
     Ok(true)
 }
 
@@ -267,9 +293,14 @@ fn completed(child: Uuid, status: &str, result: Option<&[u8]>) -> Outcome {
 }
 
 async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error> {
+    assert!(lease.lease_no >= 0);
+    assert!(!lease.owner.is_empty());
     let mut count = 0;
     let mut cursor = None;
+    let mut pages = 0usize;
     loop {
+        pages += 1;
+        assert!(pages <= MAX_PAGES, "cascade pagination did not terminate");
         let rows = sqlx::query(
             "SELECT c.run_id, c.execution, p.run_id AS parent, s.body, s.signal
          FROM flow.run c JOIN flow.run p ON p.run_id=c.parent_run AND p.project_id=c.project_id
@@ -296,9 +327,10 @@ async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error
         .bind(&lease.owner)
         .bind(ENGINE_VERSION)
         .bind(cursor)
-        .bind(PAGE as i64)
+        .bind(page_limit())
         .fetch_all(pool)
         .await?;
+        assert!(rows.len() <= PAGE);
         let more = rows.len() == PAGE;
         for row in rows {
             let child: Uuid = row.try_get("run_id")?;
@@ -349,6 +381,7 @@ async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error
             tx.commit().await?;
             count += usize::from(sent.is_some());
         }
+        assert!(count <= pages * PAGE);
         if !more {
             return Ok(count);
         }
@@ -356,7 +389,10 @@ async fn cascade(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error
 }
 
 pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sqlx::Error> {
+    assert!(lease.lease_no >= 0);
+    assert!(!lease.owner.is_empty());
     let mut count = 0;
+    let mut pages = 0usize;
     let mut after = StepKey {
         run_id: Uuid::nil(),
         execution: -1,
@@ -364,6 +400,8 @@ pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sql
         attempt: -1,
     };
     loop {
+        pages += 1;
+        assert!(pages <= MAX_PAGES, "pump pagination did not terminate");
         let rows = sqlx::query(
             "SELECT s.run_id,s.execution,s.firing,s.attempt,s.body,p.project_id,c.run_id AS child,
                     CASE WHEN c.parent_run=p.run_id AND c.shard=p.shard AND c.engine_version=p.engine_version
@@ -389,9 +427,10 @@ pub(super) async fn pump(pool: &PgPool, lease: &ShardLease) -> Result<usize, sql
         .bind(after.execution)
         .bind(after.firing)
         .bind(after.attempt)
-        .bind(PAGE as i64)
+        .bind(page_limit())
         .fetch_all(pool)
         .await?;
+        assert!(rows.len() <= PAGE);
         let more = rows.len() == PAGE;
         for row in rows {
             after = StepKey {

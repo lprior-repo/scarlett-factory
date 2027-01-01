@@ -15,6 +15,8 @@ fn graph() -> Graph {
     join.scope = ScopeId::new(1);
     join.join = Join::All;
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![a, b, join],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(2)),

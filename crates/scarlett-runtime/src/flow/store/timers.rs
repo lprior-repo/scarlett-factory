@@ -12,6 +12,12 @@ pub async fn due(
     if limit <= 0 {
         return Ok(Vec::new());
     }
+    assert!(limit > 0, "due requires a positive batch limit");
+    let limit_usize = match usize::try_from(limit) {
+        Ok(value) => value,
+        Err(_) => return Ok(Vec::new()),
+    };
+    assert!(limit_usize > 0, "due requires a representable batch limit");
     let mut tx = pool.begin().await?;
     if !shard::fence(&mut tx, lease).await? {
         tx.rollback().await?;
@@ -34,6 +40,10 @@ pub async fn due(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
+    assert!(
+        rows.len() <= limit_usize,
+        "due returned more rows than requested"
+    );
     rows.into_iter()
         .map(|row| {
             Ok((

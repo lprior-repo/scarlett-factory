@@ -33,6 +33,8 @@ fn fixture() -> Graph {
         nodes[index + 1].groups = vec![Group::first(vec![EdgeId::new((index + 5) as u32)])];
     }
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![Default::default()],

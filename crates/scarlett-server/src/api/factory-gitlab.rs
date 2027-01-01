@@ -550,7 +550,7 @@ fn error(status: StatusCode, code: &str) -> StatusResponse {
 }
 
 fn store_failure(context: &str, store_error: &sqlx::Error) -> StatusResponse {
-    eprintln!("{context} failed: {store_error}");
+    tracing::error!("{context} failed: {store_error}");
     let message = match store_error {
         sqlx::Error::Database(database) => database.message().to_owned(),
         other => other.to_string(),

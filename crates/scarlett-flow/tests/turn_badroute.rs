@@ -4,6 +4,8 @@ use std::rc::Rc;
 
 fn graph(rule: Rule) -> Graph {
     let mut graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("choose"), Node::new("left"), Node::new("right")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

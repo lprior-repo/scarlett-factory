@@ -126,6 +126,9 @@ struct Invocation {
 
 impl Invocation {
     fn matches(&self, lane: &str) -> bool {
+        if self.argv.len() > 4096 || self.argv.iter().any(|arg| arg.len() > 64 * 1024) {
+            return false;
+        }
         let Some((program, args)) = self.argv.split_first() else {
             return false;
         };
@@ -161,14 +164,12 @@ impl Invocation {
             "Build" => &["cargo", "build", "--workspace", "--release", "--frozen"],
             _ => return false,
         };
-        self.argv
-            .get(..prefix.len())
-            .is_some_and(|args| args == prefix)
+        self.argv.get(..prefix.len()).is_some_and(|args| args == prefix)
     }
 }
 
 fn clean_evidence(lane: &str, raw: &RawValue) -> bool {
-    if raw.get().len() > 65536 {
+    if lane.is_empty() || raw.get().len() > MAX_REPORT_BYTES || raw.get().len() > 65536 {
         return false;
     }
     let Ok(data) = serde_json::from_str::<Evidence>(raw.get()) else {
@@ -187,6 +188,9 @@ struct Rejects<'a> {
 }
 
 fn failure_kind(raw: &RawValue, skip: Option<&str>) -> StepResult<&'static str> {
+    if raw.get().len() > MAX_REPORT_BYTES || skip.is_some_and(|lane| lane.is_empty()) {
+        return Err(INVALID);
+    }
     let data: Value = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
     let object = data
         .as_object()
@@ -221,7 +225,13 @@ fn summarize<'a>(
     proof: Option<&Proof<'_>>,
     rejects: &mut Rejects<'a>,
 ) -> StepResult<Value> {
+    if entry.lane.is_empty() {
+        return Err(INVALID);
+    }
     let raw = entry.outcome.get();
+    if raw.len() > MAX_REPORT_BYTES {
+        return Err(INVALID);
+    }
     let result = serde_json::from_str::<Evaluation<'_>>(raw).map_err(|_| INVALID)?;
     let mut summary = json!({"lane":entry.lane});
     let (status, evidence) = match result {
@@ -229,6 +239,9 @@ fn summarize<'a>(
             ("Clean", evidence.get())
         }
         Evaluation::Findings(items) if !items.is_empty() => {
+            if items.len() > 100_000 {
+                return Err(INVALID);
+            }
             let mut rules = BTreeSet::new();
             let mut rejected = 0usize;
             for item in &items {
@@ -298,6 +311,9 @@ fn summarize<'a>(
 }
 
 fn report_summary(code: i32, bytes: &[u8]) -> StepResult<Value> {
+    if bytes.len() > MAX_REPORT_BYTES {
+        return Err(INVALID);
+    }
     let report: Report<'_> = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
     let mut output = json!({"variant": report.variant, "code":code});
     match (code, report.variant, &report.receipt) {
@@ -349,12 +365,22 @@ fn report_summary(code: i32, bytes: &[u8]) -> StepResult<Value> {
         return Err(INVALID);
     }
     let mut rejects = Rejects {
-        findings: report.code_findings.as_deref().unwrap_or_default(),
-        failures: report.gate_failures.as_deref().unwrap_or_default(),
+        findings: match report.code_findings.as_deref() {
+            Some(findings) => findings,
+            None => &[],
+        },
+        failures: match report.gate_failures.as_deref() {
+            Some(failures) => failures,
+            None => &[],
+        },
         skips: Vec::new(),
     };
     let mut lanes = Vec::with_capacity(RELEASE.len());
-    for (index, entry) in report.per_lane.ok_or(INVALID)?.iter().enumerate() {
+    let per_lane = report.per_lane.ok_or(INVALID)?;
+    if per_lane.len() != RELEASE.len() {
+        return Err(INVALID);
+    }
+    for (index, entry) in per_lane.iter().enumerate() {
         if entry.lane != RELEASE[index] {
             return Err(INVALID);
         }
@@ -375,7 +401,13 @@ fn report_summary(code: i32, bytes: &[u8]) -> StepResult<Value> {
 }
 
 pub(super) fn project(base: &str, head: &str, result: &Output) -> StepResult<Outcome> {
+    if base.is_empty() || head.is_empty() {
+        return Err(INVALID);
+    }
     let code = result.status.code().ok_or("judge_interrupted")?;
+    if code < 0 {
+        return Err(INVALID);
+    }
     let mut summary = match code {
         0..=2 => report_summary(code, &result.stdout)?,
         3 | 4 => {

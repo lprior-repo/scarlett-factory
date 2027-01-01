@@ -24,6 +24,7 @@ mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
+mod workflow_smoke;
 mod studio_assets;
 mod workflow_import_boot;
 
@@ -495,6 +496,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .as_deref()
         .and_then(std::ffi::OsStr::to_str)
     {
+        Some("workflow-smoke") => return workflow_smoke::run().await,
         Some("verify") => {
             return scarlett_runtime::cli::verify::run(std::env::args_os().skip(2)).await;
         }

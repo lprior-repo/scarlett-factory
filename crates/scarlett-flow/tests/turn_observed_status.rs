@@ -12,6 +12,8 @@ fn checked_graph(finish: bool) -> Result<scarlett_flow::CheckedGraph, String> {
     source.groups = vec![Group::first(vec![EdgeId::new(0)])];
     let terminal = Node::new("terminal");
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, terminal],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Scope::default()],

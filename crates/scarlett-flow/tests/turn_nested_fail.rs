@@ -43,6 +43,8 @@ fn graph(body_tolerates_failure: bool) -> Result<scarlett_flow::CheckedGraph, St
 
     let finish = Node::new("finish");
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![outer, inner, body, inner_exit, outer_exit, finish],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

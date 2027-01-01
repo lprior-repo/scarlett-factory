@@ -9,6 +9,8 @@ fn linear_graph() -> Graph {
     let mut first = Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1));
     first.when = Some("input.kind == 'initial'".to_owned());
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, downstream],
         edges: vec![first],
         scopes: vec![Scope {

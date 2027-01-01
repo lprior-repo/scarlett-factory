@@ -8,6 +8,11 @@ pub(super) async fn reserve_batch(
     costs: &[i64],
     terminal: &[Uuid],
 ) -> Result<bool, sqlx::Error> {
+    let run_len = run_ids.len();
+    let cost_len = costs.len();
+    let terminal_len = terminal.len();
+    assert!(run_len == cost_len);
+    assert!(terminal_len <= run_len);
     if terminal.is_empty() && !costs.iter().any(|cost| *cost > 0) {
         return Ok(true);
     }
@@ -58,6 +63,9 @@ pub(super) async fn reserve_batch(
 }
 
 pub async fn remaining(pool: &PgPool, project: &str) -> Result<Option<i64>, sqlx::Error> {
+    let project_len = project.len();
+    assert!(project_len > 0);
+    assert!(project_len <= 4096);
     let row = sqlx::query(
         "SELECT ceiling - reserved - spent AS remaining
          FROM flow.budget

@@ -10,7 +10,7 @@ impl Attempt {
 
     pub const fn new(value: u16) -> Option<Self> {
         match NonZeroU16::new(value) {
-            Some(value) => Some(Self(value)),
+            Some(non_zero) => Some(Self(non_zero)),
             None => None,
         }
     }
@@ -26,7 +26,7 @@ pub struct AttemptBound(NonZeroU16);
 impl AttemptBound {
     pub const fn new(value: u16) -> Option<Self> {
         match NonZeroU16::new(value) {
-            Some(value) => Some(Self(value)),
+            Some(non_zero) => Some(Self(non_zero)),
             None => None,
         }
     }
@@ -74,10 +74,17 @@ impl RetryPolicy {
     }
 
     pub fn delay_for_attempt(self, attempt: Attempt) -> Result<u64, RetryPolicyError> {
+        assert!(attempt.get() >= 1, "attempt number must be at least one");
+        assert!(
+            self.max_attempts.get() >= 1,
+            "attempt bound must be at least one"
+        );
         if attempt.get() > self.max_attempts.get() {
             return Err(RetryPolicyError::AttemptExceeded);
         }
+        assert!(attempt.get() <= self.max_attempts.get());
         let initial = self.initial_ms.min(self.max_delay_ms);
+        assert!(initial <= self.max_delay_ms);
         if attempt.get() == 1 || self.factor == 1 || initial == 0 || self.max_delay_ms == 0 {
             return Ok(initial);
         }
@@ -85,14 +92,22 @@ impl RetryPolicy {
             return Ok(0);
         }
         let mut delay = initial;
-        let mut remaining = attempt.get() - 1;
-        while remaining != 0 && delay < self.max_delay_ms {
-            delay = match delay.checked_mul(self.factor) {
-                Some(next) if next < self.max_delay_ms => next,
-                _ => self.max_delay_ms,
+        let last = attempt.get();
+        for step in 1..last {
+            let Some(next) = delay.checked_mul(self.factor) else {
+                delay = self.max_delay_ms;
+                break;
             };
-            remaining -= 1;
+            if next < self.max_delay_ms {
+                delay = next;
+            } else {
+                delay = self.max_delay_ms;
+                break;
+            }
+            assert!(step < last);
         }
+        assert!(delay <= self.max_delay_ms);
+        assert!(delay >= initial);
         Ok(delay)
     }
 
@@ -120,6 +135,10 @@ pub struct RetryCursor {
 
 impl RetryPolicy {
     pub const fn initial_cursor(self) -> RetryCursor {
+        assert!(
+            self.max_attempts.get() >= 1,
+            "attempt bound must be at least one"
+        );
         RetryCursor {
             attempt: Attempt::FIRST,
             remaining: self.max_attempts.get(),
@@ -129,24 +148,46 @@ impl RetryPolicy {
     }
 
     pub fn next_cursor(self, cursor: RetryCursor) -> Result<RetryCursor, RetryPolicyError> {
+        assert!(
+            cursor.attempt.get() >= 1,
+            "cursor attempt must be at least one"
+        );
+        assert!(cursor.delay_ms <= self.max_delay_ms || cursor.delay_ms == 0);
         if cursor.exhausted || cursor.remaining <= 1 {
+            assert!(
+                cursor.remaining <= 1,
+                "exhausted branch needs at most one attempt left"
+            );
             return Ok(RetryCursor {
                 remaining: 0,
                 exhausted: true,
                 ..cursor
             });
         }
-        let next_number = cursor.attempt.get().saturating_add(1);
-        let Some(next_attempt) = Attempt::new(next_number) else {
-            return Err(RetryPolicyError::AttemptExceeded);
+        assert!(cursor.remaining >= 2);
+        let next_number = match cursor.attempt.get().checked_add(1) {
+            Some(sum) => sum,
+            None => return Err(RetryPolicyError::AttemptExceeded),
+        };
+        assert!(next_number >= 2);
+        let next_attempt = match Attempt::new(next_number) {
+            Some(built) => built,
+            None => return Err(RetryPolicyError::AttemptExceeded),
         };
         if next_attempt.get() > self.max_attempts.get() {
             return Err(RetryPolicyError::AttemptExceeded);
         }
+        assert!(next_attempt.get() <= self.max_attempts.get());
+        let stepped_delay = self.delay_for_attempt(cursor.attempt)?;
+        let remaining = match cursor.remaining.checked_sub(1) {
+            Some(left) => left,
+            None => return Err(RetryPolicyError::AttemptExceeded),
+        };
+        assert!(remaining >= 1);
         Ok(RetryCursor {
             attempt: next_attempt,
-            remaining: cursor.remaining - 1,
-            delay_ms: self.delay_for_attempt(cursor.attempt)?,
+            remaining,
+            delay_ms: stepped_delay,
             exhausted: false,
         })
     }
@@ -177,13 +218,13 @@ mod tests {
         let Some(bound) = AttemptBound::new(16) else {
             return;
         };
-        let policy = RetryPolicy::new(bound, u64::MAX, 2, u64::MAX - 1);
-        assert_eq!(policy.delay_for_attempt(Attempt::FIRST), Ok(u64::MAX - 1));
-        let policy = RetryPolicy::new(bound, u64::MAX / 2 + 1, 2, u64::MAX);
+        let capped = RetryPolicy::new(bound, u64::MAX, 2, u64::MAX - 1);
+        assert_eq!(capped.delay_for_attempt(Attempt::FIRST), Ok(u64::MAX - 1));
+        let overflowing = RetryPolicy::new(bound, u64::MAX / 2 + 1, 2, u64::MAX);
         let Some(attempt) = Attempt::new(2) else {
             return;
         };
-        assert_eq!(policy.delay_for_attempt(attempt), Ok(u64::MAX));
+        assert_eq!(overflowing.delay_for_attempt(attempt), Ok(u64::MAX));
     }
 
     #[test]
@@ -267,31 +308,32 @@ mod proofs {
         let attempt_number: u8 = kani::any();
         kani::assume((1..=4).contains(&attempt_number));
         kani::assume(factor_small <= 4);
-        kani::assume(factor_small == 0 || factor_small > 0);
-        let attempt = match attempt_number {
-            1 => Attempt::FIRST,
-            2 => match Attempt::new(2) {
+        let attempt = if attempt_number == 1 {
+            Attempt::FIRST
+        } else if attempt_number == 2 {
+            match Attempt::new(2) {
                 Some(value) => value,
                 None => Attempt::FIRST,
-            },
-            3 => match Attempt::new(3) {
+            }
+        } else if attempt_number == 3 {
+            match Attempt::new(3) {
                 Some(value) => value,
                 None => Attempt::FIRST,
-            },
-            4 => match Attempt::new(4) {
+            }
+        } else {
+            match Attempt::new(4) {
                 Some(value) => value,
                 None => Attempt::FIRST,
-            },
-            _ => Attempt::FIRST,
+            }
         };
-        let bound = AttemptBound(match NonZeroU16::new(4) {
-            Some(value) => value,
-            None => NonZeroU16::MIN,
-        });
+        let bound = match NonZeroU16::new(4) {
+            Some(value) => AttemptBound(value),
+            None => AttemptBound(NonZeroU16::MIN),
+        };
         let policy = RetryPolicy::new(bound, initial, factor, cap);
         let delay = match policy.delay_for_attempt(attempt) {
             Ok(value) => value,
-            Err(_) => {
+            Err(RetryPolicyError::AttemptExceeded) => {
                 assert!(false, "bounded attempt must be accepted");
                 return;
             }
@@ -304,14 +346,14 @@ mod proofs {
 
     #[kani::proof]
     fn delay_overflow_stays_capped() {
-        let bound = AttemptBound(match NonZeroU16::new(4) {
-            Some(value) => value,
-            None => NonZeroU16::MIN,
-        });
-        let attempt = Attempt(match NonZeroU16::new(4) {
-            Some(value) => value,
-            None => NonZeroU16::MIN,
-        });
+        let bound = match NonZeroU16::new(4) {
+            Some(value) => AttemptBound(value),
+            None => AttemptBound(NonZeroU16::MIN),
+        };
+        let attempt = match NonZeroU16::new(4) {
+            Some(value) => Attempt(value),
+            None => Attempt(NonZeroU16::MIN),
+        };
         let policy = RetryPolicy::new(bound, u64::MAX - 1, 2, u64::MAX);
         assert_eq!(policy.delay_for_attempt(attempt), Ok(u64::MAX));
     }

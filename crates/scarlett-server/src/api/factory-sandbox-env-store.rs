@@ -94,7 +94,7 @@ pub(super) async fn apply(
     }
     tx.commit().await?;
     if audit(pool, scope, action, applies, headers).await.is_err() {
-        eprintln!("Native sandbox environment audit failed for {action}");
+        tracing::error!("Native sandbox environment audit failed for {action}");
     }
     Ok(outcome)
 }

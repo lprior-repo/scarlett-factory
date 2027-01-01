@@ -1,0 +1,2 @@
+mastra-playground:/mcps | pending | mcps | packages/playground/src/App.tsx:420 | - | - | -
+mastra-playground:/mcps/:serverId | pending | mcps | packages/playground/src/App.tsx:422 | - | - | -

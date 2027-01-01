@@ -1,60 +1,39 @@
-//! One upstream attempt as a pure state machine. The shell feeds it what the
-//! socket did, in order, and does what it says. It never reads a clock: the
-//! shell holds one deadline until the reply proves itself, then an idle limit.
 
 use crate::{
     core::{Cause, Usage},
     wire::{self, Precommit, Tail, Verdict},
 };
 
-/// Bytes of an error reply kept for the client and the bill.
 pub const ERROR_BODY: usize = 64 * 1024;
-/// Bytes of a non-streaming reply read before giving up.
 pub const FULL_BODY: usize = 64 * 1024 * 1024;
 const BAD_GATEWAY: u16 = 502;
 
-/// What the socket did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event<'a> {
-    /// The request was never answered.
     Unreachable(Cause),
-    /// The status line arrived.
     Head {
         status: u16,
     },
     Chunk(&'a [u8]),
     End,
-    /// The body broke off.
     Broken,
-    /// The shell's deadline or idle limit passed.
     Expired,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
     pub cause: Cause,
-    /// The upstream status and body to show if this was the last route.
     pub detail: Option<(u16, Vec<u8>)>,
-    /// Usage the upstream billed for the failed attempt.
     pub bill: Option<Usage>,
-    /// The upstream may have done the work without saying so, so a paid
-    /// attempt must not be replayed.
     pub unknown: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    /// Keep feeding.
     Wait,
-    /// Send `head` to the client, then the last `leftover` bytes of the chunk
-    /// just fed, which lie past the scan window: feed those again. Nothing may
-    /// be retried after this.
     Commit { head: Vec<u8>, leftover: usize },
-    /// The attempt failed before any byte reached the client.
     Fail(Failure),
-    /// Forward the chunk just fed.
     Relay,
-    /// The reply is over. Report this usage.
     Finish(Option<Usage>),
 }
 
@@ -73,7 +52,6 @@ enum State {
 pub struct Exchange {
     stream: bool,
     state: State,
-    // The relayed reply's last bytes, where its usage and terminator are.
     tail: Tail,
 }
 
@@ -86,7 +64,6 @@ fn fail(cause: Cause, unknown: bool) -> Step {
     })
 }
 
-// The cause of a reply that stopped before its verdict.
 fn cut_off(event: Event<'_>) -> Cause {
     if event == Event::Expired {
         Cause::Timeout
@@ -95,7 +72,6 @@ fn cut_off(event: Event<'_>) -> Cause {
     }
 }
 
-// The newest usage line among the bytes held while scanning.
 fn scanned_usage(bytes: &[u8]) -> Option<Usage> {
     bytes
         .split(|&b| b == b'\n')
@@ -113,19 +89,16 @@ impl Exchange {
         }
     }
 
-    /// Relay through a recycled, empty tail buffer. Call before the commit.
     pub fn lend(&mut self, tail: Tail) {
         self.tail = tail;
     }
 
-    /// Take the tail buffer back, emptied.
     pub fn reclaim(&mut self) -> Tail {
         let mut tail = std::mem::take(&mut self.tail);
         tail.reset();
         tail
     }
 
-    /// The relayed tail, while a stream is being relayed.
     pub fn tail(&self) -> Option<&Tail> {
         matches!(self.state, State::Relay).then_some(&self.tail)
     }
@@ -137,8 +110,6 @@ impl Exchange {
         step
     }
 
-    /// Usage a still-scanning reply has shown. A caller that stops feeding
-    /// before the verdict still owes it.
     pub fn unsettled(&self) -> Option<Usage> {
         match &self.state {
             State::Scan(pre) => scanned_usage(pre.bytes()),
@@ -147,8 +118,6 @@ impl Exchange {
         }
     }
 
-    /// Usage of a committed reply that will get no more events, such as a
-    /// whole body or a relay the client walked away from. `None` before commit.
     pub fn finish(&mut self) -> Option<Usage> {
         let usage = match &self.state {
             State::Relay => self.tail.usage(),
@@ -159,13 +128,11 @@ impl Exchange {
         usage
     }
 
-    /// True while a relay still owes the core its `Finished`.
     pub fn open(&self) -> bool {
         matches!(self.state, State::Relay | State::Settled(_))
     }
 }
 
-// The next state and what to do.
 fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (State, Step) {
     use State::{Done, Error, Head, Relay, Scan, Settled, Whole};
     match (state, event) {
@@ -185,7 +152,6 @@ fn advance(stream: bool, tail: &mut Tail, state: State, event: Event<'_>) -> (St
             },
             Step::Wait,
         ),
-        // A refused connection proves the request never ran.
         (Head | Error { .. } | Scan(_) | Whole(_), Event::Unreachable(cause)) => (
             Done,
             fail(cause, matches!(cause, Cause::Timeout | Cause::Stream)),
@@ -255,7 +221,6 @@ fn advance_scan(tail: &mut Tail, mut pre: Precommit, event: Event<'_>) -> (State
                 }
                 Verdict::Failed => {
                     let window = pre.into_bytes();
-                    // Usage past the window still bills.
                     tail.push(&window);
                     tail.push(&chunk[fits..]);
                     let failure = Failure {
@@ -300,8 +265,6 @@ fn advance_whole(mut body: Vec<u8>, event: Event<'_>) -> (State, Step) {
                 };
                 (Settled(usage), commit)
             } else {
-                // An error object is the upstream's own verdict; anything else
-                // with nothing to show may still have been worked on.
                 let failure = Failure {
                     cause: Cause::Stream,
                     detail: Some((BAD_GATEWAY, body)),

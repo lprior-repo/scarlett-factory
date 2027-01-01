@@ -6,6 +6,8 @@ fn graph_with_nodes(node_count: usize) -> Graph {
         .map(|index| Node::new(format!("node-{index}")))
         .collect();
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges: Vec::new(),
         scopes: vec![Scope {

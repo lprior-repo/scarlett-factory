@@ -10,6 +10,8 @@ fn graph() -> Graph {
     node.retry.on_timeout = false;
     node.retry.classes = vec!["transient".to_owned()];
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

@@ -16,7 +16,6 @@ type Hasher = BuildHasherDefault<DefaultHasher>;
 
 pub const MAX_WAITING: usize = 10_000;
 pub const MAX_CLOUD: usize = 500;
-/// Hard upper bound a runtime benchmark cap may never exceed.
 pub const MAX_CLOUD_CEILING: usize = 10_000;
 pub const MAX_INFLIGHT: usize = MAX_WAITING + MAX_CLOUD + 2 * Gpu::SLOTS as usize;
 pub const MAX_SESSIONS: usize = MAX_INFLIGHT;
@@ -52,7 +51,6 @@ pub struct Arrival {
     pub root: Option<SessionId>,
     pub session: Option<SessionId>,
     pub lane: Lane,
-    /// The only model that may answer. Nothing else is ever substituted.
     pub only: Option<ModelId>,
     pub context: Tokens,
     pub requested: Tokens,
@@ -108,8 +106,6 @@ pub enum Attempt {
     Local(Gpu),
 }
 
-// Queue scans only need the destination. Materialize seller-specific routes
-// and take a shared reference only when actually dispatching.
 enum Choice<'a> {
     Local(Gpu),
     Cloud(&'a Arc<Route>, Option<(&'a Market, &'a SellerId)>),
@@ -126,6 +122,101 @@ impl Choice<'_> {
             ),
         }
     }
+}
+
+fn usable_fields(cards: &[Card; 2], no_local: bool, now: Millis, req: &Request, g: Gpu) -> bool {
+    !no_local
+        && req.only.is_none()
+        && !matches!(req.lane, Lane::Pinned(pin) if pin != g)
+        && req.gpus & g.bit() == 0
+        && cards[g.index()].down_until <= now
+}
+
+fn available_fields(cards: &[Card; 2], no_local: bool, now: Millis, req: &Request, g: Gpu) -> bool {
+    cards[g.index()].busy < Gpu::SLOTS && usable_fields(cards, no_local, now, req, g)
+}
+
+fn is_ejected_fields(ejected: &BTreeMap<ModelId, Millis>, model: &ModelId, now: Millis) -> bool {
+    ejected.get(model).is_some_and(|&until| now < until)
+}
+
+fn routes_fields<'a>(
+    now: Millis,
+    beat: &'a Option<Heartbeat>,
+    supply: &'a BTreeMap<ModelId, Supply>,
+) -> impl Iterator<Item = (&'a Market, &'a Arc<Route>)> + 'a {
+    beat.iter()
+        .flat_map(move |b| b.routes(now))
+        .filter_map(move |(m, route)| match supply.get(&m.model) {
+            Some(supply) => supply.alternative.as_ref().map(|(m, r)| (m, r)),
+            None => Some((m, route)),
+        })
+}
+
+fn retry_fields<'a>(
+    now: Millis,
+    req: &'a Request,
+    ejected: &'a BTreeMap<ModelId, Millis>,
+    beat: &'a Option<Heartbeat>,
+    supply: &'a BTreeMap<ModelId, Supply>,
+) -> Option<Choice<'a>> {
+    let previous = req.retry_after.as_ref()?;
+    let model = req.models.last()?;
+    if is_ejected_fields(ejected, model, now) {
+        return None;
+    }
+    let (market, route) = routes_fields(now, beat, supply).find(|(m, _)| m.model == *model)?;
+    let preferred = market
+        .sellers
+        .iter()
+        .find(|s| s.id != *previous)
+        .filter(|s| route.ids().next() != Some(&s.id))
+        .map(|s| (market, &s.id));
+    Some(Choice::Cloud(route, preferred))
+}
+
+fn next_route_fields<'a>(
+    now: Millis,
+    req: &Request,
+    ejected: &BTreeMap<ModelId, Millis>,
+    beat: &'a Option<Heartbeat>,
+    supply: &'a BTreeMap<ModelId, Supply>,
+) -> Option<&'a Arc<Route>> {
+    routes_fields(now, beat, supply)
+        .find(|(m, _)| {
+            req.accepts(&m.model)
+                && !req.models.contains(&m.model)
+                && !is_ejected_fields(ejected, &m.model, now)
+        })
+        .map(|(_, route)| route)
+}
+
+fn cloud_choice_fields<'a>(
+    now: Millis,
+    req: &'a Request,
+    sessions: &'a Sessions,
+    ejected: &'a BTreeMap<ModelId, Millis>,
+    beat: &'a Option<Heartbeat>,
+    supply: &'a BTreeMap<ModelId, Supply>,
+) -> Option<Choice<'a>> {
+    if !Core::cloud_allowed(req) {
+        return None;
+    }
+    if let Some(retry) = retry_fields(now, req, ejected, beat, supply) {
+        return Some(retry);
+    }
+    let cached = req.session.as_ref().and_then(|id| sessions.0.peek(id));
+    if let Some((model, seller)) = cached.and_then(|a| a.cloud.as_ref())
+        && req.accepts(model)
+        && !req.models.contains(model)
+        && !is_ejected_fields(ejected, model, now)
+        && let Some((market, route)) =
+            routes_fields(now, beat, supply).find(|(m, _)| m.model == *model)
+    {
+        let preferred = seller.as_ref().filter(|s| route.ids().next() != Some(*s));
+        return Some(Choice::Cloud(route, preferred.map(|s| (market, s))));
+    }
+    next_route_fields(now, req, ejected, beat, supply).map(|route| Choice::Cloud(route, None))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,7 +318,6 @@ pub struct Card {
 #[derive(Debug, Clone, Default)]
 struct Affinity {
     cloud: Option<(ModelId, Option<SellerId>)>,
-    // A temporary local answer must not displace a session's cloud cache.
     fallback_gpu: Option<Gpu>,
 }
 
@@ -297,8 +387,6 @@ impl Supply {
 
 #[derive(Debug, Default)]
 pub struct Core {
-    // `None` restores the production `MAX_CLOUD` ceiling; a benchmark app may
-    // opt into a different runtime cap within `MAX_CLOUD_CEILING`.
     cloud_cap: Option<usize>,
     no_local: bool,
     gated: bool,
@@ -315,8 +403,6 @@ pub struct Core {
     requests: BTreeMap<RequestId, Request>,
     sessions: Sessions,
     ledger: Ledger,
-    // Sans-IO timer: no later than the next moment a Tick changes anything.
-    // It may run early, never late. Exact again after every Tick.
     alarm: Option<Millis>,
     ticked: Millis,
 }
@@ -381,9 +467,6 @@ impl Core {
         }
     }
 
-    /// Overrides the cloud concurrency ceiling at runtime; production callers
-    /// keep the default `MAX_CLOUD`. The cap is clamped to
-    /// `1..=MAX_CLOUD_CEILING`.
     pub fn with_cloud_cap(mut self, cap: usize) -> Self {
         self.cloud_cap = Some(cap.clamp(1, MAX_CLOUD_CEILING));
         self
@@ -415,7 +498,6 @@ impl Core {
         out: &mut Vec<Effect>,
     ) {
         let until = now.after(retry_ms.clamp(1_000, pacing::MAX_PAUSE_MS) as i64);
-        // Either a seller block or the global pause ends here.
         self.arm(until);
         if matches!(self.recovery, Recovery::Normal) {
             self.recovery = Recovery::Probe;
@@ -579,7 +661,6 @@ impl Core {
                 out,
             );
         } else {
-            // A tick during the grant saw no wait deadline for it.
             self.arm(since.after(WAIT_LIMIT_MS));
         }
         self.wake(now, out);
@@ -596,7 +677,6 @@ impl Core {
         }
     }
 
-    /// Return the previous market snapshot so the caller can release it outside its lock.
     pub fn replace_books(
         &mut self,
         now: Millis,
@@ -607,7 +687,6 @@ impl Core {
         for (model, supply) in &mut self.supply {
             supply.refresh(beat.markets().iter().find(|m| m.model == *model));
         }
-        // A route disappears when its book goes stale.
         for market in beat.markets() {
             self.arm(market.book.after(TTL_MS));
         }
@@ -616,8 +695,6 @@ impl Core {
         previous
     }
 
-    /// Deterministic reducer: the shell supplies time and events and executes the
-    /// emitted effects. Reuse owned state and output storage, never copy the book.
     pub fn step(&mut self, now: Millis, input: Input, out: &mut Vec<Effect>) {
         match input {
             Input::Books(beat) => drop(self.replace_books(now, beat, out)),
@@ -719,7 +796,6 @@ impl Core {
             return (!self.gated).then_some(choice);
         }
         let cached = req.session.as_ref().and_then(|id| self.sessions.0.peek(id));
-        // Unlike an explicit pin, a warm fallback must not idle the other card.
         if let Some(g) = cached.and_then(|a| a.fallback_gpu)
             && self.available(now, req, g)
         {
@@ -731,8 +807,6 @@ impl Core {
             .map(Choice::Local)
     }
 
-    // A failed attempt changes preference for this request only. Rebuild from
-    // the current book so a new price or an overcharge can veto the retry.
     fn retry<'a>(&'a self, now: Millis, req: &Request) -> Option<Choice<'a>> {
         let previous = req.retry_after.as_ref()?;
         let model = req.models.last()?;
@@ -854,8 +928,6 @@ impl Core {
         }
     }
 
-    // Static while waiting: lane, tried models and tried cards only change
-    // on a failed attempt, which leaves the queue first.
     fn class(req: &Request) -> Class {
         let cloud = if Self::cloud_allowed(req) { CLOUD } else { 0 };
         Gpu::ALL
@@ -866,47 +938,99 @@ impl Core {
             .fold(cloud, |c, g| c | g.bit() << 1)
     }
 
-    // What could start now. A waiter outside these lanes has no attempt.
-    fn free(&self, now: Millis, cloud: bool) -> Class {
-        Gpu::ALL
-            .into_iter()
-            .filter(|g| {
-                let c = &self.cards[g.index()];
-                !self.no_local && c.busy < Gpu::SLOTS && c.down_until <= now
-            })
-            .fold(
-                if cloud && self.cloud_busy < self.cloud_cap() {
-                    CLOUD
-                } else {
-                    0
-                },
-                |c, g| c | g.bit() << 1,
-            )
-    }
-
     fn wake(&mut self, now: Millis, out: &mut Vec<Effect>) {
         if self.waiting.len() == 0 {
             return;
         }
-        // A gated cloud start needs a permit, so only `grant_cloud` makes one.
         let cloud = !self.gated
             && now >= self.paused_until
             && self
                 .routes(now)
                 .any(|(m, _)| !self.is_ejected(&m.model, now));
-        loop {
-            let free = self.free(now, cloud);
-            if free == 0 {
-                break;
+        self.waiting.begin_sweep();
+        let mut cloud_open = if cloud {
+            self.cloud_cap() - self.cloud_busy
+        } else {
+            0
+        };
+        let mut card_open = [0u8; Gpu::ALL.len()];
+        if !self.no_local {
+            for (g, open) in Gpu::ALL.into_iter().zip(card_open.iter_mut()) {
+                let c = &self.cards[g.index()];
+                *open = if c.busy < Gpu::SLOTS && c.down_until <= now {
+                    Gpu::SLOTS - c.busy
+                } else {
+                    0
+                };
             }
-            let Some((id, slot, attempt)) = self.waiting.select(free, |id| {
-                let req = self.requests.get(&id)?;
+        }
+        let mut dead_roots = 0usize;
+        while cloud_open > 0 || card_open.iter().any(|&o| o > 0) {
+            let free = card_open.iter().enumerate().fold(
+                if cloud_open > 0 { CLOUD } else { 0 },
+                |mask, (i, &open)| mask | (u8::from(open > 0) << (i + 1)),
+            );
+            let Self {
+                waiting,
+                requests,
+                sessions,
+                cards,
+                paused_until,
+                cloud_busy,
+                gated,
+                no_local,
+                beat,
+                supply,
+                ejected,
+                cloud_cap: cap,
+                ..
+            } = self;
+            let (found, dead) = waiting.sweep_select(dead_roots, free, |id| {
+                let req = requests.get(&id)?;
                 req.phase.eligible(now)?;
-                self.next_attempt(now, req).map(Choice::dispatch)
-            }) else {
+                match &req.lane {
+                    Lane::Pinned(g) => (card_open[g.index()] > 0
+                        && available_fields(cards, *no_local, now, req, *g))
+                    .then_some(Attempt::Local(*g)),
+                    _ => {
+                        if now >= *paused_until
+                            && *cloud_busy < cap.unwrap_or(MAX_CLOUD)
+                            && let Some(choice) =
+                                cloud_choice_fields(now, req, sessions, ejected, beat, supply)
+                        {
+                            return if *gated {
+                                None
+                            } else {
+                                Some(choice.dispatch())
+                            };
+                        }
+                        let cached = req.session.as_ref().and_then(|id| sessions.0.peek(id));
+                        if let Some(g) = cached.and_then(|a| a.fallback_gpu)
+                            && card_open[g.index()] > 0
+                            && usable_fields(cards, *no_local, now, req, g)
+                        {
+                            return Some(Attempt::Local(g));
+                        }
+                        Gpu::ALL
+                            .into_iter()
+                            .find(|&g| {
+                                card_open[g.index()] > 0
+                                    && usable_fields(cards, *no_local, now, req, g)
+                            })
+                            .map(Attempt::Local)
+                    }
+                }
+            });
+            dead_roots = dead;
+            let Some((id, index, attempt)) = found else {
                 break;
             };
-            self.waiting.grant(&self.requests[&id].root, slot);
+            match attempt {
+                Attempt::Local(g) => card_open[g.index()] -= 1,
+                Attempt::Cloud(_) => cloud_open -= 1,
+            }
+            let root = self.requests[&id].root.clone();
+            self.waiting.sweep_grant(&root, index);
             self.launch(id, attempt, out);
         }
     }
@@ -915,12 +1039,10 @@ impl Core {
         self.alarm = Some(self.alarm.map_or(at, |a| a.min(at)));
     }
 
-    /// The next time a Tick can change anything. The shell sleeps until then.
     pub fn alarm(&self) -> Option<Millis> {
         self.alarm
     }
 
-    // Every moment after which a tick could act. Past ones are inert.
     fn deadlines(&self) -> impl Iterator<Item = Millis> + '_ {
         let waits = self.waiting.lanes().filter_map(|mut lane| {
             lane.find_map(|id| match self.requests.get(id)?.phase {
@@ -939,7 +1061,6 @@ impl Core {
             .iter()
             .flat_map(|b| b.markets())
             .map(|m| m.book.after(TTL_MS));
-        // Permits stop waiting on an unproven start when this passes.
         let probe = match self.recovery {
             Recovery::Pending(_, until) => Some(until),
             _ => None,
@@ -1121,8 +1242,6 @@ impl Core {
                             .and_then(|(_, prior)| prior);
                         a.cloud = Some((route.model.clone(), seller.clone().or(previous)));
                     }
-                    // A pin belongs to this request only. A model switch back to
-                    // Auto must not inherit a hard device constraint.
                     Attempt::Local(g) => a.fallback_gpu = Some(*g),
                 }
             });
@@ -1797,7 +1916,7 @@ mod tests {
         let usage = Usage {
             prompt: Tokens::new(1_000_000),
             completion: Tokens::new(1_000_000),
-            charged: Some(Spend::new(20_101)),
+            charged: Some(Spend::new(50_101)),
         };
         let out = run(
             &mut c,
@@ -1838,7 +1957,7 @@ mod tests {
             ["s1", "s2"]
         );
         let fine = Usage {
-            charged: Some(Spend::new(20_100)),
+            charged: Some(Spend::new(50_100)),
             ..usage
         };
         run(
@@ -1918,7 +2037,7 @@ mod tests {
             ModelId::try_from("best").unwrap(),
             Score::try_from(55.0).unwrap(),
             now,
-            &[offer("s1", 20_000), offer("s2", 20_001)],
+            &[offer("s1", 50_000), offer("s2", 50_001)],
             &Speeds::new(),
             now,
         )
@@ -2133,8 +2252,8 @@ mod tests {
                 },
             )
         };
-        assert!(charge(&mut c, 1, 20_000).is_empty());
-        assert_eq!(target(&charge(&mut c, 2, 20_001)), ["over:glm-5.4"]);
+        assert!(charge(&mut c, 1, 50_000).is_empty());
+        assert_eq!(target(&charge(&mut c, 2, 50_001)), ["over:glm-5.4"]);
         assert!(c.is_ejected(&glm, T0));
         run(&mut c, T0, Input::Books(beat(&[("glm-5.4", 37.2)])));
         assert!(c.is_ejected(&glm, T0));
@@ -2327,12 +2446,12 @@ mod tests {
                 Score::try_from(23.91).unwrap(),
                 vec![
                     market("claude-fable-5.2", 61.62, price),
-                    market("claude-opus-5.5", 55.13, 20_000),
-                    market("gpt-6-luna", 24.38, 500),
+                    market("claude-opus-5.5", 55.13, 48_000),
+                    market("gpt-6-luna", 24.38, 100),
                 ],
             ))
         };
-        run(&mut c, T0, price_book(20_000));
+        run(&mut c, T0, price_book(50_000));
         assert_eq!(
             target(&run(&mut c, T0, arrive(1, "a", Lane::Auto))),
             ["1:claude-fable-5.2"]
@@ -2353,11 +2472,60 @@ mod tests {
                 usage: None,
             },
         );
-        run(&mut c, T0, price_book(20_001));
+        run(&mut c, T0, price_book(50_001));
         assert_eq!(
             target(&run(&mut c, T0, arrive(2, "a", Lane::Auto))),
             ["2:claude-opus-5.5"]
         );
+    }
+
+    #[test]
+    fn failover_walks_value_ranked_models_above_aa_floor_within_five_cent_cap() {
+        let mut c = Core::default();
+        let market = |id, score, output| {
+            Market::new(
+                ModelId::try_from(id).unwrap(),
+                Score::try_from(score).unwrap(),
+                T0,
+                &[offer("inferhub", output)],
+                &Speeds::new(),
+                T0,
+            )
+            .unwrap()
+        };
+        run(
+            &mut c,
+            T0,
+            Input::Books(Heartbeat::new(
+                T0,
+                Score::try_from(23.9).unwrap(),
+                vec![
+                    market("model-a", 26.92, 100),
+                    market("model-b", 33.5, 20_954),
+                    market("model-c", 36.7, 45_560),
+                    market("model-d", 27.8, 50_000),
+                    market("over-cap", 60.0, 50_001),
+                    market("cheap-dumb", 24.9, 100),
+                    market("at-floor", 25.0, 100),
+                ],
+            )),
+        );
+        assert_eq!(
+            target(&run(&mut c, T0, arrive(1, "a", Lane::Auto))),
+            ["1:model-a"]
+        );
+        for expected in ["model-b", "model-c", "model-d", "RTX 5090"] {
+            let out = run(
+                &mut c,
+                T0,
+                Input::Failed {
+                    id: RequestId::new(1),
+                    cause: Cause::Status(400),
+                    seller: None,
+                },
+            );
+            assert_eq!(target(&out), [format!("1:{expected}")]);
+        }
     }
 
     #[test]
@@ -2944,7 +3112,6 @@ mod tests {
             dispatched(&run(&mut c, back, Input::Tick)),
             [(8, Attempt::Local(Gpu::Rtx5090))]
         );
-        // Request 0 already failed on the 5090, so only its wait limit is left.
         assert_eq!(c.alarm(), Some(failed_at.after(WAIT_LIMIT_MS)));
         let expired = run(&mut c, failed_at.after(WAIT_LIMIT_MS), Input::Tick);
         assert!(matches!(
@@ -2976,5 +3143,195 @@ mod tests {
         s.touch(id(MAX_SESSIONS), |_| ());
         assert_eq!(s.0.len(), MAX_SESSIONS);
         assert!(s.0.peek(&id(0)).is_some() && s.0.peek(&id(1)).is_none());
+    }
+
+
+    fn make_queue(roots: &[(&str, &[u64])]) -> Queue {
+        let mut q = Queue::default();
+        for (root, ids) in roots {
+            let root = SessionId::try_from(*root).ok();
+            for id in *ids {
+                q.push(&root, 0xff, RequestId::new(*id));
+            }
+        }
+        q
+    }
+
+    fn differential_wake(
+        roots: &[(&str, &[u64])],
+        class: impl Fn(RequestId) -> u8 + Copy,
+        initial_budget: u8,
+        budget_growth: impl Fn(u8) -> u8,
+    ) -> Vec<RequestId> {
+        let eligible = move |budget: u8, id: RequestId| class(id) <= budget;
+        let build = || make_queue(roots);
+        let mut sweep_q = build();
+        let mut reference_q = build();
+        let mut grants = Vec::new();
+        let mut budget = initial_budget;
+        sweep_q.begin_sweep();
+        let mut dead_roots = 0;
+        loop {
+            let (found, dead) =
+                sweep_q.sweep_select(dead_roots, 0xff, |id| eligible(budget, id).then_some(()));
+            dead_roots = dead;
+            let Some((sid, si, ())) = found else {
+                break;
+            };
+            grants.push(sid);
+            sweep_q.sweep_grant(&root_of(&sid), si);
+            budget = budget_growth(budget);
+        }
+        let mut reference = Vec::new();
+        let mut budget = initial_budget;
+        while let Some((id, i, ())) =
+            reference_q.select(0xff, |id| eligible(budget, id).then_some(()))
+        {
+            reference.push(id);
+            reference_q.grant(&root_of(&id), i);
+            budget = budget_growth(budget);
+        }
+        assert_eq!(reference, grants, "sweep must match select+grant");
+        assert_eq!(
+            sweep_q.iter().collect::<Vec<_>>(),
+            reference_q.iter().collect::<Vec<_>>(),
+            "surviving queue order must match"
+        );
+        grants
+    }
+
+    fn root_of(id: &RequestId) -> Option<SessionId> {
+        let n = id.get();
+        if n >= 100 {
+            Some(SessionId::try_from(format!("r{}", n / 100)).unwrap())
+        } else {
+            None
+        }
+    }
+
+    #[test]
+    fn sweep_matches_select_grant_across_small_monotone_queues() {
+        let shapes: Vec<Vec<(String, Vec<u64>)>> = (1..=3)
+            .flat_map(|roots| {
+                (1..=3).map(move |jobs| {
+                    (0..roots)
+                        .map(|r| {
+                            (
+                                format!("r{}", r + 1),
+                                (0..jobs).map(|j| 100 + r * 100 + j).collect::<Vec<_>>(),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for shape in &shapes {
+            for start in 0..=2u8 {
+                for growth in [|_b: u8| _b, |b: u8| b.saturating_sub(1), |_b: u8| 0] {
+                    let owned: Vec<(&str, &[u64])> = shape
+                        .iter()
+                        .map(|(r, ids)| (r.as_str(), &ids[..]))
+                        .collect();
+                    let grants =
+                        differential_wake(&owned, |id| ((id.get() % 10) % 3) as u8, start, growth);
+                    let mut queue_order: Vec<u64> = Vec::new();
+                    for (_, ids) in shape {
+                        queue_order.extend(ids.iter().copied());
+                    }
+                    let mut remaining = queue_order.clone();
+                    for g in &grants {
+                        let Some(pos) = remaining.iter().position(|id| *id == g.get()) else {
+                            panic!("grant must be drawn from the queue");
+                        };
+                        remaining.remove(pos);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sweep_skips_blocked_prefix_and_grants_later_eligible_jobs() {
+        let grants = differential_wake(
+            &[("r1", &[101, 102]), ("r2", &[201, 202])],
+            |id| if id.get() < 200 { 9 } else { 0 },
+            0,
+            |b| b,
+        );
+        assert_eq!(
+            { grants.iter().map(|g| g.get()) }.collect::<Vec<_>>(),
+            [201, 202]
+        );
+    }
+
+    #[test]
+    fn ineligible_phases_are_skipped_in_place_across_resumes() {
+        let grants = differential_wake(
+            &[("r1", &[102, 101, 104, 103]), ("r2", &[202, 201])],
+            |id| u8::from(id.get() % 2 == 0),
+            0,
+            |budget| budget,
+        );
+        assert_eq!(
+            grants.iter().map(|id| id.get()).collect::<Vec<_>>(),
+            [101, 201, 103]
+        );
+    }
+
+    #[test]
+    fn sweep_grants_empty_after_grant_buckets_and_last_root() {
+        let grants = differential_wake(
+            &[("r1", &[101]), ("r2", &[201]), ("r3", &[301])],
+            |_| 0,
+            0,
+            |b| b,
+        );
+        assert_eq!(
+            { grants.iter().map(|g| g.get()) }.collect::<Vec<_>>(),
+            [101, 201, 301]
+        );
+    }
+
+    #[test]
+    fn sweep_retains_no_memory_across_consecutive_wakes() {
+        let mut q = make_queue(&[("r1", &[101, 102]), ("r2", &[201, 202])]);
+        q.begin_sweep();
+        let (found, _) = q.sweep_select(0, 0xff, |id| (id.get() == 202).then_some(()));
+        let Some((sid, si, ())) = found else {
+            panic!("202 should be selectable");
+        };
+        assert_eq!(sid.get(), 202);
+        q.sweep_grant(&root_of(&sid), si);
+        assert_eq!(
+            { q.iter().map(|id| id.get()).collect::<Vec<_>>() },
+            [101, 102, 201]
+        );
+        let mut next = Vec::new();
+        q.begin_sweep();
+        let mut dead = 0;
+        loop {
+            let (found, updated_dead) = q.sweep_select(dead, 0xff, |_| Some(()));
+            dead = updated_dead;
+            let Some((sid, si, ())) = found else {
+                break;
+            };
+            next.push(sid.get());
+            q.sweep_grant(&root_of(&sid), si);
+        }
+        assert_eq!(next, [101, 201, 102]);
+        assert!(q.iter().next().is_none());
+    }
+
+    #[test]
+    fn gated_wake_never_spills_auto_to_local() {
+        let mut c = Core::paced(false);
+        run(&mut c, T0, Input::Books(beat(&[("best", 55.0)])));
+        for id in 1..=9 {
+            run(&mut c, T0, arrive(id, &format!("r{id}"), Lane::Auto));
+        }
+        run(&mut c, T0, Input::Tick);
+        assert_eq!(c.cards().map(|card| card.busy), [0, 0]);
+        assert_eq!(c.status(T0).waiting, 9);
+        assert_eq!(c.check(), Ok(()));
     }
 }

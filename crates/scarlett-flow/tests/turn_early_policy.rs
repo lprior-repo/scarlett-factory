@@ -5,6 +5,8 @@ use serde_json::json;
 
 fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("entry")],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

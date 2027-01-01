@@ -363,7 +363,7 @@ fn storage_error(error: &sqlx::Error, headers: &axum::http::HeaderMap) -> Respon
             headers,
         );
     }
-    eprintln!("Native custom provider storage failed: {error}");
+    tracing::error!("Native custom provider storage failed: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error": "Internal server error"}),

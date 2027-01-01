@@ -8,6 +8,8 @@ fn graph(map: &str) -> Result<CheckedGraph, String> {
     let mut edge = Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1));
     edge.map = Some(map.to_owned());
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, Node::new("downstream")],
         edges: vec![edge],
         scopes: vec![Scope::default()],

@@ -9,6 +9,8 @@ fn graph() -> Result<CheckedGraph, Vec<scarlett_flow::check::Issue>> {
         Group::first(vec![EdgeId::new(1)]),
     ];
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![source, Node::new("left"), Node::new("right")],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

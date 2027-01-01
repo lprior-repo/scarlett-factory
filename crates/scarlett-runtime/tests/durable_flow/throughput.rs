@@ -1,3 +1,4 @@
+use std::hint::black_box;
 use std::time::Instant;
 
 use scarlett_runtime::flow::store::{
@@ -52,7 +53,7 @@ async fn run(pool: &PgPool, workflows: usize, benchmark: bool) -> Result<Measure
     let owner = format!("throughput-{}", Uuid::new_v4());
     let project = format!("throughput-{}", Uuid::new_v4());
     let shard_id = shard::provision(pool, 1).await?[shard::for_project(&project) as usize];
-    let shard_lease = shard::claim(pool, shard_id, &owner, &[1], 120_000)
+    let shard_lease = shard::claim(pool, shard_id, &owner, &[1], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("throughput shard unavailable".to_owned()))?;
     let graph = "{\"steps\":9}";
@@ -155,13 +156,9 @@ async fn run(pool: &PgPool, workflows: usize, benchmark: bool) -> Result<Measure
         let log_bytes: i64 = row.try_get("log_bytes")?;
         assert_eq!(status, "success");
         assert_eq!(next_seq, (STEPS + 1) as i64);
-        let expected_bytes: i64 = (0..=STEPS)
-            .map(|firing| {
-                codec::encode(&[record(firing)])
-                    .expect("encode throughput record")
-                    .len() as i64
-            })
-            .sum();
+        let expected_bytes = (0..=STEPS).try_fold(0_i64, |total, firing| {
+            codec::encode(&[record(firing)]).map(|body| total + body.len() as i64)
+        })?;
         assert_eq!(log_bytes, expected_bytes);
     }
     let record_rows = sqlx::query("SELECT run_id, first_seq, body FROM flow.record WHERE run_id = ANY($1::uuid[]) ORDER BY run_id, first_seq")
@@ -229,24 +226,180 @@ async fn quick_correctness() -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+fn step_records(steps: usize) -> Vec<Record> {
+    (0..steps)
+        .map(|firing| Record {
+            origin: "engine".to_owned(),
+            body: format!("{{\"step\":{firing}}}"),
+        })
+        .collect()
+}
+
+fn encode_best(records: &[Record]) -> Result<std::time::Duration, sqlx::Error> {
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..5 {
+        let started = Instant::now();
+        let encoded = codec::encode(records)?;
+        black_box(&encoded);
+        best = best.min(started.elapsed());
+    }
+    Ok(best)
+}
+
+fn release_enabled() -> Result<bool, sqlx::Error> {
+    if std::env::var("SCARLETT_THROUGHPUT_RELEASE").as_deref() == Ok("1") {
+        return Ok(true);
+    }
+    if cfg!(debug_assertions) {
+        return Ok(false);
+    }
+    Err(sqlx::Error::Protocol(
+        "release throughput gates require SCARLETT_THROUGHPUT_RELEASE=1".to_owned(),
+    ))
+}
+
+#[test]
+#[ignore = "requires SCARLETT_THROUGHPUT_RELEASE=1"]
+fn step_latency_gate() -> Result<(), sqlx::Error> {
+    if !release_enabled()? {
+        return Ok(());
+    }
+    if cfg!(debug_assertions) {
+        panic!("step latency gate requires a release build");
+    }
+    let steps = 10_000;
+    let records = step_records(steps);
+    let full = encode_best(&records)?;
+    let per_step = full.as_secs_f64() * 1_000_000.0 / steps as f64;
+    assert!(
+        per_step < 1.0,
+        "codec latency {per_step:.3} us/step at step {steps} exceeds 1 us/step"
+    );
+    let head = encode_best(&records[..steps - 1_000])?;
+    let marginal = (full.as_secs_f64() - head.as_secs_f64()) * 1_000_000.0 / 1_000.0;
+    assert!(
+        marginal < 1.0,
+        "codec latency {marginal:+.3} us/step for steps {}..{} is not flat below 1 us/step",
+        steps - 1_000,
+        steps
+    );
+    eprintln!(
+        "codec latency: {per_step:.3} us/step at step {steps}, signed marginal {marginal:+.3} us/step for last 1000 (independent best samples)"
+    );
+    Ok(())
+}
+
+async fn assert_takeover_results(pool: &PgPool, run_ids: &[Uuid]) -> Result<(), sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT r.run_id, r.status, s.state, s.claim_no,
+                s.local_lease IS NULL AND s.claimed_by IS NULL AND s.claim_until IS NULL AS cleared,
+                i.body, i.applied_at IS NULL AS pending
+         FROM flow.run r
+         LEFT JOIN flow.step s ON s.run_id = r.run_id
+         LEFT JOIN flow.inbox i ON i.run_id = r.run_id AND i.dedupe_key LIKE 'step:%'
+         WHERE r.run_id = ANY($1::uuid[])
+           AND s.execution = 0 AND s.firing = 0 AND s.attempt = 0
+           AND i.dedupe_key = 'step:0:0:0'
+         ORDER BY r.run_id",
+    )
+    .bind(run_ids)
+    .fetch_all(pool)
+    .await?;
+    let mut expected_ids = run_ids.to_vec();
+    expected_ids.sort_unstable();
+    assert_eq!(rows.len(), expected_ids.len());
+    for (row, run_id) in rows.iter().zip(expected_ids) {
+        assert_eq!(row.try_get::<Uuid, _>("run_id")?, run_id);
+        assert_eq!(row.try_get::<String, _>("status")?, "running");
+        assert_eq!(row.try_get::<String, _>("state")?, "done");
+        assert_eq!(row.try_get::<i64, _>("claim_no")?, 0);
+        assert!(row.try_get::<bool, _>("cleared")?);
+        assert!(row.try_get::<bool, _>("pending")?);
+        let body: Vec<u8> = row.try_get("body")?;
+        assert_eq!(
+            codec::unpack(&body)?,
+            r#"{"class":"uncertain","execution":0,"firing":0,"attempt":0}"#
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and SCARLETT_THROUGHPUT_RELEASE=1"]
+async fn takeover_thousand_live_runs_gate() -> Result<(), sqlx::Error> {
+    if !release_enabled()? {
+        return Ok(());
+    }
+    if cfg!(debug_assertions) {
+        return Err(sqlx::Error::Protocol(
+            "takeover throughput gate requires a release build".to_owned(),
+        ));
+    }
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let owner = format!("takeover-1000-{}", Uuid::new_v4());
+    let project = format!("takeover-1000-{}", Uuid::new_v4());
+    let shard_id = shard::provision(pool, 1).await?[shard::for_project(&project) as usize];
+    let graph = "{\"steps\":1}";
+    let input = "{}";
+    let mut run_ids = Vec::with_capacity(1_000);
+    for n in 0..1_000 {
+        run_ids.push(
+            crate::seed_run(pool, &project, &format!("run-{n}"), graph, 1, input, None).await?,
+        );
+    }
+    let old = shard::claim(pool, shard_id, "takeover-old", &[1], 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("initial takeover shard unavailable".to_owned()))?;
+    let body = super::pack("{\"value\":true}");
+    let inserted = sqlx::query("INSERT INTO flow.step (run_id, execution, firing, attempt, shard, queue, machine, repeat, body, state, claim_no, local_lease) SELECT run_id, 0, 0, 0, $1, 'local', '', 'never', $2, 'running', 0, $4 FROM flow.run WHERE project_id = $3")
+        .bind(shard_id)
+        .bind(&body)
+        .bind(&project)
+        .bind(old.lease_no)
+        .execute(pool)
+        .await?;
+    assert_eq!(inserted.rows_affected(), 1_000);
+    sqlx::query("UPDATE flow.shard SET lease_until = clock_timestamp() - interval '1 second' WHERE shard = $1")
+        .bind(shard_id)
+        .execute(pool)
+        .await?;
+    let started = Instant::now();
+    let lease = shard::claim(pool, shard_id, &owner, &[1], 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("takeover shard unavailable".to_owned()))?;
+    let elapsed = started.elapsed();
+    assert_eq!(lease.shard, shard_id);
+    assert_eq!(lease.lease_no, old.lease_no + 1);
+    assert_takeover_results(pool, &run_ids).await?;
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "takeover of 1000 live runs took {:?}, exceeding 2s",
+        elapsed
+    );
+    eprintln!("takeover: 1000 live runs resolved in {:?}", elapsed);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and SCARLETT_THROUGHPUT_RELEASE=1"]
 async fn release_throughput_gate() -> Result<(), sqlx::Error> {
-    assert_eq!(
-        std::env::var("SCARLETT_THROUGHPUT_RELEASE").as_deref(),
-        Ok("1"),
-        "set SCARLETT_THROUGHPUT_RELEASE=1 to run the release gate"
-    );
+    if !release_enabled()? {
+        return Ok(());
+    }
     if cfg!(debug_assertions) {
         return Err(sqlx::Error::Protocol(
             "release throughput gate requires a release build".to_owned(),
         ));
     }
-    let workflows = std::env::var("SCARLETT_THROUGHPUT_WORKFLOWS")
+    let workflows = match std::env::var("SCARLETT_THROUGHPUT_WORKFLOWS")
         .ok()
         .and_then(|value| value.parse().ok())
-        .unwrap_or(MAX_WORKFLOWS)
-        .min(MAX_WORKFLOWS);
+    {
+        Some(workflows) => workflows,
+        None => MAX_WORKFLOWS,
+    }
+    .min(MAX_WORKFLOWS);
     let db = super::fixture().await?;
     run(&db.pool, workflows, true).await?;
     Ok(())

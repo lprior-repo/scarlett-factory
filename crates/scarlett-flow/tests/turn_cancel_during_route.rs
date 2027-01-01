@@ -22,6 +22,8 @@ fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut sibling = Node::new("sibling");
     sibling.cancel_group = Some("sibling".to_owned());
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![root, retry, sibling],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

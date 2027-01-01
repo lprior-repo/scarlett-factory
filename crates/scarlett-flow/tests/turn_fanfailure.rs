@@ -15,6 +15,8 @@ fn graph(tolerates_failure: bool) -> scarlett_flow::graph::Graph {
     let mut finish = Node::new("finish");
     finish.join = Join::Any;
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![fan, finish],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Scope::default()],

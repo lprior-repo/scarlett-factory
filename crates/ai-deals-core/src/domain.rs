@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::{fmt, sync::Arc};
 
-pub const LOCAL_MODEL: &str = "qwen4-35b-a3b";
+pub const LOCAL_MODEL: &str = "muse-glimmer-1.5-30b";
+
+pub const BASELINE_MODEL: &str = "qwen4-35b-a3b";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Invalid {
@@ -110,7 +112,8 @@ impl Micro {
     }
 }
 
-pub const CAP: Micro = Micro(20_000);
+pub const CAP: Micro = Micro(50_000);
+pub const MIN_SCORE: Score = Score(25.0_f64.to_bits());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize)]
 pub struct Spend(u64);
@@ -202,8 +205,14 @@ impl Exposure {
 pub struct Score(u64);
 
 impl Score {
+    pub const fn get(self) -> f64 {
+        f64::from_bits(self.0)
+    }
     pub const fn tenths(self) -> u16 {
         (f64::from_bits(self.0) * 10.0) as u16
+    }
+    pub fn qualifies(self, local: Score) -> bool {
+        self > local && self > MIN_SCORE
     }
 }
 
@@ -219,7 +228,6 @@ impl TryFrom<f64> for Score {
         if !v.is_finite() || !(0.0..=100.0).contains(&v) {
             return Err(Invalid::Score);
         }
-        // Nonnegative finite floats sort by their bits. Normalize negative zero.
         Ok(Self(v.abs().to_bits()))
     }
 }
@@ -360,7 +368,7 @@ mod tests {
     #[test]
     fn spend_rounds_up_and_saturates() {
         assert_eq!(Spend::of(Tokens::new(1), Micro::new(1)), Spend::new(1));
-        assert_eq!(Spend::of(Tokens::new(1_000_000), CAP).get(), 20_000);
+        assert_eq!(Spend::of(Tokens::new(1_000_000), CAP).get(), 50_000);
         assert_eq!(
             Spend::of(Tokens::new(u32::MAX), Micro::new(u64::MAX)),
             Spend::new(u64::MAX)
@@ -370,6 +378,15 @@ mod tests {
     #[test]
     fn scores_rank_before_display_rounding() {
         assert!(Score::try_from(37.69).unwrap() > Score::try_from(37.61).unwrap());
+        let local = Score::try_from(23.9).unwrap();
+        assert!(!Score::try_from(24.99).unwrap().qualifies(local));
+        assert!(!Score::try_from(25.0).unwrap().qualifies(local));
+        assert!(Score::try_from(25.01).unwrap().qualifies(local));
+        assert!(
+            !Score::try_from(28.0)
+                .unwrap()
+                .qualifies(Score::try_from(28.0).unwrap())
+        );
         assert_eq!(Score::try_from(-0.0), Score::try_from(0.0));
         assert_eq!(Score::try_from(37.67).unwrap().tenths(), 376);
         assert!(Score::try_from(f64::NAN).is_err() && Score::try_from(100.1).is_err());

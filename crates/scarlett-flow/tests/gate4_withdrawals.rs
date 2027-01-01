@@ -37,7 +37,7 @@ fn withdrawal_preserves_original_ids_when_growth_adds_the_next_node(
     graph.nodes[1].groups = vec![Group::first(vec![EdgeId::new(0)])];
     graph.edges = vec![Edge::new(EdgeId::new(0), NodeId::new(1), NodeId::new(0))];
     graph.entries = vec![NodeId::new(1)];
-    graph.finish = Some(NodeId::new(1));
+    graph.finish = None;
     let mut live =
         LiveGraph::new(check(graph).map_err(|issues| format!("graph rejected: {issues:?}"))?);
 

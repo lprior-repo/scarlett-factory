@@ -100,7 +100,7 @@ async fn simultaneous_workers_claim_and_complete_each_step_once() -> Result<(), 
                 queue,
                 "machine-a",
                 &format!("worker-{index}"),
-                60_000,
+                30_000,
             )
             .await?;
             let Some(claim) = claim else {
@@ -171,7 +171,7 @@ async fn workers_with_missing_version_cannot_steal_the_shard() -> Result<(), sql
                 run_shard,
                 &format!("old-worker-{index}"),
                 &[10],
-                60_000,
+                30_000,
             )
             .await
         }));
@@ -184,7 +184,7 @@ async fn workers_with_missing_version_cannot_steal_the_shard() -> Result<(), sql
                 .is_none()
         );
     }
-    let lease = shard::claim(pool, run_shard, "current-worker", &[11], 60_000)
+    let lease = shard::claim(pool, run_shard, "current-worker", &[11], 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("current worker could not claim".into()))?;
     assert_eq!(lease.shard, run_shard);

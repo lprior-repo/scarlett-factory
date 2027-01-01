@@ -38,6 +38,7 @@ pub struct Model {
 }
 
 fn endpoint(base_url: &str) -> Result<String, Error> {
+    assert!(!base_url.is_empty(), "endpoint base url required");
     let invalid = || Error::Protocol("invalid embedded model endpoint".into());
     let mut url = Url::parse(base_url).map_err(|_| invalid())?;
     let loopback = match url.host() {
@@ -57,6 +58,14 @@ fn endpoint(base_url: &str) -> Result<String, Error> {
         return Err(invalid());
     }
     url.set_path("/v1");
+    assert!(
+        url.as_str().ends_with("/v1"),
+        "normalized endpoint must end in /v1"
+    );
+    assert!(
+        url.host_str().is_some(),
+        "normalized endpoint must keep its host"
+    );
     Ok(url.into())
 }
 
@@ -83,6 +92,7 @@ struct Chat<'a> {
 }
 
 fn request(config: &Value) -> Result<Vec<u8>, &'static str> {
+    assert!(config.is_object(), "model config must be a JSON object");
     let config = Config::deserialize(config).map_err(|_| "model_config")?;
     let model = config.model.unwrap_or("auto");
     if model.trim().is_empty() || (config.prompt.is_none() && config.input.is_none()) {
@@ -104,12 +114,17 @@ fn request(config: &Value) -> Result<Vec<u8>, &'static str> {
             content,
         });
     }
-    serde_json::to_vec(&Chat {
+    let body = serde_json::to_vec(&Chat {
         model,
         messages,
         stream: false,
     })
-    .map_err(|_| "model_config")
+    .map_err(|_| "model_config")?;
+    assert!(
+        !body.is_empty(),
+        "serialized chat request must not be empty"
+    );
+    Ok(body)
 }
 
 #[derive(sqlx::FromRow)]
@@ -133,10 +148,8 @@ impl Receipt {
 }
 
 async fn read_body(mut response: Response) -> Result<Value, &'static str> {
-    if response
-        .content_length()
-        .is_some_and(|n| n > MAX_PAYLOAD_BYTES as u64)
-    {
+    let limit = u64::try_from(MAX_PAYLOAD_BYTES).unwrap_or(u64::MAX);
+    if response.content_length().is_some_and(|n| n > limit) {
         return Err("output_limit");
     }
     let mut body = Vec::new();
@@ -146,27 +159,36 @@ async fn read_body(mut response: Response) -> Result<Value, &'static str> {
         }
         body.extend_from_slice(&chunk);
     }
+    assert!(
+        body.len() <= MAX_PAYLOAD_BYTES,
+        "accumulated body must respect the payload limit"
+    );
     serde_json::from_slice(&body).map_err(|_| "model_response")
 }
 
 fn completion(mut body: Value, request_id: Option<&str>) -> Result<String, &'static str> {
-    let mut response = &mut body;
-    if let Some(id) = request_id {
-        if body.get("request_id").and_then(Value::as_str) != Some(id) {
-            return Err(UNCERTAIN);
-        }
-        response = if body.get("response").is_some() {
-            &mut body["response"]
-        } else if body.get("result").is_some() {
-            &mut body["result"]
-        } else {
-            &mut body
-        };
-    }
+    assert!(body.is_object(), "completion payload must be a JSON object");
     let invalid = if request_id.is_some() {
         UNCERTAIN
     } else {
         "model_response"
+    };
+    if body.get("error").is_some_and(|e| !e.is_null()) {
+        return Err(invalid);
+    }
+    let response = if let Some(id) = request_id {
+        if body.get("request_id").and_then(Value::as_str) != Some(id) {
+            return Err(UNCERTAIN);
+        }
+        if body.get("response").is_some() {
+            body.get_mut("response").ok_or(invalid)?
+        } else if body.get("result").is_some() {
+            body.get_mut("result").ok_or(invalid)?
+        } else {
+            &mut body
+        }
+    } else {
+        &mut body
     };
     if response.get("error").is_some_and(|e| !e.is_null()) {
         return Err(invalid);
@@ -175,7 +197,13 @@ fn completion(mut body: Value, request_id: Option<&str>) -> Result<String, &'sta
         .pointer_mut("/choices/0/message/content")
         .map(Value::take)
     {
-        Some(Value::String(text)) => Ok(text),
+        Some(Value::String(text)) => {
+            assert!(
+                !text.is_empty(),
+                "assistant content must not be an empty string"
+            );
+            Ok(text)
+        }
         _ => Err(invalid),
     }
 }
@@ -184,18 +212,25 @@ fn encode(
     result: Result<String, &'static str>,
     credential: Option<&str>,
 ) -> Result<Vec<u8>, &'static str> {
+    assert!(
+        credential.is_none_or(|key| !key.is_empty()),
+        "credential for secret screening must not be empty when present"
+    );
     let outcome = match result {
         Ok(text) if credential.is_some_and(|key| text.contains(key)) => failure("secret_result"),
         Ok(text) => Outcome::new(Status::Success, Value::String(text)),
         Err(UNCERTAIN) => return Err(UNCERTAIN),
         Err(class) => failure(class),
     };
-    serde_json::to_vec(&results::accept(outcome)).map_err(|_| UNCERTAIN)
+    let serialized = serde_json::to_vec(&results::accept(outcome)).map_err(|_| UNCERTAIN)?;
+    assert!(!serialized.is_empty(), "encoded outcome must not be empty");
+    Ok(serialized)
 }
 
 impl Model {
     pub fn new(base_url: &str, bearer: String, pool: PgPool) -> Result<Self, Error> {
         let base = endpoint(base_url)?;
+        assert!(base.ends_with("/v1"), "model base must point at /v1");
         if bearer.is_empty() || !bearer.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Error::Protocol("invalid model credentials".into()));
         }
@@ -206,12 +241,17 @@ impl Model {
             .timeout(Duration::from_secs(300))
             .build()
             .map_err(|_| Error::Protocol("cannot initialize model client".into()))?;
-        Ok(Self {
+        let model = Self {
             base,
             bearer,
             client,
             pool,
-        })
+        };
+        assert!(
+            model.bearer == "local" || model.loopback_credential().is_some(),
+            "non-local bearers must be exposed for secret screening"
+        );
+        Ok(model)
     }
 
     fn loopback_credential(&self) -> Option<&str> {
@@ -219,17 +259,25 @@ impl Model {
     }
 
     fn valid_id(&self, id: &str) -> bool {
-        (1..=128).contains(&id.len())
+        assert!(!id.is_empty(), "request id length is checked below");
+        let ok = (1..=128).contains(&id.len())
             && id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
             && self
                 .loopback_credential()
                 .is_none_or(|key| !id.contains(key))
-            && results::safe(&Value::String(id.to_owned()))
+            && results::safe(&Value::String(id.to_owned()));
+        assert!(
+            !ok || id.len() <= 128,
+            "accepted request ids must respect the length bound"
+        );
+        ok
     }
 
     async fn receipt(&self, key: StepKey) -> Result<Option<Receipt>, &'static str> {
+        assert!(key.attempt >= 0, "attempt counters are non-negative");
+        assert!(key.execution >= 0, "execution counters are non-negative");
         sqlx::query_as(
             "SELECT request_id,outcome FROM flow.model_receipt
              WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4",
@@ -276,10 +324,16 @@ impl Model {
         .execute(&self.pool)
         .await
         .map_err(|_| UNCERTAIN)?;
-        Ok(result.rows_affected() == 1)
+        let updated = result.rows_affected() == 1;
+        assert!(
+            result.rows_affected() <= 1,
+            "idempotent receipt upsert must affect at most one row"
+        );
+        Ok(updated)
     }
 
     async fn save(&self, input: &StepInput, bytes: Vec<u8>) -> Result<Vec<u8>, &'static str> {
+        assert!(!bytes.is_empty(), "saved outcomes must not be empty");
         if self.update(input, None, Some(&bytes)).await? {
             return Ok(bytes);
         }
@@ -287,6 +341,7 @@ impl Model {
     }
 
     async fn lookup(&self, id: &str) -> Result<String, &'static str> {
+        assert!(!id.is_empty(), "lookup requires a request id");
         if !self.valid_id(id) {
             return Err(UNCERTAIN);
         }
@@ -338,6 +393,7 @@ impl Model {
     }
 
     async fn execute(&self, input: StepInput) -> Result<Vec<u8>, &'static str> {
+        assert!(input.claim_no >= 0, "claim counters are non-negative");
         let key = input.key;
         if input.claim_no > 1
             && let Some(receipt) = self.receipt(key).await?
@@ -353,8 +409,9 @@ impl Model {
             return self.recover(&input, receipt).await;
         }
         let result = self.dispatch(&input, body).await;
-        self.save(&input, encode(result, self.loopback_credential())?)
-            .await
+        let encoded = encode(result, self.loopback_credential())?;
+        assert!(!encoded.is_empty(), "recovered outcome must not be empty");
+        self.save(&input, encoded).await
     }
 }
 

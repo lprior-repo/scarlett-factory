@@ -22,6 +22,8 @@ const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC);
 type StepResult<T> = Result<T, &'static str>;
 
+const MAX_FLOCK_RETRIES: u32 = 120_000;
+
 pub struct Process;
 
 pub struct Judge {
@@ -47,6 +49,8 @@ impl Judge {
             Some(_) => return Err("judge deadline must be 1 to 3600 seconds"),
         };
         let tools = bwrap::JudgeTools::load(binary, assets, scratch)?;
+        assert!(scarlett_flow::check::is_commit_id(&base));
+        assert!(deadline <= Duration::from_secs(3600));
         Ok(Self {
             base,
             tools,
@@ -84,6 +88,8 @@ fn workspace_path(job: &Job) -> StepResult<&Path> {
     {
         return Err("workspace");
     }
+    assert!(path.is_absolute());
+    assert!(path.components().all(|c| c != Component::ParentDir));
     Ok(path)
 }
 
@@ -98,7 +104,10 @@ async fn lock_workspace(path: &Path, lock: FlockOperation, signals: &Signals) ->
         )
         .map_err(|_| "workspace")?,
     );
+    let mut retries = 0_u32;
     loop {
+        assert!(retries <= MAX_FLOCK_RETRIES);
+        retries = retries.saturating_add(1);
         match fs::flock(&file, lock) {
             Ok(()) => return Ok(file),
             Err(rustix::io::Errno::WOULDBLOCK | rustix::io::Errno::INTR) => {}
@@ -125,7 +134,11 @@ fn sandbox_cwd(workspace: &File, requested: &str) -> StepResult<PathBuf> {
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
     )
     .map_err(|_| "process_config")?;
-    Ok(Path::new(ROOT).join(relative))
+    assert!(!relative.is_absolute());
+    assert!(relative.components().all(|c| c != Component::ParentDir));
+    let joined = Path::new(ROOT).join(relative);
+    assert!(joined.starts_with(ROOT));
+    Ok(joined)
 }
 
 fn command(
@@ -133,15 +146,20 @@ fn command(
     cwd: &Path,
     tools: Option<&bwrap::JudgeRun<'_>>,
 ) -> StepResult<Command> {
+    assert!(cwd.is_absolute());
     let pinned = workspace.try_clone().map_err(|_| "workspace")?;
-    bwrap::flow_command(pinned, cwd, tools).map_err(|_| "sandbox")
+    let built = bwrap::flow_command(pinned, cwd, tools).map_err(|_| "sandbox")?;
+    assert!(!built.as_std().get_program().is_empty());
+    Ok(built)
 }
 
 fn text(value: &Value) -> StepResult<&str> {
-    value
+    let result = value
         .as_str()
         .filter(|s| !s.contains('\0'))
-        .ok_or("process_config")
+        .ok_or("process_config")?;
+    assert!(!result.contains('\0'));
+    Ok(result)
 }
 
 fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
@@ -149,6 +167,8 @@ fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
     if program.trim().is_empty() || !results::safe(config) {
         return Err("process_config");
     }
+    assert!(!program.trim().is_empty());
+    assert!(results::safe(config));
     if let Some(env) = config.get("env") {
         child.args(["/usr/bin/env", "--"]);
         for (name, value) in env.as_object().ok_or("process_config")? {
@@ -164,6 +184,7 @@ fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
         if shell.is_empty() || shell.starts_with('-') || shell.contains('=') {
             return Err("process_config");
         }
+        assert!(!shell.is_empty());
         child.args([shell, "-c", program, shell]);
     } else if args.is_some() {
         if program.starts_with('-') || program.contains('=') {
@@ -209,9 +230,18 @@ fn exact_commit(config: &Value) -> StepResult<&str> {
         .and_then(Value::as_str)
         .filter(|s| scarlett_flow::check::is_commit_id(s))
         .ok_or("commit")
+        .inspect(|commit| {
+            assert!(scarlett_flow::check::is_commit_id(commit));
+            assert!(
+                config
+                    .as_object()
+                    .is_some_and(|settings| settings.len() == 1)
+            );
+        })
 }
 
 async fn check_head(workspace: &File, expected: &str, signals: &Signals) -> StepResult<()> {
+    assert!(scarlett_flow::check::is_commit_id(expected));
     let mut git = command(workspace, Path::new(ROOT), None)?;
     git.args([
         "/usr/bin/git",
@@ -236,6 +266,8 @@ async fn check_head(workspace: &File, expected: &str, signals: &Signals) -> Step
 }
 
 async fn judge(service: &Judge, job: &Job, signals: &Signals) -> StepResult<Outcome> {
+    assert!(scarlett_flow::check::is_commit_id(&service.base));
+    assert!(!service.deadline.is_zero());
     let commit = exact_commit(&job.config)?;
     let path = workspace_path(job)?;
     let workspace = lock_workspace(path, FlockOperation::NonBlockingLockExclusive, signals).await?;
@@ -257,6 +289,7 @@ async fn judge(service: &Judge, job: &Job, signals: &Signals) -> StepResult<Outc
     let output = execute(child, signals, verdict::MAX_REPORT_BYTES, service.deadline).await;
     run.cleanup().await?;
     let output = output?;
+    assert!(verdict::MAX_REPORT_BYTES > 0);
     check_head(&workspace, commit, signals).await?;
     verdict::project(&service.base, commit, &output)
 }
@@ -273,6 +306,8 @@ async fn execute(
     if signals.cancel.is_cancelled() {
         return Err("cancelled");
     }
+    assert!(limit > 0);
+    assert!(!deadline.is_zero());
     let mut child = command.spawn().map_err(|_| "spawn")?;
     let result = tokio::select! {
         biased;
@@ -298,9 +333,11 @@ async fn capture(child: &mut Child, limit: usize) -> StepResult<Output> {
             n = out.read_buf(&mut stdout), if !out_done => out_done = n.map_err(|_| "sandbox_execution")? == 0,
             n = err.read_buf(&mut stderr), if !err_done => err_done = n.map_err(|_| "sandbox_execution")? == 0,
         }
-        if stdout.len() + stderr.len() > limit {
+        if stdout.len().saturating_add(stderr.len()) > limit {
             return Err("output_limit");
         }
+        assert!(stdout.len() <= limit);
+        assert!(stderr.len() <= limit);
     }
     let status = child.wait().await.map_err(|_| "sandbox_execution")?;
     if !status.success() && stderr.starts_with(b"bwrap:") {
@@ -334,6 +371,7 @@ fn outcome(result: StepResult<Output>) -> Outcome {
     if !output.status.success() {
         outcome.class = Some(Process::NAME.to_owned());
     }
+    assert_eq!(outcome.class.is_some(), !output.status.success());
     outcome
 }
 

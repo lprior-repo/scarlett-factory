@@ -5,6 +5,8 @@ use std::rc::Rc;
 #[test]
 fn future_epoch_does_not_consume_pending_sibling_admissions() -> Result<(), String> {
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("first"), Node::new("second")],
         edges: Vec::new(),
         scopes: vec![Scope::default()],

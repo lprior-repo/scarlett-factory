@@ -250,7 +250,7 @@ mod tests {
     async fn anthropic_requires_a_terminal_message() -> Result<(), FactoryError> {
         let mut provider = Chunked {status:200, chunks:vec![
             b"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"usage\":{\"input_tokens\":7}}}\n\n",
-            b"data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"hel",
+            b"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"text\":\"hel",
             b"lo\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n",
         ]};
         let observer = Events::default();

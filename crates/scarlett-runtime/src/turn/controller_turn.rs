@@ -1163,17 +1163,17 @@ impl AsyncTurn<'_, '_, '_> {
 /// runs once under its own identity, keeps its own approval gate, and the
 /// history sent back to the provider never pairs two results with one id.
 fn unique_call_id(id: String, taken: impl Fn(&str) -> bool) -> String {
+    const MAX_CALL_ID_ATTEMPTS: usize = 10_000;
     if !taken(&id) {
         return id;
     }
-    let mut n = 2_usize;
-    loop {
+    for n in 2..=MAX_CALL_ID_ATTEMPTS {
         let candidate = format!("{id}~{n}");
         if !taken(&candidate) {
             return candidate;
         }
-        n = n.saturating_add(1);
     }
+    format!("{id}~{}~{}", u64::MAX, std::process::id())
 }
 
 fn streamed_output_bytes(current: usize, added: usize) -> Result<usize, FactoryError> {

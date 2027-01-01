@@ -33,7 +33,7 @@ pub(super) async fn handle(
     match factory_projects::create(&storage.pool, LOCAL, LOCAL, input).await {
         Ok((project_id, body)) => {
             if let Err(error) = seed_new_project(&storage.pool, LOCAL, &project_id).await {
-                eprintln!("[factory] could not store the boards of a new project: {error}");
+                tracing::error!("[factory] could not store the boards of a new project: {error}");
             }
             native_json(StatusCode::CREATED, body, headers)
         }
@@ -50,7 +50,7 @@ fn invalid_project(headers: &HeaderMap) -> Response {
 }
 
 fn internal(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
-    eprintln!("Native project create failed: {error}");
+    tracing::error!("Native project create failed: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal server error"}),

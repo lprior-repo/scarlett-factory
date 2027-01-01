@@ -1,45 +1,83 @@
 use super::{Outcome, Retry};
 
 pub(super) fn eligible(retry: &Retry, outcome: &Outcome) -> bool {
-    if !outcome.status.failed()
-        || matches!(outcome.class.as_deref(), Some("uncertain" | "worker_lost" | "workspace_lost"))
-    {
+    let failed = outcome.status.failed();
+    let lossy = matches!(
+        outcome.class.as_deref(),
+        Some("uncertain" | "worker_lost" | "workspace_lost")
+    );
+    if !failed || lossy {
         return false;
     }
-    let class_match = outcome.class.as_ref().is_some_and(|class| {
-        !retry.classes.is_empty() && retry.classes.iter().any(|expected| expected == class)
+    assert!(failed);
+    assert!(!lossy);
+    assert!(outcome.status.failed());
+    let class_match = outcome.class.as_ref().is_some_and(|outcome_class| {
+        !retry.classes.is_empty()
+            && retry
+                .classes
+                .iter()
+                .any(|expected| expected == outcome_class)
     });
+    if class_match {
+        assert!(outcome.class.is_some());
+        assert!(!retry.classes.is_empty());
+    }
     let status_match = match outcome.status {
         super::Status::Failure => retry.on_failure,
         super::Status::TimedOut => retry.on_timeout,
-        _ => false,
+        super::Status::Success => false,
+        super::Status::PartialSuccess => false,
+        super::Status::Skipped => false,
+        super::Status::Cancelled => false,
     };
-    status_match || class_match
+    if status_match {
+        assert!(outcome.status.failed());
+    }
+    let decision = status_match || class_match;
+    assert!(decision == status_match || decision == class_match);
+    decision
 }
 
 pub(super) fn delay(retry: &Retry, outcome: &Outcome, attempt: u32) -> Option<u64> {
-    if !eligible(retry, outcome) || attempt == 0 || attempt >= retry.attempts {
+    let can_retry = eligible(retry, outcome);
+    if !can_retry || attempt == 0 || attempt >= retry.attempts {
         return None;
     }
-    Some(bounded_delay(
+    assert!(can_retry);
+    assert!(attempt >= 1);
+    assert!(attempt < retry.attempts);
+    let exponent = u64::from(attempt - 1);
+    let value = bounded_delay(
         retry.initial_ms,
         u64::from(retry.factor),
-        u64::from(attempt - 1),
+        exponent,
         retry.max_ms,
-    ))
+    );
+    assert!(value <= retry.max_ms);
+    Some(value)
 }
 
 fn bounded_delay(initial: u64, factor: u64, exponent: u64, cap: u64) -> u64 {
     if factor == 0 && exponent != 0 {
+        assert!(exponent >= 1);
         return 0;
     }
-    let mut result = initial.min(cap);
-    if result == 0 || exponent == 0 {
-        return result;
+    let seeded = initial.min(cap);
+    assert!(seeded <= cap);
+    if seeded == 0 || exponent == 0 {
+        assert!(seeded <= cap);
+        return seeded;
     }
+    assert!(seeded >= 1);
+    assert!(exponent >= 1);
     let mut base = factor.min(cap);
     let mut power = exponent;
+    let mut rounds = 0_u32;
+    let mut result = seeded;
     while power != 0 && result < cap {
+        assert!(rounds < 64, "exponent loop exceeds 64 halvings of power");
+        rounds += 1;
         if power & 1 != 0 {
             result = bounded_mul(result, base, cap);
         }
@@ -47,19 +85,28 @@ fn bounded_delay(initial: u64, factor: u64, exponent: u64, cap: u64) -> u64 {
         if power != 0 {
             base = bounded_mul(base, base, cap);
         }
+        assert!(result <= cap);
     }
+    assert!(power == 0 || result >= cap);
+    assert!(result <= cap);
     result
 }
 
 fn bounded_mul(left: u64, right: u64, cap: u64) -> u64 {
     if left == 0 || right == 0 {
+        assert!(left == 0 || right == 0);
         return 0;
     }
-    if left > cap / right {
-        cap
-    } else {
-        left * right
-    }
+    assert!(left >= 1);
+    assert!(right >= 1);
+    let value = match left.checked_mul(right) {
+        Some(product) if product <= cap => product,
+        Some(_) => cap,
+        None => cap,
+    };
+    assert!(value <= cap);
+    assert!(left <= value || value == cap);
+    value
 }
 
 #[cfg(test)]
@@ -235,14 +282,14 @@ mod tests {
 
     #[test]
     fn multiplication_overflow_and_cap_are_bounded() {
-        let policy = retry(u32::MAX, u64::MAX, 2, u64::MAX - 1);
+        let clamped = retry(u32::MAX, u64::MAX, 2, u64::MAX - 1);
         assert_eq!(
-            delay(&policy, &outcome(Status::Failure, None), u32::MAX - 1),
+            delay(&clamped, &outcome(Status::Failure, None), u32::MAX - 1),
             Some(u64::MAX - 1)
         );
-        let policy = retry(u32::MAX, u64::MAX / 2 + 1, 2, u64::MAX);
+        let saturated = retry(u32::MAX, u64::MAX / 2 + 1, 2, u64::MAX);
         assert_eq!(
-            delay(&policy, &outcome(Status::Failure, None), 2),
+            delay(&saturated, &outcome(Status::Failure, None), 2),
             Some(u64::MAX)
         );
     }
@@ -259,28 +306,35 @@ mod kani_proofs {
     #[kani::proof]
     #[kani::unwind(4)]
     fn bounded_delay_matches_bounded_model() {
-        let initial = kani::any::<u8>();
-        let factor = kani::any::<u8>();
-        let cap = kani::any::<u8>();
-        let exponent = kani::any::<u8>();
-        kani::assume(initial <= 3);
-        kani::assume(factor <= 3);
-        kani::assume(cap <= 3);
-        kani::assume(exponent <= 3);
-        kani::cover!(factor == 0 && exponent > 0 && initial >= cap);
-        let initial = u64::from(initial);
-        let factor = u64::from(factor);
-        let cap = u64::from(cap);
-        let exponent = u32::from(exponent);
+        let narrow_initial = kani::any::<u8>();
+        let narrow_factor = kani::any::<u8>();
+        let narrow_cap = kani::any::<u8>();
+        let narrow_exponent = kani::any::<u8>();
+        kani::assume(narrow_initial <= 3);
+        kani::assume(narrow_factor <= 3);
+        kani::assume(narrow_cap <= 3);
+        kani::assume(narrow_exponent <= 3);
+        kani::cover!(narrow_factor == 0 && narrow_exponent > 0 && narrow_initial >= narrow_cap);
+        let initial = u64::from(narrow_initial);
+        let factor = u64::from(narrow_factor);
+        let cap = u64::from(narrow_cap);
+        let wide_exponent = u32::from(narrow_exponent);
         let mut power = 1_u128;
-        let mut step = 0;
-        while step < exponent {
+        let mut step = 0_u32;
+        while step < wide_exponent {
             power *= u128::from(factor);
             step += 1;
         }
-        let expected = (u128::from(initial) * power).min(u128::from(cap)) as u64;
+        let wide_expected = (u128::from(initial) * power).min(u128::from(cap));
+        let expected = match u64::try_from(wide_expected) {
+            Ok(fits) => fits,
+            Err(_) => {
+                assert!(wide_expected > u128::from(u64::MAX));
+                cap
+            }
+        };
         assert_eq!(
-            super::bounded_delay(initial, factor, u64::from(exponent), cap),
+            super::bounded_delay(initial, factor, u64::from(wide_exponent), cap),
             expected
         );
     }
@@ -289,23 +343,32 @@ mod kani_proofs {
     #[kani::unwind(5)]
     fn bounded_delay_near_u64_max_matches_u128_model() {
         let delta = kani::any::<u8>();
-        let factor = kani::any::<u8>();
-        let exponent = kani::any::<u8>();
+        let narrow_factor = kani::any::<u8>();
+        let narrow_exponent = kani::any::<u8>();
         let cap = kani::any::<u64>();
-        kani::assume(factor <= 3);
-        kani::assume(exponent <= 4);
+        kani::assume(narrow_factor <= 3);
+        kani::assume(narrow_exponent <= 4);
         let initial = u64::MAX - u64::from(delta);
-        kani::cover!(cap == u64::MAX && factor >= 2 && exponent > 0);
-        kani::cover!(factor == 0 && cap == 0 && exponent > 0);
+        kani::cover!(cap == u64::MAX && narrow_factor >= 2 && narrow_exponent > 0);
+        kani::cover!(narrow_factor == 0 && cap == 0 && narrow_exponent > 0);
+        let factor = u64::from(narrow_factor);
+        let wide_exponent = u32::from(narrow_exponent);
         let mut power = 1_u128;
-        let mut step = 0;
-        while step < exponent {
+        let mut step = 0_u32;
+        while step < wide_exponent {
             power *= u128::from(factor);
             step += 1;
         }
-        let expected = (u128::from(initial) * power).min(u128::from(cap)) as u64;
+        let wide_expected = (u128::from(initial) * power).min(u128::from(cap));
+        let expected = match u64::try_from(wide_expected) {
+            Ok(fits) => fits,
+            Err(_) => {
+                assert!(wide_expected > u128::from(u64::MAX));
+                cap
+            }
+        };
         assert_eq!(
-            super::bounded_delay(initial, u64::from(factor), u64::from(exponent), cap),
+            super::bounded_delay(initial, factor, u64::from(wide_exponent), cap),
             expected
         );
     }

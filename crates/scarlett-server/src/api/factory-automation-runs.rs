@@ -413,7 +413,7 @@ impl<'a> Reply<'a> {
         if let Err(failure) =
             factory_audit_write::record_system_once(pool, event, &key, headers).await
         {
-            eprintln!("Native automation audit failed: {failure}");
+            tracing::error!("Native automation audit failed: {failure}");
         }
         let mut body =
             json!({"status": if self.result == "accepted" { self.commit } else { self.result }});
@@ -430,7 +430,7 @@ fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
 }
 
 fn internal(failure: impl std::fmt::Display, headers: &HeaderMap) -> Response {
-    eprintln!("Native automation ingress failed: {failure}");
+    tracing::error!("Native automation ingress failed: {failure}");
     error(
         StatusCode::INTERNAL_SERVER_ERROR,
         "Internal Server Error",

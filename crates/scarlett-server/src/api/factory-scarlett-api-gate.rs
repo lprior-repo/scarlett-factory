@@ -23,6 +23,8 @@ pub(super) async fn handle(mut request: Request, next: Next) -> Response {
     if !is_api_path(request.uri().path()) {
         return next.run(request).await;
     }
+    let native_flow_read = super::factory_request_gate::native_flow_read(&request);
+    let workflow_catalog_read = browser_workflow_catalog_read(&request);
     let is_head = request.method() == Method::HEAD;
     if is_head {
         *request.method_mut() = Method::GET;
@@ -32,6 +34,8 @@ pub(super) async fn handle(mut request: Request, next: Next) -> Response {
     let mut response = if !is_options
         && !is_public_route(request.method(), request.uri().path())
         && !super::factory_request_gate::local_request(&request)
+        && !native_flow_read
+        && !workflow_catalog_read
     {
         (
             StatusCode::UNAUTHORIZED,
@@ -52,6 +56,23 @@ pub(super) async fn handle(mut request: Request, next: Next) -> Response {
         response = head_response(response);
     }
     apply_cors(&headers, response, is_options)
+}
+
+fn browser_workflow_catalog_read(request: &Request) -> bool {
+    if request.method() != Method::GET
+        || request.uri().path() != "/api/workflows"
+        || !matches!(
+            request.uri().query(),
+            Some("partial=true" | "partial=true&")
+        )
+        || request.headers().contains_key(header::ORIGIN)
+    {
+        return false;
+    }
+    let mut sites = request.headers().get_all("sec-fetch-site").iter();
+    matches!(sites.next(), Some(site) if site.as_bytes() == b"same-origin")
+        && sites.next().is_none()
+        && super::factory_request_gate::local_host(request)
 }
 
 fn head_response(response: Response) -> Response {
@@ -114,16 +135,10 @@ fn is_public_route(method: &Method, path: &str) -> bool {
                     | "/api/auth/refresh"
                     | "/api/auth/credentials/sign-in"
                     | "/api/auth/credentials/sign-up"
-            ) || is_slack_channel_webhook(path)
+            )
         }
         _ => false,
     }
-}
-
-fn is_slack_channel_webhook(path: &str) -> bool {
-    path.strip_prefix("/api/agent-controllers/")
-        .and_then(|rest| rest.strip_suffix("/channels/slack/webhook"))
-        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
 fn registered_method(method: &Method, path: &str) -> bool {
@@ -224,6 +239,399 @@ mod tests {
     };
 
     use super::head_response;
+
+    async fn catalog_request(
+        method: &str,
+        path: &str,
+        host: &str,
+        origins: &[&str],
+        sites: &[&str],
+    ) -> Result<Response, Box<dyn std::error::Error>> {
+        use axum::{Router, extract::Request, http::StatusCode, middleware, routing::any};
+        use tower::ServiceExt;
+
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", host);
+        for origin in origins {
+            request = request.header(header::ORIGIN, *origin);
+        }
+        for site in sites {
+            request = request.header("sec-fetch-site", *site);
+        }
+        let response = Router::new()
+            .route(
+                "/api/workflows",
+                any(|| async { (StatusCode::OK, "catalog reached") }),
+            )
+            .route(
+                "/api/workflows/{*rest}",
+                any(|| async { (StatusCode::OK, "other reached") }),
+            )
+            .route(
+                "/api/flow/{*rest}",
+                any(|| async { (StatusCode::OK, "native flow reached") }),
+            )
+            .layer(middleware::from_fn(super::handle))
+            .oneshot(request.body(Body::empty())?)
+            .await?;
+        Ok(response)
+    }
+
+    #[tokio::test]
+    async fn browser_catalog_accepts_only_expected_query_spellings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for query in ["partial=true", "partial=true&"] {
+            let response = catalog_request(
+                "GET",
+                &format!("/api/workflows?{query}"),
+                "localhost:4111",
+                &[],
+                &["same-origin"],
+            )
+            .await?;
+            assert_eq!(response.status(), axum::http::StatusCode::OK);
+            assert_eq!(
+                axum::body::to_bytes(response.into_body(), 64)
+                    .await?
+                    .as_ref(),
+                b"catalog reached"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn browser_catalog_does_not_extend_methods_paths_or_queries()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for path in [
+            "/api/workflows",
+            "/api/workflows?partial=false",
+            "/api/workflows?partial=true&&",
+            "/api/workflows?partial=true&partial=true",
+            "/api/workflows?partial=true&other=1",
+            "/api/workflows/?partial=true",
+            "/api/workflows/example?partial=true",
+            "/api/workflows/example/runs?partial=true",
+            "/api/workflows?partial=%74rue",
+        ] {
+            let response =
+                catalog_request("GET", path, "localhost:4111", &[], &["same-origin"]).await?;
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::UNAUTHORIZED,
+                "{path}"
+            );
+        }
+        for method in ["HEAD", "POST", "PUT", "PATCH", "DELETE"] {
+            let response = catalog_request(
+                method,
+                "/api/workflows?partial=true",
+                "localhost:4111",
+                &[],
+                &["same-origin"],
+            )
+            .await?;
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::UNAUTHORIZED,
+                "{method}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn browser_catalog_requires_unique_same_origin_metadata_and_local_host()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for sites in [
+            vec![],
+            vec!["cross-site"],
+            vec!["same-site"],
+            vec!["none"],
+            vec!["same-origin", "same-origin"],
+        ] {
+            let response = catalog_request(
+                "GET",
+                "/api/workflows?partial=true",
+                "localhost:4111",
+                &[],
+                &sites,
+            )
+            .await?;
+            assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+        }
+        let response = catalog_request(
+            "GET",
+            "/api/workflows?partial=true",
+            "example.com",
+            &[],
+            &["same-origin"],
+        )
+        .await?;
+        assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn browser_catalog_preserves_explicit_origin_authorization()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for sites in [vec![], vec!["same-origin"], vec!["cross-site"]] {
+            let response = catalog_request(
+                "GET",
+                "/api/workflows?partial=true",
+                "localhost:4111",
+                &["http://localhost:4111"],
+                &sites,
+            )
+            .await?;
+            assert_eq!(response.status(), axum::http::StatusCode::OK);
+        }
+        for origins in [
+            vec!["https://example.com"],
+            vec!["http://localhost:4112"],
+            vec!["http://localhost:4111", "http://localhost:4111"],
+        ] {
+            let response = catalog_request(
+                "GET",
+                "/api/workflows?partial=true",
+                "localhost:4111",
+                &origins,
+                &["same-origin"],
+            )
+            .await?;
+            assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn native_flow_list_accepts_same_origin_metadata()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let response = catalog_request(
+            "GET",
+            "/api/flow/project-1/runs",
+            "localhost:4111",
+            &[],
+            &["same-origin"],
+        )
+        .await?;
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), 64)
+                .await?
+                .as_ref(),
+            b"native flow reached"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn native_flow_list_requires_local_same_origin_metadata()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (host, sites) in [
+            ("localhost:4111", vec![]),
+            ("localhost:4111", vec!["same-site"]),
+            ("localhost:4111", vec!["cross-site"]),
+            ("localhost:4111", vec!["none"]),
+            ("localhost:4111", vec!["same-origin", "same-origin"]),
+            ("example.com", vec!["same-origin"]),
+        ] {
+            let response =
+                catalog_request("GET", "/api/flow/project-1/runs", host, &[], &sites).await?;
+            assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn native_flow_metadata_exception_is_exact_and_get_only()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (method, path) in [
+            ("HEAD", "/api/flow/project-1/runs"),
+            ("POST", "/api/flow/project-1/runs"),
+            ("GET", "/api/flow/project-1/runs/"),
+            ("GET", "/api/flow//runs"),
+            ("GET", "/api/flow/project.1/runs"),
+            ("GET", "/api/flow/project-1/runs/run-1/cancel"),
+            ("POST", "/api/flow/project-1/runs/run-1/cancel"),
+            ("POST", "/api/flow/project-1/runs/run-1/answer"),
+        ] {
+            let response =
+                catalog_request(method, path, "localhost:4111", &[], &["same-origin"]).await?;
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::UNAUTHORIZED,
+                "{method} {path}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn native_flow_list_start_and_cancel_preserve_strict_origin_authorization()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (method, path) in [
+            ("GET", "/api/flow/project-1/runs"),
+            ("POST", "/api/flow/project-1/runs"),
+            ("POST", "/api/flow/project-1/runs/run-1/cancel"),
+            ("POST", "/api/flow/project-1/runs/run-1/answer"),
+        ] {
+            let response = catalog_request(
+                method,
+                path,
+                "localhost:4111",
+                &["http://localhost:4111"],
+                &[],
+            )
+            .await?;
+            assert_eq!(response.status(), axum::http::StatusCode::OK);
+            assert_eq!(
+                axum::body::to_bytes(response.into_body(), 64)
+                    .await?
+                    .as_ref(),
+                b"native flow reached"
+            );
+            for origins in [
+                vec!["https://example.com"],
+                vec!["http://localhost:4112"],
+                vec!["http://localhost:4111", "http://localhost:4111"],
+            ] {
+                let response =
+                    catalog_request(method, path, "localhost:4111", &origins, &["same-origin"])
+                        .await?;
+                assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn native_flow_registry_rejects_wrong_mutation_methods()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (method, path) in [
+            ("PUT", "/api/flow/project-1/runs"),
+            ("PATCH", "/api/flow/project-1/runs"),
+            ("DELETE", "/api/flow/project-1/runs"),
+            ("POST", "/api/flow/project-1/runs/run-1"),
+            ("POST", "/api/flow/project-1/runs/run-1/extra"),
+            ("GET", "/api/flow/project-1/runs/run-1/cancel"),
+            ("DELETE", "/api/flow/project-1/runs/run-1/cancel"),
+            ("PUT", "/api/flow/project-1/runs/run-1/cancel"),
+            ("GET", "/api/flow/project-1/runs/run-1/answer"),
+            ("DELETE", "/api/flow/project-1/runs/run-1/answer"),
+            ("PUT", "/api/flow/project-1/runs/run-1/answer"),
+            ("POST", "/api/flow/project-1/runs/run-1/answer/extra"),
+        ] {
+            let response = catalog_request(
+                method,
+                path,
+                "localhost:4111",
+                &["http://localhost:4111"],
+                &[],
+            )
+            .await?;
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::NOT_FOUND,
+                "{method} {path}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn native_flow_start_rejects_missing_origin() -> Result<(), Box<dyn std::error::Error>> {
+        for sites in [vec![], vec!["same-origin"], vec!["cross-site"]] {
+            let response = catalog_request(
+                "POST",
+                "/api/flow/project-1/runs",
+                "localhost:4111",
+                &[],
+                &sites,
+            )
+            .await?;
+            assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn native_flow_preview_requires_strict_origin() -> Result<(), Box<dyn std::error::Error>>
+    {
+        for origins in [
+            vec![],
+            vec!["https://example.com"],
+            vec!["http://localhost:4112"],
+            vec!["http://localhost:4111", "http://localhost:4111"],
+        ] {
+            let response = catalog_request(
+                "POST",
+                "/api/flow/project-1/preview",
+                "localhost:4111",
+                &origins,
+                &["same-origin"],
+            )
+            .await?;
+            assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+        }
+        let response = catalog_request(
+            "POST",
+            "/api/flow/project-1/preview",
+            "localhost:4111",
+            &["http://localhost:4111"],
+            &[],
+        )
+        .await?;
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), 64)
+                .await?
+                .as_ref(),
+            b"native flow reached"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn native_flow_preview_registration_is_exact_and_post_only()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (method, path) in [
+            ("GET", "/api/flow/project-1/preview"),
+            ("HEAD", "/api/flow/project-1/preview"),
+            ("PUT", "/api/flow/project-1/preview"),
+            ("PATCH", "/api/flow/project-1/preview"),
+            ("DELETE", "/api/flow/project-1/preview"),
+            ("POST", "/api/flow/project-1/preview/extra"),
+        ] {
+            let response = catalog_request(
+                method,
+                path,
+                "localhost:4111",
+                &["http://localhost:4111"],
+                &[],
+            )
+            .await?;
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::NOT_FOUND,
+                "{method} {path}"
+            );
+        }
+        for method in ["GET", "HEAD"] {
+            let response = catalog_request(
+                method,
+                "/api/flow/project-1/preview",
+                "localhost:4111",
+                &[],
+                &["same-origin"],
+            )
+            .await?;
+            assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn head_response_does_not_add_or_retain_content_length() {

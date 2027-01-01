@@ -7,6 +7,8 @@ use std::rc::Rc;
 
 fn graph() -> Graph {
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("step")],
         edges: Vec::new(),
         scopes: vec![Default::default()],
@@ -234,6 +236,8 @@ fn deliver_during_retry_wait_is_not_forwarded() -> Result<(), String> {
         ..Retry::default()
     };
     let retry_graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![retry_node],
         edges: Vec::new(),
         scopes: vec![Default::default()],

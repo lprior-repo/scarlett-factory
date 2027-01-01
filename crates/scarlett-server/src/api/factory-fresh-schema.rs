@@ -270,10 +270,10 @@ async fn initialize(
     ledger::record(&mut transaction, &applied).await?;
     transaction.commit().await?;
     if renamed > 0 {
-        eprintln!("moved {renamed} mastra_* table(s) to their scarlett_* names");
+        tracing::error!("moved {renamed} mastra_* table(s) to their scarlett_* names");
     }
     if rewritten > 0 {
-        eprintln!("renamed old keys and values inside {rewritten} stored row(s)");
+        tracing::error!("renamed old keys and values inside {rewritten} stored row(s)");
     }
     Ok(outcome)
 }

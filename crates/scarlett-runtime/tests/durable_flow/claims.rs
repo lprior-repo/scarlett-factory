@@ -84,16 +84,16 @@ async fn machine_preference_skips_pinned_work_then_falls_back_without_stealing()
         .execute(&db.pool)
         .await?;
     }
-    let unrestricted = steps::claim(&db.pool, "cpu", "machine-b", "worker-b", 60_000)
+    let unrestricted = steps::claim(&db.pool, "cpu", "machine-b", "worker-b", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("unrestricted claim missing".into()))?;
     assert_eq!(unrestricted.key.firing, 21);
     assert!(
-        steps::claim(&db.pool, "cpu", "machine-b", "worker-b-2", 60_000)
+        steps::claim(&db.pool, "cpu", "machine-b", "worker-b-2", 30_000)
             .await?
             .is_none()
     );
-    let pinned = steps::claim(&db.pool, "cpu", "machine-a", "worker-a", 60_000)
+    let pinned = steps::claim(&db.pool, "cpu", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("pinned claim missing".into()))?;
     assert_eq!(pinned.key.firing, 20);
@@ -108,24 +108,24 @@ async fn claim_ttl_renewal_and_stale_completion_before_and_after_takeover()
 -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (run_id, key) = queued_step(&db.pool, "cpu", 1).await?;
-    let first = steps::claim(&db.pool, "cpu", "machine-a", "worker-a", 60_000)
+    let first = steps::claim(&db.pool, "cpu", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("first claim missing".into()))?;
     assert_eq!(first.key, key);
     assert_eq!(
-        steps::renew(&db.pool, &first, 60_000).await?,
+        steps::renew(&db.pool, &first, 30_000).await?,
         Some(String::new())
     );
     expire(&db.pool, &key).await?;
-    assert_eq!(steps::renew(&db.pool, &first, 60_000).await?, None);
+    assert_eq!(steps::renew(&db.pool, &first, 30_000).await?, None);
     assert!(!steps::complete(&db.pool, &first, "{\"stale\":\"before\"}").await?);
     expiry::sweep(&db.pool, 10).await?;
-    let second = steps::claim(&db.pool, "cpu", "machine-a", "worker-a", 60_000)
+    let second = steps::claim(&db.pool, "cpu", "machine-a", "worker-a", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("takeover claim missing".into()))?;
     assert_eq!(second.claim_no, first.claim_no + 1);
     assert_eq!(
-        steps::renew(&db.pool, &second, 60_000).await?,
+        steps::renew(&db.pool, &second, 30_000).await?,
         Some(String::new())
     );
     assert!(!steps::complete(&db.pool, &first, "{\"stale\":\"after\"}").await?);
@@ -186,17 +186,17 @@ async fn claims_are_isolated_by_queue() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let (cpu_run, cpu_key) = queued_step(&db.pool, "cpu", 1).await?;
     let (gpu_run, gpu_key) = queued_step(&db.pool, "gpu", 2).await?;
-    let cpu = steps::claim(&db.pool, "cpu", "machine-a", "cpu-worker", 60_000)
+    let cpu = steps::claim(&db.pool, "cpu", "machine-a", "cpu-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("cpu claim missing".into()))?;
     assert_eq!(cpu.key, cpu_key);
     assert_eq!(cpu.key.run_id, cpu_run);
     assert!(
-        steps::claim(&db.pool, "cpu", "machine-a", "cpu-worker-2", 60_000)
+        steps::claim(&db.pool, "cpu", "machine-a", "cpu-worker-2", 30_000)
             .await?
             .is_none()
     );
-    let gpu = steps::claim(&db.pool, "gpu", "machine-a", "gpu-worker", 60_000)
+    let gpu = steps::claim(&db.pool, "gpu", "machine-a", "gpu-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("gpu claim missing".into()))?;
     assert_eq!(gpu.key, gpu_key);
@@ -242,13 +242,13 @@ async fn due_control_timers_are_skipped_before_pinned_then_free_selection()
         .await?;
     }
 
-    let pinned = steps::claim(&db.pool, "cpu", "machine-a", "pinned-worker", 60_000)
+    let pinned = steps::claim(&db.pool, "cpu", "machine-a", "pinned-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("healthy pinned claim missing".into()))?;
     assert_eq!(pinned.key, healthy_key);
     assert_eq!(pinned.claim_no, 1);
 
-    let free = steps::claim(&db.pool, "cpu", "machine-b", "free-worker", 60_000)
+    let free = steps::claim(&db.pool, "cpu", "machine-b", "free-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("future free claim missing".into()))?;
     assert_eq!(free.key, future_free_key);
@@ -287,7 +287,7 @@ async fn five_failed_claims_settle_once_without_sixth_external_run() -> Result<(
             "model",
             "machine-a",
             &format!("crasher-{index}"),
-            60_000,
+            30_000,
         )
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("claim missing during crash loop".into()))?;
@@ -296,7 +296,7 @@ async fn five_failed_claims_settle_once_without_sixth_external_run() -> Result<(
         expiry::sweep(&db.pool, 10).await?;
     }
     assert!(
-        steps::claim(&db.pool, "model", "machine-a", "crasher-six", 60_000)
+        steps::claim(&db.pool, "model", "machine-a", "crasher-six", 30_000)
             .await?
             .is_none()
     );

@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::ErrorNotice;
+use crate::shell::ErrorNotice;
 
 use super::draft::{Draft, MAX_HEADERS};
 use super::feedback::{ConnectionResult, Feedback, ReplyResult};

@@ -298,14 +298,6 @@ impl Market {
         now.since(self.book) < TTL_MS
     }
 
-    fn top_speed(&self) -> Option<Tps> {
-        self.sellers.first().and_then(|s| s.tps)
-    }
-
-    fn cheapest(&self) -> Option<Micro> {
-        self.sellers.iter().map(|s| s.output).min()
-    }
-
     pub fn reach(&self, route: &Route) -> (Option<Tps>, Micro) {
         self.sellers
             .iter()
@@ -316,8 +308,6 @@ impl Market {
     }
 
     pub fn route(&self, affinity: Option<&SellerId>) -> Option<Route> {
-        // A single gateway discount must exclude every expensive ask while
-        // still admitting at least one in-budget ask from each selected seller.
         let preferred = affinity.and_then(|id| self.sellers.iter().find(|s| s.id == *id));
         let others = self.sellers.iter().filter(|s| Some(&s.id) != affinity);
         let mut floor = Floor::ROUTE;
@@ -394,6 +384,23 @@ impl Route {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ValueRank(bool, u64, Score);
+
+impl ValueRank {
+    pub fn of(score: Score, price: Micro) -> Self {
+        if price.get() == 0 {
+            Self(true, score.get().to_bits(), score)
+        } else {
+            Self(
+                false,
+                (score.get() / price.get() as f64).abs().to_bits(),
+                score,
+            )
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Heartbeat {
     pub at: Millis,
@@ -405,37 +412,37 @@ pub struct Heartbeat {
 
 impl Heartbeat {
     pub fn new(at: Millis, local: Score, mut markets: Vec<Market>) -> Self {
-        markets.retain(|m| m.score > local && !m.sellers.is_empty());
-        markets.sort_by(|a, b| {
+        markets.retain(|m| m.score.qualifies(local) && !m.sellers.is_empty());
+        let mut pairs: Vec<(Market, Arc<Route>)> = markets
+            .into_iter()
+            .filter_map(|m| {
+                let route = m.route(None)?;
+                Some((m, Arc::new(route)))
+            })
+            .collect();
+        pairs.sort_by(|(a, a_route), (b, b_route)| {
+            let (a_speed, a_min_price) = a.reach(a_route);
+            let (b_speed, b_min_price) = b.reach(b_route);
             (
-                Reverse(a.score),
-                Reverse(a.top_speed()),
-                a.cheapest(),
+                Reverse(ValueRank::of(a.score, a_route.output)),
+                Reverse(a_speed),
+                a_route.output,
+                a_min_price,
                 &a.model,
             )
                 .cmp(&(
-                    Reverse(b.score),
-                    Reverse(b.top_speed()),
-                    b.cheapest(),
+                    Reverse(ValueRank::of(b.score, b_route.output)),
+                    Reverse(b_speed),
+                    b_route.output,
+                    b_min_price,
                     &b.model,
                 ))
         });
-        // Build the reachable plan once per book, not once per request. Stable
-        // sorting keeps the market order for exact ties among reachable sellers.
-        let mut ready: Vec<_> = markets
-            .iter()
+        let (markets, ready): (Vec<_>, Vec<_>) = pairs
+            .into_iter()
             .enumerate()
-            .filter_map(|(i, m)| {
-                let route = m.route(None)?;
-                Some((i, Arc::new(route)))
-            })
-            .collect();
-        ready.sort_by_cached_key(|(i, route)| {
-            markets.get(*i).map(|m| {
-                let (speed, price) = m.reach(route);
-                (Reverse(m.score), Reverse(speed), price)
-            })
-        });
+            .map(|(i, (market, route))| (market, (i, route)))
+            .unzip();
         Self {
             at,
             local,
@@ -545,7 +552,7 @@ mod tests {
         let mut dead = offer("c", 0, 0);
         dead.healthy = false;
         let m = market(
-            &[offer("a", 0, 20_000), offer("b", 0, 20_001), dead],
+            &[offer("a", 0, 50_000), offer("b", 0, 50_001), dead],
             &Speeds::new(),
         );
         assert_eq!(
@@ -568,14 +575,14 @@ mod tests {
     fn a_single_micro_over_cap_requires_a_stricter_gate_or_another_route() {
         for (risk, expected) in [(8_500, 92), (12_000, 89), (20_000, 81), (20_001, 80)] {
             let m = market(
-                &[offer("ih", 2_000, 10_000), offer("ih", risk, 20_001)],
+                &[offer("ih", 2_000, 10_000), offer("ih", risk, 50_001)],
                 &Speeds::new(),
             );
             let r = m.route(None).unwrap();
             assert_eq!((r.floor.get(), r.output), (expected, Micro::new(10_000)));
         }
         let m = market(
-            &[offer("ih", 12_000, 20_000), offer("ih", 11_000, 20_001)],
+            &[offer("ih", 12_000, 50_000), offer("ih", 11_000, 50_001)],
             &Speeds::new(),
         );
         assert!(m.route(None).is_none());
@@ -776,7 +783,7 @@ mod tests {
     }
 
     #[test]
-    fn heartbeat_ranks_intelligence_then_speed_then_price() {
+    fn heartbeat_ranks_value_per_dollar_then_speed_and_enforces_aa_floor() {
         let mk = |id: &str, score: f64, tps: f64, out: u64| {
             let speeds: Speeds = [(seller("s"), Tps::measured(tps, 100).unwrap())].into();
             Market::new(
@@ -802,7 +809,41 @@ mod tests {
             ],
         );
         let order: Vec<_> = beat.candidates(NOW).map(|m| m.model.as_str()).collect();
-        assert_eq!(order, ["sol", "dsk", "qwen-cheap", "glm-5.4", "luna"]);
+        assert_eq!(order, ["qwen-cheap", "glm-5.4", "sol", "dsk"]);
         assert_eq!(beat.candidates(NOW.after(TTL_MS)).count(), 0);
+    }
+
+    #[test]
+    fn heartbeat_ranks_value_within_five_cent_cap_and_rejects_under_25_aa() {
+        let mk = |id: &str, score: f64, out: u64| {
+            Market::new(
+                ModelId::try_from(id).unwrap(),
+                Score::try_from(score).unwrap(),
+                NOW,
+                &[offer("s", 0, out)],
+                &Speeds::new(),
+                NOW,
+            )
+            .unwrap()
+        };
+        let beat = Heartbeat::new(
+            NOW,
+            Score::try_from(23.9).unwrap(),
+            vec![
+                mk("too-pricey", 60.0, 50_001),
+                mk("flash-lite", 24.9, 100),
+                mk("exact-floor", 25.0, 100),
+                mk("local-or-worse", 23.9, 100),
+                mk("luna-steal", 26.92, 100),
+                mk("mistral-nano", 33.5, 20_954),
+                mk("mistral-flash", 36.7, 45_560),
+                mk("inkling", 27.8, 50_000),
+            ],
+        );
+        let order: Vec<_> = beat.candidates(NOW).map(|m| m.model.as_str()).collect();
+        assert_eq!(
+            order,
+            ["luna-steal", "mistral-nano", "mistral-flash", "inkling"]
+        );
     }
 }

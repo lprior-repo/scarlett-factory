@@ -155,7 +155,7 @@ fn invalid(headers: &HeaderMap) -> Response {
 }
 
 fn internal(error: &sqlx::Error, headers: &HeaderMap) -> Response {
-    eprintln!("Native source-control connection create failed: {error}");
+    tracing::error!("Native source-control connection create failed: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"internal_error", "message":"Internal server error"}),

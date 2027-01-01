@@ -3,6 +3,8 @@ use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Node, NodeId};
 
 fn graph(nodes: Vec<Node>, edges: Vec<Edge>, entries: Vec<NodeId>, finish: NodeId) -> Graph {
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![scarlett_flow::graph::Scope {

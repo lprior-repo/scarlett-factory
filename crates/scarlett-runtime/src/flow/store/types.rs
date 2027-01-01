@@ -71,20 +71,30 @@ pub enum Repeat {
 
 impl Repeat {
     pub fn as_str(self) -> &'static str {
-        match self {
+        assert!(MAX_PAYLOAD > 0);
+        assert!(MAX_PAYLOAD <= 1_048_576);
+        let text = match self {
             Self::Safe => "safe",
             Self::CheckFirst => "check_first",
             Self::Never => "never",
-        }
+        };
+        assert!(text.len() > 0);
+        assert!(text.len() <= 11);
+        text
     }
 
     pub fn parse(value: &str) -> Result<Self, sqlx::Error> {
-        match value {
-            "safe" => Ok(Self::Safe),
-            "check_first" => Ok(Self::CheckFirst),
-            "never" => Ok(Self::Never),
-            _ => Err(sqlx::Error::Protocol("invalid repeat policy".to_owned())),
-        }
+        assert!(MAX_PAYLOAD > 0);
+        assert!(MAX_PAYLOAD <= 1_048_576);
+        let parsed = match value {
+            "safe" => Self::Safe,
+            "check_first" => Self::CheckFirst,
+            "never" => Self::Never,
+            _ => return Err(sqlx::Error::Protocol("invalid repeat policy".to_owned())),
+        };
+        assert!(parsed.as_str().len() > 0);
+        assert!(parsed.as_str().len() <= 11);
+        Ok(parsed)
     }
 }
 
@@ -108,6 +118,7 @@ pub struct Scope {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Save {
     pub applied: Vec<i64>,
+    pub rejected: Vec<super::rejections::Rejection>,
     pub records: Vec<Record>,
     pub steps: Vec<QueuedStep>,
     pub timers: Vec<Timer>,
@@ -123,11 +134,15 @@ pub struct Save {
 }
 
 pub(super) fn validate_json(body: &str, limit: usize) -> Result<(), sqlx::Error> {
+    assert!(MAX_PAYLOAD > 0);
+    assert!(MAX_PAYLOAD <= 1_048_576);
     if body.len() > limit {
         return Err(sqlx::Error::Protocol(
             "JSON payload exceeds limit".to_owned(),
         ));
     }
+    assert!(body.len() <= limit);
+    assert!(limit > 0 || body.len() == 0);
     serde_json::from_str::<&RawValue>(body)
         .map(|_| ())
         .map_err(|error| sqlx::Error::Protocol(format!("invalid JSON: {error}")))

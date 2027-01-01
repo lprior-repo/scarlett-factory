@@ -256,7 +256,7 @@ async fn stale_same_worker_claims_cannot_renew_or_complete_overlapping_visits()
     assert_eq!(second.owner, first.owner);
     assert_eq!(second.machine, first.machine);
     assert_eq!(second.claim_no, first.claim_no);
-    assert!(!workspaces::renew(pool, &first, 60_000).await?);
+    assert!(!workspaces::renew(pool, &first, 30_000).await?);
     assert!(!workspaces::complete(pool, &first, Some("sandbox://stale")).await?);
     assert!(!workspaces::complete(pool, &first, None).await?);
     assert!(workspaces::complete(pool, &second, Some("sandbox://new")).await?);
@@ -270,7 +270,7 @@ async fn stale_same_worker_claims_cannot_renew_or_complete_overlapping_visits()
     assert_eq!(fresh.machine, old.machine);
     assert_eq!(fresh.claim_no, old.claim_no);
     assert_eq!(fresh.sandbox_ref.as_deref(), Some("sandbox://new"));
-    assert!(!workspaces::renew(pool, &old, 60_000).await?);
+    assert!(!workspaces::renew(pool, &old, 30_000).await?);
     assert!(!workspaces::complete(pool, &old, None).await?);
     assert!(workspaces::complete(pool, &fresh, None).await?);
 

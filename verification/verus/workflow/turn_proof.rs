@@ -56,10 +56,116 @@ pub open spec fn fireable(s: TurnState, n: int, g: nat) -> bool {
 pub open spec fn fired_state(s: TurnState, n: int, g: nat) -> TurnState {
     TurnState {
         fired: s.fired.insert((n, g)),
-        active: s.active.remove((n, g)),
+        active: s.active.filter(|pair: (int, nat)|
+            pair != (n, g) && (pair.0 != n || s.used[n] + 1 < s.budget[n])),
         used: s.used.insert(n, s.used[n] + 1),
         budget: s.budget,
     }
+}
+
+pub open spec fn turn_invariant(s: TurnState) -> bool {
+    state_well_formed(s)
+        && s.used.dom() == s.budget.dom()
+        && forall |n: int| #[trigger] s.used.contains_key(n)
+            ==> s.used[n] <= s.budget[n]
+}
+
+pub open spec fn initial_turn(budget: Map<int, nat>) -> TurnState {
+    TurnState {
+        fired: Set::empty(),
+        active: Set::empty(),
+        used: Map::new(|n: int| budget.contains_key(n), |n: int| 0nat),
+        budget,
+    }
+}
+
+pub proof fn initial_turn_is_well_formed(budget: Map<int, nat>)
+    ensures turn_invariant(initial_turn(budget)),
+{
+    assert(initial_turn(budget).used.dom() =~= budget.dom());
+}
+
+pub proof fn growth_preserves_turn_invariant(s: TurnState, additions: Set<(int, nat)>)
+    requires turn_invariant(s), growth_is_eligible(s, additions),
+    ensures turn_invariant(grown(s, additions)),
+{
+    growth_keeps_new_active_set_within_budget(s, additions);
+}
+
+pub proof fn withdrawal_preserves_turn_invariant(s: TurnState, n: int, g: nat)
+    requires turn_invariant(s),
+    ensures turn_invariant(withdrawn(s, n, g)),
+{
+}
+
+pub proof fn firing_preserves_turn_invariant(s: TurnState, n: int, g: nat)
+    requires turn_invariant(s), fireable(s, n, g),
+    ensures turn_invariant(fired_state(s, n, g)),
+{
+    let next = fired_state(s, n, g);
+    assert(next.used.dom() =~= next.budget.dom());
+    assert forall |m: int| #[trigger] next.used.contains_key(m)
+        implies next.used[m] <= next.budget[m] by {
+        if m == n {
+            assert(s.used[n] + 1 <= s.budget[n]);
+        } else {
+            assert(s.used.contains_key(m));
+        }
+    }
+    assert forall |m: int, h: nat| #[trigger] next.active.contains((m, h))
+        implies next.used.contains_key(m)
+            && next.budget.contains_key(m)
+            && next.used[m] < next.budget[m]
+            && !next.fired.contains((m, h)) by {
+        assert(s.active.contains((m, h)));
+        assert((m, h) != (n, g));
+        if m == n {
+            assert(s.used[n] + 1 < s.budget[n]);
+        }
+    }
+}
+
+pub proof fn firing_retains_other_eligible_generations(
+    s: TurnState,
+    n: int,
+    g: nat,
+    other: nat,
+)
+    requires
+        fireable(s, n, g),
+        s.active.contains((n, other)),
+        other != g,
+        s.used[n] + 1 < s.budget[n],
+    ensures
+        fired_state(s, n, g).active.contains((n, other)),
+{
+}
+
+pub proof fn exhausted_budget_with_multiple_generations_is_reachable()
+    ensures
+        exists |s: TurnState| #[trigger] turn_invariant(s)
+            && s.active.contains((0int, 0nat))
+            && s.active.contains((0int, 1nat))
+            && fireable(s, 0, 0)
+            && turn_invariant(fired_state(s, 0, 0))
+            && fired_state(s, 0, 0).used[0] == 1
+            && fired_state(s, 0, 0).budget[0] == 1
+            && !fired_state(s, 0, 0).active.contains((0int, 1nat)),
+{
+    let budget = Map::empty().insert(0int, 1nat);
+    let initial = initial_turn(budget);
+    let additions = Set::empty().insert((0int, 0nat)).insert((0int, 1nat));
+    let ready = grown(initial, additions);
+    initial_turn_is_well_formed(budget);
+    assert(growth_is_eligible(initial, additions));
+    growth_preserves_turn_invariant(initial, additions);
+    assert(fireable(ready, 0, 0));
+    firing_preserves_turn_invariant(ready, 0, 0);
+    assert(ready.active.contains((0int, 0nat)));
+    assert(ready.active.contains((0int, 1nat)));
+    assert(fired_state(ready, 0, 0).used[0] == 1);
+    assert(fired_state(ready, 0, 0).budget[0] == 1);
+    assert(!fired_state(ready, 0, 0).active.contains((0int, 1nat)));
 }
 
 pub proof fn growth_preserves_history(

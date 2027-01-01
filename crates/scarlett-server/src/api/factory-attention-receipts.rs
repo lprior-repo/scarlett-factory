@@ -94,7 +94,7 @@ pub(super) async fn handle(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native attention receipt error: {error}");
+            tracing::error!("Native attention receipt error: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal Server Error"}),

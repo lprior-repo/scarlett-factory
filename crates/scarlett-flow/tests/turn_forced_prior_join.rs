@@ -15,6 +15,8 @@ fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     joined.join = Join::All;
     joined.max_firings = 2;
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![left, right, joined],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(2)),

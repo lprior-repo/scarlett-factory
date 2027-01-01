@@ -436,10 +436,6 @@
         methods: &["GET"],
     },
     Route {
-        path: "/web/channel-accounts",
-        methods: &["GET"],
-    },
-    Route {
         path: "/web/status",
         methods: &["GET"],
     },

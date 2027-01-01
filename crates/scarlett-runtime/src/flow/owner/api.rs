@@ -1,3 +1,17 @@
+mod answer;
+mod calculation;
+mod diagnostic;
+mod fence;
+mod restart;
+mod suspend;
+
+pub use super::visualization::preview_with_diagnostics;
+pub use answer::answer_execution;
+pub use calculation::PreparedCalculation;
+pub use diagnostic::SourceDiagnostic;
+pub use restart::{Restarted, Stop, restart};
+pub use suspend::{Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions};
+
 use std::io::{self, Write};
 use std::rc::Rc;
 
@@ -14,6 +28,8 @@ use crate::flow::steps::{self, results};
 use crate::flow::store::{self, codec, types::StepKey};
 
 fn invalid(message: &str) -> sqlx::Error {
+    assert!(!message.is_empty());
+    assert!(message.len() <= 256);
     sqlx::Error::Protocol(message.to_owned())
 }
 
@@ -21,19 +37,65 @@ fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
+fn integer<T>(value: impl TryInto<T>) -> Result<T, sqlx::Error> {
+    value
+        .try_into()
+        .map_err(|_| invalid("invalid integer width"))
+}
+
+fn max_execution_i32() -> Result<i32, sqlx::Error> {
+    let converted = integer::<i32>(limits::MAX_EXECUTIONS)?;
+    assert!(converted > 0);
+    Ok(converted)
+}
+
+fn max_workflow_bytes_i32() -> Result<i32, sqlx::Error> {
+    let converted = integer::<i32>(limits::MAX_WORKFLOW_BYTES)?;
+    assert!(converted > 0);
+    Ok(converted)
+}
+
+fn max_log_records_i64() -> Result<i64, sqlx::Error> {
+    let converted = integer::<i64>(limits::MAX_LOG_RECORDS)?;
+    assert!(converted >= 0);
+    Ok(converted)
+}
+
+fn max_log_bytes_i64() -> Result<i64, sqlx::Error> {
+    let converted = integer::<i64>(limits::MAX_LOG_BYTES)?;
+    assert!(converted >= 0);
+    Ok(converted)
+}
+
+fn max_executions_u32() -> Result<u32, sqlx::Error> {
+    let converted = integer::<u32>(limits::MAX_EXECUTIONS)?;
+    assert!(converted > 0);
+    Ok(converted)
+}
+
 pub(super) fn definition(source: &str) -> Result<CheckedGraph, sqlx::Error> {
+    checked_definition(source).map_err(|error| invalid(error.definition_message()))
+}
+
+/// Single compile entry for source diagnostics: one `yaml::load` pass.
+/// Browser rendering uses `SourceDiagnostic::browser_message`; internal
+/// callers keep the location-free `definition_message` via `definition`.
+pub(super) fn checked_definition(source: &str) -> Result<CheckedGraph, SourceDiagnostic> {
     if source.is_empty() || source.len() > limits::MAX_WORKFLOW_BYTES || source.contains('\0') {
-        return Err(invalid("invalid flow definition"));
+        return Err(SourceDiagnostic::new("invalid flow definition"));
     }
-    let checked =
-        scarlett_flow::yaml::load(source).map_err(|_| invalid("invalid flow definition"))?;
-    if checked
-        .graph()
-        .nodes
-        .iter()
-        .any(|node| !results::safe(&node.config))
-    {
-        return Err(invalid("unsafe flow configuration"));
+    let checked = scarlett_flow::yaml::load(source)
+        .map_err(|error| SourceDiagnostic::yaml(&error.message, error.line, error.column))?;
+    if checked.graph().nodes.len() > limits::MAX_GRAPH_NODES {
+        return Err(SourceDiagnostic::new("invalid node count"));
+    }
+    for node in &checked.graph().nodes {
+        if node.name.len() > 256 {
+            return Err(SourceDiagnostic::new("node name exceeds limit"));
+        }
+        if !results::safe(&node.config) {
+            return Err(SourceDiagnostic::new("unsafe flow configuration"));
+        }
     }
     Ok(checked)
 }
@@ -42,10 +104,13 @@ struct Payload(Vec<u8>);
 
 impl Write for Payload {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > limits::MAX_PAYLOAD_BYTES - self.0.len() {
+        let current_len = self.0.len();
+        assert!(current_len <= limits::MAX_PAYLOAD_BYTES);
+        if bytes.len() > limits::MAX_PAYLOAD_BYTES - current_len {
             return Err(io::Error::other("flow event exceeds limit"));
         }
         self.0.extend_from_slice(bytes);
+        assert!(self.0.len() <= limits::MAX_PAYLOAD_BYTES);
         Ok(bytes.len())
     }
 
@@ -58,13 +123,46 @@ fn encode(event: &Event) -> Result<String, sqlx::Error> {
     let mut payload = Payload(Vec::new());
     serde_json::to_writer(&mut payload, event)
         .map_err(|_| invalid("invalid or oversize flow event"))?;
-    String::from_utf8(payload.0).map_err(|_| invalid("invalid flow event"))
+    let bytes = payload.0;
+    assert!(bytes.len() <= limits::MAX_PAYLOAD_BYTES);
+    String::from_utf8(bytes).map_err(|_| invalid("invalid flow event"))
 }
 
 pub async fn install(pool: &PgPool) -> Result<Vec<i16>, sqlx::Error> {
     store::schema::install(pool).await?;
     steps::model::install(pool).await?;
-    store::shard::provision(pool, ENGINE_VERSION).await
+    let shards = store::shard::provision(pool, ENGINE_VERSION).await?;
+    assert!(shards.len() <= 64);
+    assert!(shards.iter().all(|shard| *shard >= 0));
+    Ok(shards)
+}
+
+const REQUIRED_TABLES: [&str; 15] = [
+    "graph",
+    "run",
+    "record",
+    "snapshot",
+    "inbox",
+    "step",
+    "timer",
+    "machine",
+    "scope",
+    "budget",
+    "awakeables",
+    "promises",
+    "model_receipt",
+    "rejection",
+    "rejection_overflow",
+];
+
+pub async fn missing_tables(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT t.name FROM unnest($1::text[]) WITH ORDINALITY AS t(name, n)
+         WHERE to_regclass('flow.' || t.name) IS NULL ORDER BY t.n",
+    )
+    .bind(REQUIRED_TABLES.as_slice())
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn start_yaml(
@@ -74,20 +172,10 @@ pub async fn start_yaml(
     source: &str,
     context: Value,
 ) -> Result<Uuid, sqlx::Error> {
-    if !valid_name(project) || !valid_name(key) || !results::safe(&context) {
+    if !valid_name(project) || !valid_name(key) {
         return Err(invalid("invalid flow start"));
     }
-    let input = encode(&Event::Started {
-        context: Rc::new(context),
-        entry: None,
-        execution: 0,
-        max_executions: limits::MAX_EXECUTIONS as u32,
-    })?;
-    let graph = serde_json::to_vec(definition(source)?.graph())
-        .map_err(|_| invalid("invalid flow graph"))?;
-    if graph.len() > limits::MAX_WORKFLOW_BYTES {
-        return Err(invalid("flow graph exceeds limit"));
-    }
+    let (graph, input) = prepare_start(source, context)?;
     store::runs::start_compiled(
         pool,
         project,
@@ -99,6 +187,58 @@ pub async fn start_yaml(
         None,
     )
     .await
+}
+
+pub async fn start_calculation(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    prepared: PreparedCalculation,
+) -> Result<Uuid, sqlx::Error> {
+    if !valid_name(project) || !valid_name(key) {
+        return Err(invalid("invalid flow start"));
+    }
+    store::runs::start_compiled(
+        pool,
+        project,
+        key,
+        &prepared.source,
+        &prepared.graph,
+        ENGINE_VERSION,
+        &prepared.input,
+        None,
+    )
+    .await
+}
+
+fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
+    if !results::safe(&context) {
+        return Err(invalid("invalid flow start"));
+    }
+    let checked = definition(source)?;
+    let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
+        .map_err(|message| invalid(&message))?;
+    encode_start(checked, context)
+}
+
+fn encode_start(checked: CheckedGraph, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
+    let max_executions = max_executions_u32()?;
+    assert!(max_executions > 0);
+    let input = encode(&Event::Started {
+        context: Rc::new(context),
+        entry: None,
+        execution: 0,
+        max_executions,
+    })?;
+    assert!(input.len() <= limits::MAX_PAYLOAD_BYTES);
+    assert!(input.len() > 0);
+    let graph = serde_json::to_vec(checked.graph()).map_err(|_| invalid("invalid flow graph"))?;
+    if graph.len() > limits::MAX_WORKFLOW_BYTES {
+        return Err(invalid("flow graph exceeds limit"));
+    }
+    assert!(graph.len() <= limits::MAX_WORKFLOW_BYTES);
+    assert!(graph.len() > 0);
+    Ok((graph, input))
 }
 
 async fn live_step(
@@ -124,14 +264,19 @@ async fn live_step(
     let Some((execution, attempt, wait)) = step else {
         return Ok(None);
     };
+    assert!(execution < i32::MAX);
+    assert!(attempt < i32::MAX);
     let ask = match wait {
         None => false,
         Some(bytes) => {
             let job = serde_json::from_str::<steps::Job>(&codec::unpack(&bytes)?)
                 .map_err(|_| invalid("invalid wait step"))?;
+            assert!(job.kind.len() <= 256);
+            assert!(job.kind.len() > 0);
             job.kind == "ask"
         }
     };
+    assert!(execution < i32::MAX);
     Ok(Some((
         StepKey {
             run_id: run,
@@ -149,20 +294,14 @@ pub async fn answer(
     key: StepKey,
     value: Value,
 ) -> Result<bool, sqlx::Error> {
-    if !valid_name(project) || !results::safe(&value) {
-        return Err(invalid("invalid flow answer"));
-    }
-    let (Ok(firing), Ok(attempt)) = (u32::try_from(key.firing), u32::try_from(key.attempt)) else {
-        return Ok(false);
-    };
-    let body = encode(&Event::Finished {
-        firing: FiringId::new(firing),
-        attempt,
-        outcome: Outcome::new(Status::Success, value),
-    })?;
-    if live_step(pool, project, key.run_id, key.firing).await? != Some((key, true)) {
+    let body = answer::encode_answer(project, key, value)?;
+    assert!(body.len() <= limits::MAX_PAYLOAD_BYTES);
+    assert!(body.len() > 0);
+    let live = live_step(pool, project, key.run_id, key.firing).await?;
+    if live != Some((key, true)) {
         return Ok(false);
     }
+    assert!(live == Some((key, true)));
     store::waits::answer(pool, project, key, &body).await
 }
 
@@ -170,10 +309,14 @@ fn replay(checked: CheckedGraph, log: &[Record]) -> Result<State, sqlx::Error> {
     if log.len() > limits::MAX_LOG_RECORDS {
         return Err(invalid("flow history exceeds limit"));
     }
+    let log_len = log.len();
+    assert!(log_len <= limits::MAX_LOG_RECORDS);
     let state = scarlett_flow::replay(checked, log).map_err(|_| invalid("flow replay rejected"))?;
-    if state.record_count() != log.len() || state.unverified().next().is_some() {
+    if state.record_count() != log_len || state.unverified().next().is_some() {
         return Err(invalid("incomplete flow history"));
     }
+    assert!(state.record_count() == log_len);
+    assert!(state.unverified().next().is_none());
     Ok(state)
 }
 
@@ -185,12 +328,15 @@ async fn decision_state(
     let Some(history) = read_log(pool, project, run, None, true).await? else {
         return Ok(None);
     };
+    let records_len = history.records.len();
+    assert!(records_len <= limits::MAX_LOG_RECORDS);
+    assert!(history.execution >= 0);
     let state = replay(history.graph, &history.records)?;
-    Ok(Some((
-        history.execution,
-        history.records.len() as i64,
-        state,
-    )))
+    assert!(state.record_count() == records_len);
+    assert!(state.unverified().next().is_none());
+    let seq = integer::<i64>(records_len)?;
+    assert!(seq >= 0);
+    Ok(Some((history.execution, seq, state)))
 }
 
 pub(super) struct ExecutionLog {
@@ -200,14 +346,116 @@ pub(super) struct ExecutionLog {
     pub status: Option<String>,
 }
 
-pub(super) async fn read_log(
+fn check_frame(
+    seq: i64,
+    count: i32,
+    decoded: usize,
+    logged: usize,
+    length: i64,
+) -> Result<(), sqlx::Error> {
+    let aligned = integer::<usize>(seq)? == logged;
+    let complete = decoded == integer::<usize>(count)?;
+    if aligned && complete && seq + i64::from(count) <= length {
+        Ok(())
+    } else {
+        Err(invalid("incomplete flow history"))
+    }
+}
+
+fn check_totals(
+    logged: usize,
+    length: i64,
+    total: usize,
+    bytes: i64,
+) -> Result<(), sqlx::Error> {
+    let records = usize::try_from(length).map_err(|_| invalid("incomplete flow history"))?;
+    let size = usize::try_from(bytes).map_err(|_| invalid("incomplete flow history"))?;
+    if logged == records && total == size {
+        Ok(())
+    } else {
+        Err(invalid("incomplete flow history"))
+    }
+}
+
+fn check_first_record(log: &[Record], execution: i32) -> Result<(), sqlx::Error> {
+    if !log.is_empty() {
+        let Some(Record::Host(event)) = log.first() else {
+            return Err(invalid("invalid flow execution"));
+        };
+        assert!(matches!(
+            event,
+            Event::Started { .. } | Event::StartedWithCounts { .. }
+        ));
+        let execution_id = match event {
+            Event::Started { execution, .. } => *execution,
+            Event::StartedWithCounts { execution, .. } => *execution,
+            _ => return Err(invalid("invalid flow execution")),
+        };
+        let execution_u32 = integer::<u32>(execution)?;
+        assert!(execution_id == execution_u32);
+    }
+    Ok(())
+}
+
+type Frames<'a> = futures_util::stream::BoxStream<'a, Result<(i64, i32, Option<Vec<u8>>), sqlx::Error>>;
+
+async fn collect_log(
+    frames: &mut Frames<'_>,
+    length: i64,
+    bytes: i64,
+) -> Result<Vec<Record>, sqlx::Error> {
+    let mut log = Vec::with_capacity(
+        usize::try_from(length).map_err(|_| invalid("invalid flow history bounds"))?,
+    );
+    let mut total = 0;
+    for _ in 0..limits::MAX_LOG_RECORDS {
+        let Some((seq, count, frame)) = frames.try_next().await? else {
+            break;
+        };
+        let frame = frame.ok_or_else(|| invalid("invalid flow history size"))?;
+        total += frame.len();
+        let records = codec::decode(&frame)?;
+        check_frame(seq, count, records.len(), log.len(), length)?;
+        log.extend(
+            records
+                .iter()
+                .map(wire::decode)
+                .collect::<Result<Vec<_>, _>>()?,
+        );
+    }
+    check_totals(log.len(), length, total, bytes)?;
+    Ok(log)
+}
+
+async fn past_totals(
     pool: &PgPool,
     project: &str,
     run: Uuid,
-    requested: Option<i32>,
+    execution: i32,
+) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as::<_, (i64, i64)>(
+            "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
+             FROM flow.record t JOIN flow.run r USING (run_id)
+             WHERE r.run_id=$1 AND r.project_id=$2 AND t.execution=$3 AND t.execution<r.execution
+             GROUP BY t.execution",
+        )
+        .bind(run)
+        .bind(project)
+        .bind(execution)
+        .fetch_one(pool)
+        .await
+}
+
+type LogHeader = (Vec<u8>, i32, i64, i64, String);
+
+async fn log_header(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
     running_only: bool,
-) -> Result<Option<ExecutionLog>, sqlx::Error> {
-    let Some((graph, current, mut length, mut bytes, status)) =
+) -> Result<Option<LogHeader>, sqlx::Error> {
+    let max_workflow_bytes = max_workflow_bytes_i32()?;
+    let max_execution = max_execution_i32()?;
         sqlx::query_as::<_, (Vec<u8>, i32, i64, i64, String)>(
             "SELECT g.body, r.execution, r.next_seq, r.log_bytes, r.status
          FROM flow.run r
@@ -221,35 +469,44 @@ pub(super) async fn read_log(
         .bind(project)
         .bind(ENGINE_VERSION)
         .bind(running_only)
-        .bind(limits::MAX_WORKFLOW_BYTES as i32)
-        .bind(limits::MAX_EXECUTIONS as i32 - 1)
+        .bind(max_workflow_bytes)
+        .bind(max_execution - 1)
         .fetch_optional(pool)
-        .await?
+        .await
+}
+
+pub(super) async fn read_log(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    requested: Option<i32>,
+    running_only: bool,
+) -> Result<Option<ExecutionLog>, sqlx::Error> {
+    let max_execution = max_execution_i32()?;
+    let Some((graph, current, mut length, mut bytes, status)) =
+        log_header(pool, project, run, running_only).await?
     else {
         return Ok(None);
     };
-    let execution = requested.unwrap_or(current);
+    assert!(current >= 0);
+    assert!(current <= max_execution);
+    let execution = match requested {
+        Some(execution) => execution,
+        None => current,
+    };
     if !(0..=current).contains(&execution) {
         return Ok(None);
     }
     if execution != current {
-        (length, bytes) = sqlx::query_as(
-            "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
-             FROM flow.record t JOIN flow.run r USING (run_id)
-             WHERE r.run_id=$1 AND r.project_id=$2 AND t.execution=$3 AND t.execution<r.execution
-             GROUP BY t.execution",
-        )
-        .bind(run)
-        .bind(project)
-        .bind(execution)
-        .fetch_one(pool)
-        .await?;
+        (length, bytes) = past_totals(pool, project, run, execution).await?;
     }
-    if !(0..=limits::MAX_LOG_RECORDS as i64).contains(&length)
-        || !(0..=limits::MAX_LOG_BYTES as i64).contains(&bytes)
-    {
+    let max_records = max_log_records_i64()?;
+    let max_bytes = max_log_bytes_i64()?;
+    if !(0..=max_records).contains(&length) || !(0..=max_bytes).contains(&bytes) {
         return Err(invalid("invalid flow history bounds"));
     }
+    assert!(length >= 0);
+    assert!(bytes >= 0);
     let checked = scarlett_flow::check(
         serde_json::from_slice(&graph).map_err(|_| invalid("invalid flow graph"))?,
     )
@@ -268,36 +525,33 @@ pub(super) async fn read_log(
     .bind(project)
     .bind(execution != current || status != "running")
     .fetch(pool);
-    let mut log = Vec::with_capacity(length as usize);
-    let mut total = 0;
-    while let Some((seq, count, frame)) = frames.try_next().await? {
-        let frame = frame.ok_or_else(|| invalid("invalid flow history size"))?;
-        total += frame.len();
-        let records = codec::decode(&frame)?;
-        if seq != log.len() as i64
-            || records.len() != count as usize
-            || seq + i64::from(count) > length
-        {
-            return Err(invalid("invalid flow history sequence"));
-        }
-        for record in records {
-            log.push(wire::decode(&record)?);
-        }
-    }
-    if log.len() != length as usize || total != bytes as usize {
-        return Err(invalid("incomplete flow history"));
-    }
-    if let Some(first) = log.first()
-        && !matches!(first, Record::Host(Event::Started { execution: id, .. } | Event::StartedWithCounts { execution: id, .. }) if *id == execution as u32)
-    {
-        return Err(invalid("invalid flow execution"));
-    }
+    let log = collect_log(&mut frames, length, bytes).await?;
+    check_first_record(&log, execution)?;
     Ok(Some(ExecutionLog {
         graph: checked,
         records: log,
         execution,
         status: (execution == current).then_some(status),
     }))
+}
+
+fn node_is_decision_kind(state: &State, firing: FiringId) -> bool {
+    let Some((node, _)) = state.attempt(firing) else {
+        return false;
+    };
+    let nodes = &state.live().graph().nodes;
+    let nodes_len = nodes.len();
+    assert!(nodes_len <= limits::MAX_GRAPH_NODES);
+    let node_index = node.as_usize();
+    let Some(node) = nodes.get(node_index) else {
+        return false;
+    };
+    assert!(node_index < nodes_len);
+    assert!(node.kind.len() <= 256);
+    matches!(
+        node.kind.as_str(),
+        "noop" | "ask" | "process" | "judge" | "workflow"
+    )
 }
 
 fn pending(state: State, event: &Event) -> bool {
@@ -309,14 +563,7 @@ fn pending(state: State, event: &Event) -> bool {
                 return false;
             }
             match decision {
-                Admission::Admit => firing.is_none_or(|id| {
-                    state.attempt(id).is_some_and(|(node, _)| {
-                        matches!(
-                            state.live().graph().nodes[node.as_usize()].kind.as_str(),
-                            "noop" | "ask" | "process" | "judge" | "workflow"
-                        )
-                    })
-                }),
+                Admission::Admit => firing.is_none_or(|id| node_is_decision_kind(&state, id)),
                 Admission::Block(reason) => !reason.trim().is_empty(),
                 Admission::Skip(_) => false,
             }
@@ -326,6 +573,7 @@ fn pending(state: State, event: &Event) -> bool {
                 return false;
             }
             let (_, out) = scarlett_flow::apply(state, event.to_owned(), Out::default());
+            assert!(out.records.len() <= limits::MAX_LOG_RECORDS);
             !out.records.iter().any(|record| {
                 matches!(
                     record,
@@ -340,12 +588,17 @@ fn pending(state: State, event: &Event) -> bool {
             })
         }
         Event::Cancel(Target::Group(_)) | Event::Kill(Target::Group(_)) => true,
-        Event::Cancel(Target::Fan(node)) | Event::Kill(Target::Fan(node)) => state
-            .live()
-            .graph()
-            .nodes
-            .get(node.as_usize())
-            .is_some_and(|target| target.fanout.is_some()),
+        Event::Cancel(Target::Fan(node)) | Event::Kill(Target::Fan(node)) => {
+            let nodes = &state.live().graph().nodes;
+            let nodes_len = nodes.len();
+            assert!(nodes_len <= limits::MAX_GRAPH_NODES);
+            let node_index = node.as_usize();
+            let Some(node) = nodes.get(node_index) else {
+                return false;
+            };
+            assert!(node_index < nodes_len);
+            node.fanout.is_some()
+        }
         _ => false,
     }
 }
@@ -355,7 +608,7 @@ async fn already_queued(
     project: &str,
     run: Uuid,
     execution: i32,
-    event: &Event,
+    decision: DecisionIdentity,
 ) -> Result<bool, sqlx::Error> {
     let mut bodies = sqlx::query_scalar::<_, Vec<u8>>(
         "SELECT i.body FROM flow.inbox i JOIN flow.run r USING (run_id)
@@ -365,41 +618,41 @@ async fn already_queued(
     .bind(format!("external:control:{execution}:%"))
     .bind(project)
     .fetch(&mut **tx);
-    while let Some(body) = bodies.try_next().await? {
-        let queued = serde_json::from_str::<Event>(&codec::unpack(&body)?)
-            .map_err(|_| invalid("invalid queued control"))?;
-        let same = match (&queued, event) {
-            (
-                Event::Admitted {
-                    firing: a,
-                    attempt: x,
-                    ..
-                },
-                Event::Admitted {
-                    firing: b,
-                    attempt: y,
-                    ..
-                },
-            ) => a == b && x == y,
-            (
-                Event::Routed {
-                    firing: a,
-                    attempt: x,
-                    ..
-                },
-                Event::Routed {
-                    firing: b,
-                    attempt: y,
-                    ..
-                },
-            ) => a == b && x == y,
-            _ => false,
+    let mut index = 0;
+    while index < limits::MAX_LOG_RECORDS {
+        let Some(body) = bodies.try_next().await? else {
+            break;
         };
-        if same {
+        if queued_decision(&codec::unpack(&body)?)? == Some(decision) {
             return Ok(true);
         }
+        index += 1;
     }
     Ok(false)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DecisionIdentity {
+    Admitted(Option<FiringId>, u32),
+    Routed(FiringId, u32),
+}
+
+fn decision_identity(event: &Event) -> Option<DecisionIdentity> {
+    match event {
+        Event::Admitted {
+            firing, attempt, ..
+        } => Some(DecisionIdentity::Admitted(*firing, *attempt)),
+        Event::Routed {
+            firing, attempt, ..
+        } => Some(DecisionIdentity::Routed(*firing, *attempt)),
+        _ => None,
+    }
+}
+
+fn queued_decision(body: &str) -> Result<Option<DecisionIdentity>, sqlx::Error> {
+    let event =
+        serde_json::from_str::<Event>(body).map_err(|_| invalid("invalid queued control"))?;
+    Ok(decision_identity(&event))
 }
 
 pub async fn recheck(
@@ -411,13 +664,14 @@ pub async fn recheck(
     if !valid_name(project) || !valid_name(request_id) {
         return Err(invalid("invalid review identity"));
     }
-    let (Ok(firing), Ok(attempt)) = (u32::try_from(key.firing), u32::try_from(key.attempt)) else {
-        return Ok(false);
-    };
+    let firing = integer::<u32>(key.firing).map_err(|_| invalid("invalid review identity"))?;
+    let attempt = integer::<u32>(key.attempt).map_err(|_| invalid("invalid review identity"))?;
     let firing = FiringId::new(firing);
     let Some((execution, seq, state)) = decision_state(pool, project, key.run_id).await? else {
         return Ok(false);
     };
+    assert!(execution >= 0);
+    assert!(seq >= 0);
     if execution != key.execution
         || !state.awaits_decision(&Event::Admitted {
             firing: Some(firing),
@@ -428,8 +682,14 @@ pub async fn recheck(
         return Ok(false);
     }
     let label = format!("external:recheck:{execution}:{request_id}");
+    if label.len() > 256 {
+        return Err(invalid("invalid review identity"));
+    }
+    assert!(label.len() > 0);
     let body =
         serde_json::to_string(&(firing, attempt)).map_err(|_| invalid("invalid review key"))?;
+    assert!(body.len() <= limits::MAX_PAYLOAD_BYTES);
+    assert!(body.len() > 0);
     let sent = sqlx::query(
         "WITH live AS (
             SELECT shard,run_id FROM flow.run
@@ -480,6 +740,46 @@ pub async fn control(
     submit(pool, project, run, None, request_id, event).await
 }
 
+pub async fn cancel_execution(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    execution: i32,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT run_id FROM flow.run WHERE project_id = $1 AND run_id = $2",
+    )
+    .bind(project)
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    if !valid_name(project) {
+        return Err(invalid("invalid control identity"));
+    }
+    let body = encode(&Event::Cancel(Target::Root))?;
+    persist_submission(
+        pool,
+        project,
+        run,
+        Submission {
+            expected_execution: Some(execution),
+            checked_at: None,
+            request_id: "cancel-execution",
+            body: &body,
+            policy_decision: None,
+            dedicated_cancel: true,
+        },
+    )
+    .await
+}
+
+fn execution_permitted(expected: Option<i32>, actual: i32) -> bool {
+    match expected {
+        Some(expected) => fence::permits(true, expected, actual),
+        None => fence::permits(false, actual, actual),
+    }
+}
+
 async fn submit(
     pool: &PgPool,
     project: &str,
@@ -513,7 +813,17 @@ async fn submit(
         } => false,
         _ => return Err(invalid("unauthorized flow control")),
     };
+    assert!(matches!(
+        event,
+        Event::Deliver { .. }
+            | Event::Cancel(_)
+            | Event::Kill(_)
+            | Event::Routed { .. }
+            | Event::Admitted { .. }
+    ));
     let body = encode(event)?;
+    assert!(body.len() <= limits::MAX_PAYLOAD_BYTES);
+    assert!(body.len() > 0);
     if check_text
         && !results::safe(
             &serde_json::from_str(&body).map_err(|_| invalid("invalid flow control"))?,
@@ -525,11 +835,12 @@ async fn submit(
         let Some((key, ask)) = live_step(pool, project, run, i64::from(firing.get())).await? else {
             return Ok(false);
         };
+        assert!(key.run_id == run);
         if ask {
             if body.len() + 256 > limits::MAX_PAYLOAD_BYTES {
                 encode(&Event::Finished {
                     firing: *firing,
-                    attempt: key.attempt as u32,
+                    attempt: integer::<u32>(key.attempt)?,
                     outcome: Outcome::new(Status::Success, value.to_owned()),
                 })?;
             }
@@ -543,14 +854,53 @@ async fn submit(
             let Some((execution, seq, state)) = decision_state(pool, project, run).await? else {
                 return Ok(false);
             };
-            if expected_execution.is_some_and(|expected| expected != execution)
-                || !pending(state, event)
-            {
+            assert!(execution >= 0);
+            assert!(seq >= 0);
+            if !execution_permitted(expected_execution, execution) || !pending(state, event) {
                 return Ok(false);
             }
             Some((execution, seq))
         }
     };
+    persist_submission(
+        pool,
+        project,
+        run,
+        Submission {
+            expected_execution,
+            checked_at,
+            request_id,
+            body: &body,
+            policy_decision: decision_identity(event),
+            dedicated_cancel: false,
+        },
+    )
+    .await
+}
+
+struct Submission<'a> {
+    expected_execution: Option<i32>,
+    checked_at: Option<(i32, i64)>,
+    request_id: &'a str,
+    body: &'a str,
+    policy_decision: Option<DecisionIdentity>,
+    dedicated_cancel: bool,
+}
+
+async fn persist_submission(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+    submission: Submission<'_>,
+) -> Result<bool, sqlx::Error> {
+    let Submission {
+        expected_execution,
+        checked_at,
+        request_id,
+        body,
+        policy_decision,
+        dedicated_cancel,
+    } = submission;
     let mut tx = pool.begin().await?;
     let Some((execution, seq)) = sqlx::query_as::<_, (i32, i64)>(
         "SELECT r.execution, r.next_seq FROM flow.run r JOIN flow.shard s ON s.shard = r.shard
@@ -565,13 +915,19 @@ async fn submit(
     else {
         return Ok(false);
     };
-    if checked_at.is_some_and(|position| position != (execution, seq))
-        || (matches!(event, Event::Admitted { .. } | Event::Routed { .. })
-            && already_queued(&mut tx, project, run, execution, event).await?)
+    assert!(execution >= 0);
+    assert!(seq >= 0);
+    if !execution_permitted(expected_execution, execution)
+        || checked_at.is_some_and(|position| position != (execution, seq))
     {
         return Ok(false);
     }
-    let inserted = sqlx::query(
+    if let Some(decision) = policy_decision
+        && already_queued(&mut tx, project, run, execution, decision).await?
+    {
+        return Ok(false);
+    }
+    let inserted_rows = sqlx::query(
         "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
          SELECT shard, run_id, $4, $5 FROM flow.run
          WHERE run_id = $1 AND project_id = $2 AND execution = $3 AND status = 'running'
@@ -580,12 +936,17 @@ async fn submit(
     .bind(run)
     .bind(project)
     .bind(execution)
-    .bind(format!("external:control:{execution}:{request_id}"))
-    .bind(codec::pack(&body)?)
+    .bind(if dedicated_cancel {
+        format!("external:cancel:{execution}")
+    } else {
+        format!("external:control:{execution}:{request_id}")
+    })
+    .bind(codec::pack(body)?)
     .execute(&mut *tx)
     .await?
-    .rows_affected()
-        == 1;
+    .rows_affected();
+    assert!(inserted_rows <= 1);
+    let inserted = inserted_rows == 1;
     if inserted {
         sqlx::query("SELECT pg_notify('scarlett_flow', $1)")
             .bind(run.to_string())
@@ -596,6 +957,68 @@ async fn submit(
     Ok(inserted)
 }
 
+#[cfg(test)]
+mod send_tests {
+    use super::*;
+
+    #[test]
+    fn policy_dedupe_identity_preserves_kind_firing_and_attempt() -> Result<(), sqlx::Error> {
+        let admitted = Event::Admitted {
+            firing: Some(FiringId::new(1)),
+            attempt: 2,
+            decision: Admission::Admit,
+        };
+        let expected = decision_identity(&admitted);
+        assert!(expected.is_some());
+        assert!(queued_decision(&encode(&admitted)?)? == expected);
+        let blocked = Event::Admitted {
+            firing: Some(FiringId::new(1)),
+            attempt: 2,
+            decision: Admission::Block("reason".into()),
+        };
+        assert!(decision_identity(&blocked) == expected);
+        for event in [
+            Event::Routed {
+                firing: FiringId::new(1),
+                attempt: 2,
+                choices: Vec::new(),
+            },
+            Event::Admitted {
+                firing: None,
+                attempt: 2,
+                decision: Admission::Admit,
+            },
+            Event::Admitted {
+                firing: Some(FiringId::new(2)),
+                attempt: 2,
+                decision: Admission::Admit,
+            },
+            Event::Admitted {
+                firing: Some(FiringId::new(1)),
+                attempt: 3,
+                decision: Admission::Admit,
+            },
+            Event::Cancel(Target::Root),
+        ] {
+            assert!(decision_identity(&event) != expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn web_entry_futures_are_send() {
+        fn require_send<T: Send>(_: T) {}
+        let check: fn(&PgPool, PreparedCalculation) = |pool, prepared| {
+            require_send(cancel_execution(pool, "project", Uuid::nil(), 0));
+            require_send(start_yaml(pool, "project", "key", "nodes: {}", Value::Null));
+            require_send(start_calculation(pool, "project", "key", prepared));
+        };
+        let _ = check;
+    }
+}
+
 pub async fn shadow(source: &str, log: &[Record]) -> Result<State, sqlx::Error> {
-    replay(definition(source)?, log)
+    let checked = definition(source)?;
+    assert!(checked.graph().nodes.len() <= limits::MAX_GRAPH_NODES);
+    replay(checked, log)
 }

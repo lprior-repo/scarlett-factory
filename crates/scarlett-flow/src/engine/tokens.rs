@@ -1,66 +1,127 @@
 use super::*;
 
+fn valid_token(s: &State, n: NodeId, token: &Token) -> bool {
+    let graph = s.live.graph();
+    let node_known = graph.nodes.get(n.as_usize()).is_some();
+    let no_source = token.from.get() == 0;
+    let source_edge = !no_source
+        && graph
+            .edges
+            .get(token.edge.as_usize())
+            .is_some_and(|edge| edge.to == n);
+    let valid = node_known && (no_source || source_edge);
+    if valid {
+        assert!(node_known);
+        assert!(no_source || source_edge);
+    } else {
+        assert!(!node_known || (!no_source && !source_edge));
+    }
+    valid
+}
+
 fn needed(s: &State, n: NodeId) -> u32 {
     let Some(node) = s.live.graph().nodes.get(n.as_usize()) else {
+        assert!(s.live.graph().nodes.get(n.as_usize()).is_none());
         return 0;
     };
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
     match node.join {
         Join::All => s
             .slots
             .get(n.as_usize())
-            .map_or(0, |slot| slot.incoming as u32),
+            .map_or(0, |slot| u32::try_from(slot.incoming).unwrap_or(u32::MAX)),
         Join::Any => 1,
-        Join::Quorum(value) => value,
+        Join::Quorum(limit) => limit,
     }
 }
 
 fn cancelled_source(s: &State, token: &Token) -> bool {
-    if token.from.get() == 0 {
+    let no_source = token.from.get() == 0;
+    if no_source {
+        assert!(token.from.get() == 0);
         return false;
     }
+    assert!(token.from.get() >= 1);
     let Some(firing) = s.firing(token.from) else {
+        assert!(s.firing(token.from).is_none());
         return false;
     };
-    firing.cancelled
-        || s.slots
-            .get(firing.node.as_usize())
-            .is_some_and(|slot| slot.cancelled)
+    assert!(s.firing(token.from).is_some());
+    let slot_cancelled = s
+        .slots
+        .get(firing.node.as_usize())
+        .is_some_and(|slot| slot.cancelled);
+    let cancelled = firing.cancelled || slot_cancelled;
+    if cancelled {
+        assert!(firing.cancelled || slot_cancelled);
+    } else {
+        assert!(!firing.cancelled && !slot_cancelled);
+    }
+    cancelled
 }
 
 fn synthetic_cancel_ready(s: &State, n: NodeId, inputs: &[Token]) -> bool {
     let Some(node) = s.live.graph().nodes.get(n.as_usize()) else {
+        assert!(s.live.graph().nodes.get(n.as_usize()).is_none());
         return false;
     };
-    let cancelled = s.slots.get(n.as_usize()).is_some_and(|slot| slot.cancelled)
-        || inputs.iter().any(|token| cancelled_source(s, token));
-    cancelled && (!node.run_on_cancel || node.fanout.is_some())
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+    let slot_cancelled = s.slots.get(n.as_usize()).is_some_and(|slot| slot.cancelled);
+    let input_cancelled = inputs.iter().any(|token| cancelled_source(s, token));
+    let cancelled = slot_cancelled || input_cancelled;
+    let gated = !node.run_on_cancel || node.fanout.is_some();
+    if cancelled && gated {
+        assert!(cancelled);
+        assert!(gated);
+    }
+    cancelled && gated
 }
 
 fn synthetic(status: Status, output: Value) -> Outcome {
-    Outcome::new(status, output)
+    let outcome = Outcome::new(status, output);
+    assert!(matches!(
+        outcome.status,
+        Status::Success
+            | Status::PartialSuccess
+            | Status::Failure
+            | Status::TimedOut
+            | Status::Skipped
+            | Status::Cancelled
+    ));
+    assert!(outcome.status == status);
+    assert!(Rc::strong_count(&outcome.output) == 1);
+    outcome
 }
 
-fn complete_without_work(
-    s: &mut State,
-    n: NodeId,
+fn next_firing_id(s: &State) -> Option<FiringId> {
+    let next = s.firings.len().saturating_add(1);
+    u32::try_from(next).ok().map(FiringId::new)
+}
+
+struct Completion {
+    node: NodeId,
     generation: u32,
     inputs: Vec<Token>,
     cancelled: bool,
     outcome: Outcome,
-    o: &mut Out,
-) {
-    let Ok(id_value) = u32::try_from(s.firings.len().saturating_add(1)) else {
+}
+
+fn complete_without_work(s: &mut State, completion: Completion, o: &mut Out) {
+    let Completion {
+        node,
+        generation,
+        inputs,
+        cancelled,
+        outcome,
+    } = completion;
+    let Some(id) = next_firing_id(s) else {
         s.error(ErrorKind::Limit, o);
         return;
     };
-    let id = FiringId::new(id_value);
-    if s.live.graph().nodes.get(n.as_usize()).is_none() {
-        s.error(ErrorKind::UnknownFiring, o);
-        return;
-    }
+    assert!(s.live.graph().nodes.get(node.as_usize()).is_some());
     s.firings.push(Firing {
         id,
-        node: n,
+        node,
         generation,
         attempt: 1,
         inputs,
@@ -73,102 +134,84 @@ fn complete_without_work(
         outcome: None,
         groups: Vec::new(),
     });
-    state::opened(s, n);
+    state::opened(s, node);
     work::complete(s, id, outcome, o);
 }
 
-fn process_inputs(
-    s: &mut State,
-    n: NodeId,
+fn claim_slot(s: &mut State, n: NodeId, generation: u32, o: &mut Out) -> Option<(u32, bool)> {
+    let slot_index = n.as_usize();
+    let slot_len = s.slots.len();
+    let Some(slot) = s.slots.get_mut(slot_index) else {
+        s.error(ErrorKind::UnknownFiring, o);
+        return None;
+    };
+    assert!(slot_index < slot_len);
+    if slot.killed || slot.fired.contains(&generation) {
+        return None;
+    }
+    slot.fired.insert(generation);
+    Some((slot.count, slot.cancelled))
+}
+
+fn sorted_inputs(mut inputs: Vec<Token>) -> Vec<Token> {
+    let mut index = 1usize;
+    while index < inputs.len() {
+        assert!(index < inputs.len());
+        let mut previous = index;
+        while previous > 0 {
+            assert!(previous > 0);
+            let Some(left) = inputs.get(previous - 1) else {
+                break;
+            };
+            let Some(right) = inputs.get(previous) else {
+                break;
+            };
+            if left.edge <= right.edge {
+                break;
+            }
+            inputs.swap(previous - 1, previous);
+            previous = previous.saturating_sub(1);
+        }
+        index = index.saturating_add(1);
+    }
+    assert!(index == inputs.len());
+    assert!(inputs.windows(2).all(|pair| {
+        pair.first()
+            .is_some_and(|first| pair.last().is_some_and(|second| first.edge < second.edge))
+    }));
+    inputs
+}
+
+struct AdmitWithConfig {
+    node: NodeId,
     generation: u32,
     inputs: Vec<Token>,
-    forced: bool,
-    o: &mut Out,
-) {
-    let (count, cancelled_slot) = {
-        let Some(slot) = s.slots.get_mut(n.as_usize()) else {
-            s.error(ErrorKind::UnknownFiring, o);
-            return;
-        };
-        if slot.killed || slot.fired.contains(&generation) {
-            return;
-        }
-        slot.fired.insert(generation);
-        (slot.count, slot.cancelled)
-    };
-    let Some(node) = s.live.graph().nodes.get(n.as_usize()) else {
-        s.error(ErrorKind::UnknownFiring, o);
-        return;
-    };
-    let mut inputs = inputs;
-    if inputs.len() > 1 {
-        inputs.sort_by_key(|item| item.edge);
-    }
-    let cancelled = cancelled_slot || inputs.iter().any(|item| cancelled_source(s, item));
-    let cancel_completion = cancelled && (!node.run_on_cancel || node.fanout.is_some());
-    if !guards::within_budget(count, node.max_firings) {
-        if cancel_completion {
-            if !forced {
-                complete_without_work(
-                    s,
-                    n,
-                    generation,
-                    inputs,
-                    true,
-                    synthetic(Status::Cancelled, Value::Null),
-                    o,
-                );
-            }
-        } else {
-            s.error(ErrorKind::Budget, o);
-        }
-        return;
-    }
-    if let Some(slot) = s.slots.get_mut(n.as_usize()) {
-        slot.count = slot.count.saturating_add(1);
-    }
-    if cancelled && !node.run_on_cancel {
+    cancelled: bool,
+}
+
+fn admit_with_config(s: &mut State, call: AdmitWithConfig, o: &mut Out) {
+    let AdmitWithConfig {
+        node,
+        generation,
+        inputs,
+        cancelled,
+    } = call;
+    let Ok(prepared) = env::prepare(s, node, generation, &inputs, 1) else {
         complete_without_work(
             s,
-            n,
-            generation,
-            inputs,
-            true,
-            synthetic(Status::Cancelled, Value::Null),
-            o,
-        );
-        return;
-    }
-    if node.fanout.is_some() {
-        if cancelled {
-            complete_without_work(
-                s,
-                n,
+            Completion {
+                node,
                 generation,
                 inputs,
-                true,
-                synthetic(Status::Cancelled, Value::Null),
-                o,
-            );
-        } else {
-            fan::expand(s, n, generation, inputs, o);
-        }
-        return;
-    }
-    let Ok(config) = env::prepare(s, n, generation, &inputs, 1) else {
-        complete_without_work(
-            s,
-            n,
-            generation,
-            inputs,
-            cancelled,
-            synthetic(Status::Failure, Value::Null),
+                cancelled,
+                outcome: synthetic(Status::Failure, Value::Null),
+            },
             o,
         );
         s.error(ErrorKind::Evaluation, o);
         return;
     };
-    let Some(config) = config else {
+    let Some(config) = prepared else {
         let status = if cancelled {
             Status::Cancelled
         } else {
@@ -176,23 +219,54 @@ fn process_inputs(
         };
         complete_without_work(
             s,
-            n,
-            generation,
-            inputs,
-            cancelled,
-            synthetic(status, Value::Null),
+            Completion {
+                node,
+                generation,
+                inputs,
+                cancelled,
+                outcome: synthetic(status, Value::Null),
+            },
             o,
         );
         return;
     };
-    let Ok(id_value) = u32::try_from(s.firings.len().saturating_add(1)) else {
+    admit_firing(
+        s,
+        AdmitFiring {
+            node,
+            generation,
+            inputs,
+            cancelled,
+            config,
+        },
+        o,
+    );
+}
+
+struct AdmitFiring {
+    node: NodeId,
+    generation: u32,
+    inputs: Vec<Token>,
+    cancelled: bool,
+    config: Rc<Value>,
+}
+
+fn admit_firing(s: &mut State, call: AdmitFiring, o: &mut Out) {
+    let AdmitFiring {
+        node,
+        generation,
+        inputs,
+        cancelled,
+        config,
+    } = call;
+    let Some(id) = next_firing_id(s) else {
         s.error(ErrorKind::Limit, o);
         return;
     };
-    let id = FiringId::new(id_value);
+    assert!(s.live.graph().nodes.get(node.as_usize()).is_some());
     s.firings.push(Firing {
         id,
-        node: n,
+        node,
         generation,
         attempt: 1,
         inputs,
@@ -205,14 +279,266 @@ fn process_inputs(
         outcome: None,
         groups: Vec::new(),
     });
-    state::opened(s, n);
+    state::opened(s, node);
     o.commands.push(Command::Admit {
         firing: Some(id),
         attempt: 1,
     });
 }
 
+struct ProcessInputs {
+    node: NodeId,
+    generation: u32,
+    inputs: Vec<Token>,
+    forced: bool,
+}
+
+struct AdmitInputs {
+    node: NodeId,
+    generation: u32,
+    inputs: Vec<Token>,
+    cancelled: bool,
+    count: u32,
+    max_firings: u32,
+    run_on_cancel: bool,
+    fanout: bool,
+    forced: bool,
+}
+
+fn bump_count(s: &mut State, node: NodeId, max_firings: u32) {
+    if let Some(slot) = s.slots.get_mut(node.as_usize()) {
+        assert!(slot.count < max_firings);
+        slot.count = slot.count.saturating_add(1);
+        assert!(slot.count <= max_firings);
+    }
+}
+
+fn admit_inputs(s: &mut State, call: AdmitInputs, o: &mut Out) {
+    let AdmitInputs {
+        node,
+        generation,
+        inputs,
+        cancelled,
+        count,
+        max_firings,
+        run_on_cancel,
+        fanout,
+        forced,
+    } = call;
+    let cancel_completion = cancelled && (!run_on_cancel || fanout);
+    if !guards::within_budget(count, max_firings) {
+        if cancel_completion {
+            if !forced {
+                complete_without_work(
+                    s,
+                    Completion {
+                        node,
+                        generation,
+                        inputs,
+                        cancelled: true,
+                        outcome: synthetic(Status::Cancelled, Value::Null),
+                    },
+                    o,
+                );
+            }
+        } else {
+            s.error(ErrorKind::Budget, o);
+        }
+        return;
+    }
+    bump_count(s, node, max_firings);
+    if cancelled && !run_on_cancel {
+        complete_without_work(
+            s,
+            Completion {
+                node,
+                generation,
+                inputs,
+                cancelled: true,
+                outcome: synthetic(Status::Cancelled, Value::Null),
+            },
+            o,
+        );
+        return;
+    }
+    if fanout {
+        if cancelled {
+            complete_without_work(
+                s,
+                Completion {
+                    node,
+                    generation,
+                    inputs,
+                    cancelled: true,
+                    outcome: synthetic(Status::Cancelled, Value::Null),
+                },
+                o,
+            );
+        } else {
+            fan::expand(s, node, generation, inputs, o);
+        }
+        return;
+    }
+    admit_with_config(
+        s,
+        AdmitWithConfig {
+            node,
+            generation,
+            inputs,
+            cancelled,
+        },
+        o,
+    );
+}
+
+fn process_inputs(s: &mut State, call: ProcessInputs, o: &mut Out) {
+    let ProcessInputs {
+        node,
+        generation,
+        inputs,
+        forced,
+    } = call;
+    let Some((count, cancelled_slot)) = claim_slot(s, node, generation, o) else {
+        return;
+    };
+    let Some(definition) = s.live.graph().nodes.get(node.as_usize()) else {
+        s.error(ErrorKind::UnknownFiring, o);
+        return;
+    };
+    assert!(s.live.graph().nodes.get(node.as_usize()).is_some());
+    let sorted = sorted_inputs(inputs);
+    assert!(sorted.iter().all(|item| valid_token(s, node, item)));
+    let cancelled = cancelled_slot || sorted.iter().any(|item| cancelled_source(s, item));
+    admit_inputs(
+        s,
+        AdmitInputs {
+            node,
+            generation,
+            inputs: sorted,
+            cancelled,
+            count,
+            max_firings: definition.max_firings,
+            run_on_cancel: definition.run_on_cancel,
+            fanout: definition.fanout.is_some(),
+            forced,
+        },
+        o,
+    );
+}
+
+fn park(s: &mut State, n: NodeId, generation: u32) {
+    let present = s
+        .parked
+        .iter()
+        .any(|(node, generation0)| *node == n && *generation0 == generation);
+    if !present {
+        s.parked.push_back((n, generation));
+    }
+}
+
+fn unpark(s: &mut State, n: NodeId, generation: u32) {
+    let Some(index) = s
+        .parked
+        .iter()
+        .position(|(node, generation0)| *node == n && *generation0 == generation)
+    else {
+        return;
+    };
+    assert!(index < s.parked.len());
+    assert!(s.parked.get(index).is_some());
+    s.parked.remove(index);
+}
+
+fn process_immediate(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
+    assert!(valid_token(s, n, &token));
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+    let generation = token.generation;
+    let forced = token.from.get() == 0;
+    let bypass_permit = synthetic_cancel_ready(s, n, std::slice::from_ref(&token));
+    if !bypass_permit && !fan::permit(s, n) {
+        let inputs = s.single_input(token);
+        let Some(slot) = s.slots.get_mut(n.as_usize()) else {
+            s.error(ErrorKind::UnknownFiring, o);
+            return;
+        };
+        slot.pending.insert(generation, inputs);
+        park(s, n, generation);
+        return;
+    }
+    let inputs = s.single_input(token);
+    assert!(inputs.iter().all(|item| valid_token(s, n, item)));
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+    process_inputs(
+        s,
+        ProcessInputs {
+            node: n,
+            generation,
+            inputs,
+            forced,
+        },
+        o,
+    );
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+}
+
+fn process_pending(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
+    let generation = token.generation;
+    let forced = token.from.get() == 0;
+    let need = needed(s, n);
+    let can_fire = {
+        let Some(slot) = s.slots.get_mut(n.as_usize()) else {
+            s.error(ErrorKind::UnknownFiring, o);
+            return;
+        };
+        let pending = slot.pending.entry(generation).or_default();
+        pending.push(token);
+        guards::may_fire(
+            false,
+            forced,
+            u32::try_from(pending.len()).unwrap_or(u32::MAX),
+            need,
+        )
+    };
+    if !can_fire {
+        return;
+    }
+    let bypass_permit = s
+        .slots
+        .get(n.as_usize())
+        .and_then(|slot| slot.pending.get(&generation))
+        .is_some_and(|inputs| synthetic_cancel_ready(s, n, inputs));
+    if !bypass_permit && !fan::permit(s, n) {
+        park(s, n, generation);
+        return;
+    }
+    let Some(slot) = s.slots.get_mut(n.as_usize()) else {
+        s.error(ErrorKind::UnknownFiring, o);
+        return;
+    };
+    let Some(inputs) = slot.pending.remove(&generation) else {
+        return;
+    };
+    assert!(inputs.iter().all(|item| valid_token(s, n, item)));
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+    unpark(s, n, generation);
+    process_inputs(
+        s,
+        ProcessInputs {
+            node: n,
+            generation,
+            inputs,
+            forced,
+        },
+        o,
+    );
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+}
+
 fn process(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
+    assert!(valid_token(s, n, &token));
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
     if !s.live.active(n) {
         return;
     }
@@ -234,75 +560,22 @@ fn process(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
         pending.is_none_or(Vec::is_empty) && (forced || need <= 1)
     };
     if immediate {
-        let bypass_permit = synthetic_cancel_ready(s, n, std::slice::from_ref(&token));
-        if !bypass_permit && !fan::permit(s, n) {
-            let inputs = s.single_input(token);
-            let Some(slot) = s.slots.get_mut(n.as_usize()) else {
-                s.error(ErrorKind::UnknownFiring, o);
-                return;
-            };
-            slot.pending.insert(generation, inputs);
-            if !s
-                .parked
-                .iter()
-                .any(|(node, generation0)| *node == n && *generation0 == generation)
-            {
-                s.parked.push_back((n, generation));
-            }
-            return;
-        }
-        let inputs = s.single_input(token);
-        process_inputs(s, n, generation, inputs, forced, o);
+        process_immediate(s, n, token, o);
         return;
     }
-    let can_fire = {
-        let Some(slot) = s.slots.get_mut(n.as_usize()) else {
-            s.error(ErrorKind::UnknownFiring, o);
-            return;
-        };
-        let pending = slot.pending.entry(generation).or_default();
-        pending.push(token);
-        guards::may_fire(false, forced, pending.len() as u32, need)
-    };
-    if !can_fire {
-        return;
-    }
-    let bypass_permit = s
-        .slots
-        .get(n.as_usize())
-        .and_then(|slot| slot.pending.get(&generation))
-        .is_some_and(|inputs| synthetic_cancel_ready(s, n, inputs));
-    if !bypass_permit && !fan::permit(s, n) {
-        if !s
-            .parked
-            .iter()
-            .any(|(node, generation0)| *node == n && *generation0 == generation)
-        {
-            s.parked.push_back((n, generation));
-        }
-        return;
-    }
-    let Some(slot) = s.slots.get_mut(n.as_usize()) else {
-        s.error(ErrorKind::UnknownFiring, o);
-        return;
-    };
-    let Some(inputs) = slot.pending.remove(&generation) else {
-        return;
-    };
-    if let Some(index) = s
-        .parked
-        .iter()
-        .position(|(node, generation0)| *node == n && *generation0 == generation)
-    {
-        s.parked.remove(index);
-    }
-    process_inputs(s, n, generation, inputs, forced, o);
+    process_pending(s, n, token, o);
 }
+
 pub(super) fn arrive(s: &mut State, n: NodeId, token: Token, o: &mut Out) {
+    assert!(valid_token(s, n, &token));
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
     process(s, n, token, o);
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
 }
 
 pub(super) fn resume(s: &mut State, n: NodeId, generation: u32, o: &mut Out) {
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
     let inputs = {
         let Some(slot) = s.slots.get_mut(n.as_usize()) else {
             return;
@@ -312,7 +585,15 @@ pub(super) fn resume(s: &mut State, n: NodeId, generation: u32, o: &mut Out) {
         };
         inputs
     };
+    assert!(inputs.iter().all(|item| valid_token(s, n, item)));
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
+    let count = inputs.len();
+    let mut processed = 0usize;
     for token in inputs {
         process(s, n, token, o);
+        processed = processed.saturating_add(1);
+        assert!(processed <= count);
     }
+    assert!(processed == count);
+    assert!(s.live.graph().nodes.get(n.as_usize()).is_some());
 }

@@ -78,6 +78,8 @@ fn graph() -> Graph {
         "missing": "${{ nodes[\"build#9\"].output.value }}"
     }));
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![build, collect],
         edges: vec![edge(0, 0, 1)],
         scopes: vec![Scope::default()],

@@ -27,6 +27,8 @@ pub struct FaultSchedule {
 impl FaultSchedule {
     pub fn new(mut faults: Vec<Fault>) -> Self {
         faults.sort_by_key(|fault| fault.step);
+        assert!(faults.windows(2).all(|pair| pair[0].step <= pair[1].step));
+        assert!(faults.iter().all(|fault| fault.step < u64::MAX));
         Self { faults }
     }
 
@@ -71,21 +73,29 @@ impl Simulation {
         self.draws
     }
 
-    pub fn next(&mut self) -> u64 {
+    pub fn draw_next(&mut self) -> u64 {
+        let prior_state = self.state;
+        let prior_draws = self.draws;
         self.draws = self.draws.saturating_add(1);
         self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut value = self.state;
         value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        value ^ (value >> 31)
+        let drawn = value ^ (value >> 31);
+        assert!(self.state != prior_state);
+        assert!(self.draws > prior_draws);
+        drawn
     }
 
     pub fn choose(&mut self, limit: u32) -> Option<u32> {
         if limit == 0 {
             return None;
         }
-        let product = u128::from(self.next()).wrapping_mul(u128::from(limit));
-        u32::try_from(product >> 64).ok()
+        let product = u128::from(self.draw_next()).wrapping_mul(u128::from(limit));
+        let picked = u32::try_from(product >> 64).ok()?;
+        assert!(picked < limit);
+        assert!(picked != u32::MAX);
+        Some(picked)
     }
 
     pub fn fault_schedule(&mut self, count: u64, kinds: &[FaultKind]) -> Option<FaultSchedule> {
@@ -93,17 +103,25 @@ impl Simulation {
         if kinds.is_empty() || count > MAX_STEPS {
             return None;
         }
-        let mut faults = Vec::new();
-        faults.reserve(usize::try_from(count).ok()?.min(4096));
+        let kind_count = u32::try_from(kinds.len()).ok()?;
+        let draw_count = usize::try_from(count).ok()?;
+        let mut faults: Vec<Fault> = Vec::with_capacity(draw_count.min(4096));
         for step in 0..count {
-            let index = self.choose(u32::try_from(kinds.len()).ok()?)? as usize;
+            let kind_index = self.choose(kind_count)?;
+            assert!(kind_index < kind_count);
+            assert!(kind_index != u32::MAX);
             if self.choose(2)? == 0 {
+                let index = usize::try_from(kind_index).ok()?;
+                assert!(index < kinds.len());
+                assert!(index != kinds.len());
                 faults.push(Fault {
                     step,
                     kind: kinds[index],
                 });
             }
         }
+        assert!(faults.len() <= draw_count);
+        assert!(faults.iter().all(|fault| fault.step < count));
         Some(FaultSchedule::new(faults))
     }
 }
@@ -115,6 +133,7 @@ pub struct Trace<T> {
 
 impl<T> Trace<T> {
     pub fn new(events: Vec<T>) -> Self {
+        assert!(events.len() < usize::MAX);
         Self { events }
     }
 
@@ -127,6 +146,7 @@ impl<T> Trace<T> {
     }
 
     pub fn push(&mut self, event: T) {
+        assert!(self.events.len() < usize::MAX);
         self.events.push(event);
     }
 }
@@ -150,9 +170,14 @@ where
     F: FnMut(S, &T) -> Result<S, String>,
 {
     let mut current = state;
+    let mut visited = 0usize;
     for (index, event) in trace.iter().enumerate() {
+        assert!(index < trace.len());
+        assert!(index != trace.len());
+        visited += 1;
         current = apply(current, event).map_err(|message| ReplayMismatch { index, message })?;
     }
+    assert!(visited == trace.len());
     Ok(current)
 }
 
@@ -160,7 +185,10 @@ pub fn campaign(mut run: impl FnMut(Simulation), first: u64, count: u64) -> Resu
     if count == 0 {
         return Err("simulation count must be nonzero".to_owned());
     }
+    assert!(count < u64::MAX);
     for offset in 0..count {
+        assert!(offset < count);
+        assert!(offset != count);
         run(Simulation::new(first.wrapping_add(offset)));
     }
     Ok(())
@@ -176,9 +204,9 @@ mod tests {
         let mut first = Simulation::new(17);
         let mut repeat = Simulation::new(17);
         let mut changed = Simulation::new(18);
-        let left: Vec<_> = (0..8).map(|_| first.next()).collect();
-        let same: Vec<_> = (0..8).map(|_| repeat.next()).collect();
-        let other: Vec<_> = (0..8).map(|_| changed.next()).collect();
+        let left: Vec<_> = (0..8).map(|_| first.draw_next()).collect();
+        let same: Vec<_> = (0..8).map(|_| repeat.draw_next()).collect();
+        let other: Vec<_> = (0..8).map(|_| changed.draw_next()).collect();
         assert_eq!(left, same);
         assert_ne!(left, other);
     }

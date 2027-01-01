@@ -1,0 +1,24 @@
+version: scarlett/v1
+name: cloud-parallel
+steps:
+  - id: seed
+    set: {output: base, value: '20'}
+  - id: double
+    needs: [seed]
+    set: {output: product, value: 'nodes.seed.output * 2'}
+  - id: delta
+    needs: [seed]
+    set: {output: increment, value: '2'}
+  - id: combine
+    needs: [double, delta]
+    set: {output: answer, value: 'nodes.double.output + nodes.delta.output'}
+  - id: confirm
+    step: model
+    config:
+      model: auto
+      prompt: 'Reply with only the number in the next message, no other text.'
+      input: "${{ to_string(nodes.combine.output) }}"
+  - id: copy
+    set: {output: confirmed, value: 'nodes.confirm.output'}
+  - id: done
+    finish: {result: confirmed}

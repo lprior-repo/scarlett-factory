@@ -30,6 +30,8 @@ fn checked_graph() -> Result<scarlett_flow::CheckedGraph, String> {
     let mut doomed = Edge::new(EdgeId::new(3), NodeId::new(0), NodeId::new(4));
     doomed.rank = Some("${{ failure() }}".to_owned());
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![
             source,
             Node::new("first-a"),

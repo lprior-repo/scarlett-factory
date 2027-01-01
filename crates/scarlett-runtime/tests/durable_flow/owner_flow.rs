@@ -6,6 +6,11 @@ use serde_json::json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+mod answer;
+mod answer_deadline;
+mod cancel_execution;
+mod structured_choice;
+
 const PROJECT: &str = "owner-flow";
 
 async fn driver(
@@ -25,6 +30,46 @@ async fn driver(
     );
     assert!(owner.claim(shard).await?);
     Ok((owner, shard))
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn parallel_yaml_persists_and_replays_all_five_outputs() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let source = include_str!("../../../scarlett-flow/examples/parallel.yaml");
+    let run =
+        owner::start_yaml(pool, PROJECT, "diamond", source, json!({"approved": true})).await?;
+    let (mut owner, _) = driver(pool, run, "diamond-owner").await?;
+    for _ in 0..32 {
+        owner.tick().await?;
+        if projects::status(pool, PROJECT, run).await?.as_deref() == Some("success") {
+            break;
+        }
+    }
+    drop(owner);
+    let report = owner::inspect(pool, PROJECT, run).await?;
+    assert_eq!(report["status"], "success");
+    assert_eq!(report["result"], 42);
+    let outcomes = report["outcomes"]
+        .as_array()
+        .ok_or(sqlx::Error::RowNotFound)?;
+    assert_eq!(outcomes.len(), 5);
+    for (name, expected) in [
+        ("seed", 20),
+        ("double", 40),
+        ("delta", 2),
+        ("combine", 42),
+        ("done", 42),
+    ] {
+        let outcome = outcomes
+            .iter()
+            .find(|item| item["node"] == name)
+            .ok_or(sqlx::Error::RowNotFound)?;
+        assert_eq!(outcome["output"], expected, "{name}");
+    }
+    Ok(())
 }
 
 async fn wait_key(pool: &PgPool, run: Uuid) -> Result<StepKey, sqlx::Error> {

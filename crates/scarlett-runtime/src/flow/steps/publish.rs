@@ -26,6 +26,8 @@ impl Authorization {
         branch: Option<&str>,
         tree: Option<&str>,
     ) -> bool {
+        assert!(!self.tree.is_empty());
+        assert!(!self.message.is_empty());
         !self.project.trim().is_empty()
             && !self.repository.is_empty()
             && repository == Some(self.repository.as_str())
@@ -39,6 +41,8 @@ impl Authorization {
     }
 
     fn permits(&self, input: &StepInput) -> bool {
+        assert!(input.claim_no > 0);
+        assert!(!self.project.trim().is_empty());
         if self.key != input.key || input.claim_no != 1 || input.job.kind != Publish::NAME {
             return false;
         }
@@ -80,6 +84,8 @@ impl Publish {
         {
             return Err(Error::Protocol("invalid publication authorization".into()));
         }
+        assert!(checkout.publication_lease().is_some());
+        assert!(checkout.artifact_id().is_some());
         Ok(Self {
             pool,
             owner,
@@ -90,6 +96,8 @@ impl Publish {
     }
 
     async fn current(&self) -> bool {
+        assert!(!self.owner.is_empty());
+        assert!(!self.authorization.project.trim().is_empty());
         let key = self.authorization.key;
         let active = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (
@@ -124,6 +132,8 @@ impl Publish {
             return Err("inactive_publication");
         }
         let auth = &self.authorization;
+        assert!(auth.passed > 0);
+        assert!(!auth.repository.is_empty());
         self.checkout
             .require_receipt(&auth.tree, &auth.branch, &auth.package, auth.passed)
             .await
@@ -180,6 +190,8 @@ impl StepKind for Publish {
         if !self.authorization.permits(&input) || self.consumed.swap(true, Ordering::Relaxed) {
             return failure("unauthorized_publication");
         }
+        assert_eq!(input.claim_no, 1);
+        assert_eq!(input.job.kind, Self::NAME);
         let result = tokio::select! {
             biased;
             () = signals.kill.cancelled() => return Outcome::new(Status::Cancelled, Value::Null),

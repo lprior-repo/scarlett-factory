@@ -1,4 +1,6 @@
-use scarlett_runtime::flow::store::{inbox as inbox_store, runs, schema, shard, turn, types::*};
+use scarlett_runtime::flow::store::{
+    inbox as inbox_store, runs, schema, shard, steps, turn, types::*, workspaces,
+};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -398,5 +400,61 @@ async fn blocked_save_rejects_expired_fence_without_leaked_effects() -> Result<(
     assert_eq!(takeover.shard, owner.shard);
     assert_eq!(takeover.lease_no, owner.lease_no + 1);
     assert_eq!(takeover.owner, "takeover-owner");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn ttl_cap_rejects_30_001_and_accepts_30_000() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    schema::install(pool).await?;
+    shard::provision(pool, 1).await?;
+    assert!(shard::claim(pool, 0, "ttl-cap", &[1], 30_001).await.is_err());
+    let lease = shard::claim(pool, 0, "ttl-cap", &[1], 30_000)
+        .await?
+        .ok_or_else(|| sqlx::Error::Protocol("shard ttl cap claim missing".into()))?;
+    assert!(!shard::renew(pool, &lease, 30_001).await?);
+    assert!(shard::renew(pool, &lease, 30_000).await?);
+    assert!(steps::claim(pool, "queue", "machine-a", "ttl-cap", 30_001)
+        .await
+        .is_err());
+    assert!(steps::claim(pool, "queue", "machine-a", "ttl-cap", 30_000)
+        .await?
+        .is_none());
+    let step_claim = StepClaim {
+        key: StepKey {
+            run_id: Uuid::new_v4(),
+            execution: 0,
+            firing: 0,
+            attempt: 0,
+        },
+        claim_no: 1,
+        owner: "ttl-cap".to_owned(),
+        body: "{}".to_owned(),
+        signal: None,
+        repeat: Repeat::Safe,
+    };
+    assert!(steps::renew(pool, &step_claim, 30_001).await.is_err());
+    assert!(steps::renew(pool, &step_claim, 30_000).await?.is_none());
+    assert!(workspaces::claim(pool, "sandbox", "machine-a", "ttl-cap", 30_001)
+        .await
+        .is_err());
+    assert!(workspaces::claim(pool, "sandbox", "machine-a", "ttl-cap", 30_000)
+        .await?
+        .is_none());
+    let scope_claim = workspaces::ScopeClaim {
+        run_id: Uuid::new_v4(),
+        execution: 0,
+        scope: 0,
+        instance: 0,
+        machine: "machine-a".to_owned(),
+        owner: "ttl-cap".to_owned(),
+        claim_no: 1,
+        state: "acquiring".to_owned(),
+        sandbox_ref: None,
+    };
+    assert!(workspaces::renew(pool, &scope_claim, 30_001).await.is_err());
+    assert!(!workspaces::renew(pool, &scope_claim, 30_000).await?);
     Ok(())
 }

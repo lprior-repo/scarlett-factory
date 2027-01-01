@@ -1,10 +1,11 @@
 mod actions;
 mod definition;
+mod native;
 mod reads;
 
 use dioxus::prelude::*;
 
-use crate::{ErrorNotice, Route};
+use crate::{routes::Route, shell::ErrorNotice};
 use reads::{PAGE_SIZE, RunDetail, RunPage, run_detail, run_page, workflows};
 
 pub(super) use definition::WorkflowDefinition;
@@ -17,6 +18,7 @@ pub(super) fn Workflows() -> Element {
         main { class: "workflow-history",
             Link { to: Route::Home {}, "Back to Scarlett" }
             h1 { "Workflows" }
+            native::NativeInspector {}
             match &*catalog.read() {
                 None => rsx! { p { role: "status", "Loading workflows…" } },
                 Some(Err(error)) => rsx! { ErrorNotice { message: format!("Could not load workflows: {error}") } },

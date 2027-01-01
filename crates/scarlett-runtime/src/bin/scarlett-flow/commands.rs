@@ -24,6 +24,9 @@ use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[path = "service.rs"]
+mod service;
+
 type Result<T, E = &'static str> = std::result::Result<T, E>;
 
 #[derive(Subcommand)]
@@ -106,6 +109,11 @@ pub(crate) enum Command {
         #[arg(long)]
         records: PathBuf,
     },
+    #[command(about = "Validate a workflow file offline without a database")]
+    Validate {
+        #[arg(long)]
+        yaml: PathBuf,
+    },
     #[command(about = "Compare candidate YAML against a recorded run without dispatching any work")]
     Compare {
         #[command(flatten)]
@@ -114,6 +122,18 @@ pub(crate) enum Command {
         execution: Option<i32>,
         #[arg(long)]
         yaml: PathBuf,
+    },
+    #[command(
+        about = "Supervise owner and local noop worker on an installed, dedicated calculation database",
+        long_about = "Require an isolated, installed database for noop calculations and ask waits. Only local_lease worker jobs are claimed. Worker and heartbeat batches renew automatically. TERM/INT requests a five-second drain. On failure, restart externally against the same durable database."
+    )]
+    Service {
+        #[command(flatten)]
+        identity: Identity,
+        #[arg(long, help = "Absolute, dedicated workspace directory")]
+        root: PathBuf,
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=16), help = "Maximum concurrent steps")]
+        jobs: u8,
     },
     Serve {
         #[command(flatten)]
@@ -265,6 +285,10 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
                 .map_err(|_| "workflow replay rejected")?;
             Ok(json!({"records": state.record_count(), "finished": state.finished()}))
         }
+        Command::Validate { yaml } => {
+            let source = read(&yaml, limits::MAX_WORKFLOW_BYTES).await?;
+            validate(&source)
+        }
         Command::Compare {
             target,
             execution,
@@ -374,6 +398,11 @@ pub(crate) async fn execute(command: Command) -> Result<Value> {
         }
         Command::Cancel(args) => control(args, Event::Cancel(Target::Root)).await,
         Command::Kill(args) => control(args, Event::Kill(Target::Root)).await,
+        Command::Service {
+            identity,
+            root,
+            jobs,
+        } => service::run(identity, root, jobs).await,
         Command::Serve {
             identity,
             model_cost_microusd,
@@ -567,6 +596,62 @@ async fn read_value(path: &Path) -> Result<Value> {
     serde_json::from_str(&text).map_err(|_| "invalid JSON input")
 }
 
+fn validate(source: &str) -> Result<Value> {
+    let checked = scarlett_flow::yaml::load(source).map_err(|_| "invalid workflow file")?;
+    let graph = checked.graph();
+    Ok(json!({
+        "valid": true,
+        "nodes": graph.nodes.len(),
+        "edges": graph.edges.len(),
+        "entries": graph.entries.len(),
+        "digest": checked.digest().iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
+        "warnings": checked.warnings().iter().map(|issue| issue.code).collect::<Vec<_>>(),
+    }))
+}
+
 fn failed(_: sqlx::Error) -> &'static str {
     "flow operation failed"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALID: &str = "name: example\nnodes:\n  first:\n    run: first\n    next: second\n  second:\n    run: second\n";
+
+    #[test]
+    fn validate_accepts_a_valid_workflow() {
+        let value = validate(VALID).expect("valid workflow should validate");
+        assert_eq!(value["valid"], true);
+        assert_eq!(value["nodes"], 2);
+        assert_eq!(value["edges"], 1);
+        assert_eq!(value["entries"], 1);
+        let digest = value["digest"].as_str().expect("digest should be a string");
+        assert_eq!(digest.len(), 64, "digest: {digest}");
+        assert!(
+            digest
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()),
+            "digest must be lowercase hex: {digest}"
+        );
+    }
+
+    #[test]
+    fn validate_rejects_an_unknown_top_level_key() {
+        let source = format!("mystery: true\n{VALID}");
+        assert_eq!(validate(&source), Err("invalid workflow file"));
+    }
+
+    #[test]
+    fn validate_rejects_an_unknown_node_reference() {
+        let source = "nodes:\n  first: {run: first, next: missing}\n";
+        assert_eq!(validate(source), Err("invalid workflow file"));
+    }
+
+    #[test]
+    fn validate_digest_is_deterministic() {
+        let first = validate(VALID).expect("first validation should succeed");
+        let second = validate(VALID).expect("second validation should succeed");
+        assert_eq!(first["digest"], second["digest"]);
+    }
 }

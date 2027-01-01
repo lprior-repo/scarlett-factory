@@ -163,3 +163,34 @@ fn valid_near_cases_preserve_literal_and_field_values() {
     assert_eq!(eval("'a' + 2", &context), Ok(json!("a2")));
     assert_eq!(eval("2 + 3", &context), Ok(json!(5)));
 }
+
+#[test]
+fn prefix_not_negates_truthiness() {
+    let context = json!({"input": {"flag": true}});
+    assert_eq!(eval("not true", &context), Ok(json!(false)));
+    assert_eq!(eval("not false", &context), Ok(json!(true)));
+    assert_eq!(eval("not input.flag", &context), Ok(json!(false)));
+    assert_eq!(
+        eval("not input.flag", &json!({"input": {"flag": false}})),
+        Ok(json!(true))
+    );
+    assert_eq!(eval("not (1 == 2)", &context), Ok(json!(true)));
+    assert_eq!(eval("not(1 == 1)", &context), Ok(json!(false)));
+    assert_eq!(eval("not true == false", &context), Ok(json!(true)));
+}
+
+#[test]
+fn in_operator_checks_membership_and_substrings() {
+    let context = json!({});
+    assert_eq!(eval("2 in [1, 2]", &context), Ok(json!(true)));
+    assert_eq!(eval("3 in [1, 2]", &context), Ok(json!(false)));
+    assert_eq!(eval("'b' in ['a', 'b']", &context), Ok(json!(true)));
+    assert_eq!(eval("1 in ['1']", &context), Ok(json!(false)));
+    assert_eq!(eval("'an' in 'banana'", &context), Ok(json!(true)));
+    assert_eq!(eval("'x' in 'banana'", &context), Ok(json!(false)));
+    assert_eq!(eval("'k' in {'k': 1}", &context), Ok(json!(true)));
+    assert_eq!(eval("'z' in {'k': 1}", &context), Ok(json!(false)));
+    assert!(eval("1 in 'banana'", &context).is_err());
+    assert!(eval("1 in 42", &context).is_err());
+    assert_eq!(eval("'a' in ['a'] && true", &context), Ok(json!(true)));
+}

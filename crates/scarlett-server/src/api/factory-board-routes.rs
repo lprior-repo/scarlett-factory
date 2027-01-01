@@ -69,7 +69,7 @@ pub(super) fn mutation_error(
     body: serde_json::Value,
     headers: &HeaderMap,
 ) -> Response {
-    eprintln!("Native board {operation} failed: {error}");
+    tracing::error!("Native board {operation} failed: {error}");
     native_json(StatusCode::INTERNAL_SERVER_ERROR, body, headers)
 }
 
@@ -232,7 +232,7 @@ async fn boards_or_original(
             native_json(StatusCode::NOT_FOUND, body, request.headers())
         }
         Err(error) => {
-            eprintln!("Native board read failed: {error}");
+            tracing::error!("Native board read failed: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -295,7 +295,7 @@ async fn board_phases_or_original(
             headers,
         ),
         Err(error) => {
-            eprintln!("Native board phases failed: {error}");
+            tracing::error!("Native board phases failed: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),

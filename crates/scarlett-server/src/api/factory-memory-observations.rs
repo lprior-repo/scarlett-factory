@@ -63,6 +63,8 @@ struct History {
     limit: i64,
 }
 
+const MAX_HISTORY_OFFSET: i64 = 10_000;
+
 fn history(query: &Query) -> Result<History, &'static str> {
     let number = |field: &'static str, default| {
         value(query, field).map_or(Ok(default), |raw| raw.parse::<i64>().map_err(|_| field))
@@ -77,7 +79,7 @@ fn history(query: &Query) -> Result<History, &'static str> {
     if !(1..=100).contains(&limit) {
         return Err("limit");
     }
-    if offset < 0 {
+    if !(0..=MAX_HISTORY_OFFSET).contains(&offset) {
         return Err("offset");
     }
     Ok(History {

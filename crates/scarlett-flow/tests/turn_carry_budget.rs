@@ -21,6 +21,8 @@ fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     finish.max_firings = 2;
 
     check(Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![entry, step, finish],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

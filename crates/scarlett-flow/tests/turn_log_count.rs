@@ -22,6 +22,8 @@ fn test_graph() -> Graph {
     guarded.map = Some("${{ {mapped: output[\"値\"], greeting: run.greeting} }}".to_owned());
     let fallback = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2));
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![choose, Node::new("left"), Node::new("right")],
         edges: vec![guarded, fallback],
         scopes: vec![Scope::default()],
@@ -327,6 +329,8 @@ fn selected_bad_map_records_evaluation_and_emits_null() -> Result<(), String> {
 #[test]
 fn empty_group_route_is_accepted_without_invalid_routing() -> Result<(), String> {
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![Node::new("source"), Node::new("finish")],
         edges: vec![],
         scopes: vec![Scope::default()],

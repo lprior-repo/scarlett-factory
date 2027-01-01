@@ -187,7 +187,7 @@ pub(super) async fn handle(
         Ok(true) => sse(feed.subscribe(project)),
         Ok(false) => not_found(),
         Err(error) => {
-            eprintln!("Native Factory feed project lookup failed: {error}");
+            tracing::error!("Native Factory feed project lookup failed: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal Server Error"}),

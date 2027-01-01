@@ -37,6 +37,8 @@ fn graph() -> Result<scarlett_flow::CheckedGraph, String> {
     false_guard.when = Some("false".to_owned());
     let default = Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(1));
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![fan, exit],
         edges: vec![false_guard, default],
         scopes: vec![Scope::default()],

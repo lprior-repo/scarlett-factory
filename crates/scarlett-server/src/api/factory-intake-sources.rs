@@ -36,12 +36,12 @@ ORDER BY i.ctid, r.ctid, pr.ctid";
 
 pub(crate) async fn run_boot_source_migrations(pool: &PgPool) {
     if let Err(error) = seed_github_issue_sources(pool).await {
-        eprintln!(
+        tracing::error!(
             "[factory] Failed to select linked GitHub repositories for issue intake; retrying next boot: {error}"
         );
     }
     if let Err(error) = select_vanta_vulnerabilities(pool).await {
-        eprintln!(
+        tracing::error!(
             "[factory] Failed to select Vanta vulnerabilities for orgs syncing them; retrying next boot: {error}"
         );
     }

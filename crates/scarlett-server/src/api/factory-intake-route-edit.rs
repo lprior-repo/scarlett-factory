@@ -206,7 +206,7 @@ impl Refusal {
 }
 
 fn internal(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
-    eprintln!("Native intake rule error: {error}");
+    tracing::error!("Native intake rule error: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal Server Error"}),
@@ -344,7 +344,7 @@ async fn audit(
         metadata: json!({}),
     };
     if let Err(error) = factory_audit_write::record(pool, event, headers).await {
-        eprintln!("Native intake rule audit failed: {error}");
+        tracing::error!("Native intake rule audit failed: {error}");
     }
 }
 

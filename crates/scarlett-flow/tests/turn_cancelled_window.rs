@@ -20,6 +20,8 @@ fn checked() -> Result<scarlett_flow::CheckedGraph, String> {
     work.groups = vec![Group::first(vec![EdgeId::new(1)])];
     let done = Node::new("done");
     let graph = Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![plan, work, done],
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)),

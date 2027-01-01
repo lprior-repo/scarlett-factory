@@ -37,7 +37,6 @@ fn write_scores(dir: &Path) -> TestResult {
     )?)
 }
 
-/// A marketplace with one seller that fails the first call.
 fn marketplace(calls: Arc<AtomicUsize>) -> Router {
     Router::new()
         .route(

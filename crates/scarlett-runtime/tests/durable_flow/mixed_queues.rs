@@ -133,16 +133,16 @@ async fn one_save_keeps_wait_and_local_rows_out_of_remote_claims() -> Result<(),
     assert_eq!(takeover::recover(pool, &recovered_shard, 16).await?, 0);
 
     assert!(
-        steps::claim(pool, "wait", "machine-a", "wait-worker", 60_000)
+        steps::claim(pool, "wait", "machine-a", "wait-worker", 30_000)
             .await?
             .is_none()
     );
     assert!(
-        steps::claim(pool, "local_lease", "machine-b", "wrong-machine", 60_000)
+        steps::claim(pool, "local_lease", "machine-b", "wrong-machine", 30_000)
             .await?
             .is_none()
     );
-    let local_safe = steps::claim(pool, "local_lease", "machine-a", "local-worker", 60_000)
+    let local_safe = steps::claim(pool, "local_lease", "machine-a", "local-worker", 30_000)
         .await?
         .ok_or_else(|| {
             sqlx::Error::Protocol("recovered safe local step was not claimable".into())
@@ -150,7 +150,7 @@ async fn one_save_keeps_wait_and_local_rows_out_of_remote_claims() -> Result<(),
     assert_eq!(local_safe.key.firing, 3);
     assert_eq!(local_safe.claim_no, 1);
     assert_eq!(local_safe.repeat, Repeat::Safe);
-    let local_check = steps::claim(pool, "local_lease", "machine-a", "local-worker", 60_000)
+    let local_check = steps::claim(pool, "local_lease", "machine-a", "local-worker", 30_000)
         .await?
         .ok_or_else(|| {
             sqlx::Error::Protocol("recovered check-first local step was not claimable".into())
@@ -159,43 +159,43 @@ async fn one_save_keeps_wait_and_local_rows_out_of_remote_claims() -> Result<(),
     assert_eq!(local_check.claim_no, 1);
     assert_eq!(local_check.repeat, Repeat::CheckFirst);
     assert!(
-        steps::claim(pool, "local_lease", "machine-a", "local-worker", 60_000)
+        steps::claim(pool, "local_lease", "machine-a", "local-worker", 30_000)
             .await?
             .is_none()
     );
     assert!(
-        steps::claim(pool, "wait", "machine-a", "wait-worker", 60_000)
+        steps::claim(pool, "wait", "machine-a", "wait-worker", 30_000)
             .await?
             .is_none()
     );
 
-    let first = steps::claim(pool, "remote", "machine-a", "remote-worker", 60_000)
+    let first = steps::claim(pool, "remote", "machine-a", "remote-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("safe remote step was not claimable".into()))?;
     assert_eq!(first.key.firing, 5);
     assert_eq!(first.repeat, Repeat::Safe);
-    let second = steps::claim(pool, "remote", "machine-a", "remote-worker", 60_000)
+    let second = steps::claim(pool, "remote", "machine-a", "remote-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("check-first remote step was not claimable".into()))?;
     assert_eq!(second.key.firing, 6);
     assert_eq!(second.repeat, Repeat::CheckFirst);
     assert!(
-        steps::claim(pool, "remote", "machine-a", "remote-worker", 60_000)
+        steps::claim(pool, "remote", "machine-a", "remote-worker", 30_000)
             .await?
             .is_none()
     );
     assert!(
-        steps::claim(pool, "wait", "machine-a", "wait-worker", 60_000)
+        steps::claim(pool, "wait", "machine-a", "wait-worker", 30_000)
             .await?
             .is_none()
     );
-    let cpu = steps::claim(pool, "cpu", "machine-a", "remote-worker", 60_000)
+    let cpu = steps::claim(pool, "cpu", "machine-a", "remote-worker", 30_000)
         .await?
         .ok_or_else(|| sqlx::Error::Protocol("ordinary cpu step was not claimable".into()))?;
     assert_eq!(cpu.key.firing, 7);
     assert_eq!(cpu.repeat, Repeat::Safe);
     assert!(
-        steps::claim(pool, "local_lease", "machine-a", "local-worker", 60_000)
+        steps::claim(pool, "local_lease", "machine-a", "local-worker", 30_000)
             .await?
             .is_none()
     );
@@ -261,7 +261,7 @@ async fn local_takeover_then_five_remote_losses_and_never_uncertain() -> Result<
         "local_lease",
         "machine-a",
         "local",
-        60_000,
+        30_000,
     )
     .await?
     .ok_or_else(|| sqlx::Error::Protocol("missing local".into()))?;
@@ -278,7 +278,7 @@ async fn local_takeover_then_five_remote_losses_and_never_uncertain() -> Result<
                 "local_lease",
                 "machine-a",
                 "remote",
-                60_000,
+                30_000,
             )
             .await?
             .ok_or_else(|| sqlx::Error::Protocol("missing retry".into()))?;
@@ -286,7 +286,7 @@ async fn local_takeover_then_five_remote_losses_and_never_uncertain() -> Result<
         }
     }
     let never =
-        scarlett_runtime::flow::store::steps::claim(pool, "remote", "machine-a", "never", 60_000)
+        scarlett_runtime::flow::store::steps::claim(pool, "remote", "machine-a", "never", 30_000)
             .await?
             .ok_or_else(|| sqlx::Error::Protocol("missing never".into()))?;
     assert_eq!(never.claim_no, 1);
@@ -301,13 +301,13 @@ async fn local_takeover_then_five_remote_losses_and_never_uncertain() -> Result<
             "local_lease",
             "machine-a",
             "sixth",
-            60_000
+            30_000
         )
         .await?
         .is_none()
     );
     assert!(
-        scarlett_runtime::flow::store::steps::claim(pool, "remote", "machine-a", "sixth", 60_000)
+        scarlett_runtime::flow::store::steps::claim(pool, "remote", "machine-a", "sixth", 30_000)
             .await?
             .is_none()
     );

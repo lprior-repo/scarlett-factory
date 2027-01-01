@@ -114,7 +114,7 @@ async fn settle(pool: &PgPool, feed: &Feed, receipt: &Receipt) -> Result<bool, O
     tx.commit().await?;
     if let Some((site, filed)) = movement {
         if let Err(error) = bump_board_version(pool, LOCAL, project).await {
-            eprintln!("Native Route Again board invalidation failed: {error}");
+            tracing::error!("Native Route Again board invalidation failed: {error}");
         }
         audit_movement(pool, LOCAL, project, arrival, &site, filed).await;
     }
@@ -151,7 +151,7 @@ pub(super) async fn audit_movement(
         )
         .await
         {
-            eprintln!("Native intake transition audit failed: {error}");
+            tracing::error!("Native intake transition audit failed: {error}");
         }
     }
 }

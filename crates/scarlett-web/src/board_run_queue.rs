@@ -5,7 +5,7 @@ use js_sys::Date;
 use serde::Deserialize;
 use wasm_bindgen::JsCast;
 
-use crate::{api, board_route};
+use crate::{api, routes::board_route};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

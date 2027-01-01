@@ -15,13 +15,6 @@ serde_json = { version = "1", features = ["preserve_order"] }
 scarlett-core = { path = "../../crates/scarlett-core" }
 
 [[bin]]
-name = "transition_policy"
-path = "fuzz_targets/transition_policy.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "run_state_transition"
 path = "fuzz_targets/run_state_transition.rs"
 test = false
@@ -41,10 +34,6 @@ path = "fuzz_targets/fleet_planner.rs"
 test = false
 doc = false
 bench = false
-
-[[example]]
-name = "offline_smoke"
-path = "examples/offline_smoke.rs"
 
 [[bin]]
 name = "scores_json"

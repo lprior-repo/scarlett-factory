@@ -66,6 +66,7 @@ impl ValueStore {
         &mut self,
         value: &serde_json::Value,
     ) -> Result<crate::value::SlotCell, String> {
+        assert!(self.used <= self.max_bytes);
         let symbols = self.symbols.len();
         let lists = self.lists.len();
         let list_taints = self.list_taints.len();
@@ -98,6 +99,7 @@ impl ValueStore {
         if depth >= 256 {
             return Err("value depth limit exceeded".to_string());
         }
+        assert!(depth < 256);
         match value {
             serde_json::Value::Null => Ok(SlotValue::Null),
             serde_json::Value::Bool(v) => Ok(SlotValue::Bool(*v)),
@@ -124,25 +126,35 @@ impl ValueStore {
                 self.insert_list(values.into_boxed_slice())
                     .map(SlotValue::List)
             }
-            serde_json::Value::Object(v) => {
-                let mut fields = Vec::new();
-                fields
-                    .try_reserve(v.len())
-                    .map_err(|_| "allocation failed".to_string())?;
-                for (key, value) in v {
-                    if fields.iter().any(|field: &ObjectField| {
-                        self.symbol(field.key).ok() == Some(key.as_str())
-                    }) {
-                        return Err("duplicate object key".to_string());
-                    }
-                    let symbol = self.insert_symbol(key.as_str())?;
-                    let value = self.insert_json_depth(value, depth + 1)?;
-                    fields.push(ObjectField::clean(symbol, value));
-                }
-                self.insert_object(fields.into_boxed_slice())
-                    .map(SlotValue::Object)
-            }
+            serde_json::Value::Object(v) => self.insert_json_object(v, depth),
         }
+    }
+
+    fn insert_json_object(
+        &mut self,
+        object: &serde_json::Map<String, serde_json::Value>,
+        depth: usize,
+    ) -> Result<SlotValue, String> {
+        let mut fields = Vec::new();
+        fields
+            .try_reserve(object.len())
+            .map_err(|_| "allocation failed".to_string())?;
+        for (key, value) in object {
+            if Self::has_duplicate_key(self, &fields, key.as_str()) {
+                return Err("duplicate object key".to_string());
+            }
+            let symbol = self.insert_symbol(key.as_str())?;
+            let value = self.insert_json_depth(value, depth + 1)?;
+            fields.push(ObjectField::clean(symbol, value));
+        }
+        self.insert_object(fields.into_boxed_slice())
+            .map(SlotValue::Object)
+    }
+
+    fn has_duplicate_key(&self, fields: &[ObjectField], key: &str) -> bool {
+        fields
+            .iter()
+            .any(|field| self.symbol(field.key).ok() == Some(key))
     }
 
     pub fn to_json(&self, cell: &crate::value::SlotCell) -> Result<serde_json::Value, String> {
@@ -156,6 +168,8 @@ impl ValueStore {
             return Err("slot is empty".to_string());
         };
         let mut budget = 0usize;
+        assert!(budget == 0);
+        assert!(budget <= 262_144);
         self.to_json_value_depth(*value, Taint::Clean, 0, &mut budget)
     }
 
@@ -169,6 +183,8 @@ impl ValueStore {
         if depth >= 256 {
             return Err("value depth limit exceeded".to_string());
         }
+        assert!(depth < 256);
+        assert!(*budget <= 262_144);
         if crate::value::carries_secret(taint) {
             return Err("secret-tainted value cannot be serialized".to_string());
         }

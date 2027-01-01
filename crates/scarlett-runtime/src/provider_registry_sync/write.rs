@@ -23,13 +23,37 @@ fn sync_dir(path: &Path) -> io::Result<()> {
 }
 
 fn sync_tree_dirs(path: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            sync_tree_dirs(&entry.path())?;
+    const MAX_TREE_DEPTH: usize = 64;
+    const MAX_TREE_ENTRIES: usize = 10_000;
+    let mut stack = vec![(path.to_path_buf(), 0_usize)];
+    let mut visited = 0_usize;
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    while let Some((current, depth)) = stack.pop() {
+        visited += 1;
+        if visited > MAX_TREE_ENTRIES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "registry staging tree exceeds the entry limit",
+            ));
+        }
+        dirs.push(current.clone());
+        for entry in fs::read_dir(&current)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                if depth >= MAX_TREE_DEPTH {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "registry staging tree exceeds the depth limit",
+                    ));
+                }
+                stack.push((entry.path(), depth + 1));
+            }
         }
     }
-    sync_dir(path)
+    for dir in dirs.into_iter().rev() {
+        sync_dir(&dir)?;
+    }
+    Ok(())
 }
 
 async fn write_synced(path: &Path, content: &str) -> io::Result<()> {

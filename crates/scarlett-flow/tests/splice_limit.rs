@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 fn root(node: Node) -> Graph {
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes: vec![node],
         entries: vec![NodeId::new(0)],
         ..Graph::default()

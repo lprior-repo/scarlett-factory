@@ -1,6 +1,3 @@
-//! Bounded stress stimulus for the dispatch trial: 100 commands driven to exactly
-//! 100 completions, then 1000 further arrivals through the same kernel. The
-//! parent module documents the invariants asserted here.
 use super::{
     AGENT_IN_FLIGHT_CAP, Command, MAX_ACTIVE_SLOTS, Mismatches, RETRYABLE_CODES, Replay, Rng,
     SEED_BASE, SettlementRecord, VIRTUAL_EPOCH_MS, draw_command, replay_settlement, stage_idx,
@@ -14,40 +11,23 @@ use scarlett_core::contracts::factory_dispatch_settle::{AttemptError, Settled, s
 use scarlett_core::contracts::factory_dispatch_wake::{DispatchLoop, WakeAction};
 use serde_json::{Value, json};
 use std::time::Instant;
-
 const STRESS_COMPLETIONS: usize = 100;
 const STRESS_ARRIVALS: usize = 1000;
 const SEED_STRESS: u64 = SEED_BASE ^ 0x5757_C0DE_5AFE_0001;
-
-/// Agents driving the stress stimulus. Their combined in-flight cap (16 x 2) is
-/// twice the dispatch slot budget, so the kernel saturates and refuses grants.
 const STRESS_AGENTS: usize = 16;
-/// Scheduler-pass ceiling per phase: a stalled phase panics instead of spinning.
 const STRESS_MAX_PASSES: u64 = 200_000;
-/// Virtual-time ceiling per phase (one hour): the stimulus is bounded by construction.
 const STRESS_VIRTUAL_BUDGET_MS: i64 = 3_600_000;
-
-/// Which settlements may end a command in a stress phase.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Finals {
-    /// Only completion ends a command: a draw that would end it any other way
-    /// (supersession, terminal failure) completes it instead.
     CompletionsOnly,
-    /// Completion, supersession and terminal failure all end a command.
     Any,
 }
-
-/// Kernel state carried across both stress phases: one cycle, one wake loop,
-/// one generator and one virtual clock.
 struct StressKernel {
     cycle: Cycle,
     dispatch_loop: DispatchLoop,
     rng: Rng,
     now_ms: i64,
 }
-
-/// Accounting for one stress phase. Every grant, rejection and settlement lands
-/// in exactly one counter, so the conservation invariants are exact.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct StressCounts {
     submitted: u64,
@@ -55,18 +35,12 @@ struct StressCounts {
     completed: u64,
     superseded: u64,
     terminal_failed: u64,
-    /// Non-terminal failure re-grants.
     retries: u64,
-    /// Postponed re-grants (renewals).
     postpones: u64,
-    /// Retries whose failure advanced the delivery generation (renewals).
     delivery_generation_advances: u64,
     settle_calls: u64,
-    /// Stage passes with queued commands in which the kernel granted no slot.
     stage_rejections: u64,
-    /// Queued commands left ungranted after a pass, summed over passes.
     deferred_command_passes: u64,
-    /// Driver steps where an arrival was due but its agent was at the in-flight cap.
     cap_deferrals: u64,
     max_attempts_seen: i64,
     passes: u64,
@@ -75,12 +49,6 @@ struct StressCounts {
     replays: u64,
     mismatches: Mismatches,
 }
-
-/// Draw the settlement of one finished attempt. The mix matches the tiers: 6%
-/// failure, 2% postponement, 1% supersession, 91% completion. Under
-/// `Finals::CompletionsOnly` a draw that would end the command any other way
-/// completes it instead. A failure is `executed` half the time; only failures
-/// that did not execute advance the delivery generation.
 fn draw_settlement(rng: &mut Rng, cmd: &Command, now_ms: i64, finals: Finals) -> Replay {
     let r = rng.range(100);
     if r < 8 {
@@ -116,12 +84,6 @@ fn draw_settlement(rng: &mut Rng, cmd: &Command, now_ms: i64, finals: Finals) ->
     let outcome = DispatchOutcome::Completed;
     Replay::Outcome(outcome, cmd.attempts, settle(outcome, cmd.attempts))
 }
-
-/// Drive `cmds` through the kernel until every command is finally settled.
-/// Agents submit under the per-agent in-flight cap, queued commands compete for
-/// the kernel's slots, and each due grant settles through the real `settle` /
-/// `settle_attempt`. Retries and postponements re-queue the command; the phase
-/// ends when the last command reaches a final state and every slot is free.
 fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) -> StressCounts {
     let total = cmds.len();
     let start_ms = kernel.now_ms;
@@ -142,7 +104,6 @@ fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) 
     let mut active: Vec<(i64, u32, Pool)> = Vec::with_capacity(MAX_ACTIVE_SLOTS);
     let mut records: Vec<SettlementRecord> = Vec::with_capacity(total * 2);
     let mut finished = 0usize;
-
     kernel.dispatch_loop.start();
     loop {
         counts.passes += 1;
@@ -158,14 +119,11 @@ fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) 
         let now_ms = kernel.now_ms;
         let mut worked = false;
         let mut submitted_any = false;
-
-        // Arrivals: each agent submits while it is under its in-flight cap.
         for a in 0..STRESS_AGENTS {
             while in_flight[a] < AGENT_IN_FLIGHT_CAP
                 && agent_head[a] < agent_count[a]
                 && next_submit[a] <= now_ms
             {
-                // Agent a owns command indices a, a+STRESS_AGENTS, a+2*STRESS_AGENTS, ...
                 let k = a + agent_head[a] * STRESS_AGENTS;
                 cmds[k].submit_ms = now_ms;
                 stage_queue[stage_idx(cmds[k].stage)].push(k as u32);
@@ -182,8 +140,6 @@ fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) 
                 counts.cap_deferrals += 1;
             }
         }
-
-        // Scheduler pass: each stage claims what the kernel has capacity for.
         for &stage in STAGES.iter() {
             let si = stage_idx(stage);
             let pending = stage_queue[si].len() - stage_head[si];
@@ -217,8 +173,6 @@ fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) 
             counts.peak[1] = counts.peak[1].max(slots.interactive);
             counts.peak[2] = counts.peak[2].max(slots.bookkeeping);
         }
-
-        // Settle every grant whose virtual deadline has passed.
         let mut i = 0;
         while i < active.len() {
             let (deadline, k, pool) = active[i];
@@ -280,17 +234,13 @@ fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) 
                 lane: cmds[ki].lane,
                 replay,
             });
-            // in_flight tracks submitted-not-finally-settled; retried and
-            // postponed commands stay in flight until their final settlement.
             if ended {
                 finished += 1;
                 in_flight[agent] -= 1;
             }
             active.swap_remove(i);
         }
-
         let _again = kernel.dispatch_loop.finish_cycle();
-
         if finished == total && active.is_empty() {
             assert!(
                 !kernel.cycle.busy(),
@@ -299,8 +249,6 @@ fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) 
             kernel.dispatch_loop.stop();
             break;
         }
-
-        // Advance the virtual clock to the next deterministic event.
         let mut next_event = active.iter().fold(i64::MAX, |m, e| m.min(e.0));
         for a in 0..STRESS_AGENTS {
             if agent_head[a] < agent_count[a]
@@ -310,7 +258,6 @@ fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) 
                 next_event = next_event.min(next_submit[a]);
             }
         }
-        // Queued commands need another scheduler pass without advancing the clock.
         if (0..4).any(|si| stage_head[si] < stage_queue[si].len()) {
             next_event = next_event.min(now_ms);
         }
@@ -321,7 +268,6 @@ fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) 
         if next_event > now_ms {
             kernel.now_ms = next_event;
         } else if !worked && !submitted_any {
-            // Queued work waits on slots held by grants that finish later.
             let nearest = active.iter().fold(i64::MAX, |m, e| m.min(e.0));
             assert!(
                 nearest != i64::MAX,
@@ -334,8 +280,6 @@ fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) 
             "stress phase exceeded its virtual-time budget"
         );
     }
-
-    // Per-event decision/settlement equivalence on the recorded inputs.
     let mut mismatches: Mismatches = [0; 3];
     for rec in records.iter() {
         replay_settlement(&cmds[rec.k], rec, &mut mismatches);
@@ -345,8 +289,6 @@ fn drive_phase(kernel: &mut StressKernel, cmds: &mut [Command], finals: Finals) 
     counts.virtual_ms = kernel.now_ms - start_ms;
     counts
 }
-
-/// Conservation invariants of one finished stress phase over `commands` arrivals.
 fn assert_stress_conserved(
     label: &str,
     counts: &StressCounts,
@@ -400,7 +342,6 @@ fn assert_stress_conserved(
         "{label}: bookkeeping peak within limits"
     );
 }
-
 fn phase_json(counts: &StressCounts, commands: usize) -> Value {
     json!({
         "commands": commands,
@@ -434,8 +375,6 @@ fn phase_json(counts: &StressCounts, commands: usize) -> Value {
         },
     })
 }
-
-/// One deterministic pass of the stress stimulus; no wall-clock value enters it.
 fn stress_pass() -> Value {
     let limits = DispatchLimits::DEFAULT;
     let mut kernel = StressKernel {
@@ -444,8 +383,6 @@ fn stress_pass() -> Value {
         rng: Rng(SEED_STRESS),
         now_ms: VIRTUAL_EPOCH_MS,
     };
-
-    // Phase 1: 100 commands, every one driven to a completion.
     let mut initial: Vec<Command> = (0..STRESS_COMPLETIONS)
         .map(|k| draw_command(&mut kernel.rng, (k % STRESS_AGENTS) as u32))
         .collect();
@@ -465,9 +402,6 @@ fn stress_pass() -> Value {
         0,
         "completion phase: no other final state"
     );
-
-    // Phase 2: 1000 further arrivals through the same kernel, all due at once so
-    // only the per-agent in-flight cap paces their admission.
     let mut arrivals: Vec<Command> = (0..STRESS_ARRIVALS)
         .map(|k| {
             let mut cmd = draw_command(&mut kernel.rng, (k % STRESS_AGENTS) as u32);
@@ -477,7 +411,6 @@ fn stress_pass() -> Value {
         .collect();
     let second = drive_phase(&mut kernel, &mut arrivals, Finals::Any);
     assert_stress_conserved("arrival phase", &second, STRESS_ARRIVALS as u64, limits);
-
     let submitted = first.submitted + second.submitted;
     assert_eq!(
         submitted,
@@ -492,7 +425,6 @@ fn stress_pass() -> Value {
         kernel.now_ms - VIRTUAL_EPOCH_MS <= STRESS_VIRTUAL_BUDGET_MS * 2,
         "stimulus within its virtual-time budget"
     );
-
     json!({
         "seed": SEED_STRESS,
         "agents": STRESS_AGENTS,
@@ -514,11 +446,6 @@ fn stress_pass() -> Value {
         },
     })
 }
-
-/// Bounded stress stimulus: 100 commands driven to exactly 100 completions, then
-/// 1000 further arrivals injected through the same kernel, every rejection,
-/// retry, renewal and settlement accounted, invariants asserted. The stimulus
-/// runs twice and the run aborts unless both passes agree exactly.
 pub(super) fn run_stress() -> Value {
     let started = Instant::now();
     let result = stress_pass();

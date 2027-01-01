@@ -52,6 +52,8 @@ fn graph(mask: u16) -> Graph {
             .collect();
     }
     Graph {
+        params: Default::default(),
+        env: Default::default(),
         nodes,
         edges,
         scopes: vec![scarlett_flow::graph::Scope::default()],
