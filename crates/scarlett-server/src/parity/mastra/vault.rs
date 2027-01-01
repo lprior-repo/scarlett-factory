@@ -20,11 +20,12 @@ use serde_json::{Value, json};
 pub const SUBMIT_VAULT_REQUEST_PATH: &str = "/api/vault/requests/submit";
 pub const SUBMIT_VAULT_REQUEST_METHOD: &str = "POST";
 pub const SUBMIT_VAULT_REQUEST_BODY_LIMIT: usize = 4_718_592;
+pub const SCARLETT_PROJECT_HEADER: &str = "x-scarlett-project";
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct VaultCaller {
     pub org_id: String,
-    pub project_id: Option<String>,
+    pub project_id: String,
     pub environment_id: Option<String>,
     pub user_id: String,
     pub agent_id: Option<String>,
@@ -107,6 +108,7 @@ pub struct RouteMetadata {
     pub body_limit: usize,
     pub requires_auth: bool,
     pub permission: &'static str,
+    pub project_header: &'static str,
 }
 
 pub const SUBMIT_VAULT_REQUEST_ROUTE: RouteMetadata = RouteMetadata {
@@ -115,6 +117,7 @@ pub const SUBMIT_VAULT_REQUEST_ROUTE: RouteMetadata = RouteMetadata {
     body_limit: SUBMIT_VAULT_REQUEST_BODY_LIMIT,
     requires_auth: true,
     permission: "agents:execute",
+    project_header: SCARLETT_PROJECT_HEADER,
 };
 
 pub fn router<V: VaultPort>(vault: Option<Arc<V>>) -> Router {
@@ -302,10 +305,26 @@ fn validate_hosts(hosts: &[String]) -> Result<(), SubmitError> {
 
 fn belongs_to(request: &VaultCredentialRequest, caller: &VaultCaller) -> bool {
     request.org_id == caller.org_id
-        && request.project_id == caller.project_id
+        && request.project_id.as_deref() == Some(caller.project_id.as_str())
         && request.environment_id == caller.environment_id
         && request.user_id == caller.user_id
         && request.agent_id == caller.agent_id
+}
+
+fn project_header_status(headers: &HeaderMap, caller: &VaultCaller) -> Result<(), StatusCode> {
+    let Some(value) = headers.get(SCARLETT_PROJECT_HEADER) else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    let Ok(project_id) = value.to_str() else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    if project_id.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if project_id != caller.project_id {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(())
 }
 
 async fn submit<V: VaultPort>(State(state): State<VaultState<V>>, request: Request) -> Response {
@@ -318,6 +337,14 @@ async fn submit<V: VaultPort>(State(state): State<VaultState<V>>, request: Reque
             &headers,
         );
     };
+    if let Err(status) = project_header_status(&headers, &caller) {
+        let message = if status == StatusCode::BAD_REQUEST {
+            "X-Scarlett-Project header is required"
+        } else {
+            "Credential request not found"
+        };
+        return response_error(status, message, &headers);
+    }
     let Some(vault) = state.vault else {
         return response_error(
             StatusCode::NOT_FOUND,

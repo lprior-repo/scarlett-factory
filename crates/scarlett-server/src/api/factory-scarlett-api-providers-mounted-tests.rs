@@ -370,32 +370,6 @@ async fn mounted_configured_provider_status_and_updates_require_native_authoriza
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"items":{}}));
 
-    let (status, body) = send_json(
-        &router,
-        Method::POST,
-        "/api/tool-providers/sample-tools/connection-status",
-        json!({"items":[{"connectionId":"status-local","toolkit":"sample","note":"ignored"}],"extra":true}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body,
-        json!({"items":{"status-local":{"connected":true}}})
-    );
-
-    let (status, body) = send_json(
-        &router,
-        Method::POST,
-        "/api/tool-providers/sample-tools/authorize",
-        json!({"toolkit":"not-registered","ignored":"value"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body,
-        json!({"error":"Tool provider sample-tools does not support toolkit not-registered"})
-    );
-
     fixture["toolProviders"]["sample-tools"]["capabilities"]["batchConnectionStatus"] =
         json!(false);
     tokio::fs::write(

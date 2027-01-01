@@ -322,6 +322,13 @@ fn provider_body_issues(body: &Value, authorize: bool, connection_status: bool) 
                             issues.push(issue);
                         }
                     }
+                    issues.extend(
+                        item.keys()
+                            .filter(|key| !["connectionId", "toolkit"].contains(&key.as_str()))
+                            .map(|key| {
+                                field_issue(&format!("items.{index}.{key}"), "Unrecognized key")
+                            }),
+                    );
                 }
             }
             value => issues.push(field_issue(
@@ -340,6 +347,26 @@ fn provider_body_issues(body: &Value, authorize: bool, connection_status: bool) 
             _ => issues.push(field_issue("label", "Invalid input")),
         }
     }
+    let allowed = if authorize {
+        &[
+            "toolkit",
+            "connectionId",
+            "toolName",
+            "config",
+            "label",
+            "scope",
+        ][..]
+    } else if connection_status {
+        &["items"][..]
+    } else {
+        &["label"][..]
+    };
+    issues.extend(
+        object
+            .keys()
+            .filter(|key| !allowed.contains(&key.as_str()))
+            .map(|key| field_issue(key, "Unrecognized key")),
+    );
     issues
 }
 

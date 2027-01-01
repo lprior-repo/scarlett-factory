@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use axum::{
     body::Body,
-    http::{Request, StatusCode},
+    http::{HeaderValue, Request, StatusCode},
 };
 use chrono::{Duration, Utc};
 use http_body_util::BodyExt;
@@ -60,7 +60,7 @@ impl VaultPort for FakeVault {
 fn caller() -> VaultCaller {
     VaultCaller {
         org_id: "o".to_owned(),
-        project_id: Some("p".to_owned()),
+        project_id: "p".to_owned(),
         environment_id: Some("e".to_owned()),
         user_id: "u".to_owned(),
         agent_id: Some("a".to_owned()),
@@ -106,6 +106,9 @@ async fn call(
         .body(Body::from(payload))
         .expect("request");
     if let Some(caller) = caller {
+        if let Ok(value) = HeaderValue::from_str(&caller.project_id) {
+            request.headers_mut().insert(SCARLETT_PROJECT_HEADER, value);
+        }
         request.extensions_mut().insert(caller);
     }
     let response = router(vault).oneshot(request).await.expect("response");
@@ -156,7 +159,7 @@ async fn foreign_caller_and_forged_ticket_are_not_found() {
     let (status, _) = call(Some(vault.clone()), Some(foreign), body(Value::Null)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let mut other_project = caller();
-    other_project.project_id = Some("other".to_owned());
+    other_project.project_id = "other".to_owned();
     let (status, _) = call(
         Some(vault.clone()),
         Some(other_project),
@@ -167,6 +170,57 @@ async fn foreign_caller_and_forged_ticket_are_not_found() {
     let forged = json!({"ticket": "a.b.c", "values": values()}).to_string();
     let (status, json) = call(Some(vault.clone()), Some(caller()), forged).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json, json!({"error": "Credential request not found"}));
+    assert!(vault.grants.lock().expect("grants lock").is_empty());
+}
+#[tokio::test]
+async fn requires_project_header() {
+    let vault = Arc::new(FakeVault::new(request()));
+    let mut request = Request::post(SUBMIT_VAULT_REQUEST_PATH)
+        .header("content-type", "application/json")
+        .body(Body::from(body(Value::Null)))
+        .expect("request");
+    request.extensions_mut().insert(caller());
+    let response = router(Some(vault.clone()))
+        .oneshot(request)
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).expect("JSON error");
+    assert_eq!(
+        json,
+        json!({"error": "X-Scarlett-Project header is required"})
+    );
+    assert!(vault.grants.lock().expect("grants lock").is_empty());
+}
+
+#[tokio::test]
+async fn rejects_foreign_project_header() {
+    let vault = Arc::new(FakeVault::new(request()));
+    let mut request = Request::post(SUBMIT_VAULT_REQUEST_PATH)
+        .header("content-type", "application/json")
+        .header(SCARLETT_PROJECT_HEADER, "other")
+        .body(Body::from(body(Value::Null)))
+        .expect("request");
+    request.extensions_mut().insert(caller());
+    let response = router(Some(vault.clone()))
+        .oneshot(request)
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).expect("JSON error");
     assert_eq!(json, json!({"error": "Credential request not found"}));
     assert!(vault.grants.lock().expect("grants lock").is_empty());
 }
@@ -278,4 +332,8 @@ fn route_metadata_matches_upstream() {
     assert_eq!(SUBMIT_VAULT_REQUEST_ROUTE.path, "/api/vault/requests/submit");
     assert!(SUBMIT_VAULT_REQUEST_ROUTE.requires_auth);
     assert_eq!(SUBMIT_VAULT_REQUEST_ROUTE.permission, "agents:execute");
+    assert_eq!(
+        SUBMIT_VAULT_REQUEST_ROUTE.project_header,
+        SCARLETT_PROJECT_HEADER
+    );
 }
