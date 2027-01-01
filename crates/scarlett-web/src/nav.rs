@@ -1,3 +1,5 @@
+use crate::api::{ApiError, Features};
+use crate::features::{Availability, Feature, availability};
 use crate::routes::Route;
 use crate::ui::Icon;
 
@@ -36,22 +38,22 @@ impl Group {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Gate {
     Always,
-    Knowledge,
+    Feature(Feature),
     WorkBoard,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) struct Available {
-    pub knowledge: bool,
-    pub work_board: bool,
-}
-
 impl Gate {
-    pub(crate) const fn allows(self, available: Available) -> bool {
+    pub(crate) fn allows(
+        self,
+        work_board: bool,
+        flags: &Option<Result<Features, ApiError>>,
+    ) -> bool {
         match self {
             Self::Always => true,
-            Self::Knowledge => available.knowledge,
-            Self::WorkBoard => available.work_board,
+            Self::Feature(feature) => {
+                matches!(availability(flags, feature), Availability::Enabled)
+            }
+            Self::WorkBoard => work_board,
         }
     }
 }
@@ -166,7 +168,7 @@ pub(crate) static NAV: &[NavEntry] = &[
                 |project_id| Route::Knowledge { project_id },
                 |route| matches!(route, Route::Knowledge { .. }),
             ),
-            Gate::Knowledge,
+            Gate::Feature(Feature::Knowledge),
         ),
         "Go to Knowledge",
         |project_id| Route::Knowledge { project_id },

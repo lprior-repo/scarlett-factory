@@ -1,13 +1,19 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use super::board_read;
 use super::cards::Card;
 use super::transport::{ApiError, PROJECTS, board_path, decode, get, post, project_path};
 use gloo_net::http::{Method, RequestBuilder};
 
-#[derive(Deserialize)]
-pub(crate) struct Features {
-    pub knowledge: bool,
+#[derive(Deserialize, PartialEq)]
+#[serde(transparent)]
+pub(crate) struct Features(BTreeMap<String, bool>);
+
+impl Features {
+    pub(crate) fn enabled(&self, key: &str) -> bool {
+        self.0.get(key).copied().unwrap_or(false)
+    }
 }
 
 pub(crate) async fn features() -> Result<Features, ApiError> {
