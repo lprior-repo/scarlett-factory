@@ -398,6 +398,14 @@ impl DurablePromiseStore {
             .await
     }
 
+    pub async fn resolve_awakeable(
+        &self,
+        id: AwakeableId,
+        value: Value,
+    ) -> Result<bool, PromiseError> {
+        self.resolve(id, value).await
+    }
+
     pub async fn reject(
         &self,
         id: AwakeableId,
@@ -409,6 +417,14 @@ impl DurablePromiseStore {
             Completion::Rejected(reason.into()),
         )
         .await
+    }
+
+    pub async fn reject_awakeable(
+        &self,
+        id: AwakeableId,
+        reason: impl Into<String>,
+    ) -> Result<bool, PromiseError> {
+        self.reject(id, reason).await
     }
 
     pub async fn resolve_promise(

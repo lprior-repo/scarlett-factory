@@ -34,6 +34,8 @@ pub mod waits;
 pub mod workspaces;
 pub mod writer;
 
+pub use awakeable::DurablePromiseStore;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
     pub boards: Vec<Board>,
