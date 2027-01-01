@@ -281,8 +281,7 @@ fn text_content(text: &str) -> Value {
 
 fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
     match source {
-        storage::Error::Denied => error(StatusCode::FORBIDDEN, headers, source.to_string()),
-        storage::Error::NotFound => branch_not_found(headers),
+        storage::Error::Denied | storage::Error::NotFound => branch_not_found(headers),
         storage::Error::Mismatch(field) => {
             body_issue(headers, field, "Does not match the previous response")
         }
