@@ -495,7 +495,6 @@ pub fn TerminalScreen(
     let mut copy_error = use_signal(|| None::<String>);
     let mut copied = use_signal(|| None::<&'static str>);
     let api = registration.terminal.clone();
-    let id = run_id.clone();
     let selected_project = project_id.or_else(|| registration.project_id.clone());
     let mut generation = use_signal(|| 0_u64);
     let reactive_project = selected_project.clone();
@@ -508,6 +507,8 @@ pub fn TerminalScreen(
             *generation
         };
         let api = api.clone();
+        let project_id = reactive_project.clone();
+        let id = reactive_run_id.clone();
         if let Some(socket) = active.write().take() {
             socket.0.borrow_mut().close();
         }

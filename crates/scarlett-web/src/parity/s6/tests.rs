@@ -346,19 +346,19 @@ impl api::WorkspaceApi for UnavailableWorkspace {
 fn TerminalFixture(transport: Arc<FakeTransport>, initial_project: Option<String>) -> Element {
     let selected_project = use_signal(|| initial_project.clone());
     *transport.selected_project.lock().unwrap() = Some(selected_project);
-    TerminalScreen(
-        registration(
+    TerminalScreen(terminal::TerminalScreenProps {
+        registration: registration(
             Arc::new(UnavailableSandbox),
             Arc::new(UnavailableWorkspace),
             transport,
             None,
         ),
-        selected_project.read().clone(),
-        "run-one".to_owned(),
-        None,
-        None,
-        false,
-    )
+        project_id: selected_project.read().clone(),
+        run_id: "run-one".to_owned(),
+        workflow_id: None,
+        leading: None,
+        chromeless: false,
+    })
 }
 
 fn settle(dom: &mut VirtualDom) {
