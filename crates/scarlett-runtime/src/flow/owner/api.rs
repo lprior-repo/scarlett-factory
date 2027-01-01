@@ -188,11 +188,12 @@ fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx
         return Err(invalid("invalid flow start"));
     }
     let checked = definition(source)?;
+    let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
+        .map_err(|message| invalid(&message))?;
     encode_start(checked, context)
 }
 
 fn encode_start(checked: CheckedGraph, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
-    let context = checked.graph().merge_context(&context);
     let max_executions = max_executions_u32()?;
     assert!(max_executions > 0);
     let input = encode(&Event::Started {

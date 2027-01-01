@@ -1,0 +1,3 @@
+mastra-routes:GET /logs | pending | logs | packages/server/src/server/handlers/logs.ts:34 | - | - | -
+mastra-routes:GET /logs/:runId | pending | logs | packages/server/src/server/handlers/logs.ts:69 | - | - | -
+mastra-routes:GET /logs/transports | pending | logs | packages/server/src/server/handlers/logs.ts:11 | - | - | -

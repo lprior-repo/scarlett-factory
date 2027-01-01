@@ -1,0 +1,9 @@
+mastra-reference:https://mastra.ai/reference/workspace/factory-sandbox | pending | workspace | parity/source/mastra-reference.md:442 | FactorySandbox | - | -
+mastra-reference:https://mastra.ai/reference/workspace/filesystem | pending | workspace | parity/source/mastra-reference.md:449 | WorkspaceFilesystem | - | -
+mastra-reference:https://mastra.ai/reference/workspace/local-filesystem | pending | workspace | parity/source/mastra-reference.md:443 | LocalFilesystem | - | -
+mastra-reference:https://mastra.ai/reference/workspace/local-sandbox | pending | workspace | parity/source/mastra-reference.md:444 | LocalSandbox | - | -
+mastra-reference:https://mastra.ai/reference/workspace/platform-filesystem | pending | workspace | parity/source/mastra-reference.md:445 | PlatformFilesystem | - | -
+mastra-reference:https://mastra.ai/reference/workspace/platform-sandbox | pending | workspace | parity/source/mastra-reference.md:446 | PlatformSandbox | - | -
+mastra-reference:https://mastra.ai/reference/workspace/process-manager | pending | workspace | parity/source/mastra-reference.md:447 | SandboxProcessManager | - | -
+mastra-reference:https://mastra.ai/reference/workspace/sandbox | pending | workspace | parity/source/mastra-reference.md:450 | WorkspaceSandbox | - | -
+mastra-reference:https://mastra.ai/reference/workspace/workspace-class | pending | workspace | parity/source/mastra-reference.md:448 | Workspace Class | - | -

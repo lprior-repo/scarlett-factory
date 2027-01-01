@@ -1,0 +1,10 @@
+mastra-routes:GET /auth/capabilities | pending | auth | packages/server/src/server/handlers/auth.ts:237 | - | - | -
+mastra-routes:GET /auth/me | pending | auth | packages/server/src/server/handlers/auth.ts:325 | - | - | -
+mastra-routes:GET /auth/permission-patterns | pending | auth | packages/server/src/server/handlers/auth.ts:847 | - | - | -
+mastra-routes:GET /auth/roles/:roleId/permissions | pending | auth | packages/server/src/server/handlers/auth.ts:807 | - | - | -
+mastra-routes:GET /auth/sso/callback | pending | auth | packages/server/src/server/handlers/auth.ts:452 | - | - | -
+mastra-routes:GET /auth/sso/login | pending | auth | packages/server/src/server/handlers/auth.ts:392 | - | - | -
+mastra-routes:POST /auth/credentials/sign-in | pending | auth | packages/server/src/server/handlers/auth.ts:687 | - | - | -
+mastra-routes:POST /auth/credentials/sign-up | pending | auth | packages/server/src/server/handlers/auth.ts:744 | - | - | -
+mastra-routes:POST /auth/logout | pending | auth | packages/server/src/server/handlers/auth.ts:555 | - | - | -
+mastra-routes:POST /auth/refresh | pending | auth | packages/server/src/server/handlers/auth.ts:627 | - | - | -

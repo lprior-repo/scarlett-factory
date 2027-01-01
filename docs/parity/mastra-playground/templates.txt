@@ -1,0 +1,2 @@
+mastra-playground:/templates | pending | templates | packages/playground/src/App.tsx:296 | - | - | -
+mastra-playground:/templates/:templateSlug | pending | templates | packages/playground/src/App.tsx:300 | - | - | -
