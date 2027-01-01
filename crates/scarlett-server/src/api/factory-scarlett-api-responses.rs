@@ -38,8 +38,13 @@ const PREFIX: &str = "/api/v1/responses";
 const ITEM_PREFIX: &str = "/api/v1/responses/";
 
 pub(super) async fn dispatch(request: Request, path: &str) -> Response {
+    let project_id =
+        match super::factory_scarlett_api_conversations::resolve_project(&request).await {
+            Ok(project_id) => project_id,
+            Err(response) => return response,
+        };
     if path == PREFIX && request.method() == Method::POST {
-        return create(request).await;
+        return create(request, project_id).await;
     }
     let headers = request.headers();
     let Some(id) = path
@@ -60,11 +65,6 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
         );
     };
     let caller = compose::scope(request.extensions());
-    let project_id =
-        match super::factory_scarlett_api_conversations::resolve_project(&request).await {
-            Ok(project_id) => project_id,
-            Err(response) => return response,
-        };
     let result = if request.method() == Method::GET {
         storage::get(&storage.pool, &id, caller, project_id).await
     } else {
@@ -77,12 +77,7 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     }
 }
 
-async fn create(request: Request) -> Response {
-    let project_id =
-        match super::factory_scarlett_api_conversations::resolve_project(&request).await {
-            Ok(project_id) => project_id,
-            Err(response) => return response,
-        };
+async fn create(request: Request, project_id: Uuid) -> Response {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {

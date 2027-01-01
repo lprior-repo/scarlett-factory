@@ -85,10 +85,14 @@ pub(super) async fn resolve_project(request: &Request) -> Result<Uuid, Response>
 }
 
 pub(super) async fn dispatch(request: Request, path: &str) -> Response {
+    let project_id = match resolve_project(&request).await {
+        Ok(project_id) => project_id,
+        Err(response) => return response,
+    };
     let method = request.method().clone();
     if path == PREFIX {
         return match method {
-            Method::POST => create(request).await,
+            Method::POST => create(request, project_id).await,
             _ => not_found(request.headers()),
         };
     }
@@ -105,20 +109,16 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     }
     let conversation_id = hono_param(id_segment);
     match (method, items) {
-        (Method::GET, true) => list_items(request, &conversation_id).await,
-        (Method::GET, false) => fetch_thread(request, &conversation_id).await,
-        (Method::DELETE, false) => remove_thread(request, &conversation_id).await,
+        (Method::GET, true) => list_items(request, &conversation_id, project_id).await,
+        (Method::GET, false) => fetch_thread(request, &conversation_id, project_id).await,
+        (Method::DELETE, false) => remove_thread(request, &conversation_id, project_id).await,
         _ => not_found(request.headers()),
     }
 }
 
-async fn create(request: Request) -> Response {
+async fn create(request: Request, project_id: Uuid) -> Response {
     let headers = request.headers().clone();
     let caller = context_resource(&request).map(str::to_owned);
-    let project_id = match resolve_project(&request).await {
-        Ok(project_id) => project_id,
-        Err(response) => return response,
-    };
     let Some(pool) = request
         .extensions()
         .get::<ProjectReads>()
@@ -244,12 +244,8 @@ async fn create(request: Request) -> Response {
     )
 }
 
-async fn fetch_thread(request: Request, conversation_id: &str) -> Response {
+async fn fetch_thread(request: Request, conversation_id: &str, project_id: Uuid) -> Response {
     let headers = request.headers().clone();
-    let project_id = match resolve_project(&request).await {
-        Ok(project_id) => project_id,
-        Err(response) => return response,
-    };
     let Some(pool) = request
         .extensions()
         .get::<ProjectReads>()
@@ -282,12 +278,8 @@ async fn fetch_thread(request: Request, conversation_id: &str) -> Response {
     )
 }
 
-async fn list_items(request: Request, conversation_id: &str) -> Response {
+async fn list_items(request: Request, conversation_id: &str, project_id: Uuid) -> Response {
     let headers = request.headers().clone();
-    let project_id = match resolve_project(&request).await {
-        Ok(project_id) => project_id,
-        Err(response) => return response,
-    };
     let Some(pool) = request
         .extensions()
         .get::<ProjectReads>()
@@ -408,13 +400,9 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
     super::native_raw_json(StatusCode::OK, body, &headers)
 }
 
-async fn remove_thread(request: Request, conversation_id: &str) -> Response {
+async fn remove_thread(request: Request, conversation_id: &str, project_id: Uuid) -> Response {
     let headers = request.headers().clone();
     let caller = context_resource(&request).map(str::to_owned);
-    let project_id = match resolve_project(&request).await {
-        Ok(project_id) => project_id,
-        Err(response) => return response,
-    };
     let Some(pool) = request
         .extensions()
         .get::<ProjectReads>()
