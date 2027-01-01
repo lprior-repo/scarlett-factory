@@ -1,0 +1,232 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use dioxus::core::{AttributeValue, DynamicNode, NoOpMutations, TemplateAttribute, TemplateNode};
+use dioxus::prelude::*;
+use serde_json::json;
+
+use super::editor::{EditorDraft, EditorModel, ResultView, insert_tab, numeric_column};
+use super::metrics_state::{MetricsUrlState, Period, parse_datetime, rehydrate, storage_value};
+use super::ports::*;
+use super::templates::{InsightsPlaceholder, NewInsight};
+
+fn port() -> InsightsPort {
+    InsightsPort::new(Arc::new(UnconfiguredInsightsApi))
+}
+
+#[test]
+fn registration_exposes_four_distinct_destinations() {
+    let registration = super::registration();
+    assert_eq!(registration.screens.len(), 4);
+    assert!(registration.screens.iter().any(|screen| screen.path == "/factories/:project_id/insights?:sql&:name&:query"));
+    assert!(registration.screens.iter().any(|screen| screen.path == "/factories/:project_id/observe/metrics?:period&:dateFrom&:dateTo"));
+    assert!(registration.screens.iter().any(|screen| screen.path == "/v2/factories/:project_id/metrics"));
+}
+
+#[test]
+fn editor_rejects_blank_and_unchanged_saves() {
+    let mut model = EditorModel::new(EditorDraft::default());
+    assert_eq!(model.begin_save(), Err("No changes to save".to_owned()));
+    model.draft.name = " ".to_owned();
+    assert_eq!(model.begin_save(), Err("Query name is required".to_owned()));
+    model.draft.name = "Daily failures".to_owned();
+    assert!(model.begin_save().is_ok());
+    assert!(!EditorDraft::default().can_save(false, Some(&EditorDraft::default())));
+}
+
+#[test]
+fn editor_preserves_results_and_marks_unknown_outcomes() {
+    let result = QueryResult {
+        columns: vec!["name".to_owned(), "duration".to_owned()],
+        rows: vec![vec![json!("build"), json!(2.5)]],
+        elapsed: 0.25,
+        row_count: 1,
+        rows_read: None,
+        bytes_read: None,
+    };
+    let mut model = EditorModel::new(EditorDraft::default());
+    model.finish_run(Ok(result.clone()));
+    model.begin_run().unwrap();
+    model.finish_run(Err(ApiError::transport("connection lost")));
+    assert_eq!(model.result, Some(result));
+    assert!(model.outcome_unknown);
+    assert_eq!(model.error.unwrap().message, "connection lost");
+}
+
+#[test]
+fn editor_supports_table_chart_and_tab_insertion() {
+    let result = QueryResult {
+        columns: vec!["name".to_owned(), "duration".to_owned()],
+        rows: vec![vec![json!("build"), json!(2.5)]],
+        elapsed: 0.25,
+        row_count: 1,
+        rows_read: Some(3),
+        bytes_read: Some(20),
+    };
+    assert_eq!(numeric_column(&result), Some(1));
+    assert_eq!(insert_tab("ab", 1, 1), ("a  b".to_owned(), 3));
+    assert_eq!(ResultView::default(), ResultView::Chart);
+}
+
+#[test]
+fn metrics_url_round_trips_period_dates_and_repeated_filters() {
+    let query = "period=custom&dateFrom=2027-01-01T00%3A00&dateTo=2027-01-02T00%3A00&filterEnvironment=production&filterEnvironment=staging&filterTags=a%2Bb";
+    let state = MetricsUrlState::parse(query);
+    assert_eq!(state.period, Period::Custom);
+    assert_eq!(state.filters["Environment"], vec!["production", "staging"]);
+    assert_eq!(MetricsUrlState::parse(&state.to_query()), state);
+    assert_eq!(state.timestamp(0).start, 1798761600000);
+    assert_eq!(state.timestamp(0).end, 1798848000000);
+}
+
+#[test]
+fn metrics_validation_and_storage_rehydration_are_scoped() {
+    let mut state = MetricsUrlState { period: Period::Custom, ..MetricsUrlState::default() };
+    assert_eq!(state.validation(), Some("Choose a start or end date for the custom range"));
+    state.date_from = Some("2027-01-03T00:00".to_owned());
+    state.date_to = Some("2027-01-02T00:00".to_owned());
+    assert_eq!(state.validation(), Some("The start date must be before the end date"));
+    state.date_from = Some("not-a-date".to_owned());
+    assert_eq!(state.validation(), Some("Enter valid custom range dates"));
+    state.date_from = Some("2027-01-01T00:00".to_owned());
+    state.filters.insert("Environment".to_owned(), vec!["production".to_owned()]);
+    let stored = storage_value("project-a", &state);
+    let restored = rehydrate(&MetricsUrlState::default(), Some(&stored), "project-a");
+    assert_eq!(restored.filters, state.filters);
+    assert!(!rehydrate(&MetricsUrlState::default(), Some(&stored), "project-b").has_filters());
+}
+
+#[test]
+fn datetime_parser_handles_offsets_and_rejects_invalid_dates() {
+    assert_eq!(parse_datetime("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(parse_datetime("1970-01-01T01:00:00+01:00"), Some(0));
+    assert_eq!(parse_datetime("2027-02-29T00:00"), None);
+    assert_eq!(parse_datetime("not-a-date"), None);
+}
+
+#[test]
+fn unsupported_capabilities_do_not_fall_back_to_metrics() {
+    let capabilities = StorageCapabilities {
+        observability_storage_type: Some(json!("ObservabilityStoragePostgres")),
+        capabilities: Some(CapabilityFlags { metrics: Some(false) }),
+    };
+    assert!(!capabilities.supports_metrics());
+    assert!(!capabilities.in_memory());
+}
+
+#[derive(Clone, PartialEq, Props)]
+struct EditorFixtureProps {
+    api: InsightsPort,
+}
+
+#[component]
+fn EditorFixture(props: EditorFixtureProps) -> Element {
+    rsx! { super::editor::InsightsEditor { project_id: "project-a".to_owned(), api: props.api, initial_name: None, initial_sql: None } }
+}
+
+#[derive(Clone, PartialEq, Props)]
+struct NewFixtureProps {
+    project_id: String,
+}
+
+#[component]
+fn NewFixture(props: NewFixtureProps) -> Element {
+    rsx! { NewInsight { project_id: props.project_id } }
+}
+
+#[derive(Clone, PartialEq, Props)]
+struct PlaceholderFixtureProps {
+    project_id: String,
+}
+
+#[component]
+fn PlaceholderFixture(props: PlaceholderFixtureProps) -> Element {
+    rsx! { InsightsPlaceholder { project_id: props.project_id } }
+}
+
+#[test]
+fn editor_vdom_renders_accessible_controls_and_disabled_unchanged_save() {
+    let mut dom = VirtualDom::new_with_props(EditorFixture, EditorFixtureProps { api: port() });
+    dom.rebuild(&mut NoOpMutations);
+    let (text, elements) = observe_dom(&dom);
+    let text = text.join(" ");
+    for expected in ["Insights", "Saved Queries", "History", "Run duration by workflow", "SQL AI", "Save", "Run"] {
+        assert!(text.contains(expected), "missing {expected} in {text}");
+    }
+    assert!(elements.iter().any(|element| element.get("tag").is_some_and(|tag| tag == "textarea") && element.get("aria-label").is_some_and(|label| label == "SQL query")));
+    assert!(elements.iter().any(|element| element.get("tag").is_some_and(|tag| tag == "button") && element.get("disabled").is_some_and(|disabled| disabled == "true")), "{elements:?}");
+}
+
+#[test]
+fn new_query_vdom_links_every_template_to_real_editor() {
+    let mut dom = VirtualDom::new_with_props(NewFixture, NewFixtureProps { project_id: "project/a".to_owned() });
+    dom.rebuild(&mut NoOpMutations);
+    let (text, elements) = observe_dom(&dom);
+    let text = text.join(" ");
+    for expected in ["New Query", "Start from a template", "Daily failure rate", "Top repos by activity", "Write my own report with SQL"] {
+        assert!(text.contains(expected), "missing {expected}");
+    }
+    assert!(elements.iter().any(|element| element.get("href").is_some_and(|href| href.starts_with("/factories/project%2Fa/insights?name=Daily%20failure%20rate&sql="))));
+}
+
+#[test]
+fn placeholder_vdom_links_to_local_insights() {
+    let mut dom = VirtualDom::new_with_props(PlaceholderFixture, PlaceholderFixtureProps { project_id: "project-a".to_owned() });
+    dom.rebuild(&mut NoOpMutations);
+    let (text, elements) = observe_dom(&dom);
+    let text = text.join(" ");
+    assert!(text.contains("Not available yet"));
+    assert!(text.contains("Insights is on the map but not built yet."));
+    assert!(elements.iter().any(|element| element.get("href").is_some_and(|href| href == "/factories/project-a/insights")));
+}
+
+fn observe_dom(dom: &VirtualDom) -> (Vec<String>, Vec<HashMap<String, String>>) {
+    let root = dom.base_scope().root_node();
+    let mut nodes = root.template.roots.iter().map(|node| (root, node)).collect::<Vec<_>>();
+    let mut text = Vec::new();
+    let mut elements = Vec::new();
+    while let Some((vnode, template)) = nodes.pop() {
+        match template {
+            TemplateNode::Text { text: value } => text.push((*value).to_owned()),
+            TemplateNode::Element { tag, attrs, children, .. } => {
+                let mut attributes = HashMap::new();
+                attributes.insert("tag".to_owned(), (*tag).to_owned());
+                for attribute in *attrs {
+                    match attribute {
+                        TemplateAttribute::Static { name, value, .. } => {
+                            attributes.insert((*name).to_owned(), (*value).to_owned());
+                        }
+                        TemplateAttribute::Dynamic { id } => {
+                            for attribute in vnode.dynamic_attrs.get(*id).into_iter().flatten() {
+                                let value = match &attribute.value {
+                                    AttributeValue::Text(value) => Some(value.clone()),
+                                    AttributeValue::Bool(value) => Some(value.to_string()),
+                                    _ => None,
+                                };
+                                if let Some(value) = value {
+                                    attributes.insert(attribute.name.to_owned(), value);
+                                }
+                            }
+                        }
+                    }
+                }
+                elements.push(attributes);
+                nodes.extend(children.iter().map(|child| (vnode, child)));
+            }
+            TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                DynamicNode::Text(value) => text.push(value.value.clone()),
+                DynamicNode::Placeholder(_) => {}
+                DynamicNode::Fragment(fragment) => {
+                    nodes.extend(fragment.iter().flat_map(|child| child.template.roots.iter().map(move |node| (child, node))));
+                }
+                DynamicNode::Component(component) => {
+                    if let Some(child) = component.mounted_scope(*id, vnode, dom) {
+                        let child = child.root_node();
+                        nodes.extend(child.template.roots.iter().map(|node| (child, node)));
+                    }
+                }
+            },
+        }
+    }
+    (text, elements)
+}
