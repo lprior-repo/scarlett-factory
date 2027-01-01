@@ -96,16 +96,19 @@ async fn dispatch(request: Request, next: Next) -> Response {
     }
     let limit = body_limit(request.method(), &path);
     if let Some(limit) = limit {
+        let too_large = || {
+            (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                axum::Json(json!({"error":"Request body too large"})),
+            )
+                .into_response()
+        };
         let (parts, body) = request.into_parts();
-        let bytes = match to_bytes(body, limit).await {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                return (
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    axum::Json(json!({"error":"Request body too large"})),
-                )
-                    .into_response();
-            }
+        if body.size_hint().lower() > limit as u64 {
+            return too_large();
+        }
+        let Ok(bytes) = to_bytes(body, limit).await else {
+            return too_large();
         };
         return next
             .run(Request::from_parts(parts, Body::from(bytes)))

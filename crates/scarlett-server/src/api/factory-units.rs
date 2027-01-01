@@ -244,8 +244,6 @@ mod factory_scarlett_api_agent_controller;
 mod factory_scarlett_api_agent_generate;
 #[path = "factory-scarlett-api-agent-subscribe.rs"]
 mod factory_scarlett_api_agent_subscribe;
-#[path = "factory-scarlett-api-agent-voice.rs"]
-mod factory_scarlett_api_agent_voice;
 #[path = "factory-scarlett-api-agents.rs"]
 mod factory_scarlett_api_agents;
 #[path = "factory-scarlett-api-background-tasks.rs"]

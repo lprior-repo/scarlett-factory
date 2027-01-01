@@ -116,6 +116,8 @@ mod agentstreamformats;
 mod agenttasktools;
 #[path = "factory-mounted-contracts/agentvoice.rs"]
 mod agentvoice;
+#[path = "parity/mastra/voice-tests.rs"]
+mod agentvoiceparity;
 #[path = "factory-mounted-contracts/agentworkflowmanagement.rs"]
 mod agentworkflowmanagement;
 #[path = "factory-mounted-contracts/apidiscovery.rs"]
