@@ -7,7 +7,12 @@ const SCHEMA_SQL: &str = include_str!("schema.sql");
 const RUN_STREAM_SQL: &str = include_str!("../../../../../migrations/0320-run-stream.sql");
 
 fn migrations() -> [&'static str; 4] {
-    let migrations = [SCHEMA_SQL, FLOW_AWAKEABLES_DDL, FLOW_PROMISES_DDL, RUN_STREAM_SQL];
+    let migrations = [
+        SCHEMA_SQL,
+        FLOW_AWAKEABLES_DDL,
+        FLOW_PROMISES_DDL,
+        RUN_STREAM_SQL,
+    ];
     assert!(migrations.len() == 4);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     migrations
