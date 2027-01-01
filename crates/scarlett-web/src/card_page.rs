@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::card_metadata::{CardMetadataEditor, Item};
-use crate::{ErrorNotice, api, board::board_start::StartWork};
+use crate::{api, board::board_start::StartWork, shell::ErrorNotice};
 
 #[component]
 pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
