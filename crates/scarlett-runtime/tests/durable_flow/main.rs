@@ -38,6 +38,7 @@ mod group;
 mod group_faults;
 mod history;
 mod inbox;
+mod lease_busy;
 mod limits;
 mod legacy_lowering;
 mod lineage;

@@ -1,8 +1,10 @@
+mod child;
 mod failure;
 mod harness;
 mod human;
 mod linear;
 mod loops;
 mod parallel;
+mod resume;
 mod retry;
 mod routing;
