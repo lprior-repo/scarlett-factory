@@ -450,7 +450,7 @@ pub enum Command {
 }
 
 impl Command {
-    fn user_only(&self) -> bool {
+    pub(crate) fn user_only(&self) -> bool {
         matches!(
             self,
             Self::Approve | Self::Deny { .. } | Self::Pause | Self::Unpause
@@ -558,6 +558,12 @@ pub trait ControlStore: Send + Sync + 'static {
         actor: &'a Actor,
         command: Command,
     ) -> Pin<Box<dyn Future<Output = Result<Applied, ControlError>> + Send + 'a>>;
+
+    fn timeline<'a>(
+        &'a self,
+        scope: &'a Scope,
+        id: &'a RunId,
+    ) -> Pin<Box<dyn Future<Output = Result<Timeline, ControlError>> + Send + 'a>>;
 }
 
 pub async fn execute(
@@ -620,7 +626,7 @@ pub async fn get_timeline(
     actor: &Actor,
 ) -> Result<Timeline, ControlError> {
     require_user(actor)?;
-    store.get(scope, id).await.map(|run| run.timeline)
+    store.timeline(scope, id).await
 }
 
 fn require_user(actor: &Actor) -> Result<(), ControlError> {
