@@ -1,0 +1,13 @@
+mastra-routes:DELETE /tool-providers/:providerId/connections/:connectionId | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:595 | - | - | -
+mastra-routes:GET /tool-providers | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:137 | - | - | -
+mastra-routes:GET /tool-providers/:providerId/auth-status/:authId | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:356 | - | - | -
+mastra-routes:GET /tool-providers/:providerId/connection-fields | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:563 | - | - | -
+mastra-routes:GET /tool-providers/:providerId/connections | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:415 | - | - | -
+mastra-routes:GET /tool-providers/:providerId/connections/:connectionId/usage | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:752 | - | - | -
+mastra-routes:GET /tool-providers/:providerId/health | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:813 | - | - | -
+mastra-routes:GET /tool-providers/:providerId/toolkits | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:166 | - | - | -
+mastra-routes:GET /tool-providers/:providerId/tools | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:196 | - | - | -
+mastra-routes:GET /tool-providers/:providerId/tools/:toolSlug/schema | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:229 | - | - | -
+mastra-routes:PATCH /tool-providers/:providerId/connections/:connectionId | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:687 | - | - | -
+mastra-routes:POST /tool-providers/:providerId/authorize | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:261 | - | - | -
+mastra-routes:POST /tool-providers/:providerId/connection-status | pending | tool-providers | packages/server/src/server/handlers/tool-providers.ts:384 | - | - | -
