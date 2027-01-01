@@ -323,6 +323,8 @@ mod observability_numeric_aggregate;
 mod observability_numeric_aggregate_query;
 #[path = "factory-observability-range.rs"]
 mod observability_range;
+#[path = "factory-observability-scope.rs"]
+pub(crate) mod observability_scope;
 #[path = "factory-observability-score-aggregate.rs"]
 mod observability_score_aggregate;
 #[cfg(test)]

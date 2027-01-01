@@ -12,8 +12,9 @@ use super::observability_analytics::{
 use super::observability_numeric_aggregate::{
     AggregateError, STATEMENT_TIMEOUT_SQL, finite_or_null,
 };
+use super::observability_scope::ObservabilityScope;
 use super::observability_score_filters::{
-    BASELINE_CONDITION, Bind, EXECUTION_SOURCE_PROJECTION as EXECUTION_SOURCE, Filters,
+    Bind, EXECUTION_SOURCE_PROJECTION as EXECUTION_SOURCE, Filters,
     SCORE_SOURCE_PROJECTION as SCORE_SOURCE, apply_filters, time_bound, validate_filters,
 };
 
@@ -44,7 +45,7 @@ pub(super) async fn handle(
     pool: &PgPool,
     query: Option<&str>,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Vec<u8>)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, value) = root_issue(super::factory_js_text::json_type(body.as_ref()));
@@ -61,14 +62,14 @@ pub(super) async fn handle(
         }
     };
     apply_query_fallbacks(&mut request, query);
-    if !local {
+    let Some(scope) = scope else {
         return Ok(super::observability_analytics::AdmissionReply::Complete(
             respond(
                 StatusCode::NOT_IMPLEMENTED,
                 json!({"error": DOMAIN_UNAVAILABLE}),
             ),
         ));
-    }
+    };
     let resolved = match super::observability_feedback_breakdown::resolve_group_by(
         &request.group_by,
         &GROUP_BY_COLUMNS,
@@ -90,7 +91,7 @@ pub(super) async fn handle(
             ),
         ));
     };
-    let outcome = tokio::time::timeout_at(deadline, breakdown(pool, &request, &resolved))
+    let outcome = tokio::time::timeout_at(deadline, breakdown(pool, scope, &request, &resolved))
         .await
         .map_err(|_| AggregateError::Deadline("score breakdown"))??;
     match outcome {
@@ -242,6 +243,7 @@ fn dimension_expression(key: &str) -> String {
 
 async fn breakdown(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     request: &Validated,
     resolved: &[String],
 ) -> Result<FetchOutcome, AggregateError> {
@@ -256,7 +258,7 @@ async fn breakdown(
             .execute(&mut *transaction)
             .await
             .map_err(db_error)?;
-        fetch(&mut transaction, request, resolved).await
+        fetch(&mut transaction, scope, request, resolved).await
     }
     .await;
     let finalized = transaction.rollback().await.map_err(db_error);
@@ -277,6 +279,7 @@ async fn breakdown(
 
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     request: &Validated,
     resolved: &[String],
 ) -> Result<FetchOutcome, AggregateError> {
@@ -288,8 +291,7 @@ async fn fetch(
             json!({"error": DATE_STYLE_ISSUE}),
         )));
     }
-    let mut conditions: Vec<String> =
-        vec!["kind='score'".to_owned(), BASELINE_CONDITION.to_owned()];
+    let mut conditions: Vec<String> = vec!["kind='score'".to_owned(), scope.event_predicate("")];
     let mut binds = Vec::new();
     binds.push(Bind::Text(request.scorer_id.clone()));
     conditions.push(format!("payload->>'scorerId' = ${}::text", binds.len()));

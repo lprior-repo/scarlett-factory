@@ -222,12 +222,17 @@ async fn review(
 ) -> Response {
     // Complete and release the lease even if the browser disconnects.
     let job = board.clone();
+    let project = super::observability_scope::resolve(&storage.pool, &request)
+        .await
+        .ok()
+        .and_then(|scope| scope.project_id());
     let (status, snapshot) = tokio::spawn(async move {
         let started = chrono::Utc::now();
         let result = job.review_and_record(&storage.pool).await;
         if result.0 == StatusCode::OK && super::observability_store::enabled() {
-            let write = super::observability_store::record_review(
+            let write = super::observability_store::record_review_for(
                 &storage.pool,
+                project,
                 started,
                 &result.1["certificate"],
             );

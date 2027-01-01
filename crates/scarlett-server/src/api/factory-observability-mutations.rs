@@ -11,7 +11,7 @@ use super::super::{
     factory_request_auth::resolve_request_auth,
     factory_scarlett_api_gate::DEFAULT_BODY_LIMIT,
     factory_stored_judge_runtime::StoredJudgeConfig,
-    hono_decode_component, native_json,
+    hono_decode_component, native_json, observability_scope,
     observability_signal_delete::{self, Kind},
     observability_signal_write, observability_trace_delete, observability_trace_score,
 };
@@ -47,6 +47,12 @@ impl<'a> Mutation<'a> {
         let auth = matches!(self, Self::ScoreTraces)
             .then(|| resolve_request_auth(&request).ok())
             .flatten();
+        let scope_lookup = (local
+            && matches!(
+                self,
+                Self::Delete(_) | Self::Create(_) | Self::ReplaceFeedback(_)
+            ))
+        .then(|| observability_scope::resolve(pool, &request));
         let limit = match self {
             Self::DeleteTraces => QUERY_BODY_LIMIT,
             Self::ScoreTraces => observability_trace_score::BODY_LIMIT,
@@ -54,6 +60,13 @@ impl<'a> Mutation<'a> {
         };
         let (parts, body) = request.into_parts();
         let headers = &parts.headers;
+        let scope = match scope_lookup {
+            Some(lookup) => match lookup.await {
+                Ok(scope) => Some(scope),
+                Err((status, error)) => return native_json(status, error, headers),
+            },
+            None => None,
+        };
         let Ok(bytes) = to_bytes(body, limit).await else {
             return native_json(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -67,11 +80,11 @@ impl<'a> Mutation<'a> {
         };
         let (result, failure) = match self {
             Self::Delete(kind) => (
-                observability_signal_delete::handle(pool, parsed, local, kind).await,
+                observability_signal_delete::handle(pool, parsed, scope.as_ref(), kind).await,
                 "Error deleting signals",
             ),
             Self::Create(kind) => (
-                observability_signal_write::handle(pool, parsed, local, kind, None).await,
+                observability_signal_write::handle(pool, parsed, scope.as_ref(), kind, None).await,
                 "Error saving signal",
             ),
             Self::ReplaceFeedback(raw) => {
@@ -80,7 +93,7 @@ impl<'a> Mutation<'a> {
                     observability_signal_write::handle(
                         pool,
                         parsed,
-                        local,
+                        scope.as_ref(),
                         Kind::Feedback,
                         Some(&id),
                     )

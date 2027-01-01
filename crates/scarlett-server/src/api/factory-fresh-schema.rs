@@ -245,6 +245,7 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    crate::units::observability_scope::migrate(&mut *transaction).await?;
     // A table that an older server filled after the recorded upgrade also holds old values.
     let rewritten = if renamed > 0 || !applied.iter().any(|step| step == ledger::STORED_VALUES) {
         stored_values::run(&mut transaction).await?
