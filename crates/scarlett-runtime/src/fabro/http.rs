@@ -258,10 +258,13 @@ async fn with_request_id(response: Response, request_id: String) -> Response {
     if !content_type {
         return response;
     }
-    let (parts, body) = response.into_parts();
+    let (mut parts, body) = response.into_parts();
     let bytes = match axum::body::to_bytes(body, 1 << 20).await {
         Ok(bytes) => bytes,
-        Err(_) => return Response::from_parts(parts, axum::body::Body::empty()),
+        Err(_) => {
+            parts.headers.remove(header::CONTENT_LENGTH);
+            return Response::from_parts(parts, axum::body::Body::empty());
+        }
     };
     let mut value: serde_json::Value = match serde_json::from_slice(&bytes) {
         Ok(value) => value,
@@ -314,7 +317,7 @@ where
     R: RunFacade + Clone,
     G: GithubClient + Clone,
 {
-    let project_id = match project_id(&headers) {
+    let project_id = match run_project(&headers, &id) {
         Ok(project_id) => project_id,
         Err(error) => return error_response(error),
     };
@@ -338,7 +341,7 @@ where
     R: RunFacade + Clone,
     G: GithubClient + Clone,
 {
-    let project_id = match project_id(&headers) {
+    let project_id = match run_project(&headers, &id) {
         Ok(project_id) => project_id,
         Err(error) => return error_response(error),
     };
@@ -358,7 +361,7 @@ where
     R: RunFacade + Clone,
     G: GithubClient + Clone,
 {
-    let project_id = match project_id(&headers) {
+    let project_id = match run_project(&headers, &id) {
         Ok(project_id) => project_id,
         Err(error) => return error_response(error),
     };
@@ -374,7 +377,7 @@ where
     R: RunFacade + Clone,
     G: GithubClient + Clone,
 {
-    let project_id = match project_id(&headers) {
+    let project_id = match run_project(&headers, &id) {
         Ok(project_id) => project_id,
         Err(error) => return error_response(error),
     };
@@ -390,7 +393,7 @@ where
     R: RunFacade + Clone,
     G: GithubClient + Clone,
 {
-    let project_id = match project_id(&headers) {
+    let project_id = match run_project(&headers, &id) {
         Ok(project_id) => project_id,
         Err(error) => return error_response(error),
     };
@@ -407,7 +410,7 @@ where
     R: RunFacade + Clone,
     G: GithubClient + Clone,
 {
-    let project_id = match project_id(&headers) {
+    let project_id = match run_project(&headers, &id) {
         Ok(project_id) => project_id,
         Err(error) => return error_response(error),
     };
@@ -427,7 +430,7 @@ where
     R: RunFacade + Clone,
     G: GithubClient + Clone,
 {
-    let project_id = match project_id(&headers) {
+    let project_id = match run_project(&headers, &id) {
         Ok(project_id) => project_id,
         Err(error) => return error_response(error),
     };
@@ -443,6 +446,12 @@ where
     G: GithubClient + Clone,
 {
     json_response(state.service(None).repo(&owner, &name).await)
+}
+
+fn run_project(headers: &HeaderMap, id: &str) -> Result<String, ApiError> {
+    id.parse::<ulid::Ulid>()
+        .map_err(|_| bad_request("Invalid run ID."))?;
+    project_id(headers)
 }
 
 fn project_id(headers: &HeaderMap) -> Result<String, ApiError> {

@@ -155,10 +155,10 @@ impl GithubClient for ReqwestGithubClient {
     ) -> impl Future<Output = Result<(), GithubError>> + Send {
         async move {
             let path = format!("{}/merge", Self::pull_request_path(owner, repo, number));
-            send(
-                self.request(Method::PUT, path)
-                    .json(&serde_json::json!({ "merge_method": method })),
-            )
+            send(with_json(
+                self.request(Method::PUT, path),
+                serde_json::json!({ "merge_method": method }),
+            ))
             .await?;
             Ok(())
         }
@@ -171,10 +171,10 @@ impl GithubClient for ReqwestGithubClient {
         number: u64,
     ) -> impl Future<Output = Result<(), GithubError>> + Send {
         async move {
-            send(
-                self.request(Method::PATCH, Self::pull_request_path(owner, repo, number))
-                    .json(&serde_json::json!({ "state": "closed" })),
-            )
+            send(with_json(
+                self.request(Method::PATCH, Self::pull_request_path(owner, repo, number)),
+                serde_json::json!({ "state": "closed" }),
+            ))
             .await?;
             Ok(())
         }
@@ -240,6 +240,12 @@ impl GithubPullRequest {
             mergeable: self.mergeable,
         }
     }
+}
+
+fn with_json(request: RequestBuilder, body: serde_json::Value) -> RequestBuilder {
+    request
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body.to_string())
 }
 
 async fn send(request: RequestBuilder) -> Result<Response, GithubError> {

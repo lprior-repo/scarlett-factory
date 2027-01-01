@@ -669,6 +669,36 @@ fn clone_valid(inputs: &RunPullRequestInputs) -> RunPullRequestInputs {
 }
 
 #[test]
+fn creation_origin_accepts_upstream_github_repository_urls() {
+    let valid = RunPullRequestInputs {
+        goal: String::new(),
+        base_branch: "main".to_owned(),
+        run_branch: "fabro/run".to_owned(),
+        final_git_sha: "abc".to_owned(),
+        diff: "diff".to_owned(),
+        conclusion: Some("succeeded".to_owned()),
+        successful: true,
+        normalized_origin: "https://github.com/acme/widgets.git".to_owned(),
+    };
+    for origin in [
+        "https://github.com/acme/widgets",
+        "https://github.com/acme/widgets.git",
+        "https://github.com/acme/widgets/",
+    ] {
+        let inputs = RunPullRequestInputs {
+            normalized_origin: origin.to_owned(),
+            ..clone_valid(&valid)
+        };
+        assert!(validate_creation_inputs(&inputs, false).is_ok(), "{origin}");
+    }
+    let inputs = RunPullRequestInputs {
+        normalized_origin: "https://github.com/acme/widgets/issues".to_owned(),
+        ..clone_valid(&valid)
+    };
+    assert!(validate_creation_inputs(&inputs, false).is_err());
+}
+
+#[test]
 fn merge_method_rejects_unknown_values() {
     assert!(
         serde_json::from_value::<MergeRunPullRequestRequest>(

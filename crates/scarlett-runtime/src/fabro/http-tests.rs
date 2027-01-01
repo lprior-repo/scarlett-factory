@@ -158,6 +158,49 @@ fn request(method: &str, uri: &str, project: Option<&str>, body: Option<Value>) 
 }
 
 #[tokio::test]
+async fn malformed_run_id_is_a_bad_request_before_run_lookup() {
+    let app = app("project").await;
+    let response = app
+        .oneshot(request(
+            "GET",
+            "/api/v1/runs/not-a-ulid/pull_request",
+            Some("project"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let value = body(response).await;
+    assert_eq!(value["errors"][0]["detail"], "Invalid run ID.");
+}
+
+#[tokio::test]
+async fn request_id_rewrite_replaces_stale_content_length() {
+    let mut response = error_response(ApiError {
+        status: ApiErrorKind::BadRequest,
+        code: None,
+        detail: "a considerably longer error detail than its original body".to_owned(),
+    });
+    response
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, HeaderValue::from_static("2"));
+    let request_id = "request-id".to_owned();
+    let response = with_request_id(response, request_id.clone()).await;
+    let length = response
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(length, bytes.len());
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["request_id"], request_id);
+}
+
+#[tokio::test]
 async fn project_header_is_required_and_scopes_runs() {
     let app = app("project").await;
     let response = app

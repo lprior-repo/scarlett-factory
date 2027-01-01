@@ -488,11 +488,9 @@ fn validation_error(error: CreateValidationError) -> ApiError {
             "unsupported_host",
             format!("Pull request operations support github.com only (got {host})."),
         ),
-        CreateValidationError::InvalidOrigin(detail) => {
-            (ApiErrorKind::BadRequest, "invalid_repo_origin", detail)
-        }
+        CreateValidationError::InvalidOrigin(detail) => (ApiErrorKind::BadRequest, "", detail),
     };
-    ApiError::new(status, Some(code), detail)
+    ApiError::new(status, (!code.is_empty()).then_some(code), detail)
 }
 
 fn github_mutation_error(error: GithubError, number: u64) -> ApiError {
@@ -550,15 +548,40 @@ pub fn validate_creation_inputs(
             conclusion.to_owned(),
         ));
     }
-    let origin = url::Url::parse(&inputs.normalized_origin)
-        .map_err(|error| CreateValidationError::InvalidOrigin(error.to_string()))?;
+    let origin = url::Url::parse(&inputs.normalized_origin).map_err(|error| {
+        CreateValidationError::InvalidOrigin(format!("Invalid repo origin URL: {error}"))
+    })?;
     match origin.host_str() {
-        Some("github.com") => Ok(()),
+        Some("github.com") => validate_github_origin_path(&inputs.normalized_origin),
         Some(host) => Err(CreateValidationError::UnsupportedHost(host.to_owned())),
         None => Err(CreateValidationError::InvalidOrigin(
             "Invalid repo origin URL: missing host".to_owned(),
         )),
     }
+}
+
+fn validate_github_origin_path(raw_url: &str) -> Result<(), CreateValidationError> {
+    let invalid = || {
+        CreateValidationError::InvalidOrigin(
+            "Not a GitHub HTTPS URL identifying one repository".to_owned(),
+        )
+    };
+    let https = raw_url.strip_prefix("https://").ok_or_else(invalid)?;
+    let without_credentials = https
+        .split_once('@')
+        .map_or(https, |(_, after_credentials)| after_credentials);
+    let path = without_credentials
+        .strip_prefix("github.com/")
+        .ok_or_else(invalid)?
+        .trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let mut segments = path.split('/');
+    let owner = segments.next().filter(|segment| !segment.is_empty());
+    let repo = segments.next().filter(|segment| !segment.is_empty());
+    if owner.is_none() || repo.is_none() || segments.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
