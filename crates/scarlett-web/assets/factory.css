@@ -11,6 +11,7 @@
   --muted: light-dark(#585b74, #a4aac3);
   --rule: light-dark(#dde0ed, #292c40);
   --stroke: light-dark(#c7cbdf, #393d55);
+  --control-stroke: light-dark(#8287a2, #666c8d);
   --accent: light-dark(#5923d6, #bc9aff);
   --selected: color-mix(in srgb, var(--accent) 14%, var(--panel));
   --primary: light-dark(#6322ea, #7132f5);
@@ -51,7 +52,7 @@ button, input, select, textarea {
   max-width: 100%;
   font: inherit;
   border-radius: var(--radius);
-  border: 1px solid var(--stroke);
+  border: 1px solid var(--control-stroke);
   color: var(--text);
   background: var(--panel);
   padding: .45rem var(--md);
