@@ -12,7 +12,7 @@ pub(crate) struct Features(BTreeMap<String, bool>);
 
 impl Features {
     pub(crate) fn enabled(&self, key: &str) -> bool {
-        self.0.get(key).copied().unwrap_or(false)
+        self.0.get(key) == Some(&true)
     }
 }
 
