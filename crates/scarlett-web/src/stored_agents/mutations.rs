@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{AGENTS, MAX_INSTRUCTIONS_CHARS, MAX_MODEL_CHARS, validate_editor};
-use crate::{ErrorNotice, api};
+use crate::{api, shell::ErrorNotice};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Target {
