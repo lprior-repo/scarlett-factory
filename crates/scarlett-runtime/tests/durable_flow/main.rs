@@ -107,6 +107,7 @@ mod takeover;
 mod throughput;
 mod timeout_race;
 mod timers;
+mod typed_inputs;
 mod unapplied_gap;
 mod version_release;
 mod wait_race;
