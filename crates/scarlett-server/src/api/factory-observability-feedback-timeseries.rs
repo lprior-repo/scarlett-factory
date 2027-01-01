@@ -315,7 +315,7 @@ async fn fetch(
     let timestamp_zone = resolved
         .iter()
         .any(|dim| dim.key == "timestamp")
-        .then(|| js_date_zone(None));
+        .then(|| js_date_zone(process_time_zone));
     let mut stream = query.fetch(&mut *transaction);
     let mut points: Vec<Value> = Vec::new();
     let mut series: Vec<Value> = Vec::new();

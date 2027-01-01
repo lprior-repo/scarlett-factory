@@ -143,7 +143,7 @@ pub(super) async fn read_delta(
     match after {
         None => {
             let horizon = read_horizon(pool).await?;
-            Ok(delta_body(kind, &[], limit, false, horizon))
+            Ok(delta_body(kind, &[], limit, false, format!("{horizon}:0")))
         }
         Some(after) => {
             let (shared, shared_binds, next) = signal_conditions(&parsed, 4, "e.");
@@ -177,7 +177,7 @@ pub(super) async fn read_delta(
             };
             let count = usize::try_from(limit).map_err(|_| "invalid signal delta limit")?;
             let has_more = rows.len() > count;
-            let mut cursor = row.1.clone();
+            let mut cursor = format!("{}:0", row.1);
             let mut delivered = Vec::with_capacity(rows.len().min(count));
             for row in rows.into_iter().take(count) {
                 let Value::Object(mut row) = row else {
@@ -191,7 +191,7 @@ pub(super) async fn read_delta(
                     .get("cursor")
                     .and_then(Value::as_str)
                     .ok_or("invalid delta cursor id")?;
-                cursor = xact.to_owned();
+                cursor = format!("{xact}:{id}");
                 delivered.push(row.shift_remove("item").ok_or("missing delta item")?);
             }
             Ok(delta_body(kind, &delivered, limit, has_more, cursor))
@@ -248,7 +248,7 @@ fn parse_cursor(raw: &str) -> Option<DeltaCursor> {
         part.parse::<i64>().ok()
     };
     let xact = parse(parts.next()?)?;
-    let cursor = if parts.next().is_some() { parse(parts.next().unwrap_or("0"))? } else { 0 };
+    let cursor = parse(parts.next()?)?;
     if parts.next().is_some() {
         return None;
     }

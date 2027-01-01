@@ -303,12 +303,6 @@ pub(super) fn aggregate_numeric_expression(aggregation: &str, measure: &str) -> 
             }
             _ => "(array_agg((payload->>'value')::double precision ORDER BY timestamp DESC))[1]",
         },
-        "count_distinct" => match measure {
-            "measure" => "COUNT(DISTINCT measure)::double precision",
-            "score" => "COUNT(DISTINCT (payload->>'score')::double precision)::double precision",
-            "feedback" => "COUNT(DISTINCT (payload->>'value')::double precision)::double precision",
-            _ => "COUNT(DISTINCT (payload->>'value')::double precision)::double precision",
-        },
         _ => match measure {
             "measure" => "SUM(measure)",
             "score" => "SUM((payload->>'score')::double precision)",
