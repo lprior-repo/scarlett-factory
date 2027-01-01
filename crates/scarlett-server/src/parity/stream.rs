@@ -246,14 +246,18 @@ fn redaction_failed_frame(encoding: Encoding) -> Bytes {
 }
 
 fn error_frame(error: &FollowEnd, encoding: Encoding, redactor: Option<&Redactor>) -> Bytes {
+    let message = match error {
+        FollowEnd::Source(message) if !message.starts_with("event source: ") => {
+            format!("event source: {message}")
+        }
+        _ => error.to_string(),
+    };
     match encoding {
         Encoding::FabroSse => {
-            let body =
-                json!({"error": error.to_string(), "retryable": error.retryable()}).to_string();
+            let body = json!({"error": message, "retryable": error.retryable()}).to_string();
             redacted_frame(body, encoding, redactor)
         }
         Encoding::MastraChunks => {
-            let message = error.to_string();
             let body = json!({
                 "type": "workflow-finish",
                 "from": "WORKFLOW",
