@@ -6,6 +6,8 @@ use axum::response::Response;
 use serde_json::json;
 
 use super::{ProjectReads, local_mutation_request, native_json};
+#[path = "factory-scarlett-api-ma19-system.rs"]
+pub(super) mod ma19_system;
 const PERMISSION_PATTERN_NAMES: &[&str] = &[
     "*",
     "*:create",
@@ -451,7 +453,7 @@ fn github_redirect(request: Request, location: &str) -> Response {
     response
 }
 
-pub(super) async fn unconfigured_auth(mut request: Request) -> Response {
+pub(super) async fn unconfigured_auth(request: Request) -> Response {
     let path = request.uri().path().to_owned();
     if (path == "/api/auth/permission-patterns" || path.starts_with("/api/auth/roles/"))
         && !local_mutation_request(&request)
@@ -534,15 +536,8 @@ fn callback(request: Request) -> Response {
     let redirect = params
         .get("state")
         .and_then(|state| state.split_once('|').map(|(_, path)| path))
-        .map_or_else(
-            || "/".to_owned(),
-            |encoded| {
-                let value = format!("redirect={encoded}");
-                form_urlencoded::parse(value.as_bytes())
-                    .next()
-                    .map_or_else(|| "/".to_owned(), |(_, decoded)| decoded.into_owned())
-            },
-        );
+        .and_then(|encoded| crate::factory_spa::percent_decode(encoded))
+        .map_or_else(|| "/".to_owned(), |decoded| decoded.into_owned());
     let own_absolute_url = url::Url::parse(&redirect).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https")
             && (Some(url.origin().ascii_serialization()) == origin

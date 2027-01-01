@@ -199,6 +199,32 @@ async fn system_discovery_endpoints_return_their_declared_contracts() -> TestRes
     let routes = schema["routes"]
         .as_array()
         .ok_or("API schema routes must be an array")?;
+    for route in routes {
+        assert!(route["method"].is_string(), "{route}");
+        assert!(route["path"].is_string(), "{route}");
+        assert_eq!(route["responseType"], json!("json"), "{route}");
+        assert!(
+            ["single", "array", "record", "object-property", "unknown"]
+                .contains(&route["responseShape"]["kind"].as_str().unwrap_or_default()),
+            "{route}"
+        );
+        if let Some(pagination) = route["responseShape"]["paginationProperty"].as_str() {
+            assert!(["page", "pagination"].contains(&pagination), "{route}");
+        }
+    }
+    for path in [
+        "/auth/sso/login",
+        "/auth/sso/callback",
+        "/auth/logout",
+        "/auth/refresh",
+        "/auth/credentials/sign-in",
+        "/auth/credentials/sign-up",
+    ] {
+        assert!(
+            !routes.iter().any(|route| route["path"] == json!(path)),
+            "datastream route {path} must be absent"
+        );
+    }
 
     let agent = routes
         .iter()

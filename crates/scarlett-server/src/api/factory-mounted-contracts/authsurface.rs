@@ -43,3 +43,39 @@ async fn mounted_local_user_is_explicit_and_logout_refresh_do_not_claim_success(
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn mounted_logout_refresh_and_unknown_routes_do_not_read_json_bodies() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    for (method, path, message) in [
+        (Method::POST, "/api/auth/logout", "Logout not configured"),
+        (Method::POST, "/api/auth/refresh", "Session refresh not configured"),
+        (Method::GET, "/api/auth/sso/login", "SSO not configured"),
+        (Method::GET, "/api/auth/roles/admin/permissions", "Admin access required"),
+    ] {
+        let expected = if path.starts_with("/api/auth/roles/") {
+            StatusCode::FORBIDDEN
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "localhost")
+            .header(header::ORIGIN, "http://localhost")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{"))?;
+        let response = timeout(Duration::from_secs(30), router.clone().oneshot(request))
+            .await
+            .map_err(|error| format!("{path}: request timed out: {error}"))??;
+        assert_eq!(response.status(), expected, "{path}");
+        let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes)?,
+            json!({"error": message}),
+            "{path}"
+        );
+    }
+    Ok(())
+}
