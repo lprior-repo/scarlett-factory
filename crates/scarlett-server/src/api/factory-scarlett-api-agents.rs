@@ -830,8 +830,29 @@ pub(super) async fn list_agents(
             }
         }
     }
+    if key == "partialAgents" {
+        omit_tool_schemas(&mut agents);
+    }
     native_json(StatusCode::OK, agents, request.headers())
 }
+
+fn omit_tool_schemas(agents: &mut Value) {
+    for tool in agents
+        .as_object_mut()
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, agent)| agent.get_mut("tools"))
+        .filter_map(Value::as_object_mut)
+        .flatten()
+        .map(|(_, tool)| tool)
+        .filter_map(Value::as_object_mut)
+    {
+        for field in ["inputSchema", "outputSchema", "requestContextSchema"] {
+            tool.remove(field);
+        }
+    }
+}
+
 pub(super) async fn list_agent_providers(request: Request) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
