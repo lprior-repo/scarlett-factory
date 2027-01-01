@@ -541,7 +541,7 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
             execution: lease.execution,
             first_seq: lease.next_seq,
             record_count: *count,
-            packed_records: packed,
+            packed_records: packed.as_slice(),
         })
         .collect();
     if !stream_items.is_empty() {

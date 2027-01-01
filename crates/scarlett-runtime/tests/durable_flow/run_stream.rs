@@ -110,7 +110,7 @@ async fn concurrent_writers_allocate_disjoint_dense_ranges() -> Result<(), sqlx:
             execution: 0,
             first_seq: 0,
             record_count: 2,
-            packed_records: &packed_a,
+            packed_records: packed_a.as_slice(),
         }];
         let ranges = append_flow_records(&mut tx, &items).await?;
         tx.commit().await?;
@@ -128,7 +128,7 @@ async fn concurrent_writers_allocate_disjoint_dense_ranges() -> Result<(), sqlx:
             execution: 0,
             first_seq: 10,
             record_count: 3,
-            packed_records: &packed_b,
+            packed_records: packed_b.as_slice(),
         }];
         let ranges = append_flow_records(&mut tx, &items).await?;
         tx.commit().await?;
@@ -165,7 +165,7 @@ async fn rollback_leaves_no_gap() -> Result<(), sqlx::Error> {
         execution: 0,
         first_seq: 0,
         record_count: 2,
-        packed_records: &packed,
+        packed_records: packed.as_slice(),
     }];
     let range = append_flow_records(&mut tx, &items).await?[0];
     assert_eq!(range.first_stream_seq, 1);
