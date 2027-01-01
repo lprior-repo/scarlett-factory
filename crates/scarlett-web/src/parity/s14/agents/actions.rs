@@ -102,6 +102,9 @@ pub(super) async fn save(
     if !is_current(editor, &place.project) {
         return false;
     }
+    if !matches!(result, Ok(Outcome::Done(_))) {
+        session.write().adopt_clients(&sent, &stored);
+    }
     match result {
         Ok(Outcome::Done(versions)) => {
             session.write().after_save(&sent, stored, versions);
@@ -111,7 +114,6 @@ pub(super) async fn save(
         Ok(Outcome::Conflict) => session.write().conflict = true,
         Ok(Outcome::Refused(problem)) => editor.fail(problem),
         Err(failure) => {
-            session.write().adopt_clients(&sent, &stored);
             editor.fail(format!("Failed to save draft: {failure}"));
         }
     }
