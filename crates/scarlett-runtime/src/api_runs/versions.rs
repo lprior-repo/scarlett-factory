@@ -386,35 +386,36 @@ async fn validate_dependencies(
 fn dependency_cycle(
     closure: &BTreeMap<WorkflowVersionId, BTreeSet<WorkflowVersionId>>,
 ) -> Option<WorkflowVersionId> {
-    let mut finished = BTreeSet::new();
+    enum Visit {
+        Active,
+        Finished,
+    }
+
+    let mut states = BTreeMap::new();
     for root in closure.keys() {
-        if finished.contains(root) {
+        if states.contains_key(root) {
             continue;
         }
-        let mut active = BTreeSet::new();
-        let mut stack = vec![(*root, false)];
-        while let Some((id, exiting)) = stack.pop() {
-            if exiting {
-                active.remove(&id);
-                finished.insert(id);
+        states.insert(*root, Visit::Active);
+        let mut stack = vec![(*root, closure.get(root).map(|children| children.iter()))];
+        while !stack.is_empty() {
+            let next = stack
+                .last_mut()
+                .and_then(|(_, children)| children.as_mut())
+                .and_then(|children| children.next())
+                .copied();
+            let Some(child) = next else {
+                if let Some((id, _)) = stack.pop() {
+                    states.insert(id, Visit::Finished);
+                }
                 continue;
-            }
-            if finished.contains(&id) {
-                continue;
-            }
-            if !active.insert(id) {
-                return Some(id);
-            }
-            stack.push((id, true));
-            if let Some(children) = closure.get(&id) {
-                for child in children.iter().rev() {
-                    if finished.contains(child) {
-                        continue;
-                    }
-                    if active.contains(child) {
-                        return Some(*child);
-                    }
-                    stack.push((*child, false));
+            };
+            match states.get(&child) {
+                Some(Visit::Active) => return Some(child),
+                Some(Visit::Finished) => {}
+                None => {
+                    states.insert(child, Visit::Active);
+                    stack.push((child, closure.get(&child).map(|children| children.iter())));
                 }
             }
         }
@@ -601,6 +602,26 @@ mod tests {
         WorkflowVersionId::from_bytes(&[byte])
     }
 
+    fn reaches(
+        closure: &BTreeMap<WorkflowVersionId, BTreeSet<WorkflowVersionId>>,
+        start: WorkflowVersionId,
+        target: WorkflowVersionId,
+    ) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut pending: Vec<_> = closure.get(&start).into_iter().flatten().copied().collect();
+        while let Some(id) = pending.pop() {
+            if id == target {
+                return true;
+            }
+            if seen.insert(id) {
+                if let Some(children) = closure.get(&id) {
+                    pending.extend(children.iter().copied());
+                }
+            }
+        }
+        false
+    }
+
     #[test]
     fn detects_cycles_anywhere_in_the_dependency_closure() {
         let acyclic = BTreeMap::from([
@@ -616,15 +637,35 @@ mod tests {
             (id(2), BTreeSet::from([id(3)])),
             (id(3), BTreeSet::from([id(1)])),
         ]);
-        assert_eq!(dependency_cycle(&indirect), Some(id(1)));
+        assert!(matches!(
+            dependency_cycle(&indirect),
+            Some(cycle) if reaches(&indirect, cycle, cycle)
+        ));
+        assert_eq!(dependency_cycle(&BTreeMap::new()), None);
+    }
+
+    #[test]
+    fn reports_a_member_of_the_cycle() {
+        let with_tail = BTreeMap::from([
+            (id(1), BTreeSet::from([id(2)])),
+            (id(2), BTreeSet::from([id(1)])),
+            (id(3), BTreeSet::from([id(1)])),
+        ]);
+        assert!(matches!(
+            dependency_cycle(&with_tail),
+            Some(cycle) if reaches(&with_tail, cycle, cycle)
+        ));
+    }
+
+    #[test]
+    fn allows_converging_siblings_that_are_already_queued() {
         let converging = BTreeMap::from([
-            (id(1), BTreeSet::from([id(2), id(3)])),
+            (id(1), BTreeSet::from([id(2), id(4)])),
             (id(2), BTreeSet::from([id(4)])),
-            (id(3), BTreeSet::from([id(4)])),
+            (id(3), BTreeSet::from([id(1), id(2)])),
             (id(4), BTreeSet::new()),
         ]);
         assert_eq!(dependency_cycle(&converging), None);
-        assert_eq!(dependency_cycle(&BTreeMap::new()), None);
     }
 
     #[test]
