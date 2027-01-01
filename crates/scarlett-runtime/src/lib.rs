@@ -1,3 +1,4 @@
+pub mod api_vault;
 pub mod environment;
 pub mod provider_registry_sync;
 pub mod session_runtime;

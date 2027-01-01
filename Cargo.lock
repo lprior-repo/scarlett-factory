@@ -5003,6 +5003,7 @@ dependencies = [
  "icu_provider",
  "icu_provider_blob",
  "indexmap",
+ "jiff",
  "log",
  "ort",
  "ort-sys",

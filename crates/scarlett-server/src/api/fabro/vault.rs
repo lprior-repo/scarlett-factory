@@ -348,7 +348,7 @@ struct RequestContext {
     request_id: RequestId,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct CreateSecretRequest {
     name: String,
     value: String,
@@ -362,14 +362,14 @@ struct DeleteSecretRequest {
     name: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct CreateVariableRequest {
     name: String,
     value: String,
     description: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct UpdateVariableRequest {
     value: String,
     description: Option<String>,
