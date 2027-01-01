@@ -264,6 +264,9 @@ pub(super) fn validate(s: &State, id: FiringId, choices: &[Choice]) -> Result<()
         if graph_edge.restart && (firing.cancelled || firing.killed || s.restart.is_some()) {
             return Err(ErrorKind::InvalidRouting);
         }
+        if graph_edge.restart {
+            continue;
+        }
         let candidate = proposal.candidates.iter().find(|item| item.edge == edge);
         if candidate.is_none() {
             if !explained || choice.draw.is_some() {
