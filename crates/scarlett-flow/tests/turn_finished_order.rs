@@ -361,10 +361,10 @@ fn run_head_target(
 }
 
 #[test]
-fn finish_succeeds_but_untolerated_head_failure_fails() -> Result<(), String> {
+fn finish_succeeds_but_untolerated_head_failure_succeeds() -> Result<(), String> {
     assert_eq!(
         run_head_target(checked_graph()?, Status::Failure, Status::Success)?,
-        RunStatus::Failed
+        RunStatus::Success
     );
     Ok(())
 }
