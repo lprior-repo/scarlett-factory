@@ -106,6 +106,13 @@ pub(super) async fn handle(
             headers,
         );
     };
+    if !follow_up
+        && let Err(mut response) =
+            super::abort::interrupt_current(registry, storage, &session_id, Some(runtime)).await
+    {
+        *response.headers_mut() = headers.clone();
+        return response;
+    }
     fields.retain(|name, _| matches!(name.as_str(), "message" | "requestContext" | "files"));
     let message = FollowUp {
         signal: Value::Object(fields),
