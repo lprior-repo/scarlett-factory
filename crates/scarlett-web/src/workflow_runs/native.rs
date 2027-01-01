@@ -3,7 +3,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use serde_json::Value;
 
-use crate::{ErrorNotice, api};
+use crate::{api, shell::ErrorNotice};
 
 mod answer;
 mod cancel;

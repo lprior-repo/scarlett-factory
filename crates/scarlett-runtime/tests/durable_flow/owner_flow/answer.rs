@@ -54,17 +54,23 @@ async fn step_state(pool: &sqlx::PgPool, run: Uuid, key: StepKey) -> Result<Stri
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn missing_run_is_a_miss_not_an_error() -> Result<(), sqlx::Error> {
+async fn missing_and_foreign_runs_are_not_found_for_every_key() -> Result<(), sqlx::Error> {
     let db = super::super::fixture().await?;
     let pool = &db.pool;
     owner::install(pool).await?;
-    let key = StepKey {
+    let (_, run, live) = start_waiting(pool, "foreign-owner").await?;
+    let missing = StepKey {
         run_id: Uuid::new_v4(),
-        execution: 0,
-        firing: 1,
-        attempt: 0,
+        ..live
     };
-    assert!(!owner::answer_execution(pool, "answer-missing", key, json!("yes")).await?);
+    for key in [live, missing] {
+        for key in [key, StepKey { firing: -1, ..key }] {
+            let answered = owner::answer_execution(pool, "answer-missing", key, json!("yes")).await;
+            assert!(matches!(answered, Err(sqlx::Error::RowNotFound)));
+        }
+    }
+    assert_eq!(answer_count(pool, run, live).await?, 0);
+    assert_eq!(step_state(pool, run, live).await?, "queued");
     Ok(())
 }
 
