@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use axum::Extension;
 use axum::extract::Request;
 use axum::http::StatusCode;
@@ -6,8 +8,10 @@ use axum::response::Response;
 use serde_json::json;
 
 use super::{ProjectReads, local_mutation_request, native_json};
+
 #[path = "factory-scarlett-api-ma19-system.rs"]
 pub(super) mod ma19_system;
+
 const PERMISSION_PATTERN_NAMES: &[&str] = &[
     "*",
     "*:create",
@@ -147,14 +151,8 @@ const PERMISSION_PATTERN_NAMES: &[&str] = &[
     "stored-agents:share",
     "stored-skills:share",
 ];
-fn malformed_json(
-    bytes: &[u8],
-    error: &serde_json::Error,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let text = String::from_utf8_lossy(bytes);
-    let message = scarlett_core::contracts::v8_json_diagnostic::json_parse_error(&text)
-        .unwrap_or_else(|| error.to_string());
+
+fn malformed_json(message: &str, headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({
@@ -167,10 +165,10 @@ fn malformed_json(
 
 pub(super) const BODY_LIMIT: usize = 1_048_576;
 
-pub(super) fn parse_json_body(
+fn decode_json_body(
     headers: &axum::http::HeaderMap,
     bytes: &[u8],
-) -> Result<Option<serde_json::Value>, Response> {
+) -> Result<Option<serde_json::Value>, serde_json::Error> {
     let is_json = headers
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -178,9 +176,33 @@ pub(super) fn parse_json_body(
     if !is_json || bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(None);
     }
-    serde_json::from_slice(bytes)
-        .map(Some)
-        .map_err(|error| malformed_json(bytes, &error, headers))
+    serde_json::from_slice(bytes).map(Some)
+}
+
+pub(super) fn parse_json_body(
+    headers: &axum::http::HeaderMap,
+    bytes: &[u8],
+) -> Result<Option<serde_json::Value>, Response> {
+    decode_json_body(headers, bytes).map_err(|error| {
+        let text = String::from_utf8_lossy(bytes);
+        let message = scarlett_core::contracts::v8_json_diagnostic::json_parse_error(&text)
+            .unwrap_or_else(|| error.to_string());
+        malformed_json(&message, headers)
+    })
+}
+
+fn parse_credentials_body(
+    headers: &axum::http::HeaderMap,
+    bytes: &[u8],
+) -> Result<Option<serde_json::Value>, Response> {
+    decode_json_body(headers, bytes).map_err(|error| {
+        let message = format!(
+            "Invalid JSON at line {} column {}",
+            error.line(),
+            error.column()
+        );
+        malformed_json(&message, headers)
+    })
 }
 
 pub(super) fn received_type(value: Option<&serde_json::Value>) -> &'static str {
@@ -459,6 +481,10 @@ pub(super) async fn unconfigured_auth(request: Request) -> Response {
         }
         "/api/auth/sso/callback" => return callback(request),
         "/api/auth/sso/login" => {
+            let query = QueryParams::parse(request.uri().query());
+            if let Err(issue) = query.string("redirect_uri") {
+                return invalid_query(&[issue], request.headers());
+            }
             return native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error": "SSO not configured"}),
@@ -506,7 +532,7 @@ pub(super) async fn unconfigured_auth(request: Request) -> Response {
         Ok(bytes) => bytes,
         Err(_) => return payload_too_large(&parts.headers),
     };
-    let value = match parse_json_body(&parts.headers, &bytes) {
+    let value = match parse_credentials_body(&parts.headers, &bytes) {
         Ok(value) => value,
         Err(response) => return response,
     };
@@ -520,77 +546,126 @@ pub(super) async fn unconfigured_auth(request: Request) -> Response {
     )
 }
 
-fn validate_callback_query(
-    params: &std::collections::HashMap<std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>>,
-    headers: &axum::http::HeaderMap,
-) -> Option<Response> {
-    let mut issues = Vec::with_capacity(4);
-    if params.get("code").is_some_and(|code| code.is_empty()) {
-        issues.push(json!({
-            "field": "code",
-            "message": "Too small: expected string to have >=1 characters"
-        }));
+struct QueryParams<'a>(Vec<(Cow<'a, str>, Cow<'a, str>)>);
+
+impl<'a> QueryParams<'a> {
+    fn parse(query: Option<&'a str>) -> Self {
+        Self(
+            query
+                .map(|query| form_urlencoded::parse(query.as_bytes()).collect())
+                .unwrap_or_default(),
+        )
     }
-    if let Some(error) = params.get("error") {
-        if error.is_empty() {
-            issues.push(json!({
-                "field": "error",
-                "message": "Too small: expected string to have >=1 characters"
-            }));
-        } else if error.chars().count() > 64 {
-            issues.push(json!({
-                "field": "error",
-                "message": "Too big: expected string to have <=64 characters"
+
+    fn string(&self, key: &str) -> Result<Option<&str>, serde_json::Value> {
+        let mut values = self.0.iter().filter(|(name, _)| name == key);
+        let first = values.next().map(|(_, value)| value.as_ref());
+        if values.next().is_some() {
+            return Err(json!({
+                "field": key,
+                "message": "Invalid input: expected string, received array"
             }));
         }
+        Ok(first)
     }
-    if params
-        .get("error_description")
-        .is_some_and(|description| description.chars().count() > 256)
-    {
-        issues.push(json!({
-            "field": "error_description",
-            "message": "Too big: expected string to have <=256 characters"
-        }));
+}
+
+struct CallbackQuery<'a> {
+    state: Option<&'a str>,
+    error: Option<&'a str>,
+    error_description: Option<&'a str>,
+}
+
+fn utf16_len(value: &str) -> usize {
+    value.encode_utf16().count()
+}
+
+fn too_small(field: &str) -> serde_json::Value {
+    json!({
+        "field": field,
+        "message": "Too small: expected string to have >=1 characters"
+    })
+}
+
+fn too_big(field: &str, limit: usize) -> serde_json::Value {
+    json!({
+        "field": field,
+        "message": format!("Too big: expected string to have <={limit} characters")
+    })
+}
+
+fn callback_query<'a>(
+    params: &'a QueryParams<'_>,
+) -> Result<CallbackQuery<'a>, Vec<serde_json::Value>> {
+    let mut issues = Vec::new();
+    let mut repeated = false;
+    let mut read = |key, issues: &mut Vec<serde_json::Value>| {
+        params.string(key).unwrap_or_else(|issue| {
+            repeated = true;
+            issues.push(issue);
+            None
+        })
+    };
+    let code = read("code", &mut issues);
+    if code.is_some_and(str::is_empty) {
+        issues.push(too_small("code"));
     }
-    if params.get("code").is_some_and(|code| !code.is_empty())
-        == params.get("error").is_some_and(|error| !error.is_empty())
-    {
+    let state = read("state", &mut issues);
+    let error = read("error", &mut issues);
+    if error.is_some_and(str::is_empty) {
+        issues.push(too_small("error"));
+    } else if error.is_some_and(|error| utf16_len(error) > 64) {
+        issues.push(too_big("error", 64));
+    }
+    let error_description = read("error_description", &mut issues);
+    if error_description.is_some_and(|description| utf16_len(description) > 256) {
+        issues.push(too_big("error_description", 256));
+    }
+    let present = |value: Option<&str>| value.is_some_and(|value| !value.is_empty());
+    if !repeated && present(code) == present(error) {
         issues.push(json!({
             "field": "root",
             "message": "Expected either an authorization code or an OAuth error, but not both"
         }));
     }
-    (!issues.is_empty()).then(|| {
-        native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid query parameters", "issues": issues}),
-            headers,
-        )
-    })
+    if issues.is_empty() {
+        Ok(CallbackQuery {
+            state,
+            error,
+            error_description,
+        })
+    } else {
+        Err(issues)
+    }
+}
+
+fn invalid_query(issues: &[serde_json::Value], headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid query parameters", "issues": issues}),
+        headers,
+    )
 }
 
 fn callback(request: Request) -> Response {
     let origin = super::factory_public_origin::trusted_origin(request.headers());
-    let query = request.uri().query().map_or("", |query| query);
-    let params =
-        form_urlencoded::parse(query.as_bytes()).collect::<std::collections::HashMap<_, _>>();
-    if let Some(response) = validate_callback_query(&params, request.headers()) {
-        return response;
-    }
-    if let Some(error) = params.get("error") {
-        let description = params.get("error_description").map_or(
-            "The identity provider rejected the sign-in request.",
-            |value| value.as_ref(),
-        );
+    let params = QueryParams::parse(request.uri().query());
+    let query = match callback_query(&params) {
+        Ok(query) => query,
+        Err(issues) => return invalid_query(&issues, request.headers()),
+    };
+    if let Some(error) = query.error {
+        let description = query
+            .error_description
+            .unwrap_or("The identity provider rejected the sign-in request.");
         return native_json(
             StatusCode::BAD_REQUEST,
-            json!({"error": error.as_ref(), "error_description": description}),
+            json!({"error": error, "error_description": description}),
             request.headers(),
         );
     }
-    let redirect = params
-        .get("state")
+    let redirect = query
+        .state
         .and_then(|state| state.split('|').nth(1))
         .and_then(|encoded| crate::factory_spa::percent_decode(encoded))
         .map_or_else(|| "/".to_owned(), |decoded| decoded.into_owned());

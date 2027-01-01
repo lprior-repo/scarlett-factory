@@ -50,9 +50,17 @@ async fn mounted_logout_refresh_and_unknown_routes_do_not_read_json_bodies() -> 
     let router = router_for(&fx).await?;
     for (method, path, message) in [
         (Method::POST, "/api/auth/logout", "Logout not configured"),
-        (Method::POST, "/api/auth/refresh", "Session refresh not configured"),
+        (
+            Method::POST,
+            "/api/auth/refresh",
+            "Session refresh not configured",
+        ),
         (Method::GET, "/api/auth/sso/login", "SSO not configured"),
-        (Method::GET, "/api/auth/roles/admin/permissions", "Admin access required"),
+        (
+            Method::GET,
+            "/api/auth/roles/admin/permissions",
+            "Admin access required",
+        ),
     ] {
         let expected = if path.starts_with("/api/auth/roles/") {
             StatusCode::FORBIDDEN
@@ -77,5 +85,60 @@ async fn mounted_logout_refresh_and_unknown_routes_do_not_read_json_bodies() -> 
             "{path}"
         );
     }
+    Ok(())
+}
+
+async fn public_read(
+    router: &Router,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> TestResult<(StatusCode, Value)> {
+    let mut builder = Request::builder().method(Method::GET).uri(path);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let response = timeout(
+        Duration::from_secs(30),
+        router.clone().oneshot(builder.body(Body::empty())?),
+    )
+    .await??;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
+    Ok((status, serde_json::from_slice(&bytes)?))
+}
+
+#[tokio::test]
+async fn mounted_capabilities_ignore_studio_client_type() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    for client_type in ["studio", "server"] {
+        let (status, body) = public_read(
+            &router,
+            "/api/auth/capabilities",
+            &[
+                ("host", "localhost"),
+                ("origin", "http://localhost"),
+                ("x-mastra-client-type", client_type),
+            ],
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{client_type}: {body}");
+        assert_eq!(
+            body,
+            json!({"enabled": false, "login": null}),
+            "{client_type}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_me_is_public_and_null_without_session() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let (status, body) =
+        public_read(&router, "/api/auth/me", &[("host", "attacker.example")]).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, Value::Null);
     Ok(())
 }
