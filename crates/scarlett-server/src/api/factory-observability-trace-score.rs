@@ -8,7 +8,7 @@ use super::{
 };
 
 pub(super) const BODY_LIMIT: usize = 262_144;
-pub(super) const MAX_TARGETS: usize = usize::MAX;
+pub(super) const MAX_TARGETS: usize = 100;
 
 #[cfg(test)]
 #[path = "factory-observability-trace-score/tests.rs"]
