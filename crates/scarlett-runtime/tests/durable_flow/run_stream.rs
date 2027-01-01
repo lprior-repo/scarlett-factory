@@ -1,15 +1,17 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use scarlett_runtime::api_runs::{
     FollowConfig, FollowFrom, ItemBody, PageRequest, PgEventSource, RunStatus, follow, read_page,
 };
 use scarlett_runtime::flow::store::{
-    stream::{StreamAppend, append_flow_records},
     turn,
     types::{Record, Save},
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
+
+const OWNER: &str = "run-stream";
 
 fn records(n: usize, tag: &str) -> Vec<Record> {
     (0..n)
@@ -103,56 +105,76 @@ async fn concurrent_writers_allocate_disjoint_dense_ranges() -> Result<(), sqlx:
         None,
     )
     .await?;
-    let packed_a = scarlett_runtime::flow::store::codec::encode(&records(2, "a"))?;
-    let packed_b = scarlett_runtime::flow::store::codec::encode(&records(3, "b"))?;
+    let lease_a = super::lease(pool, run_id, OWNER).await?;
+    let lease_b = super::lease(pool, run_id, OWNER).await?;
+    let save_a = Save {
+        records: records(2, "a"),
+        ..Save::default()
+    };
+    let save_b = Save {
+        records: records(3, "b"),
+        ..Save::default()
+    };
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let barrier_a = Arc::clone(&barrier);
+    let barrier_b = Arc::clone(&barrier);
     let pool_a = pool.clone();
     let pool_b = pool.clone();
     let writer_a = tokio::spawn(async move {
-        let mut tx = pool_a.begin().await?;
-        sqlx::query("INSERT INTO flow.record (run_id, execution, first_seq, count, body) VALUES ($1, 0, 0, 2, $2)")
-            .bind(run_id)
-            .bind(&packed_a)
-            .execute(&mut *tx)
-            .await?;
-        let items = [StreamAppend {
-            run_id,
-            execution: 0,
-            first_seq: 0,
-            record_count: 2,
-        }];
-        let ranges = append_flow_records(&mut tx, &items).await?;
-        tx.commit().await?;
-        Ok::<_, sqlx::Error>(ranges[0])
+        barrier_a.wait().await;
+        turn::save(&pool_a, &lease_a, &save_a).await
     });
     let writer_b = tokio::spawn(async move {
-        let mut tx = pool_b.begin().await?;
-        sqlx::query("INSERT INTO flow.record (run_id, execution, first_seq, count, body) VALUES ($1, 0, 10, 3, $2)")
-            .bind(run_id)
-            .bind(&packed_b)
-            .execute(&mut *tx)
-            .await?;
-        let items = [StreamAppend {
-            run_id,
-            execution: 0,
-            first_seq: 10,
-            record_count: 3,
-        }];
-        let ranges = append_flow_records(&mut tx, &items).await?;
-        tx.commit().await?;
-        Ok::<_, sqlx::Error>(ranges[0])
+        barrier_b.wait().await;
+        turn::save(&pool_b, &lease_b, &save_b).await
     });
-    let range_a = writer_a
+    let result_a = writer_a
         .await
-        .map_err(|e| sqlx::Error::Protocol(e.to_string()))??;
-    let range_b = writer_b
+        .map_err(|error| sqlx::Error::Protocol(error.to_string()))??;
+    let result_b = writer_b
         .await
-        .map_err(|e| sqlx::Error::Protocol(e.to_string()))??;
-    let mut ranges = [range_a, range_b];
-    ranges.sort_by_key(|range| range.first_stream_seq);
-    assert_eq!(ranges[0].first_stream_seq, 1);
-    assert_eq!(ranges[0].last_stream_seq, 2);
-    assert_eq!(ranges[1].first_stream_seq, 3);
-    assert_eq!(ranges[1].last_stream_seq, 5);
+        .map_err(|error| sqlx::Error::Protocol(error.to_string()))??;
+    match (result_a, result_b) {
+        (true, false) => save_records(pool, run_id, "b", 3).await?,
+        (false, true) => save_records(pool, run_id, "a", 2).await?,
+        other => panic!("expected one fenced concurrent save, got {other:?}"),
+    }
+    let rows = sqlx::query_as::<_, (i64, i32, i64, i32, i64, i32, i32)>(
+        "SELECT r.first_seq, r.count, rs.first_stream_seq, rs.count, rs.first_record_seq, r.execution, rs.execution
+         FROM flow.record r
+         JOIN flow.run_stream rs ON rs.run_id = r.run_id
+           AND rs.execution = r.execution AND rs.first_record_seq = r.first_seq
+         WHERE r.run_id = $1 ORDER BY rs.first_stream_seq",
+    )
+    .bind(run_id)
+    .fetch_all(pool)
+    .await?;
+    let record_batches: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flow.record WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?;
+    let stream_batches: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flow.run_stream WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(record_batches, 2);
+    assert_eq!(stream_batches, 2);
+    assert_eq!(rows.len(), 2);
+    let mut counts = [rows[0].1, rows[1].1];
+    counts.sort_unstable();
+    assert_eq!(counts, [2, 3]);
+    assert_eq!(rows[0].0, 0);
+    assert_eq!(rows[0].2, 1);
+    assert_eq!(rows[1].0, i64::from(rows[0].1));
+    assert_eq!(rows[1].2, 1 + i64::from(rows[0].1));
+    assert_eq!(i64::from(rows[0].1) + i64::from(rows[1].1), 5);
+    for row in rows {
+        assert_eq!(row.0, row.4);
+        assert_eq!(row.1, row.3);
+        assert_eq!(row.5, row.6);
+    }
     assert_eq!(run_head(pool, run_id).await?, 5);
     assert_eq!(stream_seqs(pool, run_id).await?, vec![1, 2, 3, 4, 5]);
     Ok(())
@@ -173,24 +195,47 @@ async fn rollback_leaves_no_gap() -> Result<(), sqlx::Error> {
         None,
     )
     .await?;
-    let mut tx = pool.begin().await?;
-    let packed = scarlett_runtime::flow::store::codec::encode(&records(2, "rolled"))?;
-    sqlx::query("INSERT INTO flow.record (run_id, execution, first_seq, count, body) VALUES ($1, 0, 0, 2, $2)")
-        .bind(run_id)
-        .bind(&packed)
-        .execute(&mut *tx)
-        .await?;
-    let items = [StreamAppend {
-        run_id,
-        execution: 0,
-        first_seq: 0,
-        record_count: 2,
-    }];
-    let range = append_flow_records(&mut tx, &items).await?[0];
-    assert_eq!(range.first_stream_seq, 1);
-    tx.rollback().await?;
+    let function = format!(
+        "CREATE FUNCTION flow.test_run_stream_fault() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN IF NEW.run_id = '{run_id}'::uuid THEN RAISE EXCEPTION 'forced stream allocation fault'; END IF; RETURN NEW; END $fn$"
+    );
+    sqlx::query(&function).execute(pool).await?;
+    sqlx::query(
+        "CREATE TRIGGER test_run_stream_fault BEFORE INSERT ON flow.run_stream FOR EACH ROW EXECUTE FUNCTION flow.test_run_stream_fault()",
+    )
+    .execute(pool)
+    .await?;
+    let lease = super::lease(pool, run_id, OWNER).await?;
+    let save = Save {
+        records: records(2, "rolled"),
+        ..Save::default()
+    };
+    let error = turn::save(pool, &lease, &save).await.unwrap_err();
+    assert!(error.to_string().contains("forced stream allocation fault"));
+    let record_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flow.record WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?;
+    let stream_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flow.run_stream WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(record_count, 0);
+    assert_eq!(stream_count, 0);
     assert_eq!(run_head(pool, run_id).await?, 0);
-    save_records(pool, run_id, "after", 2).await?;
+    sqlx::query("DROP TRIGGER test_run_stream_fault ON flow.run_stream")
+        .execute(pool)
+        .await?;
+    sqlx::query("DROP FUNCTION flow.test_run_stream_fault()")
+        .execute(pool)
+        .await?;
+    let retry = Save {
+        records: records(2, "after"),
+        ..Save::default()
+    };
+    assert!(turn::save(pool, &lease, &retry).await?);
+    assert_eq!(run_head(pool, run_id).await?, 2);
     assert_eq!(stream_seqs(pool, run_id).await?, vec![1, 2]);
     Ok(())
 }

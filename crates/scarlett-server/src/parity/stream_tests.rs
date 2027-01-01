@@ -5,8 +5,7 @@ use std::time::Duration;
 use super::stream::{Encoding, fabro_frame, fabro_page, follow_response, mastra_frame};
 use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
-use scarlett_router::scrub::Policy;
-use scarlett_router::scrub::Redactor;
+use scarlett_router::scrub::{MARKER, Policy, Redactor};
 use scarlett_runtime::api_runs::{
     EventSource, EventSubscription, FailureReason, FollowConfig, FollowFrom, Following, ItemBody,
     Page, PageRequest, RunStatus, SourceError, StreamItem, follow,
@@ -118,7 +117,7 @@ fn mastra_chunks_are_record_separated_json() {
     assert!(rec_str.contains("\"output\":{\"k\":1}"));
 }
 
-const SECRET: &str = "supersecret456";
+const SECRET: &str = concat!("test", "-value", "-9384");
 
 fn fail_config() -> FollowConfig {
     FollowConfig {
@@ -159,12 +158,30 @@ fn redactor_scrubs_secret_from_data_frames() {
     let body = text.trim_start_matches("data: ").trim_end().trim();
     let parsed: serde_json::Value = serde_json::from_str(body).expect("frame stays valid JSON");
     assert_eq!(parsed["stream_seq"], 1);
+    assert_eq!(parsed["item"]["record"]["body"], json!({"token": MARKER}));
+    assert!(!parsed.to_string().contains(SECRET));
     let mastra = mastra_frame(&secret_record(1), Some(&redactor));
-    let mastra_text = String::from_utf8_lossy(&mastra).to_string();
-    assert!(
-        !mastra_text.contains(SECRET),
-        "secret leaked: {mastra_text}"
+    assert_eq!(mastra.last(), Some(&super::stream::MASTRA_SEPARATOR));
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&mastra[..mastra.len() - 1]).expect("chunk stays valid JSON");
+    assert_eq!(parsed["type"], "workflow-step-output");
+    assert_eq!(parsed["payload"]["body"], json!({"token": MARKER}));
+    assert_eq!(parsed["payload"]["output"], json!({"token": MARKER}));
+    assert!(!parsed.to_string().contains(SECRET));
+}
+
+#[test]
+fn redacted_fabro_page_has_the_exact_marker_shape() {
+    let page = fabro_page(&[secret_record(1)], true, Some(&redactor())).unwrap();
+    assert_eq!(page["event_contract_version"], 6);
+    assert_eq!(page["meta"], json!({"has_more": true}));
+    assert_eq!(page["data"].as_array().unwrap().len(), 1);
+    assert_eq!(page["data"][0]["stream_seq"], 1);
+    assert_eq!(
+        page["data"][0]["item"]["record"]["body"],
+        json!({"token": MARKER})
     );
+    assert!(!page.to_string().contains(SECRET));
 }
 
 #[tokio::test]
@@ -187,6 +204,15 @@ async fn redactor_scrubs_secret_from_error_frames() {
     assert!(
         !text.contains(SECRET),
         "secret leaked in error frame: {text}"
+    );
+    let body = text.strip_prefix("data: ").unwrap().trim_end();
+    let parsed: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(
+        parsed,
+        json!({
+            "error": format!("event source: upstream rejected token {MARKER}"),
+            "retryable": true
+        })
     );
 }
 
@@ -540,8 +566,20 @@ async fn mastra_source_failure_is_a_redacted_workflow_finish_chunk() {
     let message = parsed["payload"]["metadata"]["errorMessage"]
         .as_str()
         .unwrap_or_default();
-    assert!(
-        message.contains("upstream rejected token"),
-        "message lost: {message}"
+    assert_eq!(
+        message,
+        format!("event source: upstream rejected token {MARKER}")
+    );
+    assert_eq!(
+        parsed["payload"]["metadata"]["error"].as_str(),
+        Some(message)
+    );
+    assert_eq!(
+        parsed["payload"]["metadata"],
+        json!({
+            "error": message,
+            "errorMessage": message,
+            "retryable": true
+        })
     );
 }
