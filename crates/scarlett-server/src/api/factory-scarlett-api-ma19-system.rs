@@ -1,12 +1,10 @@
-use axum::{
-    Router,
-    http::StatusCode,
-    response::Response,
-    routing::get,
-};
+use axum::{Router, extract::Request, http::StatusCode, response::Response, routing::get};
 use serde_json::{Value, json};
 
-use super::super::{local_mutation_request, native_json, native_raw_json};
+use super::super::{
+    factory_scarlett_api_observability::{capabilities_snapshot, local_enabled},
+    local_mutation_request, native_json, native_raw_json,
+};
 use crate::original::Original;
 
 const API_SCHEMA: &str = include_str!(concat!(
@@ -14,20 +12,31 @@ const API_SCHEMA: &str = include_str!(concat!(
     "/factory-scarlett-api-schema.json"
 ));
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct SystemObservability {
-    pub enabled: bool,
-    pub storage_type: Option<String>,
-    pub capabilities: Option<Value>,
+struct SystemObservability {
+    enabled: bool,
+    storage_type: Option<String>,
+    capabilities: Option<Value>,
 }
 
-#[allow(dead_code)]
-pub(super) const ROUTES: &[(&str, &str)] = &[
-    ("GET", "/api/system/packages"),
-    ("GET", "/api/system/api-schema"),
-];
+fn system_observability(request: &Request) -> SystemObservability {
+    if !local_enabled(request) {
+        return SystemObservability {
+            enabled: false,
+            storage_type: None,
+            capabilities: None,
+        };
+    }
+    let mut info = capabilities_snapshot(request);
+    SystemObservability {
+        enabled: true,
+        storage_type: info["observabilityStorageType"]
+            .as_str()
+            .map(ToOwned::to_owned),
+        capabilities: Some(info["capabilities"].take()),
+    }
+}
 
-pub(super) fn packages_response(observability: &SystemObservability) -> Value {
+fn packages_response(observability: SystemObservability) -> Value {
     let version = env!("CARGO_PKG_VERSION");
     let mut body = json!({
         "isDev": launch_flag("SCARLETT_DEV"),
@@ -47,20 +56,11 @@ pub(super) fn packages_response(observability: &SystemObservability) -> Value {
         ],
         "storageType": "PostgreSQL",
     });
-    if observability.enabled {
-        let object = body.as_object_mut().expect("packages body is an object");
-        if let Some(storage_type) = &observability.storage_type {
-            object.insert(
-                "observabilityStorageType".to_owned(),
-                json!(storage_type),
-            );
-        }
-        if let Some(capabilities) = &observability.capabilities {
-            object.insert(
-                "observabilityStorageCapabilities".to_owned(),
-                capabilities.clone(),
-            );
-        }
+    if let Some(storage_type) = observability.storage_type {
+        body["observabilityStorageType"] = json!(storage_type);
+    }
+    if let Some(capabilities) = observability.capabilities {
+        body["observabilityStorageCapabilities"] = capabilities;
     }
     body
 }
@@ -70,11 +70,7 @@ fn launch_flag(name: &str) -> bool {
         .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
 }
 
-#[allow(dead_code)]
-pub(super) async fn packages(
-    axum::extract::Extension(observability): axum::extract::Extension<SystemObservability>,
-    request: axum::extract::Request,
-) -> Response {
+async fn packages(request: Request) -> Response {
     if !local_mutation_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -84,13 +80,12 @@ pub(super) async fn packages(
     }
     native_json(
         StatusCode::OK,
-        packages_response(&observability),
+        packages_response(system_observability(&request)),
         request.headers(),
     )
 }
 
-#[allow(dead_code)]
-pub(super) async fn api_schema(request: axum::extract::Request) -> Response {
+async fn api_schema(request: Request) -> Response {
     if !local_mutation_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -101,55 +96,75 @@ pub(super) async fn api_schema(request: axum::extract::Request) -> Response {
     native_raw_json(StatusCode::OK, API_SCHEMA, request.headers())
 }
 
-#[allow(dead_code)]
-pub(super) fn router(observability: SystemObservability) -> Router<Original> {
+pub(in crate::units) fn router() -> Router<Original> {
     Router::new()
         .route("/api/system/packages", get(packages))
         .route("/api/system/api-schema", get(api_schema))
-        .layer(axum::Extension(observability))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::units::{
+        factory_scarlett_api_agent_controller::test_support::storage_at,
+        observability_store::LocalObservabilityForTest, test_app,
+    };
     use axum::{
+        Extension,
         body::{Body, to_bytes},
-        http::{Method, Request, header},
+        http::{Method, header},
     };
     use tower::ServiceExt as _;
 
-    async fn send(
-        observability: SystemObservability,
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    const SYSTEM_PATHS: [&str; 2] = ["/api/system/packages", "/api/system/api-schema"];
+
+    fn request(
+        method: Method,
         path: &str,
         host: &str,
-    ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
-        let request = Request::builder()
-            .method(Method::GET)
+        origin: Option<&str>,
+    ) -> TestResult<Request> {
+        let mut builder = Request::builder()
+            .method(method)
             .uri(path)
-            .header(header::HOST, host)
-            .header(header::ORIGIN, format!("http://{host}"))
-            .body(Body::empty())?;
-        let response = router(observability)
-            .with_state(Original::Disabled)
-            .oneshot(request)
-            .await?;
+            .header(header::HOST, host);
+        if let Some(origin) = origin {
+            builder = builder.header(header::ORIGIN, origin);
+        }
+        Ok(builder.body(Body::empty())?)
+    }
+
+    async fn answer(app: Router, request: Request) -> TestResult<(StatusCode, Value)> {
+        let response = app.oneshot(request).await?;
         let status = response.status();
         let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
         Ok((status, serde_json::from_slice(&bytes)?))
     }
 
+    fn inner(observability: bool) -> Router {
+        let router = router().with_state(Original::Disabled);
+        if observability {
+            router.layer(Extension(LocalObservabilityForTest))
+        } else {
+            router
+        }
+    }
+
+    fn full_app() -> Router {
+        test_app(storage_at("postgres://unused@127.0.0.1:1/unneeded"))
+    }
+
     #[tokio::test]
-    async fn packages_route_maps_disabled_observability() -> Result<(), Box<dyn std::error::Error>> {
-        let (status, body) = send(
-            SystemObservability {
-                enabled: false,
-                storage_type: None,
-                capabilities: None,
-            },
+    async fn packages_route_maps_disabled_observability() -> TestResult {
+        let request = request(
+            Method::GET,
             "/api/system/packages",
             "localhost",
-        )
-        .await?;
+            Some("http://localhost"),
+        )?;
+        let (status, body) = answer(inner(false), request).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["observabilityEnabled"], json!(false));
         assert!(body.get("observabilityStorageType").is_none());
@@ -159,39 +174,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn packages_route_maps_enabled_observability_snapshot() -> Result<(), Box<dyn std::error::Error>> {
-        let capabilities = json!({"logs": true, "feedback": false});
-        let (status, body) = send(
-            SystemObservability {
-                enabled: true,
-                storage_type: Some("pg".to_owned()),
-                capabilities: Some(capabilities.clone()),
-            },
+    async fn packages_route_maps_enabled_observability_snapshot() -> TestResult {
+        let request = request(
+            Method::GET,
             "/api/system/packages",
             "localhost",
-        )
-        .await?;
+            Some("http://localhost"),
+        )?;
+        let (status, body) = answer(inner(true), request).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["observabilityEnabled"], json!(true));
         assert_eq!(body["observabilityStorageType"], json!("pg"));
-        assert_eq!(body["observabilityStorageCapabilities"], capabilities);
+        let capabilities = &body["observabilityStorageCapabilities"];
+        assert_eq!(capabilities["logs"], json!(true));
+        assert_eq!(capabilities["discovery"]["entityNames"], json!(true));
+        assert!(capabilities.get("capabilities").is_none());
         assert!(body.get("observabilityRuntimeStrategy").is_none());
         Ok(())
     }
 
     #[tokio::test]
-    async fn system_routes_keep_loopback_gate_and_serve_schema() -> Result<(), Box<dyn std::error::Error>> {
-        let disabled = SystemObservability {
-            enabled: false,
-            storage_type: None,
-            capabilities: None,
-        };
-        for path in ["/api/system/packages", "/api/system/api-schema"] {
-            let (status, body) = send(disabled.clone(), path, "attacker.example").await?;
-            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}: {body}");
-            assert_eq!(body, json!({"error": "unauthorized"}), "{path}");
+    async fn system_routes_keep_loopback_gate_and_serve_schema() -> TestResult {
+        for path in SYSTEM_PATHS {
+            for (host, origin) in [
+                ("attacker.example", Some("http://attacker.example")),
+                ("attacker.example", Some("http://localhost")),
+                ("localhost", Some("http://attacker.example")),
+                ("localhost", None),
+            ] {
+                let request = request(Method::GET, path, host, origin)?;
+                let (status, body) = answer(inner(false), request).await?;
+                assert_eq!(
+                    status,
+                    StatusCode::UNAUTHORIZED,
+                    "{path} {host} {origin:?}: {body}"
+                );
+                assert_eq!(
+                    body,
+                    json!({"error": "unauthorized"}),
+                    "{path} {host} {origin:?}"
+                );
+            }
         }
-        let (status, body) = send(disabled, "/api/system/api-schema", "localhost").await?;
+        let request = request(
+            Method::GET,
+            "/api/system/api-schema",
+            "localhost",
+            Some("http://localhost"),
+        )?;
+        let (status, body) = answer(inner(false), request).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["version"], json!(1));
         assert!(body["routes"].is_array());
@@ -200,7 +231,7 @@ mod tests {
 
     #[test]
     fn disabled_observability_omits_optional_storage_fields() {
-        let body = packages_response(&SystemObservability {
+        let body = packages_response(SystemObservability {
             enabled: false,
             storage_type: None,
             capabilities: None,
@@ -215,7 +246,7 @@ mod tests {
     #[test]
     fn enabled_observability_uses_injected_snapshot() {
         let capabilities = json!({"logs": true, "feedback": true});
-        let body = packages_response(&SystemObservability {
+        let body = packages_response(SystemObservability {
             enabled: true,
             storage_type: Some("pg".to_owned()),
             capabilities: Some(capabilities.clone()),
@@ -230,7 +261,7 @@ mod tests {
 
     #[test]
     fn enabled_observability_without_snapshot_keeps_keys_absent() {
-        let body = packages_response(&SystemObservability {
+        let body = packages_response(SystemObservability {
             enabled: true,
             storage_type: None,
             capabilities: None,
@@ -240,14 +271,57 @@ mod tests {
         assert!(body.get("observabilityStorageCapabilities").is_none());
     }
 
-    #[test]
-    fn route_metadata_matches_mounted_paths() {
+    #[tokio::test]
+    async fn full_router_serves_both_system_routes_for_get_only() -> TestResult {
+        let app = full_app();
+        for path in SYSTEM_PATHS {
+            let origin = Some("http://localhost");
+            let get = request(Method::GET, path, "localhost", origin)?;
+            let (status, body) = answer(app.clone(), get).await?;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(body.is_object(), "{path}");
+
+            for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+                let other = request(method.clone(), path, "localhost", origin)?;
+                let response = app.clone().oneshot(other).await?;
+                assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn full_router_keeps_every_field_of_the_replaced_packages_handler() -> TestResult {
+        let request = request(
+            Method::GET,
+            "/api/system/packages",
+            "localhost",
+            Some("http://localhost"),
+        )?;
+        let (status, body) = answer(full_app(), request).await?;
+        assert_eq!(status, StatusCode::OK);
+        let version = env!("CARGO_PKG_VERSION");
         assert_eq!(
-            ROUTES,
-            &[
-                ("GET", "/api/system/packages"),
-                ("GET", "/api/system/api-schema"),
-            ]
+            body,
+            json!({
+                "isDev": false,
+                "cmsEnabled": false,
+                "liveKitConnectionRouteEnabled": false,
+                "observabilityEnabled": false,
+                "runtime": {
+                    "name": "scarlett-server",
+                    "language": "Rust",
+                    "version": version,
+                },
+                "packages": [
+                    {"name": "scarlett-core", "version": version},
+                    {"name": "scarlett-runtime", "version": version},
+                    {"name": "scarlett-server", "version": version},
+                    {"name": "scarlett-web", "version": version},
+                ],
+                "storageType": "PostgreSQL",
+            })
         );
+        Ok(())
     }
 }

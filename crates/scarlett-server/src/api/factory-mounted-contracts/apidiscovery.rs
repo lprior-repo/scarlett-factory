@@ -331,3 +331,130 @@ async fn mounted_packages_endpoint_reports_native_rust_runtime_and_packages() ->
     assert!(!packages.to_string().contains("@scarlett/"), "{packages}");
     Ok(())
 }
+
+#[tokio::test]
+async fn mounted_packages_capabilities_equal_observability_capabilities() -> TestResult {
+    let fx = fixture().await?;
+    let enabled = router_for(&fx).await?;
+    let (status, packages) = send(&enabled, Method::GET, "/api/system/packages", None).await?;
+    assert_eq!(status, StatusCode::OK, "{packages}");
+    let (status, observability) = send(
+        &enabled,
+        Method::GET,
+        "/api/observability/capabilities",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{observability}");
+    assert_eq!(packages["observabilityEnabled"], json!(true));
+    assert_eq!(packages["observabilityStorageType"], json!("pg"));
+    assert_eq!(
+        packages["observabilityStorageType"],
+        observability["observabilityStorageType"]
+    );
+    assert_eq!(
+        packages["observabilityStorageCapabilities"]["logs"],
+        json!(true)
+    );
+    assert_eq!(
+        packages["observabilityStorageCapabilities"],
+        observability["capabilities"]
+    );
+
+    let disabled = router_without_local_store(&fx);
+    let (status, packages) = send(&disabled, Method::GET, "/api/system/packages", None).await?;
+    assert_eq!(status, StatusCode::OK, "{packages}");
+    assert_eq!(packages["observabilityEnabled"], json!(false));
+    assert!(packages.get("observabilityStorageType").is_none());
+    assert!(packages.get("observabilityStorageCapabilities").is_none());
+    Ok(())
+}
+
+fn assert_object_matches_schema(value: &Value, schema: &Value, context: &str) -> TestResult {
+    let object = value.as_object().ok_or("value must be an object")?;
+    let properties = schema["properties"]
+        .as_object()
+        .ok_or("schema must declare properties")?;
+    assert_eq!(schema["additionalProperties"], json!(false), "{context}");
+    for (key, value) in object {
+        let declared = properties
+            .get(key)
+            .ok_or_else(|| format!("{context}: undeclared key {key}"))?;
+        match declared["type"].as_str() {
+            Some("boolean") => assert!(value.is_boolean(), "{context}: {key}"),
+            Some("string") => assert!(value.is_string(), "{context}: {key}"),
+            Some("object") => assert!(value.is_object(), "{context}: {key}"),
+            Some("array") => assert!(value.is_array(), "{context}: {key}"),
+            other => return Err(format!("{context}: {key} has type {other:?}").into()),
+        }
+    }
+    for required in schema["required"]
+        .as_array()
+        .ok_or("schema must list required keys")?
+    {
+        let required = required.as_str().ok_or("required key must be a string")?;
+        assert!(object.contains_key(required), "{context}: {required}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_packages_response_matches_both_published_schemas() -> TestResult {
+    let fx = fixture().await?;
+    let openapi: Value = serde_json::from_slice(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/factory-openapi.json"
+    )))?;
+    let enabled = router_for(&fx).await?;
+    let (_, manifest) = send(&enabled, Method::GET, "/api/system/api-schema", None).await?;
+    let routes = manifest["routes"]
+        .as_array()
+        .ok_or("API schema routes must be an array")?;
+    let published = |path: &str| -> TestResult<[Value; 2]> {
+        let route = routes
+            .iter()
+            .find(|route| route["method"] == "GET" && route["path"] == json!(path))
+            .ok_or_else(|| format!("manifest must list {path}"))?;
+        let operation = &openapi["paths"][path]["get"]["responses"]["200"];
+        Ok([
+            route["responseSchema"].clone(),
+            operation["content"]["application/json"]["schema"].clone(),
+        ])
+    };
+    let packages_schemas = published("/system/packages")?;
+    let capability_schemas = published("/observability/capabilities")?;
+    for (packages, capabilities) in packages_schemas.iter().zip(&capability_schemas) {
+        assert!(capabilities["properties"]["capabilities"].is_object());
+        assert_eq!(
+            packages["properties"]["observabilityStorageCapabilities"],
+            capabilities["properties"]["capabilities"]
+        );
+        for optional in [
+            "observabilityStorageType",
+            "observabilityStorageCapabilities",
+        ] {
+            assert!(
+                packages["required"]
+                    .as_array()
+                    .is_some_and(|required| !required.contains(&json!(optional))),
+                "{optional}"
+            );
+        }
+    }
+
+    for router in [enabled, router_without_local_store(&fx)] {
+        let (status, body) = send(&router, Method::GET, "/api/system/packages", None).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        for schema in &packages_schemas {
+            assert_object_matches_schema(&body, schema, "packages")?;
+            if let Some(capabilities) = body.get("observabilityStorageCapabilities") {
+                assert_object_matches_schema(
+                    capabilities,
+                    &schema["properties"]["observabilityStorageCapabilities"],
+                    "capabilities",
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
