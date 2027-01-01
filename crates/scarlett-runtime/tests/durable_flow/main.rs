@@ -53,6 +53,7 @@ mod mastra_fenced;
 mod mastra_fenced_restart;
 mod mastra_fenced_resume;
 mod mastra_rejections;
+mod mastra_parity;
 mod mastra_suspend;
 mod mastra_suspend_scale;
 mod native_acceptance;
