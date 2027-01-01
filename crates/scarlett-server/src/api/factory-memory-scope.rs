@@ -16,14 +16,20 @@ pub trait MemoryPrincipal: Send + Sync + 'static {
 
 #[cfg(test)]
 impl MemoryPrincipal for MemoryScope {
-    fn resolve<'a>(&'a self, _headers: &'a HeaderMap) -> Pin<Box<dyn Future<Output = Result<MemoryScope, Response>> + Send + 'a>> {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+    ) -> Pin<Box<dyn Future<Output = Result<MemoryScope, Response>> + Send + 'a>> {
         Box::pin(std::future::ready(Ok(self.clone())))
     }
 }
 
 #[cfg(test)]
 pub(super) fn trusted_scope(org_id: &str, project_id: &str) -> Arc<dyn MemoryPrincipal> {
-    let scope = MemoryScope { org_id: org_id.to_owned(), project_id: uuid::Uuid::parse_str(project_id).expect("valid test project id") };
+    let scope = MemoryScope {
+        org_id: org_id.to_owned(),
+        project_id: uuid::Uuid::parse_str(project_id).expect("valid test project id"),
+    };
     Arc::new(scope)
 }
 pub(super) async fn resolve(
