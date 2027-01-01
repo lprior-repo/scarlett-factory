@@ -239,7 +239,8 @@ impl<P: Policy> Owner<P> {
                 .timers
                 .push((key, kind));
         }
-        for run in part.local.keys().chain(part.cold.keys()).take(*remaining) {
+        let again = part.active.iter().filter(|(_, active)| active.readmit).map(|(run, _)| run);
+        for run in part.local.keys().chain(part.cold.keys()).chain(again).take(*remaining) {
             inputs.entry(*run).or_default();
         }
         let fresh: Vec<_> = inputs
@@ -316,7 +317,8 @@ impl<P: Policy> Owner<P> {
             };
             let position = (active.lease.execution, active.lease.next_seq);
             match turn::prepare(active, ready, &self.policy, view, &self.machine) {
-                Ok(item) if item.save.records.is_empty() => {
+                Ok(mut item) if item.save.records.is_empty() => {
+                    track_acquiring(&mut item.active, &item.save.scopes)?;
                     if acknowledge(
                         &self.pool,
                         &part.lease,
@@ -564,11 +566,7 @@ impl Partition {
             return Ok(());
         }
         assert!(!save.records.is_empty());
-        for row in save.scopes.iter().filter(|row| row.state == "acquiring") {
-            let scope = u32::try_from(row.id)
-                .map_err(|_| sqlx::Error::Protocol("invalid workspace scope".into()))?;
-            active.acquiring.insert(scope);
-        }
+        track_acquiring(&mut active, &save.scopes)?;
         let record_count = i64::try_from(save.records.len())
             .map_err(|_| sqlx::Error::Protocol("workflow sequence overflow".into()))?;
         active.lease.next_seq = active
@@ -609,6 +607,15 @@ impl Partition {
         self.active.insert(run, active);
         Ok(())
     }
+}
+
+fn track_acquiring(active: &mut Active, scopes: &[Scope]) -> Result<(), sqlx::Error> {
+    for row in scopes.iter().filter(|row| row.state == "acquiring") {
+        let scope = u32::try_from(row.id)
+            .map_err(|_| sqlx::Error::Protocol("invalid workspace scope".into()))?;
+        active.acquiring.insert(scope);
+    }
+    Ok(())
 }
 
 async fn acknowledge(

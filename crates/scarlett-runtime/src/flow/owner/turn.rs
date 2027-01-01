@@ -306,7 +306,7 @@ impl<P: Policy> Turn<'_, P> {
     fn ensure_capacity(&mut self, state: &State) {
         if !self.capacity_known {
             self.capacity_known = true;
-            self.view.capacity = limits::MAX_RUNNING_STEPS.saturating_sub(running_steps(state));
+            self.view.capacity = limits::MAX_RUNNING_STEPS.saturating_sub(running_steps(state)).saturating_sub(self.save.timers.len());
         }
     }
 
