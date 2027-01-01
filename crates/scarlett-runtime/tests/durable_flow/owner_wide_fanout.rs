@@ -248,3 +248,57 @@ async fn blocked_models_ahead_of_waiting_steps_do_not_use_up_the_free_slot() -> 
     assert_eq!(rest, ["first", "second"]);
     Ok(())
 }
+
+const WAVE: usize = 1_512;
+
+#[tokio::test]
+async fn wide_timeout_wave_with_retry_stays_within_the_timer_limit() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-timeout-wave-{}", Uuid::new_v4());
+    let source = format!(
+        "entry: each\nfinish: joined\nnodes:\n  each:\n    step: ask\n    config: {{question: \"${{{{ item }}}}\"}}\n    budget: {{timeout: 5m}}\n    retry: {{attempts: 3, initial: 1m, max: 2m, jitter: true, on_timeout: true}}\n    for_each: {{items: \"${{{{ params.items }}}}\", parallel: true, max_parallel: {WAVE}, until: joined}}\n    next: joined\n  joined:\n    step: noop\n"
+    );
+    let items: Vec<usize> = (0..WAVE).collect();
+    let run = owner::start_yaml(pool, &project, "wave", &source, json!({"params": {"items": items}}))
+        .await?;
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    let mut driver = Owner::new(
+        pool.to_owned(),
+        "wave-owner".into(),
+        "wave-machine".into(),
+        StandardPolicy::default(),
+    );
+    assert!(driver.claim(shard).await?);
+    for _ in 0..4 {
+        driver.tick().await?;
+    }
+    assert_eq!(waiting(pool, run).await?.len(), ACTIVE_LIMIT);
+    sqlx::query(
+        "UPDATE flow.timer SET due_at = clock_timestamp() - interval '1 second'
+         WHERE run_id = $1 AND kind = 'timeout'",
+    )
+    .bind(run)
+    .execute(pool)
+    .await?;
+    for _ in 0..6 {
+        driver.tick().await?;
+        assert_eq!(
+            projects::status(pool, &project, run).await?.as_deref(),
+            Some("running"),
+            "{}",
+            owner::inspect(pool, &project, run).await?
+        );
+    }
+    let admitted: i64 =
+        sqlx::query_scalar("SELECT count(DISTINCT firing) FROM flow.step WHERE run_id = $1")
+            .bind(run)
+            .fetch_one(pool)
+            .await?;
+    assert_eq!(admitted, i64::try_from(WAVE)?);
+    Ok(())
+}

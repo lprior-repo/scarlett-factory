@@ -47,6 +47,7 @@ pub(super) struct Active {
     pub context: Value,
     pub spaces: BTreeMap<u32, (String, String)>,
     pub acquiring: BTreeSet<u32>,
+    pub readmit: bool,
     pub records_since_snapshot: usize,
     pub bytes_since_snapshot: usize,
 }
@@ -281,7 +282,7 @@ impl<P: Policy> Owner<P> {
                 }
                 Err(error) => return Err(error),
             };
-            if ready.events.is_empty() && ready.recheck.is_empty() {
+            if ready.events.is_empty() && ready.recheck.is_empty() && !active.readmit {
                 part.local.remove(&run);
                 if ready.applied.is_empty()
                     || acknowledge(

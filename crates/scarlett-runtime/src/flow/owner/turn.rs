@@ -32,6 +32,7 @@ struct Turn<'a, P> {
 }
 
 const MAX_TURN_ITERATIONS: usize = limits::MAX_LOG_RECORDS;
+const MAX_SAVE_TIMERS: usize = limits::MAX_RUNNING_STEPS;
 
 pub(super) fn prepare(
     mut active: Active,
@@ -44,6 +45,7 @@ pub(super) fn prepare(
         return Err(invalid("invalid policy view"));
     }
     let mut drive = Drive::new(&active, ready, policy, view);
+    active.readmit = false;
     for _ in 0..MAX_TURN_ITERATIONS {
         match drive.next_event(&mut active)? {
             Next::Done => return drive.finish(active),
@@ -87,7 +89,7 @@ impl<'a, P: Policy> Drive<'a, P> {
                 capacity: view.capacity,
             },
             capacity_known: false,
-            released: false,
+            released: active.readmit,
             reservations: BTreeMap::new(),
             save: Save {
                 applied: ready.applied,
@@ -329,7 +331,11 @@ impl<P: Policy> Turn<'_, P> {
             return Ok(());
         }
         let running = started.saturating_add(active.state.pending_starts().len());
-        self.view.capacity = limits::MAX_RUNNING_STEPS.saturating_sub(running);
+        let free = limits::MAX_RUNNING_STEPS.saturating_sub(running);
+        let headroom =
+            MAX_SAVE_TIMERS.saturating_sub(self.save.timers.len().saturating_add(self.pending.len()));
+        self.view.capacity = free.min(headroom);
+        active.readmit |= headroom < free;
         for command in waiting {
             if self.view.capacity == 0 {
                 break;
