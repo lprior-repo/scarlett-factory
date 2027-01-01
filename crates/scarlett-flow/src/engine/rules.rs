@@ -1,0 +1,51 @@
+use super::protocol::{ErrorKind, Event};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RulesVersion(pub u32);
+
+impl RulesVersion {
+    pub const ORIGINAL: Self = Self(1);
+    pub const EMPTY_FAN: Self = Self(5);
+    pub const NEWEST: Self = Self::EMPTY_FAN;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Rules(RulesVersion);
+
+impl Rules {
+    pub const ORIGINAL: Self = Self(RulesVersion::ORIGINAL);
+
+    pub const fn original() -> Self {
+        Self::ORIGINAL
+    }
+
+    pub fn from_version(version: RulesVersion) -> Result<Self, ErrorKind> {
+        if version >= RulesVersion::ORIGINAL && version <= RulesVersion::NEWEST {
+            Ok(Self(version))
+        } else {
+            Err(ErrorKind::UnsupportedRules)
+        }
+    }
+
+    pub const fn newest() -> Self {
+        Self(RulesVersion::NEWEST)
+    }
+
+    pub const fn version(self) -> RulesVersion {
+        self.0
+    }
+
+    pub const fn at_least(self, version: RulesVersion) -> bool {
+        self.0.0 >= version.0
+    }
+}
+
+pub(super) fn of(event: &Event) -> Result<Rules, ErrorKind> {
+    match event {
+        Event::StartedUnder { rules, .. } => Rules::from_version(*rules),
+        _ => Ok(Rules::ORIGINAL),
+    }
+}

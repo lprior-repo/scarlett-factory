@@ -295,6 +295,13 @@ pub enum Event {
         execution: u32,
         max_executions: u32,
     },
+    StartedUnder {
+        rules: super::rules::RulesVersion,
+        context: Rc<Value>,
+        entry: Option<NodeId>,
+        execution: u32,
+        max_executions: u32,
+    },
     StartedWithCounts {
         context: Rc<Value>,
         entry: Option<NodeId>,
@@ -339,6 +346,58 @@ pub enum Event {
     Acquired(ScopeId),
     ScopeFailed(ScopeId),
     RejectedPayload,
+}
+
+impl Event {
+    #[must_use]
+    pub fn started(
+        rules: super::rules::Rules,
+        context: Rc<Value>,
+        entry: Option<NodeId>,
+        execution: u32,
+        max_executions: u32,
+    ) -> Self {
+        if rules == super::rules::Rules::ORIGINAL {
+            Self::Started {
+                context,
+                entry,
+                execution,
+                max_executions,
+            }
+        } else {
+            Self::StartedUnder {
+                rules: rules.version(),
+                context,
+                entry,
+                execution,
+                max_executions,
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn is_start(&self) -> bool {
+        matches!(
+            self,
+            Self::Started { .. } | Self::StartedUnder { .. } | Self::StartedWithCounts { .. }
+        )
+    }
+
+    #[must_use]
+    pub fn start_view(&self) -> Option<(u32, &Rc<Value>)> {
+        match self {
+            Self::Started {
+                execution, context, ..
+            }
+            | Self::StartedUnder {
+                execution, context, ..
+            }
+            | Self::StartedWithCounts {
+                execution, context, ..
+            } => Some((*execution, context)),
+            _ => None,
+        }
+    }
 }
 
 impl Default for Event {
@@ -389,6 +448,7 @@ pub enum ErrorKind {
         needed: u32,
         available: u32,
     },
+    UnsupportedRules,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

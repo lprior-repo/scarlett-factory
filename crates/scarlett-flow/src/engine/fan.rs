@@ -364,8 +364,8 @@ fn install_band(
     Ok(expanded_members)
 }
 
-pub(super) fn empty_fan_rules(_s: &State) -> bool {
-    true
+pub(super) fn empty_fan_rules(s: &State) -> bool {
+    s.rules().at_least(super::rules::RulesVersion::EMPTY_FAN)
 }
 
 struct Route {

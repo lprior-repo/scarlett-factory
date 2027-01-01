@@ -1,5 +1,5 @@
 use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId};
-use scarlett_flow::engine::{Admission, Choice, ErrorKind, Outcome, RunStatus, Status};
+use scarlett_flow::engine::{Rules, Admission, Choice, ErrorKind, Outcome, RunStatus, Status};
 use scarlett_flow::{Command, Event, Out, Record, apply, replay, start, yaml};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -22,13 +22,22 @@ fn run_checked(
     checked: scarlett_flow::CheckedGraph,
     context: Value,
 ) -> Result<Run, Box<dyn std::error::Error>> {
+    run_under(Rules::newest(), checked, context)
+}
+
+fn run_under(
+    rules: Rules,
+    checked: scarlett_flow::CheckedGraph,
+    context: Value,
+) -> Result<Run, Box<dyn std::error::Error>> {
     let mut state = start(checked.clone());
-    let mut events = VecDeque::from([Event::Started {
-        context: Rc::new(context),
-        entry: None,
-        execution: 1,
-        max_executions: 1,
-    }]);
+    let mut events = VecDeque::from([Event::started(
+        rules,
+        Rc::new(context),
+        None,
+        1,
+        1,
+    )]);
     let mut out = Out::default();
     let mut log: Vec<Record> = Vec::new();
     let mut started = Vec::new();
@@ -651,3 +660,44 @@ fn nested_fan_with_omitted_until_that_leaves_the_enclosing_region_is_rejected() 
     yaml::load(&fixed)?;
     Ok(())
 }
+
+#[test]
+fn stored_runs_under_the_original_rules_keep_their_behaviour_and_replay() -> TestResult {
+    let old = run_under(
+        Rules::original(),
+        yaml::load(QUORUM_SHORTFALL_EXIT)?,
+        json!({"input": []}),
+    )?;
+    assert_eq!(old.kinds, vec![ErrorKind::Expansion]);
+    let new = run_under(
+        Rules::newest(),
+        yaml::load(QUORUM_SHORTFALL_EXIT)?,
+        json!({"input": []}),
+    )?;
+    assert_eq!(new.status, RunStatus::Failed);
+    assert!(matches!(
+        new.kinds.as_slice(),
+        [ErrorKind::QuorumUnreachable { .. }]
+    ));
+    Ok(())
+}
+
+const QUORUM_SHORTFALL_EXIT: &str = r#"entry: start
+finish: sink
+nodes:
+  start:
+    step: noop
+    select:
+      - when: ${{ true }}
+        to: each
+      - to: side
+  side: {step: noop, next: sink}
+  each:
+    step: noop
+    for_each: {items: "${{ run.input }}", parallel: true, until: sink}
+    parallel: [sink, mid]
+  mid: {step: noop, next: sink}
+  sink:
+    step: noop
+    join: {quorum: 2}
+"#;

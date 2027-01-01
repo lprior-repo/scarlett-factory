@@ -196,12 +196,13 @@ fn prepare_start(source: &str, context: Value) -> Result<(Vec<u8>, String), sqlx
 fn encode_start(checked: CheckedGraph, context: Value) -> Result<(Vec<u8>, String), sqlx::Error> {
     let max_executions = max_executions_u32()?;
     assert!(max_executions > 0);
-    let input = encode(&Event::Started {
-        context: Rc::new(context),
-        entry: None,
-        execution: 0,
+    let input = encode(&Event::started(
+        scarlett_flow::Rules::newest(),
+        Rc::new(context),
+        None,
+        0,
         max_executions,
-    })?;
+    ))?;
     assert!(input.len() <= limits::MAX_PAYLOAD_BYTES);
     assert!(input.len() > 0);
     let graph = serde_json::to_vec(checked.graph()).map_err(|_| invalid("invalid flow graph"))?;
@@ -427,10 +428,10 @@ pub(super) async fn read_log(
         };
         assert!(matches!(
             event,
-            Event::Started { .. } | Event::StartedWithCounts { .. }
+            Event::Started { .. } | Event::StartedUnder { .. } | Event::StartedWithCounts { .. }
         ));
         let execution_id = match event {
-            Event::Started { execution, .. } => *execution,
+            Event::Started { execution, .. } | Event::StartedUnder { execution, .. } => *execution,
             Event::StartedWithCounts { execution, .. } => *execution,
             _ => return Err(invalid("invalid flow execution")),
         };
