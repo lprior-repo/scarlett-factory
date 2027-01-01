@@ -413,15 +413,6 @@ pub(super) fn SkillSettingsPage(project_id: String, name: String) -> Element {
 }
 
 #[component]
-pub(super) fn SlackSettingsPage(project_id: String) -> Element {
-    rsx! {
-        SettingsShell { project_id, current: Some(Section::Connections),
-            connections::SlackConnection {}
-        }
-    }
-}
-
-#[component]
 fn SettingsShell(project_id: String, current: Option<Section>, children: Element) -> Element {
     let selected = match current {
         Some(Section::NewSkill) => Some(Section::Skills),
