@@ -199,7 +199,7 @@ fn guard(
         (Entity, &Incoming, &ForAgent, &mut Decision, Has<Restored>),
         (ReadyToStart, IncomingMessages),
     >,
-    agents: Query<&Goal, (Without<ActiveTurn>, Without<SpawnedBy>)>,
+    agents: Query<&Goal, Without<SpawnedBy>>,
 ) {
     for (id, message, owner, mut decision, restored) in &mut messages {
         if message.author != Author::plugin("goal") {
