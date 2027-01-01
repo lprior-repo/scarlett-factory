@@ -1,5 +1,6 @@
 pub mod blobs;
 mod alias;
+mod follow;
 mod legacy;
 mod manage;
 mod status;
@@ -13,6 +14,11 @@ use ulid::Ulid;
 use uuid::Uuid;
 
 pub use alias::{resolve, resolve_optional};
+pub use follow::{
+    DEFAULT_BATCH, DEFAULT_BUFFER, DEFAULT_POLL, DEFAULT_STALL, EventSource, EventSubscription,
+    FollowConfig, FollowEnd, FollowFrom, Following, ItemBody, STREAM_PAGE_MAX, SourceError,
+    StreamItem, follow, read_page,
+};
 pub use legacy::{Action, apply};
 pub use manage::{
     Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,
