@@ -44,6 +44,7 @@ mod machines;
 mod metrics;
 mod mastra_support;
 mod mastra_restart;
+mod mastra_restart_shapes;
 mod owner_api_errors;
 mod mastra_rejections;
 mod mastra_suspend;
