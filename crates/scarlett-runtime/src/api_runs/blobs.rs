@@ -182,7 +182,7 @@ impl BlobStore {
         let retry = stored_retry(entry.retry);
         let size = stored_u64(entry.size)?;
         sqlx::query(
-            "INSERT INTO scarlett_api_artifact_entries (run_id, stage_id, retry, relative_path, hash, size, source) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (run_id, stage_id, retry, relative_path) DO UPDATE SET hash = EXCLUDED.hash, size = EXCLUDED.size, source = EXCLUDED.source",
+            "INSERT INTO scarlett_api_blob_captures (run_id, stage_id, retry, relative_path, hash, size, source) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (run_id, stage_id, retry, relative_path) DO UPDATE SET hash = EXCLUDED.hash, size = EXCLUDED.size, source = EXCLUDED.source",
         )
         .bind(&entry.run_id)
         .bind(&entry.stage_id)
@@ -198,7 +198,7 @@ impl BlobStore {
 
     pub async fn list_captures(&self, run_id: &str) -> Result<Vec<CaptureEntry>, BlobError> {
         let rows = sqlx::query_as::<_, CaptureRow>(
-            "SELECT run_id, stage_id, retry, relative_path, hash, size, source FROM scarlett_api_artifact_entries WHERE run_id = $1 ORDER BY stage_id, retry, relative_path",
+            "SELECT run_id, stage_id, retry, relative_path, hash, size, source FROM scarlett_api_blob_captures WHERE run_id = $1 ORDER BY stage_id, retry, relative_path",
         )
         .bind(run_id)
         .fetch_all(&self.pool)
@@ -442,8 +442,9 @@ mod tests {
     }
 
     impl Fixture {
-        async fn new() -> Option<Self> {
-            let url = std::env::var("SCARLETT_PG_TEST_URL").ok()?;
+        async fn new() -> Self {
+            let url = std::env::var("SCARLETT_PG_TEST_URL")
+                .expect("SCARLETT_PG_TEST_URL must name the disposable PostgreSQL database");
             let options = PgConnectOptions::from_str(&url).expect("valid PostgreSQL URL");
             assert!(matches!(
                 options.get_host(),
@@ -470,11 +471,11 @@ mod tests {
                 .execute(&pool)
                 .await
                 .expect("install migration");
-            Some(Self {
+            Self {
                 admin,
                 pool,
                 schema,
-            })
+            }
         }
 
         async fn close(self) {
@@ -489,9 +490,7 @@ mod tests {
 
     #[tokio::test]
     async fn postgres_store_is_idempotent_and_separates_capture_namespaces() {
-        let Some(fixture) = Fixture::new().await else {
-            return;
-        };
+        let fixture = Fixture::new().await;
         let store = BlobStore::new(fixture.pool.clone());
         let hash = store.write(b"hello").await.unwrap();
         assert_eq!(store.write(b"hello").await.unwrap(), hash);
@@ -558,11 +557,19 @@ mod tests {
 
     #[tokio::test]
     async fn postgres_migration_survives_reopen_and_reapply() {
-        let Some(fixture) = Fixture::new().await else {
-            return;
-        };
+        let fixture = Fixture::new().await;
         let store = BlobStore::new(fixture.pool.clone());
         store.ensure_schema().await.unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT to_regclass('scarlett_api_blob_captures')::text"
+            )
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap()
+            .as_deref(),
+            Some("scarlett_api_blob_captures")
+        );
         let hash = store.write(b"persistent").await.unwrap();
         fixture.pool.close().await;
         let url = std::env::var("SCARLETT_PG_TEST_URL").unwrap();

@@ -14,11 +14,13 @@ const RUN: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const OTHER_RUN: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
 const HELLO_HASH: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
+type HistoricalMap = HashMap<(String, String, u32, String), Vec<u8>>;
+
 #[derive(Default)]
 struct MemoryStore {
     blobs: Mutex<HashMap<String, Vec<u8>>>,
     captures: Mutex<HashMap<(String, String), Vec<u8>>>,
-    historical: Mutex<HashMap<(String, String, u32, String), Vec<u8>>>,
+    historical: Mutex<HistoricalMap>,
     fail_listing: Mutex<bool>,
 }
 
@@ -95,14 +97,13 @@ impl ArtifactStorePort for MemoryStore {
             .lock()
             .map_err(|_| store_error())?
             .iter()
-            .filter_map(|((run, stage, retry, path), bytes)| {
-                (run == &prefix).then(|| {
-                    Ok(StoredArtifact {
-                        stage_id: StageId::parse(stage)?,
-                        retry: *retry,
-                        relative_path: path.clone(),
-                        size: bytes.len() as u64,
-                    })
+            .filter(|((run, ..), _)| run == &prefix)
+            .map(|((_, stage, retry, path), bytes)| {
+                Ok(StoredArtifact {
+                    stage_id: StageId::parse(stage)?,
+                    retry: *retry,
+                    relative_path: path.clone(),
+                    size: bytes.len() as u64,
                 })
             })
             .collect::<Result<Vec<_>, ArtifactError>>()?;
@@ -152,7 +153,14 @@ struct Fixture {
 
 struct FakeRuns {
     projections: Mutex<HashMap<String, RunProjection>>,
-    missing_after_capture: Mutex<bool>,
+    after_capture: Mutex<AfterCapture>,
+}
+
+#[derive(Clone, Copy)]
+enum AfterCapture {
+    Projection,
+    Missing,
+    Failure,
 }
 
 #[async_trait]
@@ -179,18 +187,13 @@ impl RunPort for FakeRuns {
         &self,
         run_id: RunId,
         principal: Option<&Principal>,
-    ) -> Result<bool, ArtifactError> {
-        if *self
-            .missing_after_capture
-            .lock()
-            .map_err(|_| store_error())?
-        {
-            return Ok(false);
+    ) -> Result<Option<RunProjection>, ArtifactError> {
+        let action = *self.after_capture.lock().map_err(|_| store_error())?;
+        match action {
+            AfterCapture::Projection => self.projection(run_id, principal).await.map(Some),
+            AfterCapture::Missing => Ok(None),
+            AfterCapture::Failure => Err(ArtifactError::internal("lookup failed")),
         }
-        self.projection(run_id, principal)
-            .await
-            .map(|_| true)
-            .or(Ok(false))
     }
 }
 
@@ -225,13 +228,12 @@ impl Fixture {
                 RunId::parse(RUN).unwrap().to_string(),
                 projection(),
             )])),
-            missing_after_capture: Mutex::new(false),
+            after_capture: Mutex::new(AfterCapture::Projection),
         });
         let state = ArtifactState {
             runs: runs.clone(),
             principals: Arc::new(FakePrincipals),
             store: store.clone(),
-            errors: Arc::new(FabroErrorEncoder),
         };
         Self {
             app: routes(state),
@@ -411,7 +413,7 @@ async fn capture_upload_enforces_auth_archive_limits_and_deleted_run_cleanup() {
         )
         .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    *fixture.runs.missing_after_capture.lock().unwrap() = true;
+    *fixture.runs.after_capture.lock().unwrap() = AfterCapture::Missing;
     let response = fixture
         .request(
             Method::PUT,
@@ -428,6 +430,25 @@ async fn capture_upload_enforces_auth_archive_limits_and_deleted_run_cleanup() {
             .await
             .unwrap()
             .is_none()
+    );
+    *fixture.runs.after_capture.lock().unwrap() = AfterCapture::Failure;
+    let response = fixture
+        .request(
+            Method::PUT,
+            &uri,
+            Some("Bearer worker"),
+            Body::from("hello"),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        fixture
+            .store
+            .read_capture(RunId::parse(RUN).unwrap(), HELLO_HASH)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(b"hello".as_slice())
     );
 }
 

@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS scarlett_api_artifact_captures (
     CHECK (octet_length(content) = size)
 );
 
-CREATE TABLE IF NOT EXISTS scarlett_api_artifact_entries (
+CREATE TABLE IF NOT EXISTS scarlett_api_blob_captures (
     run_id TEXT NOT NULL,
     stage_id TEXT NOT NULL,
     retry BIGINT NOT NULL CHECK (retry >= 0),

@@ -239,13 +239,6 @@ impl ArtifactError {
     }
 }
 
-pub trait ErrorEncoder: Send + Sync + 'static {
-    fn encode(&self, error: &ArtifactError) -> Response;
-}
-
-#[derive(Clone)]
-pub struct FabroErrorEncoder;
-
 #[derive(Serialize)]
 struct ErrorEnvelope {
     errors: Vec<ErrorEntry>,
@@ -258,21 +251,19 @@ struct ErrorEntry {
     detail: String,
 }
 
-impl ErrorEncoder for FabroErrorEncoder {
-    fn encode(&self, error: &ArtifactError) -> Response {
-        let body = ErrorEnvelope {
-            errors: vec![ErrorEntry {
-                status: error.status.as_u16().to_string(),
-                title: error
-                    .status
-                    .canonical_reason()
-                    .unwrap_or("Unknown")
-                    .to_string(),
-                detail: error.detail.clone(),
-            }],
-        };
-        (error.status, Json(body)).into_response()
-    }
+pub fn error_response(error: &ArtifactError) -> Response {
+    let body = ErrorEnvelope {
+        errors: vec![ErrorEntry {
+            status: error.status.as_u16().to_string(),
+            title: error
+                .status
+                .canonical_reason()
+                .unwrap_or("Unknown")
+                .to_string(),
+            detail: error.detail.clone(),
+        }],
+    };
+    (error.status, Json(body)).into_response()
 }
 
 #[async_trait]
@@ -286,7 +277,7 @@ pub trait RunPort: Send + Sync + 'static {
         &self,
         run_id: RunId,
         principal: Option<&Principal>,
-    ) -> Result<bool, ArtifactError>;
+    ) -> Result<Option<RunProjection>, ArtifactError>;
 }
 
 #[async_trait]
@@ -351,7 +342,6 @@ pub struct ArtifactState {
     pub runs: Arc<dyn RunPort>,
     pub principals: Arc<dyn PrincipalPort>,
     pub store: Arc<dyn ArtifactStorePort>,
-    pub errors: Arc<dyn ErrorEncoder>,
 }
 
 pub fn routes(state: ArtifactState) -> Router {
@@ -375,8 +365,8 @@ pub fn routes(state: ArtifactState) -> Router {
         .with_state(state)
 }
 
-fn respond(state: &ArtifactState, result: Result<Response, ArtifactError>) -> Response {
-    result.unwrap_or_else(|error| state.errors.encode(&error))
+fn respond(_state: &ArtifactState, result: Result<Response, ArtifactError>) -> Response {
+    result.unwrap_or_else(|error| error_response(&error))
 }
 
 fn authenticated(
@@ -440,15 +430,18 @@ async fn write_capture(
             "Artifact content does not match its digest.",
         ));
     }
-    if !state
+    match state
         .runs
         .confirm_after_capture(run_id, principal.as_ref())
-        .await?
+        .await
+        .map_err(|_| ArtifactError::internal("Run projection failed."))?
     {
-        state.store.delete_capture(run_id, &expected).await?;
-        return Err(ArtifactError::not_found("Run not found."));
+        Some(_) => Ok(StatusCode::NO_CONTENT.into_response()),
+        None => {
+            state.store.delete_capture(run_id, &expected).await?;
+            Err(ArtifactError::not_found("Run not found."))
+        }
     }
-    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn read_capture_body(body: Body) -> Result<Vec<u8>, ArtifactError> {
