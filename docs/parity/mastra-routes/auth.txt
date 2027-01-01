@@ -1,0 +1,2 @@
+mastra-routes:GET /auth/permission-patterns | pending | auth | packages/server/src/server/handlers/auth.ts:847 | - | - | -
+mastra-routes:GET /auth/roles/:roleId/permissions | pending | auth | packages/server/src/server/handlers/auth.ts:807 | - | - | -
