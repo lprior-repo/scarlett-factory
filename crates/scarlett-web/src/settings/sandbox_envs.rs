@@ -4,7 +4,7 @@ use js_sys::Date;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use wasm_bindgen::JsCast;
 
-use crate::{ErrorNotice, api};
+use crate::{api, shell::ErrorNotice};
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]

@@ -4,9 +4,9 @@ use scarlett_core::daily::{
 };
 
 use crate::{
-    ErrorNotice,
     api::{self, PROJECTS, encode},
     goals::percent,
+    shell::ErrorNotice,
 };
 
 #[derive(Clone, Copy, PartialEq)]

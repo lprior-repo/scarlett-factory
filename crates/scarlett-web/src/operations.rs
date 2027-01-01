@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-use crate::{ErrorNotice, Route, api, api::ApiError, feed, settings::verification};
+use crate::{api, api::ApiError, feed, routes::Route, settings::verification, shell::ErrorNotice};
 use scarlett_core::operations::{QueueCounts, QueueSlots};
 
 const CONTROLLER: &str = "code";
@@ -330,7 +330,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                             }
                         }
                     }
-                    Link { to: crate::Route::Work { project_id: project_id.clone(), item: None }, "Open work queue" }
+                    Link { to: crate::routes::Route::Work { project_id: project_id.clone(), item: None }, "Open work queue" }
                 }
                 crate::ui::Panel { class: "operations-card", heading: "operations-runs-heading",
                     h3 { id: "operations-runs-heading", "Controller-wide running agents" }

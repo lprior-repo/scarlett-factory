@@ -173,7 +173,7 @@ pub(super) fn phases(
                                 }
                                 if view.cards.is_empty() { p { class: "muted", "No work items" } }
                                 if view.cards.len() < view.total && view.cards.len() < MAX_WINDOW {
-                                    button { onclick: move |_| actions.show_more.call(more.clone()), "Show more" }
+                                    button { r#type: "button", aria_label: show_more_label(&phase.name), onclick: move |_| actions.show_more.call(more.clone()), "Show more" }
                                 }
                             }
                         }
@@ -181,5 +181,20 @@ pub(super) fn phases(
                 }
             }
         }
+    }
+}
+
+fn show_more_label(phase_name: &str) -> String {
+    format!("Show more in {phase_name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::show_more_label;
+
+    #[test]
+    fn show_more_label_distinguishes_phases() {
+        assert_eq!(show_more_label("Inbox"), "Show more in Inbox");
+        assert_eq!(show_more_label("Review"), "Show more in Review");
     }
 }
