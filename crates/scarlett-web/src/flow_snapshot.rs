@@ -371,23 +371,27 @@ fn render_board(board: &Board) -> Element {
             }
             p { class: "muted", "{board.flow_time_count} samples, measured from first working phase to the report’s selected terminal phase. Flow efficiency is the share of that time covered by recorded runs, for the {board.efficiency_count} samples whose runs all have a known end." }
             p { strong { "Longest in-flow dwell: " } "{constraint}" }
-            table { class: "overview-table",
-                caption { "Load and dwell by phase" }
-                thead { tr {
-                    th { scope: "col", "Phase" }
-                    th { scope: "col", "Type" }
-                    th { scope: "col", "Open at cutoff" }
-                    th { scope: "col", "Dwell" }
-                    th { scope: "col", "Dwell during flow" }
-                } }
-                tbody {
-                    for phase in &board.phases {
-                        tr { key: "{phase.key}",
-                            th { scope: "row", "{phase.key}" }
-                            td { {phase.kind.label()} }
-                            td { "{phase.load}" }
-                            td { {duration(phase.dwell_ms)} }
-                            td { {duration(phase.flow_dwell_ms)} }
+            if board.phases.is_empty() {
+                p { class: "muted", "No phases recorded." }
+            } else {
+                table { class: "overview-table",
+                    caption { "Load and dwell by phase" }
+                    thead { tr {
+                        th { scope: "col", "Phase" }
+                        th { scope: "col", "Type" }
+                        th { scope: "col", "Open at cutoff" }
+                        th { scope: "col", "Dwell" }
+                        th { scope: "col", "Dwell during flow" }
+                    } }
+                    tbody {
+                        for phase in &board.phases {
+                            tr { key: "{phase.key}",
+                                th { scope: "row", "{phase.key}" }
+                                td { {phase.kind.label()} }
+                                td { "{phase.load}" }
+                                td { {duration(phase.dwell_ms)} }
+                                td { {duration(phase.flow_dwell_ms)} }
+                            }
                         }
                     }
                 }
@@ -527,5 +531,95 @@ mod tests {
         assert!(!coherent_runs(&runs(5, 2, 1, Some(0.5))));
         assert!(!coherent_runs(&runs(5, 2, 1, None)));
         assert!(!coherent_runs(&runs(1, u32::MAX, 0, Some(0.25))));
+    }
+}
+
+#[cfg(test)]
+mod audit_display {
+    use super::*;
+    use dioxus::core::{DynamicNode, NoOpMutations, TemplateNode};
+
+    const EMPTY_EXPORT: &str = r#"{"report":{"window":{"since_ms":0,"until_ms":100},"runs":{"started":0,"complete":0,"error":0,"interrupted":0,"unknown":0,"running":0},"boards":[{"board":"Empty","completed":0,"completed_by_kind":{},"flow_time_count":0,"efficiency_count":0,"phases":[]}],"unknown_board_cards":0,"unknown_phase_stays":0},"malformed":[]}"#;
+
+    fn empty() -> Element {
+        let export = read_export(EMPTY_EXPORT).expect("valid empty board export");
+        render_board(&export.report.boards[0])
+    }
+    fn populated() -> Element {
+        let data = EMPTY_EXPORT.replace(
+            r#""phases":[]"#,
+            r#""phases":[{"key":"Inbox","kind":"resting","load":1,"dwell_ms":0,"flow_dwell_ms":0}]"#,
+        );
+        let export = read_export(&data).expect("valid populated board export");
+        render_board(&export.report.boards[0])
+    }
+
+    fn observe(component: fn() -> Element) -> (usize, String) {
+        let mut dom = VirtualDom::new(component);
+        dom.rebuild(&mut NoOpMutations);
+        let root = dom.base_scope().root_node();
+        let mut nodes = root
+            .template
+            .roots
+            .iter()
+            .rev()
+            .map(|node| (root, node))
+            .collect::<Vec<_>>();
+        let mut table_count = 0;
+        let mut text = String::new();
+        while let Some((vnode, template)) = nodes.pop() {
+            match template {
+                TemplateNode::Text { text: value } => text.push_str(value),
+                TemplateNode::Element { tag, children, .. } => {
+                    if *tag == "table" {
+                        table_count += 1;
+                    }
+                    nodes.extend(children.iter().rev().map(|child| (vnode, child)));
+                }
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(value) => text.push_str(&value.value),
+                    DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => {
+                        nodes.extend(fragment.iter().rev().flat_map(|child| {
+                            child
+                                .template
+                                .roots
+                                .iter()
+                                .rev()
+                                .map(move |node| (child, node))
+                        }));
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(child) = component.mounted_scope(*id, vnode, &dom) {
+                            let child = child.root_node();
+                            nodes.extend(
+                                child.template.roots.iter().rev().map(|node| (child, node)),
+                            );
+                        }
+                    }
+                },
+            }
+        }
+        (table_count, text)
+    }
+
+    #[test]
+    fn no_empty_table() {
+        let (table_count, text) = observe(empty);
+        assert!(text.contains("Empty"));
+        assert_eq!(
+            table_count, 0,
+            "zero phases should not yield an empty table"
+        );
+        assert!(text.contains("No phases recorded."));
+    }
+
+    #[test]
+    fn populated_board_keeps_phase_table() {
+        let (table_count, text) = observe(populated);
+        assert_eq!(table_count, 1);
+        assert!(text.contains("Load and dwell by phase"));
+        assert!(text.contains("Inbox"));
+        assert!(!text.contains("No phases recorded."));
     }
 }
