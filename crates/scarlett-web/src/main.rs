@@ -31,6 +31,7 @@ mod models;
 mod new_session;
 mod operations;
 mod overview;
+mod parity;
 mod rule_decisions;
 mod schedules;
 mod sessions;
