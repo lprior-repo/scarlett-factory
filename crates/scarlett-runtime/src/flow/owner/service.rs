@@ -4,13 +4,22 @@ use sqlx::PgPool;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::{BATCH, ENGINE_VERSION, Owner, Partition, Policy, TTL_MS};
+use super::{BATCH, ENGINE_VERSION, Owner, Partition, Policy, TTL, TTL_MS};
 use crate::flow::store::{expiry, inbox, machines, observability, retention, shard};
 
 const RENEW: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_secs(1);
 
+fn outcome_held(outcome: shard::RenewOutcome, elapsed: Duration) -> bool {
+    match outcome {
+        shard::RenewOutcome::Renewed => true,
+        shard::RenewOutcome::Busy => elapsed < TTL,
+        shard::RenewOutcome::Lost => false,
+    }
+}
+
 impl Partition {
+
     pub(super) async fn renew_if_due(&mut self, pool: &PgPool) -> Result<bool, sqlx::Error> {
         assert!(TTL_MS > 0);
         assert!(RENEW > Duration::ZERO);
@@ -18,24 +27,23 @@ impl Partition {
             return Ok(true);
         }
         let prior = self.renewed;
-        let renewed = self.renew(pool).await?;
-        if renewed {
+        let outcome = self.renew(pool).await?;
+        if outcome == shard::RenewOutcome::Renewed {
             assert!(self.renewed >= prior);
         }
-        Ok(renewed)
+        Ok(outcome_held(outcome, self.renewed.elapsed()))
     }
 
-    async fn renew(&mut self, pool: &PgPool) -> Result<bool, sqlx::Error> {
+    async fn renew(&mut self, pool: &PgPool) -> Result<shard::RenewOutcome, sqlx::Error> {
         assert!(self.lease.shard >= 0);
         assert!(!self.lease.owner.is_empty());
         let now = Instant::now();
-        let held = shard::renew(pool, &self.lease, TTL_MS).await?;
-        if !held {
-            return Ok(false);
+        let outcome = shard::renew_outcome(pool, &self.lease, TTL_MS).await?;
+        if outcome == shard::RenewOutcome::Renewed {
+            self.renewed = now;
+            assert!(self.renewed >= now);
         }
-        self.renewed = now;
-        assert!(self.renewed >= now);
-        Ok(true)
+        Ok(outcome)
     }
 }
 
@@ -47,13 +55,21 @@ impl<P: Policy> Owner<P> {
     async fn renew_leases(&mut self, force: bool) -> Result<bool, sqlx::Error> {
         let mut lost = Vec::new();
         for (&id, part) in &mut self.shards {
-            if (force || part.renewed.elapsed() >= RENEW) && !part.renew(&self.pool).await? {
-                lost.push(id);
+            if force || part.renewed.elapsed() >= RENEW {
+                let outcome = part.renew(&self.pool).await?;
+                if !outcome_held(outcome, part.renewed.elapsed()) {
+                    lost.push(id);
+                }
             }
         }
         let retained = !self.shards.is_empty() && lost.is_empty();
         if !lost.is_empty() {
-            self.release().await?;
+            let dropped: Vec<(i16, i64)> = lost
+                .into_iter()
+                .filter_map(|id| self.shards.remove(&id))
+                .map(|part| (part.lease.shard, part.lease.lease_no))
+                .collect();
+            self.release_entries(&dropped).await?;
         }
         Ok(retained)
     }
@@ -133,14 +149,18 @@ impl<P: Policy> Owner<P> {
     }
 
     async fn release(&mut self) -> Result<(), sqlx::Error> {
-        let shards = std::mem::take(&mut self.shards);
-        if shards.is_empty() {
-            return Ok(());
-        }
-        let (ids, leases): (Vec<_>, Vec<_>) = shards
+        let entries: Vec<(i16, i64)> = std::mem::take(&mut self.shards)
             .into_iter()
             .map(|(id, part)| (id, part.lease.lease_no))
-            .unzip();
+            .collect();
+        self.release_entries(&entries).await
+    }
+
+    async fn release_entries(&self, entries: &[(i16, i64)]) -> Result<(), sqlx::Error> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let (ids, leases): (Vec<_>, Vec<_>) = entries.iter().copied().unzip();
         assert_eq!(ids.len(), leases.len());
         sqlx::query(
             "UPDATE flow.shard s SET lease_until=clock_timestamp()
@@ -153,5 +173,36 @@ impl<P: Policy> Owner<P> {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::outcome_held;
+    use crate::flow::store::shard::RenewOutcome;
+    use std::time::Duration;
+
+    #[test]
+    fn busy_is_held_before_ttl() {
+        assert!(outcome_held(RenewOutcome::Busy, Duration::from_millis(0)));
+        assert!(outcome_held(RenewOutcome::Busy, Duration::from_millis(29_999)));
+    }
+
+    #[test]
+    fn busy_is_lost_at_and_after_ttl() {
+        assert!(!outcome_held(RenewOutcome::Busy, Duration::from_millis(30_000)));
+        assert!(!outcome_held(RenewOutcome::Busy, Duration::from_millis(30_001)));
+    }
+
+    #[test]
+    fn renewed_is_held_at_both_ends() {
+        assert!(outcome_held(RenewOutcome::Renewed, Duration::from_millis(0)));
+        assert!(outcome_held(RenewOutcome::Renewed, Duration::from_millis(30_001)));
+    }
+
+    #[test]
+    fn lost_is_lost_at_both_ends() {
+        assert!(!outcome_held(RenewOutcome::Lost, Duration::from_millis(0)));
+        assert!(!outcome_held(RenewOutcome::Lost, Duration::from_millis(30_001)));
     }
 }

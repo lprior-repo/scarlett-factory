@@ -1,4 +1,5 @@
 mod dag;
+pub mod inputs;
 mod node;
 mod routes;
 mod serial;
@@ -64,7 +65,7 @@ fn validate_root_keys(at: &Source, root: &Map<String, Value>) -> Result<(), Erro
     for key in root.keys() {
         let known = matches!(
             key.as_str(),
-            "name" | "nodes" | "scopes" | "entry" | "entries" | "finish" | "params" | "env"
+            "name" | "nodes" | "scopes" | "entry" | "entries" | "finish" | "params" | "env" | "inputs"
         );
         if !known {
             return Err(at.error(
@@ -163,7 +164,7 @@ fn lower_nodes(
 
 fn apply_params_env(
     at: &Source,
-    root: &Map<String, Value>,
+    root: &mut Map<String, Value>,
     graph: &mut Graph,
 ) -> Result<(), Error> {
     for key in ["params", "env"] {
@@ -182,7 +183,7 @@ fn apply_params_env(
             graph.env = values.clone();
         }
     }
-    Ok(())
+    inputs::declare(at, root, &mut graph.params)
 }
 
 fn build_ids(at: &Source, nodes: &Map<String, Value>) -> Result<BTreeMap<String, NodeId>, Error> {
@@ -344,7 +345,7 @@ fn compile(source: &str) -> Result<CheckedGraph, Error> {
     let finish = parse_finish(&at, &nodes, &root)?;
     let redirects = lower_nodes(&at, &mut nodes)?;
     let mut graph = Graph::default();
-    apply_params_env(&at, &root, &mut graph)?;
+    apply_params_env(&at, &mut root, &mut graph)?;
     let scopes = parse_scopes(root.get("scopes"), &mut graph.scopes, &at)?;
     let ids = build_ids(&at, &nodes)?;
     build_nodes(&at, &mut nodes, &ids, &scopes, &mut graph)?;

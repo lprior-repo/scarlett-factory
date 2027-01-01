@@ -1,0 +1,19 @@
+mastra-reference:https://mastra.ai/reference/voice/composite-voice | pending | voice | parity/source/mastra-reference.md:398 | Composite Voice | - | -
+mastra-reference:https://mastra.ai/reference/voice/mastra-voice | pending | voice | parity/source/mastra-reference.md:400 | Mastra Voice | - | -
+mastra-reference:https://mastra.ai/reference/voice/overview | pending | voice | parity/source/mastra-reference.md:397 | Overview | - | -
+mastra-reference:https://mastra.ai/reference/voice/speech-to-speech | pending | voice | parity/source/mastra-reference.md:401 | Speech to Speech | - | -
+mastra-reference:https://mastra.ai/reference/voice/speech-to-text | pending | voice | parity/source/mastra-reference.md:402 | Speech to Text | - | -
+mastra-reference:https://mastra.ai/reference/voice/text-to-speech | pending | voice | parity/source/mastra-reference.md:403 | Text to Speech | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.addInstructions | pending | voice | parity/source/mastra-reference.md:404 | .addInstructions() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.addTools | pending | voice | parity/source/mastra-reference.md:405 | .addTools() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.answer | pending | voice | parity/source/mastra-reference.md:406 | .answer() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.close | pending | voice | parity/source/mastra-reference.md:407 | .close() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.connect | pending | voice | parity/source/mastra-reference.md:408 | .connect() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.events | pending | voice | parity/source/mastra-reference.md:399 | Events | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.getSpeakers | pending | voice | parity/source/mastra-reference.md:409 | .getSpeakers() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.listen | pending | voice | parity/source/mastra-reference.md:410 | .listen() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.off | pending | voice | parity/source/mastra-reference.md:411 | .off() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.on | pending | voice | parity/source/mastra-reference.md:412 | .on() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.send | pending | voice | parity/source/mastra-reference.md:413 | .send() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.speak | pending | voice | parity/source/mastra-reference.md:414 | .speak() | - | -
+mastra-reference:https://mastra.ai/reference/voice/voice.updateConfig | pending | voice | parity/source/mastra-reference.md:415 | .updateConfig() | - | -

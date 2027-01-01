@@ -156,6 +156,7 @@ impl Graph {
         let sections = [("params", &self.params), ("env", &self.env)];
         for (key, defaults) in sections {
             let mut values = defaults.clone();
+            values.remove(crate::yaml::inputs::KEY);
             if let Some(overrides) = merged.get(key).and_then(Value::as_object) {
                 values.extend(overrides.clone());
             }

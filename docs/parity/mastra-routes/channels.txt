@@ -1,0 +1,5 @@
+mastra-routes:GET /channels/:platform/installations | pending | channels | packages/server/src/server/handlers/channels.ts:152 | - | - | -
+mastra-routes:GET /channels/platforms | pending | channels | packages/server/src/server/handlers/channels.ts:120 | - | - | -
+mastra-routes:POST /channels/:platform/:agentId/disconnect | pending | channels | packages/server/src/server/handlers/channels.ts:262 | - | - | -
+mastra-routes:POST /channels/:platform/:agentId/reconcile | pending | channels | packages/server/src/server/handlers/channels.ts:228 | - | - | -
+mastra-routes:POST /channels/:platform/connect | pending | channels | packages/server/src/server/handlers/channels.ts:188 | - | - | -
