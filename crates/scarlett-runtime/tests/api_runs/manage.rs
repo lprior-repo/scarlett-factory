@@ -292,6 +292,65 @@ async fn delete_refuses_engine_children_and_active_runs() -> TestResult {
 }
 
 #[tokio::test]
+async fn concurrent_delete_returns_one_deleted_and_one_absent() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let run = make(&pool, &scope, "concurrent-delete").await?;
+    let (first, second) = tokio::join!(
+        delete(&pool, &scope, run.id, true),
+        delete(&pool, &scope, run.id, true)
+    );
+    let mut results = [first?, second?];
+    results.sort_by_key(|result| match result {
+        Deletion::Deleted => 0,
+        Deletion::AlreadyAbsent => 1,
+        Deletion::Releasing => 2,
+    });
+    assert_eq!(results, [Deletion::Deleted, Deletion::AlreadyAbsent]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_rolls_back_engine_removal_when_record_cleanup_fails() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let run = make(&pool, &scope, "atomic-delete").await?;
+    sqlx::query(
+        "CREATE FUNCTION public.scarlett_api_runs_reject_delete()
+         RETURNS trigger LANGUAGE plpgsql
+         AS 'BEGIN RAISE EXCEPTION ''record cleanup failed''; END;'",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "CREATE TRIGGER scarlett_api_runs_reject_delete
+         BEFORE DELETE ON public.scarlett_api_runs
+         FOR EACH ROW EXECUTE FUNCTION public.scarlett_api_runs_reject_delete()",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(matches!(
+        delete(&pool, &scope, run.id, true).await,
+        Err(ApiRunError::Database(_))
+    ));
+    assert_eq!(get(&pool, &scope, run.id).await?.id, run.id);
+    let flow_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE run_id = $1")
+        .bind(run.id)
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(flow_rows, 1);
+    sqlx::query("DROP TRIGGER scarlett_api_runs_reject_delete ON public.scarlett_api_runs")
+        .execute(&pool)
+        .await?;
+    assert_eq!(
+        delete(&pool, &scope, run.id, true).await?,
+        Deletion::Deleted
+    );
+    assert_eq!(get(&pool, &scope, run.id).await, Err(ApiRunError::NotFound));
+    Ok(())
+}
+
+#[tokio::test]
 async fn deleting_a_parent_keeps_api_children_linked() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;

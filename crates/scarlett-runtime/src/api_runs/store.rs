@@ -13,14 +13,6 @@ use super::{
 use crate::flow::owner;
 use crate::flow::store::runs::{Begun, Fresh, Requested, StartError};
 
-const RUN_COLUMNS: &str = "m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
-    m.settings, m.created_at, f.status, m.workflow, m.source, m.context, m.engine_version,
-    (SELECT a.alias FROM public.scarlett_api_run_alias a
-      WHERE a.org = m.org AND a.project_id = m.project_id AND a.run_id = m.run_id
-      ORDER BY a.alias LIMIT 1) AS alias";
-const RUN_FROM: &str = "FROM public.scarlett_api_runs m
-  JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id";
-
 pub const GET_SQL: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
     m.settings, m.created_at, f.status, m.workflow, m.source, m.context, m.engine_version,
     (SELECT a.alias FROM public.scarlett_api_run_alias a

@@ -26,11 +26,11 @@ pub enum RemovalError {
     Database(#[from] sqlx::Error),
 }
 
-fn is_deadlock(error: &sqlx::Error) -> bool {
+pub(crate) fn is_deadlock(error: &sqlx::Error) -> bool {
     matches!(error, sqlx::Error::Database(db) if db.code().as_deref() == Some("40P01"))
 }
 
-async fn remove_in_tx(
+pub(crate) async fn remove_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
     run: Uuid,

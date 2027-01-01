@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::status::from_flow;
 use super::{ApiRunError, MAX_TITLE_BYTES, Run, Scope, check_identity, store};
-use crate::flow::store::delete::{Removal, RemovalError, remove_run};
+use crate::flow::store::delete::{RemovalError, is_deadlock, remove_in_tx};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Deletion {
@@ -236,38 +236,47 @@ pub async fn delete(
     run: Uuid,
     force: bool,
 ) -> Result<Deletion, ApiRunError> {
-    let mut tx = pool.begin().await?;
-    match lock(&mut tx, scope, run).await {
-        Ok(_) => {}
-        Err(ApiRunError::NotFound) => return Ok(Deletion::AlreadyAbsent),
-        Err(other) => return Err(other),
-    }
-    tx.commit().await?;
-    match remove_run(pool, scope.project(), run, force).await {
-        Ok(Removal::Removed) => Ok(Deletion::Deleted),
-        Ok(Removal::Absent) => {
-            let deleted = sqlx::query(
-                "DELETE FROM public.scarlett_api_runs
-                 WHERE org = $1 AND project_id = $2 AND run_id = $3",
-            )
-            .bind(scope.org())
-            .bind(scope.project())
-            .bind(run)
-            .execute(pool)
-            .await?
-            .rows_affected();
-            Ok(if deleted == 0 {
-                Deletion::AlreadyAbsent
-            } else {
-                Deletion::Deleted
-            })
+    let mut attempt = 0;
+    loop {
+        let mut tx = pool.begin().await?;
+        let exists = sqlx::query(
+            "SELECT run_id FROM public.scarlett_api_runs
+             WHERE org = $1 AND project_id = $2 AND run_id = $3
+             FOR UPDATE",
+        )
+        .bind(scope.org())
+        .bind(scope.project())
+        .bind(run)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if exists.is_none() {
+            return Ok(Deletion::AlreadyAbsent);
         }
-        Err(RemovalError::HasChildren) => Err(ApiRunError::HasChildren),
-        Err(RemovalError::Active) => Err(ApiRunError::Active),
-        Err(RemovalError::Releasing) => Ok(Deletion::Releasing),
-        Err(RemovalError::Budget) => Err(ApiRunError::Active),
-        Err(RemovalError::Contended) => Err(ApiRunError::Active),
-        Err(RemovalError::Database(error)) => Err(error.into()),
+        if let Err(error) = remove_in_tx(&mut tx, scope.project(), run, force).await {
+            match error {
+                RemovalError::Database(error) if is_deadlock(&error) && attempt < 3 => {
+                    attempt += 1;
+                    continue;
+                }
+                RemovalError::HasChildren => return Err(ApiRunError::HasChildren),
+                RemovalError::Active | RemovalError::Budget | RemovalError::Contended => {
+                    return Err(ApiRunError::Active);
+                }
+                RemovalError::Releasing => return Ok(Deletion::Releasing),
+                RemovalError::Database(error) => return Err(error.into()),
+            }
+        }
+        sqlx::query(
+            "DELETE FROM public.scarlett_api_runs
+             WHERE org = $1 AND project_id = $2 AND run_id = $3",
+        )
+        .bind(scope.org())
+        .bind(scope.project())
+        .bind(run)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        return Ok(Deletion::Deleted);
     }
 }
 

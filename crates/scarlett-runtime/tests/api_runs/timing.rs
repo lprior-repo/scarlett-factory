@@ -6,15 +6,15 @@ use scarlett_runtime::api_runs::{ApiRunError, RunTiming, start, timing};
 #[tokio::test]
 async fn timing_reads_the_stored_start_end_and_workflow() -> TestResult {
     let pool = pool().await?;
-    let scope = scope("demo")?;
-    let created = start(&pool, &scope, request("timing", "Timing")).await?;
+    let project = scope("demo")?;
+    let created = start(&pool, &project, request("timing", "Timing")).await?;
     let started: DateTime<Utc> =
         sqlx::query_scalar("SELECT created_at FROM flow.run WHERE run_id = $1")
             .bind(created.id)
             .fetch_one(&pool)
             .await?;
     assert_eq!(
-        timing(&pool, &scope, created.id).await?,
+        timing(&pool, &project, created.id).await?,
         RunTiming {
             started_at: started,
             finished_at: None,
@@ -32,11 +32,11 @@ async fn timing_reads_the_stored_start_end_and_workflow() -> TestResult {
     .execute(&pool)
     .await?;
     assert_eq!(
-        timing(&pool, &scope, created.id).await?.finished_at,
+        timing(&pool, &project, created.id).await?.finished_at,
         Some(finished)
     );
     assert_eq!(
-        timing(&pool, &scope, uuid::Uuid::new_v4()).await,
+        timing(&pool, &project, uuid::Uuid::new_v4()).await,
         Err(ApiRunError::NotFound)
     );
     assert_eq!(
