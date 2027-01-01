@@ -674,6 +674,10 @@ pub(super) async fn prepare_signal_binding(
             &registry.wait_owner,
         ))
     };
+    let hub = Arc::new(ApprovalHub::default());
+    super::turn::tool_grants::restore(&storage.pool, &hub, &binding.resource, &binding.thread)
+        .await
+        .map_err(CreateError::Database)?;
     let mut sessions = registry.shard(session_id).lock().await;
     if let Some(session) = sessions.get_mut(session_id) {
         if !binding.matches(session) {
@@ -682,6 +686,7 @@ pub(super) async fn prepare_signal_binding(
         if session.stream.is_none() {
             session.stream = events;
         }
+        session.hub = hub;
     } else if let Some(events) = events.filter(|_| recovering) {
         sessions.insert(
             session_id.to_owned(),
@@ -690,7 +695,7 @@ pub(super) async fn prepare_signal_binding(
                 thread: binding.thread.clone(),
                 tags: Map::new(),
                 stream: Some(events),
-                hub: Arc::new(ApprovalHub::default()),
+                hub,
             },
         );
     } else {
@@ -757,6 +762,10 @@ pub(super) async fn resume_session<'a>(
         return Ok(None);
     };
     if !sessions.contains_key(session_id) {
+        let hub = Arc::new(ApprovalHub::default());
+        super::turn::tool_grants::restore(&storage.pool, &hub, &resource, &thread)
+            .await
+            .map_err(CreateError::Database)?;
         sessions.insert(
             session_id.to_owned(),
             Session {
@@ -764,7 +773,7 @@ pub(super) async fn resume_session<'a>(
                 thread,
                 tags: Map::new(),
                 stream: None,
-                hub: Arc::new(ApprovalHub::default()),
+                hub,
             },
         );
     }
@@ -928,14 +937,16 @@ impl PreparedBinding {
         self.previous_thread.as_deref()
     }
 
-    pub(super) async fn commit_with<F>(
+    pub(in crate::units) async fn commit_with<F>(
         self,
+        pool: &sqlx::PgPool,
         mut transaction: sqlx::Transaction<'static, sqlx::Postgres>,
         after_finalize: F,
     ) -> Result<(), sqlx::Error>
     where
         F: FnOnce(BindOutcome) + Send + 'static,
     {
+        let pool = pool.clone();
         let task = tokio::spawn(async move {
             if let Some(previous) = self
                 .previous_thread
@@ -946,7 +957,10 @@ impl PreparedBinding {
                     .bind(&self.session_id).bind(previous).execute(&mut *transaction).await?;
             }
             transaction.commit().await?;
-            after_finalize(self.finalize());
+            let hub = Arc::new(ApprovalHub::default());
+            super::turn::tool_grants::restore(&pool, &hub, &self.resource, &self.target_thread)
+                .await?;
+            after_finalize(self.finalize(hub));
             Ok::<_, sqlx::Error>(())
         });
         match task.await {
@@ -955,7 +969,7 @@ impl PreparedBinding {
         }
     }
 
-    fn finalize(mut self) -> BindOutcome {
+    fn finalize(mut self, hub: Arc<ApprovalHub>) -> BindOutcome {
         if self.cold_session {
             self.sessions.insert(
                 self.session_id.clone(),
@@ -964,7 +978,7 @@ impl PreparedBinding {
                     thread: self.target_thread.clone(),
                     tags: std::mem::take(&mut self.current_tags),
                     stream: None,
-                    hub: Arc::new(ApprovalHub::default()),
+                    hub,
                 },
             );
             return BindOutcome::Bound { events: None };
@@ -990,6 +1004,7 @@ impl PreparedBinding {
                 tracing::error!(%error, "closing switched controller wait failed");
             }
             session.thread.clone_from(&self.target_thread);
+            session.hub = hub;
         }
         BindOutcome::Switched {
             previous,
@@ -1108,6 +1123,12 @@ pub(in crate::units) async fn handle(
     };
     let body =
         json!({"controllerId":"code","sessionId":id,"resourceId":resource,"threadId":thread});
+    let hub = Arc::new(ApprovalHub::default());
+    if let Err(error) =
+        super::turn::tool_grants::restore(&storage.pool, &hub, resource, &thread).await
+    {
+        return error_response(CreateError::Database(error), headers);
+    }
     if let Some(resource) = live.is_none().then(|| resource.to_owned()) {
         sessions.insert(
             id.to_owned(),
@@ -1116,7 +1137,7 @@ pub(in crate::units) async fn handle(
                 thread,
                 tags: create.tags,
                 stream: None,
-                hub: Arc::new(ApprovalHub::default()),
+                hub,
             },
         );
     } else if let Some(session) = sessions.get_mut(id) {
@@ -1147,6 +1168,7 @@ pub(in crate::units) async fn handle(
             }
         }
         session.thread = thread;
+        session.hub = hub;
     }
     native_json(StatusCode::OK, body, headers)
 }

@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeSet};
 
 use axum::{
     extract::Request,
@@ -85,7 +85,20 @@ pub(super) async fn handle(
         }
         Err(error) => return storage_error(error, headers),
     };
-    match read(&storage.pool, &session_id, &resource, &thread, integrations).await {
+    let hub = match registry.session_hub(&storage, &session_id).await {
+        Ok(hub) => hub,
+        Err(error) => return storage_error(error, headers),
+    };
+    match read(
+        &storage.pool,
+        &session_id,
+        &resource,
+        &thread,
+        integrations,
+        hub.as_deref(),
+    )
+    .await
+    {
         Ok(Read::Rules(rules)) => native_json(StatusCode::OK, rules, headers),
         Ok(Read::Policy(denial)) => policy_denied(denial, headers),
         Err(error) => storage_error(error, headers),
@@ -117,6 +130,7 @@ async fn read(
     resource: &str,
     thread: &str,
     integrations: &[&str],
+    hub: Option<&scarlett_runtime::turn::approval_park::ApprovalHub>,
 ) -> Result<Read, sqlx::Error> {
     let metadata: Option<Value> = sqlx::query_scalar(
         r#"SELECT metadata FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#,
@@ -152,7 +166,42 @@ async fn read(
     {
         return Ok(Read::Policy(denial));
     }
-    Ok(Read::Rules(view(stored, in_factory_project)))
+    let mut rules = view(stored, in_factory_project);
+    let saved = super::turn::tool_grants::list(pool, resource, thread).await?;
+    let mut categories = saved
+        .into_iter()
+        .map(|grant| grant.category)
+        .collect::<BTreeSet<_>>();
+    let tools = hub.map_or_else(BTreeSet::new, |hub| {
+        hub.with_state(|state| {
+            state
+                .always_allowed()
+                .iter()
+                .filter(|(_, scope)| scope.is_none())
+                .map(|(tool, _)| tool.clone())
+                .collect::<BTreeSet<_>>()
+        })
+        .unwrap_or_default()
+    });
+    if let Some(hub) = hub {
+        let live = hub
+            .with_state(|state| {
+                state
+                    .always_allowed()
+                    .iter()
+                    .filter(|(_, scope)| scope.as_deref() == Some(thread))
+                    .filter_map(|(tool, _)| super::turn::tool_permissions::category(tool))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+        categories.extend(live);
+    }
+    rules["grants"] = json!({
+        "categories": categories.into_iter().collect::<Vec<_>>(),
+        "tools": tools.into_iter().collect::<Vec<_>>(),
+    });
+    Ok(Read::Rules(rules))
 }
 
 enum Read {
@@ -242,4 +291,14 @@ fn object<'a>(
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use super::view;
+    use serde_json::json;
+
+    #[test]
+    fn permission_rules_view_keeps_grants_out_of_stored_rules() {
+        let rules = view(Some(&json!({"categories":{"edit":"ask"}})), false);
+        assert_eq!(rules["categories"]["edit"], "ask");
+        assert!(rules.get("grants").is_none());
+    }
+}

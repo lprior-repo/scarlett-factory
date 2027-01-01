@@ -1906,7 +1906,16 @@ impl TurnRuntime {
         }
         let super::pending::StoredTurn { state, mut grants } = wait.checkpoint(&self.pool).await?;
         if matches!(answer, WaitAnswer::AlwaysApproved) {
-            grants.push(wait.tool_name);
+            grants.push(wait.tool_name.clone());
+            tool_grants::persist_approval(
+                &self.pool,
+                &wait.resource_id,
+                &wait.thread_id,
+                &wait.tool_name,
+                true,
+            )
+            .await
+            .map_err(|error| TurnStartError::Failed(error.to_string()))?;
         }
         let resumed = ResumeTurn {
             state,
@@ -2042,6 +2051,9 @@ impl TurnRuntime {
                     .map_err(|error| TurnStartError::Failed(error.to_string()))?
             };
             let hub = Arc::clone(&session.hub);
+            tool_grants::restore(&storage.pool, &hub, &session.resource, &session.thread)
+                .await
+                .map_err(|error| TurnStartError::Failed(error.to_string()))?;
             if runs::thread_is_deleting(storage, &session.resource, &session.thread) {
                 return Err(TurnStartError::Conflict(
                     "thread deletion in progress".to_owned(),
@@ -4181,7 +4193,12 @@ struct ReportOutcome {
 #[path = "factory-controller-interactive.rs"]
 mod interactive;
 #[path = "factory-controller-tool-permissions.rs"]
-mod tool_permissions;
+pub(super) mod tool_permissions;
+#[path = "factory-controller-tool-grants.rs"]
+pub(super) mod tool_grants;
+#[cfg(test)]
+#[path = "factory-controller-tool-grants-tests.rs"]
+mod tool_grants_tests;
 pub(super) use tool_permissions::valid_rules as valid_permission_rules;
 
 fn consent_failure(error: sqlx::Error) -> TurnStartError {
