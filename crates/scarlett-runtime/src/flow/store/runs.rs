@@ -53,7 +53,7 @@ pub async fn start_compiled(
     .fetch_one(&mut *tx)
     .await?;
     if let Some(row) = fetch_existing(&mut tx, project, key).await? {
-        let run_id = check_pins(&row, &digest, version, parent, &input_bytes)?;
+        let run_id = check_pins(&row, source, version, parent, &input_bytes)?;
         tx.rollback().await?;
         return Ok(run_id);
     }
@@ -74,7 +74,7 @@ pub async fn start_compiled(
         let row = fetch_existing(&mut tx, project, key)
             .await?
             .ok_or_else(|| sqlx::Error::Protocol("start row vanished after conflict".into()))?;
-        let run_id = check_pins(&row, &digest, version, parent, &input_bytes)?;
+        let run_id = check_pins(&row, source, version, parent, &input_bytes)?;
         tx.rollback().await?;
         return Ok(run_id);
     };
@@ -92,8 +92,9 @@ async fn fetch_existing(
     assert!(!project.is_empty());
     assert!(!key.is_empty());
     let row = sqlx::query(
-        "SELECT r.run_id, r.graph_digest, r.engine_version, r.parent_run, i.body
+        "SELECT r.run_id, g.source, r.engine_version, r.parent_run, i.body
          FROM flow.run r
+         JOIN flow.graph g ON g.digest = r.graph_digest
          LEFT JOIN flow.inbox i ON i.run_id = r.run_id AND i.dedupe_key = 'start'
          WHERE r.project_id = $1 AND r.start_key = $2 FOR SHARE OF r",
     )
@@ -106,14 +107,13 @@ async fn fetch_existing(
 
 fn check_pins(
     row: &sqlx::postgres::PgRow,
-    digest: &[u8; 32],
+    source: &str,
     version: i32,
     parent: Option<Uuid>,
     input_bytes: &[u8],
 ) -> Result<Uuid, sqlx::Error> {
     assert!(version > 0);
-    assert!(digest.len() == 32);
-    if row.try_get::<&[u8], _>("graph_digest")? != digest.as_slice()
+    if row.try_get::<&str, _>("source")? != source
         || row.try_get::<i32, _>("engine_version")? != version
         || row.try_get::<Option<Uuid>, _>("parent_run")? != parent
         || row.try_get::<Option<&[u8]>, _>("body")? != Some(input_bytes)
