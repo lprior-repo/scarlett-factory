@@ -306,6 +306,25 @@ impl Analyzer<'_> {
     }
 }
 
+fn fanout_in_cycles(
+    graph: &Graph,
+    network: &DiGraph<(), EdgeId>,
+    components: &[Vec<NodeIndex>],
+    errors: &mut Vec<Issue>,
+) {
+    for nodes in components.iter().filter(|nodes| is_cyclic(network, nodes)) {
+        for index in nodes.iter().map(|node| node.index()) {
+            let fans_out = graph
+                .nodes
+                .get(index)
+                .is_some_and(|node| node.fanout.is_some());
+            if fans_out {
+                errors.push(Issue::new("FanoutInLoop", node_id(index)));
+            }
+        }
+    }
+}
+
 pub(super) fn inspect(
     graph: &Graph,
     errors: &mut Vec<Issue>,
@@ -321,6 +340,9 @@ pub(super) fn inspect(
     let mut component_of = vec![usize::MAX; graph.nodes.len()];
     fill_components(&components, &mut component_of);
     check_components(&components, &component_of);
+    if require_explicit_budget {
+        fanout_in_cycles(graph, &network, &components, errors);
+    }
 
     let analyzer = Analyzer {
         graph,
