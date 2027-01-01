@@ -328,7 +328,7 @@ async fn settings_are_stored_or_typed_absent() -> TestResult {
         owner::start_yaml_with_id(&pool, "demo", "native", SOURCE, json!({}), None, None).await?;
     assert_eq!(
         settings(&pool, &scope, native).await,
-        Err(ApiRunError::NoSettingsStored)
+        Err(ApiRunError::NotFound)
     );
     assert_eq!(get(&pool, &scope, native).await, Err(ApiRunError::NotFound));
     Ok(())

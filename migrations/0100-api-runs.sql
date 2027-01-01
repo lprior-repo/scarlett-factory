@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_runs (
     CHECK (public.scarlett_api_jsonb_key_count(settings) <= 64)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS scarlett_api_runs_run_id
+    ON public.scarlett_api_runs (run_id);
+
 CREATE INDEX IF NOT EXISTS scarlett_api_runs_page
     ON public.scarlett_api_runs (org, project_id, created_at DESC, run_id DESC);
 

@@ -1,6 +1,6 @@
 use crate::support::{TestResult, first_page, pool, request, scope};
 use scarlett_runtime::api_runs::{
-    Action, ApiRunError, Parent, apply, get, list, resolve, run_exists, start,
+    Action, ApiRunError, Parent, RunStatus, apply, get, list, resolve, run_exists, start,
 };
 use uuid::Uuid;
 
@@ -41,7 +41,8 @@ async fn other_projects_look_exactly_like_missing_runs() -> TestResult {
             Err(ApiRunError::NotFound)
         );
     }
-    assert_eq!(get(&pool, &mine, created.id).await?.status, "running");
+    assert_eq!(get(&pool, &mine, created.id).await?.lifecycle,
+        RunStatus::Running);
 
     let mut child = request("child", "Child");
     child.parent = Some(Parent::Ulid(created.ulid()));

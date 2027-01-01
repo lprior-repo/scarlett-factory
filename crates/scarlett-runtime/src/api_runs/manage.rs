@@ -76,8 +76,10 @@ async fn lock_project(
 ) -> Result<(), ApiRunError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(format!(
-            "api-run-parent/{}/{}",
+            "api-run-parent/{}:{}/{}:{}",
+            scope.org().len(),
             scope.org(),
+            scope.project().len(),
             scope.project()
         ))
         .execute(&mut **tx)
@@ -265,18 +267,14 @@ pub async fn delete(
 }
 
 pub async fn settings(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Value, ApiRunError> {
-    let row = sqlx::query(
-        "SELECT m.settings FROM flow.run f
-         LEFT JOIN public.scarlett_api_runs m
-           ON m.org = $1 AND m.project_id = f.project_id AND m.run_id = f.run_id
-         WHERE f.project_id = $2 AND f.run_id = $3",
+    sqlx::query_scalar(
+        "SELECT settings FROM public.scarlett_api_runs
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
     )
     .bind(scope.org())
     .bind(scope.project())
     .bind(run)
     .fetch_optional(pool)
     .await?
-    .ok_or(ApiRunError::NotFound)?;
-    let stored: Option<Value> = row.try_get("settings")?;
-    stored.ok_or(ApiRunError::NoSettingsStored)
+    .ok_or(ApiRunError::NotFound)
 }

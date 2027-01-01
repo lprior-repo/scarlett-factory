@@ -45,8 +45,6 @@ pub enum ApiRunError {
     Active,
     #[error("parent link would create a cycle")]
     Cycle,
-    #[error("no settings stored for run")]
-    NoSettingsStored,
     #[error("database: {0}")]
     Database(String),
 }
@@ -113,7 +111,6 @@ pub struct Run {
     pub id: Uuid,
     pub alias: Option<String>,
     pub title: String,
-    pub status: String,
     pub lifecycle: RunStatus,
     pub parent: Option<Uuid>,
     pub archived_at: Option<DateTime<Utc>>,

@@ -74,8 +74,9 @@ async fn lookup_and_list_use_indexes_with_ten_thousand_rows() -> TestResult {
     .await?;
     sqlx::query(
         "INSERT INTO public.scarlett_api_runs (org, project_id, run_id, title, created_at)
-         SELECT 'acme', project_id, run_id, 'Seeded', created_at FROM flow.run WHERE start_key <> 'api:seed'",
+         SELECT 'acme', project_id, run_id, 'Seeded', created_at FROM flow.run WHERE run_id <> $1",
     )
+    .bind(seed.id)
     .execute(&pool)
     .await?;
     sqlx::query("ANALYZE flow.run").execute(&pool).await?;

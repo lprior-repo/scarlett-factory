@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row, postgres::PgRow};
 use ulid::Ulid;
 use uuid::Uuid;
@@ -107,12 +108,28 @@ fn same_metadata(row: &PgRow, start: &Start, parent: Option<Uuid>) -> Result<boo
         && settings == start.settings)
 }
 
+pub(crate) fn flow_key(scope: &Scope, kind: &str, identity: &str) -> String {
+    let mut hasher = Sha256::new();
+    for part in [scope.org(), scope.project(), kind, identity] {
+        hasher.update(part.len().to_string());
+        hasher.update(":");
+        hasher.update(part.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut key = String::with_capacity(4 + digest.len() * 2);
+    key.push_str("api:");
+    for byte in digest {
+        key.push_str(&format!("{byte:02x}"));
+    }
+    key
+}
+
 pub async fn start(pool: &PgPool, scope: &Scope, mut start: Start) -> Result<Run, ApiRunError> {
     validate(&start)?;
     let parent = resolve_parent(pool, scope, start.parent.as_ref()).await?;
     let (flow_key, ulid) = match &start.identity {
-        Identity::Key(key) => (format!("api:{key}"), Ulid::new()),
-        Identity::Ulid(ulid) => (format!("ulid:{ulid}"), *ulid),
+        Identity::Key(key) => (flow_key(scope, "key", key), Ulid::new()),
+        Identity::Ulid(ulid) => (flow_key(scope, "ulid", &ulid.to_string()), *ulid),
     };
     let created_at = DateTime::<Utc>::from(ulid.datetime());
     let requested = Requested {
@@ -187,7 +204,6 @@ fn decode(row: &PgRow) -> Result<Run, ApiRunError> {
         alias: row.try_get("alias")?,
         title: row.try_get("title")?,
         lifecycle: status::from_flow(&status)?,
-        status,
         parent: row.try_get("parent_run")?,
         archived_at: row.try_get("archived_at")?,
         labels: row.try_get("labels")?,

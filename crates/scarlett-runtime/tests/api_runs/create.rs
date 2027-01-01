@@ -1,6 +1,6 @@
 use crate::support::{MIGRATION, SOURCE, TestResult, pool, request, scope};
 use scarlett_runtime::api_runs::{
-    ApiRunError, Identity, MAX_SOURCE_BYTES, Parent, get, resolve, resolve_optional, start,
+    ApiRunError, Identity, RunStatus, MAX_SOURCE_BYTES, Parent, get, resolve, resolve_optional, start,
     ulid_to_uuid, uuid_to_ulid,
 };
 use serde_json::{Value, json};
@@ -26,7 +26,7 @@ async fn create_is_idempotent_and_conflicts_are_typed() -> TestResult {
     assert_eq!(created.title, "First run");
     assert_eq!(created.labels, json!({"env": "test"}));
     assert_eq!(created.settings, json!({"retries": 2}));
-    assert_eq!(created.status, "running");
+    assert_eq!(created.lifecycle, RunStatus::Running);
     assert_eq!(get(&pool, &scope, created.id).await?, created);
     assert_eq!(start(&pool, &scope, body.clone()).await?, created);
 
