@@ -1,13 +1,19 @@
 use super::{Error, Fields, Source, identifier};
 use crate::limits::MAX_GRAPH_NODES;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Write};
+
+mod decision;
+mod fork;
+
+pub(super) const MAX_NESTING_DEPTH: usize = 2;
 
 pub(super) fn lower(at: &mut Source, root: &mut Fields) -> Result<bool, Error> {
     let Some(steps) = root.get("steps").and_then(Value::as_array) else {
         return Ok(false);
     };
-    if !steps.iter().any(|step| step.get("choose").is_some()) {
+    if !contains_choose(steps) {
         return Ok(false);
     }
     let steps = match root.remove("steps") {
@@ -26,13 +32,41 @@ pub(super) fn lower(at: &mut Source, root: &mut Fields) -> Result<bool, Error> {
     Ok(true)
 }
 
+fn contains_choose(steps: &[Value]) -> bool {
+    let mut pending: Vec<&Value> = steps.iter().collect();
+    while let Some(step) = pending.pop() {
+        if step.get("choose").is_some() {
+            return true;
+        }
+        let branches = step
+            .get("together")
+            .and_then(|together| together.get("branches"))
+            .and_then(Value::as_array);
+        for branch in branches.into_iter().flatten() {
+            pending.extend(branch.get("steps").and_then(Value::as_array).into_iter().flatten());
+        }
+    }
+    false
+}
+
 struct Builder<'a> {
     path: &'a mut String,
-    aliases: Vec<String>,
     nodes: Fields,
     outputs: BTreeMap<String, String>,
-    previous: Option<String>,
+    hidden: BTreeSet<String>,
+    tails: Vec<String>,
+    fan_in: bool,
+    ended: bool,
+    order: Vec<String>,
+    depth: u8,
+    together: u8,
     terminal: String,
+}
+
+struct Exit {
+    tails: Vec<String>,
+    ended: bool,
+    new: BTreeMap<String, String>,
 }
 
 fn build(steps: Vec<Value>, path: &mut String) -> Result<(Fields, String), &'static str> {
@@ -41,48 +75,28 @@ fn build(steps: Vec<Value>, path: &mut String) -> Result<(Fields, String), &'sta
     }
     let mut builder = Builder {
         path,
-        aliases: Vec::new(),
         terminal: "__choice_result".into(),
         nodes: Fields::new(),
         outputs: BTreeMap::new(),
-        previous: None,
+        hidden: BTreeSet::new(),
+        order: Vec::new(),
+        tails: Vec::new(),
+        fan_in: false,
+        ended: false,
+        depth: 0,
+        together: 0,
     };
+    let terminal: String = builder.terminal.as_str().into();
     builder.nodes.insert(
-        builder.terminal.to_owned(),
+        terminal,
         json!({"step":"noop", "join":"any", "config":"${{ input }}"}),
     );
-    let mut remaining = steps.into_iter().enumerate();
-    let decision = remaining
-        .by_ref()
-        .find_map(|(index, step)| {
-            *builder.path = format!("/steps/{index}");
-            if step.get("choose").is_some() {
-                Some(Ok(step))
-            } else {
-                builder.action(step, false).err().map(Err)
-            }
-        })
-        .ok_or("missing choose")??;
-    let (id, mut fields) = unpack(decision)?;
-    let choose = fields.remove("choose").ok_or("missing choose")?;
-    if !fields.is_empty() {
-        return Err("choose must be a standalone action; needs is unsupported with choose");
+    builder.sequence(steps, "/steps")?;
+    if !builder.ended {
+        builder.path.clear();
+        builder.descend("/steps")?;
+        return Err("every branch must end with finish; workflow must end with finish");
     }
-    let decision_path = format!("{}/choose", builder.path);
-    *builder.path = decision_path.to_owned();
-    let fallback = builder.decision(&id, choose)?;
-    *builder.path = format!("{decision_path}/otherwise");
-    let suffix: Vec<_> = remaining.collect();
-    if suffix
-        .first()
-        .and_then(|(_, step)| step.get("id"))
-        .and_then(Value::as_str)
-        != Some(fallback.as_str())
-    {
-        return Err("otherwise must name the immediately following step");
-    }
-    builder.previous = None;
-    builder.sequence(suffix, "/steps")?;
     Ok((builder.nodes, builder.terminal))
 }
 
@@ -100,79 +114,123 @@ fn unpack(step: Value) -> Result<(String, Fields), &'static str> {
 }
 
 impl Builder<'_> {
-    fn insert(&mut self, id: String, fields: Value) -> Result<(), &'static str> {
+    fn insert(&mut self, id: String, mut fields: Value) -> Result<(), &'static str> {
         if self.nodes.len() >= MAX_GRAPH_NODES {
             return Err("too many expanded choice nodes");
         }
         if self.nodes.contains_key(&id) {
             return Err("duplicate or reserved step identifier");
         }
-        if let Some(previous) = self.previous.take() {
-            let node = self
-                .nodes
-                .get_mut(&previous)
-                .and_then(Value::as_object_mut)
-                .ok_or("invalid predecessor")?;
-            node.insert("next".into(), Value::String(id.to_owned()));
+        if self.ended {
+            return Err("steps after finish are unsupported");
         }
-        self.previous = Some(id.to_owned());
+        if std::mem::take(&mut self.fan_in) {
+            fields
+                .as_object_mut()
+                .ok_or("invalid node")?
+                .insert("join".into(), Value::from("any"));
+        }
+        for tail in std::mem::take(&mut self.tails) {
+            self.nodes
+                .get_mut(&tail)
+                .and_then(Value::as_object_mut)
+                .ok_or("invalid predecessor")?
+                .insert("next".into(), Value::String(id.as_str().into()));
+        }
+        self.tails.push(id.as_str().into());
         self.nodes.insert(id, fields);
         Ok(())
     }
 
-    fn action(&mut self, step: Value, finish_allowed: bool) -> Result<bool, &'static str> {
+    fn expression(&self, value: &str) -> Result<String, &'static str> {
+        super::references::rewrite(value, &self.outputs).map_err(|error| {
+            let hidden = self.hidden.iter().any(|alias| mentions(value, alias));
+            if hidden && error == "unknown output reference" {
+                "output is not provided by every choose branch"
+            } else {
+                error
+            }
+        })
+    }
+
+    fn sequence(&mut self, steps: Vec<Value>, base: &str) -> Result<(), &'static str> {
+        if steps.is_empty() || steps.len() > MAX_GRAPH_NODES {
+            return Err("invalid branch step count");
+        }
+        let mut steps = steps.into_iter().enumerate().peekable();
+        while let Some((index, step)) = steps.next() {
+            *self.path = text(format_args!("{base}/{index}"))?;
+            let following: Option<String> = steps
+                .peek()
+                .and_then(|(_, next)| next.get("id"))
+                .and_then(Value::as_str)
+                .map(Into::into);
+            self.step(step, following.as_deref())?;
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, step: Value, following: Option<&str>) -> Result<(), &'static str> {
         let (id, mut fields) = unpack(step)?;
+        if let Some(choose) = fields.remove("choose") {
+            if !fields.is_empty() {
+                return Err("choose must be a standalone action; needs is unsupported with choose");
+            }
+            return self.choose(id, choose, following);
+        }
+        if let Some(together) = fields.remove("together") {
+            if !fields.is_empty() {
+                return Err("together must be a standalone action");
+            }
+            return self.together(id, together);
+        }
         if fields.len() != 1 {
             return Err("choice sequences require standalone set or finish; needs is unsupported");
         }
         if let Some(set) = fields.remove("set") {
-            self.path.push_str("/set");
-            let Value::Object(mut set) = set else {
-                return Err("set must be a mapping");
-            };
-            if set.len() != 2 {
-                return Err("set requires only output and value");
-            }
-            let Some(Value::String(output)) = set.remove("output") else {
-                return Err("set requires output");
-            };
-            let Some(Value::String(value)) = set.remove("value") else {
-                return Err("set requires an expression string");
-            };
-            if !identifier(&output) || self.outputs.contains_key(&output) {
-                return Err("expected a unique output identifier in this branch");
-            }
-            self.path.push_str("/value");
-            let expression = super::references::rewrite(&value, &self.outputs)?;
-            self.insert(
-                id.to_owned(),
-                json!({"step":"noop", "config":format!("${{{{ {expression} }}}}")}),
-            )?;
-            self.aliases.push(output.to_owned());
-            self.outputs.insert(output, id);
-            return Ok(false);
+            return self.set(id, set);
         }
-        self.finish(id, fields, finish_allowed)
+        self.finish(id, fields)
     }
 
-    fn finish(
-        &mut self,
-        id: String,
-        mut fields: Fields,
-        allowed: bool,
-    ) -> Result<bool, &'static str> {
-        if !allowed {
-            return Err("only set actions may precede choose");
-        }
-        let Some(Value::Object(action)) = fields.remove("finish") else {
-            return Err(
-                "choice sequences support only set and terminal finish; nested choose is unsupported",
-            );
+    fn set(&mut self, id: String, set: Value) -> Result<(), &'static str> {
+        self.descend("/set")?;
+        let Value::Object(mut set) = set else {
+            return Err("set must be a mapping");
         };
+        if set.len() != 2 {
+            return Err("set requires only output and value");
+        }
+        let Some(Value::String(output)) = set.remove("output") else {
+            return Err("set requires output");
+        };
+        let Some(Value::String(value)) = set.remove("value") else {
+            return Err("set requires an expression string");
+        };
+        if !identifier(&output) || self.outputs.contains_key(&output) {
+            return Err("expected a unique output identifier in this branch");
+        }
+        self.descend("/value")?;
+        let expression = self.expression(&value)?;
+        let config = text(format_args!("${{{{ {expression} }}}}"))?;
+        let producer: String = id.as_str().into();
+        self.insert(id, json!({"step":"noop", "config":config}))?;
+        self.hidden.remove(&output);
+        self.bind(output, producer);
+        Ok(())
+    }
+
+    fn finish(&mut self, id: String, mut fields: Fields) -> Result<(), &'static str> {
+        let Some(Value::Object(action)) = fields.remove("finish") else {
+            return Err("choice sequences support only set, finish, choose and together");
+        };
+        if self.together > 0 {
+            return Err("finish is not allowed inside together");
+        }
         if action.len() != 1 {
             return Err("finish requires only result");
         }
-        self.path.push_str("/finish/result");
+        self.descend("/finish/result")?;
         let name = action
             .get("result")
             .and_then(Value::as_str)
@@ -184,97 +242,83 @@ impl Builder<'_> {
             Some(name) => name,
             None => name,
         };
-        let source = self.outputs.get(name).ok_or("unknown branch result")?;
-        let node = json!({"step":"noop", "config":format!("${{{{ nodes.{source}.output }}}}"), "next":self.terminal});
-        self.insert(id, node)?;
-        self.previous = None;
-        Ok(true)
-    }
-
-    fn sequence(&mut self, steps: Vec<(usize, Value)>, base: &str) -> Result<(), &'static str> {
-        if steps.is_empty() || steps.len() > MAX_GRAPH_NODES {
-            return Err("invalid branch step count");
-        }
-        let last = steps.len() - 1;
-        steps
-            .into_iter()
-            .enumerate()
-            .try_for_each(|(ordinal, (index, step))| {
-                *self.path = format!("{base}/{index}");
-                let finished = self.action(step, true)?;
-                if finished != (ordinal == last) {
-                    return Err(
-                        "every branch must end with finish; steps after finish are unsupported",
-                    );
-                }
-                Ok(())
-            })
-    }
-
-    fn decision(&mut self, id: &str, choose: Value) -> Result<String, &'static str> {
-        let Value::Object(mut choose) = choose else {
-            return Err("choose must be a mapping");
-        };
-        if choose.len() != 2 {
-            return Err("choose requires only branches and otherwise");
-        }
-        let Some(Value::Array(branches)) = choose.remove("branches") else {
-            return Err("choose requires branches list");
-        };
-        let Some(Value::String(fallback)) = choose.remove("otherwise") else {
-            return Err("choose requires otherwise step id");
-        };
-        if branches.is_empty() || branches.len() >= MAX_GRAPH_NODES {
-            return Err("invalid branch count");
-        }
-        self.insert(id.to_owned(), json!({"step":"noop"}))?;
-        let baseline = self.aliases.len();
-        let base = self.path.to_owned();
-        let mut arms = Vec::new();
-        for (index, branch) in branches.into_iter().enumerate() {
-            *self.path = format!("{base}/branches/{index}");
-            self.previous = None;
-            arms.push(self.branch(branch)?);
-            self.aliases.drain(baseline..).for_each(|alias| {
-                self.outputs.remove(&alias);
+        let Some(source) = self.outputs.get(name) else {
+            return Err(if self.hidden.contains(name) {
+                "output is not provided by every choose branch"
+            } else {
+                "unknown branch result"
             });
-        }
-        arms.push(json!({"to":fallback}));
-        let node = self
-            .nodes
-            .get_mut(id)
-            .and_then(Value::as_object_mut)
-            .ok_or("missing decision node")?;
-        node.insert("select".into(), Value::Array(arms));
-        Ok(fallback)
+        };
+        let config = text(format_args!("${{{{ nodes.{source}.output }}}}"))?;
+        let node = json!({"step":"noop", "config":config, "next":self.terminal});
+        self.insert(id, node)?;
+        self.tails.clear();
+        self.ended = true;
+        Ok(())
     }
 
-    fn branch(&mut self, branch: Value) -> Result<Value, &'static str> {
-        let Value::Object(mut branch) = branch else {
-            return Err("branch must be a mapping");
-        };
-        if branch.len() != 2 {
-            return Err("branch requires only when and steps");
-        }
-        let Some(Value::String(when)) = branch.remove("when") else {
-            return Err("branch requires when expression");
-        };
-        let Some(Value::Array(steps)) = branch.remove("steps") else {
-            return Err("branch requires steps list");
-        };
-        let first = steps
-            .first()
-            .and_then(|step| step.get("id"))
-            .and_then(Value::as_str)
-            .ok_or("branch requires first step id")?
-            .to_owned();
-        let base = self.path.to_owned();
-        *self.path = format!("{base}/when");
-        let when = super::references::rewrite(&when, &self.outputs)?;
-        self.sequence(
-            steps.into_iter().enumerate().collect(),
-            &format!("{base}/steps"),
-        )?;
-        Ok(json!({"to":first,"when":when}))
+    fn bind(&mut self, name: String, producer: String) {
+        self.order.push(name.as_str().into());
+        self.outputs.insert(name, producer);
     }
+
+    fn descend(&mut self, suffix: &str) -> Result<(), &'static str> {
+        self.path
+            .write_str(suffix)
+            .map_err(|_| "path formatting failed")
+    }
+
+    fn enter(&mut self, what: &'static str) -> Result<(), &'static str> {
+        if usize::from(self.depth) >= MAX_NESTING_DEPTH {
+            return Err(what);
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn run_branch(&mut self, steps: Vec<Value>, base: &str) -> Result<Exit, &'static str> {
+        let mark = self.order.len();
+        self.tails.clear();
+        self.fan_in = false;
+        self.ended = false;
+        self.sequence(steps, base)?;
+        let mut new = BTreeMap::new();
+        for name in self.order.drain(mark..) {
+            if let Some(entry) = self.outputs.remove_entry(&name) {
+                new.insert(entry.0, entry.1);
+            }
+        }
+        self.fan_in = false;
+        let exit = Exit {
+            tails: std::mem::take(&mut self.tails),
+            ended: self.ended,
+            new,
+        };
+        self.ended = false;
+        Ok(exit)
+    }
+}
+
+fn text(args: fmt::Arguments<'_>) -> Result<String, &'static str> {
+    let mut out = String::new();
+    out.write_fmt(args).map_err(|_| "text formatting failed")?;
+    Ok(out)
+}
+
+fn mentions(value: &str, alias: &str) -> bool {
+    value.split('$').skip(1).any(|part| {
+        std::iter::once(part)
+            .chain(part.strip_prefix("step."))
+            .filter_map(|name| name.strip_prefix(alias))
+            .any(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    })
+}
+
+fn first_id(steps: &[Value]) -> Result<String, &'static str> {
+    steps
+        .first()
+        .and_then(|step| step.get("id"))
+        .and_then(Value::as_str)
+        .map(Into::into)
+        .ok_or("branch requires first step id")
 }
