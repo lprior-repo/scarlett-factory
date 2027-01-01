@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::fmt;
 
 use gloo_net::http::{Method, Request};
@@ -7,17 +8,46 @@ use serde_json::Value;
 
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
+pub const PROJECT_HEADER: &str = "x-scarlett-project";
+
+thread_local! {
+    static PROJECT: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+pub fn set_project(project: Option<String>) {
+    PROJECT.with(|current| *current.borrow_mut() = project);
+}
+
+pub fn project() -> Option<String> {
+    PROJECT.with(|current| current.borrow().clone())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestError {
     pub method: String,
     pub path: String,
     pub status: Option<u16>,
     pub detail: Option<String>,
+    pub unauthorized: bool,
 }
 
 impl RequestError {
+    pub fn new(method: &str, path: String, detail: String) -> Self {
+        Self {
+            method: method.to_owned(),
+            path,
+            status: None,
+            detail: Some(detail),
+            unauthorized: false,
+        }
+    }
+
     pub fn status(&self) -> Option<u16> {
         self.status
+    }
+
+    pub fn is_unauthorized(&self) -> bool {
+        self.unauthorized
     }
 }
 
@@ -62,6 +92,7 @@ pub async fn request<T: DeserializeOwned>(
         path: path.to_owned(),
         status,
         detail,
+        unauthorized: status == Some(401),
     };
     let builder = match method {
         Method::GET => Request::get(path),
@@ -72,8 +103,18 @@ pub async fn request<T: DeserializeOwned>(
         _ => return Err(failure(None, Some(format!("Unsupported method {name}")))),
     }
     .header("accept", "application/json");
+    let builder = match project() {
+        Some(project) => builder.header(PROJECT_HEADER, &project),
+        None => builder,
+    };
     let response = match body {
-        Some(body) => builder.json(body).map_err(|_| failure(None, None))?.send().await,
+        Some(body) => {
+            builder
+                .json(body)
+                .map_err(|_| failure(None, None))?
+                .send()
+                .await
+        }
         None => builder.send().await,
     }
     .map_err(|_| failure(None, None))?;
@@ -88,7 +129,10 @@ pub async fn request<T: DeserializeOwned>(
         });
         return Err(failure(Some(status), detail));
     }
-    response.json().await.map_err(|_| failure(None, Some("The server returned invalid JSON".to_owned())))
+    response
+        .json()
+        .await
+        .map_err(|_| failure(None, Some("The server returned invalid JSON".to_owned())))
 }
 
 pub async fn get<T: DeserializeOwned>(path: &str) -> Result<T, RequestError> {
@@ -100,11 +144,12 @@ pub async fn send<T: DeserializeOwned, B: Serialize>(
     path: &str,
     body: &B,
 ) -> Result<T, RequestError> {
-    let body = serde_json::to_value(body).map_err(|_| RequestError {
-        method: method.to_string(),
-        path: path.to_owned(),
-        status: None,
-        detail: Some("The request could not be encoded".to_owned()),
+    let body = serde_json::to_value(body).map_err(|_| {
+        RequestError::new(
+            &method.to_string(),
+            path.to_owned(),
+            "The request could not be encoded".to_owned(),
+        )
     })?;
     request(method, path, Some(&body)).await
 }
@@ -122,4 +167,42 @@ pub async fn delete<T: DeserializeOwned>(path: &str) -> Result<T, RequestError> 
 
 pub fn fabro_path(path: &str) -> String {
     format!("/api/v1{path}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_errors_are_not_unauthorized_and_display_the_detail() {
+        let error = RequestError::new(
+            "GET",
+            "/runs/1/state".to_owned(),
+            "missing target".to_owned(),
+        );
+        assert!(!error.is_unauthorized());
+        assert_eq!(error.status(), None);
+        assert_eq!(error.to_string(), "missing target");
+    }
+
+    #[test]
+    fn project_selection_is_thread_local_and_round_trips() {
+        set_project(None);
+        assert_eq!(project(), None);
+        set_project(Some("project-a".to_owned()));
+        assert_eq!(project(), Some("project-a".to_owned()));
+        set_project(None);
+        assert_eq!(project(), None);
+    }
+
+    #[test]
+    fn encode_matches_uri_component_escaping() {
+        assert_eq!(encode("a/b c"), "a%2Fb%20c");
+        assert_eq!(encode("wf-1_~"), "wf-1_~");
+    }
+
+    #[test]
+    fn fabro_paths_are_prefixed() {
+        assert_eq!(fabro_path("/runs"), "/api/v1/runs");
+    }
 }

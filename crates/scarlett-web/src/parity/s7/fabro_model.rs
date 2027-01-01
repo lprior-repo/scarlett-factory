@@ -59,7 +59,16 @@ pub struct Timing {
 
 #[derive(Deserialize)]
 struct RunList {
+    #[serde(default)]
     data: Vec<ApiRun>,
+    #[serde(default)]
+    meta: RunListMeta,
+}
+
+#[derive(Default, Deserialize)]
+struct RunListMeta {
+    #[serde(default)]
+    has_more: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,7 +97,10 @@ impl Run {
     }
 
     pub fn wall_ms(&self) -> f64 {
-        self.api.timing.as_ref().map_or(0.0, |timing| timing.wall_time_ms)
+        self.api
+            .timing
+            .as_ref()
+            .map_or(0.0, |timing| timing.wall_time_ms)
     }
 }
 
@@ -120,9 +132,24 @@ pub fn to_run(api: ApiRun) -> Run {
     }
 }
 
+pub const RUN_PAGE_LIMIT: usize = 100;
+
 pub async fn list_runs() -> Result<Vec<Run>, RequestError> {
-    let response: RunList = get(&fabro_path("/runs")).await?;
-    Ok(response.data.into_iter().map(to_run).collect())
+    let mut listed = Vec::new();
+    loop {
+        let path = fabro_path(&format!(
+            "/runs?include_archived=true&page[limit]={RUN_PAGE_LIMIT}&page[offset]={}",
+            listed.len()
+        ));
+        let response: RunList = get(&path).await?;
+        let empty = response.data.is_empty();
+        let has_more = response.meta.has_more;
+        listed.extend(response.data);
+        if !has_more || empty {
+            break;
+        }
+    }
+    Ok(listed.into_iter().map(to_run).collect())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -197,8 +224,16 @@ fn workflow_from_runs(id: &str, items: Vec<&Run>, now_ms: f64) -> Workflow {
             HistoryItem {
                 id: run.api.id.clone(),
                 ok,
-                label: format!("{}: {} in {wall}", run.api.title, if ok { "passed" } else { "failed" }),
-                title: if run.api.title.is_empty() { run.api.goal.clone() } else { run.api.title.clone() },
+                label: format!(
+                    "{}: {} in {wall}",
+                    run.api.title,
+                    if ok { "passed" } else { "failed" }
+                ),
+                title: if run.api.title.is_empty() {
+                    run.api.goal.clone()
+                } else {
+                    run.api.title.clone()
+                },
                 when: ago(Some(run.created_at()), now_ms),
                 detail: wall,
                 href: format!("#/runs/{}", run.api.id),
@@ -221,7 +256,10 @@ fn workflow_from_runs(id: &str, items: Vec<&Run>, now_ms: f64) -> Workflow {
         pass_rate: if finished.is_empty() {
             "—".to_owned()
         } else {
-            format!("{}%", (100.0 * passed as f64 / finished.len() as f64).round() as u64)
+            format!(
+                "{}%",
+                (100.0 * passed as f64 / finished.len() as f64).round() as u64
+            )
         },
         last_run: ago(Some(latest.created_at()), now_ms),
         history,
@@ -283,7 +321,10 @@ pub fn definition(workflow: &Workflow, settings: WorkflowSettings, graph: DotGra
 }
 
 pub async fn load_definition(workflow: &Workflow) -> Result<Definition, RequestError> {
-    let base = fabro_path(&format!("/runs/{}", super::client::encode(&workflow.latest_run_id)));
+    let base = fabro_path(&format!(
+        "/runs/{}",
+        super::client::encode(&workflow.latest_run_id)
+    ));
     let settings = get::<WorkflowSettings>(&format!("{base}/settings")).await?;
     let graph = get::<DotGraph>(&format!("{base}/graph/source")).await?;
     Ok(definition(workflow, settings, graph))
@@ -349,23 +390,29 @@ pub async fn start_workflow(
     workflow: &Workflow,
     inputs: &BTreeMap<String, String>,
 ) -> Result<String, RequestError> {
-    let base = fabro_path(&format!("/runs/{}", super::client::encode(&workflow.latest_run_id)));
+    let base = fabro_path(&format!(
+        "/runs/{}",
+        super::client::encode(&workflow.latest_run_id)
+    ));
     let projection: RunProjection = get(&format!("{base}/state")).await?;
     let Some(version) = projection.spec.workflow_version_id.as_deref() else {
-        return Err(RequestError {
-            method: "GET".to_owned(),
-            path: format!("/runs/{}/state", workflow.latest_run_id),
-            status: None,
-            detail: Some("the newest run records no workflow version or target".to_owned()),
-        });
+        return Err(RequestError::new(
+            "GET",
+            format!("/runs/{}/state", workflow.latest_run_id),
+            "the newest run records no workflow version or target".to_owned(),
+        ));
     };
-    let Some(target) = projection.spec.target.as_ref().filter(|target| !target.is_null()) else {
-        return Err(RequestError {
-            method: "GET".to_owned(),
-            path: format!("/runs/{}/state", workflow.latest_run_id),
-            status: None,
-            detail: Some("the newest run records no workflow version or target".to_owned()),
-        });
+    let Some(target) = projection
+        .spec
+        .target
+        .as_ref()
+        .filter(|target| !target.is_null())
+    else {
+        return Err(RequestError::new(
+            "GET",
+            format!("/runs/{}/state", workflow.latest_run_id),
+            "the newest run records no workflow version or target".to_owned(),
+        ));
     };
     let environment_id = environment_id(&projection.spec.settings)?;
     let intent = RunIntent {
@@ -376,7 +423,10 @@ pub async fn start_workflow(
     };
     let created: CreatedRun = post(&fabro_path("/runs"), &intent).await?;
     let _: EmptyResponse = post(
-        &fabro_path(&format!("/runs/{}/start", super::client::encode(&created.id))),
+        &fabro_path(&format!(
+            "/runs/{}/start",
+            super::client::encode(&created.id)
+        )),
         &serde_json::json!({}),
     )
     .await?;
@@ -389,11 +439,12 @@ fn environment_id(settings: &WorkflowSettings) -> Result<String, RequestError> {
         .environment
         .as_ref()
         .map(|environment| environment.id.clone())
-        .ok_or_else(|| RequestError {
-            method: "GET".to_owned(),
-            path: "/runs/state".to_owned(),
-            status: None,
-            detail: Some("the newest run records no workflow version or target".to_owned()),
+        .ok_or_else(|| {
+            RequestError::new(
+                "GET",
+                "/runs/state".to_owned(),
+                "the newest run records no workflow version or target".to_owned(),
+            )
         })
 }
 
@@ -422,7 +473,10 @@ pub fn duration(ms: f64) -> String {
 }
 
 pub fn ago(iso: Option<&str>, now_ms: f64) -> String {
-    let Some(seconds) = iso.and_then(parse_time).map(|time| ((now_ms - time) / 1000.0).max(0.0)) else {
+    let Some(seconds) = iso
+        .and_then(parse_time)
+        .map(|time| ((now_ms - time) / 1000.0).max(0.0))
+    else {
         return "—".to_owned();
     };
     if seconds < 60.0 {
@@ -514,7 +568,13 @@ mod tests {
         ];
         let now = parse_time("2027-01-01T00:00:00Z").unwrap();
         let workflows = workflows_at(&runs, now);
-        assert_eq!(workflows.iter().map(|workflow| workflow.id.as_str()).collect::<Vec<_>>(), ["alpha", "zeta"]);
+        assert_eq!(
+            workflows
+                .iter()
+                .map(|workflow| workflow.id.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha", "zeta"]
+        );
         let alpha = &workflows[0];
         assert_eq!(alpha.latest_run_id, "2");
         assert_eq!(alpha.runs, 3);
@@ -528,21 +588,46 @@ mod tests {
 
     #[test]
     fn empty_finished_history_has_no_pass_rate() {
-        let workflows = workflows_at(&[run("1", "one", "running", "2027-01-01T00:00:00Z", 0.0)], 0.0);
+        let workflows = workflows_at(
+            &[run("1", "one", "running", "2027-01-01T00:00:00Z", 0.0)],
+            0.0,
+        );
         assert_eq!(workflows[0].pass_rate, "—");
         assert_eq!(workflows[0].median_duration, "0s");
     }
 
     #[test]
     fn definition_uses_upstream_fallbacks_and_js_values() {
-        let workflows = workflows_at(&[run("1", "one", "succeeded", "2027-01-01T00:00:00Z", 0.0)], 0.0);
+        let workflows = workflows_at(
+            &[run("1", "one", "succeeded", "2027-01-01T00:00:00Z", 0.0)],
+            0.0,
+        );
         let settings: WorkflowSettings = serde_json::from_value(json!({
             "workflow":{"description":null},
             "run":{"inputs":{"topic":"x","count":2,"yes":true,"nested":{"a":1},"nothing":null},"environment":{"id":"local"}}
         })).unwrap();
-        let definition = definition(&workflows[0], settings, DotGraph { goal: Some("Graph goal".to_owned()) });
+        let definition = definition(
+            &workflows[0],
+            settings,
+            DotGraph {
+                goal: Some("Graph goal".to_owned()),
+            },
+        );
         assert_eq!(definition.description, "Graph goal");
-        assert_eq!(definition.inputs.iter().map(|input| (input.name.as_str(), input.value.as_str())).collect::<Vec<_>>(), [("count", "2"), ("nested", "[object Object]"), ("nothing", "null"), ("topic", "x"), ("yes", "true")]);
+        assert_eq!(
+            definition
+                .inputs
+                .iter()
+                .map(|input| (input.name.as_str(), input.value.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("count", "2"),
+                ("nested", "[object Object]"),
+                ("nothing", "null"),
+                ("topic", "x"),
+                ("yes", "true")
+            ]
+        );
     }
 
     #[test]
@@ -550,7 +635,13 @@ mod tests {
         assert_eq!(duration(0.0), "0s");
         assert_eq!(duration(61_000.0), "1m 1s");
         assert_eq!(duration(3_600_000.0), "1h");
-        assert_eq!(ago(Some("2026-12-31T23:59:00Z"), parse_time("2027-01-01T00:00:00Z").unwrap()), "1m ago");
+        assert_eq!(
+            ago(
+                Some("2026-12-31T23:59:00Z"),
+                parse_time("2027-01-01T00:00:00Z").unwrap()
+            ),
+            "1m ago"
+        );
         assert_eq!(ago(None, 0.0), "—");
     }
 }

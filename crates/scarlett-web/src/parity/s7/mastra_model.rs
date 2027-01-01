@@ -108,17 +108,20 @@ pub fn filter_entries<'a>(entries: &'a [WorkflowEntry], search: &str) -> Vec<&'a
         .iter()
         .filter(|entry| {
             let name = entry.name().to_lowercase();
-            let description = entry.info.description.as_deref().unwrap_or("").to_lowercase();
-            terms.iter().all(|term| name.contains(term) || description.contains(term))
+            let description = entry
+                .info
+                .description
+                .as_deref()
+                .unwrap_or("")
+                .to_lowercase();
+            terms
+                .iter()
+                .all(|term| name.contains(term) || description.contains(term))
         })
         .collect()
 }
 
-pub fn sort_entries(
-    entries: &mut [&WorkflowEntry],
-    sort: Option<Sort>,
-    counts: &RunCountCatalog,
-) {
+pub fn sort_entries(entries: &mut [&WorkflowEntry], sort: Option<Sort>, counts: &RunCountCatalog) {
     let Some(sort) = sort else {
         entries.sort_by(|a, b| a.id.cmp(&b.id));
         return;
@@ -126,8 +129,12 @@ pub fn sort_entries(
     entries.sort_by(|a, b| {
         let ordering = match sort.key {
             SortKey::Name => a.name().cmp(b.name()),
-            SortKey::Running => count(counts, &a.id).running.cmp(&count(counts, &b.id).running),
-            SortKey::Suspended => count(counts, &a.id).suspended.cmp(&count(counts, &b.id).suspended),
+            SortKey::Running => count(counts, &a.id)
+                .running
+                .cmp(&count(counts, &b.id).running),
+            SortKey::Suspended => count(counts, &a.id)
+                .suspended
+                .cmp(&count(counts, &b.id).suspended),
             SortKey::Steps => a.steps().cmp(&b.steps()),
         };
         let ordering = ordering.then_with(|| a.id.cmp(&b.id));
@@ -147,7 +154,13 @@ pub fn direct_nested_ids(workflow: &WorkflowInfo) -> Vec<String> {
     workflow
         .steps
         .keys()
-        .filter(|id| workflow.all_steps.get(*id).and_then(|step| step.is_workflow) == Some(true))
+        .filter(|id| {
+            workflow
+                .all_steps
+                .get(*id)
+                .and_then(|step| step.is_workflow)
+                == Some(true)
+        })
         .cloned()
         .collect()
 }
@@ -201,7 +214,16 @@ pub fn flatten_tree(
     let index = registry_index(catalog);
     let mut rows = Vec::new();
     for root in roots {
-        visit(root, &root.id, 0, &BTreeSet::new(), catalog, &index, expanded, &mut rows);
+        visit(
+            root,
+            &root.id,
+            0,
+            &BTreeSet::from([root.id.clone()]),
+            catalog,
+            &index,
+            expanded,
+            &mut rows,
+        );
     }
     rows
 }
@@ -240,10 +262,23 @@ fn visit(
                     id: key.clone(),
                     info: info.clone(),
                 };
-                visit(&child, &child_path, depth + 1, &next_ancestors, catalog, index, expanded, rows);
+                visit(
+                    &child,
+                    &child_path,
+                    depth + 1,
+                    &next_ancestors,
+                    catalog,
+                    index,
+                    expanded,
+                    rows,
+                );
             }
             None => rows.push(TreeRow::Unregistered {
-                description: entry.info.all_steps.get(&step).and_then(|step| step.description.clone()),
+                description: entry
+                    .info
+                    .all_steps
+                    .get(&step)
+                    .and_then(|step| step.description.clone()),
                 step_id: step,
                 path: child_path,
                 depth: depth + 1,
@@ -271,9 +306,11 @@ pub struct Snapshot {
 
 impl RunSummary {
     pub fn status(&self) -> Option<&str> {
-        self.status
-            .as_deref()
-            .or_else(|| self.snapshot.as_ref().and_then(|snapshot| snapshot.status.as_deref()))
+        self.status.as_deref().or_else(|| {
+            self.snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.status.as_deref())
+        })
     }
 }
 
@@ -301,11 +338,86 @@ pub struct RunDetail {
 }
 
 pub async fn list_runs(id: &str) -> Result<RunPage, RequestError> {
-    get(&format!("{WORKFLOWS}/{}/runs?limit=20&offset=0", encode(id))).await
+    get(&format!(
+        "{WORKFLOWS}/{}/runs?limit=20&offset=0",
+        encode(id)
+    ))
+    .await
 }
 
 pub async fn get_run(id: &str, run_id: &str) -> Result<RunDetail, RequestError> {
-    get(&format!("{WORKFLOWS}/{}/runs/{}", encode(id), encode(run_id))).await
+    get(&format!(
+        "{WORKFLOWS}/{}/runs/{}",
+        encode(id),
+        encode(run_id)
+    ))
+    .await
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SuspendedStep {
+    pub step_id: String,
+    pub run_id: String,
+    pub payload: Value,
+}
+
+impl RunDetail {
+    pub fn suspended_steps(&self) -> Vec<SuspendedStep> {
+        let Some(steps) = self.steps.as_ref().and_then(Value::as_object) else {
+            return Vec::new();
+        };
+        steps
+            .iter()
+            .filter(|(_, step)| step.get("status").and_then(Value::as_str) == Some("suspended"))
+            .map(|(step_id, step)| SuspendedStep {
+                step_id: step_id.clone(),
+                run_id: self.run_id.clone(),
+                payload: step.get("suspendPayload").cloned().unwrap_or(Value::Null),
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemPackages {
+    #[serde(default)]
+    pub observability_enabled: bool,
+    #[serde(default)]
+    pub packages: Vec<SystemPackage>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct SystemPackage {
+    pub name: Option<String>,
+}
+
+impl SystemPackages {
+    pub fn observability(&self) -> bool {
+        self.observability_enabled
+            || self
+                .packages
+                .iter()
+                .any(|package| package.name.as_deref() == Some("@mastra/observability"))
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct SchedulePage {
+    #[serde(default)]
+    pub schedules: Vec<Value>,
+}
+
+pub async fn system_packages() -> Result<SystemPackages, RequestError> {
+    get("/api/system/packages").await
+}
+
+pub async fn schedules(workflow_id: &str) -> Result<SchedulePage, RequestError> {
+    get(&format!(
+        "/api/schedules?workflowId={}",
+        encode(workflow_id)
+    ))
+    .await
 }
 
 #[derive(Deserialize)]
@@ -354,10 +466,20 @@ pub async fn cancel_run(id: &str, run_id: &str) -> Result<(), RequestError> {
 }
 
 pub async fn delete_run(id: &str, run_id: &str) -> Result<(), RequestError> {
-    delete(&format!("{WORKFLOWS}/{}/runs/{}", encode(id), encode(run_id))).await
+    delete(&format!(
+        "{WORKFLOWS}/{}/runs/{}",
+        encode(id),
+        encode(run_id)
+    ))
+    .await
 }
 
-pub async fn resume_run(id: &str, previous_run_id: &str, step: &str, data: Value) -> Result<String, RequestError> {
+pub async fn resume_run(
+    id: &str,
+    previous_run_id: &str,
+    step: &str,
+    data: Value,
+) -> Result<String, RequestError> {
     let created: CreatedRun = post(
         &format!("{WORKFLOWS}/{}/create-run", encode(id)),
         &CreateRun {
@@ -367,7 +489,11 @@ pub async fn resume_run(id: &str, previous_run_id: &str, step: &str, data: Value
     )
     .await?;
     let _: Value = post(
-        &format!("{WORKFLOWS}/{}/resume?runId={}", encode(id), encode(&created.run_id)),
+        &format!(
+            "{WORKFLOWS}/{}/resume?runId={}",
+            encode(id),
+            encode(&created.run_id)
+        ),
         &serde_json::json!({"step":step,"resumeData":data}),
     )
     .await?;
@@ -412,7 +538,10 @@ pub fn traces_path(entity_id: &str, page: u64) -> String {
     )
 }
 
-pub async fn workflow_traces(workflow_id: &str, page: u64) -> Result<(String, TracePage), RequestError> {
+pub async fn workflow_traces(
+    workflow_id: &str,
+    page: u64,
+) -> Result<(String, TracePage), RequestError> {
     let workflow = get_workflow(workflow_id).await;
     let entity_id = workflow
         .as_ref()
@@ -445,8 +574,21 @@ mod tests {
         matching = filter_entries(&all, "parent");
         assert_eq!(matching.len(), 1);
         let mut all = filter_entries(&all, "");
-        let counts = BTreeMap::from([("other".to_owned(), RunCounts { running: 2, suspended: 1 })]);
-        sort_entries(&mut all, Some(Sort { key: SortKey::Running, direction: SortDirection::Descending }), &counts);
+        let counts = BTreeMap::from([(
+            "other".to_owned(),
+            RunCounts {
+                running: 2,
+                suspended: 1,
+            },
+        )]);
+        sort_entries(
+            &mut all,
+            Some(Sort {
+                key: SortKey::Running,
+                direction: SortDirection::Descending,
+            }),
+            &counts,
+        );
         assert_eq!(all[0].id, "other");
     }
 
@@ -457,12 +599,79 @@ mod tests {
         let roots = filter_entries(&all, "parent");
         let rows = flatten_tree(&roots, &catalog, &BTreeSet::from(["parent".to_owned()]));
         assert_eq!(rows.len(), 2);
-        assert!(matches!(&rows[1], TreeRow::Workflow { entry, depth, .. } if entry.id == "child-key" && *depth == 1));
+        assert!(
+            matches!(&rows[1], TreeRow::Workflow { entry, depth, .. } if entry.id == "child-key" && *depth == 1)
+        );
         let mut cyclic = catalog.clone();
-        cyclic.get_mut("child-key").unwrap().steps.insert("parent".to_owned(), Step::default());
-        cyclic.get_mut("child-key").unwrap().all_steps.insert("parent".to_owned(), Step { description: None, is_workflow: Some(true) });
-        let rows = flatten_tree(&roots, &cyclic, &BTreeSet::from(["parent".to_owned(), "parent/child-key".to_owned()]));
+        cyclic
+            .get_mut("child-key")
+            .unwrap()
+            .steps
+            .insert("parent".to_owned(), Step::default());
+        cyclic.get_mut("child-key").unwrap().all_steps.insert(
+            "parent".to_owned(),
+            Step {
+                description: None,
+                is_workflow: Some(true),
+            },
+        );
+        let rows = flatten_tree(
+            &roots,
+            &cyclic,
+            &BTreeSet::from(["parent".to_owned(), "parent/child-key".to_owned()]),
+        );
         assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn direct_self_nesting_emits_only_the_root() {
+        let cyclic: WorkflowCatalog = serde_json::from_value(json!({
+            "parent": {"name": "Parent", "steps": {"Parent": {}}, "allSteps": {"Parent": {"isWorkflow": true}}}
+        })).unwrap();
+        let all = entries(&cyclic);
+        let roots = filter_entries(&all, "parent");
+        let rows = flatten_tree(&roots, &cyclic, &BTreeSet::from(["parent".to_owned()]));
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(&rows[0], TreeRow::Workflow { entry, .. } if entry.id == "parent"));
+    }
+
+    #[test]
+    fn suspended_steps_resolve_step_run_and_payload() {
+        let detail: RunDetail = serde_json::from_value(json!({
+            "runId": "run-1",
+            "steps": {
+                "waiting.step": {"status": "suspended", "suspendPayload": {"answer": 42}},
+                "done.step": {"status": "success"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            detail.suspended_steps(),
+            vec![SuspendedStep {
+                step_id: "waiting.step".to_owned(),
+                run_id: "run-1".to_owned(),
+                payload: json!({"answer": 42}),
+            }]
+        );
+        let finished: RunDetail =
+            serde_json::from_value(json!({"runId": "run-2", "status": "success"})).unwrap();
+        assert!(finished.suspended_steps().is_empty());
+    }
+
+    #[test]
+    fn observability_capability_comes_from_packages() {
+        let empty: SystemPackages = serde_json::from_value(json!({})).unwrap();
+        assert!(!empty.observability());
+        let enabled: SystemPackages =
+            serde_json::from_value(json!({"observabilityEnabled": true})).unwrap();
+        assert!(enabled.observability());
+        let listed: SystemPackages =
+            serde_json::from_value(json!({"packages": [{"name": "@mastra/observability"}]}))
+                .unwrap();
+        assert!(listed.observability());
+        let other: SystemPackages =
+            serde_json::from_value(json!({"packages": [{"name": "other"}]})).unwrap();
+        assert!(!other.observability());
     }
 
     #[test]
@@ -472,19 +681,29 @@ mod tests {
         let all = entries(&catalog);
         let roots = filter_entries(&all, "parent");
         let rows = flatten_tree(&roots, &catalog, &BTreeSet::from(["parent".to_owned()]));
-        assert!(matches!(&rows[1], TreeRow::Unregistered { step_id, depth, .. } if step_id == "child" && *depth == 1));
+        assert!(
+            matches!(&rows[1], TreeRow::Unregistered { step_id, depth, .. } if step_id == "child" && *depth == 1)
+        );
     }
 
     #[test]
     fn trace_scope_uses_workflow_run_and_encoded_name() {
-        assert_eq!(traces_path("a/b c", 2), "/api/observability/traces?entityType=workflow_run&entityId=a%2Fb%20c&page=2&perPage=20");
+        assert_eq!(
+            traces_path("a/b c", 2),
+            "/api/observability/traces?entityType=workflow_run&entityId=a%2Fb%20c&page=2&perPage=20"
+        );
     }
 
     #[test]
     fn decodes_summary_and_detail_statuses() {
-        let page: RunPage = serde_json::from_value(json!({"runs":[{"runId":"r","snapshot":{"status":"suspended"}}],"total":1})).unwrap();
+        let page: RunPage = serde_json::from_value(
+            json!({"runs":[{"runId":"r","snapshot":{"status":"suspended"}}],"total":1}),
+        )
+        .unwrap();
         assert_eq!(page.runs[0].status(), Some("suspended"));
-        let detail: RunDetail = serde_json::from_value(json!({"runId":"r","status":"success","result":{"ok":true}})).unwrap();
+        let detail: RunDetail =
+            serde_json::from_value(json!({"runId":"r","status":"success","result":{"ok":true}}))
+                .unwrap();
         assert_eq!(detail.status.as_deref(), Some("success"));
     }
 }
