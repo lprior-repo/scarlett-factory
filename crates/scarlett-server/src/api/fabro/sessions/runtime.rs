@@ -76,10 +76,10 @@ where
     }
     let cancel = current.cancel.clone();
     let result = complete().await;
-    if result.is_ok() {
-        if cancel_on_success {
-            cancel.cancel();
-        }
+    if result.is_ok() && cancel_on_success {
+        cancel.cancel();
+    }
+    if result.is_ok() || !cancel_on_success {
         *slot = None;
     }
     Some(result)
