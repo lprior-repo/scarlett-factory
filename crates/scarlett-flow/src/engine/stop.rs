@@ -232,6 +232,10 @@ pub(super) fn restart(s: &mut State, target: NodeId, o: &mut Out) {
     for slot in &mut s.slots {
         slot.pending.clear();
         slot.cancelled = true;
+        // Reset the fired fence so the restart target can fire again with
+        // generation 0 (reset) instead of being blocked by the previous
+        // execution's fired mark.
+        slot.fired = Default::default();
     }
     let initial_firings = s.firings.len();
     for firing_index in 0..initial_firings {
