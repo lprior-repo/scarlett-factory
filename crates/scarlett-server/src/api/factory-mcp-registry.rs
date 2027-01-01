@@ -139,7 +139,8 @@ impl Hosted {
                 };
                 let filter = TaskFilter {
                     limit: value("limit")
-                        .and_then(|limit| limit.trim().parse().ok())
+                        .and_then(|limit| limit.trim().parse::<f64>().ok())
+                        .map(|limit| limit as i64)
                         .unwrap_or(DEFAULT_LIMIT),
                     cursor: value("cursor"),
                     status: value("status"),
@@ -183,24 +184,23 @@ impl Hosted {
             [area, name, action] => (area, name, action),
             _ => return failed(StatusCode::NOT_FOUND, "Not Found", request.headers()),
         };
-        let empty = Value::Null;
-        let body = body.unwrap_or(&empty);
-        let name = match percent_decode(name) {
-            Some(name) => name,
-            None => return failed(StatusCode::BAD_REQUEST, "Invalid path", request.headers()),
+        let Some(name) = percent_decode(name).map(|name| name.into_owned()) else {
+            return failed(StatusCode::BAD_REQUEST, "Invalid path", request.headers());
         };
-        match area {
-            "tools" => self.execute(&request, &name, body).await,
-            "resources" => self.read_resource(&request, body).await,
-            "events" => self.event(&request, &name, action, body).await,
-            "tasks" => self.task(&request, &name, action, body).await,
+        let (area, action) = (area.to_owned(), action.to_owned());
+        let body = body.unwrap_or(&Value::Null);
+        match area.as_str() {
+            "tools" => self.execute(request, &name, body).await,
+            "resources" => self.read_resource(request, body).await,
+            "events" => self.event(request, &name, &action, body).await,
+            "tasks" => self.task(request, &name, &action, body).await,
             _ => failed(StatusCode::NOT_FOUND, "Not Found", request.headers()),
         }
     }
 
-    async fn execute(&self, request: &Request, name: &str, body: &Value) -> Response {
+    async fn execute(&self, request: Request, name: &str, body: &Value) -> Response {
         let headers = request.headers();
-        let catalogue = Catalogue::new(&self.0, request);
+        let catalogue = Catalogue::new(&self.0, &request);
         match catalogue.execute(name, body.get("data")).await {
             Ok(Execution::Success(output)) => {
                 native_json(StatusCode::OK, json!({"result":output}), headers)
@@ -218,10 +218,10 @@ impl Hosted {
         }
     }
 
-    async fn read_resource(&self, request: &Request, body: &Value) -> Response {
-        let scope = match Scope::of(request) {
+    async fn read_resource(&self, request: Request, body: &Value) -> Response {
+        let scope = match Scope::of(&request) {
             Ok(scope) => scope,
-            Err(error) => return error.rest(request),
+            Err(error) => return error.rest(&request),
         };
         let uri = body["uri"].as_str().unwrap_or_default();
         let root = self.0.settings.host.artifact_store.clone();
@@ -231,11 +231,11 @@ impl Hosted {
         }
     }
 
-    async fn event(&self, request: &Request, name: &str, action: &str, body: &Value) -> Response {
+    async fn event(&self, request: Request, name: &str, action: &str, body: &Value) -> Response {
         let headers = request.headers();
-        let scope = match Scope::of(request) {
+        let scope = match Scope::of(&request) {
             Ok(scope) => scope,
-            Err(error) => return error.rest(request),
+            Err(error) => return error.rest(&request),
         };
         let subscription = Subscription {
             name,
@@ -273,15 +273,15 @@ impl Hosted {
         }
     }
 
-    async fn task(&self, request: &Request, key: &str, action: &str, body: &Value) -> Response {
+    async fn task(&self, request: Request, key: &str, action: &str, body: &Value) -> Response {
         let headers = request.headers();
-        let catalogue = Catalogue::new(&self.0, request);
+        let catalogue = Catalogue::new(&self.0, &request);
         if !catalogue.offers(SURFACE) {
             return failed(StatusCode::NOT_FOUND, "Task not found", headers);
         }
-        let tasks = match self.tasks(request, &catalogue) {
+        let tasks = match self.tasks(&request, &catalogue) {
             Ok(tasks) => tasks,
-            Err(error) => return error.rest(request),
+            Err(error) => return error.rest(&request),
         };
         let done = |()| json!({"success":true});
         let reply = match action {

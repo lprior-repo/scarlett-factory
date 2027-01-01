@@ -224,7 +224,7 @@ impl Tasks {
         let tasks = stream::iter(stored)
             .map(|task| async move {
                 let run = self.run(&task).await?;
-                Ok(summary(&task, &run))
+                Ok::<_, TaskError>(summary(&task, &run))
             })
             .buffered(DETAIL_READS)
             .try_collect::<Vec<_>>()

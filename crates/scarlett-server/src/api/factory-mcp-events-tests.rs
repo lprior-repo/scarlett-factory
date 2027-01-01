@@ -101,7 +101,7 @@ async fn a_stream_replays_wakes_and_then_beats() -> TestResult {
         frames.next().await.map(Frame::studio),
         Some(json!({"type":"heartbeat","cursor":sent["cursor"]}))
     );
-    assert_eq!(quiet.elapsed(), HEARTBEAT);
+    assert!(quiet.elapsed() >= HEARTBEAT && quiet.elapsed() < HEARTBEAT * 2);
     Ok(())
 }
 

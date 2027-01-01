@@ -255,7 +255,7 @@ pub(super) fn descriptors(studio: bool) -> Vec<Value> {
         .map(|kind| {
             let mut descriptor = json!({
                 "name":kind.name,
-                "delivery":["push","poll"],
+                "delivery":["poll","push"],
                 "description":kind.description
             });
             if kind.rows.is_some() {
