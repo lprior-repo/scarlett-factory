@@ -380,6 +380,15 @@ impl State {
         self.status
     }
 
+    pub(super) fn is_run_entry_token(&self, node: NodeId, token: &super::protocol::Token) -> bool {
+        token.from.get() == 0
+            && token.edge.get() == u32::MAX.saturating_sub(node.get())
+            && self
+                .slots
+                .get(node.as_usize())
+                .is_some_and(|slot| slot.band.is_none() && slot.added_by.is_none())
+    }
+
     #[must_use]
     pub fn rules(&self) -> super::rules::Rules {
         self.rules

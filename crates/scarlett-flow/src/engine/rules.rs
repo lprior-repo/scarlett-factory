@@ -7,7 +7,8 @@ pub struct RulesVersion(pub u32);
 
 impl RulesVersion {
     pub const ORIGINAL: Self = Self(1);
-    pub const NEWEST: Self = Self::ORIGINAL;
+    pub const NULL_INPUT: Self = Self(2);
+    pub const NEWEST: Self = Self::NULL_INPUT;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -39,6 +40,12 @@ impl Rules {
 
     pub const fn at_least(self, version: RulesVersion) -> bool {
         self.0.0 >= version.0
+    }
+}
+
+impl Rules {
+    pub const fn keeps_null_input(self) -> bool {
+        self.at_least(RulesVersion::NULL_INPUT)
     }
 }
 
