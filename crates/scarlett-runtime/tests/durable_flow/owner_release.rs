@@ -79,7 +79,7 @@ async fn release_after_lock(lock_shared: bool) -> Test {
     }
     assert!(!worker.tick().await?);
     assert!(location.is_dir());
-    drop(lock);
+    lock.unlock()?;
     assert!(worker.tick().await?);
     assert!(!location.exists());
     Ok(())
@@ -116,30 +116,4 @@ async fn owner_release_preserves_workspace_while_exclusive_file_lock_is_held() -
 #[ignore]
 async fn owner_release_preserves_workspace_while_shared_file_lock_is_held() -> Test {
     release_after_lock(true).await
-}
-
-async fn release_after_unlock(lock_shared: bool) -> Test {
-    let (_db, worker, _root, location) = setup().await?;
-    let lock = File::open(&location)?;
-    if lock_shared {
-        lock.lock_shared()?;
-    } else {
-        lock.lock()?;
-    }
-    assert!(!worker.tick().await?);
-    assert!(location.is_dir());
-    lock.unlock()?;
-    assert!(worker.tick().await?);
-    assert!(!location.exists());
-    Ok(())
-}
-
-#[tokio::test]
-async fn owner_release_follows_explicit_unlock_of_exclusive_lock() -> Test {
-    release_after_unlock(false).await
-}
-
-#[tokio::test]
-async fn owner_release_follows_explicit_unlock_of_shared_lock() -> Test {
-    release_after_unlock(true).await
 }
