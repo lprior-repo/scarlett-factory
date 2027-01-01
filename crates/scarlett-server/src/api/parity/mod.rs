@@ -13,6 +13,22 @@ use super::{factory_request_gate, native_json};
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod mastra;
 
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod error;
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod page;
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod principal;
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod project;
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod request_id;
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod scope_audit;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod foundation_tests;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Family {
     Fabro,
