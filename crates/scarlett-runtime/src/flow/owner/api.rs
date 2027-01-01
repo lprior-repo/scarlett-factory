@@ -2,11 +2,15 @@ mod answer;
 mod calculation;
 mod diagnostic;
 mod fence;
+mod restart;
+mod suspend;
 
 pub use super::visualization::preview_with_diagnostics;
 pub use answer::answer_execution;
 pub use calculation::PreparedCalculation;
 pub use diagnostic::SourceDiagnostic;
+pub use restart::{Restarted, restart};
+pub use suspend::{Resumed, Suspension, resume, resume_only, suspensions};
 
 use std::io::{self, Write};
 use std::rc::Rc;
