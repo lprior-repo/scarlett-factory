@@ -157,15 +157,75 @@ async fn stats_pool(pool: &PgPool) -> Result<PgPool, sqlx::Error> {
     Ok(pool.clone())
 }
 
+fn is_due_query(query: &str) -> bool {
+    let normalized = query.split_whitespace().collect::<Vec<_>>().join(" ");
+    [
+        "SELECT t.run_id, t.execution, t.firing, t.attempt, t.kind FROM flow.timer t JOIN flow.run r ON r.run_id = t.run_id",
+        "AND t.due_at <= statement_timestamp()",
+        "ORDER BY t.due_at, t.run_id, t.execution, t.firing, t.attempt, t.kind LIMIT ",
+    ]
+    .iter()
+    .all(|part| normalized.contains(part))
+}
+
 async fn due_calls(pool: &PgPool) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT COALESCE(sum(s.calls), 0)::bigint FROM pg_stat_statements s
+    let rows = sqlx::query_as::<_, (String, i64)>(
+        "SELECT s.query, s.calls FROM pg_stat_statements s
          WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
            AND s.query LIKE '%FROM flow.timer t%'
            AND s.query LIKE '%t.due_at <= statement_timestamp()%'",
     )
-    .fetch_one(pool)
-    .await
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(query, _)| is_due_query(query))
+        .map(|(_, calls)| calls)
+        .sum())
+}
+
+#[test]
+fn due_query_signature_excludes_maintenance_sweeps() {
+    let due = "SELECT t.run_id, t.execution, t.firing, t.attempt, t.kind
+         FROM flow.timer t
+         JOIN flow.run r ON r.run_id = t.run_id
+         WHERE r.shard = t.shard
+           AND r.execution = t.execution
+           AND r.shard = $1
+           AND r.status = $2
+           AND t.due_at <= statement_timestamp()
+         ORDER BY t.due_at, t.run_id, t.execution, t.firing, t.attempt, t.kind
+         LIMIT $3";
+    let expiry = "WITH predecessors AS (
+             SELECT s.run_id, s.execution, s.firing, s.attempt, s.claim_no, s.local_lease
+             FROM flow.step s
+             JOIN flow.run r USING (run_id, execution, shard)
+             WHERE s.shard = $1 AND s.local_lease < $2
+               AND NOT EXISTS (
+                   SELECT 1 FROM flow.timer t
+                   WHERE t.run_id = s.run_id AND t.execution = s.execution
+                     AND t.kind IN ($3, $4) AND t.due_at <= statement_timestamp()
+               )
+             ORDER BY s.created_at, s.run_id, s.execution, s.firing, s.attempt
+             LIMIT $5 FOR UPDATE OF s
+         ) SELECT * FROM predecessors";
+    let machines = "WITH targets AS MATERIALIZED (
+             SELECT s.run_id, s.execution, s.firing, s.attempt, s.signal
+             FROM flow.step s JOIN flow.run r USING (run_id, execution, shard)
+             WHERE s.shard = ANY($1) AND s.machine = ANY($2)
+               AND NOT EXISTS (
+                   SELECT 1 FROM flow.timer t
+                   WHERE (t.run_id, t.execution, t.firing, t.attempt) =
+                         (s.run_id, s.execution, s.firing, s.attempt)
+                     AND t.kind IN ($3, $4) AND t.due_at <= statement_timestamp()
+               )
+             ORDER BY s.run_id, s.execution, s.firing, s.attempt
+             LIMIT $5 FOR UPDATE OF s
+         ) SELECT * FROM targets";
+
+    assert!(is_due_query(due));
+    assert!(!is_due_query(expiry));
+    assert!(!is_due_query(machines));
 }
 
 #[tokio::test(flavor = "current_thread")]
