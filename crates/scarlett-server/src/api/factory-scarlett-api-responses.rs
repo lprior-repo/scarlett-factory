@@ -148,6 +148,31 @@ async fn execute(
         .map(|row| row.agent_id.as_str())
         .or(input.agent_id)
         .ok_or_else(|| body_issue(headers, "root", "agent_id is required"))?;
+    let agent = agent::resolve(pool, selections, agent_id, &input, caller, headers, query).await?;
+    storage::check_agent(pool, agent_id, &agent.version, caller)
+        .await
+        .map_err(|source| storage_error(headers, &source))?;
+    if input.previous_response_id.is_some() && !plain_memory(&agent.config["memory"]) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            headers,
+            "previous_response_id requires the target agent to have memory storage configured",
+        ));
+    }
+    if input.store && !plain_memory(&agent.config["memory"]) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            headers,
+            "Stored responses require the target agent to have memory storage configured",
+        ));
+    }
+    if input.conversation_id.is_some() && !plain_memory(&agent.config["memory"]) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            headers,
+            "conversation_id requires the target agent to have memory storage configured",
+        ));
+    }
     if let Some(conversation_id) = input.conversation_id {
         match storage::conversation(pool, conversation_id, caller, project_id).await {
             Ok(Some(_)) => {}
@@ -157,11 +182,7 @@ async fn execute(
             Err(source) => return Err(storage_error(headers, &source)),
         }
     }
-    let agent = agent::resolve(pool, selections, agent_id, &input, caller, headers, query).await?;
-    storage::check_agent(pool, agent_id, &agent.version, caller)
-        .await
-        .map_err(|source| storage_error(headers, &source))?;
-    let created_at = chrono::Utc::now().timestamp();
+    let created_at = jiff::Timestamp::now().as_second();
     let execution = input.execution(history);
     let result = execute_response_text(
         project,

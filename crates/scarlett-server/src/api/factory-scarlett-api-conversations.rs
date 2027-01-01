@@ -217,7 +217,7 @@ async fn create(request: Request, project_id: Uuid) -> Response {
         Ok(metadata) => metadata,
         Err(key) => return reserved_metadata(&headers, key),
     };
-    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let now = format!("{:.3}", jiff::Timestamp::now());
     let saved = match save_thread_for_project(
         &pool,
         NewMemoryThread {

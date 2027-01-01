@@ -191,17 +191,15 @@ pub(super) async fn save(
 }
 
 fn timestamps(input_count: usize) -> Result<Vec<String>, MemoryError> {
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     (0..=input_count)
         .map(|index| {
-            let delta = i64::try_from(input_count - index)
-                .ok()
-                .and_then(chrono::TimeDelta::try_milliseconds)
-                .ok_or(MemoryError::MessageScope)?;
+            let delta =
+                i64::try_from(input_count - index).map_err(|_| MemoryError::MessageScope)?;
             let at = now
-                .checked_sub_signed(delta)
-                .ok_or(MemoryError::MessageScope)?;
-            Ok(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                .checked_sub(jiff::SignedDuration::from_millis(delta))
+                .map_err(|_| MemoryError::MessageScope)?;
+            Ok(format!("{:.3}", at))
         })
         .collect()
 }

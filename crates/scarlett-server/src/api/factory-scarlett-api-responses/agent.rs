@@ -197,6 +197,8 @@ pub(super) async fn registered(
             }
         })?;
     config["tools"] = json!({});
+    config["memory"] =
+        json!({"type":"inline","config":{"options":{"lastMessages":false,"generateTitle":false}}});
     Ok(Agent {
         config,
         model,
