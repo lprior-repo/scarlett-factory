@@ -162,7 +162,9 @@ fn merged(parent: &mut Value, version: Option<&Value>) {
     if let Some(version_id) = version.and_then(|version| version.get("id")).cloned() {
         record.insert("resolvedVersionId".to_owned(), version_id);
     }
-    record.remove("favoriteCount");
+    if record.get("favoriteCount").is_some_and(Value::is_null) {
+        record.remove("favoriteCount");
+    }
     record.remove("createdAtZ");
     record.remove("updatedAtZ");
     if record.get("metadata").is_some_and(Value::is_null) {
@@ -406,11 +408,87 @@ async fn published_editor_agents(pool: &PgPool) -> Result<Vec<Value>, sqlx::Erro
         .collect())
 }
 
+struct AgentListFilter {
+    author_id: Option<String>,
+    visibility: Option<String>,
+    metadata: Option<Value>,
+    favorited_only: bool,
+    favorite_subject: Option<String>,
+    order_field: &'static str,
+    order_direction: &'static str,
+}
+
+fn single_query_value(query: Option<&str>, name: &str) -> Result<Option<String>, ()> {
+    let mut values = form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .filter_map(|(key, value)| (key == name).then(|| value.into_owned()));
+    let value = values.next();
+    if values.next().is_some() {
+        return Err(());
+    }
+    Ok(value)
+}
+
+fn agent_list_filter(query: Option<&str>) -> Result<AgentListFilter, ()> {
+    let author_id = single_query_value(query, "authorId")?;
+    let visibility = single_query_value(query, "visibility")?;
+    if visibility.as_deref().is_some_and(|value| value != "public") {
+        return Err(());
+    }
+    let favorited_only = match single_query_value(query, "favoritedOnly")?.as_deref() {
+        None | Some("false") => false,
+        Some("true") => true,
+        _ => return Err(()),
+    };
+    let favorite_subject = single_query_value(query, "pinFavoritedFor")?;
+    let metadata = match single_query_value(query, "metadata")? {
+        Some(value) => {
+            let value: Value = serde_json::from_str(&value).map_err(|_| ())?;
+            if !value.is_object() {
+                return Err(());
+            }
+            Some(value)
+        }
+        None => None,
+    };
+    let mut field = None;
+    let mut direction = None;
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        let slot = match key.as_ref() {
+            "orderBy[field]" => &mut field,
+            "orderBy[direction]" => &mut direction,
+            _ => continue,
+        };
+        if slot.replace(value.into_owned()).is_some() {
+            return Err(());
+        }
+    }
+    let order_field = match field.as_deref().unwrap_or("createdAt") {
+        "createdAt" => "createdAt",
+        "updatedAt" => "updatedAt",
+        _ => return Err(()),
+    };
+    let order_direction = match direction.as_deref().unwrap_or("DESC") {
+        "ASC" => "ASC",
+        "DESC" => "DESC",
+        _ => return Err(()),
+    };
+    Ok(AgentListFilter {
+        author_id,
+        visibility,
+        metadata,
+        favorited_only,
+        favorite_subject,
+        order_field,
+        order_direction,
+    })
+}
+
 async fn collection_agent_page(
     pool: &PgPool,
     status: &str,
     page: usize,
     per_page: usize,
+    filter: &AgentListFilter,
 ) -> Result<(Vec<Value>, i64), sqlx::Error> {
     let registered_ids = super::factory_scarlett_api_agents::registry()
         .get("agents")
@@ -423,16 +501,66 @@ async fn collection_agent_page(
             sqlx::Error::Protocol("stored agent page offset overflow".to_owned())
         })?)
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-    let rows = sqlx::query(
-        "WITH eligible AS (SELECT a.id,a.\"createdAt\" AS created_at FROM scarlett_agents a WHERE a.status=$3 AND a.\"authorId\"=$1 AND NOT (a.id = ANY($2))), total AS (SELECT COUNT(*) AS total FROM eligible), page AS (SELECT a.id,e.created_at,to_jsonb(a) AS parent,to_jsonb(v) AS version FROM eligible e JOIN scarlett_agents a ON a.id=e.id LEFT JOIN scarlett_agent_versions v ON v.id=CASE WHEN $3='draft' THEN (SELECT latest.id FROM scarlett_agent_versions latest WHERE latest.\"agentId\"=a.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END AND v.\"agentId\"=a.id ORDER BY e.created_at DESC,e.id DESC LIMIT $4 OFFSET $5) SELECT page.parent,page.version,total.total FROM total LEFT JOIN page ON TRUE ORDER BY page.created_at DESC NULLS LAST,page.id DESC NULLS LAST",
-    )
-    .bind(LOCAL_USER_ID)
-    .bind(registered_ids.to_vec())
-    .bind(status)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(pool)
-    .await?;
+    let mut sql = sqlx::QueryBuilder::<Postgres>::new(
+        "WITH eligible AS (SELECT a.id,a.\"createdAt\",a.\"updatedAt\",to_jsonb(a) AS parent,EXISTS(SELECT 1 FROM scarlett_favorites f WHERE f.\"entityType\"='agent' AND f.\"entityId\"=a.id AND f.\"userId\"=",
+    );
+    sql.push_bind(LOCAL_USER_ID)
+        .push(") AS is_favorited FROM scarlett_agents a WHERE a.status=")
+        .push_bind(status)
+        .push(" AND NOT (a.id=ANY(")
+        .push_bind(registered_ids)
+        .push("))");
+    match (filter.author_id.as_deref(), filter.visibility.as_deref()) {
+        (Some(author), Some("public")) if author == LOCAL_USER_ID => {
+            sql.push(" AND a.\"authorId\"=")
+                .push_bind(author)
+                .push(" AND a.visibility='public'");
+        }
+        (Some(author), _) if author == LOCAL_USER_ID => {
+            sql.push(" AND a.\"authorId\"=").push_bind(author);
+        }
+        (Some(author), _) => {
+            sql.push(" AND a.\"authorId\"=")
+                .push_bind(author)
+                .push(" AND a.visibility='public'");
+        }
+        (None, Some("public")) => {
+            sql.push(" AND (a.\"authorId\" IS NULL OR a.visibility='public')");
+        }
+        (None, _) => {
+            sql.push(" AND (a.\"authorId\" IS NULL OR a.\"authorId\"=")
+                .push_bind(LOCAL_USER_ID)
+                .push(" OR a.visibility='public')");
+        }
+    }
+    if let Some(metadata) = &filter.metadata {
+        sql.push(" AND a.metadata @> ").push_bind(metadata);
+    }
+    if filter.favorited_only {
+        sql.push(" AND EXISTS(SELECT 1 FROM scarlett_favorites favorite WHERE favorite.\"entityType\"='agent' AND favorite.\"entityId\"=a.id AND favorite.\"userId\"=")
+            .push_bind(filter.favorite_subject.as_deref().unwrap_or(LOCAL_USER_ID))
+            .push(")");
+    }
+    sql.push("), total AS (SELECT COUNT(*) AS total FROM eligible), page AS (SELECT e.*,to_jsonb(v) AS version FROM eligible e LEFT JOIN scarlett_agent_versions v ON v.id=CASE WHEN ")
+        .push_bind(status)
+        .push("='draft' THEN (SELECT latest.id FROM scarlett_agent_versions latest WHERE latest.\"agentId\"=e.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1) ELSE (SELECT agent.\"activeVersionId\" FROM scarlett_agents agent WHERE agent.id=e.id) END AND v.\"agentId\"=e.id ORDER BY e.\"")
+        .push(filter.order_field)
+        .push("\" ")
+        .push(filter.order_direction)
+        .push(",e.id ")
+        .push(filter.order_direction)
+        .push(" LIMIT ")
+        .push_bind(limit)
+        .push(" OFFSET ")
+        .push_bind(offset)
+        .push(") SELECT page.parent,page.version,page.is_favorited,total.total FROM total LEFT JOIN page ON TRUE ORDER BY page.\"")
+        .push(filter.order_field)
+        .push("\" ")
+        .push(filter.order_direction)
+        .push(" NULLS LAST,page.id ")
+        .push(filter.order_direction)
+        .push(" NULLS LAST");
+    let rows = sql.build().fetch_all(pool).await?;
     let total = rows
         .first()
         .map(|row| row.try_get::<i64, _>("total"))
@@ -445,6 +573,12 @@ async fn collection_agent_page(
         };
         let version: Option<Value> = row.try_get("version")?;
         merged(&mut parent, version.as_ref());
+        if let Some(record) = parent.as_object_mut() {
+            record.insert(
+                "isFavorited".to_owned(),
+                Value::Bool(row.try_get("is_favorited")?),
+            );
+        }
         agents.push(parent);
     }
     Ok((agents, total))
@@ -508,7 +642,11 @@ async fn collection(
         Ok(values) => values,
         Err(()) => return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers),
     };
-    let (agents, total) = match collection_agent_page(pool, status, page, per_page).await {
+    let filter = match agent_list_filter(query) {
+        Ok(filter) => filter,
+        Err(()) => return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers),
+    };
+    let (agents, total) = match collection_agent_page(pool, status, page, per_page, &filter).await {
         Ok(agents) => agents,
         Err(_) => {
             return response(
