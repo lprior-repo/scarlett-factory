@@ -1,13 +1,14 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use super::{LiveEvent, Scope, SessionStore, Ulid};
 
 type TurnKey = (Arc<str>, Arc<str>, String);
-type ActiveSlot = Arc<Mutex<Option<ActiveTurn>>>;
+type ActiveSlot = Arc<AsyncMutex<Option<ActiveTurn>>>;
 
 #[derive(Default)]
 pub struct TurnRuntimes {
@@ -22,31 +23,24 @@ struct ActiveTurn {
 pub struct TurnLease {
     active: ActiveSlot,
     turn_id: Ulid,
+    cancel: CancellationToken,
 }
 
 impl TurnLease {
     pub fn cancellation(&self) -> CancellationToken {
-        self.active
-            .lock()
-            .ok()
-            .and_then(|active| active.as_ref().map(|active| active.cancel.clone()))
-            .unwrap_or_default()
+        self.cancel.clone()
     }
 
-    pub fn interrupted(&self) -> bool {
-        self.cancellation().is_cancelled()
+    pub async fn complete_with<T, E, F, Fut>(&self, complete: F) -> Option<Result<T, E>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, E>>,
+    {
+        complete_turn(&self.active, &self.turn_id, complete, false).await
     }
-}
 
-impl Drop for TurnLease {
-    fn drop(&mut self) {
-        if let Ok(mut active) = self.active.lock()
-            && active
-                .as_ref()
-                .is_some_and(|current| current.turn_id == self.turn_id)
-        {
-            *active = None;
-        }
+    pub async fn release(self) {
+        release_turn(&self.active, &self.turn_id).await;
     }
 }
 
@@ -56,16 +50,48 @@ pub struct PendingInterrupt {
 }
 
 impl PendingInterrupt {
-    pub fn cancel(self) {
-        let cancel = self.active.lock().ok().and_then(|mut active| {
-            let current = active
-                .as_mut()
-                .filter(|current| current.turn_id == self.turn_id)?;
-            Some(current.cancel.clone())
-        });
-        if let Some(cancel) = cancel {
+    pub async fn complete_with<T, E, F, Fut>(&self, complete: F) -> Option<Result<T, E>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, E>>,
+    {
+        complete_turn(&self.active, &self.turn_id, complete, true).await
+    }
+}
+
+async fn complete_turn<T, E, F, Fut>(
+    active: &ActiveSlot,
+    turn_id: &Ulid,
+    complete: F,
+    cancel_on_success: bool,
+) -> Option<Result<T, E>>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    let mut slot = active.lock().await;
+    let current = slot.as_ref()?;
+    if current.turn_id != *turn_id {
+        return None;
+    }
+    let cancel = current.cancel.clone();
+    let result = complete().await;
+    if result.is_ok() {
+        if cancel_on_success {
             cancel.cancel();
         }
+        *slot = None;
+    }
+    Some(result)
+}
+
+async fn release_turn(active: &ActiveSlot, turn_id: &Ulid) {
+    let mut slot = active.lock().await;
+    if slot
+        .as_ref()
+        .is_some_and(|current| current.turn_id == *turn_id)
+    {
+        *slot = None;
     }
 }
 
@@ -95,30 +121,35 @@ impl TurnRuntimes {
             .map_err(|_| ReserveTurnError::Unavailable)?;
         Ok(entries
             .entry(Self::key(scope, session_id))
-            .or_insert_with(|| Arc::new(Mutex::new(None)))
+            .or_insert_with(|| Arc::new(AsyncMutex::new(None)))
             .clone())
     }
 
-    pub fn reserve(
+    pub async fn reserve(
         self: &Arc<Self>,
         scope: &Scope,
         session_id: &Ulid,
         turn_id: Ulid,
     ) -> Result<TurnLease, ReserveTurnError> {
         let active = self.slot(scope, session_id)?;
-        let mut slot = active.lock().map_err(|_| ReserveTurnError::Unavailable)?;
+        let mut slot = active.lock().await;
         if let Some(current) = slot.as_ref() {
             return Err(ReserveTurnError::Active(current.turn_id.clone()));
         }
+        let cancel = CancellationToken::new();
         *slot = Some(ActiveTurn {
             turn_id: turn_id.clone(),
-            cancel: CancellationToken::new(),
+            cancel: cancel.clone(),
         });
         drop(slot);
-        Ok(TurnLease { active, turn_id })
+        Ok(TurnLease {
+            active,
+            turn_id,
+            cancel,
+        })
     }
 
-    pub fn request_interrupt(
+    pub async fn request_interrupt(
         &self,
         scope: &Scope,
         session_id: &Ulid,
@@ -132,7 +163,7 @@ impl TurnRuntimes {
             .clone();
         let matches = active
             .lock()
-            .ok()?
+            .await
             .as_ref()
             .is_some_and(|current| current.turn_id == *turn_id);
         matches.then(|| PendingInterrupt {

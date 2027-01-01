@@ -303,6 +303,7 @@ impl SessionService {
         let lease = self
             .runtimes
             .reserve(&scope, &session_id, turn_id.clone())
+            .await
             .map_err(|error| match error {
                 ReserveTurnError::Active(active) => {
                     let mut response = ApiError::with_code(
@@ -343,7 +344,7 @@ impl SessionService {
             ),
         ] {
             if let Err(error) = sink(name, properties).await {
-                drop(lease);
+                lease.release().await;
                 return Err(
                     ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, error)
                         .into_response(),
@@ -371,17 +372,20 @@ impl SessionService {
         let engine_turn_id = turn_id.clone();
         tokio::spawn(async move {
             let outcome = engine.run(turn, sink, cancel.clone()).await;
-            if !cancel.is_cancelled() {
+            if let Some(completed) = lease.complete_with(|| async move {
                 let result = match outcome {
                     super::TurnOutcome::Succeeded { output } => terminal("run.session.turn.succeeded", without_nulls(json!({ "turn_id": engine_turn_id, "output": output }))).await,
                     super::TurnOutcome::Failed(failure) => terminal("run.session.turn.failed", without_nulls(json!({ "turn_id": engine_turn_id, "error": failure.error, "output": failure.output, "code": failure.code, "retryable": failure.retryable }))).await,
                     super::TurnOutcome::Interrupted => terminal("run.session.turn.interrupted", json!({ "turn_id": engine_turn_id, "error": "Interrupted." })).await,
                 };
-                if let Err(error) = result {
-                    let _ = terminal("run.session.turn.failed", json!({ "turn_id": engine_turn_id, "error": error, "code": "agent_error", "retryable": false })).await;
+                match result {
+                    Ok(event) => Ok(event),
+                    Err(error) => terminal("run.session.turn.failed", json!({ "turn_id": engine_turn_id, "error": error, "code": "agent_error", "retryable": false })).await,
                 }
+            }).await
+            {
+                let _ = completed;
             }
-            drop(lease);
         });
         let store = self.store.clone();
         let stream_turn_id = turn_id.clone();
@@ -420,26 +424,34 @@ impl SessionService {
         let pending = self
             .runtimes
             .request_interrupt(scope, session_id, turn_id)
+            .await
             .ok_or_else(|| {
                 ApiError::new(
                     axum::http::StatusCode::CONFLICT,
                     "Turn is not active for this session.",
                 )
             })?;
-        let event = self
-            .store
-            .append(
-                scope,
-                &run_id,
-                session_id,
-                "run.session.turn.interrupted",
-                json!({ "turn_id": turn_id, "error": "Interrupted." }),
-                jiff::Timestamp::now(),
-            )
+        let completed = pending
+            .complete_with(|| async {
+                self.store
+                    .append(
+                        scope,
+                        &run_id,
+                        session_id,
+                        "run.session.turn.interrupted",
+                        json!({ "turn_id": turn_id, "error": "Interrupted." }),
+                        jiff::Timestamp::now(),
+                    )
+                    .await
+            })
             .await
-            .map_err(ApiError::store)?;
-        pending.cancel();
-        Ok(event)
+            .ok_or_else(|| {
+                ApiError::new(
+                    axum::http::StatusCode::CONFLICT,
+                    "Turn is not active for this session.",
+                )
+            })?;
+        completed.map_err(ApiError::store)
     }
 }
 

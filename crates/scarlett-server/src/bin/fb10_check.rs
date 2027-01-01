@@ -16,8 +16,9 @@ mod tests {
     use super::fabro::model::{ModelCatalog, ModelOffering};
     use super::fabro::router;
     use super::fabro::sessions::{
-        AccessControl, AccessKind, ApiError, MemorySessionStore, Scope, SessionService, StaticRuns,
-        TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest, TurnRunFuture, Ulid,
+        AccessControl, AccessKind, ApiError, MemorySessionStore, Scope, SessionService,
+        SessionStore, StaticRuns, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest,
+        TurnRunFuture, Ulid,
     };
 
     const RUN: &str = "01HZX6M0P7SE4VJ9Y3X2B8E9QF";
@@ -529,6 +530,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_interrupts_persist_only_one_terminal_event() {
+        let store = MemorySessionStore::new();
+        let app = router(
+            service(store.clone(), Arc::new(Blocking)),
+            access("project"),
+        );
+        let id = create(app.clone()).await;
+        let response = request(
+            app.clone(),
+            Method::POST,
+            &format!("/api/v1/sessions/{id}/turns"),
+            Some(json!({"turn_id":TURN,"input":"hello"})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut requests = Vec::new();
+        for _ in 0..8 {
+            requests.push(tokio::spawn(request(
+                app.clone(),
+                Method::POST,
+                &format!("/api/v1/sessions/{id}/turns/{TURN}/interrupt"),
+                None,
+            )));
+        }
+        let mut statuses = Vec::new();
+        for request in requests {
+            statuses.push(request.await.unwrap().status());
+        }
+        assert_eq!(
+            statuses
+                .iter()
+                .filter(|status| **status == StatusCode::ACCEPTED)
+                .count(),
+            1
+        );
+        assert_eq!(
+            statuses
+                .iter()
+                .filter(|status| **status == StatusCode::CONFLICT)
+                .count(),
+            7
+        );
+        let events = store
+            .list_from(&Scope::new("org", "project"), &id.parse().unwrap(), 1, 100)
+            .await
+            .unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event == "run.session.turn.interrupted")
+                .count(),
+            1
+        );
+        let _ = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn failed_turn_is_visible_and_retry_metadata_is_preserved() {
         let store = MemorySessionStore::new();
         let app = router(service(store, Arc::new(Failing)), access("project"));
@@ -688,7 +746,6 @@ mod tests {
         let mut sequences = appended.iter().map(|event| event.seq).collect::<Vec<_>>();
         sequences.sort_unstable();
         assert_eq!(sequences, (1..=12).collect::<Vec<_>>());
-        use super::fabro::sessions::SessionStore;
         assert_eq!(store.last_seq(&scope, &session).await.unwrap(), Some(12));
         assert_eq!(store.last_seq(&foreign, &session).await.unwrap(), None);
         assert_eq!(
