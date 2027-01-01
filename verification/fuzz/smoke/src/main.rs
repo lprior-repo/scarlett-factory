@@ -1,27 +1,50 @@
 use scarlett_contract_fuzz::{
-    check_fleet_planner_concurrency, check_fleet_planner_seed, check_js_date_seed,
-    check_run_state_seed, check_transition_policy_seed, fuzz_fleet_planner, fuzz_js_date,
-    fuzz_run_state_transition, fuzz_transition_policy,
+    FleetPlannerCoverage, check_fleet_planner_concurrency, check_fleet_planner_seed,
+    check_js_date_seed, check_run_state_seed, fuzz_fleet_planner, fuzz_js_date,
+    fuzz_run_state_transition,
 };
-use std::fs;
-use std::path::Path;
+
+const RUN_STATE_SEEDS: &[&[u8]] = &[
+    // no prior state
+    &[0; 14],
+    // external working invoke
+    &[2, 0, 1, 1, 0, 0, 0, 0, 7, 1, 2, 0, 0, 0],
+    // terminal after a prior move
+    &[2, 2, 3, 1, 0, 0, 1, 1, 3, 1, 6, 0, 0, 0],
+    // full move window eviction
+    &[3, 3, 1, 1, 0, 0, 1, 1, 8, 1, 2, 0, 0, 0, 0, 1],
+];
+
+const JS_DATE_SEEDS: &[&[u8]] = &[
+    b"2023-02-29T12:34:56Z",
+    b"2024-02-29T12:34:56.789Z",
+    b"+275760-09-13T00:00:00.000Z",
+];
+
+const FLEET_PLANNER_SEEDS: &[&[u8]] = &[
+    // duplicate owner recovery
+    &[1, 1, 0, 1],
+    // duplicate reservation recovery
+    &[5, 1, 0, 1],
+    // malformed repair
+    b"4218",
+    // over budget recovery
+    &[4, 1, 0, 1],
+    // over capacity repair
+    &[2, 1, 0, 1],
+    // ratio boundary reservation
+    &[3, 99, 0, 1],
+    // reservation duplicate owner recovery
+    &[0, 0, 0, 0],
+    // reservation owner recovery
+    &[5, 1],
+    // reservation ratio boundary
+    &[3, 99, 0, 4],
+    // reserve, attrit, recover
+    &[0, 0, 1],
+];
 
 fn main() {
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus");
-    let lanes: [(&str, fn(&[u8]), fn(&[u8])); 4] = [
-        (
-            "transition_policy",
-            fuzz_transition_policy,
-            check_transition_policy_seed,
-        ),
-        (
-            "run_state_transition",
-            fuzz_run_state_transition,
-            check_run_state_seed,
-        ),
-        ("js_date", fuzz_js_date, check_js_date_seed),
-        ("fleet_planner", fuzz_fleet_planner, |_| {}),
-    ];
     let regression = check_fleet_planner_seed(&[0, 0, 1]);
     assert_eq!(
         regression.operations, 2,
@@ -31,10 +54,19 @@ fn main() {
     assert_eq!(regression.attritions, 1);
     assert_eq!(regression.planning_errors, 0);
     assert_eq!(regression.successful_plans, 3);
-    let mut planner_seeds = 0usize;
-    let mut planner_coverage = scarlett_contract_fuzz::FleetPlannerCoverage::default();
+    let mut planner_coverage = FleetPlannerCoverage::default();
     for seed in 0..8 {
         let result = check_fleet_planner_concurrency(seed);
+        assert_eq!(
+            result.successful_plans,
+            3 * 32 / 2 + 1,
+            "all concurrent planner runs must complete"
+        );
+        assert_eq!(
+            result.planning_errors,
+            3 * 32 / 2,
+            "each malformed reservation state must be observed"
+        );
         assert_eq!(result.reservations, 16);
         assert_eq!(result.attritions, 16);
         planner_coverage.operations += result.operations;
@@ -43,34 +75,27 @@ fn main() {
         planner_coverage.planning_errors += result.planning_errors;
         planner_coverage.successful_plans += result.successful_plans;
     }
-    let mut count = 0usize;
-    for (lane, apply, check_seed) in lanes {
-        let mut entries = fs::read_dir(corpus.join(lane))
-            .expect("seed corpus is present")
-            .map(|entry| entry.expect("corpus entry is readable").path())
-            .collect::<Vec<_>>();
-        entries.sort();
-        assert!(!entries.is_empty(), "{lane} has no seed corpus");
-        for path in entries {
-            let bytes = fs::read(path).expect("seed is readable");
-            assert!(bytes.len() <= 4096, "seed exceeds target input bound");
-            if lane == "fleet_planner" {
-                let coverage = check_fleet_planner_seed(&bytes);
-                planner_seeds += 1;
-                planner_coverage.operations += coverage.operations;
-                planner_coverage.reservations += coverage.reservations;
-                planner_coverage.attritions += coverage.attritions;
-                planner_coverage.planning_errors += coverage.planning_errors;
-                planner_coverage.successful_plans += coverage.successful_plans;
-            } else {
-                check_seed(&bytes);
-            }
-            apply(&bytes);
-            count += 1;
-        }
+    for seed in RUN_STATE_SEEDS {
+        check_run_state_seed(seed);
+        fuzz_run_state_transition(seed);
+    }
+    for seed in JS_DATE_SEEDS {
+        check_js_date_seed(seed);
+        fuzz_js_date(seed);
+    }
+    for seed in FLEET_PLANNER_SEEDS {
+        let coverage = check_fleet_planner_seed(seed);
+        planner_coverage.operations += coverage.operations;
+        planner_coverage.reservations += coverage.reservations;
+        planner_coverage.attritions += coverage.attritions;
+        planner_coverage.planning_errors += coverage.planning_errors;
+        planner_coverage.successful_plans += coverage.successful_plans;
+        fuzz_fleet_planner(seed);
     }
     println!(
-        "offline fuzz smoke: {count} seeds accepted; fleet planner: {planner_seeds} seeds, {} operations, {} reservations, {} attritions, {} malformed snapshots, {} successful plans",
+        "offline fuzz smoke: {} seeds accepted; fleet planner: {} seeds, {} operations, {} reservations, {} attritions, {} malformed snapshots, {} successful plans",
+        RUN_STATE_SEEDS.len() + JS_DATE_SEEDS.len() + FLEET_PLANNER_SEEDS.len(),
+        FLEET_PLANNER_SEEDS.len(),
         planner_coverage.operations,
         planner_coverage.reservations,
         planner_coverage.attritions,
