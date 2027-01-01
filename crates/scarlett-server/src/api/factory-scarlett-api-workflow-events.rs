@@ -60,11 +60,17 @@ pub(in super::super) async fn receive(
     else {
         return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
     };
+    let project = match super::super::project_scope::resolve(pool, headers).await {
+        Ok(project) => project,
+        Err(response) => return response,
+    };
+    let project_id = project.project_id.to_string();
     let run = MountedRun {
         pool,
         workflow_id,
         workflow,
         run_id,
+        project_id: Some(&project_id),
     };
     match process(run, kind, data, headers).await {
         Ok(()) => native_json(StatusCode::OK, json!({"ok":true}), headers),

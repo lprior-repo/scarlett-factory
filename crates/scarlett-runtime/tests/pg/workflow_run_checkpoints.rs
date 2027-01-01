@@ -103,6 +103,7 @@ fn request<'a>(
         workflow_name,
         run_id,
         resource_id: None,
+                project_id: None,
         thread_id: None,
         header,
         steps,

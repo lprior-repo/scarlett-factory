@@ -19,8 +19,18 @@ async fn run_status(
     pool: &PgPool,
     workflow: &str,
     run: &str,
+    project_id: &str,
 ) -> Result<Option<String>, WorkflowLifecycleError> {
-    load_v2_workflow_run_status(pool, workflow, run, WorkflowRunResourceScope::Unscoped).await
+    load_v2_workflow_run_status(
+        pool,
+        workflow,
+        run,
+        WorkflowRunResourceScope::Project {
+            project_id,
+            resource_id: None,
+        },
+    )
+    .await
 }
 
 use super::{
@@ -28,6 +38,8 @@ use super::{
 };
 
 use super::factory_workflow_live_catalog as catalog;
+#[path = "factory-scarlett-api-workflow-project.rs"]
+pub(in super::super) mod project_scope;
 
 #[path = "factory-scarlett-api-workflows-execution.rs"]
 mod execution;
@@ -56,7 +68,7 @@ pub(super) struct RunQuery {
     #[serde(rename = "toDate")]
     _to_date: Option<String>,
     #[serde(rename = "resourceId")]
-    _resource_id: Option<String>,
+    resource_id: Option<String>,
     #[serde(rename = "status")]
     _status: Option<String>,
     #[serde(rename = "summary")]
@@ -192,17 +204,58 @@ fn partial_workflow(info: &Value) -> Value {
     Value::Object(partial)
 }
 
+pub(super) fn requested_resource_id(uri: &axum::http::Uri) -> Option<String> {
+    Query::<RunQuery>::try_from_uri(uri)
+        .ok()
+        .and_then(|Query(params)| params.resource_id)
+}
+
+pub(super) async fn resource_for_run(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+    project_id: &str,
+    requested_resource_id: Option<&str>,
+    headers: &HeaderMap,
+) -> Result<Option<Option<String>>, Response> {
+    let stored = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT \"resourceId\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND project_id = $3",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Error getting workflow run", headers))?;
+    let Some(stored) = stored else {
+        return Ok(None);
+    };
+    if requested_resource_id.is_some_and(|requested| stored.as_deref() != Some(requested)) {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "Resource ID does not match the workflow run",
+            headers,
+        ));
+    }
+    Ok(Some(stored))
+}
+
 async fn cancel_workflow_run(
     pool: &PgPool,
     workflow_id: &str,
     run_id: &str,
+    project_id: &str,
+    resource_id: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
     match cancel_v2_workflow_run(
         pool,
         workflow_id,
         run_id,
-        WorkflowRunResourceScope::Unscoped,
+        WorkflowRunResourceScope::Project {
+            project_id,
+            resource_id,
+        },
     )
     .await
     {
@@ -402,6 +455,7 @@ async fn create_run(
     workflow: &Value,
     requested_run_id: Option<&str>,
     resource_id: Option<&str>,
+    project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
     let generated;
@@ -416,6 +470,7 @@ async fn create_run(
         workflow_id,
         workflow,
         run_id,
+        project_id: Some(project_id),
     };
     match persist_prepared_run(run, resource_id).await {
         Ok(()) => native_json(StatusCode::OK, json!({"runId":run_id}), headers),
@@ -443,6 +498,7 @@ pub(super) struct WorkflowRunStart<'a> {
     pub(super) initial_state: Option<Value>,
     pub(super) request_context: Option<Value>,
     pub(super) resource_id: Option<&'a str>,
+    pub(super) project_id: Option<&'a str>,
     pub(super) schedule_trigger: Option<Value>,
 }
 
@@ -689,7 +745,19 @@ pub(super) async fn handle(
         if workflows.get(workflow_id.as_ref()).is_none() {
             return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
         }
-        return run_list::read(&storage.pool, &workflow_id, params, page, headers).await;
+        let project = match project_scope::resolve(&storage.pool, headers).await {
+            Ok(project) => project,
+            Err(response) => return response,
+        };
+        return run_list::read(
+            &storage.pool,
+            &workflow_id,
+            params,
+            page,
+            &project.project_id.to_string(),
+            headers,
+        )
+        .await;
     }
     if request.method() == Method::GET && segments.as_slice() == ["run-counts"] {
         let workflow_ids = workflows
@@ -699,6 +767,11 @@ pub(super) async fn handle(
             .cloned()
             .collect::<Vec<_>>();
         // Startup imports older snapshots, so use the same journal as run list and detail.
+        let project = match project_scope::resolve(&storage.pool, headers).await {
+            Ok(project) => project,
+            Err(response) => return response,
+        };
+        let project_id = project.project_id.to_string();
         let rows = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             let mut tx = storage
                 .pool
@@ -713,10 +786,11 @@ pub(super) async fn handle(
             let counts = sqlx::query_as::<_, (String, i64, i64)>(
                 "SELECT workflow_name, COUNT(*) FILTER (WHERE status = 'running'),
                         COUNT(*) FILTER (WHERE status = 'suspended')
-                 FROM public.scarlett_workflow_runs WHERE workflow_name = ANY($1)
+                 FROM public.scarlett_workflow_runs WHERE workflow_name = ANY($1) AND project_id = $2
                  GROUP BY workflow_name",
             )
             .bind(&workflow_ids)
+            .bind(&project_id)
             .fetch_all(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -774,12 +848,18 @@ pub(super) async fn handle(
                 };
                 match (request.method(), segments.as_slice()) {
                     (&Method::POST, [_, route @ ("start" | "stream")]) => {
+                        let project = match project_scope::resolve(&storage.pool, headers).await {
+                            Ok(project) => project,
+                            Err(response) => return response,
+                        };
+                        let project_id = project.project_id.to_string();
                         return dynamic::handle(
                             &storage,
                             workflow_id,
                             &definition,
                             params.run_id.as_deref(),
                             route,
+                            &project_id,
                             request,
                             headers,
                         )
@@ -815,11 +895,17 @@ pub(super) async fn handle(
             if request.method() == Method::POST
                 && let [_, "start"] = segments.as_slice()
             {
+                let project = match project_scope::resolve(&storage.pool, headers).await {
+                    Ok(project) => project,
+                    Err(response) => return response,
+                };
+                let project_id = project.project_id.to_string();
                 return handle_start(
                     &storage.pool,
                     workflow_id,
                     workflow,
                     params.run_id.as_deref(),
+                    &project_id,
                     request,
                     headers,
                 )
@@ -852,6 +938,10 @@ pub(super) async fn handle(
                         return error(StatusCode::BAD_REQUEST, "Invalid body", headers);
                     }
                 };
+                let project = match project_scope::resolve(&storage.pool, headers).await {
+                    Ok(project) => project,
+                    Err(response) => return response,
+                };
                 let resource_id = match create_run_body(&bytes) {
                     Ok(resource_id) => resource_id,
                     Err(()) => {
@@ -864,6 +954,7 @@ pub(super) async fn handle(
                     workflow,
                     params.run_id.as_deref(),
                     resource_id.as_deref(),
+                    &project.project_id.to_string(),
                     headers,
                 )
                 .await;
@@ -885,16 +976,34 @@ pub(super) async fn handle(
                         );
                     }
                 };
+                if route == "stream" {
+                    let project = match project_scope::resolve(&storage.pool, headers).await {
+                        Ok(project) => project,
+                        Err(response) => return response,
+                    };
+                    let project_id = project.project_id.to_string();
+                    let run = MountedRun {
+                        pool: &storage.pool,
+                        workflow_id,
+                        workflow,
+                        run_id,
+                        project_id: Some(&project_id),
+                    };
+                    return handle_stream(run, request, headers).await;
+                }
+                let project = match project_scope::resolve(&storage.pool, headers).await {
+                    Ok(project) => project,
+                    Err(response) => return response,
+                };
+                let project_id = project.project_id.to_string();
                 let run = MountedRun {
                     pool: &storage.pool,
                     workflow_id,
                     workflow,
                     run_id,
+                    project_id: Some(&project_id),
                 };
                 let route = *route;
-                if route == "stream" {
-                    return handle_stream(run, request, headers).await;
-                }
                 if route == "observe" {
                     let offset = match params.offset.as_deref().map(str::trim) {
                         None | Some("") => 0,
@@ -916,12 +1025,34 @@ pub(super) async fn handle(
             if request.method() == Method::DELETE
                 && let [_, "runs", run_id] = segments.as_slice()
             {
+                let project = match project_scope::resolve(&storage.pool, headers).await {
+                    Ok(project) => project,
+                    Err(response) => return response,
+                };
                 let run_id = run_detail::decode_segment(run_id);
+                let project_id = project.project_id.to_string();
+                let resource_id = match resource_for_run(
+                    &storage.pool,
+                    workflow_id,
+                    &run_id,
+                    &project_id,
+                    params.resource_id.as_deref(),
+                    headers,
+                )
+                .await
+                {
+                    Ok(Some(scope)) => scope,
+                    Ok(None) => return error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+                    Err(response) => return response,
+                };
                 return match delete_v2_workflow_run(
                     &storage.pool,
                     workflow_id,
                     &run_id,
-                    WorkflowRunResourceScope::Unscoped,
+                    WorkflowRunResourceScope::Project {
+                        project_id: &project_id,
+                        resource_id: resource_id.as_deref(),
+                    },
                 )
                 .await
                 {
@@ -950,10 +1081,32 @@ pub(super) async fn handle(
             if request.method() == Method::POST
                 && let [_, "runs", run_id, "cancel"] = segments.as_slice()
             {
+                let project = match project_scope::resolve(&storage.pool, headers).await {
+                    Ok(project) => project,
+                    Err(response) => return response,
+                };
+                let run_id = run_detail::decode_segment(run_id);
+                let project_id = project.project_id.to_string();
+                let resource_id = match resource_for_run(
+                    &storage.pool,
+                    workflow_id,
+                    &run_id,
+                    &project_id,
+                    params.resource_id.as_deref(),
+                    headers,
+                )
+                .await
+                {
+                    Ok(Some(scope)) => scope,
+                    Ok(None) => return error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+                    Err(response) => return response,
+                };
                 return cancel_workflow_run(
                     &storage.pool,
                     workflow_id,
-                    &run_detail::decode_segment(run_id),
+                    &run_id,
+                    &project_id,
+                    resource_id.as_deref(),
                     headers,
                 )
                 .await;
@@ -980,6 +1133,10 @@ pub(super) async fn handle(
             None => error(StatusCode::NOT_FOUND, "Workflow not found", headers),
         },
         [workflow_id, "runs", run_id] => {
+            let project = match project_scope::resolve(&storage.pool, headers).await {
+                Ok(project) => project,
+                Err(response) => return response,
+            };
             let fields = match run_detail::fields(request.uri().query(), headers) {
                 Ok(fields) => fields,
                 Err(response) => return response,
@@ -988,12 +1145,30 @@ pub(super) async fn handle(
             if workflows.get(workflow_id.as_ref()).is_none() {
                 return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
             }
+            let run_id = run_detail::decode_segment(run_id);
+            let project_id = project.project_id.to_string();
+            let resource_id = match resource_for_run(
+                &storage.pool,
+                &workflow_id,
+                &run_id,
+                &project_id,
+                params.resource_id.as_deref(),
+                headers,
+            )
+            .await
+            {
+                Ok(Some(scope)) => scope,
+                Ok(None) => return error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+                Err(response) => return response,
+            };
             run_detail::read(
                 &storage.pool,
                 &workflow_id,
-                &run_detail::decode_segment(run_id),
+                &run_id,
                 fields,
                 "Error getting workflow run",
+                &project_id,
+                resource_id.as_deref(),
                 headers,
             )
             .await

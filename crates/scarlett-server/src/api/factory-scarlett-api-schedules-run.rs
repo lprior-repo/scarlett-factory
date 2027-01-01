@@ -192,6 +192,7 @@ async fn settle_snapshot<'a>(
         initial_state: row.target.0.get("initialState").cloned(),
         request_context: row.target.0.get("requestContext").cloned(),
         resource_id: row.target.0.get("resourceId").and_then(Value::as_str),
+        project_id: row.target.0.get("projectId").and_then(Value::as_str),
         schedule_trigger: Some(
             json!({"scheduleId":row.id,"scheduledFireAt":scheduled_fire_at,"triggerKind":trigger_kind}),
         ),

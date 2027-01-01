@@ -141,7 +141,8 @@ impl Job {
     }
     async fn prepare(&self) -> Result<Prepared, Failure> {
         let mut tx = self.storage.pool.begin().await.map_err(|_| STORE_ERROR)?;
-        let previous = locked_checkpoint(&mut tx, WORKFLOW, &self.id, None, None).await?;
+        let previous =
+            locked_checkpoint(&mut tx, WORKFLOW, &self.id, None, None, None, None).await?;
         let Some(previous) = previous else {
             if self.operation != Operation::Create {
                 return Err(MISSING);
@@ -230,7 +231,16 @@ impl Job {
     ) -> Result<WorkflowRunCheckpointResult, Failure> {
         let mut tx = self.storage.pool.begin().await.map_err(|_| STORE_ERROR)?;
         let current =
-            locked_checkpoint(&mut tx, WORKFLOW, &self.id, None, Some(fence.borrowed())).await?;
+            locked_checkpoint(
+                &mut tx,
+                WORKFLOW,
+                &self.id,
+                None,
+                None,
+                None,
+                Some(fence.borrowed()),
+            )
+            .await?;
         if current.as_ref().map(|row| &row.version) != version {
             return Err(CONFLICT);
         }
@@ -251,6 +261,7 @@ impl Job {
                 workflow_name: WORKFLOW,
                 run_id: &self.id,
                 resource_id: Some(&self.owner),
+                project_id: None,
                 thread_id: None,
                 header: run,
                 steps: steps.as_object().ok_or(STORE_ERROR)?,
@@ -475,7 +486,16 @@ async fn fail_template_import(
     let graph = builder_graph("agent-builder-template").ok_or(STORE_ERROR)?;
     let mut tx = pool.begin().await.map_err(|_| STORE_ERROR)?;
     let existing =
-        locked_checkpoint(&mut tx, "agent-builder-template", id, Some(owner), None).await?;
+        locked_checkpoint(
+            &mut tx,
+            "agent-builder-template",
+            id,
+            Some(owner),
+            None,
+            None,
+            None,
+        )
+        .await?;
     let (mut header, stored_resource, expected_status) = match existing {
         Some(row) => {
             let header = row.header;
@@ -521,6 +541,7 @@ async fn fail_template_import(
         workflow_name: "agent-builder-template",
         run_id: id,
         resource_id: stored_resource.as_deref().or(resource_id),
+                project_id: None,
         thread_id: None,
         header: &header,
         steps: &steps,

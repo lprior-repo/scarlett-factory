@@ -65,6 +65,7 @@ pub(super) struct MountedRun<'a> {
     pub(super) workflow_id: &'a str,
     pub(super) workflow: &'a Value,
     pub(super) run_id: &'a str,
+    pub(super) project_id: Option<&'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -100,6 +101,7 @@ pub(in super::super) async fn persist_scheduled_processor(
         start.workflow_id,
         fence,
         start.resource_id,
+        start.project_id,
         &result,
         &header,
         start.initial_state.as_ref(),
@@ -199,6 +201,7 @@ async fn checkpoint_execution(
     workflow_id: &str,
     fence: RunWriteFence<'_>,
     resource_id: Option<&str>,
+    project_id: Option<&str>,
     result: &Value,
     header: &Value,
     state: Option<&Value>,
@@ -224,6 +227,7 @@ async fn checkpoint_execution(
             workflow_name: workflow_id,
             run_id: fence.run_id,
             resource_id,
+            project_id,
             thread_id: None,
             header,
             steps: &steps,
@@ -334,9 +338,10 @@ pub(super) async fn persist_prepared_run(
         checkpoint_execution(
             &mut tx,
             run.workflow_id,
-            fence,
-            resource_id,
-            &pending,
+        fence,
+        resource_id,
+        run.project_id,
+        &pending,
             &header,
             None,
         )
@@ -384,6 +389,7 @@ async fn start_workflow_run(
         run.workflow_id,
         fence,
         resource_id,
+        run.project_id,
         &result,
         &header,
         body.get("initialState"),
@@ -458,7 +464,20 @@ pub(super) async fn handle_stream(
         return invalid_query("runId", "Run ID must not be empty", headers);
     }
     {
-        match run_status(run.pool, run.workflow_id, run.run_id).await {
+        match run_status(
+            run.pool,
+            run.workflow_id,
+            run.run_id,
+            run.project_id.ok_or_else(|| {
+                error(
+                    StatusCode::BAD_REQUEST,
+                    "Select a project with X-Scarlett-Project.",
+                    headers,
+                )
+            })?,
+        )
+        .await
+        {
             Ok(Some(status)) if final_stream_status(&status) => {
                 return finished_stream(run.run_id, &status, headers);
             }
@@ -635,6 +654,7 @@ pub(super) async fn bulk_restart_sweep(
                 workflow_id,
                 workflow,
                 run_id,
+                project_id: None,
             };
             match replay_execution(run, "restart", None, &headers).await {
                 Ok(response) if response.status().is_success() => restarted += 1,
@@ -676,6 +696,7 @@ async fn persist_replay(
         run.workflow_id,
         fence,
         None,
+        run.project_id,
         result,
         &header,
         snapshot.get("value"),
@@ -740,6 +761,7 @@ pub(super) async fn handle_start(
     workflow_id: &str,
     workflow: &Value,
     run_id: Option<&str>,
+    project_id: &str,
     request: Request,
     headers: &HeaderMap,
 ) -> Response {
@@ -762,6 +784,7 @@ pub(super) async fn handle_start(
         workflow_id,
         workflow,
         run_id,
+        project_id: Some(project_id),
     };
     let admission = Admission::Existing;
     match start_workflow_run(run, &body, admission).await {

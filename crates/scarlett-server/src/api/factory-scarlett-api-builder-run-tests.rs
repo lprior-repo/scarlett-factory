@@ -20,11 +20,19 @@ const BUILDER_ACTION: &str = "workflow-builder";
 #[path = "factory-scarlett-api-builder-run-list-tests.rs"]
 mod list_tests;
 
+const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+
 async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(PROJECT)
+    .execute(&storage.pool)
+    .await?;
     let router = crate::units::test_app(storage);
     Ok((db, router))
 }
@@ -56,7 +64,8 @@ async fn raw_request(
         .method(method)
         .uri(path)
         .header("host", "localhost")
-        .header("origin", "http://localhost");
+        .header("origin", "http://localhost")
+        .header("x-scarlett-project", PROJECT);
     if json_content_type {
         builder = builder.header("content-type", "application/json");
     }
@@ -96,6 +105,7 @@ async fn seed_run(
             workflow_name: workflow,
             run_id,
             resource_id: Some("seed-resource"),
+            project_id: Some(PROJECT),
             thread_id: None,
             header: &header,
             steps: &steps,

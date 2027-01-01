@@ -20,6 +20,7 @@ const TEMPLATE: &str = "agent-builder-template";
 const PROCESSOR: &str = "code-agent-input-processor";
 const BUILDER_RUNS: &str = "/api/agent-builder/merge-template/runs";
 const GENERIC_RUNS: &str = "/api/workflows/code-agent-input-processor/runs";
+const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -29,6 +30,12 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
     let router = crate::units::test_app(storage);
     Ok((db, pool, router))
 }
@@ -38,6 +45,7 @@ async fn get(router: &Router, path: &str, status: StatusCode) -> TestResult<Valu
         .uri(path)
         .header("host", "localhost")
         .header("origin", "http://localhost")
+        .header("x-scarlett-project", PROJECT)
         .header("x-resource-id", "spoofed-resource")
         .body(Body::empty())?;
     let response = router.clone().oneshot(request).await?;
@@ -79,6 +87,7 @@ async fn checkpoint(
             workflow_name: workflow,
             run_id: run,
             resource_id: Some("journal-owner"),
+            project_id: Some(PROJECT),
             thread_id: None,
             header: &header,
             steps: &steps,
@@ -381,9 +390,9 @@ async fn older_source(pool: &PgPool) -> TestResult {
 async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> TestResult {
     sqlx::query(
         r#"
-        INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, "resourceId", snapshot,
+        INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, "resourceId", project_id, snapshot,
             "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-        VALUES ($1, $2, 'legacy-owner', $3, $4::text::timestamp,
+        VALUES ($1, $2, 'legacy-owner', $5, $3, $4::text::timestamp,
             '2035-01-02', '2035-01-01T00:00:00Z', '2035-01-02T00:00:00Z')
     "#,
     )
@@ -398,6 +407,7 @@ async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> Te
         }
     }))
     .bind(stamp)
+    .bind(PROJECT)
     .execute(pool)
     .await?;
     Ok(())

@@ -374,11 +374,19 @@ pub(in crate::units) fn run_new<'a>(
     Box::pin(async move {
         let workflow = lookup(services.storage, workflow_id, services.headers).await?;
         let run_id = uuid::Uuid::new_v4().to_string();
+        let project_id = super::super::project_scope::resolve(
+            &services.storage.pool,
+            services.headers,
+        )
+        .await?
+        .project_id
+        .to_string();
         let run = MountedRun {
             pool: &services.storage.pool,
             workflow_id,
             workflow: &workflow,
             run_id: &run_id,
+            project_id: Some(&project_id),
         };
         start(services, run, body, false).await
     })
@@ -390,6 +398,7 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     workflow: &Value,
     requested: Option<&str>,
     route: &str,
+    project_id: &str,
     request: Request,
     headers: &HeaderMap,
 ) -> Response {
@@ -407,6 +416,7 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
         workflow_id,
         workflow,
         run_id,
+        project_id: Some(project_id),
     };
     let extensions = request.extensions().clone();
     let services = Services {

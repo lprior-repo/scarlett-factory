@@ -16,22 +16,25 @@ mod support;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+const PUBLIC_PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+
 const PUBLIC_FIXTURE: &str = r#"
     INSERT INTO public.scarlett_workflow_runs
-        (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq", "startStateSeq",
+        (workflow_name, run_id, "resourceId", "threadId", project_id, status, header, "lastSeq", "startStateSeq",
          "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt",
          "updatedAt", "createdAtZ", "updatedAtZ")
-    SELECT workflow, run_id, resource, thread, status, header::jsonb, seq, 0,
+    SELECT workflow, run_id, resource, thread, project, status, header::jsonb, seq, 0,
         false, seq, 0, 0, 'fixture', stamp::timestamp, '2024-01-02T00:01:00', display::timestamptz, NULL
     FROM (VALUES
-        ('flow', 'a', 'res-a', 'thread-a', 'running', '{"status":"running","timestamp":42,"parentWorkflow":{"workflowId":"parent","runId":"p1","context":{"private":true}},"context":{"stale":true}}', 2, '2024-01-02T00:00:00', '2023-12-31T00:00:00Z'),
-        ('flow', 'b', 'res-a', 'thread-b', 'running', '{"status":"running","timestamp":null,"parentWorkflow":{"workflowId":"parent","runId":123}}', 0, '2024-01-02T00:00:00', NULL),
-        ('flow', 'status-decoy', 'res-a', 'thread-a', 'failed', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL),
-        ('flow', 'resource-decoy', NULL, 'thread-a', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL),
-        ('flow', 'date-decoy', 'res-a', 'thread-a', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00.000400', NULL),
-        ('flow', 'old-decoy', 'res-a', 'thread-a', 'running', '{"status":"running"}', 0, '2024-01-01T23:59:59.999600', NULL),
-        ('foreign', 'a', 'res-a', 'thread-a', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL)
-    ) AS fixtures(workflow, run_id, resource, thread, status, header, seq, stamp, display);
+        ('flow', 'a', 'res-a', 'thread-a', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running","timestamp":42,"parentWorkflow":{"workflowId":"parent","runId":"p1","context":{"private":true}},"context":{"stale":true}}', 2, '2024-01-02T00:00:00', '2023-12-31T00:00:00Z'),
+        ('flow', 'b', 'res-a', 'thread-b', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running","timestamp":null,"parentWorkflow":{"workflowId":"parent","runId":123}}', 0, '2024-01-02T00:00:00', NULL),
+        ('flow', 'status-decoy', 'res-a', 'thread-a', '11111111-1111-1111-1111-111111111111', 'failed', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL),
+        ('flow', 'resource-decoy', NULL, 'thread-a', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL),
+        ('flow', 'date-decoy', 'res-a', 'thread-a', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00.000400', NULL),
+        ('flow', 'old-decoy', 'res-a', 'thread-a', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running"}', 0, '2024-01-01T23:59:59.999600', NULL),
+        ('flow', 'project-decoy', 'res-a', 'thread-a', '22222222-2222-2222-2222-222222222222', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL),
+        ('foreign', 'a', 'res-a', 'thread-a', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL)
+    ) AS fixtures(workflow, run_id, resource, thread, project, status, header, seq, stamp, display);
 
     INSERT INTO public.scarlett_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
     VALUES ('flow', 'a', 1, 'step', 'input', '{"status":"success","output":{"answer":42}}'),
@@ -48,6 +51,7 @@ fn background_filter(schema: &str) -> WorkflowRunSummaryFilter<'_> {
     WorkflowRunSummaryFilter {
         schema,
         workflow_name: Some("flow"),
+        project_id: Some(PUBLIC_PROJECT),
         from_date: Some("2024-01-02T00:00:00Z"),
         to_date: Some("2024-01-02T00:00:00Z"),
         per_page: None,
@@ -61,6 +65,7 @@ fn background_filter(schema: &str) -> WorkflowRunSummaryFilter<'_> {
 fn public_filter() -> PublicWorkflowRunFilter<'static> {
     PublicWorkflowRunFilter {
         workflow_name: "flow",
+        project_id: PUBLIC_PROJECT,
         from_ms: Some(1_704_153_600_000),
         to_ms: Some(1_704_153_600_000),
         resource_id: Some("res-a"),
@@ -281,9 +286,9 @@ async fn row_budget_rejects_overflow_without_truncation() -> TestResult {
         public_fixture(&pool).await?;
         sqlx::query(r#"
             INSERT INTO public.scarlett_workflow_runs
-                (workflow_name, run_id, "resourceId", status, header, "lastSeq", "startStateSeq",
+                (workflow_name, run_id, "resourceId", project_id, status, header, "lastSeq", "startStateSeq",
                  "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
-            SELECT 'flow', 'extra-' || lpad(id::text, 3, '0'), 'res-a', 'running', '{"status":"running"}', 0, 0,
+            SELECT 'flow', 'extra-' || lpad(id::text, 3, '0'), 'res-a', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running"}', 0, 0,
                    false, 0, 0, 0, 'fixture', '2024-01-02', '2024-01-02'
             FROM generate_series(1, 499) AS id
         "#).execute(&pool).await?;

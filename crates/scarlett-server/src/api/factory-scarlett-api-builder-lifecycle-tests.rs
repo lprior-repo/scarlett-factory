@@ -31,10 +31,18 @@ fn router_at(url: &str) -> (PgPool, Router) {
     (pool, router)
 }
 
+const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+
 async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (pool, router) = router_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
     Ok((db, pool, router))
 }
 
@@ -44,6 +52,7 @@ async fn send(router: &Router, method: Method, path: &str, body: &str) -> TestRe
         .uri(path)
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", PROJECT)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_owned()))?;
     Ok(router.clone().oneshot(request).await?)
@@ -589,6 +598,7 @@ async fn seed_suspended(pool: &PgPool) -> TestResult {
             workflow_name: BUILDER_WORKFLOW,
             run_id: RUN,
             resource_id: Some("draft-resource"),
+            project_id: Some(PROJECT),
             thread_id: None,
             header: &header,
             steps: &steps,

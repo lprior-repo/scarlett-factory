@@ -527,6 +527,7 @@ mod tests {
             workflow_id: WORKFLOW,
             workflow: &Value::Null,
             run_id,
+            project_id: None,
         }
     }
 
@@ -552,6 +553,7 @@ mod tests {
                 workflow_name: WORKFLOW,
                 run_id,
                 resource_id: None,
+                project_id: None,
                 thread_id: None,
                 header: &header,
                 steps: &steps,

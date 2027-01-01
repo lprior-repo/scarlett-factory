@@ -16,6 +16,7 @@ const MAX_READ_TIME: Duration = Duration::from_secs(5);
 
 pub struct PublicWorkflowRunFilter<'a> {
     pub workflow_name: &'a str,
+    pub project_id: &'a str,
     pub from_ms: Option<i64>,
     pub to_ms: Option<i64>,
     pub resource_id: Option<&'a str>,
@@ -178,6 +179,7 @@ async fn read_page<'a>(
         "public",
         RunScope {
             workflow_name: Some(filter.workflow_name),
+            project_id: Some(filter.project_id),
             resource_id: filter.resource_id,
             thread_id: None,
             status: filter.status,

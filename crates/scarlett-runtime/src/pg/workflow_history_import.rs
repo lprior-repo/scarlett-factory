@@ -116,6 +116,7 @@ pub enum WorkflowHistoryImportError {
 struct OlderSnapshot {
     snapshot: Value,
     resource_id: Option<String>,
+    project_id: Option<String>,
     created_at: String,
     created_at_z: Option<String>,
     updated_at: String,
@@ -576,6 +577,7 @@ async fn read_older_snapshot(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<bool>,
     );
     let columns: SnapshotColumns = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = $1 \
@@ -589,7 +591,8 @@ async fn read_older_snapshot(
          MAX(data_type) FILTER (WHERE column_name = 'createdAt'), \
          MAX(data_type) FILTER (WHERE column_name = 'updatedAt'), \
          MAX(data_type) FILTER (WHERE column_name = 'createdAtZ'), \
-         MAX(data_type) FILTER (WHERE column_name = 'updatedAtZ') \
+         MAX(data_type) FILTER (WHERE column_name = 'updatedAtZ'), \
+         bool_or(column_name = 'project_id') \
          FROM information_schema.columns WHERE table_schema = $1 \
          AND table_name = 'scarlett_workflow_snapshot'",
     )
@@ -640,6 +643,11 @@ async fn read_older_snapshot(
     } else {
         "NULL::text"
     };
+    let project = if columns.11 == Some(true) {
+        "project_id"
+    } else {
+        "NULL::text"
+    };
     let created_at = if created_at_zoned {
         "(\"createdAt\" AT TIME ZONE 'UTC')::text"
     } else {
@@ -676,6 +684,7 @@ async fn read_older_snapshot(
     };
     let sql = format!(
         r#"SELECT CASE WHEN COALESCE(octet_length({resource}), 0) <= $3 THEN {resource} END AS resource_id,
+         {project} AS project_id,
          {created_at} AS created_at, {created_at_z} AS created_at_z,
          {updated_at} AS updated_at, {updated_at_z} AS updated_at_z,
          COALESCE(octet_length({resource}), 0) > $3 OR
@@ -713,6 +722,7 @@ async fn read_older_snapshot(
     Ok(Some(OlderSnapshot {
         snapshot,
         resource_id: row.try_get("resource_id")?,
+        project_id: row.try_get("project_id")?,
         created_at,
         created_at_z: row.try_get("created_at_z")?,
         updated_at,
@@ -1000,7 +1010,8 @@ async fn persist_import(
     let run_sql = if replace_native {
         format!(
             "UPDATE {RUNS} SET \"resourceId\" = COALESCE($3, \"resourceId\"), \
-             \"threadId\" = COALESCE($4, \"threadId\"), status = $5, header = $6::jsonb, \
+             \"threadId\" = COALESCE($4, \"threadId\"), project_id = COALESCE($16, project_id), \
+             status = $5, header = $6::jsonb, \
              \"lastSeq\" = $7, \"startStateSeq\" = 0, \"stateShared\" = false, \
              \"stateSeq\" = $8, \"statePatchCount\" = $9, \"statePatchBytes\" = $10, \
              \"stateBytes\" = $11, \"runToken\" = gen_random_uuid()::text, \
@@ -1010,11 +1021,11 @@ async fn persist_import(
         )
     } else {
         format!(
-            "INSERT INTO {RUNS} (workflow_name, run_id, \"resourceId\", \"threadId\", \
+            "INSERT INTO {RUNS} (workflow_name, run_id, \"resourceId\", \"threadId\", project_id, \
              status, header, \"lastSeq\", \"startStateSeq\", \"stateShared\", \
              \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \"stateBytes\", \
              \"runToken\", \"createdAt\", \"updatedAt\", \"createdAtZ\", \"updatedAtZ\") \
-             VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 0, false, $8, $9, $10, $11, \
+             VALUES ($1, $2, $3, $4, $16, $5, $6::jsonb, $7, 0, false, $8, $9, $10, $11, \
                      gen_random_uuid()::text, $12::timestamp, $13::timestamp, \
                      $14::timestamptz, $15::timestamptz) \
              ON CONFLICT (workflow_name, run_id) DO NOTHING RETURNING run_id"
@@ -1033,9 +1044,10 @@ async fn persist_import(
         .bind(patch_bytes)
         .bind(state_bytes)
         .bind(&older_data.created_at)
-        .bind(&older_data.updated_at)
+        .bind(older_data.updated_at)
         .bind(older_data.created_at_z.as_deref())
         .bind(older_data.updated_at_z.as_deref())
+        .bind(older_data.project_id.as_deref())
         .fetch_optional(&mut **tx)
         .await?;
     if stored.is_none() {

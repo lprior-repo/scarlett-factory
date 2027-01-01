@@ -91,6 +91,7 @@ impl<'a> DateBound<'a> {
 
 struct RunScope<'a> {
     workflow_name: Option<&'a str>,
+    project_id: Option<&'a str>,
     resource_id: Option<&'a str>,
     thread_id: Option<&'a str>,
     status: Option<&'a str>,
@@ -117,6 +118,7 @@ impl<'a> V2ListPlan<'a> {
         let mut join = " WHERE ";
         for (column, value) in [
             ("p.workflow_name", self.scope.workflow_name),
+            ("p.project_id", self.scope.project_id),
             ("p.status", self.scope.status),
             (r#"p."resourceId""#, self.scope.resource_id),
             (r#"p."threadId""#, self.scope.thread_id),

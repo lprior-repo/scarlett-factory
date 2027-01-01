@@ -85,7 +85,7 @@ async fn create_snapshot(
 
 async fn create_runs(tx: &mut Transaction<'_, Postgres>, table: &str) -> Result<(), sqlx::Error> {
     sqlx::query(&format!(
-        "CREATE TABLE IF NOT EXISTS {table} (workflow_name TEXT NOT NULL, run_id TEXT NOT NULL, \"resourceId\" TEXT, \"threadId\" TEXT, status TEXT NOT NULL, header JSONB NOT NULL, \"lastSeq\" INTEGER NOT NULL, \"startStateSeq\" INTEGER NOT NULL, \"stateShared\" BOOLEAN NOT NULL, \"stateSeq\" INTEGER NOT NULL, \"statePatchCount\" INTEGER NOT NULL, \"statePatchBytes\" INTEGER NOT NULL, \"stateBytes\" INTEGER, \"runToken\" TEXT NOT NULL, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(), \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (workflow_name, run_id))"
+        "CREATE TABLE IF NOT EXISTS {table} (workflow_name TEXT NOT NULL, run_id TEXT NOT NULL, \"resourceId\" TEXT, \"threadId\" TEXT, project_id TEXT, status TEXT NOT NULL, header JSONB NOT NULL, \"lastSeq\" INTEGER NOT NULL, \"startStateSeq\" INTEGER NOT NULL, \"stateShared\" BOOLEAN NOT NULL, \"stateSeq\" INTEGER NOT NULL, \"statePatchCount\" INTEGER NOT NULL, \"statePatchBytes\" INTEGER NOT NULL, \"stateBytes\" INTEGER, \"runToken\" TEXT NOT NULL, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(), \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (workflow_name, run_id))"
     ))
     .execute(&mut **tx)
     .await?;
@@ -93,7 +93,8 @@ async fn create_runs(tx: &mut Transaction<'_, Postgres>, table: &str) -> Result<
         "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"stateSeq\" INTEGER NOT NULL DEFAULT 0, \
          ADD COLUMN IF NOT EXISTS \"statePatchCount\" INTEGER NOT NULL DEFAULT 0, \
          ADD COLUMN IF NOT EXISTS \"statePatchBytes\" INTEGER NOT NULL DEFAULT 0, \
-         ADD COLUMN IF NOT EXISTS \"stateBytes\" INTEGER"
+         ADD COLUMN IF NOT EXISTS \"stateBytes\" INTEGER, \
+         ADD COLUMN IF NOT EXISTS project_id TEXT"
     ))
     .execute(&mut **tx)
     .await?;

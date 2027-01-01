@@ -272,10 +272,11 @@ pub(super) async fn list(
     workflow: &str,
     params: RunList,
     owner: Option<&str>,
+    project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
     match params.pagination(headers) {
-        Ok(page) => read_scoped(pool, workflow, params, page, owner, headers).await,
+        Ok(page) => read_scoped(pool, workflow, params, page, owner, project_id, headers).await,
         Err(response) => response,
     }
 }
@@ -285,9 +286,10 @@ pub(in super::super) async fn read(
     workflow: &str,
     params: RunList,
     page: Option<(i64, i64)>,
+    project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
-    read_scoped(pool, workflow, params, page, None, headers).await
+    read_scoped(pool, workflow, params, page, None, project_id, headers).await
 }
 
 async fn read_scoped(
@@ -296,10 +298,12 @@ async fn read_scoped(
     params: RunList,
     page: Option<(i64, i64)>,
     owner: Option<&str>,
+    project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
     let filter = PublicWorkflowRunFilter {
         workflow_name: workflow,
+        project_id,
         from_ms: params.from_date.map(local_wall_time),
         to_ms: params.to_date.map(local_wall_time),
         resource_id: params.resource_id.as_deref(),

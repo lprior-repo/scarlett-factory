@@ -18,7 +18,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use std::sync::LazyLock;
 
 use super::{
-    Original, ProjectReads, factory_health,
+    Original, ProjectReads, factory_health, factory_scarlett_api_workflows::project_scope,
     factory_scarlett_api_workflows::{NATIVE_ORIGIN, run_detail},
     native_json, native_raw_json,
 };
@@ -105,6 +105,7 @@ fn builder_graph(workflow: &str) -> Option<&'static Value> {
 struct BuilderCheckpoint {
     header: Value,
     resource_id: Option<String>,
+    project_id: Option<String>,
     version: WorkflowRunCheckpointResult,
 }
 
@@ -113,13 +114,15 @@ async fn locked_checkpoint(
     workflow: &str,
     id: &str,
     template_owner: Option<&str>,
+    project_id: Option<&str>,
+    requested_resource_id: Option<&str>,
     fence: Option<RunWriteFence<'_>>,
 ) -> Result<Option<BuilderCheckpoint>, Failure> {
     lock_workflow_run_checkpoint(tx, workflow, id, fence)
         .await
         .map_err(|_| STORE_ERROR)?;
-    let row = sqlx::query_as::<_, (Value, String, Option<String>, i32, String)>(
-        r#"SELECT header, status, "resourceId", "lastSeq", "runToken"
+    let row = sqlx::query_as::<_, (Value, String, Option<String>, Option<String>, i32, String)>(
+        r#"SELECT header, status, "resourceId", project_id, "lastSeq", "runToken"
            FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 FOR UPDATE"#,
     )
     .bind(workflow)
@@ -127,9 +130,19 @@ async fn locked_checkpoint(
     .fetch_optional(&mut **tx)
     .await
     .map_err(|_| STORE_ERROR)?;
-    let Some((header, status, resource_id, last_seq, run_token)) = row else {
+    let Some((header, status, resource_id, stored_project_id, last_seq, run_token)) = row else {
         return Ok(None);
     };
+    if project_id.is_some_and(|project| stored_project_id.as_deref() != Some(project)) {
+        return Ok(None);
+    }
+    let resource_mismatch = Failure(
+        StatusCode::FORBIDDEN,
+        "Resource ID does not match the workflow run",
+    );
+    if requested_resource_id.is_some_and(|requested| resource_id.as_deref() != Some(requested)) {
+        return Err(resource_mismatch);
+    }
     let owned = match workflow {
         "agent-builder-template" => {
             template_owner.is_some_and(|owner| header[TEMPLATE_OWNER] == owner)
@@ -162,6 +175,7 @@ async fn locked_checkpoint(
     Ok(Some(BuilderCheckpoint {
         header,
         resource_id,
+        project_id: stored_project_id,
         version: WorkflowRunCheckpointResult {
             last_seq,
             run_token,
@@ -583,6 +597,7 @@ async fn builder_create_run(
     requested_run_id: Option<&str>,
     resource_id: Option<&str>,
     owner: Option<&str>,
+    project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
     let run_id = requested_run_id
@@ -597,7 +612,7 @@ async fn builder_create_run(
     };
     let result = async {
         let mut tx = pool.begin().await.map_err(|_| STORE_ERROR)?;
-        if locked_checkpoint(&mut tx, workflow_id, &run_id, owner, None)
+        if locked_checkpoint(&mut tx, workflow_id, &run_id, owner, None, None, None)
             .await?
             .is_none()
         {
@@ -619,6 +634,7 @@ async fn builder_create_run(
                 workflow_name: workflow_id,
                 run_id: &run_id,
                 resource_id,
+                project_id: Some(project_id),
                 thread_id: None,
                 header: &header,
                 steps: &Map::new(),
@@ -650,18 +666,31 @@ async fn builder_cancel_run(
     workflow_id: &str,
     run_id: &str,
     template_owner: Option<&str>,
+    project_id: &str,
+    resource_id: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
     let result = async {
         let mut tx = pool.begin().await.map_err(|_| STORE_ERROR)?;
-        locked_checkpoint(&mut tx, workflow_id, run_id, template_owner, None)
+        locked_checkpoint(
+            &mut tx,
+            workflow_id,
+            run_id,
+            template_owner,
+            Some(project_id),
+            resource_id,
+            None,
+        )
             .await?
             .ok_or(MISSING)?;
         let result = cancel_v2_workflow_run_in_tx(
             &mut tx,
             workflow_id,
             run_id,
-            WorkflowRunResourceScope::Unscoped,
+            WorkflowRunResourceScope::Project {
+                project_id,
+                resource_id,
+            },
         )
         .await
         .map_err(|error| match error {
@@ -805,6 +834,11 @@ pub(crate) async fn handle(
                 headers,
             );
         }
+        let project = match project_scope::resolve(&storage.pool, request.headers()).await {
+            Ok(project) => project,
+            Err(response) => return response,
+        };
+        let project_id = project.project_id.to_string();
         let owner = if action == "merge-template" {
             match super::factory_request_auth::resolve_request_auth(&request) {
                 Ok(auth) => Some(auth.user_id),
@@ -824,6 +858,7 @@ pub(crate) async fn handle(
             action_workflow(&action),
             params,
             owner.as_deref(),
+            &project_id,
             headers,
         )
         .await;
@@ -850,7 +885,7 @@ pub(crate) async fn handle(
                 Err(_) => {
                     return native_json(
                         StatusCode::UNAUTHORIZED,
-                        json!({"error":"unauthorized"}),
+                        json!({"error": "unauthorized"}),
                         headers,
                     );
                 }
@@ -858,12 +893,36 @@ pub(crate) async fn handle(
         } else {
             None
         };
+        let project = match project_scope::resolve(&storage.pool, request.headers()).await {
+            Ok(project) => project,
+            Err(response) => return response,
+        };
+        let project_id = project.project_id.to_string();
+        let run_id = decode_segment(run_id);
+        let requested_resource_id =
+            super::factory_scarlett_api_workflows::requested_resource_id(request.uri());
+        let resource_id = match super::factory_scarlett_api_workflows::resource_for_run(
+            &storage.pool,
+            action_workflow(&action),
+            &run_id,
+            &project_id,
+            requested_resource_id.as_deref(),
+            headers,
+        )
+        .await
+        {
+            Ok(Some(resource_id)) => resource_id,
+            Ok(None) => return MISSING.response(headers),
+            Err(response) => return response,
+        };
         if let Some(owner) = owner.as_deref() {
             return run_detail::read_template(
                 &storage.pool,
                 action_workflow(&action),
-                &decode_segment(run_id),
+                &run_id,
                 owner,
+                &project_id,
+                resource_id.as_deref(),
                 fields,
                 "Error getting agent builder action run",
                 headers,
@@ -873,9 +932,11 @@ pub(crate) async fn handle(
         return run_detail::read(
             &storage.pool,
             action_workflow(&action),
-            &decode_segment(run_id),
+            &run_id,
             fields,
             "Error getting agent builder action run",
+            &project_id,
+            resource_id.as_deref(),
             headers,
         )
         .await;
@@ -917,6 +978,11 @@ pub(crate) async fn handle(
             .get("runId")
             .map_or(params.run_id.as_deref(), Value::as_str);
         let resource_id = parameters.get("resourceId").and_then(Value::as_str);
+        let project = match project_scope::resolve(&storage.pool, request.headers()).await {
+            Ok(project) => project,
+            Err(response) => return response,
+        };
+        let project_id = project.project_id.to_string();
         let owner = if action == "merge-template" {
             match super::factory_request_auth::resolve_request_auth(&request) {
                 Ok(auth) => Some(auth.user_id),
@@ -940,6 +1006,7 @@ pub(crate) async fn handle(
             run_id,
             resource_id,
             owner.as_deref(),
+            &project_id,
             &headers,
         )
         .await;
@@ -964,11 +1031,34 @@ pub(crate) async fn handle(
             None
         };
         let workflow_id = action_workflow(&action);
+        let project = match project_scope::resolve(&storage.pool, request.headers()).await {
+            Ok(project) => project,
+            Err(response) => return response,
+        };
+        let project_id = project.project_id.to_string();
+        let requested_resource_id =
+            super::factory_scarlett_api_workflows::requested_resource_id(request.uri());
+        let resource_id = match super::factory_scarlett_api_workflows::resource_for_run(
+            &storage.pool,
+            workflow_id,
+            &run_id,
+            &project_id,
+            requested_resource_id.as_deref(),
+            headers,
+        )
+        .await
+        {
+            Ok(Some(resource_id)) => resource_id,
+            Ok(None) => return MISSING.response(&headers),
+            Err(response) => return response,
+        };
         return builder_cancel_run(
             &storage.pool,
             workflow_id,
             &run_id,
             owner.as_deref(),
+            &project_id,
+            resource_id.as_deref(),
             &headers,
         )
         .await;

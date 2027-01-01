@@ -55,6 +55,7 @@ pub(super) async fn fixture(
             workflow_id: id,
             workflow: &definition,
             run_id: run,
+            project_id: None,
         },
         None,
     )
@@ -86,6 +87,7 @@ async fn native_start_writes_output_path_storage_and_replay() {
         workflow_id: id,
         workflow: &definition,
         run_id,
+        project_id: None,
     };
     let headers = HeaderMap::new();
     let extensions = axum::http::Extensions::new();
@@ -142,6 +144,7 @@ async fn unmarked_workflow_requires_a_pinned_run_and_journals_the_result() {
         workflow_id: id,
         workflow: &definition,
         run_id,
+        project_id: None,
     };
     let headers = HeaderMap::new();
     let extensions = axum::http::Extensions::new();
@@ -220,6 +223,7 @@ async fn malformed_engine_is_rejected_before_run() {
         workflow_id: "malformed-engine",
         workflow: &definition,
         run_id: "malformed-run",
+        project_id: None,
     };
     let headers = HeaderMap::new();
     let extensions = axum::http::Extensions::new();
@@ -283,6 +287,7 @@ async fn pinned_definition_change_keeps_pending_run() {
         workflow_id: id,
         workflow: &changed,
         run_id,
+        project_id: None,
     };
     let headers = HeaderMap::new();
     let extensions = axum::http::Extensions::new();
@@ -327,6 +332,7 @@ async fn output_schema_mismatch_persists_failed_result_and_journal() {
         workflow_id: id,
         workflow: &definition,
         run_id,
+        project_id: None,
     };
     let headers = HeaderMap::new();
     let extensions = axum::http::Extensions::new();

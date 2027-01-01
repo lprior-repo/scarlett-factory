@@ -170,6 +170,7 @@ async fn run_expired_owner_lock_order_case(
                         workflow_name: workflow,
                         run_id,
                         resource_id: None,
+                project_id: None,
                         thread_id: None,
                         header: &json!({"status":"writer"}),
                         steps: &steps,

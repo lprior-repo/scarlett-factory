@@ -222,6 +222,7 @@ pub(in crate::units) async fn recover_one(
         workflow_id,
         workflow: &workflow,
         run_id,
+        project_id: None,
     };
     super::recover(&services, run, &Value::Object(body))
         .await
