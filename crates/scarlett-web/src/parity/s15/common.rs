@@ -75,6 +75,34 @@ impl ScorerSort {
     }
 }
 
+pub fn score_sort_label(
+    label: &str,
+    key: ScoreSort,
+    active: ScoreSort,
+    direction: Direction,
+) -> String {
+    let state = if active != key {
+        "not sorted, sort ascending"
+    } else {
+        match direction {
+            Direction::Asc => "sorted ascending, sort descending",
+            Direction::Desc => "sorted descending, sort ascending",
+        }
+    };
+    format!("{label}, {state}")
+}
+
+pub fn aria_sort(key: ScoreSort, active: ScoreSort, direction: Direction) -> &'static str {
+    if key != active {
+        "none"
+    } else {
+        match direction {
+            Direction::Asc => "ascending",
+            Direction::Desc => "descending",
+        }
+    }
+}
+
 pub fn sort_label(
     label: &str,
     key: ScorerSort,
@@ -470,6 +498,26 @@ mod tests {
                 Direction::Desc
             ),
             "Name, sorted descending, sort ascending"
+        );
+    }
+
+    #[test]
+    fn score_sort_accessibility_tracks_the_selected_column() {
+        assert_eq!(
+            score_sort_label("Score", ScoreSort::Score, ScoreSort::Date, Direction::Asc),
+            "Score, not sorted, sort ascending"
+        );
+        assert_eq!(
+            score_sort_label("Score", ScoreSort::Score, ScoreSort::Score, Direction::Desc),
+            "Score, sorted descending, sort ascending"
+        );
+        assert_eq!(
+            aria_sort(ScoreSort::Date, ScoreSort::Score, Direction::Asc),
+            "none"
+        );
+        assert_eq!(
+            aria_sort(ScoreSort::Score, ScoreSort::Score, Direction::Desc),
+            "descending"
         );
     }
 

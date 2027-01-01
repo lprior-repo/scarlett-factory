@@ -3,8 +3,8 @@ use dioxus::router::Navigator;
 
 use super::api;
 use super::common::{
-    Direction, EmptyFilters, Notice, ResourceError, ScoreSort, focus, merge_score_page,
-    numeric_score, sorted_scores, take_flash,
+    Direction, EmptyFilters, Notice, ResourceError, ScoreSort, aria_sort, focus, merge_score_page,
+    numeric_score, score_sort_label, sorted_scores, take_flash,
 };
 use super::models::{ScorePage, ScoreRow, ScorerEntry};
 use super::{
@@ -51,6 +51,10 @@ fn initial_rows_action(loaded_key: &str, key: &str, completed: bool) -> InitialR
     } else {
         InitialRowsAction::Pending
     }
+}
+
+fn next_page_number(current: usize, loaded: bool) -> usize {
+    if loaded { current + 1 } else { current }
 }
 
 #[component]
@@ -217,7 +221,7 @@ pub fn ScorerDetailPage(
     let selected_scorer_id = scorer_id.clone();
     let selected_entity = entity.clone();
     let selected_score = selected_score.clone();
-    let load_more = {
+    let load_more = use_callback({
         let scorer_id = scorer_id.clone();
         let entity = entity.clone();
         let project_id = project_id.clone();
@@ -246,15 +250,18 @@ pub fn ScorerDetailPage(
                         merge_score_page(&mut current, result.scores);
                         rows.set(current);
                         has_more.set(result.pagination.has_more);
-                        page.set(page_number + 1);
+                        page.set(next_page_number(page_number, true));
                         load_error.set(None);
                     }
-                    Err(error) => load_error.set(Some(error)),
+                    Err(error) => {
+                        page.set(next_page_number(page_number, false));
+                        load_error.set(Some(error));
+                    }
                 }
                 loading_more.set(false);
             });
         }
-    };
+    });
     let drawer_previous_routes = routes.clone();
     let drawer_previous_scorer_id = scorer_id.clone();
     let drawer_previous_entity = entity.clone();
@@ -400,9 +407,9 @@ pub fn ScorerDetailPage(
                     }
                     if let Some(error) = load_error() {
                         div { role: "alert", "{error}"
-                            button { r#type: "button", onclick: move |_| {
+                            button { r#type: "button", disabled: loading_more(), onclick: move |event| {
                                 load_error.set(None);
-                                has_more.set(true);
+                                load_more.call(event);
                             }, "Retry" }
                         }
                     }
@@ -441,7 +448,13 @@ pub fn ScorerDetailPage(
 
 #[cfg(test)]
 mod tests {
-    use super::{InitialRowsAction, initial_rows_action};
+    use super::{InitialRowsAction, initial_rows_action, next_page_number};
+
+    #[test]
+    fn failed_page_retry_keeps_the_same_page_number() {
+        assert_eq!(next_page_number(2, false), 2);
+        assert_eq!(next_page_number(2, true), 3);
+    }
 
     #[test]
     fn pending_detail_response_clears_old_rows_without_marking_them_loaded() {
@@ -568,7 +581,8 @@ fn ScoreSortButton(
         button {
             r#type: "button",
             role: "columnheader",
-            aria_label: "{label}",
+            aria_label: score_sort_label(label, column, sort, direction),
+            aria_sort: aria_sort(column, sort, direction),
             onclick: move |_| { navigator.push(detail_url(&routes, &scorer_id, &entity, column, next, None)); },
             "{label}"
         }

@@ -140,7 +140,7 @@ pub fn ScorerEditPage(
     let request_key = format!(
         "{scorer_id}:{}:{}",
         version_id.as_deref().unwrap_or(""),
-        reload.peek()
+        *reload.peek()
     );
     let data = use_resource({
         let scorer_id = scorer_id.clone();
