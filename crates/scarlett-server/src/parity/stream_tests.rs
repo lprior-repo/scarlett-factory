@@ -2,14 +2,14 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use super::stream::{fabro_frame, fabro_page, follow_response, mastra_frame, Encoding};
+use super::stream::{Encoding, fabro_frame, fabro_page, follow_response, mastra_frame};
 use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
 use scarlett_router::scrub::Policy;
 use scarlett_router::scrub::Redactor;
 use scarlett_runtime::api_runs::{
-    follow, EventSource, EventSubscription, FailureReason, FollowConfig, FollowFrom, Following,
-    ItemBody, Page, PageRequest, RunStatus, SourceError, StreamItem,
+    EventSource, EventSubscription, FailureReason, FollowConfig, FollowFrom, Following, ItemBody,
+    Page, PageRequest, RunStatus, SourceError, StreamItem, follow,
 };
 use serde_json::json;
 use uuid::Uuid;
