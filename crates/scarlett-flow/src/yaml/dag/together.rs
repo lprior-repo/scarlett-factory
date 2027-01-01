@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 /// Maximum nesting depth of a `together` control: a top-level `together`
 /// is depth 1 and a `together` inside one of its branches is depth 2.
 /// A `together` inside a depth-2 branch (depth 3) is rejected.
-pub(super) const MAX_TOGETHER_DEPTH: usize = 2;
+pub(super) const MAX_TOGETHER_DEPTH: usize = super::choose::MAX_NESTING_DEPTH;
 
 pub(super) fn add(dag: &mut Dag, at: &mut Source, step: Value, path: &str) -> Result<(), Error> {
     add_at_depth(dag, at, step, path, 1)
@@ -132,7 +132,7 @@ fn validate_branch_step(at: &Source, step: &Value, path: &str, depth: usize) -> 
         if depth >= MAX_TOGETHER_DEPTH {
             return Err(at.error(path, "together nested deeper than depth 2"));
         }
-        if fields.keys().any(|key| key != "id" && key != "needs" && key != "together") {
+        if fields.keys().any(|key| key != "id" && key != "together") {
             return Err(at.error(path, "together must be a standalone action"));
         }
         let Some(Value::Object(together)) = fields.get("together") else {

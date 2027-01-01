@@ -46,6 +46,7 @@ mod mastra_support;
 mod mastra_restart;
 mod owner_api_errors;
 mod mastra_suspend;
+mod native_acceptance;
 mod mixed_budget;
 mod mixed_queues;
 mod mixed_shard;
@@ -110,10 +111,12 @@ mod takeover;
 mod throughput;
 mod timeout_race;
 mod timers;
+mod typed_inputs;
 mod unapplied_gap;
 mod version_release;
 mod wait_race;
 mod waits;
+mod verified_change;
 mod workspaces;
 
 pub struct Db {
