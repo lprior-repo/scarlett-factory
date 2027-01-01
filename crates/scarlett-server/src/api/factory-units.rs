@@ -18,6 +18,8 @@ use scarlett_runtime::adapters::{
     skill_overrides_write as factory_skill_overrides_write,
     source_control_settings_write as factory_source_control_settings_write,
 };
+#[path = "fabro/definitions.rs"]
+pub mod fabro_definitions;
 #[cfg(test)]
 #[path = "factory-mounted-contracts.rs"]
 mod factory_mounted_contracts;

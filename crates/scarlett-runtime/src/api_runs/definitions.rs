@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Row};
+use sqlx::{Connection, PgPool, Row};
 use thiserror::Error;
 use uuid::Uuid;
 

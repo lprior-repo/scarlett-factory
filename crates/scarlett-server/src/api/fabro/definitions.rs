@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -13,10 +13,10 @@ use scarlett_runtime::api_runs::definitions::{
     RunUsage, Ulid, WorkflowSummary,
 };
 use scarlett_runtime::api_runs::versions::{
-    self, ProjectScope, VersionError, WorkflowVersion, WorkflowVersionId, MAX_VERSION_BYTES,
+    self, MAX_VERSION_BYTES, ProjectScope, VersionError, WorkflowVersion, WorkflowVersionId,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -264,7 +264,7 @@ fn optional_timestamp(seconds: Option<i64>) -> Option<String> {
 impl RunResponse {
     pub fn from_run(run: &CreatedRun) -> Self {
         let approval = run.approval.as_ref().map(|approval| ApprovalBody {
-            state: approval.state,
+            state: approval.state.clone(),
             requested_at: timestamp(approval.requested_at),
             decided_at: optional_timestamp(approval.decided_at),
             denial_reason: approval.denial_reason.clone(),
@@ -1268,12 +1268,11 @@ mod tests {
             .unwrap()
     }
 
-    fn db_pool() -> Option<PgPool> {
-        std::env::var("SCARLETT_PG_TEST_URL").ok().map(|url| {
-            sqlx::postgres::PgPoolOptions::new()
-                .connect_lazy(&url)
-                .unwrap()
-        })
+    fn db_pool() -> PgPool {
+        let url = std::env::var("SCARLETT_PG_TEST_URL").expect("SCARLETT_PG_TEST_URL is required");
+        sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy(&url)
+            .unwrap()
     }
 
     fn app(pool: PgPool) -> Router {
@@ -1488,9 +1487,7 @@ mod tests {
 
     #[tokio::test]
     async fn db_create_run_returns_created_with_submitted_status() {
-        let Some(pool) = db_pool() else {
-            return;
-        };
+        let pool = db_pool();
         let authority = test_authority();
         let scope = authority.scope();
         let version = WorkflowVersion {
@@ -1520,9 +1517,7 @@ mod tests {
 
     #[tokio::test]
     async fn db_unknown_version_is_not_found() {
-        let Some(pool) = db_pool() else {
-            return;
-        };
+        let pool = db_pool();
         let intent = RunIntent {
             workflow_version_id: WorkflowVersionId::from_bytes(b"unknown-version"),
             target: scarlett_runtime::api_runs::definitions::RunTarget::None {},
@@ -1546,9 +1541,7 @@ mod tests {
 
     #[tokio::test]
     async fn db_workflow_version_create_is_idempotent() {
-        let Some(pool) = db_pool() else {
-            return;
-        };
+        let pool = db_pool();
         let version = json!({
             "entrypoint": "workflow.yaml",
             "files": { "workflow.yaml": valid_yaml() },
