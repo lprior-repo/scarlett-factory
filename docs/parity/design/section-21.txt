@@ -1,0 +1,14 @@
+design:21.0 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1166 | Every review shows per-goal inputs/outputs/outcomes, each number with change since previous review, and ends with decisions. | - | -
+design:21.1 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1168 | Automatic daily scoreboard, about five-minute read. | - | -
+design:21.10 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1209 | Weekly decisions: next-week bets, domain-mix changes, routing changes. | - | -
+design:21.11 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1213 | Monthly: KR/outcome trend, capacity vs plan, escaped defects, next-month budget proposal. | - | -
+design:21.12 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1218 | Quarterly: strategy/bet review, domain/target changes and budget reallocation. | - | -
+design:21.13 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1224 | Display: one row per goal, every number with prior change, flow time only in drill-down until fast, no per-agent leaderboard. | - | -
+design:21.2 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1173 | Daily Fast signals: main green/red and paused lanes; budget actual/limit/change and near-limit; goals needing owner. | - | -
+design:21.3 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1178 | Daily per-goal table: KR now/change, merged/change, flow-item mix, flow-time p50/change, spend. | - | -
+design:21.4 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1182 | Daily Flow: load/station, efficiency/change, biggest wait, first-pass yield/change and escalation/change. | - | -
+design:21.5 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1187 | Daily Bets: verdict counts and refuted item returned to planner. | - | -
+design:21.6 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1191 | Daily Plan vs actual: planned/unplanned/canceled/aged and 72h feature/defect lane alert. | - | -
+design:21.7 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1195 | Daily Decisions needed checklist (budget approval, aged-bead cuts). | - | -
+design:21.8 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1200 | Weekly review: input/output/outcome vs goal, wait Pareto with example beads, experiment list, bet scorecard. | - | -
+design:21.9 | pending | section-21 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1205 | Weekly routing review: tier/lane usage and escape rate vs domain/difficulty; reassignment recommendations. | - | -

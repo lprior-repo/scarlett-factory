@@ -1,13 +1,13 @@
-mastra-reference:https://mastra.ai/reference/client-js/agent-controller | pending | client-js | parity/source/mastra-reference.md:76 | Agent Controller API | - | -
-mastra-reference:https://mastra.ai/reference/client-js/agents | pending | client-js | parity/source/mastra-reference.md:77 | Agents API | - | -
-mastra-reference:https://mastra.ai/reference/client-js/conversations | pending | client-js | parity/source/mastra-reference.md:78 | Conversations API | - | -
-mastra-reference:https://mastra.ai/reference/client-js/datasets | pending | client-js | parity/source/mastra-reference.md:79 | Datasets API | - | -
-mastra-reference:https://mastra.ai/reference/client-js/error-handling | pending | client-js | parity/source/mastra-reference.md:80 | Error Handling | - | -
-mastra-reference:https://mastra.ai/reference/client-js/logs | pending | client-js | parity/source/mastra-reference.md:81 | Logs API | - | -
-mastra-reference:https://mastra.ai/reference/client-js/mastra-client | pending | client-js | parity/source/mastra-reference.md:82 | Mastra Client SDK | - | -
-mastra-reference:https://mastra.ai/reference/client-js/memory | pending | client-js | parity/source/mastra-reference.md:83 | Memory API | - | -
-mastra-reference:https://mastra.ai/reference/client-js/observability | pending | client-js | parity/source/mastra-reference.md:84 | Observability API | - | -
-mastra-reference:https://mastra.ai/reference/client-js/responses | pending | client-js | parity/source/mastra-reference.md:85 | Responses API | - | -
-mastra-reference:https://mastra.ai/reference/client-js/tools | pending | client-js | parity/source/mastra-reference.md:86 | Tools API | - | -
-mastra-reference:https://mastra.ai/reference/client-js/vectors | pending | client-js | parity/source/mastra-reference.md:87 | Vectors API | - | -
-mastra-reference:https://mastra.ai/reference/client-js/workflows | pending | client-js | parity/source/mastra-reference.md:88 | Workflows API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/agent-controller | pending | client-js | docs/src/content/en/reference/sidebars.js:164 | Agent Controller API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/agents | pending | client-js | docs/src/content/en/reference/sidebars.js:165 | Agents API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/conversations | pending | client-js | docs/src/content/en/reference/sidebars.js:166 | Conversations API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/datasets | pending | client-js | docs/src/content/en/reference/sidebars.js:167 | Datasets API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/error-handling | pending | client-js | docs/src/content/en/reference/sidebars.js:168 | Error Handling | - | -
+mastra-reference:https://mastra.ai/reference/client-js/logs | pending | client-js | docs/src/content/en/reference/sidebars.js:169 | Logs API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/mastra-client | pending | client-js | docs/src/content/en/reference/sidebars.js:170 | Mastra Client SDK | - | -
+mastra-reference:https://mastra.ai/reference/client-js/memory | pending | client-js | docs/src/content/en/reference/sidebars.js:171 | Memory API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/observability | pending | client-js | docs/src/content/en/reference/sidebars.js:172 | Observability API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/responses | pending | client-js | docs/src/content/en/reference/sidebars.js:173 | Responses API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/tools | pending | client-js | docs/src/content/en/reference/sidebars.js:174 | Tools API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/vectors | pending | client-js | docs/src/content/en/reference/sidebars.js:175 | Vectors API | - | -
+mastra-reference:https://mastra.ai/reference/client-js/workflows | pending | client-js | docs/src/content/en/reference/sidebars.js:176 | Workflows API | - | -

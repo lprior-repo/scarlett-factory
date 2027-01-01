@@ -1,0 +1,30 @@
+design:22.0 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1238 | Build row 0: lock U-1 workflow contract, YAML/JSON type/validation, YAML-only typed port, typed refusal for DOT; dogfood first (U-17). | - | -
+design:22.1-build | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1244 | Build row 1: durable journal/transition and retry idempotency, exact-once effect, lost-ack reconciliation, fencing/replay. | - | -
+design:22.1.0 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1278 | Petri adapter translates validated native model to Petri net; unsupported constructs rejected explicitly; native semantics authoritative. | - | -
+design:22.1.1 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1282 | Adapter maps places/transitions and reachable terminal states. | - | -
+design:22.1.2 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1283 | Adapter maps guards/preconditions and rejects ambiguous evaluation. | - | -
+design:22.1.3 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1284 | Adapter maps bounded retries and exhaustion. | - | -
+design:22.1.4 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1285 | Adapter maps parallel branches and joins. | - | -
+design:22.1.5 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1286 | Adapter maps cancellation/timeout and recovery. | - | -
+design:22.1.6 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1287 | Adapter maps approval/question answers as recorded inputs. | - | -
+design:22.1.7 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1288 | Adapter emits diagnostics carrying native node ids and source locations. | - | -
+design:22.1.8 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1289 | Round-trip/property comparison proves accepted/rejected behavior identical for shared subset. | - | -
+design:22.2-build | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1248 | Build row 2: shell-free worker, gix Git, Bubblewrap/hakoniwa/libkrun isolation, measured limits. | - | -
+design:22.2.1 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1293 | Step 1: inventory graph constructs, execution ports and current adapters; classify native/rejected/translated. | - | -
+design:22.2.2 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1294 | Step 2: preflight validates types/references/limits/retries/cancellation before allocating side effects. | - | -
+design:22.2.3 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1295 | Step 3: adapter conformance fixtures for every accepted/rejected construct. | - | -
+design:22.2.4 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1296 | Step 4: shadow-run old/new engines on same recorded inputs; diff decisions/effects/recovery. | - | -
+design:22.2.5 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1297 | Step 5: migration pins versions, preserves running executions/receipts, includes rollback. | - | -
+design:22.2.6 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1298 | Step 6: remove legacy path only after production evidence and explicit acceptance. | - | -
+design:22.3-build | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1252 | Build row 3: replaceable engine comparison, pinned versions, migration+rollback. | - | -
+design:22.4-build | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1256 | Build row 4: scoreboard reads goal/flow/event/budget/outcome records and shows daily/weekly/monthly decisions. | - | -
+design:22.A1 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1269 | Deliverable A1: input/output/outcome recorded per bead. | - | -
+design:22.A2 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1270 | A2: check result stored after every merge, including timeout/failure. | - | -
+design:22.A3 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1271 | A3: daily/weekly reports show budget and outcome against plan. | - | -
+design:22.A4 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1272 | A4: engine comparison includes recovery and performance. | - | -
+design:22.A5 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1273 | A5: isolation backend passes shell-free, network/filesystem limits and recovery tests. | - | -
+design:22.A6 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1274 | A6: no factory metric claims outcome improvement until A1-A3 hold. | - | -
+design:22.A7 | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1275 | A7: migration plan preserves running executions and their receipts. | - | -
+design:22.boundary | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1306 | Boundary: workflow engine owns transitions/retries/joins/cancellation; Scarlett owns providers, Git, isolation, durability, reporting; adapter cannot bypass policy/records. | - | -
+design:22.cutover | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1300 | Cutover/rollback: staged enablement, pinned running graphs, replay comparison, rollback without duplicate effects. | - | -
+design:22.first-scorecard | pending | section-22 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1261 | First scorecard: unaided published share = published cards with zero `Unaided` start events / all published cards, with defined empty-denominator behavior. | - | -

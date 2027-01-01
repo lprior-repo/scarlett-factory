@@ -1,5 +1,6 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Source {
+    Design,
     FabroApi,
     MastraRoutes,
     MastraReference,
@@ -10,7 +11,8 @@ pub enum Source {
     FabroCorpus,
 }
 
-pub const SOURCES: [Source; 8] = [
+pub const SOURCES: [Source; 9] = [
+    Source::Design,
     Source::FabroApi,
     Source::MastraRoutes,
     Source::MastraReference,
@@ -24,6 +26,7 @@ pub const SOURCES: [Source; 8] = [
 impl Source {
     pub fn name(self) -> &'static str {
         match self {
+            Source::Design => "design",
             Source::FabroApi => "fabro-api",
             Source::MastraRoutes => "mastra-routes",
             Source::MastraReference => "mastra-reference",

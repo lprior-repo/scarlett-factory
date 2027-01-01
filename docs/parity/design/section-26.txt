@@ -1,0 +1,3 @@
+design:26.1 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1387 | Maximize accepted outcomes per unit cost and time; never combine into one score | - | -
+design:26.2 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1387 | Throughput trials allowed only within a separately authorized resource ceiling | - | -
+design:26.3 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1387 | Neither objective weakens checks or counts partial solutions as accepted | - | -
