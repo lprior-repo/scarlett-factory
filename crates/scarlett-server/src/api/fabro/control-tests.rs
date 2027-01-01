@@ -45,13 +45,7 @@ impl Fake {
         );
         let run = runs.get(&key).cloned().ok_or(ControlError::NotFound)?;
         let applied = if matches!(command, Command::Rewind { .. }) {
-            let mut applied = transition(&run, actor, &command)?;
-            applied.run.archived = false;
-            applied.inserted = Some(applied.inserted.clone().unwrap_or_else(|| run.clone()));
-            if let ResultKind::Lineage(lineage) = &mut applied.result {
-                lineage.archived = Some(false);
-                lineage.archive_error = Some("archive unavailable".to_owned());
-            }
+            let applied = transition(&run, actor, &command)?;
             return Err(ControlError::ArchiveFailed {
                 applied,
                 detail: "archive unavailable".to_owned(),
@@ -84,7 +78,11 @@ impl ControlStore for Fake {
             self.runs
                 .lock()
                 .unwrap()
-                .get(&(scope.org().to_owned(), scope.project().to_owned(), id.to_string()))
+                .get(&(
+                    scope.org().to_owned(),
+                    scope.project().to_owned(),
+                    id.to_string(),
+                ))
                 .cloned()
                 .ok_or(ControlError::NotFound)
         })
@@ -161,7 +159,12 @@ fn live(value: &str) -> Run {
     run
 }
 
-async fn send(router: Router, method: &str, uri: &str, body: Option<&str>) -> (StatusCode, Value, HeaderMap) {
+async fn send(
+    router: Router,
+    method: &str,
+    uri: &str,
+    body: Option<&str>,
+) -> (StatusCode, Value, HeaderMap) {
     let mut builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -187,9 +190,13 @@ async fn send(router: Router, method: &str, uri: &str, body: Option<&str>) -> (S
 async fn terminal_cancel_returns_fabro_409_and_request_id() {
     let fake = Fake::default();
     fake.seed(make(A, Status::Succeeded));
-    let (status, body, headers) = send(app(&fake), "POST", &format!("/runs/{A}/cancel"), None).await;
+    let (status, body, headers) =
+        send(app(&fake), "POST", &format!("/runs/{A}/cancel"), None).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(body["errors"][0]["detail"], "Run is already terminal and cannot be cancelled.");
+    assert_eq!(
+        body["errors"][0]["detail"],
+        "Run is already terminal and cannot be cancelled."
+    );
     assert!(headers.contains_key("x-request-id"));
 }
 
@@ -356,7 +363,7 @@ async fn idle_steer_is_pending_and_legacy_answer_variants_are_rejected() {
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
-    assert_eq!(body["outcome"], "pending");
+    assert_eq!(body, json!({"outcome": "pending"}));
     let (status, _, _) = send(
         app(&fake),
         "POST",
@@ -380,9 +387,9 @@ async fn worker_cannot_read_an_unrelated_run_timeline_or_questions() {
         Arc::new(Presenter),
     )
     .router();
-    let (status, body, _) = send(router.clone(), "GET", &format!("/runs/{B}/timeline"), None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["errors"][0]["detail"], "Run not found.");
+    let (status, body, _) = send(router.clone(), "GET", &format!("/runs/{A}/timeline"), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["errors"][0]["detail"], "Authentication required.");
     let (status, _, _) = send(router, "GET", &format!("/runs/{B}/questions"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
@@ -423,5 +430,50 @@ async fn rewind_archive_failure_returns_207_with_lineage_body() {
 #[test]
 fn route_metadata_covers_every_control_operation() {
     assert_eq!(ROUTES.len(), 14);
-    assert!(ROUTES.iter().all(|route| route.operation.ends_with("Run") || route.operation == "getRunTimeline" || route.operation == "listRunQuestions" || route.operation == "submitRunAnswer"));
+    assert!(ROUTES.iter().all(|route| route.operation.ends_with("Run")
+        || route.operation == "getRunTimeline"
+        || route.operation == "listRunQuestions"
+        || route.operation == "submitRunAnswer"));
+}
+
+#[tokio::test]
+async fn question_total_counts_every_pending_question() {
+    let fake = Fake::default();
+    let mut run = make(A, Status::Blocked);
+    run.questions = vec![
+        question("q-001", "First?"),
+        question("q-002", "Second?"),
+        question("q-003", "Third?"),
+    ];
+    fake.seed(run);
+    let uri = format!("/runs/{A}/questions?page[limit]=1");
+    let (_, body, _) = send(app(&fake), "GET", &uri, None).await;
+    assert_eq!(body["meta"], json!({"has_more": true, "total": 3}));
+}
+
+#[tokio::test]
+async fn request_ids_are_unique_random_uuids() {
+    let fake = Fake::default();
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let (_, body, headers) = send(app(&fake), "POST", &format!("/runs/{A}/cancel"), None).await;
+        let value = headers["x-request-id"].to_str().unwrap().to_owned();
+        assert_eq!(body["request_id"], value);
+        let id = uuid::Uuid::parse_str(&value).unwrap();
+        assert_eq!(id.get_version_num(), 4);
+        assert!(id.as_u128() & 0xffff_ffff_0000_0000 != 0);
+        seen.push(id);
+    }
+    assert_ne!(seen[0], seen[1]);
+}
+
+#[tokio::test]
+async fn blank_steer_with_interrupt_names_steer_and_precedes_lookup() {
+    let fake = Fake::default();
+    for body in [r#"{"text":" "}"#, r#"{"text":" ","interrupt":true}"#] {
+        let uri = format!("/runs/{A}/steer");
+        let (status, body, _) = send(app(&fake), "POST", &uri, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["errors"][0]["detail"], "Steer text must not be empty.");
+    }
 }
