@@ -57,7 +57,7 @@ fn route_nesting_beyond_the_step_bound_is_an_error_not_a_panic() -> Result<(), S
     assert!(yaml::load(&redirect_source(4095)).is_ok());
     for entries in [4096, 4097, 5000] {
         let (message, _, _) = load_error(&redirect_source(entries))?;
-        assert_eq!(message, "too many route steps", "{entries} entries");
+        assert_eq!(message, "route nesting too large", "{entries} entries");
     }
     Ok(())
 }
