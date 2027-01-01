@@ -6,6 +6,7 @@ use super::actions::{self, Action};
 use super::reads::{WORKFLOWS, WorkflowSegment};
 use super::{RunMonitor, runs_route};
 use crate::api::{ApiError, get};
+use crate::view::CodeView;
 use crate::{routes::Route, shell::ErrorNotice};
 
 #[derive(Deserialize)]
@@ -100,7 +101,7 @@ fn definition_contents(definition: &Definition) -> Element {
             if let Some(steps) = definition.step_graph.as_ref().or(definition.steps.as_ref()).filter(|steps| {
                 !steps.is_null() && !steps.as_array().is_some_and(Vec::is_empty) && !steps.as_object().is_some_and(serde_json::Map::is_empty)
             }) {
-                pre { "{steps:#}" }
+                CodeView { text: format!("{steps:#}") }
             } else {
                 p { "No steps recorded for this workflow." }
             }
@@ -108,7 +109,7 @@ fn definition_contents(definition: &Definition) -> Element {
         section {
             h2 { "Input schema" }
             if let Some(schema) = schema {
-                pre { "{schema}" }
+                CodeView { text: schema }
             } else {
                 p { "No input schema published for this workflow." }
             }

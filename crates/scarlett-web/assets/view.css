@@ -1,0 +1,8 @@
+.view-code { display: grid; gap: 6px; }
+.view-code-tools { display: flex; gap: 12px; align-items: center; }
+.view-code-pre { margin: 0; max-width: 100%; overflow-x: auto; }
+.view-code-line { display: inline; }
+.view-code-pre.is-numbered .view-code-line { display: inline-block; min-width: 100%; }
+.view-code-no { display: inline-block; min-width: 4ch; margin-right: 12px; text-align: right; color: var(--muted, #667085); cursor: pointer; user-select: none; }
+.view-code-no::before { content: attr(data-line); }
+.view-code-line.is-selected { background: light-dark(#fff3bf, #4a3f10); }

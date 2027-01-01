@@ -4,8 +4,8 @@ mod sessions;
 mod transport;
 
 pub(crate) use cards::{
-    Card, MoveResponse, MoveResult, automation_request_id, card_for_route,
-    create_card, latest_work_item_decision, move_card, start_automation_run,
+    Card, MoveResponse, MoveResult, automation_request_id, card_for_route, create_card,
+    latest_work_item_decision, move_card, start_automation_run,
 };
 pub(crate) use factory::{
     Board, BoardCatalog, BoardSource, BoardView, Features, Phase, PhaseKind, Project, board,
