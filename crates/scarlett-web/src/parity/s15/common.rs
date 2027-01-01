@@ -75,7 +75,12 @@ impl ScorerSort {
     }
 }
 
-pub fn sort_label(label: &str, key: ScorerSort, active: Option<ScorerSort>, direction: Direction) -> String {
+pub fn sort_label(
+    label: &str,
+    key: ScorerSort,
+    active: Option<ScorerSort>,
+    direction: Direction,
+) -> String {
     let state = if active != Some(key) {
         "not sorted, sort ascending"
     } else {
@@ -107,7 +112,9 @@ pub fn visible_scorers(
                     .unwrap_or_default()
                     .to_lowercase()
                     .contains(&term);
-            (source == "all" || source.is_empty() || scorer.source == source) && matches_search && !id.is_empty()
+            (source == "all" || source.is_empty() || scorer.source == source)
+                && matches_search
+                && !id.is_empty()
         })
         .map(|(id, scorer)| (id.clone(), scorer.clone()))
         .collect::<Vec<_>>();
@@ -240,7 +247,11 @@ impl ScorerForm {
     }
 
     pub fn payload(&self) -> super::api::ScorerPayload {
-        let rate = self.rate.parse::<f64>().ok().filter(|rate| (0.0..=1.0).contains(rate));
+        let rate = self
+            .rate
+            .parse::<f64>()
+            .ok()
+            .filter(|rate| (0.0..=1.0).contains(rate));
         super::api::ScorerPayload {
             name: self.name.clone(),
             description: (!self.description.is_empty()).then(|| self.description.clone()),
@@ -317,7 +328,11 @@ pub fn PageTitle(id: &'static str, title: String) -> Element {
 }
 
 #[component]
-pub fn ResourceError(error: ClientError, resource: &'static str, onretry: EventHandler<()>) -> Element {
+pub fn ResourceError(
+    error: ClientError,
+    resource: &'static str,
+    onretry: EventHandler<()>,
+) -> Element {
     let (title, message) = match error.status() {
         Some(401) => (
             TITLE_SESSION_EXPIRED,
@@ -325,7 +340,9 @@ pub fn ResourceError(error: ClientError, resource: &'static str, onretry: EventH
         ),
         Some(403) => (
             TITLE_PERMISSION_DENIED,
-            format!("You don't have permission to access {resource}. Contact your administrator for access."),
+            format!(
+                "You don't have permission to access {resource}. Contact your administrator for access."
+            ),
         ),
         _ => (TITLE_LOAD_FAILED, error.to_string()),
     };
@@ -364,7 +381,10 @@ pub fn EmptyFilters(onclear: EventHandler<()>) -> Element {
 
 #[component]
 pub fn FieldError(field: &'static str, errors: Vec<(&'static str, &'static str)>) -> Element {
-    let message = errors.iter().find(|(name, _)| *name == field).map(|(_, message)| *message);
+    let message = errors
+        .iter()
+        .find(|(name, _)| *name == field)
+        .map(|(_, message)| *message);
     rsx! {
         if let Some(message) = message {
             p { id: "{field}-error", class: "s15-field-error", role: "alert", "{message}" }
@@ -384,8 +404,8 @@ pub fn form_summary(errors: &[(&'static str, &'static str)]) -> Option<&'static 
 mod tests {
     use serde_json::json;
 
-    use super::*;
     use super::super::models::{Scorer, ScorerConfig};
+    use super::*;
 
     fn entry(id: &str, name: Option<&str>, source: &str, agents: usize) -> ScorerEntry {
         ScorerEntry {
@@ -409,8 +429,14 @@ mod tests {
     #[test]
     fn filters_by_name_id_and_source_then_sorts() {
         let scorers = ScorerMap::from([
-            ("quality".to_owned(), entry("quality", Some("Quality"), "code", 2)),
-            ("tone".to_owned(), entry("tone", Some("Tone judge"), "stored", 1)),
+            (
+                "quality".to_owned(),
+                entry("quality", Some("Quality"), "code", 2),
+            ),
+            (
+                "tone".to_owned(),
+                entry("tone", Some("Tone judge"), "stored", 1),
+            ),
         ]);
         let rows = visible_scorers(&scorers, "TONE", "all", ScorerSort::Name, Direction::Asc);
         assert_eq!(rows.len(), 1);
@@ -423,9 +449,28 @@ mod tests {
 
     #[test]
     fn sort_accessibility_label_cycles() {
-        assert_eq!(sort_label("Name", ScorerSort::Name, None, Direction::Asc), "Name, not sorted, sort ascending");
-        assert_eq!(sort_label("Name", ScorerSort::Name, Some(ScorerSort::Name), Direction::Asc), "Name, sorted ascending, sort descending");
-        assert_eq!(sort_label("Name", ScorerSort::Name, Some(ScorerSort::Name), Direction::Desc), "Name, sorted descending, sort ascending");
+        assert_eq!(
+            sort_label("Name", ScorerSort::Name, None, Direction::Asc),
+            "Name, not sorted, sort ascending"
+        );
+        assert_eq!(
+            sort_label(
+                "Name",
+                ScorerSort::Name,
+                Some(ScorerSort::Name),
+                Direction::Asc
+            ),
+            "Name, sorted ascending, sort descending"
+        );
+        assert_eq!(
+            sort_label(
+                "Name",
+                ScorerSort::Name,
+                Some(ScorerSort::Name),
+                Direction::Desc
+            ),
+            "Name, sorted descending, sort ascending"
+        );
     }
 
     #[test]
@@ -447,9 +492,15 @@ mod tests {
         let payload = form.payload();
         assert_eq!(payload.score_range.min, 5.0);
         assert_eq!(payload.score_range.max, 1.0);
-        assert_eq!(payload.default_sampling, super::super::models::Sampling::Ratio { rate: 0.5 });
+        assert_eq!(
+            payload.default_sampling,
+            super::super::models::Sampling::Ratio { rate: 0.5 }
+        );
         form.rate = "not-a-number".to_owned();
-        assert_eq!(form.payload().default_sampling, super::super::models::Sampling::None);
+        assert_eq!(
+            form.payload().default_sampling,
+            super::super::models::Sampling::None
+        );
     }
 
     #[test]
@@ -461,9 +512,20 @@ mod tests {
 
     #[test]
     fn score_pages_deduplicate_by_id() {
-        let first = ScoreRow { id: "one".to_owned(), score: json!(1), ..ScoreRow::default() };
-        let updated = ScoreRow { id: "one".to_owned(), score: json!(2), ..ScoreRow::default() };
-        let second = ScoreRow { id: "two".to_owned(), ..ScoreRow::default() };
+        let first = ScoreRow {
+            id: "one".to_owned(),
+            score: json!(1),
+            ..ScoreRow::default()
+        };
+        let updated = ScoreRow {
+            id: "one".to_owned(),
+            score: json!(2),
+            ..ScoreRow::default()
+        };
+        let second = ScoreRow {
+            id: "two".to_owned(),
+            ..ScoreRow::default()
+        };
         let mut rows = vec![first];
         merge_score_page(&mut rows, vec![updated, second]);
         assert_eq!(rows.len(), 2);

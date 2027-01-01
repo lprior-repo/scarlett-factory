@@ -36,6 +36,23 @@ struct EntityOption {
     kind: EntityKind,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InitialRowsAction {
+    Current,
+    Pending,
+    Replace,
+}
+
+fn initial_rows_action(loaded_key: &str, key: &str, completed: bool) -> InitialRowsAction {
+    if loaded_key == key {
+        InitialRowsAction::Current
+    } else if completed {
+        InitialRowsAction::Replace
+    } else {
+        InitialRowsAction::Pending
+    }
+}
+
 #[component]
 pub fn ScorerDetailPage(
     project_id: String,
@@ -46,9 +63,15 @@ pub fn ScorerDetailPage(
     #[props(default)] score_id: Option<String>,
 ) -> Element {
     let routes = ScorersRoutes::new(project_id.clone());
-    let entity = entity.filter(|value| !value.is_empty()).unwrap_or_else(|| "all".to_owned());
+    let entity = entity
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "all".to_owned());
     let sort = ScoreSort::parse(sort.as_deref());
-    let direction = if dir.as_deref() == Some("desc") { Direction::Desc } else { Direction::Asc };
+    let direction = if dir.as_deref() == Some("desc") {
+        Direction::Desc
+    } else {
+        Direction::Asc
+    };
     let selected_score = score_id.filter(|value| !value.is_empty());
     let navigator = use_navigator();
     let mut reload = use_signal(|| 0_u64);
@@ -62,9 +85,17 @@ pub fn ScorerDetailPage(
             async move { api::get_scorer(&project_id, &scorer_id).await }
         }
     });
-    let entry = scorer.read().as_ref().and_then(|result| result.as_ref().ok()).cloned().flatten();
+    let entry = scorer
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .cloned()
+        .flatten();
     let options = entry.as_ref().map(entity_options).unwrap_or_default();
-    let entity_kind = entry.as_ref().map(|entry| entity_kind_for(entry, &entity)).unwrap_or(EntityKind::All);
+    let entity_kind = entry
+        .as_ref()
+        .map(|entry| entity_kind_for(entry, &entity))
+        .unwrap_or(EntityKind::All);
     let scorer_for_initial = scorer;
     let initial = use_resource({
         let scorer_id = scorer_id.clone();
@@ -84,14 +115,18 @@ pub fn ScorerDetailPage(
                     Some(Ok(Some(entry))) => {
                         let kind = entity_kind_for(&entry, &entity);
                         let requested = (entity != "all").then_some(entity.as_str());
-                        Some(api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await)
+                        Some(
+                            api::list_scores(&project_id, &scorer_id, 0, requested, kind.into())
+                                .await,
+                        )
                     }
                 }
             }
         }
     });
     let initial_page = initial.read().clone().flatten();
-    let key = format!("{scorer_id}:{entity}:{entity_kind:?}:{}", reload.peek());
+    let key = format!("{scorer_id}:{entity}:{entity_kind:?}");
+    let load_more_entity_kind = entity_kind;
     let mut loaded_key = use_signal(String::new);
     let mut rows = use_signal(Vec::new);
     let mut has_more = use_signal(|| false);
@@ -104,13 +139,22 @@ pub fn ScorerDetailPage(
     let mut new_experiment_open = use_signal(|| false);
     use_effect(move || {
         let snapshot = initial.read().clone().flatten();
-        if let Some(Ok(result)) = snapshot {
-            if loaded_key.peek().as_str() != key {
-                loaded_key.set(key.clone());
-                rows.set(result.scores);
-                has_more.set(result.pagination.has_more);
+        match initial_rows_action(&loaded_key.peek(), &key, snapshot.is_some()) {
+            InitialRowsAction::Current => {}
+            InitialRowsAction::Pending => {
+                rows.set(Vec::new());
+                has_more.set(false);
                 page.set(1);
                 load_error.set(None);
+            }
+            InitialRowsAction::Replace => {
+                if let Some(Ok(result)) = snapshot {
+                    loaded_key.set(key.clone());
+                    rows.set(result.scores);
+                    has_more.set(result.pagination.has_more);
+                    page.set(1);
+                    load_error.set(None);
+                }
             }
         }
     });
@@ -135,7 +179,8 @@ pub fn ScorerDetailPage(
                     };
                     let kind = entity_kind_for(&entry, &entity);
                     let requested = (entity != "all").then_some(entity.as_str());
-                    match api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await {
+                    match api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await
+                    {
                         Ok(result) => {
                             let mut current = rows.peek().clone();
                             merge_score_page(&mut current, result.scores);
@@ -149,12 +194,18 @@ pub fn ScorerDetailPage(
             }
         }
     });
-    let title = entry.as_ref().map(|entry| super::common::scorer_name(&scorer_id, entry)).unwrap_or(&scorer_id).to_owned();
+    let title = entry
+        .as_ref()
+        .map(|entry| super::common::scorer_name(&scorer_id, entry))
+        .unwrap_or(&scorer_id)
+        .to_owned();
     let flash = take_flash();
     let entity_label = |row: &ScoreRow| row.entity_id.clone().unwrap_or_else(|| "-".to_owned());
     let mut visible_rows = rows();
     sorted_scores(&mut visible_rows, sort, direction);
-    let selected_index = selected_score.as_ref().and_then(|selected| visible_rows.iter().position(|row| &row.id == selected));
+    let selected_index = selected_score
+        .as_ref()
+        .and_then(|selected| visible_rows.iter().position(|row| &row.id == selected));
     let selected_row = selected_index.map(|index| visible_rows[index].clone());
     let clear_routes = routes.clone();
     let clear_scorer_id = scorer_id.clone();
@@ -181,7 +232,15 @@ pub fn ScorerDetailPage(
             loading_more.set(true);
             spawn(async move {
                 let requested = (entity != "all").then_some(entity.as_str());
-                match api::list_scores(&project_id, &scorer_id, page_number, requested, entity_kind.into()).await {
+                match api::list_scores(
+                    &project_id,
+                    &scorer_id,
+                    page_number,
+                    requested,
+                    load_more_entity_kind.into(),
+                )
+                .await
+                {
                     Ok(result) => {
                         let mut current = rows.peek().clone();
                         merge_score_page(&mut current, result.scores);
@@ -380,6 +439,27 @@ pub fn ScorerDetailPage(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{InitialRowsAction, initial_rows_action};
+
+    #[test]
+    fn pending_detail_response_clears_old_rows_without_marking_them_loaded() {
+        assert_eq!(
+            initial_rows_action("old", "new", false),
+            InitialRowsAction::Pending
+        );
+        assert_eq!(
+            initial_rows_action("old", "new", true),
+            InitialRowsAction::Replace
+        );
+        assert_eq!(
+            initial_rows_action("new", "new", true),
+            InitialRowsAction::Current
+        );
+    }
+}
+
 fn detail_url(
     routes: &ScorersRoutes,
     scorer_id: &str,
@@ -392,7 +472,12 @@ fn detail_url(
         "{}{}",
         routes.detail(scorer_id),
         api::query(&[
-            ("entity", (entity != "all").then(|| entity.to_owned()).unwrap_or_default()),
+            (
+                "entity",
+                (entity != "all")
+                    .then(|| entity.to_owned())
+                    .unwrap_or_default()
+            ),
             ("sort", sort.as_str().to_owned()),
             ("dir", direction.as_str().to_owned()),
             ("scoreId", score_id.unwrap_or_default().to_owned()),
@@ -414,10 +499,17 @@ fn entity_options(entry: &ScorerEntry) -> Vec<EntityOption> {
         label: "All Entities".to_owned(),
         kind: EntityKind::All,
     }];
-    options.extend(entry.agent_ids.iter().enumerate().map(|(index, id)| EntityOption {
-        id: id.clone(),
-        label: entry.agent_names.get(index).filter(|name| !name.is_empty()).cloned().unwrap_or_else(|| id.clone()),
-        kind: EntityKind::Agent,
+    options.extend(entry.agent_ids.iter().enumerate().map(|(index, id)| {
+        EntityOption {
+            id: id.clone(),
+            label: entry
+                .agent_names
+                .get(index)
+                .filter(|name| !name.is_empty())
+                .cloned()
+                .unwrap_or_else(|| id.clone()),
+            kind: EntityKind::Agent,
+        }
     }));
     options.extend(entry.workflow_ids.iter().map(|id| EntityOption {
         id: id.clone(),
@@ -438,9 +530,20 @@ fn select_relative(
     index: usize,
     previous: bool,
 ) {
-    let next = if previous { index.checked_sub(1) } else { (index + 1 < rows.len()).then_some(index + 1) };
+    let next = if previous {
+        index.checked_sub(1)
+    } else {
+        (index + 1 < rows.len()).then_some(index + 1)
+    };
     if let Some(next) = next {
-        navigator.push(detail_url(routes, scorer_id, entity, sort, direction, Some(&rows[next].id)));
+        navigator.push(detail_url(
+            routes,
+            scorer_id,
+            entity,
+            sort,
+            direction,
+            Some(&rows[next].id),
+        ));
         focus(&format!("s15-score-row-{next}"));
     }
 }
@@ -456,7 +559,11 @@ fn ScoreSortButton(
     entity: String,
 ) -> Element {
     let navigator = use_navigator();
-    let next = if sort == column { direction.toggle() } else { Direction::Asc };
+    let next = if sort == column {
+        direction.toggle()
+    } else {
+        Direction::Asc
+    };
     rsx! {
         button {
             r#type: "button",
@@ -478,7 +585,10 @@ fn ScoreDrawer(
     onnext: EventHandler<()>,
     onclose: EventHandler<()>,
 ) -> Element {
-    let reason = row.reason.clone().unwrap_or_else(|| "Code-based scorer does not generate a reason".to_owned());
+    let reason = row
+        .reason
+        .clone()
+        .unwrap_or_else(|| "Code-based scorer does not generate a reason".to_owned());
     let trace_label = row.trace_id.clone().unwrap_or_else(|| "-".to_owned());
     let span_label = row.span_id.clone().unwrap_or_else(|| "-".to_owned());
     rsx! {

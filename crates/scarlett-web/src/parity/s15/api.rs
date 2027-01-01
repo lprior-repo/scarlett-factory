@@ -72,7 +72,15 @@ async fn get<T: DeserializeOwned>(url: &str, project_id: Option<&str>) -> Result
     if let Some(project_id) = project_id {
         request = request.header("X-Scarlett-Project", project_id);
     }
-    decode(send(request.build().map_err(|error| ClientError::Transport(error.to_string()))?).await?).await
+    decode(
+        send(
+            request
+                .build()
+                .map_err(|error| ClientError::Transport(error.to_string()))?,
+        )
+        .await?,
+    )
+    .await
 }
 
 async fn mutate<T: DeserializeOwned, B: Serialize>(
@@ -116,8 +124,15 @@ pub async fn list_scorers(project_id: &str) -> Result<ScorerMap, ClientError> {
     get("/api/scores/scorers", Some(project_id)).await
 }
 
-pub async fn get_scorer(project_id: &str, id: &str) -> Result<Option<super::models::ScorerEntry>, ClientError> {
-    get(&format!("/api/scores/scorers/{}", encode(id)), Some(project_id)).await
+pub async fn get_scorer(
+    project_id: &str,
+    id: &str,
+) -> Result<Option<super::models::ScorerEntry>, ClientError> {
+    get(
+        &format!("/api/scores/scorers/{}", encode(id)),
+        Some(project_id),
+    )
+    .await
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,13 +152,12 @@ impl EntityType {
     }
 }
 
-pub async fn list_scores(
-    project_id: &str,
+fn scores_path(
     scorer_id: &str,
     page: usize,
     entity: Option<&str>,
     entity_type: EntityType,
-) -> Result<ScorePage, ClientError> {
+) -> String {
     let mut pairs = vec![
         ("page", page.to_string()),
         ("perPage", super::PER_PAGE.to_string()),
@@ -154,11 +168,20 @@ pub async fn list_scores(
             pairs.push(("entityId", entity.to_owned()));
         }
     }
-    get(&format!(
-        "/api/scores/scorer/{}{}",
-        encode(scorer_id),
-        query(&pairs)
-    ), Some(project_id))
+    format!("/api/scores/scorer/{}{}", encode(scorer_id), query(&pairs))
+}
+
+pub async fn list_scores(
+    project_id: &str,
+    scorer_id: &str,
+    page: usize,
+    entity: Option<&str>,
+    entity_type: EntityType,
+) -> Result<ScorePage, ClientError> {
+    get(
+        &scores_path(scorer_id, page, entity, entity_type),
+        Some(project_id),
+    )
     .await
 }
 
@@ -167,27 +190,37 @@ pub async fn providers(project_id: &str) -> Result<ProviderList, ClientError> {
 }
 
 pub async fn stored_scorer(project_id: &str, id: &str) -> Result<StoredScorer, ClientError> {
-    get(&format!("{}/?status=draft", stored_path(id)), Some(project_id)).await
-}
-
-pub async fn scorer_versions(project_id: &str, id: &str) -> Result<VersionList, ClientError> {
-    get(&format!(
-        "{}/versions{}",
-        stored_path(id),
-        query(&[
-            ("orderBy[direction]", "DESC".to_owned()),
-            ("perPage", "100".to_owned()),
-        ])
-    ), Some(project_id))
+    get(
+        &format!("{}/?status=draft", stored_path(id)),
+        Some(project_id),
+    )
     .await
 }
 
-pub async fn scorer_version(project_id: &str, id: &str, version_id: &str) -> Result<ScorerVersion, ClientError> {
-    get(&format!(
-        "{}/versions/{}",
-        stored_path(id),
-        encode(version_id)
-    ), Some(project_id))
+pub async fn scorer_versions(project_id: &str, id: &str) -> Result<VersionList, ClientError> {
+    get(
+        &format!(
+            "{}/versions{}",
+            stored_path(id),
+            query(&[
+                ("orderBy[direction]", "DESC".to_owned()),
+                ("perPage", "100".to_owned()),
+            ])
+        ),
+        Some(project_id),
+    )
+    .await
+}
+
+pub async fn scorer_version(
+    project_id: &str,
+    id: &str,
+    version_id: &str,
+) -> Result<ScorerVersion, ClientError> {
+    get(
+        &format!("{}/versions/{}", stored_path(id), encode(version_id)),
+        Some(project_id),
+    )
     .await
 }
 
@@ -206,15 +239,26 @@ pub struct ScorerPayload {
     pub default_sampling: super::models::Sampling,
 }
 
-pub async fn create_scorer(project_id: &str, payload: &ScorerPayload) -> Result<StoredScorer, ClientError> {
+pub async fn create_scorer(
+    project_id: &str,
+    payload: &ScorerPayload,
+) -> Result<StoredScorer, ClientError> {
     mutate(Request::post("/api/stored/scorers"), payload, project_id).await
 }
 
-pub async fn update_scorer(project_id: &str, id: &str, payload: &ScorerPayload) -> Result<StoredScorer, ClientError> {
+pub async fn update_scorer(
+    project_id: &str,
+    id: &str,
+    payload: &ScorerPayload,
+) -> Result<StoredScorer, ClientError> {
     mutate(Request::patch(&stored_path(id)), payload, project_id).await
 }
 
-pub async fn activate_version(project_id: &str, id: &str, version_id: &str) -> Result<Activation, ClientError> {
+pub async fn activate_version(
+    project_id: &str,
+    id: &str,
+    version_id: &str,
+) -> Result<Activation, ClientError> {
     mutate(
         Request::post(&format!(
             "{}/versions/{}/activate",
@@ -253,7 +297,11 @@ impl Display for PublishFailure {
     }
 }
 
-pub async fn publish_latest(project_id: &str, id: &str, payload: &ScorerPayload) -> Result<(), PublishFailure> {
+pub async fn publish_latest(
+    project_id: &str,
+    id: &str,
+    payload: &ScorerPayload,
+) -> Result<(), PublishFailure> {
     update_scorer(project_id, id, payload)
         .await
         .map_err(|error| PublishFailure {
@@ -261,11 +309,13 @@ pub async fn publish_latest(project_id: &str, id: &str, payload: &ScorerPayload)
             message: error.to_string(),
             outcome_unknown: error.is_transport(),
         })?;
-    let versions = scorer_versions(project_id, id).await.map_err(|error| PublishFailure {
-        stage: PublishStage::SavedDraft,
-        message: error.to_string(),
-        outcome_unknown: error.is_transport(),
-    })?;
+    let versions = scorer_versions(project_id, id)
+        .await
+        .map_err(|error| PublishFailure {
+            stage: PublishStage::SavedDraft,
+            message: error.to_string(),
+            outcome_unknown: error.is_transport(),
+        })?;
     let Some(latest) = versions.versions.first() else {
         return Err(PublishFailure {
             stage: PublishStage::SavedDraft,
@@ -276,7 +326,7 @@ pub async fn publish_latest(project_id: &str, id: &str, payload: &ScorerPayload)
     activate_version(project_id, id, &latest.id)
         .await
         .map_err(|error| PublishFailure {
-            stage: PublishStage::SavedDraft,
+            stage: PublishStage::Activated,
             message: error.to_string(),
             outcome_unknown: error.is_transport(),
         })?;
@@ -302,6 +352,24 @@ mod tests {
     fn agent_filter_includes_type_and_all_omits_both() {
         assert_eq!(EntityType::Agent.as_str(), Some("AGENT"));
         assert_eq!(EntityType::All.as_str(), None);
+    }
+
+    #[test]
+    fn every_score_page_preserves_the_selected_entity_type() {
+        let first = scores_path("scorer/1", 0, Some("workflow 1"), EntityType::Workflow);
+        let next = scores_path("scorer/1", 2, Some("workflow 1"), EntityType::Workflow);
+        assert_eq!(
+            first,
+            "/api/scores/scorer/scorer%2F1?page=0&perPage=25&entityType=WORKFLOW&entityId=workflow%201"
+        );
+        assert_eq!(
+            next,
+            "/api/scores/scorer/scorer%2F1?page=2&perPage=25&entityType=WORKFLOW&entityId=workflow%201"
+        );
+        assert_eq!(
+            scores_path("scorer", 1, None, EntityType::All),
+            "/api/scores/scorer/scorer?page=1&perPage=25"
+        );
     }
 
     #[test]

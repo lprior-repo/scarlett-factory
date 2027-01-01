@@ -4,7 +4,7 @@ use wasm_bindgen::JsCast;
 use super::api;
 use super::common::{
     Direction, EmptyFilters, Notice, PageTitle, ResourceError, ScorerSort, focus, scorer_name,
-    sort_label, visible_scorers,
+    sort_label, take_flash, visible_scorers,
 };
 use super::{
     EMPTY_NO_SCORERS, EMPTY_NO_SCORERS_HINT, SCORERS_DOCUMENTATION_URL, SHORTCUT_CREATE_KEY,
@@ -86,7 +86,11 @@ pub fn ScorersListPage(
     let mut active_row = use_signal(|| 0_usize);
     let create_path = routes.create();
     let create_shortcut = create_path.clone();
-    let packages_enabled = packages.read().as_ref().and_then(|result| result.as_ref().ok()).is_some_and(|packages| packages.cms_enabled);
+    let packages_enabled = packages
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .is_some_and(|packages| packages.cms_enabled);
     let rows = scorers
         .read()
         .as_ref()
@@ -106,8 +110,10 @@ pub fn ScorersListPage(
     let mut clear_button = clear.clone();
     let clear_empty = clear.clone();
     rsx! {
-        main {
-            class: "s15-page",
+        main { class: "s15-page",
+            if let Some(message) = take_flash() {
+                Notice { message }
+            }
             onkeydown: move |event: Event<KeyboardData>| {
                 if packages_enabled
                     && event.key().to_string().eq_ignore_ascii_case(SHORTCUT_CREATE_KEY)

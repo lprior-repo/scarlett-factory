@@ -137,7 +137,11 @@ pub fn ScorerEditPage(
     let mut reload = use_signal(|| 0_u64);
     let mut provider_reload = use_signal(|| 0_u64);
     let version_id = version_id.filter(|id| !id.is_empty());
-    let request_key = format!("{scorer_id}:{}:{}", version_id.as_deref().unwrap_or(""), reload.peek());
+    let request_key = format!(
+        "{scorer_id}:{}:{}",
+        version_id.as_deref().unwrap_or(""),
+        reload.peek()
+    );
     let data = use_resource({
         let scorer_id = scorer_id.clone();
         let version_id = version_id.clone();
@@ -152,7 +156,11 @@ pub fn ScorerEditPage(
                 let selected_project_id = project_id.clone();
                 let selected = async move {
                     match version_id {
-                        Some(id) => api::scorer_version(&selected_project_id, &selected_scorer_id, &id).await.map(Some),
+                        Some(id) => {
+                            api::scorer_version(&selected_project_id, &selected_scorer_id, &id)
+                                .await
+                                .map(Some)
+                        }
                         None => Ok(None),
                     }
                 };
@@ -345,15 +353,19 @@ fn ScorerEditorForm(
     pending: bool,
     submit_label: String,
     onsubmit: EventHandler<()>,
-    #[props(default)]
-    extra_actions: Option<Element>,
+    #[props(default)] extra_actions: Option<Element>,
 ) -> Element {
     let current = form();
-    let selected_models = providers.providers.iter()
+    let selected_models = providers
+        .providers
+        .iter()
         .find(|provider| provider.id == current.provider)
         .map(|provider| provider.models.clone())
         .unwrap_or_default();
-    let has_provider = providers.providers.iter().any(|provider| provider.id == current.provider);
+    let has_provider = providers
+        .providers
+        .iter()
+        .any(|provider| provider.id == current.provider);
     rsx! {
         form {
             class: "s15-editor",
@@ -471,21 +483,28 @@ fn submit_edit(
         focus_first_invalid(&validation);
         return;
     }
-    if pending() { return; }
+    if pending() {
+        return;
+    }
     pending.set(true);
     message.set(None);
     let payload = form.peek().payload();
     spawn(async move {
         let result = if publish {
-            api::publish_latest(&project_id, &scorer_id, &payload).await.map_err(publish_error)
+            api::publish_latest(&project_id, &scorer_id, &payload)
+                .await
+                .map_err(publish_error)
         } else {
-            api::update_scorer(&project_id, &scorer_id, &payload).await.map(|_| ()).map_err(|error| {
-                if error.is_transport() {
-                    format!("Save outcome unknown: {error}. Retry to verify the draft.")
-                } else {
-                    format!("Failed to save draft: {error}")
-                }
-            })
+            api::update_scorer(&project_id, &scorer_id, &payload)
+                .await
+                .map(|_| ())
+                .map_err(|error| {
+                    if error.is_transport() {
+                        format!("Save outcome unknown: {error}. Retry to verify the draft.")
+                    } else {
+                        format!("Failed to save draft: {error}")
+                    }
+                })
         };
         pending.set(false);
         match result {
@@ -515,12 +534,24 @@ fn form_from_edit(data: &EditData) -> ScorerForm {
     let mut form = ScorerForm {
         name: scorer.name.clone(),
         description: scorer.description.clone().unwrap_or_default(),
-        provider: scorer.model.as_ref().map(|model| model.provider.clone()).unwrap_or_default(),
-        model: scorer.model.as_ref().map(|model| model.name.clone()).unwrap_or_default(),
+        provider: scorer
+            .model
+            .as_ref()
+            .map(|model| model.provider.clone())
+            .unwrap_or_default(),
+        model: scorer
+            .model
+            .as_ref()
+            .map(|model| model.name.clone())
+            .unwrap_or_default(),
         instructions: scorer.instructions.clone().unwrap_or_default(),
         ..ScorerForm::new()
     };
-    apply_range_and_sampling(&mut form, scorer.score_range, scorer.default_sampling.clone());
+    apply_range_and_sampling(
+        &mut form,
+        scorer.score_range,
+        scorer.default_sampling.clone(),
+    );
     form
 }
 
@@ -528,16 +559,32 @@ fn form_from_version(version: &ScorerVersion) -> ScorerForm {
     let mut form = ScorerForm {
         name: version.name.clone(),
         description: version.description.clone().unwrap_or_default(),
-        provider: version.model.as_ref().map(|model| model.provider.clone()).unwrap_or_default(),
-        model: version.model.as_ref().map(|model| model.name.clone()).unwrap_or_default(),
+        provider: version
+            .model
+            .as_ref()
+            .map(|model| model.provider.clone())
+            .unwrap_or_default(),
+        model: version
+            .model
+            .as_ref()
+            .map(|model| model.name.clone())
+            .unwrap_or_default(),
         instructions: version.instructions.clone().unwrap_or_default(),
         ..ScorerForm::new()
     };
-    apply_range_and_sampling(&mut form, version.score_range, version.default_sampling.clone());
+    apply_range_and_sampling(
+        &mut form,
+        version.score_range,
+        version.default_sampling.clone(),
+    );
     form
 }
 
-fn apply_range_and_sampling(form: &mut ScorerForm, range: Option<super::models::ScoreRange>, sampling: Option<Sampling>) {
+fn apply_range_and_sampling(
+    form: &mut ScorerForm,
+    range: Option<super::models::ScoreRange>,
+    sampling: Option<Sampling>,
+) {
     if let Some(range) = range {
         form.min = range.min.to_string();
         form.max = range.max.to_string();
@@ -561,7 +608,10 @@ mod tests {
     #[test]
     fn selected_version_replaces_all_editable_fields() {
         let data = EditData {
-            scorer: StoredScorer { name: "Latest".to_owned(), ..StoredScorer::default() },
+            scorer: StoredScorer {
+                name: "Latest".to_owned(),
+                ..StoredScorer::default()
+            },
             versions: vec![],
             selected: Some(ScorerVersion {
                 name: "Old".to_owned(),

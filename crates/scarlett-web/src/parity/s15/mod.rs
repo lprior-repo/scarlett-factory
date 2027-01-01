@@ -95,8 +95,7 @@ pub const EMPTY_NO_SCORERS: &str = "No Scorers yet";
 pub const EMPTY_NO_SCORERS_HINT: &str =
     "Configure scorers in code to get started. More info in the documentation.";
 pub const EMPTY_NO_SCORES: &str = "No scores yet";
-pub const EMPTY_NO_SCORES_HINT: &str =
-    "Scores will appear here once a scorer evaluates agents or workflows. More info in the documentation.";
+pub const EMPTY_NO_SCORES_HINT: &str = "Scores will appear here once a scorer evaluates agents or workflows. More info in the documentation.";
 pub const EMPTY_NO_MATCH: &str = "No scorers match your filters.";
 
 pub const STATUS_DRAFT: &str = "draft";
