@@ -29,7 +29,7 @@ fn spawn(pool: &PgPool, name: &str) -> Running {
     let mut owner = owner(pool, name);
     let shutdown = CancellationToken::new();
     let token = shutdown.clone();
-    let task = tokio::spawn(async move { owner.run(token).await });
+    let task = tokio::task::spawn_local(async move { owner.run(token).await });
     (shutdown, task)
 }
 
@@ -171,6 +171,12 @@ async fn due_calls(pool: &PgPool) -> Result<i64, sqlx::Error> {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and pg_stat_statements"]
 async fn near_due_hint_survives_restart_and_fires_exactly_once() -> Test {
+    tokio::task::LocalSet::new()
+        .run_until(near_due_hint_survives_restart_and_fires_exactly_once_inner())
+        .await
+}
+
+async fn near_due_hint_survives_restart_and_fires_exactly_once_inner() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
     owner::install(pool).await?;
@@ -217,6 +223,12 @@ async fn near_due_hint_survives_restart_and_fires_exactly_once() -> Test {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn lease_takeover_fires_the_database_timer_exactly_once() -> Test {
+    tokio::task::LocalSet::new()
+        .run_until(lease_takeover_fires_the_database_timer_exactly_once_inner())
+        .await
+}
+
+async fn lease_takeover_fires_the_database_timer_exactly_once_inner() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
     owner::install(pool).await?;
@@ -248,6 +260,12 @@ async fn lease_takeover_fires_the_database_timer_exactly_once() -> Test {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn cancellation_makes_pending_timer_hints_harmless() -> Test {
+    tokio::task::LocalSet::new()
+        .run_until(cancellation_makes_pending_timer_hints_harmless_inner())
+        .await
+}
+
+async fn cancellation_makes_pending_timer_hints_harmless_inner() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
     owner::install(pool).await?;
@@ -294,6 +312,12 @@ async fn cancellation_makes_pending_timer_hints_harmless() -> Test {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and pg_stat_statements"]
 async fn full_due_page_drains_513_runs_without_fallback_delay() -> Test {
+    tokio::task::LocalSet::new()
+        .run_until(full_due_page_drains_513_runs_without_fallback_delay_inner())
+        .await
+}
+
+async fn full_due_page_drains_513_runs_without_fallback_delay_inner() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
     owner::install(pool).await?;
@@ -338,6 +362,12 @@ async fn full_due_page_drains_513_runs_without_fallback_delay() -> Test {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn backward_database_clock_cannot_fire_early_or_lose_the_timer() -> Test {
+    tokio::task::LocalSet::new()
+        .run_until(backward_database_clock_cannot_fire_early_or_lose_the_timer_inner())
+        .await
+}
+
+async fn backward_database_clock_cannot_fire_early_or_lose_the_timer_inner() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
     owner::install(pool).await?;
@@ -392,6 +422,12 @@ async fn backward_database_clock_cannot_fire_early_or_lose_the_timer() -> Test {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and pg_stat_statements"]
 async fn disconnected_queue_waits_for_bounded_fallback() -> Test {
+    tokio::task::LocalSet::new()
+        .run_until(disconnected_queue_waits_for_bounded_fallback_inner())
+        .await
+}
+
+async fn disconnected_queue_waits_for_bounded_fallback_inner() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
     owner::install(pool).await?;
@@ -442,6 +478,12 @@ async fn disconnected_queue_waits_for_bounded_fallback() -> Test {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and pg_stat_statements"]
 async fn idle_owner_bounds_due_query_rate() -> Test {
+    tokio::task::LocalSet::new()
+        .run_until(idle_owner_bounds_due_query_rate_inner())
+        .await
+}
+
+async fn idle_owner_bounds_due_query_rate_inner() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
     owner::install(pool).await?;
