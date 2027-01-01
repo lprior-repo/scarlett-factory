@@ -16,9 +16,10 @@ use super::factory_scarlett_api_stored_agents::hono_param;
 use super::native_json;
 use scarlett_runtime::pg::locale_order::id_collator;
 use scarlett_runtime::pg::memory_threads::{
-    MemoryThread, MemoryThreadError, NewMemoryThread, delete_thread_locked, get_thread_by_id,
-    save_thread,
+    MemoryThread, MemoryThreadError, NewMemoryThread, delete_thread_for_project,
+    get_thread_for_project, save_thread_for_project, thread_exists,
 };
+use uuid::Uuid;
 
 const PREFIX: &str = "/api/v1/conversations";
 const ITEMS_SUFFIX: &str = "/items";
@@ -27,6 +28,61 @@ const ITEMS_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(super) struct ConversationScope(pub(super) String);
+
+#[cfg(test)]
+fn project_unknown(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error":"Project not found."}),
+        headers,
+    )
+}
+
+pub(super) async fn resolve_project(request: &Request) -> Result<Uuid, Response> {
+    #[cfg(not(test))]
+    {
+        Err(native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not found"}),
+            request.headers(),
+        ))
+    }
+    #[cfg(test)]
+    {
+        let headers = request.headers();
+        let Some(value) = headers
+            .get("x-scarlett-project")
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.is_empty())
+        else {
+            return Err(native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Select a project with X-Scarlett-Project."}),
+                headers,
+            ));
+        };
+        let Ok(project_id) = Uuid::parse_str(value) else {
+            return Err(project_unknown(headers));
+        };
+        let Some(pool) = request.extensions().get::<ProjectReads>() else {
+            return Err(internal_error(headers));
+        };
+        match sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM public.factory_projects WHERE id = $1)",
+        )
+        .bind(project_id)
+        .fetch_one(&pool.pool)
+        .await
+        {
+            Ok(true) => Ok(project_id),
+            Ok(false) => Err(project_unknown(headers)),
+            Err(error) => {
+                tracing::warn!(%error, "project lookup failed");
+                Err(internal_error(headers))
+            }
+        }
+    }
+}
 
 pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     let method = request.method().clone();
@@ -59,6 +115,10 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
 async fn create(request: Request) -> Response {
     let headers = request.headers().clone();
     let caller = context_resource(&request).map(str::to_owned);
+    let project_id = match resolve_project(&request).await {
+        Ok(project_id) => project_id,
+        Err(response) => return response,
+    };
     let Some(pool) = request
         .extensions()
         .get::<ProjectReads>()
@@ -114,17 +174,6 @@ async fn create(request: Request) -> Response {
     if conversation_id.is_some_and(queue_reserved) {
         return reserved_thread(&headers);
     }
-    if let (Some(conversation_id), Some(context_resource)) = (conversation_id, caller.as_deref()) {
-        let existing = match get_thread_by_id(&pool, conversation_id, None).await {
-            Ok(existing) => existing,
-            Err(error) => return internal_error_message(&headers, &error.to_string()),
-        };
-        if existing.is_some_and(|thread| {
-            !thread.resource_id.is_empty() && thread.resource_id != context_resource
-        }) {
-            return ownership_denied(&headers);
-        }
-    }
     let thread_id = conversation_id
         .map(str::to_owned)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -135,31 +184,56 @@ async fn create(request: Request) -> Response {
             .map(str::to_owned)
     });
     let resource_id = resource_id.unwrap_or_else(|| thread_id.clone());
+    let existing = match get_thread_for_project(
+        &pool,
+        conversation_id.unwrap_or(&thread_id),
+        project_id,
+    )
+    .await
+    {
+        Ok(existing) => existing,
+        Err(error) => return internal_error_message(&headers, &error.to_string()),
+    };
+    if existing.is_none() && conversation_id.is_some() {
+        match thread_exists(&pool, &thread_id).await {
+            Ok(true) => return conversation_exists(&headers),
+            Ok(false) => {}
+            Err(error) => return internal_error_message(&headers, &error.to_string()),
+        }
+    }
+    if existing
+        .as_ref()
+        .is_some_and(|thread| !thread.resource_id.is_empty() && thread.resource_id != resource_id)
+    {
+        return ownership_denied(&headers);
+    }
     let title = object.get("title").and_then(Value::as_str).unwrap_or("");
-    let metadata = object.get("metadata");
+    let metadata = match prepared_metadata(
+        object.get("metadata"),
+        existing
+            .as_ref()
+            .and_then(|thread| thread.metadata.as_ref()),
+    ) {
+        Ok(metadata) => metadata,
+        Err(key) => return reserved_metadata(&headers, key),
+    };
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let saved = match save_thread(
+    let saved = match save_thread_for_project(
         &pool,
         NewMemoryThread {
             id: &thread_id,
             resource_id: &resource_id,
             title,
-            metadata,
+            metadata: metadata.as_ref(),
             created_at: &now,
             updated_at: &now,
         },
-        None,
+        project_id,
     )
     .await
     {
         Ok(thread) => thread,
-        Err(MemoryThreadError::ResourceMismatch { thread_id }) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": format!("Thread {thread_id} already exists and belongs to a different resource. Use updateThreadResourceId to move a thread and its messages to another resource.")}),
-                &headers,
-            );
-        }
+        Err(MemoryThreadError::ResourceMismatch { .. }) => return conversation_exists(&headers),
         Err(error) => return internal_error_message(&headers, &error.to_string()),
     };
     let thread = thread_json(&saved, false);
@@ -172,6 +246,10 @@ async fn create(request: Request) -> Response {
 
 async fn fetch_thread(request: Request, conversation_id: &str) -> Response {
     let headers = request.headers().clone();
+    let project_id = match resolve_project(&request).await {
+        Ok(project_id) => project_id,
+        Err(response) => return response,
+    };
     let Some(pool) = request
         .extensions()
         .get::<ProjectReads>()
@@ -179,7 +257,7 @@ async fn fetch_thread(request: Request, conversation_id: &str) -> Response {
     else {
         return internal_error(&headers);
     };
-    let thread = match get_thread_by_id(pool, conversation_id, None).await {
+    let thread = match get_thread_for_project(pool, conversation_id, project_id).await {
         Ok(Some(thread)) => thread,
         Ok(None) => {
             return native_json(
@@ -206,6 +284,10 @@ async fn fetch_thread(request: Request, conversation_id: &str) -> Response {
 
 async fn list_items(request: Request, conversation_id: &str) -> Response {
     let headers = request.headers().clone();
+    let project_id = match resolve_project(&request).await {
+        Ok(project_id) => project_id,
+        Err(response) => return response,
+    };
     let Some(pool) = request
         .extensions()
         .get::<ProjectReads>()
@@ -222,7 +304,7 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
             FROM public.scarlett_threads t
             LEFT JOIN public.scarlett_messages m
                 ON m.thread_id = t.id AND ($3::text IS NULL OR NULLIF(t."resourceId", '') IS NULL OR t."resourceId" = $3)
-            WHERE t.id = $1
+            WHERE t.id = $1 AND t.project_id = $5
             ORDER BY m."createdAt" ASC NULLS LAST, m.id ASC NULLS LAST
             LIMIT $2
         ), sized AS (
@@ -235,6 +317,7 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
     .bind(ITEMS_LIMIT)
     .bind(caller)
     .bind(ITEMS_BYTES as i64)
+    .bind(project_id)
     .fetch_all(pool)
     .await
     {
@@ -328,6 +411,10 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
 async fn remove_thread(request: Request, conversation_id: &str) -> Response {
     let headers = request.headers().clone();
     let caller = context_resource(&request).map(str::to_owned);
+    let project_id = match resolve_project(&request).await {
+        Ok(project_id) => project_id,
+        Err(response) => return response,
+    };
     let Some(pool) = request
         .extensions()
         .get::<ProjectReads>()
@@ -345,7 +432,7 @@ async fn remove_thread(request: Request, conversation_id: &str) -> Response {
     if queue_reserved(conversation_id) {
         return reserved_thread(&headers);
     }
-    match delete_thread_locked(&pool, conversation_id, caller.as_deref()).await {
+    match delete_thread_for_project(&pool, conversation_id, caller.as_deref(), project_id).await {
         Ok(true) => native_json(
             StatusCode::OK,
             json!({"id": conversation_id, "object": "conversation.deleted", "deleted": true}),
@@ -599,6 +686,73 @@ fn stringify_tool_payload(value: &JsValue) -> String {
         JsValue::Null => "null".to_owned(),
         other => json_stringify(other),
     }
+}
+
+fn prepared_metadata(
+    supplied: Option<&Value>,
+    stored: Option<&Value>,
+) -> Result<Option<Value>, &'static str> {
+    const RESERVED: [&str; 4] = [
+        "__mastra_thread_branch",
+        "__mastra_thread_branch_parent",
+        "__mastra_thread_branch_state",
+        "memoryTokenLimiter",
+    ];
+    let supplied = supplied.and_then(Value::as_object);
+    if let Some(metadata) = supplied {
+        for key in RESERVED {
+            if metadata.contains_key(key)
+                && stored
+                    .and_then(Value::as_object)
+                    .and_then(|stored| stored.get(key))
+                    != metadata.get(key)
+            {
+                return Err(key);
+            }
+        }
+    }
+    let carried = stored.and_then(Value::as_object).map(|stored| {
+        stored
+            .iter()
+            .filter(|(key, _)| {
+                key.as_str() == "permissionRules"
+                    || key.as_str() == "toolGrants"
+                    || key.starts_with("sessionPreferences")
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<serde_json::Map<_, _>>()
+    });
+    if supplied.is_none() && carried.as_ref().is_none_or(serde_json::Map::is_empty) {
+        return Ok(None);
+    }
+    let mut result = Value::Object(supplied.cloned().unwrap_or_default());
+    if let Some(object) = result.as_object_mut() {
+        object.retain(|key, _| {
+            key != "permissionRules"
+                && key != "toolGrants"
+                && !key.starts_with("sessionPreferences")
+        });
+        if let Some(carried) = carried {
+            object.extend(carried);
+        }
+    }
+    Ok(Some(result))
+}
+
+fn reserved_metadata(headers: &HeaderMap, key: &str) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error":{"code":"BRANCH_MUTATION_CONFLICT","message":format!("Thread metadata key \"{key}\" is reserved for Mastra-managed memory state.")}}),
+        headers,
+    )
+}
+
+fn conversation_exists(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error":{"code":"BRANCH_MUTATION_CONFLICT","message":"A conversation with the requested ID already exists."}}),
+        headers,
+    )
 }
 
 fn context_resource(request: &Request) -> Option<&str> {

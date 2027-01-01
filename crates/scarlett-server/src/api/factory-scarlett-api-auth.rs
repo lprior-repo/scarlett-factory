@@ -564,23 +564,34 @@ fn callback(request: Request) -> Response {
 }
 
 pub(super) async fn v1_routes(request: Request) -> Response {
-    if !local_mutation_request(&request) {
+    #[cfg(not(test))]
+    {
+        native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Not found"}),
+            request.headers(),
+        )
+    }
+    #[cfg(test)]
+    {
+        if !local_mutation_request(&request) {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error": "unauthorized"}),
+                request.headers(),
+            );
+        }
+        let path = request.uri().path().to_owned();
+        if path == "/api/v1/responses" || path.starts_with("/api/v1/responses/") {
+            return super::factory_scarlett_api_responses::dispatch(request, &path).await;
+        }
+        if path == "/api/v1/conversations" || path.starts_with("/api/v1/conversations/") {
+            return super::factory_scarlett_api_conversations::dispatch(request, &path).await;
+        }
         return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "unauthorized"}),
+            StatusCode::NOT_FOUND,
+            json!({"error": "Not found"}),
             request.headers(),
         );
     }
-    let path = request.uri().path().to_owned();
-    if path == "/api/v1/responses" || path.starts_with("/api/v1/responses/") {
-        return super::factory_scarlett_api_responses::dispatch(request, &path).await;
-    }
-    if path == "/api/v1/conversations" || path.starts_with("/api/v1/conversations/") {
-        return super::factory_scarlett_api_conversations::dispatch(request, &path).await;
-    }
-    native_json(
-        StatusCode::NOT_FOUND,
-        json!({"error": "Not found"}),
-        request.headers(),
-    )
 }

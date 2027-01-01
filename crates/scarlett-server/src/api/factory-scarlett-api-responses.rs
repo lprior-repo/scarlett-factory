@@ -60,10 +60,15 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
         );
     };
     let caller = compose::scope(request.extensions());
+    let project_id =
+        match super::factory_scarlett_api_conversations::resolve_project(&request).await {
+            Ok(project_id) => project_id,
+            Err(response) => return response,
+        };
     let result = if request.method() == Method::GET {
-        storage::get(&storage.pool, &id, caller).await
+        storage::get(&storage.pool, &id, caller, project_id).await
     } else {
-        storage::delete(&storage.pool, &id, caller).await
+        storage::delete(&storage.pool, &id, caller, project_id).await
     };
     match result {
         Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
@@ -73,6 +78,11 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
 }
 
 async fn create(request: Request) -> Response {
+    let project_id =
+        match super::factory_scarlett_api_conversations::resolve_project(&request).await {
+            Ok(project_id) => project_id,
+            Err(response) => return response,
+        };
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {
@@ -108,6 +118,7 @@ async fn create(request: Request) -> Response {
         selections,
         input,
         caller,
+        project_id,
         headers,
         parts.uri.query(),
     )
@@ -124,12 +135,13 @@ async fn execute(
     selections: Option<&Selections>,
     mut input: Create<'_>,
     caller: &str,
+    project_id: Uuid,
     headers: &HeaderMap,
     query: Option<&str>,
 ) -> Result<Record, Response> {
     let pool = &project.pool;
     let (ancestors, history) = if let Some(id) = input.previous_response_id {
-        storage::history(pool, id, caller, &input)
+        storage::history(pool, id, caller, project_id, &input)
             .await
             .map_err(|source| storage_error(headers, &source))?
             .ok_or_else(|| not_found(headers, id))?
@@ -141,6 +153,15 @@ async fn execute(
         .map(|row| row.agent_id.as_str())
         .or(input.agent_id)
         .ok_or_else(|| body_issue(headers, "root", "agent_id is required"))?;
+    if let Some(conversation_id) = input.conversation_id {
+        match storage::conversation(pool, conversation_id, caller, project_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) | Err(storage::Error::NotFound) => {
+                return Err(not_found(headers, conversation_id));
+            }
+            Err(source) => return Err(storage_error(headers, &source)),
+        }
+    }
     let agent = agent::resolve(pool, selections, agent_id, &input, caller, headers, query).await?;
     storage::check_agent(pool, agent_id, &agent.version, caller)
         .await
@@ -175,6 +196,7 @@ async fn execute(
             agent_id,
             &agent.version,
             caller,
+            project_id,
             &ancestors,
             &record,
         )
@@ -244,6 +266,7 @@ fn text_content(text: &str) -> Value {
 fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
     match source {
         storage::Error::Denied => error(StatusCode::FORBIDDEN, headers, source.to_string()),
+        storage::Error::NotFound => branch_not_found(headers),
         storage::Error::Mismatch(field) => {
             body_issue(headers, field, "Does not match the previous response")
         }
@@ -274,11 +297,15 @@ fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
     }
 }
 
-fn not_found(headers: &HeaderMap, id: &str) -> Response {
-    error(
+fn not_found(headers: &HeaderMap, _id: &str) -> Response {
+    branch_not_found(headers)
+}
+
+fn branch_not_found(headers: &HeaderMap) -> Response {
+    native_json(
         StatusCode::NOT_FOUND,
+        json!({"error":{"code":"BRANCH_NOT_FOUND","message":"Thread branch was not found or is not accessible."}}),
         headers,
-        format!("Stored response {id} was not found"),
     )
 }
 

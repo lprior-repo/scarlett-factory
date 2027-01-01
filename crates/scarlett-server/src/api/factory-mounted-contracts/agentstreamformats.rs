@@ -211,13 +211,16 @@ async fn send_text(
     path: &str,
     body: Value,
 ) -> TestResult<(StatusCode, axum::http::HeaderMap, String)> {
-    let request = Request::builder()
+    let mut builder = Request::builder()
         .method(Method::POST)
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_string()))?;
+        .header(header::CONTENT_TYPE, "application/json");
+    if path.starts_with("/api/v1/") {
+        builder = builder.header("x-scarlett-project", super::V1_PROJECT);
+    }
+    let request = builder.body(Body::from(body.to_string()))?;
     let reply = router.clone().oneshot(request).await?;
     let (status, headers) = (reply.status(), reply.headers().clone());
     let bytes = to_bytes(reply.into_body(), 1024 * 1024).await?;

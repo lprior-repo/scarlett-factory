@@ -11,6 +11,8 @@ use tower::ServiceExt as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+const V1_PROJECT: &str = "00000000-0000-4000-8000-000000000001";
+
 fn catalog_router(fx: &Fixture) -> Router {
     let mut storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
@@ -59,6 +61,9 @@ async fn raw(
         .uri(path)
         .header(header::HOST, host)
         .header(header::ORIGIN, format!("http://{host}"));
+    if path.starts_with("/api/v1/") {
+        builder = builder.header("x-scarlett-project", V1_PROJECT);
+    }
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");

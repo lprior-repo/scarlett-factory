@@ -1,10 +1,12 @@
+use scarlett_runtime::pg::memory_threads::{get_thread_for_project, thread_exists};
 use scarlett_runtime::pg::responses_lineage::{
-    self, LineageError, NewResponse, StoredResponse, check_turn_in, content_in, get_in,
-    previous_in, turn_in,
+    self, LineageError, NewResponse, StoredResponse, check_turn_for_project, content_for_project,
+    previous_for_project, turn_for_project,
 };
 use scarlett_runtime::pg::scarlett_memory::{MemoryError, NewMessage};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use super::record::{MAX_ANCHOR_BYTES, take_text};
 use super::{Create, Record, agent};
@@ -19,10 +21,14 @@ pub(super) enum Error {
     Memory(#[from] MemoryError),
     #[error(transparent)]
     Lineage(#[from] LineageError),
+    #[error(transparent)]
+    Thread(#[from] scarlett_runtime::pg::memory_threads::MemoryThreadError),
     #[error("Agent changed during response execution")]
     AgentChanged,
     #[error("Access denied: thread belongs to a different resource")]
     Denied,
+    #[error("Thread branch was not found or is not accessible.")]
+    NotFound,
     #[error("Stored Responses anchor is referenced by a later response")]
     Referenced,
     #[error("Previous response does not match {0}")]
@@ -33,12 +39,13 @@ pub(super) async fn history(
     pool: &PgPool,
     id: &str,
     caller: &str,
+    project_id: Uuid,
     request: &Create<'_>,
 ) -> Result<Option<(Vec<StoredResponse>, Vec<Value>)>, Error> {
     let mut tx = pool
         .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .await?;
-    let Some(parent) = lookup(&mut tx, id, caller).await? else {
+    let Some(parent) = lookup(&mut tx, id, caller, project_id).await? else {
         return Ok(None);
     };
     if request
@@ -75,7 +82,7 @@ pub(super) async fn history(
         if remaining == 0 {
             return Err(LineageError::HistoryLimit.into());
         }
-        let members = turn_in(&mut tx, &row, remaining, bytes).await?;
+        let members = turn_for_project(&mut tx, &row, remaining, bytes, project_id).await?;
         remaining -= members.len();
         for (role, content) in members.into_iter().rev() {
             bytes -= i64::try_from(content.len()).map_err(|_| LineageError::HistoryLimit)?;
@@ -89,7 +96,7 @@ pub(super) async fn history(
             ]));
             newest_first.push(message);
         }
-        current = previous_in(&mut tx, &row).await?;
+        current = previous_for_project(&mut tx, &row, project_id).await?;
         ancestors.push(row);
     }
     tx.commit().await?;
@@ -103,24 +110,52 @@ pub(super) async fn save(
     agent_id: &str,
     agent_version: &str,
     caller: &str,
+    project_id: Uuid,
     ancestors: &[StoredResponse],
     record: &Record,
 ) -> Result<(), Error> {
     let mut transaction = pool.begin().await?;
     let thread = record.thread.as_deref().ok_or(MemoryError::MessageScope)?;
-    if ancestors.is_empty() {
-        sqlx::query(
-            r#"INSERT INTO public.scarlett_threads
-                 (id, "resourceId", title, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
-               VALUES ($1,$2,'',now() AT TIME ZONE 'UTC',now(),now() AT TIME ZONE 'UTC',now())"#,
-        )
-        .bind(thread)
-        .bind(caller)
-        .execute(&mut *transaction)
-        .await?;
-    } else {
+    let existing = sqlx::query_scalar::<_, Option<String>>(
+        r#"SELECT "resourceId" FROM public.scarlett_threads WHERE id=$1 AND project_id=$2 FOR SHARE"#,
+    )
+    .bind(thread)
+    .bind(project_id)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    match existing {
+        Some(Some(owner)) if !owner.is_empty() && owner != caller => {
+            return Err(Error::Denied);
+        }
+        Some(_) => {}
+        None => {
+            if !ancestors.is_empty() {
+                return Err(Error::NotFound);
+            }
+            if sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_threads WHERE id=$1)",
+            )
+            .bind(thread)
+            .fetch_one(&mut *transaction)
+            .await?
+            {
+                return Err(Error::NotFound);
+            }
+            sqlx::query(
+                r#"INSERT INTO public.scarlett_threads
+                     (id, "resourceId", project_id, title, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
+                   VALUES ($1,$2,$3,'',now() AT TIME ZONE 'UTC',now(),now() AT TIME ZONE 'UTC',now())"#,
+            )
+            .bind(thread)
+            .bind(caller)
+            .bind(project_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+    }
+    if !ancestors.is_empty() {
         for ancestor in ancestors.iter().skip(1).rev() {
-            check_turn_in(&mut transaction, ancestor).await?;
+            check_turn_for_project(&mut transaction, ancestor, project_id).await?;
         }
     }
     let inputs = input_messages(request);
@@ -150,7 +185,7 @@ pub(super) async fn save(
         agent_id,
         previous: ancestors.first(),
     };
-    responses_lineage::append_in(&mut transaction, new, &messages).await?;
+    responses_lineage::append_for_project(&mut transaction, new, &messages, project_id).await?;
     check_agent_version(&mut transaction, agent_id, agent_version, caller, true).await?;
     Ok(transaction.commit().await?)
 }
@@ -236,17 +271,37 @@ async fn lookup(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: &str,
     caller: &str,
+    project_id: Uuid,
 ) -> Result<Option<StoredResponse>, Error> {
-    let Some(row) = get_in(tx, id).await? else {
+    let Some(row) = responses_lineage::get_for_project(tx, id, project_id).await? else {
         return Ok(None);
     };
     if !visible_agent(tx, &row.agent_id, caller, false).await? {
         return Ok(None);
     }
     if caller != row.resource_id {
-        return Err(Error::Denied);
+        return Ok(None);
     }
     Ok(Some(row))
+}
+
+pub(super) async fn conversation(
+    pool: &PgPool,
+    id: &str,
+    caller: &str,
+    project_id: Uuid,
+) -> Result<Option<scarlett_runtime::pg::memory_threads::MemoryThread>, Error> {
+    let thread = get_thread_for_project(pool, id, project_id).await?;
+    if thread.is_none() && thread_exists(pool, id).await? {
+        return Err(Error::NotFound);
+    }
+    if let Some(thread) = &thread
+        && !thread.resource_id.is_empty()
+        && thread.resource_id != caller
+    {
+        return Err(Error::Denied);
+    }
+    Ok(thread)
 }
 
 async fn visible_agent(
@@ -279,14 +334,19 @@ fn agent_query(sql: &str, lock: bool) -> std::borrow::Cow<'_, str> {
     }
 }
 
-pub(super) async fn get(pool: &PgPool, id: &str, caller: &str) -> Result<Option<Value>, Error> {
+pub(super) async fn get(
+    pool: &PgPool,
+    id: &str,
+    caller: &str,
+    project_id: Uuid,
+) -> Result<Option<Value>, Error> {
     let mut transaction = pool
         .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .await?;
-    let Some(row) = lookup(&mut transaction, id, caller).await? else {
+    let Some(row) = lookup(&mut transaction, id, caller, project_id).await? else {
         return Ok(None);
     };
-    let content = content_in(&mut transaction, &row, MAX_ANCHOR_BYTES).await?;
+    let content = content_for_project(&mut transaction, &row, MAX_ANCHOR_BYTES, project_id).await?;
     let record = serde_json::from_str(&content)
         .ok()
         .and_then(|content| Record::from_stored(row, content))
@@ -295,12 +355,17 @@ pub(super) async fn get(pool: &PgPool, id: &str, caller: &str) -> Result<Option<
     Ok(Some(record.public()))
 }
 
-pub(super) async fn delete(pool: &PgPool, id: &str, caller: &str) -> Result<Option<Value>, Error> {
+pub(super) async fn delete(
+    pool: &PgPool,
+    id: &str,
+    caller: &str,
+    project_id: Uuid,
+) -> Result<Option<Value>, Error> {
     let mut transaction = pool.begin().await?;
-    let Some(row) = lookup(&mut transaction, id, caller).await? else {
+    let Some(row) = lookup(&mut transaction, id, caller, project_id).await? else {
         return Ok(None);
     };
-    responses_lineage::delete_in(&mut transaction, &row)
+    responses_lineage::delete_for_project(&mut transaction, &row, project_id)
         .await
         .map_err(|source| {
             let referenced = matches!(&source, LineageError::Database(sql) if sql

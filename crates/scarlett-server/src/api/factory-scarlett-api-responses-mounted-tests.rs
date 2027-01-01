@@ -15,6 +15,9 @@ use tower::ServiceExt as _;
 
 use super::factory_scarlett_api_conversations::ConversationScope;
 
+const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
+const PROJECT_B: &str = "00000000-0000-4000-8000-000000000002";
+
 #[path = "factory-scarlett-api-responses-lineage-tests.rs"]
 mod lineage;
 use lineage::{assert_wire_history, assert_wire_message, response_count};
@@ -48,6 +51,14 @@ impl Fixture {
         let storage = super::factory_scarlett_api_agent_controller::test_support::storage_at(url);
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        for project in [PROJECT, PROJECT_B] {
+            sqlx::query(
+                "INSERT INTO public.factory_projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Fixture',now(),now()) ON CONFLICT (id) DO NOTHING",
+            )
+            .bind(project)
+            .execute(&pool)
+            .await?;
+        }
         let router = crate::units::test_app(storage);
         Ok(Self { router, pool })
     }
@@ -59,11 +70,25 @@ impl Fixture {
         scope: Option<&str>,
         body: Option<Value>,
     ) -> TestResult<(StatusCode, Value)> {
+        self.send_as(method, path, Some(PROJECT), scope, body).await
+    }
+
+    async fn send_as(
+        &self,
+        method: Method,
+        path: &str,
+        project: Option<&str>,
+        scope: Option<&str>,
+        body: Option<Value>,
+    ) -> TestResult<(StatusCode, Value)> {
         let mut builder = Request::builder()
             .method(method)
             .uri(path)
             .header("origin", "http://localhost")
             .header(header::HOST, "localhost");
+        if let Some(project) = project {
+            builder = builder.header("x-scarlett-project", project);
+        }
         if let Some(scope) = scope {
             builder = builder.extension(ConversationScope(scope.to_owned()));
         }
@@ -435,6 +460,30 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     let (status, stored) = fixture.send(Method::GET, &path, Some(OWNER), None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(stored, response);
+    for method in [Method::GET, Method::DELETE] {
+        let (status, body) = fixture
+            .send_as(method, &path, Some(PROJECT_B), Some(OWNER), None)
+            .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"]["code"], "BRANCH_NOT_FOUND");
+    }
+    let (status, missing) = fixture
+        .send_as(Method::GET, &path, None, Some(OWNER), None)
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{missing}");
+    let (status, unknown) = fixture
+        .send_as(
+            Method::GET,
+            &path,
+            Some("00000000-0000-4000-8000-000000000099"),
+            Some(OWNER),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+    let (status, still) = fixture.send(Method::GET, &path, Some(OWNER), None).await?;
+    assert_eq!(status, StatusCode::OK, "{still}");
+    assert_eq!(still, response);
     let original: String =
         sqlx::query_scalar("SELECT content FROM public.scarlett_messages WHERE id=$1")
             .bind(id)
@@ -465,13 +514,11 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     assert_eq!(status, StatusCode::OK, "{frozen}");
     assert_eq!(frozen, response);
     for method in [Method::GET, Method::DELETE] {
-        assert_eq!(
-            fixture
-                .send(method, &path, Some("other-resource"), None)
-                .await?
-                .0,
-            StatusCode::FORBIDDEN
-        );
+        let (status, body) = fixture
+            .send(method, &path, Some("other-resource"), None)
+            .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"]["code"], "BRANCH_NOT_FOUND");
     }
     assert_eq!(fixture.counts().await?, (1, 2));
     assert_eq!(
