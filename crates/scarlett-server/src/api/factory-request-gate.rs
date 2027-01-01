@@ -81,7 +81,7 @@ pub(super) fn board_query(request: &mut Request) -> Option<Response> {
     if !browser_mutation_allowed(request) || request.body().size_hint().exact() != Some(0) {
         return Some(bad_request(request.headers()));
     }
-    if !local_request(request) {
+    if !local_request(&*request) {
         return Some(unauthorized(RouteAuth::Standard, request.headers()));
     }
     *request.method_mut() = Method::GET;

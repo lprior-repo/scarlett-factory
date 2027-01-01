@@ -395,7 +395,7 @@ struct PgTimestamp(Timestamp);
 
 impl Type<Postgres> for PgTimestamp {
     fn type_info() -> PgTypeInfo {
-        PgTypeInfo::TIMESTAMPTZ
+        PgTypeInfo::with_name("timestamptz")
     }
 }
 
