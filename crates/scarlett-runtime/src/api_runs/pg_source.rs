@@ -34,7 +34,11 @@ fn parse_run_status(status: &str) -> Result<RunStatus, SourceError> {
     }
 }
 
-fn failed(error: impl std::fmt::Display) -> SourceError {
+fn failed(error: sqlx::Error) -> SourceError {
+    SourceError::Failed(error.to_string())
+}
+
+fn invalid_json(error: serde_json::Error) -> SourceError {
     SourceError::Failed(error.to_string())
 }
 
@@ -113,7 +117,7 @@ impl PgEventSource {
                     continue;
                 }
                 let record_seq = first_record_seq + offset as i64;
-                let body_value: Value = serde_json::from_str(&record.body).map_err(failed)?;
+                let body_value: Value = serde_json::from_str(&record.body).map_err(invalid_json)?;
                 let item_body = match lifecycle_status(&body_value) {
                     Some(status) => ItemBody::Lifecycle { status },
                     None => ItemBody::Record {

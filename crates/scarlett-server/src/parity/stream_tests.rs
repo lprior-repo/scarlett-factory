@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 use super::stream::{Encoding, fabro_frame, fabro_page, follow_response, mastra_frame};
 use scarlett_router::scrub::Redactor;
@@ -226,9 +227,14 @@ async fn empty_following() -> Following {
             request: PageRequest,
         ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>> {
             Box::pin(async move {
+                let items = if request.after == 0 {
+                    vec![lifecycle(1, RunStatus::Succeeded)]
+                } else {
+                    Vec::new()
+                };
                 Ok(Page {
-                    items: Vec::new(),
-                    head: request.after,
+                    items,
+                    head: 1,
                     status: RunStatus::Succeeded,
                     has_more: false,
                 })
@@ -236,7 +242,7 @@ async fn empty_following() -> Following {
         }
     }
 
-    follow(Empty, run(), FollowFrom::After(0), FollowConfig::default())
+    follow(Empty, run(), FollowFrom::Head, FollowConfig::default())
         .await
         .unwrap()
 }
@@ -248,6 +254,16 @@ async fn completed_follower_response_reaches_eof() {
     let body = response.into_body();
     let collected = body.collect().await.unwrap().to_bytes();
     assert!(collected.is_empty());
+}
+
+#[tokio::test]
+async fn terminal_item_is_delivered_before_the_stream_closes() {
+    let following = empty_following().await;
+    let response = follow_response(following, Encoding::FabroSse, None);
+    let collected = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&collected).to_string();
+    assert!(text.contains("\"kind\":\"run.lifecycle\""), "{text}");
+    assert!(text.contains("\"transition\":\"succeeded\""), "{text}");
 }
 
 struct Fixture {
@@ -374,8 +390,37 @@ async fn response_makes_source_failure_visible_and_retryable() {
     let first = frames.next().unwrap();
     assert!(first.contains("\"stream_seq\":1"));
     let error = frames.next().unwrap();
+    assert!(error.contains("\"error\":"), "{error}");
+    assert!(error.contains("\"retryable\":true"));
+    assert!(frames.next().is_none());
+}
+
+#[tokio::test]
+async fn terminal_status_without_item_surfaces_visible_error_frame() {
+    let source = Fixture {
+        fail_after_pages: false,
+        pages: std::sync::Mutex::new(vec![Page {
+            items: vec![record(1)],
+            head: 1,
+            status: RunStatus::Succeeded,
+            has_more: false,
+        }]),
+    };
+    let config = FollowConfig {
+        poll: Duration::from_millis(1),
+        ..FollowConfig::default()
+    };
+    let following = follow(source, run(), FollowFrom::After(0), config)
+        .await
+        .unwrap();
+    let response = follow_response(following, Encoding::FabroSse, None);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let mut frames = text.split("\n\n").filter(|frame| !frame.is_empty());
+    assert!(frames.next().unwrap().contains("\"stream_seq\":1"));
+    let error = frames.next().unwrap();
     assert!(
-        error.contains("\"error\":\"database unavailable\""),
+        error.contains("terminal item never arrived"),
         "{error}"
     );
     assert!(error.contains("\"retryable\":true"));
@@ -383,7 +428,7 @@ async fn response_makes_source_failure_visible_and_retryable() {
 }
 
 #[tokio::test]
-async fn mastra_response_emits_only_lifecycle_chunks() {
+async fn mastra_response_emits_record_and_lifecycle_chunks() {
     let source = Fixture {
         fail_after_pages: false,
         pages: std::sync::Mutex::new(vec![Page {
@@ -399,7 +444,15 @@ async fn mastra_response_emits_only_lifecycle_chunks() {
     let response = follow_response(following, Encoding::MastraChunks, None);
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let text = std::str::from_utf8(&bytes).unwrap();
-    assert!(!text.contains("flow.record"));
-    assert!(text.contains("workflow-finish"));
+    assert!(text.contains("workflow-step-output"), "{text}");
+    assert!(text.contains("workflow-finish"), "{text}");
     assert!(text.ends_with('\u{1e}'));
+    let chunks: Vec<&str> = text.split('\u{1e}').filter(|chunk| !chunk.is_empty()).collect();
+    assert_eq!(chunks.len(), 2);
+    let step: serde_json::Value = serde_json::from_str(chunks[0]).unwrap();
+    assert_eq!(step["type"], "workflow-step-output");
+    assert_eq!(step["payload"]["output"], json!({"k": 1}));
+    let finish: serde_json::Value = serde_json::from_str(chunks[1]).unwrap();
+    assert_eq!(finish["type"], "workflow-finish");
+    assert_eq!(finish["payload"]["workflowStatus"], "success");
 }
