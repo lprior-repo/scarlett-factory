@@ -205,10 +205,28 @@ async fn redactor_scrubs_secret_from_error_frames() {
         !text.contains(SECRET),
         "secret leaked in error frame: {text}"
     );
-    let body = text.strip_prefix("data: ").unwrap().trim_end();
-    let parsed: serde_json::Value = serde_json::from_str(body).unwrap();
+    let frames: Vec<&str> = text
+        .split("\n\n")
+        .filter(|frame| !frame.is_empty())
+        .collect();
+    assert_eq!(frames.len(), 2, "{text}");
+    let first: serde_json::Value =
+        serde_json::from_str(frames[0].strip_prefix("data: ").unwrap()).unwrap();
+    assert_eq!(first["stream_seq"], 1);
     assert_eq!(
-        parsed,
+        first["item"]["record"],
+        json!({
+            "kind": "flow.record",
+            "execution": 0,
+            "seq": 4,
+            "origin": "engine",
+            "body": {"k": 1}
+        })
+    );
+    let error: serde_json::Value =
+        serde_json::from_str(frames[1].strip_prefix("data: ").unwrap()).unwrap();
+    assert_eq!(
+        error,
         json!({
             "error": format!("event source: upstream rejected token {MARKER}"),
             "retryable": true
