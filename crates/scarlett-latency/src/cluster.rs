@@ -132,6 +132,10 @@ fn server_args(work: &Path, port: u16, vector: &Path, instrument: bool) -> Vec<S
                 "auto_explain.log_buffers=on",
                 "auto_explain.log_nested_statements=on",
                 "auto_explain.log_timing=off",
+                "log_min_duration_statement=0",
+                "log_line_prefix=%m [%p] ",
+                "log_lock_waits=on",
+                "deadlock_timeout=1ms",
             ]
             .map(String::from),
         );
