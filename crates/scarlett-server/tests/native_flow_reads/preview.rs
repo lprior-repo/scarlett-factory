@@ -17,6 +17,39 @@ pub(super) async fn diagnostic(response: reqwest::Response, expected: &str) -> a
     Ok(())
 }
 
+async fn diagnostic_message(response: reqwest::Response) -> anyhow::Result<String> {
+    assert_eq!(response.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = response.json().await?;
+    assert_eq!(body.as_object().map(|object| object.len()), Some(1));
+    let message = body["error"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("expected a source diagnostic"))?;
+    assert!(!message.trim().is_empty());
+    Ok(message.to_owned())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn native_preview_unknown_key_reports_line_two_without_leaking_source_key()
+    -> anyhow::Result<()>
+{
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let home = tempfile::tempdir()?;
+    let (server, client, base) = server(&db, &home, None).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    let runs = seed(&pool).await?;
+    let before = persisted(&pool).await?;
+    let response = preview(&client, &base, runs.project, UNKNOWN_KEY).await?;
+    let message = diagnostic_message(response).await?;
+    assert!(message.contains("line 2, column "), "diagnostic must name line 2: {message}");
+    for leak in ["private_field", "private_value", "private_node", "private_", "forbidden"] {
+        assert!(!message.contains(leak), "diagnostic leaked source key {leak}: {message}");
+    }
+    assert_eq!(persisted(&pool).await?, before);
+    pool.close().await;
+    drop(server);
+    Ok(())
+}
+
 async fn preview(
     client: &reqwest::Client,
     base: &str,

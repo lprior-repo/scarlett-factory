@@ -96,6 +96,42 @@ async fn native_start_is_approved_pinned_idempotent_and_scoped() -> anyhow::Resu
     Ok(())
 }
 
+async fn diagnostic_message(response: reqwest::Response) -> anyhow::Result<String> {
+    assert_eq!(response.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = response.json().await?;
+    assert_eq!(body.as_object().map(|object| object.len()), Some(1));
+    let message = body["error"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("expected a source diagnostic"))?;
+    assert!(!message.trim().is_empty());
+    Ok(message.to_owned())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn native_start_non_noop_reports_noop_without_echoing_input() -> anyhow::Result<()> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let home = tempfile::tempdir()?;
+    let (server, client, base) = server(&db, &home, None).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    let runs = seed(&pool).await?;
+    let before = counts(&pool).await?;
+    for source in [
+        "nodes: {private_node: {step: model, config: {model: auto, prompt: forbidden}}}\n",
+        "nodes: {private_node: {step: process, config: {command: forbidden}}}\n",
+    ] {
+        let body = json!({"source": source, "request_id": Uuid::new_v4(), "approved": true});
+        let message = diagnostic_message(submit(&client, &base, runs.project, &body).await?).await?;
+        assert!(message.contains("noop"), "diagnostic must mention noop: {message}");
+        for leak in ["private_node", "private_", "forbidden", "model", "process", "auto", "command", "prompt"] {
+            assert!(!message.contains(leak), "diagnostic echoed input {leak}: {message}");
+        }
+        assert_eq!(counts(&pool).await?, before);
+    }
+    pool.close().await;
+    drop(server);
+    Ok(())
+}
+
 async fn rejections(
     client: &reqwest::Client,
     base: &str,
