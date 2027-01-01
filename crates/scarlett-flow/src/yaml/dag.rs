@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod ask;
 mod choose;
+mod policy;
 mod iteration;
 mod references;
 mod together;
@@ -71,6 +72,8 @@ struct Dag {
     previous: Vec<String>,
     dependencies: BTreeMap<String, Vec<String>>,
     finish: Option<String>,
+    scratch: String,
+    rejoin: bool,
     edges: u32,
     edge_limit: u32,
 }
@@ -88,6 +91,8 @@ impl Dag {
             previous,
             dependencies: BTreeMap::new(),
             finish: None,
+            scratch: String::new(),
+            rejoin: false,
             edges: 0,
             edge_limit,
         })
@@ -125,6 +130,7 @@ impl Dag {
             }
         }
         let had_needs = fields.contains_key("needs");
+        let rejoin = std::mem::take(&mut self.rejoin) && !had_needs;
         let needs = match fields.remove("needs") {
             None => self
                 .previous
@@ -138,12 +144,22 @@ impl Dag {
             .map_err(|e| at.error(&format!("{path}/needs"), e))?;
         self.action(&id, &mut fields, had_needs)
             .map_err(|e| at.error(path, e))?;
+        let policy = policy::take(&mut fields).map_err(|e| at.error(path, e))?;
+        if rejoin {
+            if fields.contains_key("join") {
+                return Err(at.error(path, "join conflicts with the preceding on_error"));
+            }
+            fields.insert("join".into(), Value::from("any"));
+        }
         self.previous.clear();
         self.previous
             .try_reserve(1)
             .map_err(|_| at.error(path, "dependency allocation failed"))?;
         self.previous.push(id.to_owned());
         self.nodes.insert(id, Value::Object(fields));
+        if let Some(handler) = policy.handler {
+            policy::attach(self, at, handler, path)?;
+        }
         Ok(())
     }
 
@@ -171,6 +187,7 @@ impl Dag {
                 .get_mut(name)
                 .and_then(Value::as_object_mut)
                 .ok_or("dependency must refer to an earlier step")?;
+            let guarded = policy::fallible(parent);
             let routes = parent
                 .entry("parallel")
                 .or_insert_with(|| Value::Array(Vec::new()));
@@ -178,7 +195,11 @@ impl Dag {
             routes
                 .try_reserve(1)
                 .map_err(|_| "route allocation failed")?;
-            routes.push(Value::from(id));
+            routes.push(if guarded {
+                policy::success_route(id)
+            } else {
+                Value::from(id)
+            });
         }
         self.dependencies.insert(id.to_owned(), dependencies);
         Ok(())

@@ -55,6 +55,24 @@ The native workflow UI accepts YAML for a preflight diagram without creating a r
 
 The UI start path is **pure calculation only**: at most **128 expanded nodes and 512 edges**, an explicit finish, default root scope, single-firing `noop` nodes and deterministic first-match routing. It rejects process/model calls, waits, workspace scopes, retries, loops/restarts, fanout, dynamic splicing and nonempty params/env defaults. It supplies an empty input context. Both source endpoints require JSON with a **1 MiB total request-body limit**, including JSON escaping and metadata—not a promise that a 1 MiB YAML string fits. See [calculation admission](../crates/scarlett-runtime/src/flow/owner/api/calculation.rs), [start handler](../crates/scarlett-server/src/api/factory-api-builder-routes/native_flow/start.rs), and [request limits](../crates/scarlett-server/src/api/factory-api-builder-routes/native_flow/common.rs). General runtime capabilities are not automatically exposed through this UI.
 
+### Step policies and failure behaviour (structured `steps`)
+
+A leaf step that runs an action (`run`, or a `step` other than `noop`) accepts:
+
+- `retry: {attempts, delay|initial, factor, max, ...}`: the node retry of the graph form, with `attempts` capped at 100. The engine never retries `uncertain`, `worker_lost` or `workspace_lost` failures.
+- `timeout: <duration>`: lowered to `budget.timeout`; the runtime enforces it per attempt and a timeout reports `timed_out`.
+- `on_error: [steps]`: 1 to 64 handler steps run when the step fails or times out after its retries. The first handler receives `{status, output, class, kv, original}` of the failed attempt as `input` (for example `$input.status`, `$input.output.code`). Handlers cannot declare `needs`, `on_error`, `finish`, `together`, `choose`, `for_each`, `splice`, `retry` or `timeout`.
+
+`retry`, `timeout` and `on_error` are rejected on `set`, `ask` and `finish` steps, and with an explicit `budget`. Policies on `choose` workflows and on generated fork or join nodes are not supported.
+
+Steps that follow an action step run only when it succeeded (`success` or `partial_success`). A failed action step with no handler therefore stops its dependants; the run ends Failed, including when a `finish` step exists (it never ran). A step with `on_error` tolerates its own failure: after the handlers succeed, execution rejoins the following step (default sequence only, with `join: any`) and the run can end Success. A failed handler fails the run. Outputs bound inside a handler are not visible to later steps and are rejected at load time. An explicit `needs` on the following step does not rejoin the handler.
+
+Known gap: a failed `set` step (expression error) records an Evaluation error and fails the run, but its later steps still start, because edges from `noop` steps stay unguarded.
+
+The graph `nodes` form is unchanged: an action node that fails still runs its `next` node, and with a `finish` node the run ends Success.
+
+Expressions that read `nodes.<name>.output|status|generation|attempts` or `nodes['<name>']...` for a name that is not a node are rejected at load time with the node's line (`UnknownNodeReference`). Dynamic `nodes[expression]`, a bare `nodes`, and fanout copy names containing `#` are accepted. The check applies to YAML loading only.
+
 ## Coverage and gap matrix
 
 | User capability / reference evidence | Native evidence | Status and acceptance still needed |

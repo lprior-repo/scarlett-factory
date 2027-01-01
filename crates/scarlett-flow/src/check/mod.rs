@@ -2,6 +2,7 @@ mod cycles;
 mod expressions;
 mod identity;
 mod joins;
+mod references;
 mod regions;
 mod routing;
 mod scopes;
@@ -306,6 +307,9 @@ fn inspect_remaining_stages(
     scopes::inspect(graph, errors, warnings);
     settings::inspect(graph, errors, accepts);
     expressions::inspect(graph, errors, warnings, programs);
+    if require_explicit_budget {
+        references::inspect(graph, errors);
+    }
     topology::inspect(graph, errors, warnings);
     if !errors.is_empty() {
         return Err(std::mem::take(errors));
