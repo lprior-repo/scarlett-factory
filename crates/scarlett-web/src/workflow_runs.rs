@@ -5,7 +5,7 @@ mod reads;
 
 use dioxus::prelude::*;
 
-use crate::{ErrorNotice, Route};
+use crate::{routes::Route, shell::ErrorNotice};
 use reads::{PAGE_SIZE, RunDetail, RunPage, run_detail, run_page, workflows};
 
 pub(super) use definition::WorkflowDefinition;
@@ -220,7 +220,7 @@ fn recorded_detail(detail: &RunDetail) -> Element {
 fn known(value: &Option<String>) -> &str {
     value
         .as_deref()
-        .filter(|value| !value.is_empty())
+        .filter(|value| !value.trim().is_empty())
         .unwrap_or("Not recorded")
 }
 
@@ -271,5 +271,17 @@ mod tests {
         assert_eq!(known(&Some(String::new())), "Not recorded");
         assert_eq!(known(&None), "Not recorded");
         assert_eq!(known(&Some("failed".into())), "failed");
+    }
+
+    #[test]
+    fn whitespace_only_workflow_cells_are_displayed_as_not_recorded() {
+        assert_eq!(known(&Some("   ".into())), "Not recorded");
+        assert_eq!(known(&Some("\t\n".into())), "Not recorded");
+        assert_eq!(known(&Some("\u{2003}".into())), "Not recorded");
+        assert_eq!(
+            known(&Some("2026-12-31T00:00:00Z".into())),
+            "2026-12-31T00:00:00Z"
+        );
+        assert_eq!(known(&Some(" failed ".into())), " failed ");
     }
 }
