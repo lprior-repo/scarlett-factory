@@ -42,6 +42,7 @@ ryu-js = "=1.0.4"
 saphyr = "=0.0.6"
 saphyr-parser = "=0.0.6"
 scarlett-core = { path = "../scarlett-core" }
+scarlett-flow = { path = "../scarlett-flow" }
 scarlett-router = { path = "../scarlett-router" }
 scarlett-runtime = { path = "../scarlett-runtime" }
 serde = { version = "1", features = ["derive"] }
@@ -57,11 +58,13 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["rin
 tokio-tungstenite = "0.29"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 toml = "1"
-tower = { version = "0.5", default-features = false }
+tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-subscriber = { workspace = true }
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
+ulid = "1"
+jiff = { version = "1", default-features = false, features = ["std"] }
 
 [build-dependencies]
 saphyr = "=0.0.6"
