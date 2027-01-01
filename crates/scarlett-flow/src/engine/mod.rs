@@ -8,6 +8,7 @@ mod owed;
 mod proofs;
 mod quota;
 mod region;
+mod restart;
 mod retry;
 mod routing;
 mod settle;
