@@ -1,5 +1,6 @@
 use super::*;
 use crate::units::factory_json_schema::schema_issues;
+
 pub(super) struct ItemSchemas {
     input: Option<Value>,
     ground_truth: Option<Value>,
@@ -64,9 +65,11 @@ impl ItemSchemas {
             })
         })
     }
+
     pub(super) fn check(&self, item: &Value) -> Result<(), String> {
         self.check_at(item, "")
     }
+
     pub(super) fn check_batch(&self, items: &[Value]) -> Result<(), String> {
         items
             .iter()
