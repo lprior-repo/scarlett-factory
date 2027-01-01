@@ -119,7 +119,9 @@ pub fn work_board() -> Board {
 }
 
 pub async fn connect(database_url: &str) -> Result<PgPool, StoreError> {
-    assert!(!database_url.is_empty());
+    if database_url.is_empty() {
+        return Err(StoreError::InvalidUrl);
+    }
     let options = connect_options(database_url).map_err(|_| StoreError::InvalidUrl)?;
     let after_scheme = match database_url.split_once("://") {
         Some((_, rest)) => rest,
@@ -132,7 +134,9 @@ pub async fn connect(database_url: &str) -> Result<PgPool, StoreError> {
         },
         None => "",
     };
-    assert!(past_authority.is_empty() || past_authority.starts_with('/'));
+    if !past_authority.is_empty() && !past_authority.starts_with('/') {
+        return Err(StoreError::InvalidUrl);
+    }
     if past_authority.contains('@') {
         return Err(StoreError::InvalidUrl);
     }
