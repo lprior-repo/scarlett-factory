@@ -16,14 +16,24 @@ use super::*;
 
 struct TestAuthorization;
 
+// U-2: every project-scoped request must name its project in X-Scarlett-Project.
+// No default fallback: missing header is a typed 400, an unknown project is a 404.
+// The production adapter must enforce the same; this stub models the contract.
+const KNOWN_PROJECTS: [&str; 2] = ["project-a", "project-b"];
+
 impl RequestAuthorization for TestAuthorization {
     fn authorize<'a>(&'a self, headers: &'a HeaderMap) -> Pin<Box<dyn Future<Output = Result<RequestScope, SystemError>> + Send + 'a>> {
         Box::pin(async move {
             if !headers.contains_key("authorization") {
                 return Err(SystemError::Unauthorized("Authentication required.".to_owned()));
             }
+            let raw = headers.get("x-scarlett-project").ok_or_else(|| SystemError::BadRequest("X-Scarlett-Project header is required for project-scoped requests".to_owned()))?;
+            let project_id = raw.to_str().map_err(|_| SystemError::BadRequest("X-Scarlett-Project must be a valid header value".to_owned()))?;
+            if !KNOWN_PROJECTS.contains(&project_id) {
+                return Err(SystemError::NotFound(format!("project {project_id:?} was not found")));
+            }
             Ok(RequestScope {
-                project_id: headers.get("x-test-project").and_then(|value| value.to_str().ok()).unwrap_or("project-a").to_owned(),
+                project_id: project_id.to_owned(),
                 host_global_allowed: !headers.contains_key("x-test-restricted"),
             })
         })
@@ -113,12 +123,13 @@ fn app(records: Vec<RunRecord>, configured: ServerSettings, vault: Arc<dyn Secre
         Arc::new(ResourceSampler::new(Arc::new(TestResources { cpu_calls: std::sync::Mutex::new(0) }))),
         Arc::new(TestAuthorization),
         Arc::new(TestErrors),
+        process_started_at(),
     );
     (register_routes(Router::new(), state), runs)
 }
 
 fn request(method: &str, uri: &str, body: Option<Value>) -> Request<Body> {
-    let mut builder = Request::builder().method(method).uri(uri).header("authorization", "test");
+    let mut builder = Request::builder().method(method).uri(uri).header("authorization", "test").header("x-scarlett-project", "project-a");
     if body.is_some() {
         builder = builder.header("content-type", "application/json");
     }
@@ -220,20 +231,27 @@ async fn resources_route_samples_cpu_memory_disk_and_managed_bytes() {
 }
 
 #[tokio::test]
-async fn resources_route_caches_managed_usage_without_cross_project_leaks() {
-    let (app, runs) = app(vec![record("a-old", "project-a", RunStatus::Succeeded, 30, 100)], settings(), Arc::new(VaultNameLookup::default()));
+async fn resources_route_aggregates_managed_usage_host_globally_and_caches_per_storage_root() {
+    // D7: fabro_managed_bytes is host-global across ALL projects, so a project-b
+    // caller sees the same host total as project-a, not just its own 40 bytes.
+    let (app, runs) = app(vec![
+        record("a-old", "project-a", RunStatus::Succeeded, 30, 100),
+        record("b-old", "project-b", RunStatus::Succeeded, 30, 40),
+    ], settings(), Arc::new(VaultNameLookup::default()));
     let (_, _, first) = json_response(app.clone(), request("GET", "/api/v1/system/resources", None)).await;
-    assert_eq!(first["disk"]["fabro_managed_bytes"], 100);
+    assert_eq!(first["disk"]["fabro_managed_bytes"], 140);
     runs.insert(record("a-new", "project-a", RunStatus::Succeeded, 30, 900)).unwrap();
     let (_, _, cached) = json_response(app.clone(), request("GET", "/api/v1/system/resources", None)).await;
-    assert_eq!(cached["disk"]["fabro_managed_bytes"], 100);
-    runs.insert(record("b-new", "project-b", RunStatus::Succeeded, 30, 40)).unwrap();
+    assert_eq!(cached["disk"]["fabro_managed_bytes"], 140);
     let mut project_b = request("GET", "/api/v1/system/resources", None);
-    project_b.headers_mut().insert("x-test-project", "project-b".parse().unwrap());
+    project_b.headers_mut().insert("x-scarlett-project", "project-b".parse().unwrap());
     let (_, _, other_project) = json_response(app.clone(), project_b).await;
-    assert_eq!(other_project["disk"]["fabro_managed_bytes"], 40);
-    let (_, _, refreshed) = json_response(app, request("GET", "/api/v1/system/resources", None)).await;
-    assert_eq!(refreshed["disk"]["fabro_managed_bytes"], 1000);
+    assert_eq!(other_project["disk"]["fabro_managed_bytes"], 140);
+    // Within the TTL both projects share one host-global cached value; once the TTL
+    // lapses a fresh sample includes every project (100 + 40 + 900 = 1040).
+    let expiring = ResourceSampler::with_cache_ttl(Arc::new(TestResources { cpu_calls: std::sync::Mutex::new(0) }), std::time::Duration::ZERO);
+    let (managed, reclaimable) = expiring.managed_usage(runs.as_ref(), "/srv/fabro").await.unwrap();
+    assert_eq!((managed, reclaimable), (1040, 1040));
 }
 
 #[tokio::test]
@@ -268,7 +286,7 @@ async fn auth_precedes_query_and_json_extractor_rejections() {
     let (status, _, body) = response(app.clone(), request("GET", "/api/v1/system/df?verbose=maybe", None)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8(body).unwrap().starts_with("Failed to deserialize query string:"));
-    let malformed = Request::builder().method("POST").uri("/api/v1/system/prune/runs").header("authorization", "test").header("content-type", "application/json").body(Body::from("{")).unwrap();
+    let malformed = Request::builder().method("POST").uri("/api/v1/system/prune/runs").header("authorization", "test").header("x-scarlett-project", "project-a").header("content-type", "application/json").body(Body::from("{")).unwrap();
     let (status, _, body) = response(app, malformed).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8(body).unwrap().starts_with("Failed to parse the request body as JSON"));
@@ -277,11 +295,11 @@ async fn auth_precedes_query_and_json_extractor_rejections() {
 #[tokio::test]
 async fn prune_route_uses_axum_json_rejection_statuses() {
     let (app, _) = app(Vec::new(), settings(), Arc::new(VaultNameLookup::default()));
-    let wrong_type = Request::builder().method("POST").uri("/api/v1/system/prune/runs").header("authorization", "test").header("content-type", "application/json").body(Body::from(r#"{"dry_run":"yes"}"#)).unwrap();
+    let wrong_type = Request::builder().method("POST").uri("/api/v1/system/prune/runs").header("authorization", "test").header("x-scarlett-project", "project-a").header("content-type", "application/json").body(Body::from(r#"{"dry_run":"yes"}"#)).unwrap();
     let (status, _, body) = response(app.clone(), wrong_type).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(String::from_utf8(body).unwrap().starts_with("Failed to deserialize the JSON body into the target type"));
-    let missing_content_type = Request::builder().method("POST").uri("/api/v1/system/prune/runs").header("authorization", "test").body(Body::from("{}")).unwrap();
+    let missing_content_type = Request::builder().method("POST").uri("/api/v1/system/prune/runs").header("authorization", "test").header("x-scarlett-project", "project-a").body(Body::from("{}")).unwrap();
     let (status, _, body) = response(app, missing_content_type).await;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(String::from_utf8(body).unwrap(), "Expected request with `Content-Type: application/json`");
@@ -345,39 +363,94 @@ async fn prune_route_combines_workflow_labels_before_and_orphan_filters() {
 async fn prune_route_keeps_active_protected_and_foreign_runs() {
     let mut protected = record("protected", "project-a", RunStatus::Succeeded, 30, 10);
     protected.has_children = true;
+    let mut halted = record("halted", "project-a", RunStatus::Halted, 30, 10);
+    halted.deletion_protected = false;
+    let mut parent_running = record("parent-running", "project-a", RunStatus::Succeeded, 30, 10);
+    parent_running.parent_running_or_halted = true;
+    let mut held_scope = record("held-scope", "project-a", RunStatus::Succeeded, 30, 10);
+    held_scope.has_held_scope = true;
+    let mut deletable = record("deletable", "project-a", RunStatus::Succeeded, 30, 5);
+    deletable.ended_at = Some(Utc::now() - ChronoDuration::hours(30));
     let records = vec![
         record("active", "project-a", RunStatus::Running, 0, 20),
         protected,
+        halted,
+        parent_running,
+        held_scope,
+        deletable,
         record("foreign", "project-b", RunStatus::Succeeded, 30, 30),
     ];
     let (app, runs) = app(records, settings(), Arc::new(VaultNameLookup::default()));
+    let (status, _, preview) = json_response(app.clone(), request("POST", "/api/v1/system/prune/runs", Some(json!({"before":"9999"})))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["total_count"], 1);
+    assert_eq!(preview["runs"][0]["run_id"], "deletable");
     let (status, _, body) = json_response(app, request("POST", "/api/v1/system/prune/runs", Some(json!({"dry_run":false,"before":"9999"})))).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["total_count"], 0);
-    assert_eq!(runs.list("project-a").await.unwrap().len(), 2);
+    assert_eq!(body["deleted_count"], 1);
+    let remaining = runs.list("project-a").await.unwrap();
+    assert_eq!(remaining.len(), 5);
+    assert!(!remaining.iter().any(|record| record.id == "deletable"));
     assert_eq!(runs.list("project-b").await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn prune_route_blocks_terminal_child_whose_succeeded_parent_holds_scope() {
+    // D8: the parent is terminal (succeeded) but still holds a scope / sandbox_ref,
+    // so the child must be neither listed nor deleted, even with dry_run:false.
+    let mut parent = record("parent", "project-a", RunStatus::Succeeded, 30, 10);
+    parent.has_held_scope = true;
+    let mut child = record("child", "project-a", RunStatus::Succeeded, 30, 10);
+    child.parent_scope_held = true;
+    let (app, runs) = app(vec![parent, child], settings(), Arc::new(VaultNameLookup::default()));
+    let (status, _, preview) = json_response(app.clone(), request("POST", "/api/v1/system/prune/runs", Some(json!({"before":"9999"})))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["total_count"], 0);
+    assert_eq!(preview["runs"], json!([]));
+    let (status, _, body) = json_response(app, request("POST", "/api/v1/system/prune/runs", Some(json!({"dry_run":false,"before":"9999"})))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["deleted_count"], 0);
+    let remaining = runs.list("project-a").await.unwrap();
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.iter().any(|record| record.id == "child"));
+    // The store itself also refuses a direct delete of the protected child.
+    let error = runs.delete("project-a", "child").await.unwrap_err();
+    assert_eq!(error.status(), StatusCode::CONFLICT);
 }
 
 #[tokio::test]
 async fn prune_route_validates_duration_and_default_staleness() {
     let records = vec![record("recent", "project-a", RunStatus::Succeeded, 1, 10), record("old", "project-a", RunStatus::Succeeded, 25, 20)];
-    let (app, _) = app(records, settings(), Arc::new(VaultNameLookup::default()));
-    let (status, _, body) = json_response(app.clone(), request("POST", "/api/v1/system/prune/runs", Some(json!({})))).await;
+    let (validation_app, _) = app(records, settings(), Arc::new(VaultNameLookup::default()));
+    let (status, _, body) = json_response(validation_app.clone(), request("POST", "/api/v1/system/prune/runs", Some(json!({})))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["dry_run"], true);
     assert_eq!(body["total_count"], 1);
     assert_eq!(body["runs"][0]["run_id"], "old");
-    let (status, _, body) = json_response(app.clone(), request("POST", "/api/v1/system/prune/runs", Some(json!({"older_than":"7x"})))).await;
+    let (status, _, body) = json_response(validation_app.clone(), request("POST", "/api/v1/system/prune/runs", Some(json!({"older_than":"7x"})))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["errors"][0]["detail"], "invalid duration unit 'x' in '7x' (expected 'h' or 'd')");
     for (raw, expected) in [("", "empty duration string"), ("24", "invalid duration unit '4' in '24' (expected 'h' or 'd')"), ("-1d", "invalid digit found in string"), ("h", "cannot parse integer from empty string")] {
-        let (status, _, body) = json_response(app.clone(), request("POST", "/api/v1/system/prune/runs", Some(json!({"older_than":raw})))).await;
+        let (status, _, body) = json_response(validation_app.clone(), request("POST", "/api/v1/system/prune/runs", Some(json!({"older_than":raw})))).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["errors"][0]["detail"], expected);
     }
-    let (status, _, body) = json_response(app, request("POST", "/api/v1/system/prune/runs", Some(json!({"older_than":" 7d "})))).await;
+    // Trimming must not change semantics: " 7d " filters exactly like "7d", so the
+    // 1-hour-old run is excluded and the 25-hour-old run is also excluded by 7 days.
+    let week_old = record("week-old", "project-a", RunStatus::Succeeded, 24 * 8, 30);
+    let (filtered_app, _) = app(vec![record("recent", "project-a", RunStatus::Succeeded, 1, 10), week_old], settings(), Arc::new(VaultNameLookup::default()));
+    let (status, _, body) = json_response(filtered_app.clone(), request("POST", "/api/v1/system/prune/runs", Some(json!({"older_than":" 7d "})))).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["dry_run"], true);
+    assert_eq!(body["total_count"], 1);
+    assert_eq!(body["runs"][0]["run_id"], "week-old");
+    // Non-ASCII unit must be a 400, never a split_at char-boundary panic.
+    let (status, _, body) = json_response(filtered_app.clone(), request("POST", "/api/v1/system/prune/runs", Some(json!({"older_than":"7é"})))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["errors"][0]["detail"].as_str().unwrap().contains("invalid duration unit"));
+    // A duration whose subtraction from now overflows must be a 400, never a panic.
+    let (status, _, body) = json_response(filtered_app, request("POST", "/api/v1/system/prune/runs", Some(json!({"older_than":"100000000000d"})))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["errors"][0]["detail"], "duration is too large");
 }
 
 #[tokio::test]
@@ -386,10 +459,45 @@ async fn wrong_method_and_host_global_scope_are_enforced() {
     let (status, _, body) = response(app.clone(), request("GET", "/api/v1/system/prune/runs", None)).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert!(body.is_empty());
-    let mut restricted = request("GET", "/api/v1/settings", None);
-    restricted.headers_mut().insert("x-test-restricted", "1".parse().unwrap());
-    let (status, _, _) = response(app, restricted).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    for path in ["/api/v1/settings", "/api/v1/system/info", "/api/v1/system/integrations", "/api/v1/system/resources"] {
+        let mut restricted = request("GET", path, None);
+        restricted.headers_mut().insert("x-test-restricted", "1".parse().unwrap());
+        let (status, _, _) = response(app.clone(), restricted).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path} must reject a restricted principal");
+    }
+    let (status, _, _) = response(app, request("GET", "/api/v1/system/df?verbose=1", None)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn project_scoped_requests_require_x_scarlett_project() {
+    // U-2: missing header = typed 400, unknown project = 404, even when authenticated.
+    let (app, _) = app(Vec::new(), settings(), Arc::new(VaultNameLookup::default()));
+    let missing = Request::builder().method("GET").uri("/api/v1/system/df").header("authorization", "test").body(Body::empty()).unwrap();
+    let (status, _, body) = json_response(app.clone(), missing).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["errors"][0]["detail"].as_str().unwrap().contains("X-Scarlett-Project"));
+    let unknown = Request::builder().method("GET").uri("/api/v1/system/df").header("authorization", "test").header("x-scarlett-project", "project-z").body(Body::empty()).unwrap();
+    let (status, _, body) = json_response(app, unknown).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body["errors"][0]["detail"].as_str().unwrap().contains("not found"));
+}
+
+#[tokio::test]
+async fn info_route_uptime_measures_process_start_not_state_construction() {
+    let runs = Arc::new(SystemRunStore::new(Vec::new()));
+    let earlier = process_started_at() - std::time::Duration::from_secs(120);
+    let state = SystemState::new(
+        runs,
+        Arc::new(StaticSettings(settings())),
+        Arc::new(VaultNameLookup::default()),
+        Arc::new(ResourceSampler::new(Arc::new(TestResources { cpu_calls: std::sync::Mutex::new(0) }))),
+        Arc::new(TestAuthorization),
+        Arc::new(TestErrors),
+        earlier,
+    );
+    let body = system_info(&state, &AuthorizedScope(RequestScope { project_id: "project-a".to_owned(), host_global_allowed: true })).await.unwrap();
+    assert!(body.uptime_secs >= 120, "uptime must include time before this state was built, got {}", body.uptime_secs);
 }
 
 #[test]

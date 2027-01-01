@@ -35,6 +35,7 @@ mod tests;
 pub enum SystemError {
     Unauthorized(String),
     BadRequest(String),
+    NotFound(String),
     Store(String),
     Vault(String),
     Resources(String),
@@ -47,6 +48,7 @@ impl SystemError {
         match self {
             Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Store(_) | Self::Vault(_) | Self::Resources(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -59,6 +61,7 @@ impl fmt::Display for SystemError {
         match self {
             Self::Unauthorized(message)
             | Self::BadRequest(message)
+            | Self::NotFound(message)
             | Self::Store(message)
             | Self::Vault(message)
             | Self::Resources(message)
@@ -93,9 +96,17 @@ impl SystemState {
         resources: Arc<ResourceSampler>,
         authorization: Arc<dyn RequestAuthorization>,
         errors: Arc<dyn ErrorEncoder>,
+        started_at: Instant,
     ) -> Self {
-        Self { runs, settings, vault, resources, authorization, errors, started_at: Instant::now() }
+        Self { runs, settings, vault, resources, authorization, errors, started_at }
     }
+}
+
+/// Process start used for uptime reporting, captured once at server init rather than
+/// when each SystemState value is constructed.
+pub fn process_started_at() -> Instant {
+    static STARTED_AT: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+    *STARTED_AT
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,7 +251,9 @@ async fn resources_response(state: &SystemState, scope: &AuthorizedScope) -> Res
     scope.require_host_global()?;
     let settings = state.settings.settings();
     let storage_root = settings.server.storage.root;
-    let (managed_bytes, reclaimable_bytes) = state.resources.managed_usage(state.runs.as_ref(), scope.project_id(), &storage_root).await?;
+    // D7: fabro_managed_bytes/reclaimable are host-global across ALL projects (O2);
+    // only the per-project df endpoint (O4) and info counts (O1) are project-scoped.
+    let (managed_bytes, reclaimable_bytes) = state.resources.managed_usage(state.runs.as_ref(), &storage_root).await?;
     let sampler = state.resources.clone();
     tokio::task::spawn_blocking(move || sampler.sample(&storage_root, managed_bytes, reclaimable_bytes))
         .await
@@ -266,7 +279,15 @@ async fn get_system_df(
 }
 
 async fn disk_usage(store: &dyn RunStore, project_id: &str, verbose: bool) -> Result<DiskUsageResponse, SystemError> {
-    let mut records = store.list(project_id).await?;
+    summarize_disk_usage(store.list(project_id).await?, verbose)
+}
+
+/// Host-global disk usage across every project, used by the resources endpoint.
+pub async fn host_disk_usage(store: &dyn RunStore) -> Result<DiskUsageResponse, SystemError> {
+    summarize_disk_usage(store.list_all().await?, false)
+}
+
+fn summarize_disk_usage(mut records: Vec<RunRecord>, verbose: bool) -> Result<DiskUsageResponse, SystemError> {
     records.sort_by(|left, right| right.started_at.cmp(&left.started_at).then_with(|| right.id.cmp(&left.id)));
     let runs = records.iter().map(|record| {
         DiskUsageRunRow {

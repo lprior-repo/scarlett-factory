@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 
-use crate::api::fabro::system::{RunStore, SystemCpuResources, SystemDiskResources, SystemError, SystemMemoryResources, SystemResourcesResponse, disk_usage, saturating_i64};
+use crate::api::fabro::system::{RunStore, SystemCpuResources, SystemDiskResources, SystemError, SystemMemoryResources, SystemResourcesResponse, host_disk_usage, saturating_i64};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CpuSample {
@@ -86,10 +86,10 @@ pub struct ResourceSampler {
     host: Arc<dyn HostResources>,
     previous_cpu: Mutex<Option<(CpuSample, Instant)>>,
     storage_usage: tokio::sync::Mutex<Option<CachedStorageUsage>>,
+    cache_ttl: Duration,
 }
 
 struct CachedStorageUsage {
-    project_id: String,
     storage_root: String,
     sampled_at: Instant,
     managed_bytes: i64,
@@ -98,24 +98,29 @@ struct CachedStorageUsage {
 
 impl ResourceSampler {
     pub fn new(host: Arc<dyn HostResources>) -> Self {
-        Self { host, previous_cpu: Mutex::new(None), storage_usage: tokio::sync::Mutex::new(None) }
+        Self::with_cache_ttl(host, Duration::from_secs(60))
+    }
+
+    pub fn with_cache_ttl(host: Arc<dyn HostResources>, cache_ttl: Duration) -> Self {
+        Self { host, previous_cpu: Mutex::new(None), storage_usage: tokio::sync::Mutex::new(None), cache_ttl }
     }
 
     pub fn linux() -> Self {
         Self::new(Arc::new(LinuxResources))
     }
 
-    pub async fn managed_usage(&self, store: &dyn RunStore, project_id: &str, storage_root: &str) -> Result<(i64, i64), SystemError> {
+    /// Host-global managed/reclaimable bytes across ALL projects (contract D7).
+    /// The cache is keyed by storage root only, never by project.
+    pub async fn managed_usage(&self, store: &dyn RunStore, storage_root: &str) -> Result<(i64, i64), SystemError> {
         let mut cached = self.storage_usage.lock().await;
         if let Some(usage) = cached.as_ref().filter(|usage| {
-            usage.project_id == project_id && usage.storage_root == storage_root && usage.sampled_at.elapsed() < Duration::from_secs(60)
+            usage.storage_root == storage_root && usage.sampled_at.elapsed() < self.cache_ttl
         }) {
             return Ok((usage.managed_bytes, usage.reclaimable_bytes));
         }
-        let usage = disk_usage(store, project_id, false).await?;
+        let usage = host_disk_usage(store).await?;
         let managed = (usage.total_size_bytes, usage.total_reclaimable_bytes);
         *cached = Some(CachedStorageUsage {
-            project_id: project_id.to_owned(),
             storage_root: storage_root.to_owned(),
             sampled_at: Instant::now(),
             managed_bytes: managed.0,

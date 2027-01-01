@@ -71,6 +71,11 @@ pub struct RunRecord {
     pub deletion_protected: bool,
     pub has_children: bool,
     pub parent_running_or_halted: bool,
+    /// True when this run's PARENT holds a scope (acquiring/held/releasing) or has a
+    /// non-null sandbox_ref. The production adapter must populate this from the parent
+    /// row's scope state; retention.rs blocks deletion in that case even when the parent
+    /// itself has reached a terminal status.
+    pub parent_scope_held: bool,
     pub has_queued_or_running_step: bool,
     pub has_timer: bool,
     pub has_held_scope: bool,
@@ -93,6 +98,7 @@ impl RunRecord {
             deletion_protected: false,
             has_children: false,
             parent_running_or_halted: false,
+            parent_scope_held: false,
             has_queued_or_running_step: false,
             has_timer: false,
             has_held_scope: false,
@@ -114,6 +120,7 @@ impl RunRecord {
         self.deletion_protected
             || self.has_children
             || self.parent_running_or_halted
+            || self.parent_scope_held
             || self.has_queued_or_running_step
             || self.has_timer
             || self.has_held_scope
@@ -124,6 +131,8 @@ impl RunRecord {
 pub trait RunStore: Send + Sync {
     fn counts<'a>(&'a self, project_id: &'a str) -> Pin<Box<dyn Future<Output = Result<SystemRunCounts, SystemError>> + Send + 'a>>;
     fn list<'a>(&'a self, project_id: &'a str) -> Pin<Box<dyn Future<Output = Result<Vec<RunRecord>, SystemError>> + Send + 'a>>;
+    /// Host-global listing across ALL projects, for host-global accounting (O2 resources).
+    fn list_all<'a>(&'a self) -> Pin<Box<dyn Future<Output = Result<Vec<RunRecord>, SystemError>> + Send + 'a>>;
     fn delete<'a>(&'a self, project_id: &'a str, run_id: &'a str) -> Pin<Box<dyn Future<Output = Result<(), SystemError>> + Send + 'a>>;
 }
 
@@ -171,6 +180,13 @@ impl RunStore for SystemRunStore {
         Box::pin(async move { self.scoped_records(project_id) })
     }
 
+    fn list_all<'a>(&'a self) -> Pin<Box<dyn Future<Output = Result<Vec<RunRecord>, SystemError>> + Send + 'a>> {
+        Box::pin(async move {
+            let records = self.records.lock().map_err(|_| SystemError::Store("run store lock poisoned".to_owned()))?;
+            Ok(records.clone())
+        })
+    }
+
     fn delete<'a>(&'a self, project_id: &'a str, run_id: &'a str) -> Pin<Box<dyn Future<Output = Result<(), SystemError>> + Send + 'a>> {
         Box::pin(async move {
             let mut records = self.records.lock().map_err(|_| SystemError::Store("run store lock poisoned".to_owned()))?;
@@ -196,7 +212,8 @@ pub async fn plan_prune(store: &dyn RunStore, project_id: &str, request: &PruneR
         None => None,
     };
     if let Some(threshold) = threshold {
-        let cutoff = now - chrono::Duration::from_std(threshold).map_err(|_| SystemError::BadRequest("duration is too large".to_owned()))?;
+        let delta = chrono::Duration::from_std(threshold).map_err(|_| SystemError::BadRequest("duration is too large".to_owned()))?;
+        let cutoff = now.checked_sub_signed(delta).ok_or_else(|| SystemError::BadRequest("duration is too large".to_owned()))?;
         records.retain(|record| record.ended_at.or(record.started_at).is_some_and(|time| time < cutoff));
     }
     records.retain(|record| !record.status.is_active() && !record.deletion_blocked());
@@ -230,7 +247,10 @@ pub fn parse_system_duration(raw: &str) -> Result<Duration, SystemError> {
     if raw.is_empty() {
         return Err(SystemError::BadRequest("empty duration string".to_owned()));
     }
-    let (number, unit) = raw.split_at(raw.len().saturating_sub(1));
+    // Split before the final char at a UTF-8 char boundary so non-ASCII input is a
+    // normal 400 (invalid unit) instead of a split_at panic.
+    let split = raw.char_indices().last().map_or(0, |(index, _)| index);
+    let (number, unit) = raw.split_at(split);
     let amount = number.parse::<u64>().map_err(|error| SystemError::BadRequest(error.to_string()))?;
     let seconds = match unit {
         "h" => amount.checked_mul(60 * 60),
