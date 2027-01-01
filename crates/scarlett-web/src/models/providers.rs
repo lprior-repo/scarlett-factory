@@ -5,7 +5,7 @@ mod wire;
 
 use dioxus::prelude::*;
 
-use crate::ErrorNotice;
+use crate::shell::ErrorNotice;
 
 use editor::ProviderEditor;
 use feedback::{ConnectionNotice, ConnectionResult};

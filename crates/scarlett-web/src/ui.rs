@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::Route;
+use crate::routes::Route;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Icon {
@@ -217,5 +217,16 @@ pub(crate) fn SessionSharingPopover(share_url: String) -> Element {
                 }
             }
         }
+    }
+}
+
+pub(crate) fn parse_workflow_input(input: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(input).map_err(|error| format!("Invalid JSON input: {error}"))
+}
+
+pub(crate) fn form_text(event: &FormEvent, name: &str) -> Option<String> {
+    match event.get_first(name)? {
+        FormValue::Text(value) => Some(value),
+        FormValue::File(_) => None,
     }
 }

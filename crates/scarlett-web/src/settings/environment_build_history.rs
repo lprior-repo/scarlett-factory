@@ -3,8 +3,8 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 
 use crate::{
-    ErrorNotice,
     api::{self, ApiError},
+    shell::ErrorNotice,
 };
 
 const NO_BUILDS: &str = "no_builds";
