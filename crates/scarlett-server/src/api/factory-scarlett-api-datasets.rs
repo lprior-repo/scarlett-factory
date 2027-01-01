@@ -162,6 +162,9 @@ fn reject_unknown_fields(value: &Value, allowed: &[&str], headers: &HeaderMap) -
     ))
 }
 
+async fn dataset_tenant_exists(pool: &PgPool, dataset_id: &str, organization: Option<&str>, project: Option<&str>) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM scarlett_datasets WHERE id=$1 AND ($2::text IS NULL OR \"organizationId\"=$2) AND ($3::text IS NULL OR \"projectId\"=$3))").bind(dataset_id).bind(organization).bind(project).fetch_one(pool).await
+}
 async fn dataset_exists(pool: &PgPool, dataset_id: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM scarlett_datasets WHERE id=$1)")
         .bind(dataset_id)
@@ -440,13 +443,8 @@ pub(super) async fn handle(
             | ("POST", [_, "experiments", _, "finalize"])
             | ("DELETE", [_, "items", _, "purge"])
     ) || matches!((method.as_str(), segments.as_slice()), ("DELETE", [_, "items", item]) if *item != "batch");
-    if dataset_parent_precedes_body && let Some(id) = segments.first() {
-        match sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM scarlett_datasets WHERE id=$1)",
-        )
-        .bind(id)
-        .fetch_one(&storage.pool)
-        .await
+    if let Some(id) = segments.first().copied().filter(|id| *id != "cluster-failures") {
+        match dataset_tenant_exists(&storage.pool, id, query_value(&query, "organizationId").as_deref(), query_value(&query, "projectId").as_deref()).await
         {
             Ok(true) => {}
             Ok(false) => {
@@ -1330,11 +1328,7 @@ async fn item_history(
     match item_exists {
         Ok(true) => {}
         Ok(false) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error":format!("Item not found: {item_id}")}),
-                headers,
-            );
+            return native_json(StatusCode::OK, json!({"history":[]}), headers);
         }
         Err(_) => {
             return native_json(
@@ -1374,6 +1368,7 @@ async fn item_version(
             headers,
         );
     };
+    if !matches!(dataset_exists(pool, dataset_id).await, Ok(true)) { return dataset_not_found(headers); }
     match sqlx::query_scalar::<_, Value>("SELECT (SELECT jsonb_object_agg(key,value) FROM jsonb_each(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') WHERE value <> 'null'::jsonb OR key='input') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\") FROM scarlett_dataset_items i WHERE i.id=$1 AND i.\"datasetId\"=$2 AND i.\"datasetVersion\"<=$3 AND (i.\"validTo\" IS NULL OR i.\"validTo\">$3) AND NOT i.\"isDeleted\" ORDER BY i.\"datasetVersion\" DESC LIMIT 1").bind(item_id).bind(dataset_id).bind(version).fetch_optional(pool).await {
         Ok(Some(mut item)) => {
             redact_item_ownership(&mut item);

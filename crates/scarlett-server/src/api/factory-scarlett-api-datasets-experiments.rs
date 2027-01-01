@@ -774,6 +774,12 @@ pub(super) async fn experiments(
     }
     if method == Method::GET && segments.len() == 1 {
         let id = segments[0];
+        let organization = query_value(query, "organizationId");
+        let project = query_value(query, "projectId");
+        if organization.is_some() || project.is_some() {
+            let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM scarlett_experiments WHERE id=$1 AND ($2::text IS NULL OR \"organizationId\"=$2) AND ($3::text IS NULL OR \"projectId\"=$3))").bind(id).bind(&organization).bind(&project).fetch_one(pool).await.unwrap_or(false);
+            if !exists { return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Experiment not found: {id}")}), headers); }
+        }
         let sql =
             format!("SELECT {EXPERIMENT_JSON_PROJECTION} FROM scarlett_experiments e WHERE id=$1");
         return match sqlx::query_scalar::<_, Value>(&sql)
@@ -851,7 +857,7 @@ pub(super) async fn list_experiments(
     let target_type = query_value(query, "targetType");
     if target_type
         .as_deref()
-        .is_some_and(|value| !["agent", "workflow", "scorer", "processor"].contains(&value))
+        .is_some_and(|value| !["agent", "agent-controller", "workflow", "scorer", "processor"].contains(&value))
     {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -859,8 +865,9 @@ pub(super) async fn list_experiments(
             headers,
         );
     }
-    let raw_order_field = query_value(query, "orderBy[field]");
-    let raw_order_direction = query_value(query, "orderBy[direction]");
+    let raw_order_json = query_value(query, "orderBy").and_then(|v| serde_json::from_str::<Value>(&v).ok()).and_then(|v| v.get("field").and_then(Value::as_str).map(|f| (f.to_owned(), v.get("direction").and_then(Value::as_str).unwrap_or("ASC").to_owned())));
+    let raw_order_field = raw_order_json.as_ref().map(|(f, _)| f.clone()).or_else(|| query_value(query, "orderBy[field]"));
+    let raw_order_direction = raw_order_json.as_ref().map(|(_, d)| d.clone()).or_else(|| query_value(query, "orderBy[direction]"));
     if raw_order_field.is_some() != raw_order_direction.is_some() {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -935,6 +942,9 @@ pub(super) async fn update_experiment(
         Ok(parsed) => parsed,
         Err(response) => return response,
     };
+    if value.as_object().is_some_and(|obj| obj.keys().any(|k| !matches!(k.as_str(), "name" | "description" | "metadata"))) {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid request body","issues":[{"field":"name","message":"Unrecognized key"}]}), &headers);
+    }
     let updated = async {
         let mut transaction = pool.begin().await?;
         if !super::lock_dataset(&mut transaction, dataset_id).await? {
@@ -1038,6 +1048,7 @@ pub(super) async fn delete_experiment(
             }
         };
         if row.is_none() {
+            if organization.is_some() || project.is_some() { return Ok::<_, sqlx::Error>(true); }
             return Ok::<_, sqlx::Error>(false);
         }
         let has_jobs = sqlx::query_scalar::<_, bool>(
@@ -1423,7 +1434,7 @@ pub(super) async fn update_experiment_result(
             native_json(StatusCode::OK, result, &headers)
         }
         Ok(result_review::ReviewMutation::Missing) => native_json(
-            StatusCode::NOT_FOUND,
+            StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":format!("Experiment result not found: {result_id}")}),
             &headers,
         ),
