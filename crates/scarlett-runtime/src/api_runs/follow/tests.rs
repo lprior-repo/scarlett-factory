@@ -26,6 +26,7 @@ struct Inner {
     exists: Mutex<bool>,
     fail_reads: Mutex<bool>,
     wake: Arc<Notify>,
+    subscription_dropped: Arc<Notify>,
 }
 
 impl Memory {
@@ -39,6 +40,7 @@ impl Memory {
                 exists: Mutex::new(true),
                 fail_reads: Mutex::new(false),
                 wake: Arc::new(Notify::new()),
+                subscription_dropped: Arc::new(Notify::new()),
             }),
         }
     }
@@ -92,6 +94,7 @@ impl EventSource for Memory {
         }
         Ok(Watch {
             wake: Arc::clone(&self.inner.wake),
+            dropped: Arc::clone(&self.inner.subscription_dropped),
         })
     }
 
@@ -131,6 +134,13 @@ impl EventSource for Memory {
 
 struct Watch {
     wake: Arc<Notify>,
+    dropped: Arc<Notify>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.dropped.notify_one();
+    }
 }
 
 impl EventSubscription for Watch {
@@ -218,7 +228,7 @@ async fn slow_reader_is_disconnected_with_a_retryable_error() {
     let source = Memory::new(run());
     source.running();
     source.records(8);
-    let mut following = follow(source, run(), FollowFrom::After(0), config())
+    let mut following = follow(source.clone(), run(), FollowFrom::After(0), config())
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -230,6 +240,29 @@ async fn slow_reader_is_disconnected_with_a_retryable_error() {
     let result = tokio::time::timeout(Duration::from_secs(1), following.next()).await;
     assert_eq!(result.unwrap(), Err(FollowEnd::SlowReader));
     assert!(FollowEnd::SlowReader.retryable());
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        source.inner.subscription_dropped.notified(),
+    )
+    .await
+    .expect("slow-reader termination must drop the producer subscription");
+}
+
+#[tokio::test]
+async fn client_disconnect_drops_the_producer_subscription() {
+    let source = Memory::new(run());
+    source.running();
+    source.records(2);
+    let following = follow(source.clone(), run(), FollowFrom::After(0), config())
+        .await
+        .unwrap();
+    drop(following);
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        source.inner.subscription_dropped.notified(),
+    )
+    .await
+    .expect("dropping Following must cancel the producer and drop its subscription");
 }
 
 #[tokio::test]

@@ -9,8 +9,6 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use super::RunStatus;
-
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +17,26 @@ pub const DEFAULT_BUFFER: usize = 256;
 pub const DEFAULT_BATCH: usize = 256;
 pub const DEFAULT_POLL: Duration = Duration::from_secs(1);
 pub const DEFAULT_STALL: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FailureReason {
+    WorkflowError,
+    Cancelled,
+    Terminated,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RunStatus {
+    Running,
+    Succeeded,
+    Failed(FailureReason),
+}
+
+impl RunStatus {
+    pub fn is_terminal(self) -> bool {
+        !matches!(self, Self::Running)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemBody {
@@ -303,6 +321,7 @@ where
     }
 
     async fn drive(&mut self, mut cursor: u64) -> Result<(), FollowEnd> {
+        let mut terminal_seen_without_item = 0u32;
         loop {
             let page = match self.pending.take() {
                 Some(page) => page,
@@ -318,11 +337,23 @@ where
                 }
             }
             if page.has_more {
+                terminal_seen_without_item = 0;
                 continue;
             }
             if page.status.is_terminal() && cursor >= page.head {
-                return Ok(());
+                terminal_seen_without_item += 1;
+                if terminal_seen_without_item >= 3 {
+                    return Err(FollowEnd::Source(format!(
+                        "run reached terminal status but terminal item never arrived (cursor {cursor}, head {})",
+                        page.head
+                    )));
+                }
+                if let Step::Finished = self.wait().await? {
+                    return Ok(());
+                }
+                continue;
             }
+            terminal_seen_without_item = 0;
             if let Step::Finished = self.wait().await? {
                 return Ok(());
             }

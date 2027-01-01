@@ -3,6 +3,7 @@ mod alias;
 mod follow;
 mod legacy;
 mod manage;
+mod pg_source;
 mod status;
 mod store;
 mod timing;
@@ -19,6 +20,7 @@ pub use follow::{
     FollowConfig, FollowEnd, FollowFrom, Following, ItemBody, STREAM_PAGE_MAX, SourceError,
     StreamItem, follow, read_page,
 };
+pub use pg_source::PgEventSource;
 pub use legacy::{Action, apply};
 pub use manage::{
     Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,

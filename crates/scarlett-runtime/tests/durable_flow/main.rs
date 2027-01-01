@@ -116,6 +116,7 @@ mod recovery;
 mod remote_ack;
 mod renew_fences;
 mod repeat;
+mod run_stream;
 mod reserve_handoff;
 mod recovery_scenarios;
 mod residual_timer;
