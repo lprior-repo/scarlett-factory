@@ -1,5 +1,6 @@
 mod answer;
 mod calculation;
+mod control;
 mod diagnostic;
 mod fence;
 mod hold;
@@ -10,14 +11,17 @@ mod suspend;
 
 pub use super::visualization::preview_with_diagnostics;
 pub use answer::{answer_execution, answer_execution_in};
-pub use hold::{Discarded, HoldChange, HoldReason, discard, hold, holds, release};
 pub use calculation::PreparedCalculation;
+pub use control::{ControlQuestion, ControlSnapshot, control_snapshot, control_snapshot_in};
 pub use diagnostic::SourceDiagnostic;
+pub use hold::{Discarded, HoldChange, HoldReason, discard, hold, holds, release};
 pub use restart::{Restarted, Stop, restart};
 pub use start::{
     begin_yaml, begin_yaml_with_id, start_calculation, start_yaml, start_yaml_with_id,
 };
-pub use suspend::{Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions};
+pub use suspend::{
+    Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions,
+};
 
 use submission::{Submission, persist_submission, persist_submission_in};
 
@@ -295,12 +299,7 @@ fn check_frame(
     }
 }
 
-fn check_totals(
-    logged: usize,
-    length: i64,
-    total: usize,
-    bytes: i64,
-) -> Result<(), sqlx::Error> {
+fn check_totals(logged: usize, length: i64, total: usize, bytes: i64) -> Result<(), sqlx::Error> {
     let records = usize::try_from(length).map_err(|_| invalid("incomplete flow history"))?;
     let size = usize::try_from(bytes).map_err(|_| invalid("incomplete flow history"))?;
     if logged == records && total == size {
@@ -330,7 +329,8 @@ fn check_first_record(log: &[Record], execution: i32) -> Result<(), sqlx::Error>
     Ok(())
 }
 
-type Frames<'a> = futures_util::stream::BoxStream<'a, Result<(i64, i32, Option<Vec<u8>>), sqlx::Error>>;
+type Frames<'a> =
+    futures_util::stream::BoxStream<'a, Result<(i64, i32, Option<Vec<u8>>), sqlx::Error>>;
 
 async fn collect_log(
     frames: &mut Frames<'_>,
@@ -367,16 +367,16 @@ async fn past_totals(
     execution: i32,
 ) -> Result<(i64, i64), sqlx::Error> {
     sqlx::query_as::<_, (i64, i64)>(
-            "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
+        "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
              FROM flow.record t JOIN flow.run r USING (run_id)
              WHERE r.run_id=$1 AND r.project_id=$2 AND t.execution=$3 AND t.execution<r.execution
              GROUP BY t.execution",
-        )
-        .bind(run)
-        .bind(project)
-        .bind(execution)
-        .fetch_one(pool)
-        .await
+    )
+    .bind(run)
+    .bind(project)
+    .bind(execution)
+    .fetch_one(pool)
+    .await
 }
 
 type LogHeader = (Vec<u8>, i32, i64, i64, String);
@@ -389,23 +389,23 @@ async fn log_header(
 ) -> Result<Option<LogHeader>, sqlx::Error> {
     let max_workflow_bytes = max_workflow_bytes_i32()?;
     let max_execution = max_execution_i32()?;
-        sqlx::query_as::<_, (Vec<u8>, i32, i64, i64, String)>(
-            "SELECT g.body, r.execution, r.next_seq, r.log_bytes, r.status
+    sqlx::query_as::<_, (Vec<u8>, i32, i64, i64, String)>(
+        "SELECT g.body, r.execution, r.next_seq, r.log_bytes, r.status
          FROM flow.run r
          JOIN flow.graph g ON g.digest = r.graph_digest AND sha256(g.body) = g.digest
          JOIN flow.shard s ON r.shard = s.shard AND s.engine_version = r.engine_version
          WHERE r.run_id = $1 AND r.project_id = $2 AND r.engine_version = $3
            AND (NOT $4 OR r.status = 'running') AND r.status <> 'halted'
            AND octet_length(g.body) <= $5 AND r.execution BETWEEN 0 AND $6",
-        )
-        .bind(run)
-        .bind(project)
-        .bind(ENGINE_VERSION)
-        .bind(running_only)
-        .bind(max_workflow_bytes)
-        .bind(max_execution - 1)
-        .fetch_optional(pool)
-        .await
+    )
+    .bind(run)
+    .bind(project)
+    .bind(ENGINE_VERSION)
+    .bind(running_only)
+    .bind(max_workflow_bytes)
+    .bind(max_execution - 1)
+    .fetch_optional(pool)
+    .await
 }
 
 pub(super) async fn read_log(

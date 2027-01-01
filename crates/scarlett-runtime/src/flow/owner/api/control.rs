@@ -1,0 +1,128 @@
+use super::{ENGINE_VERSION, PgPool, Postgres, Transaction, Uuid, store};
+use crate::flow::steps::Job;
+use crate::flow::store::codec;
+use crate::flow::store::types::StepKey;
+
+use super::hold::HoldReason;
+
+#[derive(Clone, Debug)]
+pub struct ControlQuestion {
+    pub key: StepKey,
+    pub node: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ControlSnapshot {
+    pub status: String,
+    pub execution: i32,
+    pub next_seq: i64,
+    pub holds: Vec<HoldReason>,
+    pub questions: Vec<ControlQuestion>,
+}
+
+pub async fn control_snapshot(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+) -> Result<Option<ControlSnapshot>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let snapshot = control_snapshot_in(&mut tx, project, run).await?;
+    tx.commit().await?;
+    Ok(snapshot)
+}
+
+pub async fn control_snapshot_in(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+) -> Result<Option<ControlSnapshot>, sqlx::Error> {
+    let row = sqlx::query_as::<_, (String, i32, i64)>(
+        "SELECT status, execution, next_seq FROM flow.run
+         WHERE project_id = $1 AND run_id = $2 AND engine_version = $3 FOR NO KEY UPDATE",
+    )
+    .bind(project)
+    .bind(run)
+    .bind(ENGINE_VERSION)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((status, execution, next_seq)) = row else {
+        return Ok(None);
+    };
+    let holds = sqlx::query_scalar::<_, String>(
+        "SELECT reason FROM flow.hold h JOIN flow.run r USING (run_id)
+         WHERE r.project_id = $1 AND r.run_id = $2 AND h.reason <> 'ancestor' ORDER BY h.reason",
+    )
+    .bind(project)
+    .bind(run)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .filter_map(|reason| HoldReason::parse(&reason))
+    .collect::<Vec<_>>();
+    let questions = pending_questions(tx, project, run, execution).await?;
+    Ok(Some(ControlSnapshot {
+        status,
+        execution,
+        next_seq,
+        holds,
+        questions,
+    }))
+}
+
+async fn pending_questions(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+    execution: i32,
+) -> Result<Vec<ControlQuestion>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT s.firing, s.attempt, s.body FROM flow.step s
+         JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution AND r.shard = s.shard
+         WHERE r.project_id = $1 AND r.run_id = $2 AND r.execution = $3
+           AND r.engine_version = $4 AND r.status = 'running'
+           AND s.queue = 'wait' AND s.state = 'queued' AND s.signal IS NULL
+           AND s.claimed_by IS NULL AND s.claim_until IS NULL AND s.local_lease IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM flow.timer t WHERE t.run_id = s.run_id AND t.execution = s.execution
+                 AND t.firing = s.firing AND t.attempt = s.attempt
+                 AND t.kind IN ('timeout', 'cancel_grace') AND t.due_at <= clock_timestamp()
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM flow.inbox m WHERE m.run_id = s.run_id AND (
+                   m.dedupe_key = concat('control:', s.execution, ':', s.firing, ':', s.attempt)
+                   OR (m.applied_at IS NULL AND m.dedupe_key = concat('external:cancel:', s.execution))
+               )
+           )
+         ORDER BY s.firing, s.attempt",
+    )
+    .bind(project)
+    .bind(run)
+    .bind(execution)
+    .bind(ENGINE_VERSION)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut questions = Vec::new();
+    for row in rows {
+        let bytes: Vec<u8> = row.try_get("body")?;
+        let job: Job = serde_json::from_str(&codec::unpack(&bytes)?)
+            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+        if job.kind != "ask" {
+            continue;
+        }
+        let Some(text) = job.config.get("question").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        questions.push(ControlQuestion {
+            key: StepKey {
+                run_id: run,
+                execution,
+                firing: row.try_get("firing")?,
+                attempt: row.try_get("attempt")?,
+            },
+            node: job.node,
+            text: text.to_owned(),
+        });
+    }
+    Ok(questions)
+}
