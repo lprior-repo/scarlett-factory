@@ -1,0 +1,160 @@
+use dioxus::prelude::*;
+
+use super::super::ui::{ErrorMessage, Field, LoadingState, PRIMARY_BUTTON_CLASS, Spinner};
+use super::super::{InstallScreen, RouteMetadata, STEPS};
+
+#[component]
+pub fn InstallLayout(
+    screen: InstallScreen,
+    session: Option<super::super::model::Session>,
+    children: Element,
+) -> Element {
+    rsx! {
+        main { class: "install-root", "data-testid": "install-layout",
+            div { class: "install-column",
+                header { class: "install-brand", strong { "Scarlett" }, span { "Install" } }
+                if screen != InstallScreen::Welcome {
+                    Stepper { screen: screen, session: session }
+                }
+                div { class: "install-content", {children} }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn Stepper(screen: InstallScreen, session: Option<super::super::model::Session>) -> Element {
+    let current = metadata(screen).step.map(|step| step - 1).unwrap_or(0);
+    let completed = session
+        .as_ref()
+        .map(|session| session.completed_steps.clone())
+        .unwrap_or_default();
+    rsx! {
+        nav { class: "install-stepper", aria_label: "Install progress",
+            div { class: "install-stepper-mobile",
+                "Step {current + 1} of 6 · {STEPS[current].0}"
+            }
+            ol { class: "install-stepper-desktop",
+                for (index, (label, _, path)) in STEPS.iter().enumerate() {
+                    li { key: "{path}",
+                        a { href: "{path}", aria_current: if index == current { "step" } else { "false" },
+                            if completed.iter().any(|step| step.as_str() == step_name(index)) { "✓ " }
+                            "{label}"
+                        }
+                    }
+                }
+            }
+            div { class: "install-progress", aria_hidden: "true",
+                span { style: "width:{((current + 1) * 100 / 6)}%" }
+            }
+        }
+    }
+}
+
+fn step_name(index: usize) -> &'static str {
+    [
+        "server",
+        "object_store",
+        "sandbox",
+        "llm",
+        "github",
+        "review",
+    ][index]
+}
+
+#[component]
+pub fn StepPanel(
+    test_id: String,
+    heading: String,
+    description: String,
+    back: Option<&'static str>,
+    submitting: bool,
+    submitting_label: String,
+    submit_label: String,
+    error: Option<String>,
+    on_submit: EventHandler<()>,
+    secondary: Option<Element>,
+    children: Element,
+) -> Element {
+    rsx! {
+        section { "data-testid": test_id,
+            h1 { class: "install-heading", "{heading}" }
+            p { class: "install-description", "{description}" }
+            form {
+                class: "install-form",
+                onsubmit: move |event| {
+                    event.prevent_default();
+                    on_submit.call(());
+                },
+                {children}
+                if let Some(error) = error { ErrorMessage { message: error } }
+                div { class: "install-actions",
+                    if let Some(back) = back { a { class: "install-back", href: back, "Back" } }
+                    div { class: "install-action-group",
+                        {secondary}
+                        button { class: PRIMARY_BUTTON_CLASS, r#type: "submit", disabled: submitting,
+                            if submitting { Spinner {} }
+                            if submitting { "{submitting_label}" } else { "{submit_label}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn TokenEntryScreen(
+    manual_token: String,
+    error: Option<String>,
+    on_change: EventHandler<String>,
+    on_submit: EventHandler<()>,
+) -> Element {
+    rsx! {
+        InstallLayout { screen: InstallScreen::Welcome, session: None,
+            section { "data-testid": "install-token-gate",
+                h1 { "Finish configuring this Scarlett server" }
+                p { class: "install-description", "Find the one-time install token in your terminal, Docker logs, or platform log viewer, then paste it here to continue." }
+                form { class: "install-form", onsubmit: move |event| { event.prevent_default(); on_submit.call(()); },
+                    Field { label: "Install token",
+                        super::super::ui::PasswordInput {
+                            name: "install_token",
+                            value: manual_token,
+                            aria_label: "Install token",
+                            placeholder: "Paste install token",
+                            on_change: on_change,
+                        }
+                    }
+                    if let Some(error) = error { ErrorMessage { message: error } }
+                    button { class: PRIMARY_BUTTON_CLASS, r#type: "submit", "Continue" }
+                }
+                section {
+                    h2 { "Where to find it" }
+                    dl { class: "install-summary",
+                        div { dt { "Local" }, dd { "Output of scarlett server start" } }
+                        div { dt { "Docker" }, dd { code { "docker logs <container>" } } }
+                        div { dt { "Hosted" }, dd { "Your platform's log viewer or journalctl" } }
+                    }
+                }
+                footer { "Install mode is temporary and only available until setup completes." }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn SessionLoading(test_id: String) -> Element {
+    rsx! {
+        InstallLayout { screen: InstallScreen::Welcome, session: None,
+            section { "data-testid": test_id, LoadingState {} }
+        }
+    }
+}
+
+pub fn metadata(screen: InstallScreen) -> RouteMetadata {
+    super::super::ROUTES
+        .iter()
+        .copied()
+        .find(|route| route.screen == screen)
+        .expect("all screens have route metadata")
+}
