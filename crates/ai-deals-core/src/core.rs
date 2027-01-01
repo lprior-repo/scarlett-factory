@@ -1797,7 +1797,7 @@ mod tests {
         let usage = Usage {
             prompt: Tokens::new(1_000_000),
             completion: Tokens::new(1_000_000),
-            charged: Some(Spend::new(20_101)),
+            charged: Some(Spend::new(50_101)),
         };
         let out = run(
             &mut c,
@@ -1838,7 +1838,7 @@ mod tests {
             ["s1", "s2"]
         );
         let fine = Usage {
-            charged: Some(Spend::new(20_100)),
+            charged: Some(Spend::new(50_100)),
             ..usage
         };
         run(
@@ -1918,7 +1918,7 @@ mod tests {
             ModelId::try_from("best").unwrap(),
             Score::try_from(55.0).unwrap(),
             now,
-            &[offer("s1", 20_000), offer("s2", 20_001)],
+            &[offer("s1", 50_000), offer("s2", 50_001)],
             &Speeds::new(),
             now,
         )
@@ -2133,8 +2133,8 @@ mod tests {
                 },
             )
         };
-        assert!(charge(&mut c, 1, 20_000).is_empty());
-        assert_eq!(target(&charge(&mut c, 2, 20_001)), ["over:glm-5.4"]);
+        assert!(charge(&mut c, 1, 50_000).is_empty());
+        assert_eq!(target(&charge(&mut c, 2, 50_001)), ["over:glm-5.4"]);
         assert!(c.is_ejected(&glm, T0));
         run(&mut c, T0, Input::Books(beat(&[("glm-5.4", 37.2)])));
         assert!(c.is_ejected(&glm, T0));
@@ -2327,12 +2327,12 @@ mod tests {
                 Score::try_from(23.91).unwrap(),
                 vec![
                     market("claude-fable-5.2", 61.62, price),
-                    market("claude-opus-5.5", 55.13, 20_000),
-                    market("gpt-6-luna", 24.38, 500),
+                    market("claude-opus-5.5", 55.13, 48_000),
+                    market("gpt-6-luna", 24.38, 100),
                 ],
             ))
         };
-        run(&mut c, T0, price_book(20_000));
+        run(&mut c, T0, price_book(50_000));
         assert_eq!(
             target(&run(&mut c, T0, arrive(1, "a", Lane::Auto))),
             ["1:claude-fable-5.2"]
@@ -2353,11 +2353,60 @@ mod tests {
                 usage: None,
             },
         );
-        run(&mut c, T0, price_book(20_001));
+        run(&mut c, T0, price_book(50_001));
         assert_eq!(
             target(&run(&mut c, T0, arrive(2, "a", Lane::Auto))),
             ["2:claude-opus-5.5"]
         );
+    }
+
+    #[test]
+    fn failover_walks_value_ranked_models_above_aa_floor_within_five_cent_cap() {
+        let mut c = Core::default();
+        let market = |id, score, output| {
+            Market::new(
+                ModelId::try_from(id).unwrap(),
+                Score::try_from(score).unwrap(),
+                T0,
+                &[offer("inferhub", output)],
+                &Speeds::new(),
+                T0,
+            )
+            .unwrap()
+        };
+        run(
+            &mut c,
+            T0,
+            Input::Books(Heartbeat::new(
+                T0,
+                Score::try_from(23.9).unwrap(),
+                vec![
+                    market("model-a", 26.92, 100),
+                    market("model-b", 33.5, 20_954),
+                    market("model-c", 36.7, 45_560),
+                    market("model-d", 27.8, 50_000),
+                    market("over-cap", 60.0, 50_001),
+                    market("cheap-dumb", 24.9, 100),
+                    market("at-floor", 25.0, 100),
+                ],
+            )),
+        );
+        assert_eq!(
+            target(&run(&mut c, T0, arrive(1, "a", Lane::Auto))),
+            ["1:model-a"]
+        );
+        for expected in ["model-b", "model-c", "model-d", "RTX 5090"] {
+            let out = run(
+                &mut c,
+                T0,
+                Input::Failed {
+                    id: RequestId::new(1),
+                    cause: Cause::Status(400),
+                    seller: None,
+                },
+            );
+            assert_eq!(target(&out), [format!("1:{expected}")]);
+        }
     }
 
     #[test]

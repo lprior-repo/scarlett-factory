@@ -238,7 +238,7 @@ pub fn wanted_targets<'a>(
                 DomainScore::try_from(s.score).ok()?,
             ))
         })
-        .filter(|(_, s)| *s > local)
+        .filter(|(_, s)| s.qualifies(local))
         .collect()
 }
 
@@ -493,6 +493,21 @@ mod tests {
             wanted_targets(&b, local, [opus]),
             vec![(ModelId::try_from(opus)?, DomainScore::try_from(44.2)?)],
             "a catalog model outside the pinned list is still a target"
+        );
+        for (id, score) in [("below-floor", 24.99), ("at-floor", 25.0)] {
+            b.scores.insert(slug(id), entry(score, "Max", id, "Test"));
+            assert!(wanted_targets(&b, local, [id]).is_empty());
+        }
+        b.scores.insert(
+            slug("above-floor"),
+            entry(25.01, "Max", "above-floor", "Test"),
+        );
+        assert_eq!(
+            wanted_targets(&b, local, ["above-floor"]),
+            vec![(
+                ModelId::try_from("above-floor")?,
+                DomainScore::try_from(25.01)?
+            )]
         );
         Ok(())
     }

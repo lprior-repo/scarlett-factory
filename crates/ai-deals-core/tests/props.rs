@@ -1,5 +1,8 @@
 use ai_deals_core::{
-    book::{Heartbeat, MAX_SELLERS, Market, Offer, Pick, Route, Seller, Speeds, TTL_MS, speeds},
+    book::{
+        Heartbeat, MAX_SELLERS, Market, Offer, Pick, Route, Seller, Speeds, TTL_MS, ValueRank,
+        speeds,
+    },
     core::{
         Arrival, Attempt, Cause, Core, Dispatch, Effect, Input, Lane, MAX_TRIED, MIN_ROOM, REPLY,
         Refusal, TEMPLATE_MARGIN, Usage, WINDOW, reply_budget,
@@ -12,7 +15,10 @@ use ai_deals_core::{
 };
 use proptest::{collection, option::of, prelude::*};
 use serde_json::{Map, Number, Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, VecDeque},
+};
 
 const BASE: i64 = 1_000_000;
 
@@ -35,7 +41,7 @@ fn seller_id() -> impl Strategy<Value = SellerId> {
 fn price() -> impl Strategy<Value = Option<Number>> {
     prop_oneof![
         Just(None),
-        (0..20_000u64).prop_map(|n| Some(Number::from(n))),
+        (0..CAP.get()).prop_map(|n| Some(Number::from(n))),
         any::<u64>().prop_map(|n| Some(Number::from(n))),
         (0.0f64..999_999.0f64).prop_map(|f| Some(Number::from_f64(f).unwrap())),
     ]
@@ -403,23 +409,25 @@ fn rank_le(a: &Seller, b: &Seller) -> bool {
 }
 
 fn hb_le(a: &Market, b: &Market) -> bool {
-    if a.score != b.score {
-        return a.score > b.score;
-    }
-    let ta = a.sellers.first().and_then(|s| s.tps);
-    let tb = b.sellers.first().and_then(|s| s.tps);
-    match (ta, tb) {
-        (Some(x), Some(y)) if x != y => return x > y,
-        (None, Some(_)) => return false,
-        (Some(_), None) => return true,
-        _ => {}
-    }
-    let ca = a.sellers.iter().map(|s| s.output).min();
-    let cb = b.sellers.iter().map(|s| s.output).min();
-    if ca != cb {
-        return ca <= cb;
-    }
-    a.model <= b.model
+    let a_route = a.route(None).unwrap();
+    let b_route = b.route(None).unwrap();
+    let (a_speed, a_min_price) = a.reach(&a_route);
+    let (b_speed, b_min_price) = b.reach(&b_route);
+    (
+        Reverse(ValueRank::of(a.score, a_route.output)),
+        Reverse(a_speed),
+        a_route.output,
+        a_min_price,
+        &a.model,
+    )
+        .cmp(&(
+            Reverse(ValueRank::of(b.score, b_route.output)),
+            Reverse(b_speed),
+            b_route.output,
+            b_min_price,
+            &b.model,
+        ))
+        .is_le()
 }
 
 proptest! {
@@ -660,7 +668,7 @@ proptest! {
         let at = Millis::new(BASE);
         let beat = Heartbeat::new(at, local, markets);
         for market in beat.markets() {
-            prop_assert!(market.score > local);
+            prop_assert!(market.score.qualifies(local));
             prop_assert!(!market.sellers.is_empty());
         }
         for window in beat.markets().windows(2) {
