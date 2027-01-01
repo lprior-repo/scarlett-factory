@@ -74,6 +74,7 @@ mod owner_review;
 mod owner_roots;
 mod owner_routing;
 mod owner_sandbox;
+mod owner_scope_failure;
 mod owner_shadow;
 mod owner_snapshot;
 mod owner_timing;

@@ -187,25 +187,20 @@ impl<P: Policy> Turn<'_, P> {
             .scopes
             .retain(|row| row.id != id || row.state != "acquiring");
         active.spaces.remove(&scope.get());
-        let mut idx = 0usize;
-        while idx < self.pending.len() {
-            let command = self.pending[idx].clone();
-            idx += 1;
+        let (stranded, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|command| matches!(command, Command::Start { scope: pending, .. } if *pending == scope));
+        self.pending = kept;
+        for command in stranded {
             if let Command::Start {
-                firing,
-                attempt,
-                scope: pending,
-                ..
+                firing, attempt, ..
             } = command
             {
-                if pending == scope {
-                    self.replies.push_back(Event::Finished {
-                        firing,
-                        attempt,
-                        outcome: steps::failure("scope_failed"),
-                    });
-                    self.pending.retain(|command| !matches!(command, Command::Start { scope: pending, .. } if *pending == scope));
-                }
+                self.replies.push_back(Event::Finished {
+                    firing,
+                    attempt,
+                    outcome: steps::failure("scope_failed"),
+                });
             }
         }
         Ok(())
