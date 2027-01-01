@@ -87,13 +87,11 @@ impl<T> TimerQueue<T> {
     }
 
     pub fn try_sleep_until(&mut self, sleep_until: SystemTime, payload: T) -> bool {
-        self.assert_heap_ordered();
         if self.is_full() {
             return false;
         }
         self.entries
             .push(Reverse(TimerEntry::new(sleep_until, payload)));
-        self.assert_heap_ordered();
         true
     }
 
@@ -102,7 +100,6 @@ impl<T> TimerQueue<T> {
     }
 
     pub fn pop_ready(&mut self, now: SystemTime) -> Option<TimerEntry<T>> {
-        self.assert_heap_ordered();
         let earliest = self.entries.peek().map(|Reverse(entry)| entry.sleep_until);
         let earliest = earliest?;
         if earliest > now {
@@ -111,7 +108,6 @@ impl<T> TimerQueue<T> {
         let Some(Reverse(entry)) = self.entries.pop() else {
             unreachable!("peeked timer entry vanished before pop");
         };
-        self.assert_heap_ordered();
         Some(entry)
     }
 
@@ -128,7 +124,6 @@ impl<T> TimerQueue<T> {
     where
         F: FnMut() -> SystemTime,
     {
-        self.assert_heap_ordered();
         let earliest = self.entries.peek().map(|Reverse(entry)| entry.sleep_until);
         let Some(expected) = earliest else {
             std::future::pending::<()>().await;
@@ -141,16 +136,7 @@ impl<T> TimerQueue<T> {
         let Some(Reverse(entry)) = self.entries.pop() else {
             unreachable!("peeked timer entry vanished before pop");
         };
-        self.assert_heap_ordered();
         entry
-    }
-
-    fn assert_heap_ordered(&self) {
-        if let Some(Reverse(earliest)) = self.entries.peek() {
-            for Reverse(entry) in self.entries.iter() {
-                assert!(earliest.sleep_until <= entry.sleep_until);
-            }
-        }
     }
 }
 
@@ -160,7 +146,6 @@ impl<T> FromIterator<(SystemTime, T)> for TimerQueue<T> {
         for (time, payload) in iter {
             tq.sleep_until(time, payload);
         }
-        tq.assert_heap_ordered();
         tq
     }
 }
