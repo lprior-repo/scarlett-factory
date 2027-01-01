@@ -34,6 +34,8 @@ const STEP_IDS: [&str; 9] = [
     "processor:scarlettcode-account-start-notice",
 ];
 
+const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
@@ -42,6 +44,12 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
     let router = crate::units::test_app(storage);
     Ok((db, pool, router))
 }
@@ -55,6 +63,7 @@ async fn post(router: &Router, path: &str) -> TestResult<Value> {
                 .uri(path)
                 .header("host", "localhost")
                 .header("origin", "http://localhost")
+                .header("x-scarlett-project", PROJECT)
                 .header("content-type", "application/json")
                 .body(Body::from("{}"))?,
         )
@@ -126,7 +135,7 @@ async fn seed_active_run(pool: &PgPool, run_id: &str, status: &str, native: bool
             workflow_name: WORKFLOW,
             run_id,
             resource_id: None,
-                project_id: None,
+                project_id: Some(PROJECT),
             thread_id: None,
             header: &header,
             steps: &steps,
@@ -161,7 +170,7 @@ async fn seed_broken_running_run(pool: &PgPool, run_id: &str) -> TestResult {
             workflow_name: WORKFLOW,
             run_id,
             resource_id: None,
-                project_id: None,
+                project_id: Some(PROJECT),
             thread_id: None,
             header: &header,
             steps: &steps,

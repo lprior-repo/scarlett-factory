@@ -83,6 +83,11 @@ pub(in crate::units) async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::observability_store::install(&pool).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ('11111111-1111-1111-1111-111111111111'::uuid, 'org', 'test', '11111111-1111-1111-1111-111111111111') ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(&pool)
+    .await?;
     Ok(Fixture { _db: db, pool, url })
 }
 

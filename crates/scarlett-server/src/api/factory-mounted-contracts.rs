@@ -58,7 +58,8 @@ async fn raw(
         .method(method)
         .uri(path)
         .header(header::HOST, host)
-        .header(header::ORIGIN, format!("http://{host}"));
+        .header(header::ORIGIN, format!("http://{host}"))
+        .header("x-scarlett-project", "11111111-1111-1111-1111-111111111111");
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");
