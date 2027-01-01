@@ -1,0 +1,177 @@
+name: verified-change
+finish: report
+nodes:
+  preflight:
+    step: process
+    config:
+      command: 'test -z "$(git status --porcelain)" && test "$(git rev-parse HEAD)" = "$BASE" && printf %s "$BASE"'
+      env: {BASE: '${{ params.base }}'}
+    next: {to: spec_gate, when: "full_success() && len(output.stdout) == 40"}
+  spec_gate:
+    step: process
+    config: {command: "sha256sum SPEC.md | cut -d' ' -f1"}
+    next: {to: spec_review, when: "full_success() && len(trim(output.stdout)) == 64"}
+  spec_review:
+    step: ask
+    config: {question: 'Confirm reviewed specification digest', prompt: '${{ trim(input.stdout) }}'}
+    next: {to: freeze, when: "full_success() && output == trim(nodes.spec_gate.output.stdout)"}
+  freeze:
+    step: noop
+    config: {spec: '${{ input }}'}
+    next: implement
+  implement:
+    step: process
+    config:
+      env:
+        SPEC: '${{ input.spec }}'
+        GIT_AUTHOR_NAME: implementer
+        GIT_AUTHOR_EMAIL: implementer@example.invalid
+        GIT_AUTHOR_DATE: '2030-01-01T00:00:00+0000'
+        GIT_COMMITTER_NAME: implementer
+        GIT_COMMITTER_EMAIL: implementer@example.invalid
+        GIT_COMMITTER_DATE: '2030-01-01T00:00:00+0000'
+      command: |
+        set -eu
+        printf '%s\n' 'echo $(($2 + $3))' > calc.sh
+        git add calc.sh
+        git commit -q -m "implement spec $SPEC"
+        commit=$(git rev-parse HEAD)
+        tree=$(git rev-parse 'HEAD^{tree}')
+        digest=$(printf %s "$tree" | sha256sum | cut -d' ' -f1)
+        printf '%s %s %s\n' "$commit" "$tree" "$digest"
+    next: identify
+  identify:
+    join: any
+    budget: {max_firings: 2}
+    step: noop
+    config:
+      commit: '${{ split(trim(input.stdout), " ")[0] }}'
+      tree: '${{ split(trim(input.stdout), " ")[1] }}'
+      source_digest: '${{ split(trim(input.stdout), " ")[2] }}'
+    next: checks
+  checks:
+    budget: {max_firings: 2}
+    step: process
+    config:
+      env: {COMMIT: '${{ input.commit }}'}
+      command: 'test "$(git rev-parse HEAD)" = "$COMMIT" && test -z "$(git status --porcelain)" && sh check.sh'
+    select:
+      - when: full_success()
+        to: verify
+      - to: report_failure
+  verify:
+    budget: {max_firings: 2}
+    step: judge
+    config: {commit: '${{ nodes.identify.output.commit }}'}
+    select:
+      - when: >-
+          full_success() && output.variant == 'Pass' && output.commit == nodes.identify.output.commit &&
+          output.receipt.scope == 'Release' && output.receipt.schema_version == 1 &&
+          output.receipt.source_digest == nodes.identify.output.source_digest &&
+          len(output.receipt.policy_digest) == 64 && len(output.receipt.toolchain_digest) == 64 &&
+          len(output.receipt.cargo_lock_digest) == 64 && len(output.receipt.lanes) == 10
+        to: gates
+        map: output.receipt.lanes
+      - to: report_failure
+  gates:
+    budget: {max_firings: 2}
+    step: noop
+    config:
+      ordered: >-
+        ${{ pluck(input, 'lane') == ['Fmt', 'Compile', 'Clippy', 'AstGrep', 'Dylint',
+        'PanicScan', 'PolicyScan', 'Test', 'Deny', 'Build'] }}
+      clean: >-
+        ${{ pluck(input, 'clean') == [true, true, true, true, true, true, true, true, true, true] }}
+      evidence: >-
+        ${{ len(input[0].evidence_digest) == 64 && len(input[1].evidence_digest) == 64 &&
+        len(input[2].evidence_digest) == 64 && len(input[3].evidence_digest) == 64 &&
+        len(input[4].evidence_digest) == 64 && len(input[5].evidence_digest) == 64 &&
+        len(input[6].evidence_digest) == 64 && len(input[7].evidence_digest) == 64 &&
+        len(input[8].evidence_digest) == 64 && len(input[9].evidence_digest) == 64 }}
+    select:
+      - when: full_success() && output.ordered && output.clean && output.evidence
+        to: candidate
+      - to: report_failure
+  candidate:
+    budget: {max_firings: 2}
+    step: noop
+    config: {tree: '${{ nodes.identify.output.source_digest }}'}
+    parallel: [review_a, review_b]
+  review_a:
+    budget: {max_firings: 2}
+    step: ask
+    config: {question: 'Independent correctness review', prompt: '${{ input.tree }}'}
+    next: reviews
+  review_b:
+    budget: {max_firings: 2}
+    step: ask
+    config: {question: 'Independent evidence review', prompt: '${{ input.tree }}'}
+    next: reviews
+  reviews:
+    budget: {max_firings: 2}
+    join: all
+    step: noop
+    config:
+      a: '${{ nodes.review_a.output }}'
+      b: '${{ nodes.review_b.output }}'
+      tree: '${{ nodes.candidate.output.tree }}'
+    select:
+      - when: >-
+          full_success() && nodes.review_a.status == 'success' && nodes.review_b.status == 'success' &&
+          output.a.tree == output.tree && output.b.tree == output.tree &&
+          len(output.a.reviewer) > 0 && len(output.b.reviewer) > 0 &&
+          matches(output.a.reviewer, '^[a-z0-9_-]{1,64}$') && matches(output.b.reviewer, '^[a-z0-9_-]{1,64}$') &&
+          output.a.reviewer != output.b.reviewer &&
+          output.a.approved == true && output.b.approved == true
+        to: certify
+      - when: generation == 0 && (output.a.approved == false || output.b.approved == false)
+        to: repair
+      - to: report_failure
+  repair:
+    budget: {max_firings: 1}
+    step: process
+    config:
+      env:
+        OLD: '${{ nodes.identify.output.commit }}'
+        GIT_AUTHOR_NAME: implementer
+        GIT_AUTHOR_EMAIL: implementer@example.invalid
+        GIT_AUTHOR_DATE: '2030-01-02T00:00:00+0000'
+        GIT_COMMITTER_NAME: implementer
+        GIT_COMMITTER_EMAIL: implementer@example.invalid
+        GIT_COMMITTER_DATE: '2030-01-02T00:00:00+0000'
+      command: |
+        set -eu
+        test "$(git rev-parse HEAD)" = "$OLD"
+        printf '%s\n' '[ "$1" = add ] && [ $# -eq 3 ] || { echo "usage: calc.sh add A B" >&2; exit 2; }' 'echo $(($2 + $3))' > calc.sh
+        git add calc.sh
+        git commit -q -m "repair: reject malformed calls"
+        commit=$(git rev-parse HEAD)
+        tree=$(git rev-parse 'HEAD^{tree}')
+        digest=$(printf %s "$tree" | sha256sum | cut -d' ' -f1)
+        printf '%s %s %s\n' "$commit" "$tree" "$digest"
+    select:
+      - when: full_success() && len(trim(output.stdout)) > 0
+        to: identify
+        back: true
+      - to: report_failure
+  certify:
+    step: judge
+    config: {commit: '${{ nodes.identify.output.commit }}'}
+    select:
+      - when: >-
+          full_success() && output.variant == 'Pass' && output.commit == nodes.identify.output.commit &&
+          output.receipt == nodes.verify.output.receipt
+        to: report
+      - to: report_failure
+  report:
+    step: noop
+    config:
+      spec: '${{ nodes.freeze.output.spec }}'
+      commit: '${{ nodes.identify.output.commit }}'
+      tree: '${{ nodes.identify.output.tree }}'
+      receipt: '${{ input.receipt }}'
+      reviews: '${{ nodes.reviews.output }}'
+  report_failure:
+    join: any
+    step: noop
+    config: {verdict: 'not certified', round: '${{ generation }}'}
