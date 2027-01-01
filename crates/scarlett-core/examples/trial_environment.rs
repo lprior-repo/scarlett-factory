@@ -1,16 +1,3 @@
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
-
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -19,7 +6,6 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::process::{Command, ExitCode};
-
 const HELP: &str = "trial_environment: reproducible trial identity collector\n\
 Required options:\n\
   --commit <sha>       Commit hash (7-64 hexadecimal characters)\n\
@@ -28,13 +14,11 @@ Required options:\n\
   --cache-warmth <v>   cold | warm\n\
   --db-placement <v>   local | remote | ephemeral\n\
   --help               Show this help\n";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CacheWarmth {
     Cold,
     Warm,
 }
-
 impl CacheWarmth {
     fn parse(value: &str) -> Option<Self> {
         match value {
@@ -43,7 +27,6 @@ impl CacheWarmth {
             _ => None,
         }
     }
-
     fn as_str(self) -> &'static str {
         match self {
             Self::Cold => "cold",
@@ -51,14 +34,12 @@ impl CacheWarmth {
         }
     }
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DbPlacement {
     Local,
     Remote,
     Ephemeral,
 }
-
 impl DbPlacement {
     fn parse(value: &str) -> Option<Self> {
         match value {
@@ -68,7 +49,6 @@ impl DbPlacement {
             _ => None,
         }
     }
-
     fn as_str(self) -> &'static str {
         match self {
             Self::Local => "local",
@@ -77,7 +57,6 @@ impl DbPlacement {
         }
     }
 }
-
 #[derive(Debug)]
 struct Args {
     commit: String,
@@ -86,7 +65,6 @@ struct Args {
     cache_warmth: CacheWarmth,
     db_placement: DbPlacement,
 }
-
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut commit = None;
     let mut seed = None;
@@ -99,7 +77,6 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut seen_cache_warmth = false;
     let mut seen_db_placement = false;
     let mut i = 0;
-
     while i < args.len() {
         let option = args[i].as_str();
         i += 1;
@@ -114,7 +91,6 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             _ if option.starts_with('-') => return Err("unknown option".into()),
             _ => return Err("unexpected positional argument".into()),
         };
-
         match option {
             "--commit" => {
                 if seen_commit {
@@ -165,7 +141,6 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             _ => return Err("unknown option".into()),
         }
     }
-
     Ok(Args {
         commit: commit.ok_or("missing required --commit")?,
         seed: seed.ok_or("missing required --seed")?,
@@ -174,25 +149,21 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         db_placement: db_placement.ok_or("missing required --db-placement")?,
     })
 }
-
 fn is_profile_char(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
 }
-
 #[derive(Debug, Clone, Copy)]
 enum CpuQuota {
     Limited { quota_us: u64, period_us: u64 },
     Unlimited,
     Unavailable(&'static str),
 }
-
 #[derive(Debug, Clone, Copy)]
 enum MemoryLimit {
     Limited(u64),
     Unlimited,
     Unavailable(&'static str),
 }
-
 fn read_limited(path: &Path, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
     let file = File::open(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => "missing",
@@ -207,12 +178,10 @@ fn read_limited(path: &Path, max_bytes: usize) -> Result<Vec<u8>, &'static str> 
     }
     Ok(bytes)
 }
-
 fn read_text(path: &Path, max_bytes: usize) -> Result<String, &'static str> {
     let bytes = read_limited(path, max_bytes)?;
     String::from_utf8(bytes).map_err(|_| "invalid-utf8")
 }
-
 fn parse_cpu_max(text: &str) -> Result<CpuQuota, &'static str> {
     let mut fields = text.split_ascii_whitespace();
     let quota = fields.next().ok_or("invalid-value")?;
@@ -236,7 +205,6 @@ fn parse_cpu_max(text: &str) -> Result<CpuQuota, &'static str> {
         period_us,
     })
 }
-
 fn parse_memory_max(text: &str) -> Result<MemoryLimit, &'static str> {
     let value = text.trim();
     if value == "max" {
@@ -248,7 +216,6 @@ fn parse_memory_max(text: &str) -> Result<MemoryLimit, &'static str> {
     }
     Ok(MemoryLimit::Limited(bytes))
 }
-
 fn current_cgroup_dir(root: &Path, membership: &str) -> Option<PathBuf> {
     let membership_path = membership.lines().find_map(|line| {
         let (controllers, path) = line.split_once("::")?;
@@ -264,7 +231,6 @@ fn current_cgroup_dir(root: &Path, membership: &str) -> Option<PathBuf> {
     }
     result.starts_with(root).then_some(result)
 }
-
 fn cgroup_dirs(root: &Path, membership: &str) -> Vec<PathBuf> {
     let Some(current) = current_cgroup_dir(root, membership) else {
         return vec![root.to_path_buf()];
@@ -286,7 +252,6 @@ fn cgroup_dirs(root: &Path, membership: &str) -> Vec<PathBuf> {
     }
     dirs
 }
-
 fn collect_cpu_quota(root: &Path, dirs: &[PathBuf]) -> CpuQuota {
     let mut tightest: Option<(u64, u64)> = None;
     let mut unavailable = None;
@@ -320,7 +285,6 @@ fn collect_cpu_quota(root: &Path, dirs: &[PathBuf]) -> CpuQuota {
         None => CpuQuota::Unlimited,
     }
 }
-
 fn collect_memory_limit(root: &Path, dirs: &[PathBuf]) -> MemoryLimit {
     let mut smallest: Option<u64> = None;
     let mut unavailable = None;
@@ -342,7 +306,6 @@ fn collect_memory_limit(root: &Path, dirs: &[PathBuf]) -> MemoryLimit {
         None => MemoryLimit::Unlimited,
     }
 }
-
 fn cpu_model() -> Option<String> {
     let text = read_text(Path::new("/proc/cpuinfo"), 2 * 1024 * 1024).ok()?;
     let model = text.lines().find_map(|line| {
@@ -356,7 +319,6 @@ fn cpu_model() -> Option<String> {
         .collect::<String>();
     (!clean.is_empty()).then_some(clean)
 }
-
 fn tool_version(program: &str, prefix: &str) -> String {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let Ok(output) = Command::new(program)
@@ -391,7 +353,6 @@ fn tool_version(program: &str, prefix: &str) -> String {
     }
     version.to_owned()
 }
-
 fn machine_kernel() -> String {
     read_text(Path::new("/proc/sys/kernel/osrelease"), 256)
         .ok()
@@ -399,7 +360,6 @@ fn machine_kernel() -> String {
         .filter(|release| !release.is_empty() && !release.chars().any(char::is_control))
         .unwrap_or_else(|| "unknown".into())
 }
-
 fn identity(args: &Args) -> Value {
     let cgroup_root = Path::new("/sys/fs/cgroup");
     let cgroup_membership =
@@ -431,7 +391,6 @@ fn identity(args: &Args) -> Value {
     } else {
         std::env::consts::OS
     };
-
     json!({
         "trial": {
             "commit": args.commit,
@@ -451,7 +410,6 @@ fn identity(args: &Args) -> Value {
         "toolchain": toolchain,
     })
 }
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.as_slice() == ["--help"] {
@@ -477,11 +435,9 @@ fn main() -> ExitCode {
     println!("{report}");
     ExitCode::SUCCESS
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn valid_args() -> Vec<String> {
         [
             "--commit",
@@ -499,7 +455,6 @@ mod tests {
         .map(str::to_owned)
         .collect()
     }
-
     #[test]
     fn accepts_complete_trial_identity() {
         let parsed = parse_args(&valid_args()).expect("valid trial inputs");
@@ -507,7 +462,6 @@ mod tests {
         assert_eq!(parsed.cache_warmth, CacheWarmth::Cold);
         assert_eq!(parsed.db_placement, DbPlacement::Local);
     }
-
     #[test]
     fn rejects_missing_critical_inputs() {
         let error = parse_args(&[]).expect_err("empty options are incomplete");
@@ -518,13 +472,11 @@ mod tests {
             assert!(parse_args(&args).is_err());
         }
     }
-
     #[test]
     fn rejects_unknown_and_malformed_options() {
         let mut unknown = valid_args();
         unknown.extend(["--mystery".into(), "value".into()]);
         assert_eq!(parse_args(&unknown).unwrap_err(), "unknown option");
-
         for malformed in [
             vec!["--commit".into()],
             vec!["--seed".into(), "not-a-number".into()],
@@ -537,7 +489,6 @@ mod tests {
             assert!(!error.contains("secret"));
         }
     }
-
     #[test]
     fn parses_linux_cgroup_v2_limits() {
         assert!(matches!(

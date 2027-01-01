@@ -1,18 +1,14 @@
 use std::borrow::Cow;
 use std::iter::Peekable;
 use std::str::CharIndices;
-
 use serde_json::{Map, Value};
-
 const STAND_IN_BASE: u32 = 0xF0000;
 const STAND_IN_LAST: u32 = STAND_IN_BASE + 0x7FF;
 const ESCAPE: char = '\u{10FFFF}';
-
 enum Glyph {
     Char(char),
     Lone(u16),
 }
-
 fn glyphs(text: &str) -> impl Iterator<Item = Glyph> + '_ {
     let mut chars = text.chars();
     std::iter::from_fn(move || {
@@ -26,7 +22,6 @@ fn glyphs(text: &str) -> impl Iterator<Item = Glyph> + '_ {
         })
     })
 }
-
 pub fn ordered_entries(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
     let mut indices: Vec<_> = map
         .iter()
@@ -39,26 +34,21 @@ pub fn ordered_entries(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
         .chain(map.iter().filter(|(key, _)| array_index(key).is_none()))
         .collect()
 }
-
 pub fn sort_js_strings(values: &mut [String]) {
     values.sort_by(|a, b| js_utf16_units(a).cmp(js_utf16_units(b)));
 }
-
 pub fn js_utf16_len(text: &str) -> usize {
     js_utf16_units(text).count()
 }
-
 pub fn js_string_from_unit(unit: u16) -> String {
     match stand_in_char(unit) {
         Some(ch) => ch.to_string(),
         None => String::from_utf16_lossy(&[unit]),
     }
 }
-
 pub fn contains_lone_surrogate(text: &str) -> bool {
     glyphs(text).any(|glyph| matches!(glyph, Glyph::Lone(_)))
 }
-
 pub fn lone_surrogates_as_replacement(text: &str) -> Cow<'_, str> {
     if !text
         .chars()
@@ -75,7 +65,6 @@ pub fn lone_surrogates_as_replacement(text: &str) -> Cow<'_, str> {
             .collect(),
     )
 }
-
 pub fn js_utf16_units(text: &str) -> impl Iterator<Item = u16> + '_ {
     glyphs(text).flat_map(|glyph| {
         let mut buf = [0u16; 2];
@@ -89,25 +78,21 @@ pub fn js_utf16_units(text: &str) -> impl Iterator<Item = u16> + '_ {
         buf.into_iter().take(len)
     })
 }
-
 fn lone_surrogate_unit(ch: char) -> Option<u16> {
     let code = u32::from(ch);
     (STAND_IN_BASE..=STAND_IN_LAST)
         .contains(&code)
         .then(|| 0xD800 + u16::try_from(code - STAND_IN_BASE).unwrap_or_default())
 }
-
 fn stand_in_char(unit: u16) -> Option<char> {
     (0xD800..=0xDFFF)
         .contains(&unit)
         .then(|| char::from_u32(STAND_IN_BASE + u32::from(unit - 0xD800)))
         .flatten()
 }
-
 pub fn parse_js_json(text: &str) -> Result<Value, serde_json::Error> {
     serde_json::from_str(&store_string_literals(text))
 }
-
 fn store_string_literals(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
     let mut out: Option<String> = None;
@@ -153,7 +138,6 @@ fn store_string_literals(text: &str) -> Cow<'_, str> {
         }
     }
 }
-
 fn flush<'a>(
     text: &str,
     out: &'a mut Option<String>,
@@ -165,7 +149,6 @@ fn flush<'a>(
     *copied = upto;
     buf
 }
-
 fn skip_before(chars: &mut Peekable<CharIndices<'_>>, target: usize) {
     while let Some(&(at, _)) = chars.peek() {
         if at >= target {
@@ -174,7 +157,6 @@ fn skip_before(chars: &mut Peekable<CharIndices<'_>>, target: usize) {
         chars.next();
     }
 }
-
 fn escape_unit(bytes: &[u8], at: usize) -> Option<u16> {
     if bytes.get(at + 1) != Some(&b'u') {
         return None;
@@ -186,13 +168,10 @@ fn escape_unit(bytes: &[u8], at: usize) -> Option<u16> {
     let text = std::str::from_utf8(digits).ok()?;
     u16::from_str_radix(text, 16).ok()
 }
-
 fn low_escape_at(bytes: &[u8], at: usize) -> bool {
     bytes.get(at) == Some(&b'\\')
         && escape_unit(bytes, at).is_some_and(|unit| (0xDC00..=0xDFFF).contains(&unit))
 }
-
- 
 pub fn within_json_limits(root: &Value, max_depth: usize, max_nodes: usize) -> bool {
     let mut pending = vec![(root, 0usize)];
     let Some(mut remaining) = max_nodes.checked_sub(1) else {
@@ -218,7 +197,6 @@ pub fn within_json_limits(root: &Value, max_depth: usize, max_nodes: usize) -> b
     }
     true
 }
-
 #[test]
 fn traversal_limits_count_siblings_and_containers() {
     let value = serde_json::json!({"x":[1,2]});
@@ -226,7 +204,6 @@ fn traversal_limits_count_siblings_and_containers() {
     assert!(!within_json_limits(&value, 1, 4));
     assert!(!within_json_limits(&value, 2, 3));
 }
-
 pub fn write_js_object(map: &Map<String, Value>, out: &mut String) {
     out.push('{');
     for (index, (key, value)) in ordered_entries(map).into_iter().enumerate() {
@@ -239,7 +216,6 @@ pub fn write_js_object(map: &Map<String, Value>, out: &mut String) {
     }
     out.push('}');
 }
-
 pub fn array_index(key: &str) -> Option<u32> {
     let first = *key.as_bytes().first()?;
     if key == "0" {
@@ -250,7 +226,6 @@ pub fn array_index(key: &str) -> Option<u32> {
     }
     key.parse().ok().filter(|index| *index != u32::MAX)
 }
-
 pub fn js_number(raw: Option<&str>) -> f64 {
     let Some(raw) = raw else {
         return f64::NAN;
@@ -273,7 +248,6 @@ pub fn js_number(raw: Option<&str>) -> f64 {
     }
     decimal_value(text)
 }
-
 fn radix_value(digits: &str, radix: u32) -> f64 {
     if digits.is_empty() {
         return f64::NAN;
@@ -287,7 +261,6 @@ fn radix_value(digits: &str, radix: u32) -> f64 {
     }
     value
 }
-
 fn decimal_value(text: &str) -> f64 {
     let body = text
         .strip_prefix('+')
@@ -305,7 +278,6 @@ fn decimal_value(text: &str) -> f64 {
     }
     text.parse::<f64>().unwrap_or(f64::NAN)
 }
-
 fn is_decimal_literal(body: &str) -> bool {
     let (mantissa, exponent) = match body.find(['e', 'E']) {
         Some(index) => (&body[..index], Some(&body[index + 1..])),
@@ -324,7 +296,6 @@ fn is_decimal_literal(body: &str) -> bool {
     });
     mantissa_ok && exponent_ok
 }
-
 pub(crate) fn array_index_units(key: &[u16]) -> Option<u32> {
     let (&first, rest) = key.split_first()?;
     if key.len() > 10 {
@@ -347,9 +318,7 @@ pub(crate) fn array_index_units(key: &[u16]) -> Option<u32> {
     }
     (index != u32::MAX).then_some(index)
 }
-
 pub fn write_js_value(value: &Value, out: &mut String) {
-     
     enum Task<'a> {
         Visit(&'a Value),
         Key(&'a str),
@@ -377,7 +346,6 @@ pub fn write_js_value(value: &Value, out: &mut String) {
                 None => out.push_str("null"),
             },
             Value::String(text) => write_js_string(text, out),
-
             Value::Array(items) => {
                 out.push('[');
                 stack.push(Task::Token(']'));
@@ -402,7 +370,6 @@ pub fn write_js_value(value: &Value, out: &mut String) {
         }
     }
 }
-
 pub fn write_js_string(text: &str, out: &mut String) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push('"');

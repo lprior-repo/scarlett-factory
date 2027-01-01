@@ -1,14 +1,3 @@
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
-
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -17,10 +6,8 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use thiserror::Error as ThisError;
-
 const MAX_INPUT_BYTES: u64 = 64 * 1024 * 1024;
 const SCHEMA: &str = "scarlett.cohort-trial.v1";
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CohortInput {
@@ -29,7 +16,6 @@ struct CohortInput {
     accepted_changes: Vec<AcceptedChange>,
     attempts: Vec<Attempt>,
 }
-
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Arrival {
@@ -37,14 +23,12 @@ struct Arrival {
     eligible: bool,
     resolved: bool,
 }
-
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct AcceptedChange {
     id: String,
     integration_id: String,
 }
-
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Attempt {
@@ -52,7 +36,6 @@ struct Attempt {
     #[serde(default)]
     usage: Option<AttemptUsage>,
 }
-
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct AttemptUsage {
@@ -65,7 +48,6 @@ struct AttemptUsage {
     #[serde(default)]
     output_tokens: Option<u64>,
 }
-
 #[derive(Debug, ThisError, PartialEq, Eq)]
 enum EvaluationError {
     #[error("window_hours must be finite and greater than zero")]
@@ -83,7 +65,6 @@ enum EvaluationError {
     #[error("numeric overflow while aggregating {0}")]
     Overflow(&'static str),
 }
-
 impl EvaluationError {
     fn code(&self) -> &'static str {
         match self {
@@ -97,7 +78,6 @@ impl EvaluationError {
         }
     }
 }
-
 fn checked_count(
     value: &mut usize,
     label: &'static str,
@@ -107,7 +87,6 @@ fn checked_count(
         .ok_or(EvaluationError::Overflow(label))?;
     Ok(())
 }
-
 fn insert_record<T: PartialEq>(
     records: &mut BTreeMap<String, T>,
     id: &str,
@@ -129,7 +108,6 @@ fn insert_record<T: PartialEq>(
         }
     }
 }
-
 #[derive(Debug, Serialize, PartialEq)]
 struct CohortReport {
     schema: &'static str,
@@ -144,19 +122,16 @@ struct CohortReport {
     uncached_tokens: TokenMetric,
     unknown_usage: UnknownUsage,
 }
-
 #[derive(Debug, Serialize, PartialEq)]
 struct CostMetric {
     known_subtotal_usd: f64,
     per_accepted_change_usd: Option<f64>,
 }
-
 #[derive(Debug, Serialize, PartialEq)]
 struct TokenMetric {
     known_subtotal: u64,
     per_accepted_change: Option<f64>,
 }
-
 #[derive(Debug, Serialize, PartialEq)]
 struct UnknownUsage {
     attempts_without_usage: usize,
@@ -164,7 +139,6 @@ struct UnknownUsage {
     attempts_without_complete_uncached_tokens: usize,
     attempts_with_any_unknown_usage: usize,
 }
-
 fn uncached_tokens(usage: Option<&AttemptUsage>) -> Option<u64> {
     let usage = usage?;
     let uncached_input = usage
@@ -172,7 +146,6 @@ fn uncached_tokens(usage: Option<&AttemptUsage>) -> Option<u64> {
         .checked_sub(usage.cached_input_tokens?)?;
     uncached_input.checked_add(usage.output_tokens?)
 }
-
 fn validate_attempt(
     id: &str,
     usage: Option<&AttemptUsage>,
@@ -200,7 +173,6 @@ fn validate_attempt(
     }
     Ok(())
 }
-
 fn evaluate(input: CohortInput) -> std::result::Result<CohortReport, EvaluationError> {
     if !input.window_hours.is_finite() || input.window_hours <= 0.0 {
         return Err(EvaluationError::InvalidWindow);
@@ -251,13 +223,11 @@ fn evaluate(input: CohortInput) -> std::result::Result<CohortReport, EvaluationE
         unknown_usage,
     })
 }
-
 #[derive(Debug, PartialEq, Eq)]
 struct ArrivalFacts {
     eligible: bool,
     resolved: bool,
 }
-
 fn collect_arrivals(
     records: Vec<Arrival>,
 ) -> std::result::Result<BTreeMap<String, ArrivalFacts>, EvaluationError> {
@@ -277,7 +247,6 @@ fn collect_arrivals(
     }
     Ok(collected)
 }
-
 fn collect_changes(
     records: Vec<AcceptedChange>,
 ) -> std::result::Result<BTreeMap<String, String>, EvaluationError> {
@@ -290,7 +259,6 @@ fn collect_changes(
     }
     Ok(collected)
 }
-
 fn collect_attempts(
     records: Vec<Attempt>,
 ) -> std::result::Result<BTreeMap<String, Option<AttemptUsage>>, EvaluationError> {
@@ -301,7 +269,6 @@ fn collect_attempts(
     }
     Ok(collected)
 }
-
 fn aggregate_attempts(
     attempts: &BTreeMap<String, Option<AttemptUsage>>,
 ) -> std::result::Result<(f64, u64, UnknownUsage), EvaluationError> {
@@ -361,31 +328,26 @@ fn aggregate_attempts(
     }
     Ok((cost, tokens, unknown))
 }
-
 fn count_as_f64(value: usize, label: &'static str) -> std::result::Result<f64, EvaluationError> {
     u32::try_from(value)
         .map(f64::from)
         .map_err(|_| EvaluationError::Overflow(label))
 }
-
 #[derive(Debug, Serialize)]
 struct ErrorEnvelope {
     schema: &'static str,
     error: ErrorDetail,
 }
-
 #[derive(Debug, Serialize)]
 struct ErrorDetail {
     code: String,
     message: String,
 }
-
 #[derive(Debug)]
 struct CliError {
     code: &'static str,
     message: String,
 }
-
 fn read_limited(input: impl Read) -> std::result::Result<Vec<u8>, CliError> {
     let mut bytes = Vec::new();
     input
@@ -403,7 +365,6 @@ fn read_limited(input: impl Read) -> std::result::Result<Vec<u8>, CliError> {
     }
     Ok(bytes)
 }
-
 fn load_input(path: &OsStr) -> std::result::Result<CohortInput, CliError> {
     let bytes = if path == OsStr::new("-") {
         read_limited(io::stdin().lock())?
@@ -419,7 +380,6 @@ fn load_input(path: &OsStr) -> std::result::Result<CohortInput, CliError> {
         message: error.to_string(),
     })
 }
-
 fn evaluate_cli(
     args: impl Iterator<Item = std::ffi::OsString>,
 ) -> std::result::Result<CohortReport, CliError> {
@@ -442,7 +402,6 @@ fn evaluate_cli(
         message: error.to_string(),
     })
 }
-
 fn write_error(output: &mut impl Write, error: CliError) -> io::Result<()> {
     serde_json::to_writer(
         &mut *output,
@@ -456,7 +415,6 @@ fn write_error(output: &mut impl Write, error: CliError) -> io::Result<()> {
     )?;
     writeln!(output)
 }
-
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let report = evaluate_cli(&mut args);
@@ -476,18 +434,15 @@ fn main() -> ExitCode {
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{
         AcceptedChange, Arrival, Attempt, AttemptUsage, CohortInput, EvaluationError, evaluate,
     };
     use serde_json::{Value, json};
-
     fn input(value: Value) -> CohortInput {
         serde_json::from_value(value).expect("test cohort is well-formed")
     }
-
     #[test]
     fn uses_only_observations_and_counts_all_attempts_once() {
         let report = evaluate(input(json!({
@@ -539,7 +494,6 @@ mod tests {
         let twice = serde_json::to_string(&report).expect("report serializes");
         assert_eq!(once, twice);
     }
-
     #[test]
     fn keeps_partial_usage_unknown_instead_of_counting_it_as_zero() {
         let report = evaluate(input(json!({
@@ -568,7 +522,6 @@ mod tests {
         );
         assert_eq!(report.unknown_usage.attempts_with_any_unknown_usage, 3);
     }
-
     #[test]
     fn conflicting_duplicate_ids_are_rejected_for_each_record_kind() {
         let mut cohort = input(json!({
@@ -596,7 +549,6 @@ mod tests {
                 ..
             })
         ));
-
         let mut cohort = input(json!({
             "window_hours":1.0,
             "arrivals":[],
@@ -620,7 +572,6 @@ mod tests {
                 ..
             })
         ));
-
         let mut cohort = input(json!({
             "window_hours":1.0,
             "arrivals":[],
@@ -655,7 +606,6 @@ mod tests {
             })
         ));
     }
-
     #[test]
     fn rejects_zero_and_non_finite_windows() {
         let empty = || CohortInput {
@@ -675,7 +625,6 @@ mod tests {
             EvaluationError::InvalidWindow
         );
     }
-
     #[test]
     fn empty_cohort_has_zero_rate_but_no_per_change_averages() {
         let report = evaluate(input(json!({
@@ -691,7 +640,6 @@ mod tests {
         assert_eq!(report.uncached_tokens.known_subtotal, 0);
         assert_eq!(report.uncached_tokens.per_accepted_change, None);
     }
-
     #[test]
     fn rejects_invalid_cost_cache_counts_and_token_overflow() {
         let make_input = |usage: AttemptUsage| CohortInput {

@@ -1,13 +1,3 @@
- 
- 
- 
- 
- 
- 
- 
- 
- 
-
 use scarlett_core::admission::{
     Actor, Admission, AdmissionGate, GateDecision, ItemGate, admission,
 };
@@ -15,7 +5,6 @@ use serde_json::{Value, json};
 use std::hint::black_box;
 use std::io::{self, Write};
 use std::time::Instant;
-
 const BATCH_COMMANDS: usize = 64;
 const DEFAULT_K: usize = 1_000;
 const DEFAULT_WARMUP: usize = 32;
@@ -23,7 +12,6 @@ const MAX_K: usize = 100_000;
 const MAX_WARMUP: usize = 10_000;
 const DEFAULT_SEED: u64 = 0x4B45_524E_454C_5452;
 const SEED_STEP: u64 = 0x9E37_79B9_7F4A_7C15;
-
 const PLAIN_ITEM: ItemGate<'static> = ItemGate {
     factory_authored: false,
     autonomy_armed: false,
@@ -53,20 +41,17 @@ const PR_NOT_REVIEWING_ITEM: ItemGate<'static> = ItemGate {
     reviews_pull_request: false,
     ..PR_REVIEW_ITEM
 };
-
 #[derive(Clone, Copy)]
 struct Scenario {
     name: &'static str,
     gate: AdmissionGate<'static>,
     expected: Admission,
 }
-
 #[derive(Clone, Copy)]
 struct Command {
     scenario_id: usize,
     scenario: Scenario,
 }
-
 const fn scenario(
     name: &'static str,
     decision: GateDecision<'static>,
@@ -86,7 +71,6 @@ const fn scenario(
         expected,
     }
 }
-
 const SCENARIOS: [Scenario; 19] = [
     scenario(
         "run_without_item",
@@ -274,13 +258,11 @@ const SCENARIOS: [Scenario; 19] = [
         Admission::Execute,
     ),
 ];
-
 struct Args {
     seed: u64,
     k: usize,
     warmup: usize,
 }
-
 struct Counters {
     processed: u64,
     execute: u64,
@@ -288,7 +270,6 @@ struct Counters {
     mismatches: u64,
     by_scenario: [u64; SCENARIOS.len()],
 }
-
 impl Counters {
     fn new() -> Self {
         Self {
@@ -299,7 +280,6 @@ impl Counters {
             by_scenario: [0; SCENARIOS.len()],
         }
     }
-
     fn record(
         &mut self,
         commands: &[Command; BATCH_COMMANDS],
@@ -317,7 +297,6 @@ impl Counters {
             }
         }
     }
-
     fn to_json(&self) -> Value {
         let scenarios: Vec<Value> = SCENARIOS
             .iter()
@@ -340,16 +319,13 @@ impl Counters {
         })
     }
 }
-
 fn outcome_name(outcome: Admission) -> &'static str {
     match outcome {
         Admission::Execute => "execute",
         Admission::NeedsApproval => "needs_approval",
     }
 }
-
 struct Rng(u64);
-
 impl Rng {
     fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(SEED_STEP);
@@ -358,12 +334,10 @@ impl Rng {
         value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         value ^ (value >> 31)
     }
-
     fn range(&mut self, upper: usize) -> usize {
         (self.next_u64() % upper as u64) as usize
     }
 }
-
 fn next_batch(rng: &mut Rng) -> [Command; BATCH_COMMANDS] {
     let mut ids = [0usize; BATCH_COMMANDS];
     for (index, id) in ids.iter_mut().enumerate() {
@@ -373,7 +347,6 @@ fn next_batch(rng: &mut Rng) -> [Command; BATCH_COMMANDS] {
         let other = rng.range(index + 1);
         ids.swap(index, other);
     }
-
     let mut commands = [Command {
         scenario_id: 0,
         scenario: SCENARIOS[0],
@@ -386,7 +359,6 @@ fn next_batch(rng: &mut Rng) -> [Command; BATCH_COMMANDS] {
     }
     commands
 }
-
 fn measure_batch(
     commands: &[Command; BATCH_COMMANDS],
 ) -> Result<(u64, [Admission; BATCH_COMMANDS]), Box<dyn std::error::Error>> {
@@ -398,7 +370,6 @@ fn measure_batch(
     let elapsed_ns = u64::try_from(started.elapsed().as_nanos())?;
     Ok((elapsed_ns, results))
 }
-
 fn percentile(sorted: &[u64], percent: usize) -> u64 {
     if sorted.is_empty() {
         return 0;
@@ -409,7 +380,6 @@ fn percentile(sorted: &[u64], percent: usize) -> u64 {
         .copied()
         .unwrap_or_default()
 }
-
 fn latency_stats(sorted: &[u64]) -> Value {
     let sum: u128 = sorted.iter().map(|&sample| u128::from(sample)).sum();
     let mean_ns = u64::try_from(sum / sorted.len() as u128).unwrap_or_default();
@@ -422,7 +392,6 @@ fn latency_stats(sorted: &[u64]) -> Value {
         "p99": percentile(sorted, 99),
     })
 }
-
 fn parse_u64(value: &str) -> Result<u64, Box<dyn std::error::Error>> {
     if let Some(hex) = value.strip_prefix("0x") {
         Ok(u64::from_str_radix(hex, 16)?)
@@ -430,18 +399,15 @@ fn parse_u64(value: &str) -> Result<u64, Box<dyn std::error::Error>> {
         Ok(value.parse()?)
     }
 }
-
 fn parse_usize(value: &str) -> Result<usize, Box<dyn std::error::Error>> {
     Ok(value.parse()?)
 }
-
 fn checked_command_count(batches: usize) -> Result<u64, Box<dyn std::error::Error>> {
     let commands = batches
         .checked_mul(BATCH_COMMANDS)
         .ok_or("batch count multiplied by batch size overflows usize")?;
     Ok(u64::try_from(commands)?)
 }
-
 fn validate_counters(
     counters: &Counters,
     expected_commands: u64,
@@ -464,7 +430,6 @@ fn validate_counters(
     }
     Ok(())
 }
-
 fn parse_args() -> Result<Args, Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let mut parsed = Args {
@@ -501,7 +466,6 @@ fn parse_args() -> Result<Args, Box<dyn std::error::Error>> {
     checked_command_count(parsed.k)?;
     Ok(parsed)
 }
-
 fn run(args: Args) -> Result<Value, Box<dyn std::error::Error>> {
     let mut rng = Rng(args.seed);
     let mut warmup_counters = Counters::new();
@@ -515,7 +479,6 @@ fn run(args: Args) -> Result<Value, Box<dyn std::error::Error>> {
         checked_command_count(args.warmup)?,
         "warmup",
     )?;
-
     let mut samples = Vec::with_capacity(args.k);
     let mut counters = Counters::new();
     for _ in 0..args.k {
@@ -529,7 +492,6 @@ fn run(args: Args) -> Result<Value, Box<dyn std::error::Error>> {
         return Err(format!("admission correctness mismatches: {}", counters.mismatches).into());
     }
     validate_counters(&counters, checked_command_count(args.k)?, "measured")?;
-
     Ok(json!({
         "trial": "kernel_trial",
         "version": 1,
@@ -555,14 +517,12 @@ fn run(args: Args) -> Result<Value, Box<dyn std::error::Error>> {
         "scope": "pure admission decision only; excludes runtime, I/O and allocation accounting",
     }))
 }
-
 fn main() {
     if let Err(error) = execute() {
         eprintln!("kernel_trial: {error}");
         std::process::exit(2);
     }
 }
-
 fn execute() -> Result<(), Box<dyn std::error::Error>> {
     let args = parse_args()?;
     let report = run(args)?;

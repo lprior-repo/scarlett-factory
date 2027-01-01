@@ -1,9 +1,5 @@
- 
- 
-
 use super::compose::Fields;
 use super::token::{Kind, Scanner, Token, read_milliseconds};
-
 pub(super) fn parse_free_form(scanner: &mut Scanner, first: Token, fields: &mut Fields) -> bool {
     let has_read = !fields.day.is_empty();
     FreeForm {
@@ -13,13 +9,11 @@ pub(super) fn parse_free_form(scanner: &mut Scanner, first: Token, fields: &mut 
     }
     .run(first)
 }
-
 struct FreeForm<'a> {
     scanner: &'a mut Scanner,
     fields: &'a mut Fields,
     has_read: bool,
 }
-
 impl FreeForm<'_> {
     fn run(&mut self, first: Token) -> bool {
         let mut token = first;
@@ -31,7 +25,6 @@ impl FreeForm<'_> {
         }
         true
     }
-
     fn token(&mut self, token: Token) -> bool {
         if let Token::Number { value, .. } = token {
             return self.number(value);
@@ -45,7 +38,6 @@ impl FreeForm<'_> {
         }
         !((token.sign().is_some() || token.is_symbol(')')) && self.has_read)
     }
-
     fn number(&mut self, value: i64) -> bool {
         self.has_read = true;
         if self.scanner.skip_symbol(':') {
@@ -67,7 +59,6 @@ impl FreeForm<'_> {
         self.scanner.skip_symbol('-');
         true
     }
-
     fn clock_field(&mut self, value: i64) -> bool {
         if self.scanner.skip_symbol(':') {
             if !self.fields.time.is_empty() {
@@ -83,7 +74,6 @@ impl FreeForm<'_> {
         self.scanner.skip_symbol('.');
         true
     }
-
     fn fraction(&mut self, value: i64) -> bool {
         self.fields.time.add(value);
         let Some((digits, len)) = self.scanner.peek().number() else {
@@ -93,13 +83,11 @@ impl FreeForm<'_> {
         self.fields.time.add_final(read_milliseconds(digits, len));
         true
     }
-
     fn time_end(&mut self, value: i64) -> bool {
         self.fields.time.add_final(value);
         let next = self.scanner.peek();
         next.is_end() || next.is_space() || next.is_keyword_z() || next.sign().is_some()
     }
-
     fn keyword(&mut self, kind: Kind, value: i64) -> bool {
         if kind == Kind::AmPm && !self.fields.time.is_empty() {
             self.fields.time.set_hour_offset(value);
@@ -113,7 +101,6 @@ impl FreeForm<'_> {
         }
         true
     }
-
     fn offset(&mut self, sign: i64) -> bool {
         self.fields.zone.set_sign(sign);
         let (digits, length) = match self.scanner.peek().number() {

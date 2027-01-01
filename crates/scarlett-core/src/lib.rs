@@ -1,5 +1,3 @@
- 
-
 pub mod admission;
 pub mod board_engine;
 pub mod catalog;

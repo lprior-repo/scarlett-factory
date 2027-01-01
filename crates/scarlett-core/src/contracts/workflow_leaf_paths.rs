@@ -1,9 +1,6 @@
 use serde_json::Value;
-
 pub fn workflow_leaf_paths(graph: &[Value]) -> Vec<String> {
     let mut paths = Vec::new();
-     
-     
     visit_workflow_leaves(graph, |entry, path, top_level| {
         if !top_level
             || !matches!(
@@ -16,7 +13,6 @@ pub fn workflow_leaf_paths(graph: &[Value]) -> Vec<String> {
     });
     paths
 }
-
 pub(crate) fn visit_workflow_leaves<'a>(
     graph: &'a [Value],
     mut visit: impl FnMut(&'a Value, String, bool),
@@ -47,14 +43,11 @@ pub(crate) fn visit_workflow_leaves<'a>(
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
     use std::io;
-
     use super::workflow_leaf_paths;
-
     #[test]
     fn matches_pinned_scarlett_recordings() -> Result<(), Box<dyn std::error::Error>> {
         for (line_number, line) in

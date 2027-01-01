@@ -1,57 +1,3 @@
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
-
 use scarlett_core::contracts::factory_dispatch_cycle::{Cycle, Pool, STAGES, Slot, Stage};
 use scarlett_core::contracts::factory_dispatch_errors::FailureCode;
 use scarlett_core::contracts::factory_dispatch_policy::{
@@ -66,12 +12,8 @@ use scarlett_core::contracts::factory_dispatch_shadow::{
 use scarlett_core::contracts::factory_dispatch_wake::{DispatchLoop, WakeAction};
 use serde_json::{Value, json};
 use std::time::Instant;
-
- 
- 
 #[path = "dispatch_trial/stress.rs"]
 mod stress;
-
 const BATCH_COMMANDS: usize = 64;
 const AGENT_TIERS: [usize; 4] = [1, 8, 32, 100];
 const AGENT_IN_FLIGHT_CAP: u16 = 2;
@@ -81,7 +23,6 @@ const SEED_BASE: u64 = 0x4D37_5F41_5443_4821;
 const VIRTUAL_EPOCH_MS: i64 = 1_796_644_800_000;
 const MAX_ACTIVE_SLOTS: usize =
     DEFAULT_MAX_IN_FLIGHT + MAX_INTERACTIVE_IN_FLIGHT + BOOKKEEPING_MAX_IN_FLIGHT;
-
 const DECISION_TYPES: [&str; 4] = ["invokeSkill", "sendMessage", "signalActivity", "transition"];
 const RETRYABLE_CODES: [FailureCode; 5] = [
     FailureCode::SessionUnavailable,
@@ -90,7 +31,6 @@ const RETRYABLE_CODES: [FailureCode; 5] = [
     FailureCode::RepositoryCloneFailed,
     FailureCode::NotificationDeliveryFailed,
 ];
-
 struct Command {
     agent: u32,
     stage: Stage,
@@ -103,26 +43,18 @@ struct Command {
     idle_behavior: Option<&'static str>,
     lane: DecisionLane,
 }
-
- 
 #[derive(Clone)]
 enum Replay {
-     
     Attempt(AttemptError, i64, i64, bool, Settled),
-     
     Outcome(DispatchOutcome, i64, Settlement),
 }
-
 #[derive(Clone)]
 struct SettlementRecord {
     k: usize,
     lane: DecisionLane,
     replay: Replay,
 }
-
- 
 struct Rng(u64);
-
 impl Rng {
     #[inline]
     fn next_u64(&mut self) -> u64 {
@@ -132,13 +64,11 @@ impl Rng {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
-
     #[inline]
     fn range(&mut self, n: u64) -> u64 {
         self.next_u64() % n
     }
 }
-
 #[inline]
 fn stage_idx(stage: Stage) -> usize {
     match stage {
@@ -148,7 +78,6 @@ fn stage_idx(stage: Stage) -> usize {
         Stage::Bookkeeping => 3,
     }
 }
-
 #[inline]
 fn pool_idx(pool: Pool) -> usize {
     match pool {
@@ -158,7 +87,6 @@ fn pool_idx(pool: Pool) -> usize {
         Pool::Background => 3,
     }
 }
-
 #[inline]
 fn percentile(sorted: &[u64], p: f64) -> u64 {
     if sorted.is_empty() {
@@ -169,7 +97,6 @@ fn percentile(sorted: &[u64], p: f64) -> u64 {
         .min(sorted.len() - 1);
     sorted[idx]
 }
-
 #[inline]
 fn mean(sorted: &[u64]) -> f64 {
     if sorted.is_empty() {
@@ -177,7 +104,6 @@ fn mean(sorted: &[u64]) -> f64 {
     }
     sorted.iter().sum::<u64>() as f64 / sorted.len() as f64
 }
-
 fn stats(sorted: &[u64]) -> Value {
     json!({
         "samples": sorted.len(),
@@ -187,9 +113,6 @@ fn stats(sorted: &[u64]) -> Value {
         "p99": percentile(sorted, 0.99),
     })
 }
-
- 
- 
 fn draw_command(rng: &mut Rng, agent: u32) -> Command {
     let provenance = DecisionProvenance {
         github_actor: rng.range(2) == 0,
@@ -229,14 +152,7 @@ fn draw_command(rng: &mut Rng, agent: u32) -> Command {
         lane,
     }
 }
-
- 
 type Mismatches = [u64; 3];
-
- 
- 
- 
- 
 fn replay_settlement(cmd: &Command, rec: &SettlementRecord, mism: &mut Mismatches) -> u64 {
     let t0 = Instant::now();
     let recomputed_lane = decision_lane(cmd.decision_type, cmd.idle_behavior, &cmd.prov);
@@ -278,11 +194,9 @@ fn replay_settlement(cmd: &Command, rec: &SettlementRecord, mism: &mut Mismatche
     }
     t0.elapsed().as_nanos() as u64
 }
-
 fn run_tier(agents: usize, seed: u64) -> Value {
     let mut rng = Rng(seed);
     let limits = DispatchLimits::DEFAULT;
-
     let mut cmds = [const {
         Command {
             agent: 0,
@@ -313,11 +227,9 @@ fn run_tier(agents: usize, seed: u64) -> Value {
     let mut active: [(i64, u32, Pool); MAX_ACTIVE_SLOTS] = [(0, 0, Pool::Run); MAX_ACTIVE_SLOTS];
     let mut active_len = 0usize;
     debug_assert_eq!(active_len, 0, "trial starts with no active commands");
-
     let mut cycle = Cycle::new(SlotsInUse::default());
     debug_assert!(!cycle.busy(), "trial starts with an idle kernel");
     let mut dispatch_loop = DispatchLoop::default();
-
     let mut submitted = 0u64;
     let mut granted = 0u64;
     let mut completed = 0u64;
@@ -338,7 +250,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
     let mut settle_mismatches = 0u64;
     let mut shadow_scheduler_samples = 0u64;
     let mut shadow_scheduler_mismatches = 0u64;
-
     let mut iter_ns: Vec<u64> = Vec::with_capacity(BATCHES_PER_TIER * 160);
     let mut waits_ms: Vec<u64> = Vec::with_capacity(BATCHES_PER_TIER * BATCH_COMMANDS);
     let mut batch_ms: Vec<u64> = Vec::with_capacity(BATCHES_PER_TIER);
@@ -347,17 +258,12 @@ fn run_tier(agents: usize, seed: u64) -> Value {
     let mut individual_ops_ns: Vec<u64> =
         Vec::with_capacity(BATCHES_PER_TIER * (BATCH_COMMANDS + 256));
     let mut individual_batch_ns: Vec<u64> = Vec::with_capacity(BATCHES_PER_TIER);
-
     let mut now_ms = VIRTUAL_EPOCH_MS;
     let mut worked_iterations = 0usize;
-
     for _batch in 0..BATCHES_PER_TIER {
-         
         for (k, cmd_slot) in cmds.iter_mut().enumerate() {
             *cmd_slot = draw_command(&mut rng, (k % agents) as u32);
         }
-
-         
         cycle = Cycle::new(SlotsInUse::default());
         batch_records.clear();
         active_len = 0;
@@ -381,7 +287,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
         let mut batch_settled_final = 0u64;
         let mut batch_regrants = 0u64;
         let mut plan_checked = false;
-
         let t_batch = Instant::now();
         dispatch_loop.start();
         loop {
@@ -395,11 +300,8 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                 }
             }
             dispatch_loop.begin_cycle();
-
             let mut worked = false;
             let mut submitted_any = false;
-
-             
             let shadow_input = ShadowInput {
                 slots: cycle.slots(),
                 limits,
@@ -409,7 +311,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
             let t0 = Instant::now();
             let plan = cycle.plan();
             if !plan_checked {
-                 
                 for &stage in STAGES.iter() {
                     let from_request = cycle.request(stage).map(|r| r.limit);
                     let from_plan = match stage {
@@ -422,7 +323,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                 }
                 plan_checked = true;
             }
-
             let mut actual_stage_grants = [0usize; 4];
             for &stage in STAGES.iter() {
                 let si = stage_idx(stage);
@@ -477,8 +377,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                 }
             }
             let slots_after_claims = cycle.slots();
-
-             
             let mut i = 0;
             while i < active_len {
                 let (deadline, k, pool) = active[i];
@@ -491,7 +389,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                 let released = cycle.settle(pool);
                 debug_assert!(released);
                 settle_calls += u64::from(released);
-
                 let r = rng.range(100);
                 let mut is_final = false;
                 if r < 8 {
@@ -590,16 +487,12 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                         _ => unreachable!("Completed/Superseded outcomes settle to themselves"),
                     }
                 }
-
-                 
-                 
                 if is_final {
                     in_flight[cmds[ki].agent as usize] -= 1;
                 }
                 active[i] = active[active_len - 1];
                 active_len -= 1;
             }
-
             let dt_ns = t0.elapsed().as_nanos() as u64;
             shadow_scheduler_samples += 1;
             if !shadow_comparison.matches()
@@ -614,8 +507,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                     iter_ns.push(dt_ns);
                 }
             }
-
-             
             if rng.range(4) == 0 {
                 match dispatch_loop.wake() {
                     WakeAction::StartCycle => wake_counts[0] += 1,
@@ -624,8 +515,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                 }
             }
             let _again = dispatch_loop.finish_cycle();
-
-             
             for a in 0..agents {
                 if agent_head[a] >= agent_count[a] as u32 {
                     continue;
@@ -634,7 +523,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                     && agent_head[a] < agent_count[a] as u32
                     && next_submit[a] <= now_ms
                 {
-                     
                     let k = a + agent_head[a] as usize * agents;
                     debug_assert!(k < BATCH_COMMANDS);
                     cmds[k].submit_ms = now_ms;
@@ -648,7 +536,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                     next_submit[a] = now_ms + cmds[k].interval_ms;
                 }
             }
-
             if batch_settled_final == BATCH_COMMANDS as u64 && active_len == 0 && !cycle.busy() {
                 let slots = cycle.slots();
                 if slots != SlotsInUse::default() {
@@ -658,8 +545,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                 dispatch_loop.stop();
                 break;
             }
-
-             
             let mut next_event = active[..active_len]
                 .iter()
                 .fold(i64::MAX, |m, e| m.min(e.0));
@@ -671,7 +556,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                     next_event = next_event.min(next_submit[a]);
                 }
             }
-             
             if (0..4).any(|si| stage_head[si] < stage_len[si]) {
                 next_event = next_event.min(now_ms);
             }
@@ -689,8 +573,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
             if next_event > now_ms {
                 now_ms = next_event;
             } else if !worked && !submitted_any {
-                 
-                 
                 if active_len > 0 {
                     let nearest = active[..active_len]
                         .iter()
@@ -709,12 +591,8 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                 }
             }
         }
-
         batch_wall_ns.push(t_batch.elapsed().as_nanos() as u64);
         batch_ms.push((now_ms - batch_start_ms) as u64);
-
-         
-         
         let mut tier_mism = [lane_mismatches, stage_lane_mismatches, settle_mismatches];
         let mut ind_batch_ns = 0u64;
         for rec in batch_records.iter() {
@@ -727,8 +605,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
         settle_mismatches = tier_mism[2];
         individual_batch_ns.push(ind_batch_ns);
     }
-
-     
     let final_settled = completed + superseded + terminal_failed;
     assert_eq!(
         submitted, final_settled,
@@ -798,7 +674,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
         individual_batch_ns.iter().all(|&ns| ns > 0),
         "individual operation sums must be measurable"
     );
-
     let ratio_permille: Vec<u64> = batch_wall_ns
         .iter()
         .zip(individual_batch_ns.iter())
@@ -810,7 +685,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
             }
         })
         .collect();
-
     let mut iter_sorted = iter_ns;
     iter_sorted.sort_unstable();
     let mut waits_sorted = waits_ms;
@@ -825,7 +699,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
     ind_batch_sorted.sort_unstable();
     let mut ratio_sorted = ratio_permille;
     ratio_sorted.sort_unstable();
-
     json!({
         "logical_agents": agents,
         "seed": seed,
@@ -875,7 +748,6 @@ fn run_tier(agents: usize, seed: u64) -> Value {
         },
     })
 }
-
 fn main() {
     let mut tiers = Vec::with_capacity(AGENT_TIERS.len());
     for (i, &agents) in AGENT_TIERS.iter().enumerate() {
@@ -883,7 +755,6 @@ fn main() {
         tiers.push(run_tier(agents, seed));
     }
     let stress_report = stress::run_stress();
-
     let report = json!({
         "trial": "dispatch_trial",
         "kernel": "scarlett_core::contracts::factory_dispatch_cycle (pure dispatch kernel)",
@@ -923,7 +794,6 @@ fn main() {
             "The stress stimulus (100 completions, then 1000 arrivals) is a single-threaded virtual-time rehearsal of the same pure kernel on one seed: its counters are exact and replay-identical, but wall_ns is one unrepeated measurement and no throughput claim is made. Rejections count kernel capacity refusals and per-agent in-flight cap deferrals, not provider or network failures.",
         ],
     });
-
     println!(
         "{}",
         serde_json::to_string(&report).expect("JSON serialization is infallible")

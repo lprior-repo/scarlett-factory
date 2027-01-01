@@ -1,17 +1,3 @@
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
-
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -21,17 +7,14 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
-
 const SCHEMA: &str = "scarlett.promotion-gate.v1";
 const MAX_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 const USAGE: &str = "usage: promotion_gate --mode offline|live [--rollback FILE --baseline-dispatch FILE --shadow-dispatch FILE --baseline-environment FILE --shadow-environment FILE --baseline-kernel FILE --shadow-kernel FILE --baseline-cohort FILE --shadow-cohort FILE]";
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Offline,
     Live,
 }
-
 struct Args {
     mode: Mode,
     rollback: Option<PathBuf>,
@@ -44,12 +27,10 @@ struct Args {
     baseline_cohort: Option<PathBuf>,
     shadow_cohort: Option<PathBuf>,
 }
-
 struct Artifact {
     value: Value,
     sha256: String,
 }
-
 fn parse_args() -> Result<Args, String> {
     let mut mode = None;
     let mut rollback = None;
@@ -153,7 +134,6 @@ fn parse_args() -> Result<Args, String> {
     }
     Ok(parsed)
 }
-
 fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(args) => args,
@@ -180,7 +160,6 @@ fn main() -> ExitCode {
         ExitCode::FAILURE
     }
 }
-
 fn live_denial_report() -> Value {
     json!({
         "schema": SCHEMA,
@@ -195,7 +174,6 @@ fn live_denial_report() -> Value {
         }]
     })
 }
-
 fn evaluate_offline(args: &Args) -> Value {
     let mut evidence = Vec::new();
     let rollback = load(args.rollback.as_deref(), "rollback_trial", &mut evidence);
@@ -296,7 +274,6 @@ fn evaluate_offline(args: &Args) -> Value {
         "evidence": evidence
     })
 }
-
 fn load(path: Option<&Path>, label: &'static str, evidence: &mut Vec<Value>) -> Option<Artifact> {
     let result = path
         .ok_or_else(|| "required artifact path missing".to_owned())
@@ -313,7 +290,6 @@ fn load(path: Option<&Path>, label: &'static str, evidence: &mut Vec<Value>) -> 
         }
     }
 }
-
 fn read_artifact(path: &Path) -> Result<Artifact, String> {
     let mut bytes = Vec::new();
     File::open(path)
@@ -329,14 +305,12 @@ fn read_artifact(path: &Path) -> Result<Artifact, String> {
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
     Ok(Artifact { value, sha256 })
 }
-
 fn record(evidence: &mut Vec<Value>, check: &'static str, result: Result<Value, String>) {
     match result {
         Ok(detail) => evidence.push(json!({"check": check, "passed": true, "detail": detail})),
         Err(reason) => evidence.push(json!({"check": check, "passed": false, "reason": reason})),
     }
 }
-
 fn validate_rollback(
     envelope: &Value,
     baseline_sha: &str,
@@ -417,11 +391,9 @@ fn validate_rollback(
         "live_authorization": false,
     }))
 }
-
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-
 fn compare_environments(baseline: &Value, shadow: &Value) -> Result<Value, String> {
     let base_digest = baseline["environment_digest"]
         .as_str()
@@ -517,7 +489,6 @@ fn compare_environments(baseline: &Value, shadow: &Value) -> Result<Value, Strin
         json!({"baseline_commit": base_commit, "shadow_commit": shadow_commit, "baseline_environment_digest": base_digest, "shadow_environment_digest": shadow_digest, "paired_identity_fields_compared": ["seed", "profile", "cache_warmth", "db_placement", "machine", "toolchain"]}),
     )
 }
-
 fn validate_cpu_quota(machine: &Value, label: &str) -> Result<(), String> {
     let value = machine
         .get("cpu_quota")
@@ -533,7 +504,6 @@ fn validate_cpu_quota(machine: &Value, label: &str) -> Result<(), String> {
     }
     Ok(())
 }
-
 fn validate_memory_limit(machine: &Value, label: &str) -> Result<(), String> {
     let value = machine
         .get("memory_limit")
@@ -548,7 +518,6 @@ fn validate_memory_limit(machine: &Value, label: &str) -> Result<(), String> {
     }
     Ok(())
 }
-
 fn environment_digest(report: &Value) -> Result<String, String> {
     let mut payload = report.clone();
     let object = payload
@@ -559,11 +528,9 @@ fn environment_digest(report: &Value) -> Result<String, String> {
         .map_err(|_| "environment identity cannot be serialized".to_owned())?;
     Ok(format!("{:x}", Sha256::digest(canonical)))
 }
-
 fn is_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
-
 fn compare_dispatch(baseline: &Value, shadow: &Value) -> Result<Value, String> {
     if baseline["trial"].as_str() != Some("dispatch_trial")
         || shadow["trial"].as_str() != Some("dispatch_trial")
@@ -719,7 +686,6 @@ fn compare_dispatch(baseline: &Value, shadow: &Value) -> Result<Value, String> {
         json!({"tiers": 4, "correctness": "zero mismatches and conserved counters", "timing": "all measured p50 values did not regress"}),
     )
 }
-
 fn validate_dispatch_correctness(report: &Value, grants: u64, agents: u64) -> Result<(), String> {
     let eq = report
         .get("decision_equivalence")
@@ -838,7 +804,6 @@ fn compare_kernel(
         json!({"kernel": baseline["kernel"], "seed": base_seed, "correctness": "all scenario outcomes match with zero mismatches", "latency": "mean/p50/p95/p99 did not regress"}),
     )
 }
-
 fn validate_kernel_correctness(report: &Value) -> Result<(), String> {
     let correctness = report
         .get("correctness")
@@ -867,7 +832,6 @@ fn validate_kernel_correctness(report: &Value) -> Result<(), String> {
     }
     Ok(())
 }
-
 fn compare_cohorts(baseline: &Value, shadow: &Value) -> Result<Value, String> {
     if baseline["schema"].as_str() != Some("scarlett.cohort-trial.v1")
         || shadow["schema"].as_str() != Some("scarlett.cohort-trial.v1")
@@ -946,11 +910,9 @@ fn compare_cohorts(baseline: &Value, shadow: &Value) -> Result<Value, String> {
         json!({"integrations_per_hour": {"baseline": base_rate, "shadow": shadow_rate}, "cost_usd": {"baseline": base_cost, "shadow": shadow_cost}, "uncached_tokens": {"baseline": base_tokens, "shadow": shadow_tokens}, "unknown_usage": 0}),
     )
 }
-
 #[cfg(test)]
 mod shadow_scheduler_gate_tests {
     use super::*;
-
     #[test]
     fn dispatch_correctness_requires_shadow_comparison_evidence() {
         let report = json!({
@@ -962,7 +924,6 @@ mod shadow_scheduler_gate_tests {
             }
         });
         assert!(validate_dispatch_correctness(&report, 1, 1).is_err());
-
         let valid = json!({
             "decision_equivalence": {
                 "settlement_replays": 1,
@@ -977,11 +938,9 @@ mod shadow_scheduler_gate_tests {
             }
         });
         assert!(validate_dispatch_correctness(&valid, 1, 1).is_ok());
-
         let mut too_few = valid.clone();
         too_few["shadow_scheduler_comparison"]["samples"] = json!(399);
         assert!(validate_dispatch_correctness(&too_few, 1, 1).is_err());
-
         let failed = json!({
             "decision_equivalence": valid["decision_equivalence"].clone(),
             "shadow_scheduler_comparison": {
@@ -993,11 +952,9 @@ mod shadow_scheduler_gate_tests {
         assert!(validate_dispatch_correctness(&failed, 1, 1).is_err());
     }
 }
-
 #[cfg(test)]
 mod rollback_evidence_tests {
     use super::*;
-
     fn retained_rehearsal() -> Value {
         let trials = [
             ("correctness", false, Some(80_u64)),
@@ -1032,7 +989,6 @@ mod rollback_evidence_tests {
         let payload = serde_json::to_vec(&evidence).expect("serialize rehearsal evidence");
         json!({"evidence": evidence, "evidence_sha256": sha256(&payload)})
     }
-
     #[test]
     fn typed_rehearsal_evidence_is_accepted_but_never_authorizes_live_rollout() {
         let envelope = retained_rehearsal();
@@ -1040,14 +996,12 @@ mod rollback_evidence_tests {
             .expect("complete typed rehearsal evidence");
         assert_eq!(accepted["live_authorization"], false);
         assert_eq!(accepted["mode"], "rehearsal");
-
         let mut live_claim = envelope.clone();
         live_claim["evidence"]["mode"] = json!("live");
         let payload = serde_json::to_vec(&live_claim["evidence"]).expect("serialize live claim");
         live_claim["evidence_sha256"] = json!(sha256(&payload));
         assert!(validate_rollback(&live_claim, &"a".repeat(64), &"b".repeat(64)).is_err());
     }
-
     #[test]
     fn live_gate_cannot_consume_rehearsal_evidence_as_live_authority() {
         let report = live_denial_report();
@@ -1066,20 +1020,17 @@ mod rollback_evidence_tests {
             serde_json::to_vec(&envelope["evidence"]).expect("serialize altered evidence");
         envelope["evidence_sha256"] = json!(sha256(&payload));
         assert!(validate_rollback(&envelope, &"a".repeat(64), &"b".repeat(64)).is_err());
-
         let mut bad_digest = retained_rehearsal();
         bad_digest["evidence_sha256"] = json!("0".repeat(64));
         assert!(validate_rollback(&bad_digest, &"a".repeat(64), &"b".repeat(64)).is_err());
     }
 }
-
 fn required_u64(value: &Value, key: &str) -> Result<u64, String> {
     value
         .get(key)
         .and_then(Value::as_u64)
         .ok_or_else(|| format!("missing or invalid integer field {key}"))
 }
-
 fn required_f64(value: &Value, key: &str) -> Result<f64, String> {
     value
         .get(key)

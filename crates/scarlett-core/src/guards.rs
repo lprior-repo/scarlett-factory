@@ -1,32 +1,20 @@
- 
-
 use std::collections::BTreeSet;
-
- 
 pub const MAX_GENERATION: u32 = u32::MAX;
-
- 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalOutcome {
     TerminalGenerationExhausted,
     TerminalBudgetExhausted,
 }
-
- 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GenerationTransition {
     Advanced(u32),
     Terminal(TerminalOutcome),
 }
-
- 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BudgetTransition {
     Remaining(u32),
     Terminal(TerminalOutcome),
 }
-
- 
 #[inline]
 pub fn advance_generation(previous: u32) -> GenerationTransition {
     match previous.checked_add(1) {
@@ -34,8 +22,6 @@ pub fn advance_generation(previous: u32) -> GenerationTransition {
         None => GenerationTransition::Terminal(TerminalOutcome::TerminalGenerationExhausted),
     }
 }
-
- 
 #[inline]
 pub fn charge_budget(remaining: u32, cost: u32) -> BudgetTransition {
     match remaining.checked_sub(cost) {
@@ -43,8 +29,6 @@ pub fn charge_budget(remaining: u32, cost: u32) -> BudgetTransition {
         None => BudgetTransition::Terminal(TerminalOutcome::TerminalBudgetExhausted),
     }
 }
-
- 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SlotPool {
     capacity: usize,
@@ -52,7 +36,6 @@ pub struct SlotPool {
     free: Vec<usize>,
     quarantined: BTreeSet<usize>,
 }
-
 impl SlotPool {
     #[must_use]
     pub fn new(capacity: usize) -> Self {
@@ -63,8 +46,6 @@ impl SlotPool {
             quarantined: BTreeSet::new(),
         }
     }
-
-     
     pub fn allocate(&mut self) -> Option<usize> {
         self.free.pop().or_else(|| {
             if self.next >= self.capacity {
@@ -75,15 +56,11 @@ impl SlotPool {
             Some(slot)
         })
     }
-
-     
     pub fn release(&mut self, slot: usize) {
         if slot < self.next && !self.quarantined.contains(&slot) && !self.free.contains(&slot) {
             self.free.push(slot);
         }
     }
-
-     
     pub fn quarantine(&mut self, slot: usize) -> bool {
         if slot >= self.next {
             return false;
@@ -91,35 +68,26 @@ impl SlotPool {
         self.free.retain(|candidate| *candidate != slot);
         self.quarantined.insert(slot)
     }
-
     #[must_use]
     pub fn is_quarantined(&self, slot: usize) -> bool {
         self.quarantined.contains(&slot)
     }
 }
-
- 
 #[inline]
 #[cfg_attr(flux, flux_rs::sig(fn(remaining: u32, cost: u32, available: u32) -> bool[remaining == 0 && cost > 0 && cost <= available]))]
 pub fn eligible(remaining: u32, cost: u32, available: u32) -> bool {
     remaining == 0 && cost > 0 && cost <= available
 }
-
- 
 #[inline]
 #[cfg_attr(flux, flux_rs::sig(fn(expected: u64, supplied: u64) -> bool[expected > 0 && expected == supplied]))]
 pub fn current(expected: u64, supplied: u64) -> bool {
     expected > 0 && expected == supplied
 }
-
- 
 #[inline]
 #[cfg_attr(flux, flux_rs::sig(fn(expected: u64, supplied: u64, verified: bool, same_tree: bool) -> bool[(expected > 0 && expected == supplied) && verified && same_tree]))]
 pub fn publish(expected: u64, supplied: u64, verified: bool, same_tree: bool) -> bool {
     current(expected, supplied) && verified && same_tree
 }
-
- 
 #[inline]
 #[cfg_attr(flux, flux_rs::sig(fn(previous: u64) -> Option<u64[previous + 1]>[previous + 1 <= u64::MAX]))]
 pub fn next_generation(previous: u64) -> Option<u64> {
@@ -129,11 +97,9 @@ pub fn next_generation(previous: u64) -> Option<u64> {
         None
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn max_generation_becomes_absorbing_terminal() {
         assert_eq!(
@@ -145,7 +111,6 @@ mod tests {
             GenerationTransition::Advanced(MAX_GENERATION)
         );
     }
-
     #[test]
     fn budget_underflow_becomes_absorbing_terminal() {
         assert_eq!(charge_budget(3, 3), BudgetTransition::Remaining(0));
@@ -154,7 +119,6 @@ mod tests {
             BudgetTransition::Terminal(TerminalOutcome::TerminalBudgetExhausted)
         );
     }
-
     #[test]
     fn quarantined_slots_are_never_reallocated() {
         let mut pool = SlotPool::new(2);

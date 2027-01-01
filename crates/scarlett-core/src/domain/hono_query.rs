@@ -1,8 +1,6 @@
 use std::borrow::Cow;
-
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
-
 pub fn pairs(raw: Option<&str>) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
     raw.unwrap_or_default()
         .split('&')
@@ -13,9 +11,6 @@ pub fn pairs(raw: Option<&str>) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
         })
         .collect()
 }
-
- 
- 
 pub fn project<'a>(raw: Option<&str>, keys: &'a [&'a str]) -> IndexMap<&'a str, Vec<String>> {
     let mut plain: IndexMap<_, Vec<_>> = IndexMap::new();
     let mut brackets: IndexMap<_, Map<String, Value>> = IndexMap::new();
@@ -41,13 +36,11 @@ pub fn project<'a>(raw: Option<&str>, keys: &'a [&'a str]) -> IndexMap<&'a str, 
     }
     plain
 }
-
 fn bracket_key(key: &str) -> Option<(&str, &str)> {
     let (parent, rest) = key.split_once('[')?;
     let child = rest.strip_suffix(']')?;
     (!parent.is_empty() && !child.is_empty() && !child.contains(']')).then_some((parent, child))
 }
-
 pub fn pg_array_text(values: &[String]) -> String {
     let mut out = String::from("{");
     for (index, value) in values.iter().enumerate() {
@@ -66,7 +59,6 @@ pub fn pg_array_text(values: &[String]) -> String {
     out.push('}');
     out
 }
-
 fn decode(raw: &str) -> Cow<'_, str> {
     let plus = if raw.contains('+') {
         Cow::Owned(raw.replace('+', " "))
@@ -98,7 +90,6 @@ fn decode(raw: &str) -> Cow<'_, str> {
     out.push_str(rest);
     Cow::Owned(out)
 }
-
 fn escape_run_len(bytes: &[u8]) -> usize {
     let mut len = 0;
     while let [b'%', high, low, ..] = bytes.get(len..).unwrap_or_default()
@@ -109,7 +100,6 @@ fn escape_run_len(bytes: &[u8]) -> usize {
     }
     len
 }
-
 fn decode_run(escaped: &str) -> Option<String> {
     let bytes = escaped
         .as_bytes()
