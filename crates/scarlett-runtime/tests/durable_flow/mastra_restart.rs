@@ -83,3 +83,59 @@ async fn interrupted_run_restarts_without_rerunning_settled_steps() -> Test {
     assert_eq!(same["matched"], true);
     Ok(())
 }
+
+async fn lapse_claims_and_leases(pool: &sqlx::PgPool) -> Test {
+    sqlx::query("UPDATE flow.shard SET lease_until = clock_timestamp() - interval '1 second'")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE flow.step SET claim_until = clock_timestamp() - interval '1 second' WHERE state = 'running'")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+async fn step_state(pool: &sqlx::PgPool, key: scarlett_runtime::flow::store::types::StepKey) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT state FROM flow.step WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4")
+        .bind(key.run_id)
+        .bind(key.execution)
+        .bind(key.firing)
+        .bind(key.attempt)
+        .fetch_one(pool)
+        .await
+}
+
+#[tokio::test]
+async fn restart_resolves_only_the_named_run() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    budget(pool).await?;
+    let first = owner::start_yaml(pool, PROJECT, "a", CHAIN, json!({"params": {"n": 1}})).await?;
+    let second = owner::start_yaml(pool, PROJECT, "b", CHAIN, json!({"params": {"n": 2}})).await?;
+    let mut owners = vec![driver(pool, first, "oa").await?];
+    if shard_of(pool, second).await? != shard_of(pool, first).await? {
+        owners.push(driver(pool, second, "ob").await?);
+    }
+    let mut claims = Vec::new();
+    for _ in 0..20 {
+        for o in owners.iter_mut() {
+            o.tick().await?;
+        }
+        while let Some(c) = steps::claim(pool, "model", "mastra", "w", 30_000).await? {
+            claims.push(c.key);
+        }
+        if claims.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(claims.len(), 2);
+    drop(owners);
+    lapse_claims_and_leases(pool).await?;
+    let mine = claims.iter().find(|key| key.run_id == first).copied().ok_or("no claim for first run")?;
+    let other = claims.iter().find(|key| key.run_id == second).copied().ok_or("no claim for second run")?;
+    let verdict = owner::restart(pool, PROJECT, first).await?;
+    assert_eq!(verdict, Restarted::Resumed { requeued: vec![mine], failed: vec![] });
+    assert_eq!(step_state(pool, mine).await?, "queued");
+    assert_eq!(step_state(pool, other).await?, "running");
+    Ok(())
+}
