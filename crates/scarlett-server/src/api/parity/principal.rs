@@ -102,12 +102,12 @@ impl ApiPrincipal {
         }
     }
 
-    pub async fn resolve(
-        pool: &PgPool,
+    pub fn resolve<'a>(
+        pool: &'a PgPool,
         request: &Request,
         now: DateTime<Utc>,
-    ) -> Result<Self, ApiError> {
-        Self::resolve_input(pool, ResolveInput::extract(request), now).await
+    ) -> impl std::future::Future<Output = Result<Self, ApiError>> + Send + 'a {
+        Self::resolve_input(pool, ResolveInput::extract(request), now)
     }
 
     async fn resolve_input(
