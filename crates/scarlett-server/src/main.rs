@@ -1120,7 +1120,7 @@ mod serve_until_shutdown_tests {
 
 async fn serve_health_only(address: std::net::SocketAddrV4) -> Result<(), Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind(address).await?;
-    let router = scarlett_runtime::health::probe_router();
+    let router = scarlett_runtime::health::install_probe_router();
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
