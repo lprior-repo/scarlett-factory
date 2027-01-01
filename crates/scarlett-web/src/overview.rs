@@ -2,8 +2,8 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 
 use crate::{
-    ErrorNotice,
     api::{self, ApiError, PROJECTS, encode},
+    shell::ErrorNotice,
 };
 use scarlett_core::operations::OutcomeCounts;
 

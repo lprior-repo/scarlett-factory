@@ -26,8 +26,6 @@ impl ScanContext<'_> {
     }
 
     fn compile(&mut self, source: &str) {
-        assert!(*self.source_bytes <= MAX_BYTES);
-        assert!(self.programs.len() <= MAX_SCAN_VISITS);
         if self.programs.contains_key(source) {
             return;
         }
@@ -35,7 +33,6 @@ impl ScanContext<'_> {
             self.push_invalid();
             return;
         };
-        assert!(*self.source_bytes <= MAX_BYTES);
         if source.len() > MAX_BYTES {
             self.push_invalid();
             return;
@@ -44,12 +41,9 @@ impl ScanContext<'_> {
             self.push_invalid();
             return;
         }
-        let parsed = match expr::parse(source) {
-            Ok(parsed_expression) => parsed_expression,
-            Err(_parse_error) => {
-                self.push_invalid();
-                return;
-            }
+        let Ok(parsed) = expr::parse(source) else {
+            self.push_invalid();
+            return;
         };
         match Program::compile(&parsed) {
             Ok(program) => {
@@ -74,13 +68,9 @@ pub(super) fn inspect(
         Ok(total) => total,
         Err(()) => MAX_BYTES,
     };
-    assert!(source_bytes <= MAX_BYTES);
-    assert!(programs.len() <= MAX_SCAN_VISITS);
-    let mut node_index = 0usize;
-    while node_index < graph.nodes.len() {
-        let node = match graph.nodes.get(node_index) {
-            Some(node) => node,
-            None => break,
+    for node_index in 0..graph.nodes.len() {
+        let Some(node) = graph.nodes.get(node_index) else {
+            break;
         };
         let node_id = node_id_for_index(node_index);
         let mut context = ScanContext {
@@ -90,17 +80,10 @@ pub(super) fn inspect(
             source_bytes: &mut source_bytes,
         };
         inspect_node(node, graph.nodes.len(), &mut context);
-        node_index = match node_index.checked_add(1) {
-            Some(next_index) => next_index,
-            None => break,
-        };
     }
-    assert!(node_index <= graph.nodes.len());
-    let mut edge_index = 0usize;
-    while edge_index < graph.edges.len() {
-        let edge = match graph.edges.get(edge_index) {
-            Some(edge) => edge,
-            None => break,
+    for edge_index in 0..graph.edges.len() {
+        let Some(edge) = graph.edges.get(edge_index) else {
+            break;
         };
         let mut context = ScanContext {
             node: Some(edge.from),
@@ -109,37 +92,22 @@ pub(super) fn inspect(
             source_bytes: &mut source_bytes,
         };
         inspect_edge(edge, &mut context);
-        edge_index = match edge_index.checked_add(1) {
-            Some(next_index) => next_index,
-            None => break,
-        };
     }
-    assert!(edge_index <= graph.edges.len());
 }
 
 fn inspect_node(node: &Node, node_count: usize, context: &mut ScanContext<'_>) {
-    assert!(*context.source_bytes <= MAX_BYTES);
-    assert!(context.programs.len() <= MAX_SCAN_VISITS);
-    assert!(node_count <= MAX_SCAN_VISITS);
     if let Some(condition) = &node.condition {
         context.compile(condition);
     }
     match node.config.as_ref() {
         Value::Object(settings) => {
-            let mut setting_index = 0usize;
-            while setting_index < settings.len() {
-                let entry = match settings.iter().nth(setting_index) {
-                    Some(entry) => entry,
-                    None => break,
+            for setting_index in 0..settings.len() {
+                let Some((name, value)) = settings.iter().nth(setting_index) else {
+                    break;
                 };
-                let (name, value) = entry;
                 if !node.literal_setting(name) {
                     scan_value(value, context);
                 }
-                setting_index = match setting_index.checked_add(1) {
-                    Some(next_index) => next_index,
-                    None => break,
-                };
             }
         }
         Value::Array(_) => scan_value(&node.config, context),
@@ -160,8 +128,6 @@ fn inspect_node(node: &Node, node_count: usize, context: &mut ScanContext<'_>) {
 }
 
 fn inspect_edge(edge: &Edge, context: &mut ScanContext<'_>) {
-    assert!(*context.source_bytes <= MAX_BYTES);
-    assert!(context.programs.len() <= MAX_SCAN_VISITS);
     if let Some(when_source) = &edge.when {
         context.compile(when_source);
     }
@@ -174,25 +140,19 @@ fn inspect_edge(edge: &Edge, context: &mut ScanContext<'_>) {
 }
 
 fn node_id_for_index(index: usize) -> Option<NodeId> {
-    u32::try_from(index).ok().map(NodeId::new)
+    let Ok(raw) = u32::try_from(index) else {
+        return None;
+    };
+    Some(NodeId::new(raw))
 }
 
 fn scan_value(value: &Value, context: &mut ScanContext<'_>) {
-    assert!(*context.source_bytes <= MAX_BYTES);
-    assert!(context.programs.len() <= MAX_SCAN_VISITS);
     let mut pending: Vec<(&Value, usize)> = Vec::new();
     pending.push((value, 0));
-    let mut visited = 0usize;
-    while visited < MAX_SCAN_VISITS {
+    for _ in 0..MAX_SCAN_VISITS {
         let Some((current, depth)) = pending.pop() else {
             break;
         };
-        assert!(depth <= MAX_CONFIG_SCAN_DEPTH);
-        visited = match visited.checked_add(1) {
-            Some(next_visited) => next_visited,
-            None => break,
-        };
-        assert!(visited <= MAX_SCAN_VISITS);
         match current {
             Value::String(text) => scan_text(text, context),
             Value::Array(values) => {
@@ -238,9 +198,7 @@ where
     I: Iterator<Item = &'a Value>,
 {
     let ordered: Vec<&'a Value> = children.collect();
-    let mut cursor = ordered.len();
-    while cursor > 0 {
-        cursor -= 1;
+    for cursor in (0..ordered.len()).rev() {
         if let Some(child) = ordered.get(cursor).copied() {
             pending.push((child, depth + 1));
         }
@@ -258,15 +216,13 @@ fn is_secret_ref(values: &serde_json::Map<String, Value>) -> bool {
 }
 
 fn scan_text(text: &str, context: &mut ScanContext<'_>) {
-    assert!(*context.source_bytes <= MAX_BYTES);
-    assert!(context.programs.len() <= MAX_SCAN_VISITS);
     if text.len() > MAX_BYTES {
         context.push_invalid();
         return;
     }
     let bytes = text.as_bytes();
     let mut cursor = 0usize;
-    while cursor < bytes.len() {
+    for _ in 0..bytes.len() {
         let Some(byte) = byte_at(bytes, cursor) else {
             break;
         };
@@ -294,16 +250,9 @@ fn scan_text(text: &str, context: &mut ScanContext<'_>) {
             None => break,
         };
     }
-    let Some(limit) = bytes.len().checked_add(1) else {
-        context.push_invalid();
-        return;
-    };
-    assert!(cursor <= limit);
 }
 
 fn scan_expression(text: &str, start: usize, context: &mut ScanContext<'_>) -> Option<usize> {
-    assert!(start < text.len());
-    assert!(*context.source_bytes <= MAX_BYTES);
     let bytes = text.as_bytes();
     let header_end = start.checked_add(3)?;
     if !bytes_start_with(bytes, start, b"${") {
@@ -317,7 +266,7 @@ fn scan_expression(text: &str, start: usize, context: &mut ScanContext<'_>) -> O
     let mut cursor = header_end;
     let mut braces = 0usize;
     let mut quote: Option<u8> = None;
-    while cursor < bytes.len() {
+    for _ in 0..bytes.len() {
         let Some(byte) = byte_at(bytes, cursor) else {
             break;
         };
@@ -358,8 +307,7 @@ fn scan_expression(text: &str, start: usize, context: &mut ScanContext<'_>) -> O
         }
         cursor = cursor.checked_add(1)?;
     }
-    let limit = bytes.len().checked_add(1)?;
-    assert!(cursor <= limit);
+    let _ = bytes.len().checked_add(1)?;
     None
 }
 
