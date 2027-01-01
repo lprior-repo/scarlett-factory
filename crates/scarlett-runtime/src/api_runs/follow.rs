@@ -321,6 +321,7 @@ where
     }
 
     async fn drive(&mut self, mut cursor: u64) -> Result<(), FollowEnd> {
+        let mut terminal_seen_without_item = 0u32;
         loop {
             let page = match self.pending.take() {
                 Some(page) => page,
@@ -336,11 +337,23 @@ where
                 }
             }
             if page.has_more {
+                terminal_seen_without_item = 0;
                 continue;
             }
             if page.status.is_terminal() && cursor >= page.head {
-                return Ok(());
+                terminal_seen_without_item += 1;
+                if terminal_seen_without_item >= 3 {
+                    return Err(FollowEnd::Source(format!(
+                        "run reached terminal status but terminal item never arrived (cursor {cursor}, head {})",
+                        page.head
+                    )));
+                }
+                if let Step::Finished = self.wait().await? {
+                    return Ok(());
+                }
+                continue;
             }
+            terminal_seen_without_item = 0;
             if let Step::Finished = self.wait().await? {
                 return Ok(());
             }
