@@ -8,7 +8,7 @@ fn live_base() -> Result<LiveGraph, String> {
         nodes: vec![source, Node::new("finish")],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         entries: vec![NodeId::new(0)],
-        finish: Some(NodeId::new(1)),
+        finish: None,
         ..Graph::default()
     };
     let checked = check(graph).map_err(|error| format!("{error:?}"))?;

@@ -10,7 +10,7 @@ fn graph() -> Graph {
         .map(|i| Node::new(format!("n{i}")))
         .collect::<Vec<_>>();
     nodes[0].kind = "process".into();
-    nodes[0].config = std::rc::Rc::new(json!({"command": "echo", "params": {"region": "eu", "attempt": 3}}));
+    nodes[0].config = std::rc::Rc::new(json!({"command": "echo", "args": ["eu"]}));
     nodes[0].condition = Some("1 == 1".into());
     nodes[0].retry = Retry {
         attempts: 4,
@@ -33,11 +33,17 @@ fn graph() -> Graph {
     nodes[1].join = Join::Any;
     nodes[1].scope = scarlett_flow::ids::ScopeId::new(1);
     nodes[1].splice = Permission::ReplaceOwn;
-    nodes[2].scope = scarlett_flow::ids::ScopeId::new(1);
+    nodes[2].scope = scarlett_flow::ids::ScopeId::new(2);
     nodes[2].join = Join::Any;
     nodes[2].splice = Permission::ReplacePending;
+    nodes[3].scope = scarlett_flow::ids::ScopeId::new(3);
     nodes[3].join = Join::Any;
     nodes[3].splice = Permission::Deny;
+    nodes[4].scope = scarlett_flow::ids::ScopeId::new(4);
+    nodes[1].fresh_workspace = true;
+    nodes[2].fresh_workspace = true;
+    nodes[3].fresh_workspace = true;
+    nodes[4].fresh_workspace = true;
     nodes[0].groups = vec![Group {
         tiers: vec![scarlett_flow::graph::Tier {
             rule: Rule::WeightedRandom,
@@ -72,13 +78,10 @@ fn graph() -> Graph {
     Graph {
         nodes,
         edges,
-        scopes: vec![
-            Scope::default(),
-            Scope {
-                name: "work".into(),
-                parent: Some(scarlett_flow::ids::ScopeId::new(0)),
-            },
-        ],
+        scopes: (0..5).map(|i| Scope {
+            name: format!("s{i}"),
+            parent: if i == 0 { None } else { Some(scarlett_flow::ids::ScopeId::new(0)) },
+        }).collect(),
         entries: vec![NodeId::new(0)],
         finish: Some(NodeId::new(4)),
     }
