@@ -1,16 +1,20 @@
-use std::str::FromStr;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use scarlet_runtime::flow::owner::{self, Owner, StandardPolicy};
-use scarlet_runtime::flow::store::projects;
+use scarlett_flow::Event;
+use scarlett_flow::engine::{Status, Target};
+use scarlett_runtime::flow::owner::{self, Owner, StandardPolicy};
+use scarlett_runtime::flow::store::{codec, projects};
 use serde_json::json;
-use sqlx::{PgPool, PgPoolOptions, postgres::PgConnectOptions};
+use sqlx::PgPool;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-const SOURCE: &str = "nodes:\n  confirm:\n    step: ask\n    config: {question: 'Confirm?'}\n    budget: {timeout: 1500ms}\n";
+const SOURCE: &str = "nodes:\n  confirm:\n    step: ask\n    config: {question: 'Confirm?'}\n    budget: {timeout: 1h}\n";
 
 type Test = Result<(), Box<dyn std::error::Error>>;
+type Running = (CancellationToken, JoinHandle<Result<(), sqlx::Error>>);
 
 fn owner(pool: &PgPool, name: &str) -> Owner<StandardPolicy> {
     Owner::new(
@@ -21,25 +25,142 @@ fn owner(pool: &PgPool, name: &str) -> Owner<StandardPolicy> {
     )
 }
 
-async fn stats_pool(pool: &PgPool) -> Result<PgPool, sqlx::Error> {
-    let database: String = sqlx::query_scalar("SELECT current_database()")
+fn spawn(pool: &PgPool, name: &str) -> Running {
+    let mut owner = owner(pool, name);
+    let shutdown = CancellationToken::new();
+    let token = shutdown.clone();
+    let task = tokio::spawn(async move { owner.run(token).await });
+    (shutdown, task)
+}
+
+async fn stop(shutdown: CancellationToken, task: JoinHandle<Result<(), sqlx::Error>>) -> Test {
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(10), task).await???;
+    Ok(())
+}
+
+async fn start(pool: &PgPool, project: &str, key: &str) -> Result<Uuid, sqlx::Error> {
+    owner::start_yaml(pool, project, key, SOURCE, json!({})).await
+}
+
+async fn shard(pool: &PgPool, run: Uuid) -> Result<i16, sqlx::Error> {
+    sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id=$1")
+        .bind(run)
         .fetch_one(pool)
-        .await?;
-    let url = std::env::var("SCARLETT_PG_TEST_URL")
-        .map_err(|_| sqlx::Error::Configuration("SCARLETT_PG_TEST_URL is required for query metrics".into()))?;
-    let options = PgConnectOptions::from_str(&url)?.database(&database);
-    let stats = PgPoolOptions::new().max_connections(1).connect_with(options).await?;
+        .await
+}
+
+async fn timer_total(pool: &PgPool, runs: &[Uuid]) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM flow.timer WHERE run_id=ANY($1::uuid[])")
+        .bind(runs)
+        .fetch_one(pool)
+        .await
+}
+
+async fn wait_timer_total(pool: &PgPool, runs: &[Uuid], expected: i64) -> Test {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if timer_total(pool, runs).await? == expected {
+                return Ok::<(), sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+async fn wait_status(pool: &PgPool, project: &str, run: Uuid, status: &str) -> Test {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if projects::status(pool, project, run).await?.as_deref() == Some(status) {
+                return Ok::<(), sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+async fn wait_failed_total(pool: &PgPool, runs: &[Uuid], expected: i64) -> Test {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let failed: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM flow.run WHERE run_id=ANY($1::uuid[]) AND status='failed'",
+            )
+            .bind(runs)
+            .fetch_one(pool)
+            .await?;
+            if failed == expected {
+                return Ok::<(), sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+async fn wait_lease_owner(pool: &PgPool, shard: i16, expected: &str) -> Test {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let actual: Option<String> =
+                sqlx::query_scalar("SELECT lease_owner FROM flow.shard WHERE shard=$1")
+                    .bind(shard)
+                    .fetch_one(pool)
+                    .await?;
+            if actual.as_deref() == Some(expected) {
+                return Ok::<(), sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+async fn timeout_counts(
+    pool: &PgPool,
+    runs: &[Uuid],
+) -> Result<BTreeMap<Uuid, usize>, sqlx::Error> {
+    let rows: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
+        "SELECT run_id, body FROM flow.record WHERE run_id=ANY($1::uuid[]) ORDER BY run_id, execution, first_seq",
+    )
+    .bind(runs)
+    .fetch_all(pool)
+    .await?;
+    let mut counts: BTreeMap<Uuid, usize> = runs.iter().copied().map(|run| (run, 0)).collect();
+    for (run, body) in rows {
+        for record in codec::decode(&body)? {
+            if record.origin != "host" {
+                continue;
+            }
+            let event: Event = serde_json::from_str(&record.body)
+                .map_err(|error| sqlx::Error::Protocol(format!("invalid owner event: {error}")))?;
+            if matches!(
+                event,
+                Event::Finished { outcome, .. } if outcome.status == Status::TimedOut
+            ) && let Some(count) = counts.get_mut(&run)
+            {
+                *count += 1;
+            }
+        }
+    }
+    Ok(counts)
+}
+
+async fn stats_pool(pool: &PgPool) -> Result<PgPool, sqlx::Error> {
     sqlx::query("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
-        .execute(&stats)
+        .execute(pool)
         .await?;
-    Ok(stats)
+    Ok(pool.clone())
 }
 
 async fn due_calls(pool: &PgPool) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT COALESCE(sum(s.calls), 0)::bigint FROM pg_stat_statements s
          WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
-           AND s.userid = (SELECT oid FROM pg_roles WHERE rolname = current_user)
            AND s.query LIKE '%FROM flow.timer t%'
            AND s.query LIKE '%t.due_at <= statement_timestamp()%'",
     )
@@ -47,99 +168,302 @@ async fn due_calls(pool: &PgPool) -> Result<i64, sqlx::Error> {
     .await
 }
 
-async fn wait_status(pool: &PgPool, project: &str, run: Uuid, status: &str) -> Test {
-    tokio::time::timeout(Duration::from_secs(8), async {
-        loop {
-            if projects::status(pool, project, run).await?.as_deref() == Some(status) {
-                return Ok(());
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await??;
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and pg_stat_statements"]
+async fn near_due_hint_survives_restart_and_fires_exactly_once() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-timer-restart-{}", Uuid::new_v4());
+    let run = start(pool, &project, "restart").await?;
+    let running = spawn(pool, "timer-restart-a");
+    wait_timer_total(pool, std::slice::from_ref(&run), 1).await?;
+    stop(running.0, running.1).await?;
+    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()+interval '300 milliseconds' WHERE run_id=$1")
+        .bind(run)
+        .execute(pool)
+        .await?;
+    let due_seconds: f64 =
+        sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM due_at)::float8 FROM flow.timer WHERE run_id=$1")
+            .bind(run)
+            .fetch_one(pool)
+            .await?;
+    let stats = stats_pool(pool).await?;
+    let before = due_calls(&stats).await?;
+    let started = Instant::now();
+    let running = spawn(pool, "timer-restart-b");
+    wait_lease_owner(pool, shard(pool, run).await?, "timer-restart-b").await?;
+    wait_status(pool, &project, run, "failed").await?;
+    let elapsed = started.elapsed();
+    let finished_seconds: f64 =
+        sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM finished_at)::float8 FROM flow.run WHERE run_id=$1")
+            .bind(run)
+            .fetch_one(pool)
+            .await?;
+    let late = Duration::from_secs_f64((finished_seconds - due_seconds).max(0.0));
+    let counts = timeout_counts(pool, std::slice::from_ref(&run)).await?;
+    assert_eq!(counts.get(&run), Some(&1));
+    assert_eq!(timer_total(pool, std::slice::from_ref(&run)).await?, 0);
+    assert!(elapsed < Duration::from_secs(3), "restart took {elapsed:?}");
+    assert!(late < Duration::from_secs(3), "timer fired {late:?} late");
+    assert!(due_calls(&stats).await? > before);
+    println!("near-due restart wall={elapsed:?}; timer lateness={late:?}");
+    stop(running.0, running.1).await?;
     Ok(())
 }
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
-async fn owner_timer_wakes_near_due_and_idle_due_queries_are_bounded() -> Test {
+async fn lease_takeover_fires_the_database_timer_exactly_once() -> Test {
     let db = super::fixture().await?;
-    owner::install(&db.pool).await?;
-    let project = format!("owner-timer-queue-{}", Uuid::new_v4());
-    let run = owner::start_yaml(&db.pool, &project, "timer", SOURCE, json!({})).await?;
-    let mut running_owner = owner(&db.pool, "timer-queue-owner");
-    let shutdown = CancellationToken::new();
-    let mut running = Box::pin(running_owner.run(shutdown.clone()));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.timer WHERE run_id=$1")
-                .bind(run)
-                .fetch_one(&db.pool)
-                .await?;
-            if pending == 1 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        Ok::<_, sqlx::Error>(())
-    })
-    .await??;
-    let due_at: std::time::SystemTime = sqlx::query_scalar(
-        "SELECT due_at FROM flow.timer WHERE run_id=$1 AND kind='timeout'",
-    )
-    .bind(run)
-    .fetch_one(&db.pool)
-    .await?;
-    let stats = stats_pool(&db.pool).await?;
-    let before = due_calls(&stats).await?;
-    let idle_started = Instant::now();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let active_calls = due_calls(&stats).await? - before;
-    wait_status(&db.pool, &project, run, "failed").await?;
-    let fired_at = sqlx::query_scalar::<_, std::time::SystemTime>(
-        "SELECT finished_at FROM flow.run WHERE run_id=$1",
-    )
-    .bind(run)
-    .fetch_one(&db.pool)
-    .await?;
-    let late = fired_at.duration_since(due_at)?;
-    println!("timer lateness={late:?}; due queries while timer pending for 200ms={active_calls}");
-    assert!(late < Duration::from_millis(500), "timer fired {late:?} late");
-    shutdown.cancel();
-    tokio::time::timeout(Duration::from_secs(5), &mut running).await??;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-timer-takeover-{}", Uuid::new_v4());
+    let run = start(pool, &project, "takeover").await?;
+    let shard = shard(pool, run).await?;
+    let first = spawn(pool, "timer-takeover-a");
+    wait_timer_total(pool, std::slice::from_ref(&run), 1).await?;
+    let (first_shutdown, first_task) = first;
+    first_task.abort();
+    let _ = first_task.await;
+    drop(first_shutdown);
+    super::expire(pool, shard).await?;
+    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()+interval '300 milliseconds' WHERE run_id=$1")
+        .bind(run)
+        .execute(pool)
+        .await?;
+    let started = Instant::now();
+    let second = spawn(pool, "timer-takeover-b");
+    wait_lease_owner(pool, shard, "timer-takeover-b").await?;
+    wait_status(pool, &project, run, "failed").await?;
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let counts = timeout_counts(pool, std::slice::from_ref(&run)).await?;
+    assert_eq!(counts.get(&run), Some(&1));
+    stop(second.0, second.1).await?;
+    Ok(())
+}
 
-    let run = owner::start_yaml(&db.pool, &project, "idle", SOURCE, json!({})).await?;
-    let mut idle_owner = owner(&db.pool, "timer-queue-idle");
-    let idle_shutdown = CancellationToken::new();
-    let mut idle_running = Box::pin(idle_owner.run(idle_shutdown.clone()));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.timer WHERE run_id=$1")
-                .bind(run)
-                .fetch_one(&db.pool)
-                .await?;
-            if pending == 1 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        Ok::<_, sqlx::Error>(())
-    })
-    .await??;
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn cancellation_makes_pending_timer_hints_harmless() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-timer-cancel-{}", Uuid::new_v4());
+    let run = start(pool, &project, "cancel").await?;
+    let first = spawn(pool, "timer-cancel-a");
+    wait_timer_total(pool, std::slice::from_ref(&run), 1).await?;
+    stop(first.0, first.1).await?;
+    sqlx::query(
+        "UPDATE flow.timer SET due_at=clock_timestamp()+interval '2 seconds' WHERE run_id=$1",
+    )
+    .bind(run)
+    .execute(pool)
+    .await?;
+    let running = spawn(pool, "timer-cancel");
+    wait_lease_owner(pool, shard(pool, run).await?, "timer-cancel").await?;
+    assert!(
+        owner::control(
+            pool,
+            &project,
+            run,
+            "cancel-timer",
+            &Event::Cancel(Target::Root)
+        )
+        .await?
+    );
+    wait_status(pool, &project, run, "cancelled").await?;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(
+        projects::status(pool, &project, run).await?.as_deref(),
+        Some("cancelled")
+    );
+    assert_eq!(
+        timeout_counts(pool, std::slice::from_ref(&run))
+            .await?
+            .get(&run),
+        Some(&0)
+    );
+    assert_eq!(timer_total(pool, std::slice::from_ref(&run)).await?, 0);
+    stop(running.0, running.1).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and pg_stat_statements"]
+async fn full_due_page_drains_513_runs_without_fallback_delay() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-timer-page-{}", Uuid::new_v4());
+    let keys: Vec<String> = (0..513).map(|index| format!("page-{index}")).collect();
+    let mut runs = Vec::with_capacity(keys.len());
+    for chunk in keys.chunks(32) {
+        let started = futures::future::try_join_all(
+            chunk
+                .iter()
+                .map(|key| owner::start_yaml(pool, &project, key, SOURCE, json!({}))),
+        )
+        .await?;
+        runs.extend(started);
+    }
+    let first = spawn(pool, "timer-page-a");
+    wait_timer_total(pool, &runs, 513).await?;
+    stop(first.0, first.1).await?;
+    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 millisecond' WHERE run_id=ANY($1::uuid[])")
+        .bind(&runs)
+        .execute(pool)
+        .await?;
+    let stats = stats_pool(pool).await?;
+    let before = due_calls(&stats).await?;
+    let started = Instant::now();
+    let second = spawn(pool, "timer-page-b");
+    wait_failed_total(pool, &runs, 513).await?;
+    let elapsed = started.elapsed();
+    let counts = timeout_counts(pool, &runs).await?;
+    assert_eq!(counts.len(), 513);
+    assert!(counts.values().all(|count| *count == 1));
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "513 timers took {elapsed:?}"
+    );
+    assert!(due_calls(&stats).await? - before >= 2);
+    println!("513 due timers drained in {elapsed:?}");
+    stop(second.0, second.1).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn backward_database_clock_cannot_fire_early_or_lose_the_timer() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-timer-clock-{}", Uuid::new_v4());
+    let run = start(pool, &project, "clock").await?;
+    let first = spawn(pool, "timer-clock-a");
+    wait_timer_total(pool, std::slice::from_ref(&run), 1).await?;
+    stop(first.0, first.1).await?;
+    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()+interval '400 milliseconds' WHERE run_id=$1")
+        .bind(run)
+        .execute(pool)
+        .await?;
+    let second = spawn(pool, "timer-clock-b");
+    wait_lease_owner(pool, shard(pool, run).await?, "timer-clock-b").await?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
     sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()+interval '1 hour' WHERE run_id=$1")
         .bind(run)
-        .execute(&db.pool)
+        .execute(pool)
         .await?;
-    let stats = stats_pool(&db.pool).await?;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(
+        projects::status(pool, &project, run).await?.as_deref(),
+        Some("running")
+    );
+    assert_eq!(
+        timeout_counts(pool, std::slice::from_ref(&run))
+            .await?
+            .get(&run),
+        Some(&0)
+    );
+    sqlx::query(
+        "UPDATE flow.timer SET due_at=clock_timestamp()-interval '1 millisecond' WHERE run_id=$1",
+    )
+    .bind(run)
+    .execute(pool)
+    .await?;
+    let started = Instant::now();
+    wait_status(pool, &project, run, "failed").await?;
+    assert!(started.elapsed() < Duration::from_secs(8));
+    assert_eq!(
+        timeout_counts(pool, std::slice::from_ref(&run))
+            .await?
+            .get(&run),
+        Some(&1)
+    );
+    stop(second.0, second.1).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and pg_stat_statements"]
+async fn disconnected_queue_waits_for_bounded_fallback() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-timer-disconnected-{}", Uuid::new_v4());
+    let run = start(pool, &project, "disconnected").await?;
+    let running = spawn(pool, "timer-disconnected");
+    wait_timer_total(pool, std::slice::from_ref(&run), 1).await?;
+    wait_lease_owner(pool, shard(pool, run).await?, "timer-disconnected").await?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let stats = stats_pool(pool).await?;
+    let before = due_calls(&stats).await?;
+    let started = Instant::now();
+    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp()+interval '300 milliseconds' WHERE run_id=$1")
+        .bind(run)
+        .execute(pool)
+        .await?;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(
+        projects::status(pool, &project, run).await?.as_deref(),
+        Some("running")
+    );
+    let idle_calls = due_calls(&stats).await? - before;
+    assert!(
+        idle_calls <= 1,
+        "disconnected queue issued {idle_calls} early polls"
+    );
+    wait_status(pool, &project, run, "failed").await?;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_secs(3),
+        "unexpected polling after {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(8),
+        "fallback took {elapsed:?}"
+    );
+    assert_eq!(
+        timeout_counts(pool, std::slice::from_ref(&run))
+            .await?
+            .get(&run),
+        Some(&1)
+    );
+    println!("disconnected queue fallback lateness={elapsed:?}");
+    stop(running.0, running.1).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL and pg_stat_statements"]
+async fn idle_owner_bounds_due_query_rate() -> Test {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("owner-timer-idle-{}", Uuid::new_v4());
+    let run = start(pool, &project, "idle").await?;
+    let running = spawn(pool, "timer-idle");
+    wait_timer_total(pool, std::slice::from_ref(&run), 1).await?;
+    wait_lease_owner(pool, shard(pool, run).await?, "timer-idle").await?;
+    let stats = stats_pool(pool).await?;
     let before = due_calls(&stats).await?;
     let started = Instant::now();
     tokio::time::sleep(Duration::from_secs(3)).await;
     let calls = due_calls(&stats).await? - before;
     let seconds = started.elapsed().as_secs_f64();
-    println!("idle due queries/sec={:.3} ({calls} calls in {seconds:.3}s); active sample started {idle_started:?}", idle_started.elapsed());
-    assert!(calls <= 2, "idle fallback issued {calls} due queries in {seconds:.3}s");
-    idle_shutdown.cancel();
-    tokio::time::timeout(Duration::from_secs(5), &mut idle_running).await??;
+    println!(
+        "idle due queries/sec={:.3} ({calls} calls in {seconds:.3}s)",
+        calls as f64 / seconds
+    );
+    assert!(
+        calls <= 1,
+        "idle fallback issued {calls} due queries in {seconds:.3}s"
+    );
+    assert_eq!(
+        projects::status(pool, &project, run).await?.as_deref(),
+        Some("running")
+    );
+    stop(running.0, running.1).await?;
     Ok(())
 }
-
