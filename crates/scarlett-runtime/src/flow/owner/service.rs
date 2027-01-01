@@ -18,24 +18,33 @@ impl Partition {
             return Ok(true);
         }
         let prior = self.renewed;
-        let renewed = self.renew(pool).await?;
-        if renewed {
-            assert!(self.renewed >= prior);
+        let outcome = self.renew(pool).await?;
+        match outcome {
+            shard::RenewOutcome::Renewed => {
+                assert!(self.renewed >= prior);
+                Ok(true)
+            }
+            shard::RenewOutcome::Busy => {
+                let ttl_ms = match u64::try_from(TTL_MS) {
+                    Ok(value) => value,
+                    Err(_) => 0,
+                };
+                Ok(self.renewed.elapsed() < Duration::from_millis(ttl_ms))
+            }
+            shard::RenewOutcome::Lost => Ok(false),
         }
-        Ok(renewed)
     }
 
-    async fn renew(&mut self, pool: &PgPool) -> Result<bool, sqlx::Error> {
+    async fn renew(&mut self, pool: &PgPool) -> Result<shard::RenewOutcome, sqlx::Error> {
         assert!(self.lease.shard >= 0);
         assert!(!self.lease.owner.is_empty());
         let now = Instant::now();
-        let held = shard::renew(pool, &self.lease, TTL_MS).await?;
-        if !held {
-            return Ok(false);
+        let outcome = shard::renew_outcome(pool, &self.lease, TTL_MS).await?;
+        if outcome == shard::RenewOutcome::Renewed {
+            self.renewed = now;
+            assert!(self.renewed >= now);
         }
-        self.renewed = now;
-        assert!(self.renewed >= now);
-        Ok(true)
+        Ok(outcome)
     }
 }
 
@@ -47,13 +56,20 @@ impl<P: Policy> Owner<P> {
     async fn renew_leases(&mut self, force: bool) -> Result<bool, sqlx::Error> {
         let mut lost = Vec::new();
         for (&id, part) in &mut self.shards {
-            if (force || part.renewed.elapsed() >= RENEW) && !part.renew(&self.pool).await? {
-                lost.push(id);
+            if force || part.renewed.elapsed() >= RENEW {
+                if part.renew(&self.pool).await? == shard::RenewOutcome::Lost {
+                    lost.push(id);
+                }
             }
         }
         let retained = !self.shards.is_empty() && lost.is_empty();
         if !lost.is_empty() {
-            self.release().await?;
+            let dropped: Vec<(i16, i64)> = lost
+                .into_iter()
+                .filter_map(|id| self.shards.remove(&id))
+                .map(|part| (part.lease.shard, part.lease.lease_no))
+                .collect();
+            self.release_entries(&dropped).await?;
         }
         Ok(retained)
     }
@@ -133,14 +149,18 @@ impl<P: Policy> Owner<P> {
     }
 
     async fn release(&mut self) -> Result<(), sqlx::Error> {
-        let shards = std::mem::take(&mut self.shards);
-        if shards.is_empty() {
-            return Ok(());
-        }
-        let (ids, leases): (Vec<_>, Vec<_>) = shards
+        let entries: Vec<(i16, i64)> = std::mem::take(&mut self.shards)
             .into_iter()
             .map(|(id, part)| (id, part.lease.lease_no))
-            .unzip();
+            .collect();
+        self.release_entries(&entries).await
+    }
+
+    async fn release_entries(&self, entries: &[(i16, i64)]) -> Result<(), sqlx::Error> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let (ids, leases): (Vec<_>, Vec<_>) = entries.iter().copied().unzip();
         assert_eq!(ids.len(), leases.len());
         sqlx::query(
             "UPDATE flow.shard s SET lease_until=clock_timestamp()
