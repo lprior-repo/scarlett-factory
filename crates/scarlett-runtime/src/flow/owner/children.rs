@@ -58,7 +58,9 @@ fn compile(source: String, context: Value, parent_digest: Vec<u8>) -> Option<Sta
     {
         return None;
     }
-    let context = checked.graph().merge_context(&context);
+    let Ok(context) = scarlett_flow::yaml::inputs::resolve(checked.graph(), context) else {
+        return None;
+    };
     let graph = serde_json::to_vec(checked.graph()).ok()?;
     if graph.len() > MAX_WORKFLOW_BYTES {
         return None;

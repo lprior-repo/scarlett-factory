@@ -24,7 +24,8 @@ impl PreparedCalculation {
         // non-object caller as an empty map, and validation above already
         // required `params` and `env` to be empty, so the encoded context is
         // identical to the previous `json!({})`.
-        let (graph, input) = super::encode_start(checked, Value::Null)
+        let context = checked.graph().merge_context(&Value::Null);
+        let (graph, input) = super::encode_start(checked, context)
             .map_err(|_| SourceDiagnostic::new("invalid or oversized calculation graph"))?;
         Ok(Self::new(source, graph, input))
     }
