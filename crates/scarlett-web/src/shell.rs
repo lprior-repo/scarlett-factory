@@ -26,15 +26,19 @@ pub(crate) struct Palette(pub(crate) Signal<bool>);
 pub(crate) fn AppShell() -> Element {
     let is_open = use_signal(|| false);
     use_context_provider(|| Palette(is_open));
+    let shell_data = use_signal(|| None::<FactoryShellData>);
+    use_context_provider(|| shell_data);
 
     command_palette::use_shortcuts(is_open);
 
     rsx! {
         Outlet::<Route> {}
+        command_palette::CommandPalette { is_open }
     }
 }
 
 pub(crate) type FactoryShellData = Resource<Result<(Project, BoardCatalog), api::ApiError>>;
+pub(crate) type ShellCatalog = Signal<Option<FactoryShellData>>;
 
 #[component]
 pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
@@ -42,6 +46,16 @@ pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -
         futures::try_join!(api::project(&project_id), api::catalog(project_id.clone()))
     }));
     use_context_provider(|| shell);
+    let mut shell_data = use_context::<ShellCatalog>();
+    use_effect(move || {
+        shell_data.set(if shell.read().is_some() {
+            Some(shell)
+        } else {
+            None
+        });
+    });
+    let mut shell_data_drop = shell_data;
+    use_drop(move || shell_data_drop.set(None));
     match &*shell.read() {
         Some(Ok((project, catalog))) if project.id == project_id => {
             if active.is_empty() {
@@ -63,12 +77,10 @@ pub(crate) fn FactoryShell(project_id: String, active: String, child: Element) -
 fn FactoryFrame(project_id: String, active: String, child: Element) -> Element {
     let feed = feed::use_project_feed(&project_id);
     use_context_provider(|| feed);
-    let Palette(is_open) = use_context();
     rsx! {
         div { class: "app-frame",
             Sidebar { active }
             {child}
-            command_palette::CommandPalette { is_open }
         }
     }
 }
