@@ -3,6 +3,7 @@ use crate::limits::{MAX_GRAPH_EDGES, MAX_GRAPH_NODES};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod ask;
 mod choose;
 mod references;
 mod together;
@@ -114,6 +115,7 @@ impl Dag {
                 return Err(at.error(path, "use needs to specify DAG edges"));
             }
         }
+        let had_needs = fields.contains_key("needs");
         let needs = match fields.remove("needs") {
             None => self
                 .previous
@@ -125,7 +127,7 @@ impl Dag {
         };
         self.connect(&id, &needs)
             .map_err(|e| at.error(&format!("{path}/needs"), e))?;
-        self.action(&id, &mut fields)
+        self.action(&id, &mut fields, had_needs)
             .map_err(|e| at.error(path, e))?;
         self.previous.clear();
         self.previous
@@ -180,35 +182,33 @@ impl Dag {
         Ok(())
     }
 
-    fn ask(&mut self, id: &str, fields: &mut Fields, action: Value) -> Result<(), &'static str> {
-        let Value::Object(mut config) = action else {
-            return Err("ask must be a mapping");
-        };
-        if !fields.is_empty() || config.len() != 2 {
+    fn ask(
+        &mut self,
+        id: &str,
+        fields: &mut Fields,
+        action: Value,
+        had_needs: bool,
+    ) -> Result<(), &'static str> {
+        if !fields.is_empty() || had_needs {
             return Err("ask requires only question and output as a standalone action");
         }
-        let Some(Value::String(output)) = config.remove("output") else {
-            return Err("ask requires output");
-        };
-        let Some(Value::String(question)) = config.get("question") else {
-            return Err("ask requires a question string");
-        };
-        if question.len() > 4096
-            || question.trim().is_empty()
-            || question.chars().any(char::is_control)
-            || question.contains("${{")
-        {
-            return Err("expected a literal question of 1..4096 bytes without control characters");
-        }
+        let (question, output) = ask::parse(action)?;
         self.bind_output(output, id)?;
         fields.insert("step".into(), Value::from("ask"));
+        let mut config = Fields::new();
+        config.insert("question".into(), Value::String(question));
         fields.insert("config".into(), Value::Object(config));
         Ok(())
     }
 
-    fn action(&mut self, id: &str, fields: &mut Fields) -> Result<(), &'static str> {
+    fn action(
+        &mut self,
+        id: &str,
+        fields: &mut Fields,
+        had_needs: bool,
+    ) -> Result<(), &'static str> {
         if let Some(ask) = fields.remove("ask") {
-            return self.ask(id, fields, ask);
+            return self.ask(id, fields, ask, had_needs);
         }
         let set = fields.remove("set");
         let finish = fields.remove("finish");

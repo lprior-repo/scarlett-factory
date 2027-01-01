@@ -179,3 +179,55 @@ fn outputs_require_unique_names_and_ancestor_producers() -> TestResult {
     assert!(yaml::load(&SOURCE.replace("id: result", "id: result\n    needs: []")).is_err());
     Ok(())
 }
+
+#[test]
+fn ask_rejects_needs_and_template_mixes() {
+    // ask is a standalone action: explicit DAG `needs` is a mix, and a
+    // question must be a literal, never a `$`-reference or `{{` template.
+    for action in [
+        "ask: {question: 'Q $base?', output: selected}",
+        "ask: {question: 'Q $step.base?', output: selected}",
+        "ask: {question: 'Q $input.name?', output: selected}",
+        "ask: {question: 'Q {{ input }}?', output: selected}",
+        "ask: {question: 'Q ${{ input }}?', output: selected}",
+        "ask: {question: 'Q', output: selected, prompt: 'hi'}",
+        "ask: {question: 'Q', output: selected, label: 'L'}",
+    ] {
+        let source = format!("version: scarlett/v1\nsteps:\n  - {{id: review, {action}}}\n");
+        let Err(error) = yaml::load(&source) else {
+            panic!("accepted {action}")
+        };
+        assert_eq!(error.line, 3, "{error}");
+    }
+    let needs_source = "version: scarlett/v1\nsteps:\n  - id: seed\n    set: {output: base, value: '1'}\n  - id: review\n    needs: [seed]\n    ask: {question: 'Q?', output: selected}\n  - id: result\n    finish: {result: selected}\n";
+    assert!(yaml::load(needs_source).is_err());
+}
+
+#[test]
+fn question_byte_boundaries_are_1_to_4096() -> TestResult {
+    let source = |text: &str| SOURCE.replace("Which release should ship?", text);
+    yaml::load(&source(&"a".repeat(4096)))?;
+    assert!(yaml::load(&source(&"a".repeat(4097))).is_err());
+    yaml::load(&source(&"?".repeat(4096)))?;
+    assert!(yaml::load(&source(&"?".repeat(4097))).is_err());
+    Ok(())
+}
+
+#[test]
+fn ask_output_must_be_unique_and_identifier() {
+    let source = "version: scarlett/v1\nsteps:\n  - id: seed\n    set: {output: selected, value: '1'}\n  - id: review\n    ask: {question: 'Q?', output: selected}\n  - id: result\n    finish: {result: selected}\n";
+    assert!(yaml::load(source).is_err());
+    let source = "version: scarlett/v1\nsteps:\n  - id: review\n    ask: {question: 'Q?', output: '9selected'}\n  - id: result\n    finish: {result: selected}\n";
+    assert!(yaml::load(source).is_err());
+}
+
+#[test]
+fn ask_in_together_branch_reaches_finish_after_join() -> TestResult {
+    let source = "version: scarlett/v1\nsteps:\n  - id: split\n    together:\n      branches:\n        - label: human\n          steps:\n            - id: review\n              ask: {question: 'Q?', output: selected}\n        - label: other\n          steps:\n            - id: work\n              set: {output: number, value: '1'}\n  - id: result\n    finish: {result: selected}\n";
+    let checked = yaml::load(source)?;
+    let graph = checked.graph();
+    let names: Vec<_> = graph.nodes.iter().map(|node| node.name.as_str()).collect();
+    assert_eq!(names, ["split", "review", "work", "result"]);
+    assert_eq!(graph.nodes[1].kind, "ask");
+    Ok(())
+}
