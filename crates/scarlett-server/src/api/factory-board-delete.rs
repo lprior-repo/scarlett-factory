@@ -260,7 +260,7 @@ async fn audit(
         metadata: json!({}),
     };
     if let Err(error) = factory_audit_write::record(pool, board, headers).await {
-        eprintln!("Native board delete audit failed: {error}");
+        tracing::error!("Native board delete audit failed: {error}");
     }
     for (id, name) in removed.routes {
         let rule = Event {
@@ -272,7 +272,7 @@ async fn audit(
             metadata: json!({"boardKey":key,"cause":"board_deleted"}),
         };
         if let Err(error) = factory_audit_write::record(pool, rule, headers).await {
-            eprintln!("Native board delete intake audit failed: {error}");
+            tracing::error!("Native board delete intake audit failed: {error}");
         }
     }
 }

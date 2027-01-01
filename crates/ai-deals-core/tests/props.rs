@@ -1174,9 +1174,6 @@ mod exchange_props {
         finish: Option<Step>,
     }
 
-    // An error reply is read whole, so its body and bill never depend on the
-    // split. A stream that fails mid-scan stops at the chunk with the bad
-    // line, so only its cause is split-proof: usage in a later chunk is lost.
     fn verdict(f: &ai_deals_core::exchange::Failure) -> String {
         match f.cause {
             ai_deals_core::core::Cause::Status(_) => format!("{f:?}"),
@@ -1184,7 +1181,6 @@ mod exchange_props {
         }
     }
 
-    // Feed one reply as the given pieces and record what came out.
     fn drive(stream: bool, status: u16, body: &[u8], cuts: &[usize]) -> Seen {
         let mut ex = Exchange::new(stream);
         ex.feed(Event::Head { status });

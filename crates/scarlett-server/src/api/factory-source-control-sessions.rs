@@ -242,7 +242,7 @@ pub(super) async fn source_control_sessions(
         ),
         Ok(Lookup::Malformed) => malformed_id(&project_repository_id, request.headers()),
         Err(error) => {
-            eprintln!("Native source-control sessions read failed: {error}");
+            tracing::error!("Native source-control sessions read failed: {error}");
             internal_error(request.headers())
         }
     }
@@ -280,7 +280,7 @@ pub(super) async fn create_source_control_session(
         }
         Ok(Lookup::Malformed) => return malformed_id(&project_repository_id, request.headers()),
         Err(error) => {
-            eprintln!("Native source-control session create failed: {error}");
+            tracing::error!("Native source-control session create failed: {error}");
             return internal_error(request.headers());
         }
     };
@@ -352,7 +352,7 @@ pub(super) async fn create_source_control_session(
             );
         }
         Err(error) => {
-            eprintln!("Native source-control session create failed: {error}");
+            tracing::error!("Native source-control session create failed: {error}");
             return internal_error(headers);
         }
     };
@@ -379,13 +379,13 @@ fn conflict(headers: &HeaderMap) -> Response {
 }
 
 fn database_failure(error: &sqlx::Error, headers: &HeaderMap) -> Response {
-    eprintln!("Native source-control session create failed: {error}");
+    tracing::error!("Native source-control session create failed: {error}");
     internal_error(headers)
 }
 
 async fn answer(registry: &SessionRegistry, session: &Session, headers: &HeaderMap) -> Response {
     if let Err(error) = start_conversation(registry, session).await {
-        eprintln!("Native source-control session start failed: {error}");
+        tracing::error!("Native source-control session start failed: {error}");
         return internal_error(headers);
     }
     let mut body = session_json(session);

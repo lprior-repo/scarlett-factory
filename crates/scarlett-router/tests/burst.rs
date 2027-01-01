@@ -263,7 +263,6 @@ async fn prompt_cache_key_session_affinity_and_header_forwarding() -> Result<()>
         () = background => bail!("background stopped"),
         result = async {
             let key_64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-            // Distinct openings sharing the same 64-char prompt_cache_key reuse 1 session.
             ensure!(
                 send_and_count(
                     &router,
@@ -292,7 +291,6 @@ async fn prompt_cache_key_session_affinity_and_header_forwarding() -> Result<()>
                 .await?
                     == 1
             );
-            // Distinct openings sharing a non-SessionId-character prompt_cache_key reuse 1 hashed session.
             ensure!(
                 send_and_count(
                     &router,
@@ -321,7 +319,6 @@ async fn prompt_cache_key_session_affinity_and_header_forwarding() -> Result<()>
                 .await?
                     == 2
             );
-            // ai_deals_session body overrides prompt_cache_key.
             ensure!(
                 send_and_count(
                     &router,
@@ -337,7 +334,6 @@ async fn prompt_cache_key_session_affinity_and_header_forwarding() -> Result<()>
                 .await?
                     == 3
             );
-            // x-ai-deals-session header overrides both ai_deals_session and prompt_cache_key.
             ensure!(
                 send_and_count(
                     &router,
@@ -355,7 +351,6 @@ async fn prompt_cache_key_session_affinity_and_header_forwarding() -> Result<()>
             );
 
             let calls = upstream.0.lock();
-            // First request got a scripted 429 and retried once, so both first attempt & retry carry prompt_cache_key and anthropic-beta.
             ensure!(calls.len() == 7, "expected 7 upstream calls, got {}", calls.len());
             ensure!(calls[0].prompt_cache_key == json!(key_64));
             ensure!(calls[0].anthropic_beta.as_deref() == Some("prompt-caching-2024-07-31"));

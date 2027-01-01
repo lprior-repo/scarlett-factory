@@ -5,8 +5,6 @@ use futures_util::Stream;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{fs, path::Path, time::Duration};
 
-/// Typed error for the public `net` helpers: callers can match on the failure
-/// kind instead of parsing flattened strings.
 #[derive(Debug, thiserror::Error)]
 pub enum NetError {
     #[error("timed out fetching {url} after {timeout_secs}s")]
@@ -20,27 +18,20 @@ pub enum NetError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("invalid JSON: {0}")]
-    Json(#[source] serde_json::Error),
-}
-
-impl From<serde_json::Error> for NetError {
-    fn from(error: serde_json::Error) -> Self {
-        Self::Json(error)
-    }
+    Json(#[from] serde_json::Error),
 }
 
 pub const SCAN_CONCURRENCY: usize = 5;
 pub const PAGE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const MAX_PAGE: usize = 12_000_000;
 
-/// Flush small SSE frames without waiting for a delayed ACK on reused connections.
 pub fn low_latency(
     listener: tokio::net::TcpListener,
 ) -> impl axum::serve::Listener<Io = tokio::net::TcpStream, Addr = std::net::SocketAddr> {
     use axum::serve::ListenerExt;
     listener.tap_io(|socket| {
         if let Err(error) = socket.set_nodelay(true) {
-            eprintln!("model router: setting TCP_NODELAY: {error}");
+            crate::elog!("model router: setting TCP_NODELAY: {error}");
         }
     })
 }
@@ -62,7 +53,6 @@ pub(crate) async fn capped<E>(
 where
     E: Into<axum::BoxError>,
 {
-    // Axum's to_bytes applies http_body_util::Limited before collecting frames.
     to_bytes(Body::from_stream(stream), limit).await
 }
 

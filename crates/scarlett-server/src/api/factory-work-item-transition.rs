@@ -400,7 +400,7 @@ fn conflict(code: &str, message: &str, headers: &HeaderMap) -> Response {
 }
 
 fn internal(failure: impl std::fmt::Display, headers: &HeaderMap) -> Response {
-    eprintln!("Native work-item transition failed: {failure}");
+    tracing::error!("Native work-item transition failed: {failure}");
     error(
         StatusCode::INTERNAL_SERVER_ERROR,
         "Internal Server Error",

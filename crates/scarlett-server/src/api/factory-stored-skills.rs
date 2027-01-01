@@ -29,9 +29,7 @@ fn valid_skill_source(value: &Value) -> bool {
         Some("managed") => ("managed", "legacyPath"),
         _ => return false,
     };
-    object.len() == 2
-        && object.get("type").and_then(Value::as_str) == Some(kind)
-        && object.get(path_field).is_some_and(Value::is_string)
+    object.len() == 2 && object.get(path_field).is_some_and(Value::is_string)
 }
 
 fn valid_skill_file(value: &Value) -> bool {
@@ -730,30 +728,55 @@ fn skill_mime(path: &str) -> Option<&'static str> {
     }
 }
 
+const SKILL_MAX_FILE_COUNT: usize = 4096;
+const SKILL_MAX_DIR_DEPTH: usize = 32;
+const SKILL_MAX_FILE_SIZE: u64 = 8 * 1024 * 1024;
+
 fn collect_skill_files(
     root: &Path,
     current: &Path,
     files: &mut Vec<(String, Vec<u8>)>,
 ) -> std::io::Result<()> {
-    for entry in fs::read_dir(current)? {
-        let entry = entry?;
-        let path = entry.path();
-        let file_type = entry.file_type()?;
-        if file_type.is_symlink() {
+    let mut directories = vec![(current.to_path_buf(), 0_usize)];
+    while let Some((current, depth)) = directories.pop() {
+        if depth >= SKILL_MAX_DIR_DEPTH {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                "skill files must not be symbolic links",
+                "skill directory nesting is too deep",
             ));
         }
-        if file_type.is_dir() {
-            collect_skill_files(root, &path, files)?
-        } else {
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace(std::path::MAIN_SEPARATOR, "/");
-            files.push((relative, fs::read(path)?));
+        for entry in fs::read_dir(&current)? {
+            let entry = entry?;
+            let path = entry.path();
+            let file_type = entry.file_type()?;
+            if file_type.is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "skill files must not be symbolic links",
+                ));
+            }
+            if file_type.is_dir() {
+                directories.push((path, depth + 1));
+            } else {
+                if files.len() >= SKILL_MAX_FILE_COUNT {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "skill has too many files",
+                    ));
+                }
+                if entry.metadata()?.len() > SKILL_MAX_FILE_SIZE {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "skill file is too large",
+                    ));
+                }
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/");
+                files.push((relative, fs::read(path)?));
+            }
         }
     }
     Ok(())

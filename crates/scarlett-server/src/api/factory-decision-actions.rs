@@ -169,7 +169,7 @@ pub(super) async fn handle(
             return native_raw_json(StatusCode::OK, body, request.headers());
         }
         Err(error) => {
-            eprintln!("Native decision action failed: {error}");
+            tracing::error!("Native decision action failed: {error}");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal Server Error"}),
@@ -206,7 +206,7 @@ async fn record_consent(
     )
     .await
     {
-        eprintln!("Native decision consent audit failed: {error}");
+        tracing::error!("Native decision consent audit failed: {error}");
     }
 }
 

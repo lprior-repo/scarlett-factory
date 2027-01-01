@@ -1,4 +1,4 @@
-const SCARLETT_HTTP: &str = include_str!("../../../verification/scarlett-v4/ScarlettHTTP.tla");
+const SCARLETT_HTTP: &str = include_str!("../../../verification/tla/ScarlettHTTP.tla");
 const ROUTE_REGISTRY: &str =
     include_str!("../../../crates/scarlett-server/src/api/factory-route-registry.generated.rs");
 

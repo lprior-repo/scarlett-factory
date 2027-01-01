@@ -84,7 +84,7 @@ pub(super) async fn handle(
             );
         }
         Err(error) => {
-            eprintln!("Native working pull request project lookup failed: {error}");
+            tracing::error!("Native working pull request project lookup failed: {error}");
             return bad_request(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal Server Error",
@@ -143,7 +143,7 @@ pub(super) async fn handle(
             &parts.headers,
         ),
         Err(error) => {
-            eprintln!("Native working pull request update failed: {error}");
+            tracing::error!("Native working pull request update failed: {error}");
             bad_request(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal Server Error",
@@ -352,7 +352,7 @@ async fn audit(pool: &PgPool, project: &str, item: &Value, headers: &axum::http:
         metadata: json!({"fields":["metadata"]}),
     };
     if let Err(error) = super::factory_audit_write::record(pool, event, headers).await {
-        eprintln!("Native working pull request audit failed: {error}");
+        tracing::error!("Native working pull request audit failed: {error}");
     }
 }
 

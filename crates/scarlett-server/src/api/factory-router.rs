@@ -139,7 +139,7 @@ async fn projects_or_original(
     match factory_projects::list(&storage.pool, "local", storage.integrations).await {
         Ok(body) => native_json(StatusCode::OK, body, request.headers()),
         Err(error) => {
-            eprintln!("Native projects storage error: {error}");
+            tracing::error!("Native projects storage error: {error}");
             internal_error(request.headers())
         }
     }
@@ -175,7 +175,7 @@ async fn project_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native project storage error: {error}");
+            tracing::error!("Native project storage error: {error}");
             internal_error(request.headers())
         }
     }
@@ -292,7 +292,7 @@ async fn source_control_catalog(
             headers,
         ),
         Err(error) => {
-            eprintln!("Native repository catalog read failed: {error}");
+            tracing::error!("Native repository catalog read failed: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal server error"}),
@@ -345,7 +345,7 @@ async fn source_control_connections_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native source-control connection read failed: {error}");
+            tracing::error!("Native source-control connection read failed: {error}");
             internal_error(request.headers())
         }
     }
@@ -402,7 +402,7 @@ async fn source_control_settings_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native source-control settings read failed: {error}");
+            tracing::error!("Native source-control settings read failed: {error}");
             internal_error_message(error.to_string(), request.headers())
         }
     }
@@ -461,7 +461,7 @@ async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
         Ok(Some(project)) => native_json(StatusCode::OK, project, &parts.headers),
         Ok(None) => invalid(StatusCode::NOT_FOUND, "Project not found"),
         Err(error) => {
-            eprintln!("Native project update failed: {error}");
+            tracing::error!("Native project update failed: {error}");
             invalid(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
         }
     }
@@ -499,7 +499,7 @@ async fn environment_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native environment storage error: {error}");
+            tracing::error!("Native environment storage error: {error}");
             internal_error(request.headers())
         }
     }
@@ -528,7 +528,7 @@ async fn local_build_unavailable_or_original(
     match factory_build_history::read(&storage.pool, "local", &id).await {
         Ok(read) => native_json(StatusCode::NOT_FOUND, read.body(), request.headers()),
         Err(error) => {
-            eprintln!("Native local build lookup storage error: {error}");
+            tracing::error!("Native local build lookup storage error: {error}");
             internal_error(request.headers())
         }
     }
@@ -555,7 +555,7 @@ async fn audit_route(
     match factory_audit_read::get(&storage.pool, &id, "local", pairs).await {
         Ok(Read::Reply { status, body }) => native_json(status, body, request.headers()),
         Err(error) => {
-            eprintln!("Native audit read error: {error}");
+            tracing::error!("Native audit read error: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -591,7 +591,7 @@ async fn work_items_or_original(
         Ok(WorkItemRead::Snapshot(snapshot)) => match snapshot.respond(request.headers()) {
             Ok(response) => response,
             Err(error) => {
-                eprintln!("Native work item snapshot error: {error}");
+                tracing::error!("Native work item snapshot error: {error}");
                 internal_error_message(error.to_string(), request.headers())
             }
         },
@@ -599,7 +599,7 @@ async fn work_items_or_original(
             match factory_http_snapshot::hashed_plain(body, request.headers()) {
                 Ok(response) => response,
                 Err(error) => {
-                    eprintln!("Native work item activity error: {error}");
+                    tracing::error!("Native work item activity error: {error}");
                     internal_error_message(error.to_string(), request.headers())
                 }
             }
@@ -608,7 +608,7 @@ async fn work_items_or_original(
             match factory_http_snapshot::send_delta(&body, request.headers()) {
                 Ok(response) => response,
                 Err(error) => {
-                    eprintln!("Native board delta error: {error}");
+                    tracing::error!("Native board delta error: {error}");
                     internal_error_message(error.to_string(), request.headers())
                 }
             }
@@ -627,7 +627,7 @@ async fn work_items_or_original(
             internal_error_message(error.to_string(), request.headers())
         }
         Err(error) => {
-            eprintln!("Native work item lookup error: {error}");
+            tracing::error!("Native work item lookup error: {error}");
             internal_error_message(error.to_string(), request.headers())
         }
     }
@@ -659,7 +659,7 @@ async fn work_item_starters_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native work item starters error: {error}");
+            tracing::error!("Native work item starters error: {error}");
             internal_error_message(error.to_string(), request.headers())
         }
     }
@@ -700,7 +700,7 @@ async fn session_rows_or_original(
         Ok(Read::Native(body)) => match factory_http_snapshot::hashed(body, headers) {
             Ok(response) => response,
             Err(error) => {
-                eprintln!("Native session rows snapshot error: {error}");
+                tracing::error!("Native session rows snapshot error: {error}");
                 internal_error_message(error.to_string(), headers)
             }
         },
@@ -716,7 +716,7 @@ async fn session_rows_or_original(
         ),
         Ok(Read::ServerError(message)) => internal_error_message(message, headers),
         Err(error) => {
-            eprintln!("Native session rows error: {error}");
+            tracing::error!("Native session rows error: {error}");
             internal_error_message(error.to_string(), headers)
         }
     }
@@ -739,7 +739,7 @@ async fn thresholds_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native queue health storage error: {error}");
+            tracing::error!("Native queue health storage error: {error}");
             internal_error(request.headers())
         }
     }
@@ -784,7 +784,7 @@ async fn decisions_route(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native decision list read error: {error}");
+            tracing::error!("Native decision list read error: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -841,7 +841,7 @@ async fn run_queue_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native run queue storage error: {error}");
+            tracing::error!("Native run queue storage error: {error}");
             internal_error_message(error.to_string(), request.headers())
         }
     }
@@ -869,7 +869,7 @@ async fn metrics_route(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native metrics read error: {error}");
+            tracing::error!("Native metrics read error: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -927,7 +927,7 @@ async fn intake_rules_or_original(
             factory_intake_rules::invalid_board_key_body(&message),
         ),
         Err(error) => {
-            eprintln!("Native intake rules error: {error}");
+            tracing::error!("Native intake rules error: {error}");
             return internal_error_message(error.to_string(), request.headers());
         }
     };

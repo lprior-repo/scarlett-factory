@@ -134,7 +134,7 @@ async fn wait_for_end(host: &mut impl RunHost, watch: &mut RunWatch, ms: u64) ->
         if watch.end_reason.is_some() {
             return true;
         }
-        let left = until - host.now_ms();
+        let left = until.saturating_sub(host.now_ms());
         if left <= 0 {
             return false;
         }
@@ -149,7 +149,7 @@ pub async fn wait(host: &mut impl RunHost, watch: &mut RunWatch) -> Result<bool,
     let timeout_ms = i64::try_from(watch.config.timeout_ms).unwrap_or(i64::MAX);
     let deadline = host.now_ms().saturating_add(timeout_ms);
     while host.now_ms() < deadline {
-        let remaining = u64::try_from(deadline - host.now_ms()).unwrap_or(0);
+        let remaining = u64::try_from(deadline.saturating_sub(host.now_ms())).unwrap_or(0);
         let heartbeat = RUN_REGISTRY_HEARTBEAT_MS.min(remaining);
         if wait_for_end(host, watch, heartbeat).await {
             return Ok(true);

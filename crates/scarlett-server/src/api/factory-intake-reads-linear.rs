@@ -40,7 +40,7 @@ pub(super) async fn status(storage: &ProjectReads, request: Request) -> Response
             );
         }
         Err(error) => {
-            eprintln!("Native Linear config read failed: {error}");
+            tracing::error!("Native Linear config read failed: {error}");
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"linear_unavailable"}),
@@ -69,7 +69,7 @@ pub(super) async fn status(storage: &ProjectReads, request: Request) -> Response
             request.headers(),
         ),
         Ok(Err(error)) => {
-            eprintln!("Native Linear workspace read failed: {error}");
+            tracing::error!("Native Linear workspace read failed: {error}");
             native_json(
                 StatusCode::OK,
                 json!({

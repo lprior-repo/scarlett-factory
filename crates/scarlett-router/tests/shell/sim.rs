@@ -144,8 +144,9 @@ fn sse(events: &'static [&'static str], mode: GpuMode) -> Response {
 }
 
 async fn gpu_listener(which: SocketAddr, mode: GpuMode, hits: Arc<AtomicUsize>) -> turmoil::Result {
-    let chat = post(move || async move {
+    let chat = post(move |Json(body): Json<Value>| async move {
         hits.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(body["model"], "muse-glimmer-1.5-30b");
         sse(SSE_OK, mode)
     });
     let router = Router::new().route("/v1/chat/completions", chat);

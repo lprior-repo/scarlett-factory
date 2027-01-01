@@ -92,9 +92,18 @@ fn pointer_number(item: &PullRequestItem) -> Option<f64> {
         .and_then(Value::as_f64)
 }
 
+fn source_has_number(source: &PullRequestSource, number: f64) -> bool {
+    source_metadata(source).is_some_and(|meta| {
+        PULL_REQUEST_NUMBER_KEYS.iter().any(|key| {
+            meta.get(*key)
+                .and_then(Value::as_f64)
+                .is_some_and(|n| n == number)
+        })
+    })
+}
+
 pub fn working_pull_request(item: &PullRequestItem, except: Option<f64>) -> Option<usize> {
     let sources = pull_request_sources(item).collect::<Vec<_>>();
-    for (_i, _source) in sources.iter() {}
     let candidates: Vec<(usize, &PullRequestSource)> = sources
         .into_iter()
         .filter(|(_i, source)| {
@@ -113,20 +122,13 @@ pub fn working_pull_request(item: &PullRequestItem, except: Option<f64>) -> Opti
                 }
         })
         .collect();
-    let _pointer = pointer_number(item);
     let trusted =
         |source: &PullRequestSource| trusted_pull_request_source(item.metadata_map(), source);
     pointer_number(item)
         .and_then(|pointer| {
-            candidates.iter().find(|(_, source)| {
-                source_metadata(source).is_some_and(|meta| {
-                    PULL_REQUEST_NUMBER_KEYS.iter().any(|key| {
-                        meta.get(*key)
-                            .and_then(Value::as_f64)
-                            .is_some_and(|n| n == pointer)
-                    })
-                })
-            })
+            candidates
+                .iter()
+                .find(|(_, source)| source_has_number(source, pointer))
         })
         .or_else(|| {
             candidates
@@ -141,15 +143,7 @@ pub fn pointed_pull_request(item: &PullRequestItem) -> Option<f64> {
     let pointer = pointer_number(item)?;
     let source = pull_request_sources(item)
         .map(|(_, source)| source)
-        .find(|source| {
-            source_metadata(source).is_some_and(|meta| {
-                PULL_REQUEST_NUMBER_KEYS.iter().any(|key| {
-                    meta.get(*key)
-                        .and_then(Value::as_f64)
-                        .is_some_and(|n| n == pointer)
-                })
-            })
-        });
+        .find(|source| source_has_number(source, pointer));
     match source {
         Some(source) if closed_unmerged(source) => None,
         _ => Some(pointer),

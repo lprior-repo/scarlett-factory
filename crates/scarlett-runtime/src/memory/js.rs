@@ -1,12 +1,24 @@
+pub use scarlett_core::domain::js_text::is_whitespace as is_js_space;
+
 pub fn trim(text: &str) -> &str {
-    text.trim_matches(|ch: char| ch != '\u{85}' && (ch.is_whitespace() || ch == '\u{feff}'))
+    text.trim_matches(is_js_space)
+}
+
+pub fn js_trim(text: &str) -> &str {
+    trim(text)
+}
+
+pub fn js_trim_start(text: &str) -> &str {
+    text.trim_start_matches(is_js_space)
+}
+
+pub fn js_trim_end(text: &str) -> &str {
+    text.trim_end_matches(is_js_space)
 }
 
 pub fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
-
-pub use scarlett_core::domain::js_text::is_whitespace as is_js_space;
 
 pub fn to_number(text: &str) -> f64 {
     let text = trim(text);

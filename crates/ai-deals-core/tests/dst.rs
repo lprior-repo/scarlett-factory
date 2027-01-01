@@ -137,7 +137,6 @@ struct Live {
     throttles: usize,
     deferred: bool,
     gpus: u8,
-    // The reply being relayed, driven through the same exchange as the shell.
     wire: Option<Exchange>,
 }
 
@@ -404,8 +403,6 @@ impl World {
         if action == Decision::Requeue {
             let wait = i64::try_from(pacing.wait_ms(self.now)).map_err(|_| "pacing wait")?;
             assert!(wait > 0);
-            // The shell's permit loop sleeps out the pacing wait. Without this
-            // event only an unrelated one would lead to the permit.
             let at = self.now.after(wait);
             if self.woken != Some(at) {
                 self.woken = Some(at);
@@ -796,7 +793,6 @@ impl World {
         Ok(())
     }
 
-    // Cut bytes at random places, as a socket would.
     fn pieces(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
         let mut cuts: Vec<usize> = (0..self.rng.below(5))
             .map(|_| self.rng.below(bytes.len() as u64 + 1) as usize)
@@ -821,7 +817,6 @@ impl World {
             .collect()
     }
 
-    // An upstream reply that should fail with `cause`, as bytes on the wire.
     fn failing_reply(&mut self, cause: Cause, billed: bool) -> ai_deals_core::exchange::Failure {
         const BILL: &str =
             r#""usage":{"prompt_tokens":0,"completion_tokens":1,"buyer_cost_micro":2}"#;
@@ -1074,10 +1069,7 @@ impl World {
                     self.schedule(next, Event::Books);
                 }
             }
-            // Sans-IO timers: the core names its next deadline and the world
-            // ticks only then. A missed deadline strands requests at drain.
             Event::Tick => self.step(Input::Tick),
-            // `permit` follows every event; this one only ends a pacing wait.
             Event::Wake => (),
             Event::RetryReady { id } => {
                 if let Some(l) = self.live.get_mut(&id) {
@@ -1221,8 +1213,6 @@ impl Stats {
     }
 }
 
-// A normal 4k-event trace cannot hit the 10k queue ceiling. Exercise the
-// overload boundary once per campaign rather than making every seed huge.
 fn admission_burst(seed: u64) -> Stats {
     let mut rng = Rng::seeded(seed);
     let mut core = Core::default();

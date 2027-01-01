@@ -121,18 +121,20 @@ fn classify_facts(error: &Value, facts: &Facts) -> ProviderFailureKind {
             .chain(facts.texts.iter())
             .map(String::as_str),
     );
-    let verdict = provider_verdict(facts.status_code, &codes, &evidence);
+    let codes_lower = codes.to_ascii_lowercase();
+    let evidence_lower = evidence.to_ascii_lowercase();
+    let verdict = provider_verdict(facts.status_code, &codes_lower, &evidence_lower);
     match verdict {
         Some(ProviderFailureKind::InvalidRequest) => {
-            narrow_invalid_request(&evidence, facts.status_code, &facts.codes)
+            narrow_invalid_request(&evidence_lower, facts.status_code, &facts.codes)
         }
-        Some(ProviderFailureKind::Unavailable) if is_context_overflow(&evidence) => {
+        Some(ProviderFailureKind::Unavailable) if is_context_overflow(&evidence_lower) => {
             ProviderFailureKind::ContextOverflow
         }
         Some(kind) => kind,
-        None => usage_kind(&evidence)
-            .or_else(|| terminal_kind_from_wording(&evidence))
-            .or_else(|| transient_kind_from_wording(&evidence))
+        None => usage_kind(&evidence_lower)
+            .or_else(|| terminal_kind_from_wording(&evidence_lower))
+            .or_else(|| transient_kind_from_wording(&evidence_lower))
             .or_else(|| provider_call_phrase_kind(error, &facts.texts))
             .map_or(ProviderFailureKind::Unknown, |kind| kind),
     }
@@ -200,14 +202,14 @@ fn innermost_reason(error: &Value, depth: usize) -> Option<String> {
 fn innermost_string_reason(text: &str, depth: usize) -> Option<String> {
     let trimmed = text.trim();
     if let Some(parsed) = parse_json_object(trimmed) {
-        return innermost_reason(&parsed, depth);
+        return innermost_reason(&parsed, depth + 1);
     }
     (!trimmed.is_empty() && !is_http_reason_phrase(trimmed)).then(|| trimmed.to_owned())
 }
 
 fn body_explanation(body: &str, depth: usize) -> Option<String> {
     if let Some(parsed) = parse_json_object(body) {
-        return innermost_reason(&parsed, depth);
+        return innermost_reason(&parsed, depth + 1);
     }
     if starts_markup_or_json(body) {
         return None;
@@ -317,7 +319,7 @@ fn collect_facts(value: &Value, depth: usize) -> Facts {
                     texts: vec![text.clone()],
                     ..Facts::default()
                 }
-                .append(collect_facts(&parsed, depth))
+                .append(collect_facts(&parsed, depth + 1))
             },
         ),
         Value::Object(fields) => collect_object_facts(fields, depth),
@@ -412,29 +414,23 @@ fn provider_verdict(
     codes: &str,
     evidence: &str,
 ) -> Option<ProviderFailureKind> {
-    let codes_lower = codes.to_ascii_lowercase();
-    let evidence_lower = evidence.to_ascii_lowercase();
-    if status.is_some_and(|value| value == 401.0 || value == 403.0)
-        || access_denied_code(&codes_lower)
-    {
+    if status.is_some_and(|value| value == 401.0 || value == 403.0) || access_denied_code(codes) {
         return Some(ProviderFailureKind::Auth);
     }
-    if status == Some(402.0) || billing_exhausted(&codes_lower) {
+    if status == Some(402.0) || billing_exhausted(codes) {
         return Some(ProviderFailureKind::Quota);
     }
-    if status == Some(429.0) || rate_limited(&codes_lower) {
-        return Some(
-            usage_kind(&evidence_lower).map_or(ProviderFailureKind::RateLimited, |kind| kind),
-        );
+    if status == Some(429.0) || rate_limited(codes) {
+        return Some(usage_kind(evidence).map_or(ProviderFailureKind::RateLimited, |kind| kind));
     }
-    if status.is_some_and(|value| value == 408.0 || value == 504.0) || timed_out(&codes_lower) {
+    if status.is_some_and(|value| value == 408.0 || value == 504.0) || timed_out(codes) {
         return Some(ProviderFailureKind::Timeout);
     }
-    if status.is_some_and(|value| value >= 500.0) || unavailable(&codes_lower) {
+    if status.is_some_and(|value| value >= 500.0) || unavailable(codes) {
         return Some(ProviderFailureKind::Unavailable);
     }
     if status.is_some_and(|value| value == 400.0 || value == 404.0 || value == 422.0)
-        || invalid_request_code(&codes_lower)
+        || invalid_request_code(codes)
     {
         return Some(ProviderFailureKind::InvalidRequest);
     }
@@ -446,31 +442,28 @@ fn narrow_invalid_request(
     status: Option<f64>,
     codes: &[String],
 ) -> ProviderFailureKind {
-    let evidence_lower = evidence.to_ascii_lowercase();
-    if billing_exhausted(&evidence_lower) {
+    if billing_exhausted(evidence) {
         return ProviderFailureKind::Quota;
     }
     let uncoded_rejection = status == Some(400.0)
         && codes
             .iter()
             .all(|code| code.eq_ignore_ascii_case("invalid_request_error"));
-    if uncoded_rejection && usage_kind(&evidence_lower) == Some(ProviderFailureKind::Quota) {
+    if uncoded_rejection && usage_kind(evidence) == Some(ProviderFailureKind::Quota) {
         return ProviderFailureKind::Quota;
     }
-    if uncoded_rejection && rate_limited(&evidence_lower) {
+    if uncoded_rejection && rate_limited(evidence) {
         return ProviderFailureKind::RateLimited;
     }
-    terminal_kind_from_wording(&evidence_lower)
-        .map_or(ProviderFailureKind::InvalidRequest, |kind| kind)
+    terminal_kind_from_wording(evidence).map_or(ProviderFailureKind::InvalidRequest, |kind| kind)
 }
 
 fn usage_kind(evidence: &str) -> Option<ProviderFailureKind> {
-    let lower = evidence.to_ascii_lowercase();
-    if billing_exhausted(&lower) {
+    if billing_exhausted(evidence) {
         return Some(ProviderFailureKind::Quota);
     }
-    if usage_capped(&lower) {
-        return Some(if renews_within_the_hour(&lower) {
+    if usage_capped(evidence) {
+        return Some(if renews_within_the_hour(evidence) {
             ProviderFailureKind::RateLimited
         } else {
             ProviderFailureKind::Quota
@@ -480,26 +473,24 @@ fn usage_kind(evidence: &str) -> Option<ProviderFailureKind> {
 }
 
 fn terminal_kind_from_wording(evidence: &str) -> Option<ProviderFailureKind> {
-    let lower = evidence.to_ascii_lowercase();
-    if access_denied_wording(&lower) {
+    if access_denied_wording(evidence) {
         return Some(ProviderFailureKind::Auth);
     }
-    if is_context_overflow(&lower) {
+    if is_context_overflow(evidence) {
         return Some(ProviderFailureKind::ContextOverflow);
     }
-    if model_rejected(&lower) {
+    if model_rejected(evidence) {
         return Some(ProviderFailureKind::ModelRejected);
     }
-    if tool_history_rejected(&lower) {
+    if tool_history_rejected(evidence) {
         return Some(ProviderFailureKind::ToolHistoryRejected);
     }
-    invalid_request_code(&lower).then_some(ProviderFailureKind::InvalidRequest)
+    invalid_request_code(evidence).then_some(ProviderFailureKind::InvalidRequest)
 }
 
 fn is_context_overflow(evidence: &str) -> bool {
-    let lower = evidence.to_ascii_lowercase();
     includes_any(
-        &lower,
+        evidence,
         &[
             "context_length_exceeded",
             "context length_exceeded",
@@ -513,19 +504,18 @@ fn is_context_overflow(evidence: &str) -> bool {
             "reduce the length of the prompt",
             "reduce the length of the input",
         ],
-    ) || contains_exceeds_context(&lower)
-        || contains_input_token_limit(&lower)
+    ) || contains_exceeds_context(evidence)
+        || contains_input_token_limit(evidence)
 }
 
 fn transient_kind_from_wording(evidence: &str) -> Option<ProviderFailureKind> {
-    let lower = evidence.to_ascii_lowercase();
-    if timed_out(&lower) {
+    if timed_out(evidence) {
         return Some(ProviderFailureKind::Timeout);
     }
-    if rate_limited(&lower) {
+    if rate_limited(evidence) {
         return Some(ProviderFailureKind::RateLimited);
     }
-    if unavailable(&lower) {
+    if unavailable(evidence) {
         return Some(ProviderFailureKind::Unavailable);
     }
     None

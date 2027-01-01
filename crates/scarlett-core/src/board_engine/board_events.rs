@@ -2,9 +2,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-const FACTORY_MANAGED_LABELS: [&str; 2] = ["status: needs approval", "status: auto-triaged"];
+use crate::contracts::factory_contract_events::is_update_event;
 
-const UPDATE_EVENTS: [&str; 2] = ["work_item.updated", "pull_request.updated"];
+pub use crate::contracts::factory_contract_events::{close_reason, event_moves_card};
+
+const FACTORY_MANAGED_LABELS: [&str; 2] = ["status: needs approval", "status: auto-triaged"];
 
 const OLDER_ARRIVAL_EVENT: &str = "work_item.created";
 
@@ -161,18 +163,6 @@ pub fn trusted_pull_request_source(
     !listed
 }
 
-pub fn close_reason(canceled: bool) -> &'static str {
-    if canceled { "canceled" } else { "completed" }
-}
-
-pub fn event_moves_card(kind: &str, finished: bool) -> bool {
-    match kind {
-        "work_item.reopened" => finished,
-        "work_item.closed" | "pull_request.merged" | "pull_request.closed" => !finished,
-        _ => true,
-    }
-}
-
 pub fn arrival_kinds(on: &[String], pull_request_opened_moves_only: bool) -> Vec<ArrivalKind> {
     let has = |event: &str| on.iter().any(|name| name == event);
     let mut kinds = Vec::new();
@@ -265,10 +255,6 @@ fn without_managed_labels(change: Option<Change>) -> Option<Change> {
             removed: kept(c.removed),
         }
     })
-}
-
-fn is_update_event(kind: &str) -> bool {
-    UPDATE_EVENTS.contains(&kind)
 }
 
 pub fn update_event_facts(

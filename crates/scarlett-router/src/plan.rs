@@ -14,9 +14,9 @@ pub struct Tuning {
     pub cloud_first: Duration,
     pub local_first: Duration,
     pub idle: Duration,
-    /// Longest sleep between ticks. The core's own deadlines set the rest.
     pub tick: Duration,
     pub poll: Duration,
+    pub redaction: crate::scrub::Policy,
 }
 
 impl Default for Tuning {
@@ -29,6 +29,7 @@ impl Default for Tuning {
             idle: Duration::from_secs(300),
             tick: Duration::from_secs(30),
             poll: Duration::from_secs(30),
+            redaction: crate::scrub::Policy::default(),
         }
     }
 }
@@ -39,8 +40,6 @@ pub fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name)?.to_str().ok()
 }
 
-/// Joins a router endpoint to a configured base URL while treating its path
-/// as a prefix, whether or not the base URL ends in a slash.
 pub(crate) fn join_base(base: &str, path: &str) -> String {
     let fallback = || format!("{}/{path}", base.trim_end_matches('/'));
     let Ok(mut url) = reqwest::Url::parse(base) else {
@@ -521,7 +520,6 @@ fn session_priority_prefers_header_then_body_then_cache_key_then_opening() -> an
         .opening()
         .ok_or_else(|| anyhow::anyhow!("missing opening session"))?;
 
-    // 4. Opening fallback when no header, ai_deals_session, or prompt_cache_key is present.
     let empty_headers = HeaderMap::new();
     let arr = arrival(
         RequestId::new(1),
@@ -531,7 +529,6 @@ fn session_priority_prefers_header_then_body_then_cache_key_then_opening() -> an
     );
     assert_eq!(arr.session, Some(expected_opening));
 
-    // 3. prompt_cache_key wins over Body::opening().
     let cache_raw = serde_json::to_vec(&json!({
         "model": "auto",
         "prompt_cache_key": "cache-session-key",
@@ -549,7 +546,6 @@ fn session_priority_prefers_header_then_body_then_cache_key_then_opening() -> an
         Some("cache-session-key")
     );
 
-    // 2. ai_deals_session body wins over prompt_cache_key and Body::opening().
     let body_raw = serde_json::to_vec(&json!({
         "model": "auto",
         "ai_deals_session": "body-session",
@@ -563,7 +559,6 @@ fn session_priority_prefers_header_then_body_then_cache_key_then_opening() -> an
         Some("body-session")
     );
 
-    // 1. x-ai-deals-session header wins over ai_deals_session, prompt_cache_key, and opening.
     let mut headers = HeaderMap::new();
     headers.insert("x-ai-deals-session", "header-session".parse()?);
     let arr = arrival(RequestId::new(4), &headers, &body_req, body_raw.len());
@@ -605,14 +600,12 @@ fn anthropic_beta_header_is_allowlisted_bounded_and_cloud_only() -> anyhow::Resu
     let raw = br#"{"model":"auto","messages":[]}"#;
     let req = Request::parse(raw)?;
 
-    // Absent
     let empty = HeaderMap::new();
     assert_eq!(
         outbound(&cloud_dispatch, &empty, &tuning, &req).anthropic_beta,
         None
     );
 
-    // Valid single value (trimmed)
     let mut single = HeaderMap::new();
     single.insert("anthropic-beta", "  prompt-caching-2024-07-31  ".parse()?);
     assert_eq!(
@@ -621,13 +614,11 @@ fn anthropic_beta_header_is_allowlisted_bounded_and_cloud_only() -> anyhow::Resu
             .as_deref(),
         Some("prompt-caching-2024-07-31")
     );
-    // Local dispatch never forwards anthropic-beta
     assert_eq!(
         outbound(&local_dispatch, &single, &tuning, &req).anthropic_beta,
         None
     );
 
-    // Valid comma-separated and multiple header lines
     let mut multi = HeaderMap::new();
     multi.append("anthropic-beta", "prompt-caching-2024-07-31".parse()?);
     multi.append("anthropic-beta", "extended-cache-ttl-2025-04-11".parse()?);
@@ -638,7 +629,6 @@ fn anthropic_beta_header_is_allowlisted_bounded_and_cloud_only() -> anyhow::Resu
         Some("prompt-caching-2024-07-31,extended-cache-ttl-2025-04-11")
     );
 
-    // Empty, punctuation-only, invalid characters, and oversized (>512 bytes) are dropped
     let too_long = "a".repeat(MAX_ANTHROPIC_BETA + 1);
     for bad in [
         "",
@@ -658,7 +648,6 @@ fn anthropic_beta_header_is_allowlisted_bounded_and_cloud_only() -> anyhow::Resu
         );
     }
 
-    // Multiple header lines exceeding MAX_ANTHROPIC_BETA combined are dropped
     let mut too_long_multi = HeaderMap::new();
     too_long_multi.append("anthropic-beta", "a".repeat(300).parse()?);
     too_long_multi.append("anthropic-beta", "b".repeat(300).parse()?);

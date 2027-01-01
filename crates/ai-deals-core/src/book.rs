@@ -316,8 +316,6 @@ impl Market {
     }
 
     pub fn route(&self, affinity: Option<&SellerId>) -> Option<Route> {
-        // A single gateway discount must exclude every expensive ask while
-        // still admitting at least one in-budget ask from each selected seller.
         let preferred = affinity.and_then(|id| self.sellers.iter().find(|s| s.id == *id));
         let others = self.sellers.iter().filter(|s| Some(&s.id) != affinity);
         let mut floor = Floor::ROUTE;
@@ -420,8 +418,6 @@ impl Heartbeat {
                     &b.model,
                 ))
         });
-        // Build the reachable plan once per book, not once per request. Stable
-        // sorting keeps the market order for exact ties among reachable sellers.
         let mut ready: Vec<_> = markets
             .iter()
             .enumerate()

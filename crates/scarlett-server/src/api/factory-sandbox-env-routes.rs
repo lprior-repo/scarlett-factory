@@ -167,7 +167,7 @@ fn project_not_found(headers: &HeaderMap) -> Response {
 }
 
 fn storage_failed(headers: &HeaderMap) -> Response {
-    eprintln!("Native sandbox environment storage or encryption failed");
+    tracing::error!("Native sandbox environment storage or encryption failed");
     reply(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({ "error": "Internal server error" }),

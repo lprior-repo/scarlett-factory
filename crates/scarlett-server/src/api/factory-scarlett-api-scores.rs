@@ -176,7 +176,7 @@ fn registry(headers: &HeaderMap, scorer_id: Option<&str>) -> Response {
     let registry: Value = match serde_json::from_str(SCORERS) {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("Invalid embedded scorer registry: {error}");
+            tracing::error!("Invalid embedded scorer registry: {error}");
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal server error"}),
@@ -568,7 +568,7 @@ async fn list_scoped(
         .collect();
     let has_more = offset.saturating_add(per_page) < total;
     if let Err(error) = transaction.rollback().await {
-        eprintln!("Native score read transaction cleanup failed: {error}");
+        tracing::error!("Native score read transaction cleanup failed: {error}");
         return internal_error(headers);
     }
     native_json(
@@ -613,7 +613,7 @@ async fn list_entity(
             return native_json(status, json!({"error": message}), headers);
         }
         Err(error) => {
-            eprintln!("Native score entity lookup error: {error}");
+            tracing::error!("Native score entity lookup error: {error}");
             return internal_error(headers);
         }
     }

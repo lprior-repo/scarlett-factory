@@ -116,7 +116,7 @@ pub(super) fn session_not_found(headers: &HeaderMap) -> Response {
 }
 
 fn thread_error(error: ReadError, headers: &HeaderMap) -> Response {
-    eprintln!("Native controller thread list failed: {error}");
+    tracing::error!("Native controller thread list failed: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"error listing controller threads"}),

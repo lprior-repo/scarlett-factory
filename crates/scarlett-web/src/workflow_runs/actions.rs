@@ -127,13 +127,16 @@ pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>,
         if wasm_bindgen_futures::JsFuture::from(timer).await.is_err() {
             return;
         }
-        let should_refresh = run.finished()
-            && matches!(
+        if run.finished() {
+            let should_refresh = matches!(
                 &*run.peek(),
                 Some(Ok(Some(detail))) if active(detail.status.as_deref())
             );
-        if should_refresh {
-            run.restart();
+            if should_refresh {
+                run.restart();
+            } else {
+                return;
+            }
         }
     }
 }
