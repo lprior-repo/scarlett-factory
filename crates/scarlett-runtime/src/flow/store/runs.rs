@@ -23,6 +23,59 @@ fn start_args_valid(project: &str, key: &str, source: &str, compiled: &[u8], ver
         && compiled.len() <= scarlett_flow::limits::MAX_WORKFLOW_BYTES
 }
 
+#[derive(Debug)]
+pub enum StartError {
+    InvalidArguments,
+    Source(&'static str),
+    Context(std::borrow::Cow<'static, str>),
+    ContextTooLarge,
+    Conflict,
+    Retired,
+    GraphUnavailable,
+    RowVanished,
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for StartError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<StartError> for sqlx::Error {
+    fn from(error: StartError) -> Self {
+        let message: String = match error {
+            StartError::Database(error) => return error,
+            StartError::InvalidArguments => "invalid start arguments".into(),
+            StartError::Source(message) => message.into(),
+            StartError::Context(message) => message.into_owned(),
+            StartError::ContextTooLarge => "JSON payload exceeds limit".into(),
+            StartError::Conflict => "start conflict".into(),
+            StartError::Retired => "retired engine version".into(),
+            StartError::GraphUnavailable => "graph unavailable during start".into(),
+            StartError::RowVanished => "start row vanished after conflict".into(),
+        };
+        sqlx::Error::Protocol(message)
+    }
+}
+
+pub enum Begun {
+    Replayed(Uuid),
+    Fresh(Box<Fresh>),
+}
+
+pub struct Fresh {
+    pub tx: Transaction<'static, Postgres>,
+    pub run_id: Uuid,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Requested {
+    pub run_id: Uuid,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
 pub async fn start_compiled(
     pool: &PgPool,
     project: &str,
@@ -33,14 +86,84 @@ pub async fn start_compiled(
     input: &str,
     parent: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
+    match begin_compiled(pool, project, key, source, compiled, version, input, parent, None).await? {
+        Begun::Replayed(run_id) => Ok(run_id),
+        Begun::Fresh(fresh) => {
+            let Fresh { tx, run_id, .. } = *fresh;
+            tx.commit().await?;
+            Ok(run_id)
+        }
+    }
+}
+
+pub async fn start_compiled_with_id(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    compiled: &[u8],
+    version: i32,
+    input: &str,
+    parent: Option<Uuid>,
+    requested: Option<Requested>,
+) -> Result<Uuid, sqlx::Error> {
+    match begin_compiled_with_id(
+        pool, project, key, source, compiled, version, input, parent, requested,
+    )
+    .await?
+    {
+        Begun::Replayed(run_id) => Ok(run_id),
+        Begun::Fresh(fresh) => {
+            let Fresh { tx, run_id, .. } = *fresh;
+            tx.commit().await?;
+            Ok(run_id)
+        }
+    }
+}
+
+pub async fn begin_compiled_with_id(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    compiled: &[u8],
+    version: i32,
+    input: &str,
+    parent: Option<Uuid>,
+    requested: Option<Requested>,
+) -> Result<Begun, StartError> {
+    begin_compiled(pool, project, key, source, compiled, version, input, parent, requested).await
+}
+
+pub async fn begin_compiled(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    source: &str,
+    compiled: &[u8],
+    version: i32,
+    input: &str,
+    parent: Option<Uuid>,
+    requested: Option<Requested>,
+) -> Result<Begun, StartError> {
     if !start_args_valid(project, key, source, compiled, version) {
-        return Err(sqlx::Error::Protocol("invalid start arguments".into()));
+        return Err(StartError::InvalidArguments);
     }
     assert!(version > 0);
     assert!(compiled.len() <= scarlett_flow::limits::MAX_WORKFLOW_BYTES);
-    validate_json(input, MAX_PAYLOAD)?;
-    let input_bytes = pack(input)?;
+    if input.len() > MAX_PAYLOAD {
+        return Err(StartError::ContextTooLarge);
+    }
+    validate_json(input, MAX_PAYLOAD)
+        .map_err(|error| StartError::Context(error.to_string().into()))?;
+    let input_bytes = pack(input).map_err(|_| StartError::ContextTooLarge)?;
     let digest: [u8; 32] = Sha256::digest(compiled).into();
+    let pins = Pins {
+        digest: &digest,
+        version,
+        parent,
+        input: &input_bytes,
+    };
     let mut tx = pool.begin().await?;
     let slot = shard::for_project(project);
     let shard_id = shard::for_version(&mut tx, slot, version).await?;
@@ -53,35 +176,54 @@ pub async fn start_compiled(
     .fetch_one(&mut *tx)
     .await?;
     if let Some(row) = fetch_existing(&mut tx, project, key).await? {
-        let run_id = check_pins(&row, &digest, version, parent, &input_bytes)?;
+        let run_id = check_pins(&row, &pins)?;
         tx.rollback().await?;
-        return Ok(run_id);
+        return Ok(Begun::Replayed(run_id));
     }
     if !accepting {
-        return Err(sqlx::Error::Protocol("retired engine version".into()));
+        return Err(StartError::Retired);
     }
     if let Some(parent_id) = parent {
         assert_parent_child(&mut tx, parent_id, project).await?;
     }
-    let graph_pinned = pin_graph(&mut tx, &digest, source, compiled).await?;
-    if !graph_pinned {
-        return Err(sqlx::Error::Protocol(
-            "graph unavailable during start".into(),
-        ));
+    if !pin_graph(&mut tx, &digest, source, compiled).await? {
+        return Err(StartError::GraphUnavailable);
     }
-    let run_id = insert_run(&mut tx, shard_id, project, key, &digest, version, parent).await?;
-    let Some(run_id) = run_id else {
+    let placement = Placement {
+        shard_id,
+        project,
+        key,
+        requested,
+    };
+    let Some((run_id, created_at)) = insert_run(&mut tx, &placement, &pins).await? else {
         let row = fetch_existing(&mut tx, project, key)
             .await?
-            .ok_or_else(|| sqlx::Error::Protocol("start row vanished after conflict".into()))?;
-        let run_id = check_pins(&row, &digest, version, parent, &input_bytes)?;
+            .ok_or(StartError::RowVanished)?;
+        let run_id = check_pins(&row, &pins)?;
         tx.rollback().await?;
-        return Ok(run_id);
+        return Ok(Begun::Replayed(run_id));
     };
     insert_inbox(&mut tx, shard_id, run_id, input_bytes).await?;
     notify_shard(&mut tx, shard_id).await?;
-    tx.commit().await?;
-    Ok(run_id)
+    Ok(Begun::Fresh(Box::new(Fresh {
+        tx,
+        run_id,
+        created_at,
+    })))
+}
+
+struct Pins<'a> {
+    digest: &'a [u8; 32],
+    version: i32,
+    parent: Option<Uuid>,
+    input: &'a [u8],
+}
+
+struct Placement<'a> {
+    shard_id: i16,
+    project: &'a str,
+    key: &'a str,
+    requested: Option<Requested>,
 }
 
 async fn fetch_existing(
@@ -104,23 +246,17 @@ async fn fetch_existing(
     Ok(row)
 }
 
-fn check_pins(
-    row: &sqlx::postgres::PgRow,
-    digest: &[u8; 32],
-    version: i32,
-    parent: Option<Uuid>,
-    input_bytes: &[u8],
-) -> Result<Uuid, sqlx::Error> {
-    assert!(version > 0);
-    assert!(digest.len() == 32);
-    if row.try_get::<&[u8], _>("graph_digest")? != digest.as_slice()
-        || row.try_get::<i32, _>("engine_version")? != version
-        || row.try_get::<Option<Uuid>, _>("parent_run")? != parent
-        || row.try_get::<Option<&[u8]>, _>("body")? != Some(input_bytes)
+fn check_pins(row: &sqlx::postgres::PgRow, pins: &Pins<'_>) -> Result<Uuid, StartError> {
+    assert!(pins.version > 0);
+    assert!(pins.digest.len() == 32);
+    if row.try_get::<&[u8], _>("graph_digest")? != pins.digest.as_slice()
+        || row.try_get::<i32, _>("engine_version")? != pins.version
+        || row.try_get::<Option<Uuid>, _>("parent_run")? != pins.parent
+        || row.try_get::<Option<&[u8]>, _>("body")? != Some(pins.input)
     {
-        return Err(sqlx::Error::Protocol("start conflict".into()));
+        return Err(StartError::Conflict);
     }
-    row.try_get("run_id")
+    Ok(row.try_get("run_id")?)
 }
 
 async fn assert_parent_child(
@@ -188,30 +324,30 @@ async fn pin_graph(
 
 async fn insert_run(
     tx: &mut Transaction<'_, Postgres>,
-    shard_id: i16,
-    project: &str,
-    key: &str,
-    digest: &[u8; 32],
-    version: i32,
-    parent: Option<Uuid>,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    assert!(version > 0);
-    assert!(digest.len() == 32);
-    let run_id = Uuid::new_v4();
-    let inserted = sqlx::query("INSERT INTO flow.run (run_id,shard,project_id,start_key,graph_digest,engine_version,parent_run) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (project_id,start_key) DO NOTHING")
+    placement: &Placement<'_>,
+    pins: &Pins<'_>,
+) -> Result<Option<(Uuid, chrono::DateTime<chrono::Utc>)>, sqlx::Error> {
+    assert!(pins.version > 0);
+    assert!(pins.digest.len() == 32);
+    let (run_id, created_at) = match placement.requested {
+        Some(requested) => (requested.run_id, Some(requested.created_at)),
+        None => (Uuid::new_v4(), None),
+    };
+    let inserted = sqlx::query("INSERT INTO flow.run (run_id,shard,project_id,start_key,graph_digest,engine_version,parent_run,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz,now())) ON CONFLICT (project_id,start_key) DO NOTHING RETURNING created_at")
         .bind(run_id)
-        .bind(shard_id)
-        .bind(project)
-        .bind(key)
-        .bind(digest.as_slice())
-        .bind(version)
-        .bind(parent)
-        .execute(&mut **tx)
+        .bind(placement.shard_id)
+        .bind(placement.project)
+        .bind(placement.key)
+        .bind(pins.digest.as_slice())
+        .bind(pins.version)
+        .bind(pins.parent)
+        .bind(created_at)
+        .fetch_optional(&mut **tx)
         .await?;
-    if inserted.rows_affected() == 0 {
+    let Some(row) = inserted else {
         return Ok(None);
-    }
-    Ok(Some(run_id))
+    };
+    Ok(Some((run_id, row.try_get("created_at")?)))
 }
 
 async fn insert_inbox(
