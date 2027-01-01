@@ -4,7 +4,7 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{HtmlDialogElement, KeyboardEvent};
 
-use crate::{Route, api};
+use crate::{api, routes::Route};
 use api::Project;
 
 #[derive(Clone, PartialEq)]
@@ -46,58 +46,27 @@ fn commands(project_id: Option<&str>, factories: &[Project]) -> Vec<Command> {
         category,
         route,
     };
-    commands.extend([
-        factory(
-            "New session",
-            "Sessions",
-            Route::NewSession {
-                project_id: project_id.clone(),
-            },
-        ),
-        factory(
-            "Go to Work",
+    commands.push(factory(
+        "New session",
+        "Sessions",
+        Route::NewSession {
+            project_id: project_id.clone(),
+        },
+    ));
+    for entry in crate::nav::palette_entries() {
+        commands.push(factory(
+            entry.label,
             "Navigation",
-            Route::Work {
-                project_id: project_id.clone(),
-                item: None,
-            },
-        ),
-        factory(
-            "Go to Overview",
-            "Navigation",
-            Route::Overview {
-                project_id: project_id.clone(),
-            },
-        ),
-        factory(
-            "Go to Attention",
-            "Navigation",
-            Route::Attention {
-                project_id: project_id.clone(),
-            },
-        ),
-        factory(
-            "Go to Knowledge",
-            "Navigation",
-            Route::Knowledge {
-                project_id: project_id.clone(),
-            },
-        ),
-        factory(
-            "Go to Settings",
-            "Navigation",
-            Route::SettingsIndex {
-                project_id: project_id.clone(),
-            },
-        ),
-        factory(
-            "New board",
-            "Boards",
-            Route::CreateBoard {
-                project_id: project_id.clone(),
-            },
-        ),
-    ]);
+            (entry.to)(project_id.clone()),
+        ));
+    }
+    commands.push(factory(
+        "New board",
+        "Boards",
+        Route::CreateBoard {
+            project_id: project_id.clone(),
+        },
+    ));
     commands
 }
 

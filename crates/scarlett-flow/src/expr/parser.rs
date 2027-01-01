@@ -38,18 +38,20 @@ pub(crate) fn parse(source: &str) -> Result<Expr, String> {
 
 fn ast_depth(expr: &Expr) -> Result<usize, String> {
     let mut max = 0usize;
-    let mut pending: Vec<(&Expr, usize)> = vec![(expr, 0usize)];
-    let mut steps = 0usize;
-    while let Some((node, depth)) = pending.pop() {
-        if steps >= 100000 {
-            return Err("expression nesting exceeds 100000".into());
-        }
-        steps = steps.saturating_add(1);
+    let mut pending: Vec<(&Expr, usize)> = Vec::new();
+    pending.push((expr, 0usize));
+    for _ in 0..100000 {
+        let Some((node, depth)) = pending.pop() else {
+            break;
+        };
         if depth > 100000 {
             return Err("expression nesting exceeds 100000".into());
         }
         max = max.max(depth);
         push_children(&mut pending, node, depth)?;
+    }
+    if !pending.is_empty() {
+        return Err("expression nesting exceeds 100000".into());
     }
     Ok(max)
 }
@@ -156,8 +158,6 @@ impl Parser {
             Some(t) => {
                 let token = std::mem::replace(t, Token::End);
                 self.pos = next;
-                assert!(self.pos <= self.tokens.len());
-                assert!(self.pos > 0);
                 Ok(token)
             }
             None => Ok(Token::End),
@@ -165,8 +165,6 @@ impl Parser {
     }
 
     fn check_depth(&self, delimiter: bool) -> Result<(), String> {
-        assert!(self.ops.len() <= self.pos);
-        assert!(self.pos <= self.tokens.len());
         let depth = self
             .ops
             .iter()
@@ -310,8 +308,8 @@ impl Parser {
         if self.tokens.is_empty() || self.tokens.len() > 2049 {
             return Err("invalid token count".into());
         }
-        let mut steps = 0usize;
-        while steps < 100000 {
+        let mut finished = false;
+        for _ in 0..100000 {
             if self.pos > self.tokens.len() {
                 return Err("invalid parse position".into());
             }
@@ -321,14 +319,14 @@ impl Parser {
             } else if self.expect_operand {
                 self.primary()?;
             } else if !self.infix()? {
+                finished = true;
                 break;
             }
             if self.pos <= start || self.pos > self.tokens.len() {
                 return Err("invalid parse position".into());
             }
-            steps = steps.saturating_add(1);
         }
-        if steps >= 100000 {
+        if !finished {
             return Err("expression nesting exceeds 100000".into());
         }
         if !matches!(self.cur(), Token::End) {
