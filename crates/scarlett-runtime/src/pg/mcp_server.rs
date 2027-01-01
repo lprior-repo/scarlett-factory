@@ -20,6 +20,7 @@ pub async fn read_events(
     kinds: &[&str],
     after: i64,
     limit: i64,
+    max_age_ms: Option<i64>,
 ) -> Result<Vec<StoredEvent>, sqlx::Error> {
     sqlx::query(
         r#"
@@ -33,6 +34,7 @@ pub async fn read_events(
             )) || jsonb_build_object('detail', detail) AS data
         FROM scarlett.event
         WHERE org_id = $1 AND factory_project_id = $2 AND kind = ANY($3) AND id > $4
+          AND ($6::bigint IS NULL OR at >= now() - $6 * interval '1 millisecond')
         ORDER BY id
         LIMIT $5
         "#,
@@ -42,6 +44,7 @@ pub async fn read_events(
     .bind(kinds)
     .bind(after)
     .bind(limit)
+    .bind(max_age_ms)
     .try_map(|row: PgRow| {
         Ok(StoredEvent {
             id: row.try_get("id")?,
@@ -170,7 +173,7 @@ const TASKS: &str = r#"
              WHEN run.run_id IS NULL THEN 'The workflow run behind this task no longer exists'
              ELSE 'Task expired' END AS failure,
         to_char(task.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created,
-        to_char(GREATEST(task.created_at, run."updatedAtZ") AT TIME ZONE 'UTC',
+        to_char(GREATEST(task.created_at, run."updatedAtZ", task.cancelled_at) AT TIME ZONE 'UTC',
             'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated,
         to_char(task.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires,
         round(extract(epoch FROM task.expires_at - task.created_at) * 1000)::bigint AS ttl_ms,
@@ -179,6 +182,7 @@ const TASKS: &str = r#"
     LEFT JOIN public.scarlett_workflow_runs run
       ON run.workflow_name = task.workflow_name AND run.run_id = task.run_id
     CROSS JOIN LATERAL (SELECT CASE
+        WHEN task.cancelled_at IS NOT NULL THEN 'cancelled'
         WHEN run.status = 'success' THEN 'completed'
         WHEN run.status IN ('failed', 'tripwire', 'bailed') THEN 'failed'
         WHEN run.status = 'canceled' THEN 'cancelled'
@@ -187,6 +191,7 @@ const TASKS: &str = r#"
         WHEN run.status = 'suspended' THEN 'input_required'
         ELSE 'working' END AS status) state
     WHERE task.org_id = $1 AND task.project_id = $2 AND task.server_id = $3
+      AND task.expires_at + interval '1 minute' > now()
       AND ($4::text IS NULL OR state.status = $4)
       AND ($5::text IS NULL OR task.surface = $5)
       AND ($6::text IS NULL OR task.principal_key = $6)
@@ -242,6 +247,14 @@ pub async fn insert_task(
     task: &NewTask<'_>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
+        "DELETE FROM public.scarlett_mcp_tasks
+         WHERE org_id = $1 AND project_id = $2 AND expires_at + interval '1 minute' <= now()",
+    )
+    .bind(project.org_id)
+    .bind(project.project_id)
+    .execute(pool)
+    .await?;
+    sqlx::query(
         "INSERT INTO public.scarlett_mcp_tasks
              (task_key, org_id, project_id, server_id, surface, workflow_name, run_id,
               principal_key, client_label, expires_at)
@@ -279,4 +292,28 @@ pub async fn record_start_error(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+pub async fn cancel_task(
+    pool: &PgPool,
+    project: ProjectRef<'_>,
+    server_id: &str,
+    task_key: &str,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "UPDATE public.scarlett_mcp_tasks task SET cancelled_at = now()
+         FROM public.scarlett_workflow_runs run
+         WHERE task.org_id = $1 AND task.project_id = $2 AND task.server_id = $3
+           AND task.task_key = $4 AND task.cancelled_at IS NULL AND task.start_error IS NULL
+           AND task.expires_at > now()
+           AND run.workflow_name = task.workflow_name AND run.run_id = task.run_id
+           AND run.status NOT IN ('success', 'failed', 'tripwire', 'bailed', 'canceled')
+         RETURNING task.workflow_name, task.run_id",
+    )
+    .bind(project.org_id)
+    .bind(project.project_id)
+    .bind(server_id)
+    .bind(task_key)
+    .fetch_optional(pool)
+    .await
 }

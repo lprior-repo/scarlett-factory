@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS public.scarlett_mcp_tasks (
     principal_key text NOT NULL,
     client_label text,
     start_error text,
+    cancelled_at timestamp with time zone,
     created_at timestamp with time zone NOT NULL DEFAULT now(),
     expires_at timestamp with time zone NOT NULL,
     UNIQUE (workflow_name, run_id)

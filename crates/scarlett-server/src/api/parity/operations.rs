@@ -4667,8 +4667,8 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "ALL",
         path: "/api/mcp/server-card",
         slice: "MA13",
-        state: State::Typed501,
-        public: false,
+        state: State::Legacy,
+        public: true,
         body_limit: 4718592,
     },
     Operation {

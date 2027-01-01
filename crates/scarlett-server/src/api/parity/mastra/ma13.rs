@@ -9,8 +9,8 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "ALL",
         path: "/api/mcp/server-card",
         slice: "MA13",
-        state: crate::units::parity::State::Typed501,
-        public: false,
+        state: crate::units::parity::State::Legacy,
+        public: true,
         body_limit: 4718592,
     },
     Operation {

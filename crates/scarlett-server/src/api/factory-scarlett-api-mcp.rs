@@ -6,7 +6,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::builtin_mcp::registry::Hosted;
+use super::builtin_mcp::registry::{Hosted, emit_allowed};
 use super::factory_scarlett_api_builder::plain_not_found;
 use super::{factory_health, factory_js_text, local_auth_host, native_json, native_raw_json};
 
@@ -420,6 +420,13 @@ async fn post_server(mut request: Request, hosted: Option<Hosted>) -> Response {
             );
         }
     }
+    if schema == PostSchema::Emit && !emit_allowed(&request) {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not Found"}),
+            request.headers(),
+        );
+    }
     if let Some(server) = hosted {
         return server.post(request, body.as_ref()).await;
     }
@@ -504,16 +511,19 @@ pub(super) async fn handle(request: Request) -> Response {
     if is_tasks_list && let Some(error) = tasks_query_error(&request) {
         return native_json(StatusCode::BAD_REQUEST, error, request.headers());
     }
+    let headers = request.headers().clone();
+    let path = path.to_owned();
     if let Some(server) = hosted
-        && let Some(response) = server.get(&request)
+        && let Some(response) = server.get(request).await
     {
         return response;
     }
-    if let Some(response) = server_scoped_not_found(path, request.headers()) {
+    let (path, headers) = (path.as_str(), &headers);
+    if let Some(response) = server_scoped_not_found(path, headers) {
         return response;
     }
-    if let Some(response) = transport_not_found(path, request.headers()) {
+    if let Some(response) = transport_not_found(path, headers) {
         return response;
     }
-    plain_not_found(request.headers())
+    plain_not_found(headers)
 }
