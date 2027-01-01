@@ -215,6 +215,12 @@ async fn loopback_request_resolves_local_principal_without_a_token() -> Result<(
     assert_eq!(error_code(&ProjectScope::resolve(&fixture.pool, &principal, None).await.unwrap_err()), Some("project_required"));
     assert_eq!(ProjectScope::resolve(&fixture.pool, &principal, Some(&local_project.to_string())).await?.project_id(), local_project);
     assert_eq!(ProjectScope::resolve(&fixture.pool, &principal, Some(&Uuid::nil().to_string())).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+    let mut headers = HeaderMap::new();
+    headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, format!("scarlett.project.{}", local_project).parse()?);
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await?.project_id(), local_project);
+    headers.clear();
+    headers.insert(ProjectScope::HEADER, fixture.project.to_string().parse()?);
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await.unwrap_err().status(), StatusCode::NOT_FOUND);
     Ok(())
 }
 
@@ -243,6 +249,13 @@ async fn websocket_project_selection_uses_the_same_scope_and_validation() -> Res
     headers.insert(ProjectScope::HEADER, fixture.project.to_string().parse()?);
     headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, format!("scarlett.project.{}", fixture.other_project).parse()?);
     assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+    headers.clear();
+    headers.insert(ProjectScope::HEADER, fixture.project.to_string().parse()?);
+    headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, format!("scarlett.project.{}", fixture.project).parse()?);
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await?.project_id(), fixture.project);
+    headers.clear();
+    headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, format!("scarlett.project.{}", fixture.other_project).parse()?);
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await.unwrap_err().status(), StatusCode::NOT_FOUND);
     Ok(())
 }
 

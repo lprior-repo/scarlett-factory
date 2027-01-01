@@ -13,6 +13,25 @@ use super::error::ApiError;
 
 pub const SESSION_COOKIE: &str = "scarlett_session";
 
+struct ResolveInput {
+    bearer: Option<String>,
+    session: Option<String>,
+    local: bool,
+}
+
+impl ResolveInput {
+    fn extract(request: &Request) -> Self {
+        let view = crate::request_view::RequestView::from(request);
+        let local_operator = crate::connection_metadata::local_operator(view);
+        let local_flow = super::super::factory_request_gate::local_request(view);
+        Self {
+            bearer: bearer_token(request).map(str::to_owned),
+            session: session_token(request).map(str::to_owned),
+            local: local_operator && local_flow,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrincipalKind {
     Local,
@@ -88,20 +107,22 @@ impl ApiPrincipal {
         request: &Request,
         now: DateTime<Utc>,
     ) -> Result<Self, ApiError> {
-        let view = crate::request_view::RequestView::from(request);
-        let local_operator = crate::connection_metadata::local_operator(view);
-        let local_flow = super::super::factory_request_gate::local_request(view);
-        let bearer = bearer_token(request).map(str::to_owned);
-        let session = session_token(request).map(str::to_owned);
-        let local = local_operator && local_flow;
+        Self::resolve_input(pool, ResolveInput::extract(request), now).await
+    }
+
+    async fn resolve_input(
+        pool: &PgPool,
+        input: ResolveInput,
+        now: DateTime<Utc>,
+    ) -> Result<Self, ApiError> {
         let credentials = CredentialStore::new(pool.clone());
-        if let Some(token) = bearer {
+        if let Some(token) = input.bearer {
             return credentials.authenticate(&token, now).await;
         }
-        if let Some(token) = session {
+        if let Some(token) = input.session {
             return credentials.authenticate_session(&token, now).await;
         }
-        if local {
+        if input.local {
             let projects = sqlx::query_scalar::<_, Uuid>(
                 "SELECT id FROM factory_projects WHERE org_id = 'local' ORDER BY updated_at DESC, id",
             )
