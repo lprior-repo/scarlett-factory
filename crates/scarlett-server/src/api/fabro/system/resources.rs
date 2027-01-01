@@ -2,11 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use jiff::Timestamp;
 
-use crate::api::fabro::system::{
+use super::{
     RunStore, SystemCpuResources, SystemDiskResources, SystemError, SystemMemoryResources,
-    SystemResourcesResponse, host_disk_usage, saturating_i64,
+    SystemResourcesResponse, disk, saturating_i64,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,8 +137,12 @@ impl ResourceSampler {
         }) {
             return Ok((usage.managed_bytes, usage.reclaimable_bytes));
         }
-        let usage = host_disk_usage(store).await?;
-        let managed = (usage.total_size_bytes, usage.total_reclaimable_bytes);
+        let (host, files) =
+            tokio::try_join!(store.host_usage(), disk::measure(storage_root.to_owned()))?;
+        let managed = (
+            saturating_i64(disk::managed_bytes(host, files)),
+            saturating_i64(disk::reclaimable_bytes(host, files)),
+        );
         *cached = Some(CachedStorageUsage {
             storage_root: storage_root.to_owned(),
             sampled_at: Instant::now(),
@@ -168,7 +172,7 @@ impl ResourceSampler {
             reclaimable_bytes,
         );
         Ok(SystemResourcesResponse {
-            sampled_at: Utc::now(),
+            sampled_at: Timestamp::now(),
             cpu,
             memory,
             disk,

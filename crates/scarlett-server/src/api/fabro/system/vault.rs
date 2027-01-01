@@ -2,15 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 
-use crate::api::fabro::system::settings::{
+use super::settings::{
     GithubIntegrationSettings, GithubIntegrationStrategy, SlackIntegrationSettings,
 };
-use crate::api::fabro::system::{SystemError, SystemIntegrationStatus};
+use super::{SystemError, SystemIntegrationStatus};
+
+pub type VaultFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<VaultNameSnapshot, SystemError>> + Send + 'a>>;
 
 pub trait SecretNameLookup: Send + Sync {
-    fn snapshot(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = Result<VaultNameSnapshot, SystemError>> + Send + '_>>;
+    fn snapshot(&self) -> VaultFuture<'_>;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,16 +20,6 @@ pub struct VaultNameSnapshot {
 }
 
 impl VaultNameSnapshot {
-    pub fn from_names(names: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self {
-            nonblank_names: names
-                .into_iter()
-                .map(Into::into)
-                .filter(|name: &String| !name.trim().is_empty())
-                .collect(),
-        }
-    }
-
     pub fn from_presence(entries: impl IntoIterator<Item = (impl Into<String>, bool)>) -> Self {
         Self {
             nonblank_names: entries
@@ -43,10 +34,12 @@ impl VaultNameSnapshot {
     }
 }
 
+#[cfg(test)]
 pub struct VaultNameLookup {
     snapshot: Result<VaultNameSnapshot, String>,
 }
 
+#[cfg(test)]
 impl Default for VaultNameLookup {
     fn default() -> Self {
         Self {
@@ -55,13 +48,8 @@ impl Default for VaultNameLookup {
     }
 }
 
+#[cfg(test)]
 impl VaultNameLookup {
-    pub fn from_names(names: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self {
-            snapshot: Ok(VaultNameSnapshot::from_names(names)),
-        }
-    }
-
     pub fn from_presence(entries: impl IntoIterator<Item = (impl Into<String>, bool)>) -> Self {
         Self {
             snapshot: Ok(VaultNameSnapshot::from_presence(entries)),
@@ -75,10 +63,9 @@ impl VaultNameLookup {
     }
 }
 
+#[cfg(test)]
 impl SecretNameLookup for VaultNameLookup {
-    fn snapshot(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = Result<VaultNameSnapshot, SystemError>> + Send + '_>> {
+    fn snapshot(&self) -> VaultFuture<'_> {
         Box::pin(async move { self.snapshot.clone().map_err(SystemError::Vault) })
     }
 }

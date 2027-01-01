@@ -18,6 +18,7 @@ pub mod inbox;
 pub mod machines;
 pub mod observability;
 pub mod projects;
+pub mod prune;
 pub mod reconcile;
 pub mod rejections;
 pub mod recovery;

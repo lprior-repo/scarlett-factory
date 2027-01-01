@@ -24,6 +24,7 @@ mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
+mod server_process;
 mod workflow_smoke;
 mod studio_assets;
 mod workflow_import_boot;
@@ -483,6 +484,7 @@ mod fleet_catalog_startup_tests {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    server_process::mark_started();
     logging::install();
     if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
         return serve_health_only(address).await;
@@ -727,6 +729,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"
     );
     let listener = tokio::net::TcpListener::bind(address).await?;
+    server_process::mark_listening(listener.local_addr()?);
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),

@@ -29,6 +29,7 @@ icu_locale = "=2.4.0"
 icu_provider = "=2.4.0"
 icu_provider_blob = { version = "=2.4.0", features = ["alloc"] }
 indexmap = "2"
+jiff = { version = "1.1.1", features = ["serde"] }
 log = "0.4"
 ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
 ort-sys = { version = "=2.0.0-rc.9", default-features = false }

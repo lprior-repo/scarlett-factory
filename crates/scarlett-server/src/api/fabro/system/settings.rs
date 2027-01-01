@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -165,19 +164,10 @@ pub enum GithubIntegrationStrategy {
     App,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct SlackIntegrationSettings {
     pub enabled: bool,
     pub default_channel: Option<String>,
-}
-
-impl Default for SlackIntegrationSettings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            default_channel: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
@@ -203,17 +193,4 @@ impl ServerSettings {
         }
         self
     }
-}
-
-#[derive(Clone)]
-pub struct StaticSettings(pub ServerSettings);
-
-impl SettingsProvider for StaticSettings {
-    fn settings(&self) -> ServerSettings {
-        self.0.clone()
-    }
-}
-
-pub fn settings_provider(settings: ServerSettings) -> Arc<dyn SettingsProvider> {
-    Arc::new(StaticSettings(settings))
 }

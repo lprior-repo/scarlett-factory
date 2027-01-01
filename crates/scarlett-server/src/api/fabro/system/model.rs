@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -46,13 +46,13 @@ pub struct SystemIntegrationStatus {
 pub struct IntegrationConnectionStatus {
     pub kind: &'static str,
     pub status: &'static str,
-    pub last_connected_at: Option<DateTime<Utc>>,
+    pub last_connected_at: Option<Timestamp>,
     pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SystemResourcesResponse {
-    pub sampled_at: DateTime<Utc>,
+    pub sampled_at: Timestamp,
     pub cpu: SystemCpuResources,
     pub memory: SystemMemoryResources,
     pub disk: SystemDiskResources,
@@ -106,7 +106,7 @@ pub struct SystemRepairRunsResponse {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SystemRepairRunIssue {
     pub run_id: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub error: String,
 }
 

@@ -1,71 +1,66 @@
 use std::collections::BTreeMap;
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use axum::response::{IntoResponse, Response};
-use chrono::Duration as ChronoDuration;
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use super::access::AccessFuture;
+use super::memory::{StoredRecord, SystemRunStore};
+use super::vault::VaultNameLookup;
 use super::*;
+use crate::units::parity::ApiError;
 
-struct TestAuthorization;
+struct TestAccess;
 
 const KNOWN_PROJECTS: [&str; 2] = ["project-a", "project-b"];
 
-impl RequestAuthorization for TestAuthorization {
-    fn authorize<'a>(
-        &'a self,
-        headers: &'a HeaderMap,
-    ) -> Pin<Box<dyn Future<Output = Result<RequestScope, SystemError>> + Send + 'a>> {
+impl ProjectAccess for TestAccess {
+    fn reader<'a>(&'a self, parts: &'a Parts) -> AccessFuture<'a, ()> {
         Box::pin(async move {
-            if !headers.contains_key("authorization") {
-                return Err(SystemError::Unauthorized(
-                    "Authentication required.".to_owned(),
-                ));
+            if parts.headers.contains_key("authorization") {
+                Ok(())
+            } else {
+                Err(ApiError::unauthorized().into())
             }
-            let raw = headers.get("x-scarlett-project").ok_or_else(|| {
-                SystemError::BadRequest(
-                    "X-Scarlett-Project header is required for project-scoped requests".to_owned(),
-                )
-            })?;
-            let project_id = raw.to_str().map_err(|_| {
-                SystemError::BadRequest(
-                    "X-Scarlett-Project must be a valid header value".to_owned(),
-                )
-            })?;
-            if !KNOWN_PROJECTS.contains(&project_id) {
-                return Err(SystemError::NotFound(format!(
-                    "project {project_id:?} was not found"
-                )));
+        })
+    }
+
+    fn project<'a>(&'a self, parts: &'a Parts) -> AccessFuture<'a, RequestScope> {
+        Box::pin(async move {
+            self.reader(parts).await?;
+            let project = parts
+                .headers
+                .get("x-scarlett-project")
+                .and_then(|value| value.to_str().ok())
+                .ok_or_else(|| {
+                    ApiError::bad_request("Select a project with X-Scarlett-Project.")
+                })?;
+            if !KNOWN_PROJECTS.contains(&project) {
+                return Err(ApiError::not_found("Project not found").into());
             }
-            Ok(RequestScope {
-                project_id: project_id.to_owned(),
-                host_global_allowed: !headers.contains_key("x-test-restricted"),
-            })
+            Ok(scope(project))
         })
     }
 }
 
-struct TestErrors;
+fn scope(project: &str) -> RequestScope {
+    RequestScope {
+        org_id: "local".to_owned(),
+        project_id: project.to_owned(),
+    }
+}
 
-impl ErrorEncoder for TestErrors {
-    fn encode(&self, error: &SystemError, headers: &HeaderMap) -> Response {
-        let status = error.status();
-        let request_id = headers
-            .get("x-request-id")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("test-request-id");
-        let body = json!({
-            "errors": [{"status": status.as_u16().to_string(), "title": status.canonical_reason(), "detail": error.to_string(), "request_id": request_id}],
-            "request_id": request_id,
-        });
-        (status, [("x-request-id", request_id)], Json(body)).into_response()
+struct FixedSettings(ServerSettings);
+
+impl SettingsProvider for FixedSettings {
+    fn settings(&self) -> ServerSettings {
+        self.0.clone()
     }
 }
 
@@ -167,40 +162,63 @@ fn settings() -> ServerSettings {
     }
 }
 
+fn hours_ago(hours: i64) -> Timestamp {
+    Timestamp::now() - SignedDuration::from_hours(hours)
+}
+
 fn record(
     id: &str,
     project_id: &str,
     status: RunStatus,
     age_hours: i64,
     size_bytes: u64,
-) -> RunRecord {
-    let now = Utc::now();
-    let mut record = RunRecord::new(id, project_id, status, ParentScopeHeld::NotHeld);
-    record.started_at = Some(now - ChronoDuration::hours(age_hours + 1));
-    record.ended_at = Some(now - ChronoDuration::hours(age_hours));
-    record.size_bytes = size_bytes;
-    record.workflow_name = "Simple".to_owned();
-    record
+) -> StoredRecord {
+    StoredRecord {
+        project_id: project_id.to_owned(),
+        parent_id: None,
+        record: RunRecord {
+            id: id.to_owned(),
+            workflow_name: "Simple".to_owned(),
+            status,
+            started_at: Some(hours_ago(age_hours + 1)),
+            ended_at: Some(hours_ago(age_hours)),
+            size_bytes,
+            labels: BTreeMap::new(),
+            orphan: false,
+            has_children: false,
+            parent_running_or_halted: false,
+            parent_scope: ParentScope::from_parent(None),
+            has_queued_or_running_step: false,
+            has_timer: false,
+            has_held_scope: false,
+        },
+    }
+}
+
+fn state(
+    runs: Arc<SystemRunStore>,
+    configured: ServerSettings,
+    vault: Arc<dyn SecretNameLookup>,
+) -> SystemState {
+    SystemState {
+        runs,
+        settings: Arc::new(FixedSettings(configured)),
+        vault,
+        resources: Arc::new(ResourceSampler::new(Arc::new(TestResources {
+            cpu_calls: std::sync::Mutex::new(0),
+        }))),
+        access: Arc::new(TestAccess),
+        started_at: Some(Instant::now()),
+    }
 }
 
 fn app(
-    records: Vec<RunRecord>,
+    records: Vec<StoredRecord>,
     configured: ServerSettings,
     vault: Arc<dyn SecretNameLookup>,
 ) -> (Router, Arc<SystemRunStore>) {
     let runs = Arc::new(SystemRunStore::new(records));
-    let state = SystemState::new(
-        runs.clone(),
-        Arc::new(StaticSettings(configured)),
-        vault,
-        Arc::new(ResourceSampler::new(Arc::new(TestResources {
-            cpu_calls: std::sync::Mutex::new(0),
-        }))),
-        Arc::new(TestAuthorization),
-        Arc::new(TestErrors),
-        process_started_at(),
-    );
-    (register_routes(Router::new(), state), runs)
+    (routes(state(Arc::clone(&runs), configured, vault)), runs)
 }
 
 fn request(method: &str, uri: &str, body: Option<Value>) -> Request<Body> {
@@ -311,14 +329,15 @@ async fn integrations_route_uses_the_public_vault_error_and_request_id() {
         settings(),
         Arc::new(VaultNameLookup::failing("private store detail")),
     );
-    let mut req = request("GET", "/api/v1/system/integrations", None);
-    req.headers_mut()
-        .insert("x-request-id", "req-integrations".parse().unwrap());
+    let req = request("GET", "/api/v1/system/integrations", None);
     let (status, headers, body) = json_response(app, req).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(headers["x-request-id"], "req-integrations");
+    assert_eq!(
+        body["request_id"],
+        headers["x-request-id"].to_str().unwrap()
+    );
     assert_eq!(body["errors"][0]["detail"], "secret store operation failed");
-    assert_eq!(body["request_id"], "req-integrations");
+    assert_eq!(body["errors"][0]["request_id"], body["request_id"]);
     assert!(!body.to_string().contains("private store detail"));
 }
 
@@ -362,8 +381,7 @@ async fn resources_route_aggregates_managed_usage_host_globally_and_caches_per_s
     )
     .await;
     assert_eq!(first["disk"]["fabro_managed_bytes"], 140);
-    runs.insert(record("a-new", "project-a", RunStatus::Succeeded, 30, 900))
-        .unwrap();
+    runs.insert(record("a-new", "project-a", RunStatus::Succeeded, 30, 900));
     let (_, _, cached) = json_response(
         app.clone(),
         request("GET", "/api/v1/system/resources", None),
@@ -408,10 +426,10 @@ async fn disk_usage_route_has_literal_summary_and_project_isolation() {
         json!([
             {"type":"runs","count":2,"active":1,"size_bytes":150,"reclaimable_bytes":100},
             {"type":"logs","count":0,"active":null,"size_bytes":0,"reclaimable_bytes":0},
-            {"type":"other","count":null,"active":null,"size_bytes":0,"reclaimable_bytes":0}
+            {"type":"other","count":null,"active":null,"size_bytes":900,"reclaimable_bytes":0}
         ])
     );
-    assert_eq!(body["total_size_bytes"], 150);
+    assert_eq!(body["total_size_bytes"], 1050);
     assert_eq!(body["total_reclaimable_bytes"], 100);
     assert_eq!(body["runs"].as_array().unwrap().len(), 2);
     assert!(!body.to_string().contains("foreign"));
@@ -507,7 +525,7 @@ async fn repair_route_is_exactly_empty_and_requires_auth() {
         .unwrap();
     let (status, headers, body) = response(app, unauthenticated).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(headers["x-request-id"], "test-request-id");
+    assert!(headers.contains_key("x-request-id"));
     assert_eq!(
         serde_json::from_slice::<Value>(&body).unwrap()["errors"][0]["detail"],
         "Authentication required."
@@ -538,7 +556,7 @@ async fn prune_route_dry_run_deletes_nothing_and_real_run_omits_rows() {
         preview,
         json!({"dry_run":true,"runs":[{"run_id":"finished","dir_name":"finished","workflow_name":"Simple","size_bytes":100}],"total_count":1,"total_size_bytes":100,"deleted_count":0,"freed_bytes":0})
     );
-    assert_eq!(runs.list("project-a").await.unwrap().len(), 1);
+    assert_eq!(runs.list(&scope("project-a")).await.unwrap().len(), 1);
     let (status, _, deleted) = json_response(
         app,
         request(
@@ -554,25 +572,29 @@ async fn prune_route_dry_run_deletes_nothing_and_real_run_omits_rows() {
         json!({"dry_run":false,"total_count":1,"total_size_bytes":100,"deleted_count":1,"freed_bytes":100})
     );
     assert!(deleted.get("runs").is_none());
-    assert!(runs.list("project-a").await.unwrap().is_empty());
+    assert!(runs.list(&scope("project-a")).await.unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn prune_route_combines_workflow_labels_before_and_orphan_filters() {
     let mut matching = record("matching", "project-a", RunStatus::Succeeded, 30, 10);
-    matching.workflow_name = "Simple Deploy".to_owned();
-    matching.labels.insert("env".to_owned(), "prod".to_owned());
+    matching.record.workflow_name = "Simple Deploy".to_owned();
+    matching
+        .record
+        .labels
+        .insert("env".to_owned(), "prod".to_owned());
     let mut wrong_label = matching.clone();
-    wrong_label.id = "wrong-label".to_owned();
+    wrong_label.record.id = "wrong-label".to_owned();
     wrong_label
+        .record
         .labels
         .insert("env".to_owned(), "dev".to_owned());
     let mut wrong_workflow = matching.clone();
-    wrong_workflow.id = "wrong-workflow".to_owned();
-    wrong_workflow.workflow_name = "Other".to_owned();
+    wrong_workflow.record.id = "wrong-workflow".to_owned();
+    wrong_workflow.record.workflow_name = "Other".to_owned();
     let mut orphan = matching.clone();
-    orphan.id = "orphan".to_owned();
-    orphan.orphan = true;
+    orphan.record.id = "orphan".to_owned();
+    orphan.record.orphan = true;
     let (app, _) = app(
         vec![matching, wrong_label, wrong_workflow, orphan],
         settings(),
@@ -604,15 +626,14 @@ async fn prune_route_combines_workflow_labels_before_and_orphan_filters() {
 #[tokio::test]
 async fn prune_route_keeps_active_protected_and_foreign_runs() {
     let mut protected = record("protected", "project-a", RunStatus::Succeeded, 30, 10);
-    protected.has_children = true;
-    let mut halted = record("halted", "project-a", RunStatus::Halted, 30, 10);
-    halted.deletion_protected = false;
+    protected.record.has_children = true;
+    let halted = record("halted", "project-a", RunStatus::Halted, 30, 10);
     let mut parent_running = record("parent-running", "project-a", RunStatus::Succeeded, 30, 10);
-    parent_running.parent_running_or_halted = true;
+    parent_running.record.parent_running_or_halted = true;
     let mut held_scope = record("held-scope", "project-a", RunStatus::Succeeded, 30, 10);
-    held_scope.has_held_scope = true;
+    held_scope.record.has_held_scope = true;
     let mut deletable = record("deletable", "project-a", RunStatus::Succeeded, 30, 5);
-    deletable.ended_at = Some(Utc::now() - ChronoDuration::hours(30));
+    deletable.record.ended_at = Some(hours_ago(30));
     let records = vec![
         record("active", "project-a", RunStatus::Running, 0, 20),
         protected,
@@ -646,25 +667,18 @@ async fn prune_route_keeps_active_protected_and_foreign_runs() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["deleted_count"], 1);
-    let remaining = runs.list("project-a").await.unwrap();
+    let remaining = runs.list(&scope("project-a")).await.unwrap();
     assert_eq!(remaining.len(), 5);
     assert!(!remaining.iter().any(|record| record.id == "deletable"));
-    assert_eq!(runs.list("project-b").await.unwrap().len(), 1);
+    assert_eq!(runs.list(&scope("project-b")).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn prune_route_blocks_terminal_child_whose_succeeded_parent_holds_scope() {
     let mut parent = record("parent", "project-a", RunStatus::Succeeded, 30, 10);
-    parent.has_held_scope = true;
-    let mut child = RunRecord::new(
-        "child",
-        "project-a",
-        RunStatus::Succeeded,
-        ParentScopeHeld::from_parent(&parent),
-    );
-    child.started_at = Some(Utc::now() - ChronoDuration::hours(31));
-    child.ended_at = Some(Utc::now() - ChronoDuration::hours(30));
-    child.size_bytes = 10;
+    parent.record.has_held_scope = true;
+    let mut child = record("child", "project-a", RunStatus::Succeeded, 30, 10);
+    child.parent_id = Some("parent".to_owned());
     let (app, runs) = app(
         vec![parent, child],
         settings(),
@@ -693,11 +707,13 @@ async fn prune_route_blocks_terminal_child_whose_succeeded_parent_holds_scope() 
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["deleted_count"], 0);
-    let remaining = runs.list("project-a").await.unwrap();
+    let remaining = runs.list(&scope("project-a")).await.unwrap();
     assert_eq!(remaining.len(), 2);
     assert!(remaining.iter().any(|record| record.id == "child"));
-    let error = runs.delete("project-a", "child").await.unwrap_err();
-    assert_eq!(error.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        runs.delete(&scope("project-a"), "child").await.unwrap(),
+        Deletion::Protected
+    );
 }
 
 #[tokio::test]
@@ -813,20 +829,16 @@ async fn wrong_method_and_host_global_scope_are_enforced() {
     assert!(body.is_empty());
     for path in [
         "/api/v1/settings",
-        "/api/v1/system/info",
         "/api/v1/system/integrations",
         "/api/v1/system/resources",
     ] {
-        let mut restricted = request("GET", path, None);
-        restricted
-            .headers_mut()
-            .insert("x-test-restricted", "1".parse().unwrap());
-        let (status, _, _) = response(app.clone(), restricted).await;
-        assert_eq!(
-            status,
-            StatusCode::FORBIDDEN,
-            "{path} must reject a restricted principal"
-        );
+        let mut reader = request("GET", path, None);
+        reader.headers_mut().remove("x-scarlett-project");
+        let (status, _, _) = response(app.clone(), reader).await;
+        assert_eq!(status, StatusCode::OK, "{path} needs no project");
+        let anonymous = Request::builder().uri(path).body(Body::empty()).unwrap();
+        let (status, _, _) = response(app.clone(), anonymous).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
     }
     let (status, _, _) = response(app, request("GET", "/api/v1/system/df?verbose=1", None)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -868,48 +880,82 @@ async fn project_scoped_requests_require_x_scarlett_project() {
 
 #[tokio::test]
 async fn info_route_uptime_measures_process_start_not_state_construction() {
-    let runs = Arc::new(SystemRunStore::new(Vec::new()));
-    let earlier = process_started_at() - std::time::Duration::from_secs(120);
-    let state = SystemState::new(
-        runs,
-        Arc::new(StaticSettings(settings())),
+    let mut state = state(
+        Arc::new(SystemRunStore::default()),
+        settings(),
         Arc::new(VaultNameLookup::default()),
-        Arc::new(ResourceSampler::new(Arc::new(TestResources {
-            cpu_calls: std::sync::Mutex::new(0),
-        }))),
-        Arc::new(TestAuthorization),
-        Arc::new(TestErrors),
-        earlier,
     );
-    let body = system_info(
-        &state,
-        &AuthorizedScope(RequestScope {
-            project_id: "project-a".to_owned(),
-            host_global_allowed: true,
-        }),
-    )
-    .await
-    .unwrap();
-    assert!(
-        body.uptime_secs >= 120,
-        "uptime must include time before this state was built, got {}",
-        body.uptime_secs
-    );
+    state.started_at = Instant::now().checked_sub(Duration::from_secs(120));
+    let info = |state| json_response(routes(state), request("GET", "/api/v1/system/info", None));
+    let (status, _, body) = info(state.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!((120..180).contains(&body["uptime_secs"].as_i64().unwrap()));
+    state.started_at = None;
+    let (status, _, body) = info(state).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["errors"][0]["detail"], "resource sampling failed");
 }
 
 #[test]
 fn operation_metadata_matches_the_registered_surface() {
-    assert_eq!(OPERATIONS.len(), 7);
+    let mut operations = crate::units::fabro::fb16::OPERATIONS
+        .iter()
+        .map(|operation| operation.operation)
+        .collect::<Vec<_>>();
+    operations.sort_unstable();
     assert_eq!(
-        OPERATIONS.map(|operation| operation.operation_id),
+        operations,
         [
-            "retrieveServerSettings",
+            "getSystemDiskUsage",
             "getSystemInfo",
             "getSystemIntegrations",
-            "getSystemResources",
-            "getSystemDiskUsage",
             "getSystemRepairRuns",
+            "getSystemResources",
             "pruneRuns",
+            "retrieveServerSettings",
         ]
     );
+}
+
+#[test]
+fn an_absent_slack_section_is_disabled() {
+    let settings = SlackIntegrationSettings::default();
+    let status = vault::slack_status(&settings, &VaultNameSnapshot::default());
+    assert!(!status.enabled);
+    assert_eq!(status.status, "disabled");
+    assert!(status.missing_credentials.is_empty());
+}
+
+#[test]
+fn start_times_keep_the_upstream_offset_and_precision() {
+    for (time, expected) in [
+        ("2026-01-02T03:04:05Z", "2026-01-02T03:04:05+00:00"),
+        ("2026-01-02T03:04:05.1Z", "2026-01-02T03:04:05.100+00:00"),
+        (
+            "2026-01-02T03:04:05.00012Z",
+            "2026-01-02T03:04:05.000120+00:00",
+        ),
+    ] {
+        assert_eq!(runs::rfc3339(time.parse().unwrap()), expected);
+    }
+}
+
+#[tokio::test]
+async fn a_parent_that_acquires_a_sandbox_after_planning_keeps_its_child() {
+    let parent = record("parent", "project-a", RunStatus::Succeeded, 30, 10);
+    let mut child = record("child", "project-a", RunStatus::Succeeded, 30, 10);
+    child.parent_id = Some("parent".to_owned());
+    let runs = SystemRunStore::new(vec![parent, child]);
+    let scope = scope("project-a");
+    let request = serde_json::from_value(json!({"dry_run": false, "before": "9999"})).unwrap();
+    let plan = runs::plan_prune(&runs, &scope, &request, Timestamp::now())
+        .await
+        .unwrap();
+    assert!(plan.rows.iter().any(|row| row.run_id == "child"));
+    runs.hold_scope("parent");
+    assert_eq!(
+        runs.delete(&scope, "child").await.unwrap(),
+        Deletion::Protected
+    );
+    assert_eq!(runs.list(&scope).await.unwrap().len(), 2);
 }
