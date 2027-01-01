@@ -1,0 +1,1726 @@
+use std::rc::Rc;
+
+use dioxus::html::input_data::keyboard_types::Key;
+use dioxus::prelude::*;
+use futures::channel::oneshot;
+use gloo_net::http::Request;
+use js_sys::{Reflect, Uint8Array};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{AbortController, ReadableStreamDefaultReader};
+
+use super::client::{execute, push_sse_text, status_error, ClientError, HttpKnowledgeClient};
+use super::controller::{
+    apply_filters, clear_focus, ensure_timeline, focus_item, focused_item_work, initial_work,
+    instance_work, link_counts_work, linked_page_work, live_error, live_message, more_notes,
+    more_sequence, more_timeline, more_tree, polling, reanchor_sequence, refresh_work,
+    set_search_query, timeline_links_work, toggle_tree, Controller, LiveState, TicketedWork, Work,
+    WorkKind,
+};
+use super::graph::{self, visible_links};
+use super::refs::{render_body, BodySegment, KnowledgeRefIndex};
+use super::types::*;
+use super::url::{ExplorerUrl, ExplorerView};
+
+const POLL_INTERVAL_MS: i32 = 5_000;
+const LIVE_POLL_INTERVAL_MS: i32 = 60_000;
+const STREAM_RETRY_MS: i32 = 5_000;
+const SEARCH_DEBOUNCE_MS: i32 = 350;
+
+fn sleep(milliseconds: i32) -> impl std::future::Future<Output = ()> {
+    let (sender, receiver) = oneshot::channel();
+    let callback = Closure::once(move || {
+        let _ = sender.send(());
+    });
+    if let Some(window) = web_sys::window() {
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            callback.as_ref().unchecked_ref(),
+            milliseconds,
+        );
+    }
+    callback.forget();
+    async move {
+        let _ = receiver.await;
+    }
+}
+
+fn is_visible() -> bool {
+    web_sys::window()
+        .and_then(|window| window.document())
+        .map(|document| document.visibility_state() == web_sys::VisibilityState::Visible)
+        .unwrap_or(true)
+}
+
+#[derive(Clone)]
+struct Dispatch {
+    state: Signal<Controller>,
+    client: Signal<Rc<HttpKnowledgeClient>>,
+    revision: Signal<u64>,
+    search_input: Signal<String>,
+    search_generation: Signal<u64>,
+    stream_generation: Signal<u64>,
+    visible: Signal<bool>,
+}
+
+impl Dispatch {
+    fn changed(&self) {
+        self.revision.set(self.revision.peek().wrapping_add(1));
+    }
+
+    fn send_ticketed(&self, ticketed: TicketedWork) {
+        let state = self.state;
+        let client = self.client.peek().clone();
+        let kind = ticketed.work.kind();
+        spawn(async move {
+            let result = execute(&client, &ticketed.work).await;
+            let applied = state.write().apply(&ticketed, result);
+            if !applied {
+                return;
+            }
+            let follow_ups = {
+                let mut controller = state.write();
+                match kind {
+                    WorkKind::Instances => instance_work(&controller)
+                        .into_iter()
+                        .filter_map(|work| controller.enqueue(work))
+                        .collect::<Vec<_>>(),
+                    WorkKind::Graph => {
+                        let mut work = Vec::new();
+                        if controller.show_link_counts {
+                            work.extend(link_counts_work(&mut controller));
+                        }
+                        work.extend(linked_page_work(&mut controller));
+                        work
+                    }
+                    WorkKind::Page | WorkKind::Sequence | WorkKind::FocusedItem => {
+                        let mut work = linked_page_work(&mut controller);
+                        work.extend(focused_item_work(&mut controller));
+                        work
+                    }
+                    WorkKind::TimelineItems => {
+                        timeline_links_work(&mut controller).into_iter().collect()
+                    }
+                    _ => Vec::new(),
+                }
+            };
+            for follow_up in follow_ups {
+                let client = client.clone();
+                let follow_kind = follow_up.work.kind();
+                spawn(async move {
+                    let result = execute(&client, &follow_up.work).await;
+                    state.write().apply(&follow_up, result);
+                    if follow_kind == WorkKind::TimelineItems {
+                        if let Some(next) = timeline_links_work(&mut state.write()) {
+                            let client = client.clone();
+                            spawn(async move {
+                                let result = execute(&client, &next.work).await;
+                                state.write().apply(&next, result);
+                            });
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    fn send(&self, work: Work) {
+        let ticketed = self.state.write().enqueue(work);
+        if let Some(ticketed) = ticketed {
+            self.send_ticketed(ticketed);
+        }
+    }
+
+    fn send_all(&self, work: Vec<Work>) {
+        for item in work {
+            self.send(item);
+        }
+    }
+
+    fn request(&self, work: Option<TicketedWork>) {
+        if let Some(work) = work {
+            self.send_ticketed(work);
+        }
+    }
+
+    fn select_instance(&self, key: String) {
+        self.state.write().select_instance(&key);
+        self.changed();
+    }
+
+    fn open_page(&self, page_id: String, item_id: Option<String>) {
+        self.state.write().select_page(&page_id, item_id.as_deref());
+        self.search_input.set(String::new());
+        self.changed();
+    }
+
+    fn change_view(&self, view: ExplorerView) {
+        self.state.write().select_view(view);
+        self.changed();
+    }
+
+    fn clear_page(&self) {
+        self.state.write().clear_page();
+        self.changed();
+    }
+
+    fn back(&self) {
+        if self.state.write().back() {
+            self.changed();
+        }
+    }
+
+    fn connect(&self, project: String, organization: String) {
+        {
+            let mut state = self.state.write();
+            state.project = project.clone();
+            state.organization = organization.clone();
+        }
+        self.client.set(Rc::new(HttpKnowledgeClient::new(
+            "/api/knowledge",
+            project,
+            organization,
+        )));
+        self.revision.set(0);
+        self.changed();
+    }
+}
+
+#[component]
+pub fn KnowledgeScreen(initial_query: String) -> Element {
+    let state = use_signal(|| {
+        let mut controller = Controller::default();
+        controller.url = ExplorerUrl::parse(&initial_query);
+        controller
+    });
+    let client = use_signal(|| Rc::new(HttpKnowledgeClient::default()));
+    let revision = use_signal(|| 0_u64);
+    let search_input = use_signal(String::new);
+    let search_generation = use_signal(|| 0_u64);
+    let stream_generation = use_signal(|| 0_u64);
+    let visible = use_signal(is_visible);
+    let project_input = use_signal(String::new);
+    let organization_input = use_signal(String::new);
+    let dispatch = Dispatch {
+        state,
+        client,
+        revision,
+        search_input,
+        search_generation,
+        stream_generation,
+        visible,
+    };
+
+    use_effect(move || {
+        let query = state.read().url.query();
+        if let Some(window) = web_sys::window() {
+            if let Some(history) = window.history().ok().flatten() {
+                let url = if query.is_empty() {
+                    "?".to_owned()
+                } else {
+                    format!("?{query}")
+                };
+                let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&url));
+            }
+        }
+    });
+
+    let effect_dispatch = dispatch.clone();
+    use_effect(move || {
+        revision.read();
+        let configured = !state.read().project.is_empty() && !state.read().organization.is_empty();
+        if !configured {
+            return;
+        }
+        let work = if revision.peek() == 0 {
+            initial_work(&state.read().url)
+        } else {
+            instance_work(&state.read())
+        };
+        effect_dispatch.send_all(work);
+    });
+
+    let effect_dispatch = dispatch.clone();
+    use_effect(move || {
+        let query = search_input.read().clone();
+        let generation = search_generation.peek().wrapping_add(1);
+        search_generation.set(generation);
+        let dispatch = effect_dispatch.clone();
+        spawn(async move {
+            sleep(SEARCH_DEBOUNCE_MS).await;
+            if search_generation.peek() != generation {
+                return;
+            }
+            let work = set_search_query(&mut dispatch.state.write(), &query);
+            dispatch.request(work);
+        });
+    });
+
+    let effect_dispatch = dispatch.clone();
+    use_effect(move || {
+        let key = state.read().selected_instance().map(str::to_owned);
+        stream_generation.read();
+        let is_visible = visible.read();
+        let configured = !state.read().project.is_empty();
+        let Some(key) = key.filter(|_| configured && is_visible) else {
+            return;
+        };
+        let generation = stream_generation.peek();
+        let dispatch = effect_dispatch.clone();
+        spawn(async move {
+            run_events(dispatch, key, generation).await;
+        });
+    });
+
+    let effect_dispatch = dispatch.clone();
+    use_effect(move || {
+        let live = state.read().live;
+        let configured = !state.read().project.is_empty();
+        if !configured {
+            return;
+        }
+        let interval = if live == LiveState::Live {
+            LIVE_POLL_INTERVAL_MS
+        } else {
+            POLL_INTERVAL_MS
+        };
+        let revision_at_start = revision.peek();
+        let dispatch = effect_dispatch.clone();
+        spawn(async move {
+            sleep(interval).await;
+            if revision.peek() != revision_at_start {
+                return;
+            }
+            if state.read().live == LiveState::Live && is_visible() {
+                return;
+            }
+            dispatch.send_all(refresh_work(&dispatch.state.read()));
+            revision.set(revision.peek().wrapping_add(1));
+        });
+    });
+
+    let effect_dispatch = dispatch.clone();
+    use_effect(move || {
+        let show = state.read().show_link_counts;
+        let loaded = state.read().graph.data.is_some();
+        if show
+            && loaded
+            && state.read().link_counts.data.is_none()
+            && !state.read().link_counts.loading
+        {
+            effect_dispatch.request(link_counts_work(&mut effect_dispatch.state.write()));
+        }
+    });
+
+    let effect_dispatch = dispatch.clone();
+    use_effect(move || {
+        let view = state.read().url.effective_view();
+        let page = state.read().url.page.clone();
+        if view == ExplorerView::Graph && page.is_some() {
+            effect_dispatch.request(ensure_timeline(&mut effect_dispatch.state.write()));
+        }
+    });
+
+    use_effect(move || {
+        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+            return;
+        };
+        let callback = Closure::<dyn FnMut()>::new(move || {
+            let now_visible = is_visible();
+            let was_visible = visible.peek();
+            visible.set(now_visible);
+            if now_visible && !was_visible {
+                stream_generation.set(stream_generation.peek().wrapping_add(1));
+                revision.set(revision.peek().wrapping_add(1));
+            } else if !now_visible && was_visible {
+                stream_generation.set(stream_generation.peek().wrapping_add(1));
+            }
+        });
+        let _ = document.add_event_listener_with_callback(
+            "visibilitychange",
+            callback.as_ref().unchecked_ref(),
+        );
+        callback.forget();
+    });
+
+    let configured = !state.read().project.is_empty() && !state.read().organization.is_empty();
+    if !configured {
+        return rsx! {
+            section { class: "knowledge-screen",
+                h1 { "Knowledge" }
+                form {
+                    onsubmit: move |event| {
+                        event.prevent_default();
+                        dispatch.connect(project_input.peek().clone(), organization_input.peek().clone());
+                    },
+                    label { "Project"
+                        input { r#type: "text", required: true, value: "{project_input}", oninput: move |event| project_input.set(event.value()) }
+                    }
+                    label { "Organization"
+                        input { r#type: "text", required: true, value: "{organization_input}", oninput: move |event| organization_input.set(event.value()) }
+                    }
+                    button { r#type: "submit", "Connect" }
+                }
+            }
+        };
+    }
+
+    let snapshot = state.read().clone();
+    knowledge_body(&snapshot, &dispatch)
+}
+
+fn knowledge_body(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+    let instances = snapshot.instances.data.as_ref();
+    rsx! {
+        section { class: "knowledge-screen",
+            h1 { "Knowledge" }
+            if instances.is_some_and(|data| data.instances.len() > 1) {
+                select {
+                    aria_label: "Knowledge instance",
+                    value: snapshot.selected_instance().unwrap_or_default(),
+                    onchange: move |event| dispatch.select_instance(event.value()),
+                    for instance in instances.into_iter().flat_map(|data| data.instances.iter()) {
+                        option { key: "{instance.key}", value: "{instance.key}", "{instance.key}" }
+                    }
+                }
+            }
+            if snapshot.instances.loading && instances.is_none() {
+                p { role: "status", "Loading knowledge" }
+            }
+            if let Some(error) = snapshot.instances.error.as_ref() {
+                if instances.is_none() {
+                    {instance_failure(snapshot, dispatch, error)}
+                } else {
+                    p { role: "alert", "Failed to load Knowledge: {error}" }
+                }
+            }
+            if instances.is_some_and(|data| data.instances.is_empty()) {
+                h2 { "No Knowledge instances" }
+                p { "None are registered on this server, or you don't have access to any." }
+            }
+            if instances.is_some() && snapshot.selected_instance().is_none() && snapshot.instances.error.is_none() {
+                knowledge_setup()
+            }
+            if snapshot.selected_instance().is_some() {
+                {explorer(snapshot, dispatch)}
+            }
+        }
+    }
+}
+
+fn instance_failure(snapshot: &Controller, dispatch: &Dispatch, error: &ClientError) -> Element {
+    match error {
+        ClientError::Unauthorized => rsx! {
+            div { role: "alert",
+                h2 { "Session expired" }
+                p { "{error}" }
+            }
+        },
+        ClientError::Forbidden => rsx! {
+            div { role: "alert",
+                h2 { "Permission Denied" }
+                p { "{error}" }
+            }
+        },
+        ClientError::NotFound => knowledge_setup(),
+        _ => rsx! {
+            div { role: "alert",
+                h2 { "Failed to load Knowledge" }
+                p { "{error}" }
+                button { onclick: move |_| dispatch.send(Work::Instances), "Retry" }
+            }
+        },
+    }
+}
+
+fn knowledge_setup() -> Element {
+    rsx! {
+        div {
+            h2 { "Set up Knowledge" }
+            p { "Let your agent save and search notes across chats." }
+            a { href: "https://mastra.ai/docs/knowledge/overview", "Knowledge documentation" }
+        }
+    }
+}
+
+fn explorer(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+    let view = snapshot.url.effective_view();
+    rsx! {
+        div { role: "tablist", aria_label: "Knowledge views",
+            for tab in [ExplorerView::Tree, ExplorerView::Graph, ExplorerView::Page] {
+                button {
+                    key: "{tab:?}",
+                    role: "tab",
+                    aria_selected: view == tab,
+                    tabindex: if view == tab { "0" } else { "-1" },
+                    onclick: move |_| dispatch.change_view(tab),
+                    onkeydown: move |event| {
+                        let key = event.key();
+                        if key == Key::ArrowRight {
+                            dispatch.change_view(view.next());
+                        } else if key == Key::ArrowLeft {
+                            dispatch.change_view(view.previous());
+                        }
+                    },
+                    "{tab.label()}"
+                }
+            }
+        }
+        label { "Search knowledge"
+            input {
+                r#type: "search",
+                placeholder: "Search pages and notes",
+                value: "{dispatch.search_input}",
+                oninput: move |event| dispatch.search_input.set(event.value()),
+            }
+        }
+        {search_results(snapshot, dispatch)}
+        if snapshot.graph.loading && snapshot.graph.data.is_none() {
+            p { role: "status", "Loading knowledge" }
+        }
+        if let Some(error) = snapshot.graph.error.as_ref() {
+            if snapshot.graph.data.is_none() {
+                div { role: "alert",
+                    h2 { "Failed to load Knowledge" }
+                    p { "{error}" }
+                }
+            } else {
+                p { role: "alert", "Failed to load Knowledge: {error}" }
+            }
+        }
+        if snapshot.graph.data.as_ref().is_some_and(|graph| graph.pages.is_empty()) {
+            h2 { "No pages yet" }
+            p { "Agents add pages and notes to Knowledge as they run. They will appear here." }
+        }
+        match view {
+            ExplorerView::Tree => rsx! { tree_pane(snapshot, dispatch) },
+            ExplorerView::Graph => rsx! { graph_pane(snapshot, dispatch) },
+            ExplorerView::Page => rsx! { page_pane(snapshot, dispatch) },
+        }
+        p { role: "status", "{live_label(snapshot.live)}" }
+        if let Some(error) = snapshot.live_error.as_ref() {
+            p { role: "alert", "Live updates unavailable: {error}" }
+        }
+    }
+}
+
+fn live_label(live: LiveState) -> &'static str {
+    match live {
+        LiveState::Connecting => "Connecting to live updates",
+        LiveState::Live => "Live updates connected",
+        LiveState::Polling => "Live updates unavailable; polling",
+        LiveState::Reconnecting => "Reconnecting to live updates",
+    }
+}
+
+fn search_results(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+    if snapshot.search_query.trim().chars().count() < super::controller::MIN_SEARCH_LENGTH {
+        return rsx! {};
+    }
+    rsx! {
+        section {
+            if snapshot.search.loading {
+                p { role: "status", "Searching…" }
+            }
+            if let Some(error) = snapshot.search.error.as_ref() {
+                p { role: "alert", "Search failed: {error}" }
+            }
+            ul { role: "listbox", aria_label: "Search results",
+                for hit in snapshot.search.data.iter().flat_map(|results| results.results.iter()) {
+                    li {
+                        key: "{hit.page().id}",
+                        role: "option",
+                        aria_selected: "false",
+                        button {
+                            onclick: {
+                                let dispatch = dispatch.clone();
+                                let id = hit.page().id.clone();
+                                move |_| dispatch.open_page(id.clone(), None)
+                            },
+                            "{hit.page().name}"
+                            if let Some(note) = hit.note() {
+                                span { "{note.text}" }
+                            }
+                        }
+                    }
+                }
+            }
+            if snapshot.search.data.as_ref().is_some_and(|results| results.results.is_empty()) && !snapshot.search.loading {
+                p { "No pages match" }
+            }
+        }
+    }
+}
+
+fn tree_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+    let Some(level) = snapshot.tree.levels.get(&None) else {
+        return rsx! { div { role: "status", aria_label: "Loading pages", "Loading pages" } };
+    };
+    rsx! {
+        div { role: "tabpanel", aria_label: "Tree",
+            section { aria_label: "Pages",
+                h2 { "Pages" }
+                if level.loading && level.pages.is_empty() {
+                    p { role: "status", aria_label: "Loading pages", "Loading pages" }
+                }
+                if let Some(error) = level.error.as_ref() {
+                    if level.pages.is_empty() {
+                        p { role: "alert", "Failed to load Knowledge: {error}" }
+                    } else {
+                        p { role: "alert", "Some child scopes could not be fully counted: {error}" }
+                    }
+                }
+                if !level.loading && level.pages.is_empty() && level.error.is_none() {
+                    p { "No pages yet" }
+                }
+                {tree_levels(snapshot, dispatch, None, 0)}
+                if level.next_cursor.is_some() {
+                    button {
+                        onclick: {
+                            let dispatch = dispatch.clone();
+                            move |_| {
+                            let mut controller = dispatch.state.write();
+                            let work = controller.tree.levels.get(&None).and_then(|level| level.next_cursor.clone()).and_then(|cursor| {
+                                let key = controller.selected_instance()?.to_owned();
+                                controller.enqueue(Work::Tree {
+                                    key,
+                                    parent_id: None,
+                                    cursor: Some(cursor.clone()),
+                                    request: super::client::TreeRequest { cursor: Some(cursor), ..Default::default() },
+                                })
+                            });
+                            dispatch.request(work);
+                        }
+                        },
+                        "Load more"
+                    }
+                }
+                if level.truncated {
+                    p { "Some child scopes could not be fully counted." }
+                }
+            }
+        }
+    }
+}
+
+fn tree_levels(
+    snapshot: &Controller,
+    dispatch: &Dispatch,
+    parent: Option<String>,
+    depth: usize,
+) -> Element {
+    let Some(level) = snapshot.tree.levels.get(&parent) else {
+        return rsx! {};
+    };
+    let pages = level.pages.clone();
+    rsx! {
+        ul { aria_label: if parent.is_none() { "Pages" } else { "Child pages" },
+            for page in pages {
+                li { key: "{page.id}",
+                    button {
+                        onclick: {
+                            let dispatch = dispatch.clone();
+                            let id = page.id.clone();
+                            move |_| dispatch.open_page(id.clone(), None)
+                        },
+                        "{page.name}"
+                    }
+                    if let Some(count) = page.child_count {
+                        span { aria_label: "{count} children below", "{count}" }
+                    }
+                    if page.sequence.is_some() {
+                        span { "sequence" }
+                    }
+                    if page.is_scope {
+                        button {
+                            aria_label: "{expand_label(snapshot, &page)}",
+                            aria_expanded: snapshot.tree.expanded.contains(&page.id),
+                            onclick: {
+                                let dispatch = dispatch.clone();
+                                let id = page.id.clone();
+                                move |_| {
+                                    let mut controller = dispatch.state.write();
+                                    let work = toggle_tree(&mut controller, &id);
+                                    dispatch.request(work);
+                                }
+                            },
+                            if snapshot.tree.expanded.contains(&page.id) { "−" } else { "+" }
+                        }
+                    }
+                    if snapshot.tree.expanded.contains(&page.id) {
+                        {tree_levels(snapshot, dispatch, Some(page.id.clone()), depth + 1)}
+                        if let Some(child_level) = snapshot.tree.levels.get(&Some(page.id.clone())) {
+                            if child_level.loading && child_level.pages.is_empty() {
+                                p { role: "status", aria_label: "Loading pages", "Loading pages" }
+                            }
+                            if !child_level.loading && child_level.pages.is_empty() && child_level.error.is_none() {
+                                p { "No pages under this one." }
+                            }
+                            if let Some(error) = child_level.error.as_ref() {
+                                p { role: "alert", "Failed to load Knowledge: {error}" }
+                            }
+                            if child_level.next_cursor.is_some() {
+                                button {
+                                    onclick: {
+                                        let dispatch = dispatch.clone();
+                                        let id = page.id.clone();
+                                        move |_| {
+                                            let mut controller = dispatch.state.write();
+                                            let work = more_tree(&mut controller, &id);
+                                            dispatch.request(work);
+                                        }
+                                    },
+                                    "Load more"
+                                }
+                            }
+                            if child_level.truncated {
+                                p { "Some child scopes could not be fully counted." }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn expand_label(snapshot: &Controller, page: &KnowledgePage) -> String {
+    if snapshot.tree.expanded.contains(&page.id) {
+        format!("Collapse {}", page.name)
+    } else {
+        format!("Expand {}", page.name)
+    }
+}
+
+fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+    let graph = snapshot.graph.data.cloned().unwrap_or_default();
+    let selected = snapshot.url.page.clone();
+    let ids = graph
+        .pages
+        .iter()
+        .map(|page| page.id.clone())
+        .collect::<Vec<_>>();
+    let visibility = visible_links(&graph.edges, &ids, selected.as_deref(), snapshot.all_links);
+    rsx! {
+        div { role: "tabpanel", aria_label: "Graph",
+            div { role: "group", aria_label: "Graph options",
+                button {
+                    aria_label: "Back",
+                    disabled: snapshot.focus_history.is_empty(),
+                    title: if snapshot.focus_history.is_empty() { "Nothing to go back to yet" } else { "Back to the previous page" },
+                    onclick: move |_| dispatch.back(),
+                    "Back"
+                }
+                button {
+                    aria_label: "All links",
+                    aria_pressed: snapshot.all_links,
+                    onclick: {
+                        let dispatch = dispatch.clone();
+                        move |_| {
+                            let mut controller = dispatch.state.write();
+                            controller.all_links = !controller.all_links;
+                        }
+                    },
+                    "All links"
+                }
+                button {
+                    aria_label: "Link counts",
+                    aria_pressed: snapshot.show_link_counts,
+                    onclick: {
+                        let dispatch = dispatch.clone();
+                        move |_| {
+                            let mut controller = dispatch.state.write();
+                            controller.show_link_counts = !controller.show_link_counts;
+                            let work = if controller.show_link_counts { link_counts_work(&mut controller) } else { None };
+                            dispatch.request(work);
+                        }
+                    },
+                    "Link counts"
+                }
+                if selected.is_some() {
+                    button {
+                        onclick: move |_| dispatch.clear_page(),
+                        "Clear selection"
+                    }
+                }
+            }
+            div { role: "group", aria_label: "Zoom",
+                button { aria_label: "Zoom out", title: "Zoom out", onclick: move |_| zoom(dispatch.clone(), -1), "Zoom out" }
+                button { aria_label: "Zoom in", title: "Zoom in", onclick: move |_| zoom(dispatch.clone(), 1), "Zoom in" }
+                button { aria_label: "Fit view", title: "Fit view", onclick: move |_| zoom(dispatch.clone(), 0), "Fit view" }
+            }
+            div { data_testid: "knowledge-graph-container", style: "transform: scale({}); transform-origin: center;", snapshot.graph_zoom,
+                ul {
+                    for page in graph.pages.iter() {
+                        li { key: "{page.id}",
+                            button {
+                                aria_label: "Open {page.name}",
+                                onclick: {
+                                    let dispatch = dispatch.clone();
+                                    let id = page.id.clone();
+                                    move |_| dispatch.open_page(id.clone(), None)
+                                },
+                                "{page.name}"
+                            }
+                            if graph.pinned_ids.contains(&page.id) {
+                                span { aria_label: "Pinned", title: "Pinned", "Pinned" }
+                            }
+                            if let Some(denial) = graph.denials.iter().find(|denial| denial.target == page.scope_id) {
+                                span { title: "No access", "No access: {denial.declared_on}" }
+                            }
+                            for grant in graph.grants.iter().filter(|grant| grant.target == page.scope_id) {
+                                span { title: "Grants {grant.role}", "Grants {grant.role}" }
+                            }
+                            if let Some(counts) = snapshot.link_counts.data.as_ref().and_then(|counts| counts.counts.get(&page.id)) {
+                                span { "{counts.incoming} in, {counts.outgoing} out" }
+                            }
+                            if let Some(hidden) = visibility.hidden.get(&page.id) {
+                                span {
+                                    title: "{super::client::link_counts_text(*hidden, 0)}",
+                                    aria_label: "{super::client::link_counts_text(*hidden, 0)}",
+                                    if hidden.incoming > 0 { "→{hidden.incoming}" }
+                                    if hidden.outgoing > 0 { "{hidden.outgoing}→" }
+                                }
+                            }
+                            if page.id == selected.clone().unwrap_or_default() {
+                                span { "Selected page" }
+                            }
+                        }
+                    }
+                }
+                ul { aria_label: "Links",
+                    for edge in visibility.edges.iter() {
+                        li { key: "{edge.source}:{edge.target}:{edge.kind}", "{edge.source} → {edge.target} ({edge.kind})" }
+                    }
+                }
+                if visibility.more.incoming + visibility.more.outgoing > 0 {
+                    p { "{visibility.more.incoming + visibility.more.outgoing} more links not drawn" }
+                }
+            }
+            div { aria_label: "Legend",
+                h2 { "Legend" }
+                ul {
+                    li { "Body link" }
+                    li { "Mention" }
+                    li { "No access" }
+                }
+                if !graph.denials.is_empty() {
+                    p { "No access: {graph.denials.len()}" }
+                }
+            }
+            if selected.is_some() {
+                {timeline_card(snapshot, dispatch)}
+            }
+        }
+    }
+}
+
+fn zoom(dispatch: Dispatch, direction: i32) {
+    let mut controller = dispatch.state.write();
+    controller.graph_zoom = if direction == 0 {
+        1.0
+    } else {
+        (controller.graph_zoom + direction as f64 * 0.1).clamp(0.4, 2.5)
+    };
+    drop(controller);
+    dispatch.changed();
+}
+
+fn timeline_card(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+    let items = snapshot
+        .timeline
+        .items
+        .data
+        .as_ref()
+        .map(|data| data.items.clone())
+        .unwrap_or_default();
+    let (rows, more) = snapshot
+        .timeline
+        .links
+        .data
+        .as_ref()
+        .map(graph::timeline_links)
+        .unwrap_or_default();
+    rsx! {
+        section { aria_label: "Items",
+            h2 { "Items" }
+            if snapshot.timeline.items.loading && items.is_empty() {
+                p { role: "status", aria_label: "Loading items", "Loading items" }
+            }
+            if let Some(error) = snapshot.timeline.items.error.as_ref() {
+                p { role: "alert", "Failed to load the items: {error}" }
+            }
+            if !snapshot.timeline.items.loading && items.is_empty() && snapshot.timeline.items.data.is_some() && snapshot.timeline.items.error.is_none() {
+                p { "No items here yet." }
+            }
+            ol { aria_label: "Sequence items",
+                for item in items.iter() {
+                    li { key: "{item.id}",
+                        button {
+                            onclick: {
+                                let dispatch = dispatch.clone();
+                                let id = item.id.clone();
+                                move |_| {
+                                    let mut controller = dispatch.state.write();
+                                    let work = focus_item(&mut controller, &id);
+                                    dispatch.request(work);
+                                    dispatch.changed();
+                                }
+                            },
+                            "{super::client::sequence_item_text(item)}"
+                        }
+                        if let Some(kind) = item.item_type.as_ref() {
+                            span { "{kind}" }
+                        }
+                        if let Some(occurred) = item.occurred_at.as_ref() {
+                            time { "{occurred}" }
+                        }
+                        {render_item_body(&item.body, snapshot, dispatch)}
+                        {item_link_rows(&rows, &more, &item.id, snapshot, dispatch)}
+                    }
+                }
+            }
+            if let Some(error) = snapshot.timeline.links.error.as_ref() {
+                p { role: "alert", "Links could not load: {error}" }
+            }
+            if snapshot.timeline.items.data.as_ref().and_then(|data| data.next_cursor.as_ref()).is_some() {
+                button {
+                    onclick: {
+                        let dispatch = dispatch.clone();
+                        move |_| {
+                            let mut controller = dispatch.state.write();
+                            let work = more_timeline(&mut controller);
+                            dispatch.request(work);
+                        }
+                    },
+                    "Load more"
+                }
+            }
+        }
+    }
+}
+
+fn item_link_rows(
+    rows: &[graph::TimelineLink],
+    more: &[(String, bool)],
+    item_id: &str,
+    snapshot: &Controller,
+    dispatch: &Dispatch,
+) -> Element {
+    let incoming = rows
+        .iter()
+        .filter(|row| row.item_id == item_id && row.incoming)
+        .count();
+    let outgoing = rows
+        .iter()
+        .filter(|row| row.item_id == item_id && !row.incoming)
+        .count();
+    rsx! {
+        div {
+            span { "{incoming} incoming" }
+            span { "{outgoing} outgoing" }
+            ul { aria_label: "Links",
+                for row in rows.iter().filter(|row| row.item_id == item_id) {
+                    li {
+                        key: "{row.page_id}:{row.end_item_id:?}:{row.incoming}",
+                        button {
+                            onclick: {
+                                let dispatch = dispatch.clone();
+                                let page_id = row.page_id.clone();
+                                let item_id = row.end_item_id.clone();
+                                move |_| dispatch.open_page(page_id.clone(), item_id.clone())
+                            },
+                            if row.incoming { "From " } else { "To " }
+                            "{row.end_title.clone().unwrap_or_else(|| row.page_id.clone())}"
+                            if row.count > 1 { " ×{row.count}" }
+                        }
+                    }
+                }
+                for (id, incoming) in more.iter().filter(|(id, _)| id == item_id) {
+                    li { key: "more:{id}:{incoming}",
+                        span { title: "more links to pages not shown", "more links to pages not shown" }
+                    }
+                }
+            }
+            {render_linked_pages_for(item_id, snapshot, dispatch)}
+        }
+    }
+}
+
+fn render_linked_pages_for(item_id: &str, snapshot: &Controller, dispatch: &Dispatch) -> Element {
+    let Some(links) = snapshot.timeline.links.data.as_ref() else {
+        return rsx! {};
+    };
+    let window = links.items.iter().find(|item| item.item_id == item_id);
+    let Some(window) = window else {
+        return rsx! {};
+    };
+    let page_ids = window
+        .incoming
+        .edges
+        .iter()
+        .map(|edge| edge.from.page_id.clone())
+        .chain(
+            window
+                .outgoing
+                .edges
+                .iter()
+                .map(|edge| edge.to.page_id.clone()),
+        )
+        .collect::<std::collections::BTreeSet<_>>();
+    let pages = links
+        .pages
+        .iter()
+        .filter(|page| page_ids.contains(&page.id))
+        .collect::<Vec<_>>();
+    if pages.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        ul { aria_label: "Linked pages",
+            for page in pages {
+                li { key: "{page.id}",
+                    button {
+                        onclick: {
+                            let dispatch = dispatch.clone();
+                            let id = page.id.clone();
+                            move |_| dispatch.open_page(id.clone(), None)
+                        },
+                        "{page.name}"
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn render_item_body(body: &Option<String>, snapshot: &Controller, dispatch: &Dispatch) -> Element {
+    let Some(body) = body.as_deref() else {
+        return rsx! {};
+    };
+    let pages = super::controller::known_pages(snapshot);
+    let fetched = super::controller::fetched_by_ref(snapshot);
+    let index = KnowledgeRefIndex::new(pages.iter(), fetched);
+    let segments = render_body(body);
+    rsx! {
+        div { data_testid: "knowledge-page-body",
+            for segment in segments {
+                match segment {
+                    BodySegment::Text(text) => rsx! { span { "{text}" } },
+                    BodySegment::Link(link) => {
+                        let target = index.resolve(&link.ref_);
+                        let item_target = index.resolve_item(&link.ref_);
+                        let label = link.label.clone().or_else(|| target.map(|page| page.name.clone())).unwrap_or_else(|| link.ref_.clone());
+                        if let Some((page, item_id)) = item_target {
+                            rsx! {
+                                button {
+                                    data_testid: "knowledge-body-link",
+                                    title: "{link.ref_}",
+                                    onclick: {
+                                        let dispatch = dispatch.clone();
+                                        let id = page.id.clone();
+                                        move |_| dispatch.open_page(id.clone(), Some(item_id.clone()))
+                                    },
+                                    "{label}"
+                                }
+                            }
+                        } else if let Some(page) = target {
+                            rsx! {
+                                button {
+                                    data_testid: "knowledge-body-link",
+                                    title: "{link.ref_}",
+                                    onclick: {
+                                        let dispatch = dispatch.clone();
+                                        let id = page.id.clone();
+                                        move |_| dispatch.open_page(id.clone(), None)
+                                    },
+                                    "{label}"
+                                }
+                            }
+                        } else {
+                            rsx! {
+                                span {
+                                    data_testid: "knowledge-body-link-unresolved",
+                                    title: "No loaded page has this address",
+                                    "{label}"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> Element {
+    let info = snapshot
+        .page
+        .data
+        .as_ref()
+        .and_then(|view| view.sequence.as_ref());
+    let items = snapshot.sequence.items().collect::<Vec<_>>();
+    let focused = snapshot.sequence.focused.data.as_ref();
+    let focused_id = snapshot.url.item.as_deref();
+    rsx! {
+        section { aria_label: "Items",
+            h3 { "Items" }
+            div { role: "group", aria_label: "Sequence filters",
+                label { "Search items"
+                    input {
+                        r#type: "search",
+                        value: "{snapshot.filters.query}",
+                        oninput: {
+                            let dispatch = dispatch.clone();
+                            move |event| {
+                                let mut controller = dispatch.state.write();
+                                controller.filters.query = event.value();
+                                let work = apply_filters(&mut controller, position);
+                                dispatch.request(work);
+                            }
+                        },
+                    }
+                }
+                if !position {
+                    label { "From"
+                        input {
+                            r#type: "datetime-local",
+                            value: "{snapshot.filters.from}",
+                            oninput: {
+                                let dispatch = dispatch.clone();
+                                move |event| {
+                                    let mut controller = dispatch.state.write();
+                                    controller.filters.from = event.value();
+                                    let work = apply_filters(&mut controller, position);
+                                    dispatch.request(work);
+                                }
+                            },
+                        }
+                    }
+                    label { "To"
+                        input {
+                            r#type: "datetime-local",
+                            value: "{snapshot.filters.to}",
+                            oninput: {
+                                let dispatch = dispatch.clone();
+                                move |event| {
+                                    let mut controller = dispatch.state.write();
+                                    controller.filters.to = event.value();
+                                    let work = apply_filters(&mut controller, position);
+                                    dispatch.request(work);
+                                }
+                            },
+                        }
+                    }
+                }
+                label { "Type"
+                    select {
+                        value: match &snapshot.filters.type_filter {
+                            super::controller::TypeFilter::All => "all",
+                            super::controller::TypeFilter::Untyped => "untyped",
+                            super::controller::TypeFilter::Type(kind) => kind.as_str(),
+                        },
+                        onchange: {
+                            let dispatch = dispatch.clone();
+                            move |event| {
+                                let value = event.value();
+                                let mut controller = dispatch.state.write();
+                                controller.filters.type_filter = match value.as_str() {
+                                    "all" => super::controller::TypeFilter::All,
+                                    "untyped" => super::controller::TypeFilter::Untyped,
+                                    kind => super::controller::TypeFilter::Type(kind.to_owned()),
+                                };
+                                let work = apply_filters(&mut controller, position);
+                                dispatch.request(work);
+                            }
+                        },
+                        option { value: "all", "All types" }
+                        option { value: "untyped", "Untyped only" }
+                        if let Some(info) = info {
+                            if let Some(schema) = info.item_schema.as_ref().and_then(|s| s.resolved.as_ref()) {
+                                for kind in schema.types.keys() {
+                                    option { key: "{kind}", value: "{kind}", "{kind}" }
+                                }
+                            }
+                        }
+                    }
+                }
+                button {
+                    aria_pressed: snapshot.filters.reversed,
+                    onclick: {
+                        let dispatch = dispatch.clone();
+                        move |_| {
+                            let mut controller = dispatch.state.write();
+                            controller.filters.reversed = !controller.filters.reversed;
+                            let work = apply_filters(&mut controller, position);
+                            dispatch.request(work);
+                        }
+                    },
+                    "Reverse order"
+                }
+            }
+            if snapshot.sequence.pages.iter().any(|page| page.loading) && items.is_empty() {
+                p { role: "status", "Loading items…" }
+            }
+            if let Some(error) = snapshot.sequence.load_error() {
+                p { role: "alert", "Failed to load the items: {error}" }
+            }
+            if !items.is_empty() || focused.is_some() {
+                ol { aria_label: "Sequence items",
+                    for item in items.iter() {
+                        {sequence_item_row(item, snapshot, dispatch, focused_id == Some(item.id.as_str()))}
+                    }
+                    if let Some(focused_data) = focused {
+                        if super::controller::focused_outside_list(snapshot) {
+                            for item in focused_data.items.iter() {
+                                {sequence_item_row(item, snapshot, dispatch, true)}
+                            }
+                        }
+                    }
+                }
+            } else if !snapshot.sequence.pages.iter().any(|page| page.loading) && snapshot.sequence.load_error().is_none() {
+                p { "No items here yet." }
+            }
+            if snapshot.sequence.focused.loading {
+                p { role: "status", "Loading focused item…" }
+            }
+            if let Some(error) = snapshot.sequence.focused.error.as_ref() {
+                p { role: "alert", "Failed to load the focused item: {error}" }
+            }
+            if snapshot.sequence.next_cursor().is_some() {
+                button {
+                    onclick: {
+                        let dispatch = dispatch.clone();
+                        move |_| {
+                            let mut controller = dispatch.state.write();
+                            let work = more_sequence(&mut controller, position);
+                            dispatch.request(work);
+                        }
+                    },
+                    "Load more"
+                }
+            }
+            if focused_id.is_some() {
+                button {
+                    onclick: {
+                        let dispatch = dispatch.clone();
+                        move |_| {
+                            clear_focus(&mut dispatch.state.write());
+                            dispatch.changed();
+                        }
+                    },
+                    "Clear focus"
+                }
+            }
+        }
+    }
+}
+
+fn sequence_item_row(
+    item: &KnowledgeSequenceItem,
+    snapshot: &Controller,
+    dispatch: &Dispatch,
+    focused: bool,
+) -> Element {
+    let id = item.id.clone();
+    rsx! {
+        li {
+            key: "{item.id}",
+            aria_current: if focused { "true" } else { "false" },
+            data_item_id: "{item.id}",
+            style: if focused { "border: 1px solid var(--chart-blue); border-radius: 4px; padding: 8px;" } else { "" },
+            div {
+                if let Some(kind) = item.item_type.as_ref() {
+                    span { "{kind}" }
+                }
+                if let Some(occurred) = item.occurred_at.as_ref() {
+                    time { "{occurred}" }
+                }
+                if item.edited_at.is_some() && item.deleted_at.is_none() {
+                    span { "(edited)" }
+                }
+            }
+            if item.deleted_at.is_some() {
+                p { "Deleted" }
+            } else {
+                if let Some(title) = item.title.as_ref() {
+                    if let Some(page_id) = item.page_id.as_ref() {
+                        button {
+                            onclick: {
+                                let dispatch = dispatch.clone();
+                                let id = page_id.clone();
+                                move |_| dispatch.open_page(id.clone(), None)
+                            },
+                            "{title}"
+                        }
+                    } else {
+                        strong { "{title}" }
+                    }
+                }
+                {render_item_body(&item.body, snapshot, dispatch)}
+                if !item.links.is_empty() {
+                    ul { aria_label: "Links",
+                        for link in item.links.iter() {
+                            li { key: "{link.url}",
+                                a { href: "{link.url}", target: "_blank", rel: "noreferrer",
+                                    "{link.title.clone().unwrap_or_else(|| link.url.clone())}"
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(properties) = item.properties.as_ref() {
+                    if let Some(map) = properties.as_object() {
+                        dl {
+                            for (key, value) in map {
+                                dt { "{key}" }
+                                dd { "{property_text(value)}" }
+                            }
+                        }
+                    }
+                }
+            }
+            if !focused && snapshot.url.item.as_deref() != Some(id.as_str()) {
+                button {
+                    aria_label: "Focus item",
+                    onclick: {
+                        let dispatch = dispatch.clone();
+                        move |_| {
+                            let mut controller = dispatch.state.write();
+                            let work = focus_item(&mut controller, &id);
+                            dispatch.request(work);
+                            dispatch.changed();
+                        }
+                    },
+                    "Focus"
+                }
+            }
+        }
+    }
+}
+
+fn property_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(parts)
+            if parts.iter().all(|part| !part.is_object() || part.is_null()) =>
+        {
+            parts
+                .iter()
+                .map(|part| match part {
+                    serde_json::Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+        other => other.to_string(),
+    }
+}
+
+async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
+    loop {
+        if dispatch.stream_generation.peek() != generation {
+            return;
+        }
+        {
+            let mut controller = dispatch.state.write();
+            controller.live = LiveState::Connecting;
+            controller.live_error = None;
+        }
+        dispatch.changed();
+        let client = dispatch.client.peek().clone();
+        let url = client.events_url(&key);
+        let abort = AbortController::new();
+        let signal = abort.signal();
+        let request = Request::get(&url)
+            .header("accept", "text/event-stream")
+            .header("X-Scarlett-Project", client.project())
+            .header("X-Scarlett-Org", client.organization())
+            .abort_signal(Some(&signal));
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(error) => {
+                live_error(
+                    &mut dispatch.state.write(),
+                    ClientError::Failed(error.to_string()),
+                );
+                polling(&mut dispatch.state.write());
+                dispatch.changed();
+                sleep(STREAM_RETRY_MS).await;
+                continue;
+            }
+        };
+        if !response.ok() {
+            let error = status_error(response.status());
+            let final_error = error.is_final();
+            live_error(&mut dispatch.state.write(), error);
+            if final_error {
+                polling(&mut dispatch.state.write());
+            }
+            dispatch.changed();
+            if final_error {
+                return;
+            }
+            sleep(STREAM_RETRY_MS).await;
+            continue;
+        }
+        let Some(body) = response.body() else {
+            live_error(
+                &mut dispatch.state.write(),
+                ClientError::Failed("Stream has no body".to_owned()),
+            );
+            polling(&mut dispatch.state.write());
+            dispatch.changed();
+            return;
+        };
+        {
+            let mut controller = dispatch.state.write();
+            controller.live = LiveState::Live;
+            controller.live_error = None;
+        }
+        dispatch.changed();
+        let reader: ReadableStreamDefaultReader = body.get_reader().unchecked_into();
+        let mut buffer = String::new();
+        loop {
+            if dispatch.stream_generation.peek() != generation {
+                let _ = reader.cancel();
+                return;
+            }
+            let promise = reader.read();
+            let result = match JsFuture::from(promise).await {
+                Ok(result) => result,
+                Err(error) => {
+                    live_error(
+                        &mut dispatch.state.write(),
+                        ClientError::Failed(format!("{error:?}")),
+                    );
+                    dispatch.changed();
+                    break;
+                }
+            };
+            let done = Reflect::get(&result, &JsValue::from_str("done"))
+                .ok()
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+            if done {
+                break;
+            }
+            let value =
+                Reflect::get(&result, &JsValue::from_str("value")).unwrap_or(JsValue::UNDEFINED);
+            let array = Uint8Array::new(&value);
+            let mut bytes = vec![0_u8; array.length() as usize];
+            array.copy_to(&mut bytes);
+            let text = String::from_utf8_lossy(&bytes);
+            let events = push_sse_text(&mut buffer, &text);
+            if events.is_empty() {
+                continue;
+            }
+            let follow_ups = {
+                let mut controller = dispatch.state.write();
+                let mut changed = false;
+                for event in events {
+                    let before = controller.generation;
+                    live_message(&mut controller, &key, &event.name);
+                    if controller.generation != before {
+                        changed = true;
+                    }
+                }
+                if changed {
+                    let position = controller
+                        .page
+                        .data
+                        .as_ref()
+                        .and_then(|view| view.sequence.as_ref())
+                        .is_some_and(|sequence| sequence.order_by == SequenceOrder::Position);
+                    reanchor_sequence(&mut controller, position)
+                        .into_iter()
+                        .chain(
+                            instance_work(&controller)
+                                .into_iter()
+                                .filter_map(|work| controller.enqueue(work)),
+                        )
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                }
+            };
+            dispatch.changed();
+            for follow_up in follow_ups {
+                dispatch.send_ticketed(follow_up);
+            }
+        }
+        let _ = reader.release_lock();
+        if dispatch.stream_generation.peek() != generation {
+            return;
+        }
+        live_error(
+            &mut dispatch.state.write(),
+            ClientError::Failed("Live updates disconnected".to_owned()),
+        );
+        dispatch.changed();
+        sleep(STREAM_RETRY_MS).await;
+    }
+}
+
+fn page_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+    let Some(page_id) = snapshot.url.page.clone() else {
+        return rsx! { div { role: "tabpanel", aria_label: "Page", p { "Select a page to read it." } } };
+    };
+    let view = snapshot.page.data.as_ref();
+    if snapshot.page.loading && view.is_none() {
+        return rsx! { div { role: "tabpanel", aria_label: "Page", p { role: "status", "Loading knowledge" } } };
+    }
+    let Some(view) = view else {
+        return rsx! {
+            div { role: "tabpanel", aria_label: "Page",
+                if snapshot.page.error.as_ref().is_some_and(ClientError::is_final) {
+                    h2 { "Page not found" }
+                    p { "It may have been deleted or merged." }
+                }
+                if let Some(error) = snapshot.page.error.as_ref() {
+                    div { role: "alert",
+                        if !error.is_final() { h2 { "Failed to load the page" } }
+                        p { "{error}" }
+                        button { onclick: {
+                            let dispatch = dispatch.clone();
+                            let id = page_id.clone();
+                            move |_| {
+                                let key = dispatch.state.read().selected_instance().unwrap_or_default().to_owned();
+                                dispatch.send(Work::Page { key, page_id: id.clone(), request: Default::default() });
+                            }
+                        }, "Retry" }
+                    }
+                }
+            }
+        };
+    };
+    let page = &view.page;
+    let position = view
+        .sequence
+        .as_ref()
+        .is_some_and(|sequence| sequence.order_by == SequenceOrder::Position);
+    rsx! {
+        div { role: "tabpanel", aria_label: "Page",
+            article { aria_label: "{page.name}",
+                nav { aria_label: "Breadcrumb",
+                    for ancestor in view.ancestors.iter() {
+                        button {
+                            key: "{ancestor.id}",
+                            onclick: {
+                                let dispatch = dispatch.clone();
+                                let id = ancestor.id.clone();
+                                move |_| dispatch.open_page(id.clone(), None)
+                            },
+                            "{ancestor.name}"
+                        }
+                    }
+                }
+                h2 { "{page.name}" }
+                if page.merged_into.is_some() {
+                    p { "This page was merged into another page." }
+                }
+                {render_item_body(&page.body, snapshot, dispatch)}
+                {page_links_section(snapshot, dispatch, page)}
+                {notes_section(snapshot, dispatch, view)}
+                {mentioned_section(view)}
+                {stamped_section(view)}
+                {related_section(view, dispatch)}
+                {activity_section(snapshot)}
+                if view.sequence.is_some() {
+                    {sequence_view(snapshot, dispatch, position)}
+                }
+            }
+        }
+    }
+}
+
+fn page_links_section(snapshot: &Controller, dispatch: &Dispatch, page: &KnowledgePage) -> Element {
+    let links = snapshot.page_links.data.as_ref();
+    let outgoing = links
+        .map(|links| {
+            links
+                .edges
+                .iter()
+                .filter(|edge| edge.from_page_id == page.id)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let incoming = links
+        .map(|links| {
+            links
+                .edges
+                .iter()
+                .filter(|edge| edge.to_page_id == page.id)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    rsx! {
+        section { aria_label: "Links",
+            h3 { "Links" }
+            if snapshot.page_links.loading && links.is_none() {
+                p { role: "status", "Loading knowledge" }
+            }
+            if let Some(error) = snapshot.page_links.error.as_ref() {
+                p { role: "alert", "Failed to load the links: {error}" }
+            }
+            if !outgoing.is_empty() {
+                h4 { "Links to" }
+                ul {
+                    for edge in outgoing.iter() {
+                        li { key: "{edge.from_page_id}:{edge.to_page_id}:{edge.kind}",
+                            button {
+                                onclick: {
+                                    let dispatch = dispatch.clone();
+                                    let id = edge.to_page_id.clone();
+                                    move |_| dispatch.open_page(id.clone(), None)
+                                },
+                                "{edge.to_page_id}"
+                            }
+                        }
+                    }
+                }
+            }
+            if !incoming.is_empty() {
+                h4 { "Linked from" }
+                ul {
+                    for edge in incoming.iter() {
+                        li { key: "{edge.from_page_id}:{edge.to_page_id}:{edge.kind}",
+                            button {
+                                onclick: {
+                                    let dispatch = dispatch.clone();
+                                    let id = edge.from_page_id.clone();
+                                    move |_| dispatch.open_page(id.clone(), None)
+                                },
+                                "{edge.from_page_id}"
+                            }
+                        }
+                    }
+                }
+            }
+            if links.is_some() && outgoing.is_empty() && incoming.is_empty() {
+                p { "No links yet." }
+            }
+        }
+    }
+}
+
+fn notes_section(snapshot: &Controller, dispatch: &Dispatch, view: &KnowledgePageView) -> Element {
+    rsx! {
+        section { aria_label: "Notes",
+            h3 { "Notes" }
+            if view.notes.is_empty() {
+                p { "No notes yet." }
+            }
+            ul {
+                for note in view.notes.iter() {
+                    li { key: "{note.id}",
+                        article { aria_label: "Note {note.id}",
+                            p { "{note.text}" }
+                            if let Some(occurred) = note.when.as_ref() {
+                                time { "{occurred}" }
+                            }
+                        }
+                    }
+                }
+            }
+            if view.notes_next_cursor.is_some() {
+                button {
+                                    onclick: {
+                                        let dispatch = dispatch.clone();
+                                        move |_| {
+                                            let mut controller = dispatch.state.write();
+                                            let work = more_notes(&mut controller);
+                                            dispatch.request(work);
+                                        }
+                                    },
+                    "Load more notes"
+                }
+            }
+        }
+    }
+}
+
+fn mentioned_section(view: &KnowledgePageView) -> Element {
+    rsx! {
+        section { aria_label: "Mentioned in",
+            h3 { "Mentioned in" }
+            if view.mentioned_by.is_empty() {
+                p { "No mentions yet." }
+            }
+            ul {
+                for note in view.mentioned_by.iter() {
+                    li { key: "{note.id}", "{note.text}" }
+                }
+            }
+        }
+    }
+}
+
+fn stamped_section(view: &KnowledgePageView) -> Element {
+    let stamped = view
+        .notes
+        .iter()
+        .filter(|note| !note.stamp_scope_ids.is_empty())
+        .collect::<Vec<_>>();
+    rsx! {
+        section { aria_label: "Stamped to",
+            h3 { "Stamped to" }
+            if stamped.is_empty() {
+                p { "No stamped notes yet." }
+            }
+            ul {
+                for note in stamped.iter() {
+                    li { key: "{note.id}",
+                        "{note.text} ({note.stamp_scope_ids.len()} stamps)"
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn related_section(view: &KnowledgePageView, dispatch: &Dispatch) -> Element {
+    rsx! {
+        section { aria_label: "Pages",
+            h3 { "Related pages" }
+            if view.related.is_empty() {
+                p { "No related pages yet." }
+            }
+            ul {
+                for page in view.related.iter() {
+                    li { key: "{page.id}",
+                        button {
+                            onclick: {
+                                let dispatch = dispatch.clone();
+                                let id = page.id.clone();
+                                move |_| dispatch.open_page(id.clone(), None)
+                            },
+                            "{page.name}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn activity_section(snapshot: &Controller) -> Element {
+    rsx! {
+        section { aria_label: "Activity",
+            h3 { "Activity" }
+            if snapshot.activity.loading && snapshot.activity.data.is_none() {
+                p { role: "status", "Loading knowledge" }
+            }
+            if let Some(error) = snapshot.activity.error.as_ref() {
+                p { role: "alert", "Failed to load the activity: {error}" }
+            }
+            ul {
+                for event in snapshot.activity.data.iter().flat_map(|data| data.events.iter()) {
+                    li { key: "{event.id}",
+                        "{event.action} on {event.page_id} at {event.created_at}"
+                    }
+                }
+            }
+        }
+    }
+}
