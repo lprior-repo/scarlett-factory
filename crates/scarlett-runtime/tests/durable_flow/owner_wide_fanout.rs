@@ -146,6 +146,14 @@ async fn cancelling_501_running_steps_signals_all_and_cancels_the_run() -> Test 
     assert_eq!(waiting(pool, run).await?.len(), HALF);
     assert_eq!(timer_count(pool, run, "timeout").await?, i64::try_from(HALF)?);
     assert!(owner::control(pool, &project, run, "cancel-all", &Event::Cancel(Target::Root)).await?);
+    driver.tick().await?;
+    let signalled: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM flow.step WHERE run_id = $1 AND signal = 'cancel'",
+    )
+    .bind(run)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(signalled, 501);
     for _ in 0..8 {
         driver.tick().await?;
     }
@@ -157,7 +165,7 @@ async fn cancelling_501_running_steps_signals_all_and_cancels_the_run() -> Test 
 }
 
 #[tokio::test]
-async fn sixteen_hundred_effects_from_501_noops_and_successors_complete_the_run() -> Test {
+async fn five_hundred_one_noops_joined_by_one_successor_complete_the_run() -> Test {
     let db = super::fixture().await?;
     let pool = &db.pool;
     let project = format!("owner-half-noop-{}", Uuid::new_v4());
