@@ -81,13 +81,83 @@ async fn load_preview(
     state.pending.set(false);
     state.result.set(Some(match response {
         Ok(preview) => Ok(preview.html),
-        Err(api::ApiError::Http {
-            status: 422,
-            message: Some(message),
-        }) if !message.trim().is_empty() => Err(format!("YAML preview failed: {message}")),
-        Err(api::ApiError::Http { status, .. }) => Err(format!(
-            "YAML preview failed: Factory returned HTTP {status}"
-        )),
+        Err(api::ApiError::Http { status, message }) => {
+            Err(preview_error_message(status, message.as_deref()))
+        }
         Err(_) => Err("YAML preview failed: could not read Factory’s response.".to_owned()),
     }));
+}
+
+/// Sanitise a server-supplied message for plain-text display.
+///
+/// `api::decode` already extracts `{error: string}` / `{message: string}`
+/// into `ApiError::Http::message`. Flatten control characters, trim,
+/// and cap the length so a hostile body cannot inject markup or fake
+/// line breaks. The result is rendered as a text node only, never as
+/// `srcdoc` or inner HTML.
+fn sanitize_api_message(message: Option<&str>) -> Option<String> {
+    let text: String = message?.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out: String = trimmed.chars().take(509).collect();
+    if trimmed.chars().count() > 509 {
+        out.push('…');
+    }
+    Some(out)
+}
+
+/// Build the preview error shown in the `role="alert"` text node.
+///
+/// Only a 422 (a definitive validation rejection) shows the API
+/// message; every other HTTP status falls back to the status alone so
+/// no raw body leaks into the UI. A 422 therefore lands in `Err`, so
+/// `ready` stays false and no stale diagram is shown.
+fn preview_error_message(status: u16, message: Option<&str>) -> String {
+    match sanitize_api_message(message) {
+        Some(message) if status == 422 => format!("YAML preview failed: {message}"),
+        _ => format!("YAML preview failed: Factory returned HTTP {status}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_422_shows_sanitized_message() {
+        assert_eq!(
+            preview_error_message(422, Some("bad \n<script>alert(1)</script>")),
+            "YAML preview failed: bad  <script>alert(1)</script>"
+        );
+    }
+
+    #[test]
+    fn preview_non_422_hides_body() {
+        assert_eq!(
+            preview_error_message(500, Some("secret body")),
+            "YAML preview failed: Factory returned HTTP 500"
+        );
+    }
+
+    #[test]
+    fn preview_422_blank_message_falls_back_to_status() {
+        assert_eq!(
+            preview_error_message(422, Some("  \n ")),
+            "YAML preview failed: Factory returned HTTP 422"
+        );
+        assert_eq!(
+            preview_error_message(422, None),
+            "YAML preview failed: Factory returned HTTP 422"
+        );
+    }
+
+    #[test]
+    fn preview_message_is_capped() {
+        let long = "a".repeat(600);
+        let rendered = preview_error_message(422, Some(&long));
+        assert!(rendered.len() <= "YAML preview failed: ".len() + 512);
+        assert!(rendered.ends_with('…'));
+    }
 }

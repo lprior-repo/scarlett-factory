@@ -136,6 +136,8 @@ fn prepare_start(mut state: StartState) {
     ) {
         return;
     }
+    // Drop any stale 422 message before a fresh manual approval.
+    state.rejection.set(None);
     let needs_id = state.approval.read().is_none();
     if needs_id {
         match api::automation_request_id() {
@@ -219,15 +221,63 @@ async fn start_run(mut state: StartState, project: String, approved: Approval) {
             status: 422,
             message,
         }) => {
-            state
-                .rejection
-                .set(message.filter(|text| !text.trim().is_empty()));
+            // Definitive rejection: show the sanitised API message as
+            // text and stay in Rejected. Never fall back to Unknown
+            // (which would offer an unapproved retry) for a 422.
+            state.rejection.set(rejection_message(message.as_deref()));
             state.phase.set(Phase::Rejected);
         }
         Err(api::ApiError::Http {
             status: 400 | 401 | 403 | 404,
             ..
-        }) => state.phase.set(Phase::Rejected),
+        }) => {
+            state.rejection.set(None);
+            state.phase.set(Phase::Rejected);
+        }
         Err(_) => state.phase.set(Phase::Unknown),
+    }
+}
+
+/// Sanitise a server-supplied 422 `{error: string}` for plain-text
+/// display in the `role="alert"` node. Returns `None` for blank bodies
+/// so the caller falls back to the generic Rejected status message.
+/// Rendered as a text node only, never as raw HTML.
+fn rejection_message(message: Option<&str>) -> Option<String> {
+    let text: String = message?.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out: String = trimmed.chars().take(509).collect();
+    if trimmed.chars().count() > 509 {
+        out.push('…');
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejection_422_shows_sanitized_message() {
+        assert_eq!(
+            rejection_message(Some("bad \n<script>alert(1)</script>")),
+            Some("bad  <script>alert(1)</script>".to_owned())
+        );
+    }
+
+    #[test]
+    fn rejection_blank_or_missing_message_is_none() {
+        assert_eq!(rejection_message(None), None);
+        assert_eq!(rejection_message(Some("  \n ")), None);
+    }
+
+    #[test]
+    fn rejection_message_is_capped() {
+        let long = "a".repeat(600);
+        let rendered = rejection_message(Some(&long)).unwrap();
+        assert!(rendered.len() <= 512);
+        assert!(rendered.ends_with('…'));
     }
 }
