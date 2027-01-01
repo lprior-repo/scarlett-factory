@@ -221,7 +221,7 @@ pub fn ScorerDetailPage(
         let scorer_id = scorer_id.clone();
         let entity = entity.clone();
         let project_id = project_id.clone();
-        move |_| {
+        move |_: Event<MouseData>| {
             if loading_more() || !has_more() {
                 return;
             }
