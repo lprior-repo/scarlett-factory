@@ -247,7 +247,7 @@ async fn fetch(
     let key = response_key(kind);
     Ok((
         StatusCode::OK,
-        json!({key: data, "pagination": {"page": parsed.page, "perPage": parsed.per_page, "total": count, "hasMore": has_more}, "deltaCursor": format!("{horizon}:0")}),
+        json!({key: data, "pagination": {"page": parsed.page, "perPage": parsed.per_page, "total": count, "hasMore": has_more}}),
     ))
 }
 
