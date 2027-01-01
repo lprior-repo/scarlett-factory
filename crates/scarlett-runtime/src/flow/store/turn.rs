@@ -536,12 +536,8 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         tx.rollback().await?;
         return Ok(false);
     }
-    let mut stream_items: Vec<super::stream::StreamAppend<'_>> = Vec::with_capacity(batch.len());
-    for (((lease, _), packed), count) in batch
-        .iter()
-        .zip(payloads.rec_body.iter())
-        .zip(payloads.rec_counts.iter())
-    {
+    let mut stream_items: Vec<super::stream::StreamAppend> = Vec::with_capacity(batch.len());
+    for ((lease, _), count) in batch.iter().zip(payloads.rec_counts.iter()) {
         if *count <= 0 {
             continue;
         }
@@ -550,7 +546,6 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
             execution: lease.execution,
             first_seq: lease.next_seq,
             record_count: *count,
-            packed_records: packed.as_slice(),
         });
     }
     if !stream_items.is_empty() {

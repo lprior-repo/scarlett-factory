@@ -3,12 +3,11 @@ use uuid::Uuid;
 use sqlx::{Postgres, Transaction};
 
 #[derive(Debug)]
-pub struct StreamAppend<'a> {
+pub struct StreamAppend {
     pub run_id: Uuid,
     pub execution: i32,
     pub first_seq: i64,
     pub record_count: i32,
-    pub packed_records: &'a [u8],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +19,7 @@ pub struct StreamRange {
 
 pub async fn append_flow_records(
     tx: &mut Transaction<'_, Postgres>,
-    items: &[StreamAppend<'_>],
+    items: &[StreamAppend],
 ) -> Result<Vec<StreamRange>, sqlx::Error> {
     let mut ranges = Vec::with_capacity(items.len());
     for item in items {
