@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod ask;
 mod choose;
+mod iteration;
 mod references;
 mod together;
 
@@ -93,6 +94,9 @@ impl Dag {
     }
 
     fn add(&mut self, at: &mut Source, step: Value, path: &str) -> Result<(), Error> {
+        if iteration::applies(&step) {
+            return iteration::add(self, at, step, path);
+        }
         if self.nodes.len() >= MAX_GRAPH_NODES {
             return Err(at.error(path, "too many expanded steps"));
         }
@@ -144,6 +148,7 @@ impl Dag {
     }
 
     fn connect(&mut self, id: &str, needs: &[Value]) -> Result<(), &'static str> {
+        iteration::check_join(&self.nodes, needs)?;
         let added = u32::try_from(needs.len()).map_err(|_| "too many edges")?;
         let total = self.edges.checked_add(added).ok_or("too many edges")?;
         if total > self.edge_limit {
