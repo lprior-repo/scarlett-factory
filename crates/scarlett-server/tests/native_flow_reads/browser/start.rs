@@ -1,5 +1,4 @@
 use super::*;
-use anyhow::Context as _;
 use tokio_util::sync::CancellationToken;
 
 #[path = "lost_response.rs"]
@@ -28,7 +27,7 @@ async fn runs(pool: &PgPool) -> anyhow::Result<Vec<Uuid>> {
 }
 
 async fn admission(
-    browser: &Browser<'_>,
+    browser: &Support,
     base: &str,
     pool: &PgPool,
     project: Uuid,
@@ -41,13 +40,7 @@ async fn admission(
     browser.click("#native-yaml-editor > summary").await?;
     let source = browser.find("#native-yaml-source").await?;
     assert_eq!(
-        browser
-            .command(
-                Method::GET,
-                &format!("/element/{source}/property/value"),
-                Value::Null
-            )
-            .await?,
+        browser.element_property(&source, "value").await?,
         SOURCE
     );
     browser.click("#native-yaml-preview").await?;
@@ -105,22 +98,14 @@ async fn completion(pool: &PgPool, project: Uuid, run: Uuid) -> anyhow::Result<(
     }
 }
 
-async fn ready_again(browser: &Browser<'_>) -> anyhow::Result<()> {
+async fn ready_again(browser: &Support) -> anyhow::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let start = browser.find("#native-start").await?;
-        let enabled = browser
-            .command(
-                Method::GET,
-                &format!("/element/{start}/enabled"),
-                Value::Null,
-            )
-            .await?;
+        let enabled = browser.enabled(&start).await?;
         let status = browser.find("#native-start-status").await?;
-        let text = browser
-            .command(Method::GET, &format!("/element/{status}/text"), Value::Null)
-            .await?;
-        if enabled == true && text.as_str().is_some_and(|text| text.trim().is_empty()) {
+        let text = browser.text(&status).await?;
+        if enabled == true && text.trim().is_empty() {
             absent(browser, "#native-start-confirm").await?;
             absent(browser, "#native-new-calculation").await?;
             return Ok(());
@@ -134,7 +119,7 @@ async fn ready_again(browser: &Browser<'_>) -> anyhow::Result<()> {
 }
 
 async fn prepare_without_admission(
-    browser: &Browser<'_>,
+    browser: &Support,
     pool: &PgPool,
     run: Uuid,
 ) -> anyhow::Result<()> {
@@ -164,7 +149,7 @@ async fn prepare_without_admission(
 }
 
 async fn completed_inspector(
-    browser: &Browser<'_>,
+    browser: &Support,
     base: &str,
     pool: &PgPool,
     project: Uuid,
@@ -184,12 +169,8 @@ async fn completed_inspector(
     browser.visible_text(&output, "42").await?;
     let output = browser.find(&output).await?;
     assert_eq!(
-        browser
-            .command(Method::GET, &format!("/element/{output}/text"), Value::Null)
-            .await?
-            .as_str()
-            .map(str::trim),
-        Some("42")
+        browser.text(&output).await?.trim(),
+        "42"
     );
     prepare_without_admission(browser, pool, run)
         .await
@@ -218,7 +199,7 @@ async fn completed_inspector(
 }
 
 async fn journey(
-    browser: &Browser<'_>,
+    browser: &Support,
     client: &reqwest::Client,
     base: &str,
     pool: &PgPool,
@@ -244,7 +225,7 @@ async fn journey(
 }
 
 async fn serve_journey(
-    browser: &Browser<'_>,
+    browser: &Support,
     client: &reqwest::Client,
     base: &str,
     pool: &PgPool,
@@ -295,18 +276,12 @@ async fn native_yaml_ui_dynamic_lost_response_retry_creates_single_run() -> anyh
 }
 
 async fn run_lost_response_admission_fixture() -> anyhow::Result<()> {
-    let dist =
-        std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;
-    anyhow::ensure!(
-        dist.join("index.html").is_file(),
-        "UI dist has no index.html"
-    );
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let home = tempfile::tempdir()?;
-    let (server, client, base) = server(&db, &home, Some(&dist)).await?;
-    let pool = PgPool::connect(&db.url()).await?;
+    let browser = ui_support::Support::start().await?;
+    browser.allow_failed_requests();
+    let base = browser.base().to_owned();
+    let db_url = browser.database_url().to_owned();
+    let pool = PgPool::connect(&db_url).await?;
     let project = project(&pool).await?;
-    let browser = Browser::open(&client).await?;
     let result = async {
         let run = admission(&browser, &base, &pool, project, Delivery::LoseFirstResponse)
             .await
@@ -321,33 +296,26 @@ async fn run_lost_response_admission_fixture() -> anyhow::Result<()> {
         anyhow::Ok(())
     }
     .await;
-    let closed = browser.command(Method::DELETE, "", Value::Null).await;
-    drop(browser);
+    let closed = browser.finish(result.is_err()).await;
     pool.close().await;
-    drop(server);
     result?;
     closed?;
     Ok(())
 }
 
 async fn run_fixture(delivery: Delivery) -> anyhow::Result<()> {
-    let dist =
-        std::path::PathBuf::from(std::env::var("SCARLETT_DIOXUS_UI_DIST")?).canonicalize()?;
-    anyhow::ensure!(
-        dist.join("index.html").is_file(),
-        "UI dist has no index.html"
-    );
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let home = tempfile::tempdir()?;
-    let (server, client, base) = server(&db, &home, Some(&dist)).await?;
-    let pool = PgPool::connect(&db.url()).await?;
+    let browser = ui_support::Support::start().await?;
+    if matches!(delivery, Delivery::LoseFirstResponse) {
+        browser.allow_failed_requests();
+    }
+    let base = browser.base().to_owned();
+    let db_url = browser.database_url().to_owned();
+    let pool = PgPool::connect(&db_url).await?;
     let project = project(&pool).await?;
-    let browser = Browser::open(&client).await?;
+    let client = browser.client();
     let result = serve_journey(&browser, &client, &base, &pool, project, delivery).await;
-    let closed = browser.command(Method::DELETE, "", Value::Null).await;
-    drop(browser);
+    let closed = browser.finish(result.is_err()).await;
     pool.close().await;
-    drop(server);
     result?;
     closed?;
     Ok(())

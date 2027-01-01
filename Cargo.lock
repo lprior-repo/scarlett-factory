@@ -5046,6 +5046,7 @@ dependencies = [
  "chrono-tz",
  "flate2",
  "form_urlencoded",
+ "futures-executor",
  "futures-util",
  "gitlab",
  "globset",
