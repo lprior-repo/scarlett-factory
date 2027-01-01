@@ -1,3 +1,6 @@
-design:26.1 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1387 | Maximize accepted outcomes per unit cost and time; never combine into one score | - | -
-design:26.2 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1387 | Throughput trials allowed only within a separately authorized resource ceiling | - | -
-design:26.3 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1387 | Neither objective weakens checks or counts partial solutions as accepted | - | -
+design:26.1 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1378 | Preserve useful Mastra workflows and change them only on evidence; one person owns intent, budgets and release policy | - | -
+design:26.2 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1380 | Ask of every change whether the factory delivers more of what Lewis asked for, not whether more agents are busy | - | -
+design:26.3 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1384 | Economic efficiency: accepted outcome units per attributable compute dollar; pursue 100× against a frozen conventional baseline | - | -
+design:26.4 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1385 | Absolute throughput: verified integrated changes per hour on a fixed mix; set the numeric target after measuring the baseline | - | -
+design:26.5 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1387 | Report both objectives on every trial; never combine them into one score | - | -
+design:26.6 | pending | section-26 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1387 | Throughput trials stay under a separately authorized ceiling; never weaken checks or count partial solutions | - | -
