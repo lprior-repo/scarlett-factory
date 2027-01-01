@@ -674,9 +674,14 @@ mod tests {
             if !adjacency[node][child] {
                 continue;
             }
-            match states[child] {
+            let state = states[child];
+            match state {
                 1 => return true,
-                0 if reference_visit(child, adjacency, states) => return true,
+                0 => {
+                    if reference_visit(child, adjacency, states) {
+                        return true;
+                    }
+                }
                 _ => {}
             }
         }
