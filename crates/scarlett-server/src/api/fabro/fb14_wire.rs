@@ -191,6 +191,11 @@ fn chat_message(message: &Value) -> Result<Vec<Value>, LlmFailure> {
             }
         }
     }
+    let emit_converted = role != "tool"
+        || !text.is_empty()
+        || !content.is_empty()
+        || !tool_calls.is_empty()
+        || extra.is_empty();
     let mut converted = Map::new();
     converted.insert("role".to_owned(), json!(role));
     if role == "tool" {
@@ -214,12 +219,7 @@ fn chat_message(message: &Value) -> Result<Vec<Value>, LlmFailure> {
         converted.insert("tool_calls".to_owned(), Value::Array(tool_calls));
     }
     let mut messages = Vec::new();
-    if role != "tool"
-        || !text.is_empty()
-        || !content.is_empty()
-        || !tool_calls.is_empty()
-        || extra.is_empty()
-    {
+    if emit_converted {
         messages.push(Value::Object(converted));
     }
     messages.extend(extra);
