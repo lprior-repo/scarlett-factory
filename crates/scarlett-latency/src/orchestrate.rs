@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::cluster::{Cluster, Spec, Storage, lab_port, require_tool};
+use crate::cluster::{self, Cluster, Spec, Storage, lab_port, require_tool};
 use crate::error::{BenchError, Result};
 
 const PROFILES: [&str; 2] = ["release", "production"];
@@ -104,7 +104,10 @@ pub fn bench(args: &[String]) -> Result<u8> {
         let cluster = Cluster::start(&spec, false)?;
         eprintln!("profile={profile} storage={} filesystem={} fsync=on synchronous_commit=on full_page_writes=on", bench.storage.label(), cluster.filesystem()?);
         let binary = target_dir()?.join(profile).join("scarlett-latency");
-        let status = measure_command(&binary, profile, bench.storage, &cluster).args(&bench.forward).status()?;
+        let mut child = measure_command(&binary, profile, bench.storage, &cluster).args(&bench.forward).spawn()?;
+        cluster::register_pid(child.id());
+        let status = child.wait()?;
+        cluster::unregister_pid(child.id());
         worst = worst.max(exit_code(status));
     }
     Ok(worst)
@@ -148,6 +151,9 @@ fn write_query(cluster: &Cluster, sql: &str, path: &Path) -> Result<()> {
         .arg(cluster.port().to_string())
         .args(["-U", "scarlett", "-d", "postgres", "-c", sql])
         .output()?;
+    if !output.status.success() {
+        return Err(BenchError::Engine(format!("psql failed: {}", String::from_utf8_lossy(&output.stderr))));
+    }
     std::fs::write(path, output.stdout)?;
     Ok(())
 }
@@ -158,6 +164,9 @@ fn write_perf_report(data: &Path, sort: &str, path: &Path) -> Result<()> {
         .arg(data)
         .args(["--no-children", "--sort", sort, "--stdio"])
         .output()?;
+    if !output.status.success() {
+        return Err(BenchError::Engine(format!("perf report failed: {}", String::from_utf8_lossy(&output.stderr))));
+    }
     let text = String::from_utf8_lossy(&output.stdout);
     let head: Vec<&str> = text.lines().take(REPORT_LINES).collect();
     std::fs::write(path, head.join("\n"))?;
@@ -184,15 +193,29 @@ pub fn profile(args: &[String]) -> Result<u8> {
     let errors = std::fs::File::create(out.join("bench.err"))?;
     let mut inner = measure_command(&binary, &request.profile, request.storage, &cluster);
     inner.args(["--only", &request.operation, "--scale-percent", &request.scale, "--limit-us", UNLIMITED_US]);
-    let status = under_perf(&inner, &out.join("bench.data")).stdout(result).stderr(errors).status()?;
-    write_query(&cluster, STATEMENTS_SQL, &out.join("statements.txt"))?;
-    write_query(&cluster, WAL_SQL, &out.join("wal.txt"))?;
-    std::fs::copy(cluster.work().join("postgres.log"), out.join("postgres.log"))?;
-    cluster.stop();
-    write_perf_report(&out.join("bench.data"), "dso,sym", &out.join("bench-report.txt"))?;
-    write_perf_report(&out.join("postgres.data"), "comm,dso,sym", &out.join("postgres-report.txt"))?;
+    let mut child = under_perf(&inner, &out.join("bench.data")).stdout(result).stderr(errors).spawn()?;
+    cluster::register_pid(child.id());
+    let status = child.wait()?;
+    cluster::unregister_pid(child.id());
+    let code = exit_code(status);
+    let later = (|| -> Result<()> {
+        write_query(&cluster, STATEMENTS_SQL, &out.join("statements.txt"))?;
+        write_query(&cluster, WAL_SQL, &out.join("wal.txt"))?;
+        std::fs::copy(cluster.work().join("postgres.log"), out.join("postgres.log"))?;
+        cluster.stop();
+        write_perf_report(&out.join("bench.data"), "dso,sym", &out.join("bench-report.txt"))?;
+        write_perf_report(&out.join("postgres.data"), "comm,dso,sym", &out.join("postgres-report.txt"))?;
+        Ok(())
+    })();
+    if let Err(error) = later {
+        eprintln!("{error}");
+        if code != 0 {
+            return Ok(code);
+        }
+        return Err(error);
+    }
     eprintln!("profile output in {}", out.display());
-    Ok(exit_code(status))
+    Ok(code)
 }
 
 fn under_perf(inner: &Command, data: &Path) -> Command {

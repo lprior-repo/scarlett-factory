@@ -63,9 +63,15 @@ async fn service_rows(
     let url = config.database_url.as_str();
     if config.selected("api_read") {
         let home = scratch_dir(label)?;
-        let mut api = api_op::ApiRead::start(&config.server_bin, &home, url, label, config.seed).await?;
-        let base = plan("api_read", 500, 20_000, true);
-        rows.push(run_one(config, seed, base, &mut api).await?);
+        let result = async {
+            let mut api = api_op::ApiRead::start(&config.server_bin, &home, url, label, config.seed).await?;
+            let base = plan("api_read", 500, 20_000, true);
+            rows.push(run_one(config, seed, base, &mut api).await?);
+            Ok::<(), error::BenchError>(())
+        }
+        .await;
+        let _ = std::fs::remove_dir_all(&home);
+        result?;
     }
     Ok(())
 }
@@ -197,6 +203,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let rest: Vec<String> = args.collect();
+    if matches!(command.as_str(), "bench" | "profile") && let Err(error) = cluster::install_signal_cleanup() {
+        eprintln!("{error}");
+        return ExitCode::from(2);
+    }
     let outcome = match command.as_str() {
         "bench" => orchestrate::bench(&rest),
         "profile" => orchestrate::profile(&rest),

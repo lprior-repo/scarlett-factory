@@ -97,8 +97,9 @@ fn attribution(name: &str, limit_nanos: u64, load1: &str, cpus: usize, base: &Ba
     if DURABLE.contains(&name) && base.pg_commit.1 > limit_nanos {
         notes.push("a bare commit p99 exceeds the limit");
     }
-    let whole = load1.split('.').next().map(str::parse::<usize>);
-    if matches!(whole, Some(Ok(load)) if load >= cpus) {
+    let load = load1.parse::<f64>();
+    let cpu_limit = u32::try_from(cpus).map_or(f64::INFINITY, f64::from);
+    if matches!(load, Ok(load) if load >= cpu_limit) {
         notes.push("load average at or above cpu count");
     }
     if notes.is_empty() { String::new() } else { format!(" [{}]", notes.join("; ")) }

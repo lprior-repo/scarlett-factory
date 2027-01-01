@@ -294,10 +294,8 @@ impl Cluster {
 
     fn wait_ready(&mut self) -> Result<()> {
         for _ in 0..READY_ATTEMPTS {
-            if let Some(child) = self.child.as_mut() {
-                if let Some(status) = child.try_wait()? {
-                    return Err(missing(format!("postgres exited early ({status}); see {}", self.work.join("postgres.log").display())));
-                }
+            if let Some(child) = self.child.as_mut() && let Some(status) = child.try_wait()? {
+                return Err(missing(format!("postgres exited early ({status}); see {}", self.work.join("postgres.log").display())));
             }
             let ready = Command::new("pg_isready")
                 .args(["-q", "-h", "127.0.0.1", "-p", &self.port.to_string()])
