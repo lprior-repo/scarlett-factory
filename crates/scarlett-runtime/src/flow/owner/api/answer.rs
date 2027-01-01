@@ -92,9 +92,18 @@ pub async fn answer_execution(
     if !valid_text(&value) {
         return Err(invalid("invalid flow answer"));
     }
+    // A negative key can never name a live step; reject it as a plain miss
+    // rather than letting it fall through to the run fence.
+    if key.execution < 0 || key.firing < 0 || key.attempt < 0 {
+        return Ok(false);
+    }
     let body = encode_answer(project, key, value)?;
     let mut tx = pool.begin().await?;
-    let (execution, status) = sqlx::query_as::<_, (i32, String)>(
+    // The run row lock serializes this answer against owner ticks, cancels
+    // and restarts: whoever locks the run row first wins, and every check
+    // below is re-validated under that lock. A missing run, a wrong project
+    // or a wrong engine version is therefore a miss, not an error.
+    let Some((execution, status)) = sqlx::query_as::<_, (i32, String)>(
         "SELECT r.execution, r.status FROM flow.run r
          JOIN flow.shard h USING (shard, engine_version)
          WHERE r.project_id = $1 AND r.run_id = $2 AND r.engine_version = $3
@@ -103,8 +112,13 @@ pub async fn answer_execution(
     .bind(project)
     .bind(key.run_id)
     .bind(ENGINE_VERSION)
-    .fetch_one(&mut *tx)
-    .await?;
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        tx.rollback().await?;
+        return Ok(false);
+    };
+    // Stale (or future) executions never match the current execution.
     if !super::fence::permits(true, key.execution, execution)
         || !matches!(status.as_str(), "running" | "success" | "failed")
     {
@@ -112,7 +126,14 @@ pub async fn answer_execution(
         return Ok(false);
     }
     let accepted = match question(&mut tx, key).await? {
+        // Recovery / duplicate: the step is already done, so the answer is
+        // accepted only when the durably stored body is exactly this one.
+        // A second answer with a different body, or a step done by a
+        // timeout, is a miss and leaves the first answer untouched.
         Some(Question::Answered) => store::waits::matches_answer(&mut tx, key, &body).await?,
+        // Pending under the run lock: answer_locked re-checks the step row
+        // (state='queued', no due timeout, no queued control) atomically,
+        // so the first answer to lock the step wins.
         Some(Question::Pending) if status == "running" => {
             return store::waits::answer_locked(tx, project, key, &body).await;
         }
