@@ -10,15 +10,17 @@ struct Preview {
     source: String,
 }
 
-async fn render(body: Body, permit: SemaphorePermit<'static>) -> Result<String, StatusCode> {
+async fn render(
+    body: Body,
+    permit: SemaphorePermit<'static>,
+) -> Result<Result<String, owner::SourceDiagnostic>, StatusCode> {
     let preview: Preview = source_body(body).await?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        owner::preview(&preview.source)
+        owner::preview_with_diagnostics(&preview.source)
     })
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 async fn authorized_preview(
@@ -42,7 +44,12 @@ async fn authorized_preview(
         }
     };
     match render(body, permit).await {
-        Ok(html) => native_json(StatusCode::OK, json!({"html": html}), headers),
+        Ok(Ok(html)) => native_json(StatusCode::OK, json!({"html": html}), headers),
+        Ok(Err(error)) => failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &error.to_string(),
+            headers,
+        ),
         Err(status) => failure(status, "Could not preview workflow", headers),
     }
 }

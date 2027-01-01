@@ -1,3 +1,5 @@
+mod failure;
+
 use std::{path::Path, process::Stdio, time::Duration};
 
 use rustix::process::{Pid, Signal, kill_process};

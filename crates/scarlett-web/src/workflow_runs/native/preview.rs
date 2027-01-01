@@ -81,6 +81,13 @@ async fn load_preview(
     state.pending.set(false);
     state.result.set(Some(match response {
         Ok(preview) => Ok(preview.html),
-        Err(error) => Err(format!("YAML preview failed: {error}")),
+        Err(api::ApiError::Http {
+            status: 422,
+            message: Some(message),
+        }) if !message.trim().is_empty() => Err(format!("YAML preview failed: {message}")),
+        Err(api::ApiError::Http { status, .. }) => Err(format!(
+            "YAML preview failed: Factory returned HTTP {status}"
+        )),
+        Err(_) => Err("YAML preview failed: could not read Factory’s response.".to_owned()),
     }));
 }

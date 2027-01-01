@@ -34,6 +34,7 @@ struct StartState {
     phase: Signal<Phase>,
     approval: Signal<Option<Approval>>,
     started_run: Signal<String>,
+    rejection: Signal<Option<String>>,
     onselect: EventHandler<RunTarget>,
 }
 
@@ -47,12 +48,14 @@ pub(super) fn StartRun(
     let phase = use_signal(|| Phase::Ready);
     let approval = use_signal(|| None::<Approval>);
     let started_run = use_signal(String::new);
+    let rejection = use_signal(|| None::<String>);
     let mut state = StartState {
         project,
         source,
         phase,
         approval,
         started_run,
+        rejection,
         onselect,
     };
     use_effect(move || {
@@ -77,9 +80,18 @@ pub(super) fn StartRun(
     rsx! {
         if ready { StartButtons { state } }
         StartConfirmation { state, visible: ready && matches!(phase(), Phase::Confirming | Phase::ConfirmRetry) }
-        p { id: "native-start-status", role: "status",
-            if phase() == Phase::Started { "Run {started_run}. " }
-            "{status_message(phase())}"
+        if phase() == Phase::Rejected {
+            if ready {
+                p { id: "native-start-error", role: "alert",
+                    if let Some(message) = rejection() { "Start was rejected: {message}" }
+                    else { "{status_message(Phase::Rejected)}" }
+                }
+            }
+        } else {
+            p { id: "native-start-status", role: "status",
+                if phase() == Phase::Started { "Run {started_run}. " }
+                "{status_message(phase())}"
+            }
         }
     }
 }
@@ -150,6 +162,7 @@ fn StartConfirmation(mut state: StartState, visible: bool) -> Element {
                 if !visible || !matches!(*state.phase.peek(), Phase::Confirming | Phase::ConfirmRetry) { return; }
                 let Some(approved) = (state.approval)() else { return; };
                 if approved.source != (state.source)() { return; }
+                state.rejection.set(None);
                 state.phase.set(Phase::Sending);
                 spawn(start_run(state, (state.project)(), approved));
             }, "Confirm start" }
@@ -203,7 +216,16 @@ async fn start_run(mut state: StartState, project: String, approved: Approval) {
             Err(_) => state.phase.set(Phase::Unknown),
         },
         Err(api::ApiError::Http {
-            status: 400 | 401 | 403 | 404 | 422,
+            status: 422,
+            message,
+        }) => {
+            state
+                .rejection
+                .set(message.filter(|text| !text.trim().is_empty()));
+            state.phase.set(Phase::Rejected);
+        }
+        Err(api::ApiError::Http {
+            status: 400 | 401 | 403 | 404,
             ..
         }) => state.phase.set(Phase::Rejected),
         Err(_) => state.phase.set(Phase::Unknown),

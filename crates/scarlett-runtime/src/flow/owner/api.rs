@@ -1,9 +1,12 @@
 mod answer;
 mod calculation;
+mod diagnostic;
 mod fence;
 
+pub use super::visualization::preview_with_diagnostics;
 pub use answer::answer_execution;
 pub use calculation::PreparedCalculation;
+pub use diagnostic::SourceDiagnostic;
 
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -67,23 +70,25 @@ fn max_executions_u32() -> Result<u32, sqlx::Error> {
 }
 
 pub(super) fn definition(source: &str) -> Result<CheckedGraph, sqlx::Error> {
+    checked_definition(source).map_err(|error| invalid(error.definition_message()))
+}
+
+pub(super) fn checked_definition(source: &str) -> Result<CheckedGraph, SourceDiagnostic> {
     if source.is_empty() || source.len() > limits::MAX_WORKFLOW_BYTES || source.contains('\0') {
-        return Err(invalid("invalid flow definition"));
+        return Err(SourceDiagnostic::new("invalid flow definition"));
     }
-    let checked =
-        scarlett_flow::yaml::load(source).map_err(|_| invalid("invalid flow definition"))?;
-    let node_count = checked.graph().nodes.len();
-    assert!(node_count <= limits::MAX_GRAPH_NODES);
-    let mut index = 0;
-    while index < node_count {
-        let Some(node) = checked.graph().nodes.get(index) else {
-            return Err(invalid("invalid flow definition"));
-        };
-        assert!(node.name.len() <= 256);
-        if !results::safe(&node.config) {
-            return Err(invalid("unsafe flow configuration"));
+    let checked = scarlett_flow::yaml::load(source)
+        .map_err(|error| SourceDiagnostic::yaml(&error.message, error.line, error.column))?;
+    if checked.graph().nodes.len() > limits::MAX_GRAPH_NODES {
+        return Err(SourceDiagnostic::new("invalid node count"));
+    }
+    for node in &checked.graph().nodes {
+        if node.name.len() > 256 {
+            return Err(SourceDiagnostic::new("node name exceeds limit"));
         }
-        index += 1;
+        if !results::safe(&node.config) {
+            return Err(SourceDiagnostic::new("unsafe flow configuration"));
+        }
     }
     Ok(checked)
 }

@@ -1,5 +1,22 @@
 use super::*;
 
+pub(super) const UNKNOWN_KEY: &str =
+    "nodes: {private_node: {step: noop}}\nprivate_field: private_value\n";
+
+pub(super) async fn diagnostic(response: reqwest::Response, expected: &str) -> anyhow::Result<()> {
+    assert_eq!(response.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = response.json().await?;
+    assert_eq!(body.as_object().map(|object| object.len()), Some(1));
+    let message = body["error"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("expected a source diagnostic"))?;
+    assert!(!message.trim().is_empty());
+    assert!(message.contains(expected));
+    assert!(!message.contains("private_"));
+    assert!(!message.contains("forbidden"));
+    Ok(())
+}
+
 async fn preview(
     client: &reqwest::Client,
     base: &str,
@@ -57,6 +74,8 @@ async fn native_preview_is_scoped_private_validated_and_read_only() -> anyhow::R
     assert_eq!(persisted(&pool).await?, before);
     let invalid = preview(&client, &base, runs.project, "nodes: [").await?;
     assert_eq!(invalid.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    let unknown = preview(&client, &base, runs.project, UNKNOWN_KEY).await?;
+    diagnostic(unknown, "line 2, column ").await?;
     let oversized = "x".repeat(1_048_577);
     let rejected = preview(&client, &base, runs.project, &oversized).await?;
     assert_eq!(rejected.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);

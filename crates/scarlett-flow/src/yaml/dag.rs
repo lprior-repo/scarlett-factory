@@ -172,7 +172,44 @@ impl Dag {
         Ok(())
     }
 
+    fn bind_output(&mut self, output: String, id: &str) -> Result<(), &'static str> {
+        if !identifier(&output) || self.outputs.contains_key(&output) {
+            return Err("expected a unique output identifier");
+        }
+        self.outputs.insert(output, id.to_owned());
+        Ok(())
+    }
+
+    fn ask(&mut self, id: &str, fields: &mut Fields, action: Value) -> Result<(), &'static str> {
+        let Value::Object(mut config) = action else {
+            return Err("ask must be a mapping");
+        };
+        if !fields.is_empty() || config.len() != 2 {
+            return Err("ask requires only question and output as a standalone action");
+        }
+        let Some(Value::String(output)) = config.remove("output") else {
+            return Err("ask requires output");
+        };
+        let Some(Value::String(question)) = config.get("question") else {
+            return Err("ask requires a question string");
+        };
+        if question.len() > 4096
+            || question.trim().is_empty()
+            || question.chars().any(char::is_control)
+            || question.contains("${{")
+        {
+            return Err("expected a literal question of 1..4096 bytes without control characters");
+        }
+        self.bind_output(output, id)?;
+        fields.insert("step".into(), Value::from("ask"));
+        fields.insert("config".into(), Value::Object(config));
+        Ok(())
+    }
+
     fn action(&mut self, id: &str, fields: &mut Fields) -> Result<(), &'static str> {
+        if let Some(ask) = fields.remove("ask") {
+            return self.ask(id, fields, ask);
+        }
         let set = fields.remove("set");
         let finish = fields.remove("finish");
         if set.is_none() && finish.is_none() {
@@ -189,12 +226,9 @@ impl Dag {
                 let Some(Value::String(value)) = action.remove("value") else {
                     return Err("set requires an expression string");
                 };
-                if !identifier(&output) || self.outputs.contains_key(&output) {
-                    return Err("expected a unique output identifier");
-                }
                 let (value, producers) = references::resolve(&value, &self.outputs)?;
                 self.check_dependencies(id, producers)?;
-                self.outputs.insert(output, id.to_owned());
+                self.bind_output(output, id)?;
                 value
             }
             (None, Some(Value::Object(action))) if action.len() == 1 => {

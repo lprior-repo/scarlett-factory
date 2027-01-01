@@ -6,14 +6,14 @@ async fn run_count(pool: &PgPool) -> anyhow::Result<i64> {
         .await?)
 }
 
-async fn graph_cleared(browser: &Browser<'_>) -> anyhow::Result<()> {
+async fn cleared(browser: &Browser<'_>, selector: &str) -> anyhow::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let elements = browser
             .command(
                 Method::POST,
                 "/elements",
-                json!({"using": "css selector", "value": "#native-yaml-diagram"}),
+                json!({"using": "css selector", "value": selector}),
             )
             .await?;
         if elements.as_array().is_some_and(Vec::is_empty) {
@@ -21,7 +21,7 @@ async fn graph_cleared(browser: &Browser<'_>) -> anyhow::Result<()> {
         }
         anyhow::ensure!(
             Instant::now() < deadline,
-            "stale YAML preview graph remained"
+            "stale YAML preview element remained: {selector}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -106,16 +106,27 @@ pub(super) async fn inspect(
     )
     .await?;
     assert_eq!(run_count(pool).await?, before);
-    browser.fill("#native-yaml-source", "steps: [").await?;
-    graph_cleared(browser).await?;
+    for (invalid, expected) in [
+        ("steps: [", "YAML preview failed"),
+        (crate::preview::UNKNOWN_KEY, "line 2, column "),
+    ] {
+        browser.fill("#native-yaml-source", invalid).await?;
+        cleared(browser, "#native-yaml-diagram").await?;
+        cleared(browser, "#native-yaml-error").await?;
+        browser.click("#native-yaml-preview").await?;
+        browser.visible_text("#native-yaml-error", expected).await?;
+        let error = browser.find("#native-yaml-error").await?;
+        let message = browser
+            .command(Method::GET, &format!("/element/{error}/text"), Value::Null)
+            .await?;
+        assert!(!message.to_string().contains("private_"));
+        cleared(browser, "#native-yaml-diagram").await?;
+        assert_eq!(run_count(pool).await?, before);
+    }
+    browser.fill("#native-yaml-source", SOURCE).await?;
+    cleared(browser, "#native-yaml-error").await?;
     browser.click("#native-yaml-preview").await?;
-    browser.visible_text("#native-yaml-error", "").await?;
-    let error = browser.find("#native-yaml-error").await?;
-    let message = browser
-        .command(Method::GET, &format!("/element/{error}/text"), Value::Null)
-        .await?;
-    assert!(message.as_str().is_some_and(|text| !text.trim().is_empty()));
-    graph_cleared(browser).await?;
+    preview_graph(browser).await?;
     assert_eq!(run_count(pool).await?, before);
     Ok(())
 }

@@ -1,6 +1,6 @@
 use scarlett_flow::graph::{Graph, Node, Permission, Retry, Rule};
 
-use super::{definition, invalid};
+use super::{SourceDiagnostic, checked_definition, invalid};
 
 const MAX_CALCULATION_NODES: usize = 128;
 const MAX_CALCULATION_EDGES: usize = 512;
@@ -13,9 +13,14 @@ pub struct PreparedCalculation {
 
 impl PreparedCalculation {
     pub fn prepare(source: String) -> Result<Self, sqlx::Error> {
-        let checked = definition(&source)?;
+        Self::prepare_with_diagnostics(source).map_err(|error| invalid(error.definition_message()))
+    }
+
+    pub fn prepare_with_diagnostics(source: String) -> Result<Self, SourceDiagnostic> {
+        let checked = checked_definition(&source)?;
         validate_graph(checked.graph())?;
-        let (graph, input) = super::encode_start(checked, serde_json::json!({}))?;
+        let (graph, input) = super::encode_start(checked, serde_json::json!({}))
+            .map_err(|_| SourceDiagnostic::new("invalid or oversized calculation graph"))?;
         Ok(Self {
             source,
             graph,
@@ -24,27 +29,38 @@ impl PreparedCalculation {
     }
 }
 
-fn validate_graph(graph: &Graph) -> Result<(), sqlx::Error> {
-    if graph.nodes.is_empty()
-        || graph.nodes.len() > MAX_CALCULATION_NODES
-        || graph.edges.len() > MAX_CALCULATION_EDGES
-        || graph.finish.is_none()
-        || !graph.params.is_empty()
-        || !graph.env.is_empty()
-    {
-        return Err(invalid(
-            "calculation requires a bounded graph with explicit finish and no defaults",
+fn validate_graph(graph: &Graph) -> Result<(), SourceDiagnostic> {
+    if graph.nodes.is_empty() || graph.nodes.len() > MAX_CALCULATION_NODES {
+        return Err(SourceDiagnostic::new("calculation requires 1 to 128 nodes"));
+    }
+    if graph.edges.len() > MAX_CALCULATION_EDGES {
+        return Err(SourceDiagnostic::new(
+            "calculation permits at most 512 edges",
+        ));
+    }
+    if graph.nodes.iter().any(|node| !pure_node(node)) {
+        return Err(SourceDiagnostic::new(
+            "calculation permits only single-firing noop steps without effects",
+        ));
+    }
+    if graph.finish.is_none() {
+        return Err(SourceDiagnostic::new(
+            "calculation requires an explicit finish",
+        ));
+    }
+    if !graph.params.is_empty() || !graph.env.is_empty() {
+        return Err(SourceDiagnostic::new(
+            "calculation cannot use params or env defaults",
         ));
     }
     let [scope] = graph.scopes.as_slice() else {
-        return Err(invalid("calculation cannot use workspace scopes"));
+        return Err(SourceDiagnostic::new(
+            "calculation cannot use workspace scopes",
+        ));
     };
     if scope.name != "root" || scope.parent.is_some() {
-        return Err(invalid("calculation requires the default scope"));
-    }
-    if graph.nodes.iter().any(|node| !pure_node(node)) {
-        return Err(invalid(
-            "calculation permits only single-firing noop steps without effects",
+        return Err(SourceDiagnostic::new(
+            "calculation requires the default scope",
         ));
     }
     if graph
@@ -52,7 +68,7 @@ fn validate_graph(graph: &Graph) -> Result<(), sqlx::Error> {
         .iter()
         .any(|edge| edge.back || edge.restart || edge.weight != 0 || edge.rank.is_some())
     {
-        return Err(invalid(
+        return Err(SourceDiagnostic::new(
             "calculation cannot loop, restart, or use weighted routing",
         ));
     }

@@ -2,7 +2,10 @@ use super::*;
 use anyhow::Context as _;
 use tokio_util::sync::CancellationToken;
 
-const ASK: &str = "finish: review\nnodes: {review: {step: ask, config: {question: 'Which release should ship?'}}}\n";
+const ASK: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../scarlett-flow/examples/question.yaml"
+));
 const ANSWER: &str = "Release 27 blue";
 
 async fn inspect_run(
@@ -25,8 +28,9 @@ async fn inspect_run(
 }
 
 async fn answers(pool: &PgPool, run: Uuid) -> anyhow::Result<i64> {
+    // Only the first firing is the human question; finish may also enqueue a step result.
     Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'step:%'",
+        "SELECT count(*) FROM flow.inbox WHERE run_id = $1 AND dedupe_key LIKE 'step:0:1:%'",
     )
     .bind(run)
     .fetch_one(pool)
@@ -62,6 +66,18 @@ async fn wait_for_report(
     anyhow::bail!("production owner did not reach {status}")
 }
 
+fn assert_outcomes(value: &Value) -> anyhow::Result<()> {
+    let outcomes = value.as_array().context("missing question outcomes")?;
+    assert_eq!(outcomes.len(), 2);
+    for (outcome, node) in outcomes.iter().zip(["review", "result"]) {
+        assert_eq!(outcome["node"], node);
+        assert_eq!(outcome["status"], "success");
+        assert_eq!(outcome["attempts"], 1);
+        assert_eq!(outcome["output"], ANSWER);
+    }
+    Ok(())
+}
+
 async fn completed(browser: &Browser<'_>) -> anyhow::Result<()> {
     browser
         .visible_text(&format!("{SECTION} dl dd:first-of-type"), "success")
@@ -73,6 +89,15 @@ async fn completed(browser: &Browser<'_>) -> anyhow::Result<()> {
         .command(Method::GET, &format!("/element/{id}/text"), Value::Null)
         .await?;
     assert_eq!(text, serde_json::to_string(ANSWER)?);
+    let outcomes = format!("{SECTION} > section:last-of-type pre");
+    browser.visible_text(&outcomes, ANSWER).await?;
+    let id = browser.find(&outcomes).await?;
+    let text = browser
+        .command(Method::GET, &format!("/element/{id}/text"), Value::Null)
+        .await?;
+    assert_outcomes(&serde_json::from_str(
+        text.as_str().context("missing displayed outcomes")?,
+    )?)?;
     absent(
         browser,
         "#native-questions, .native-answer-confirm, .native-answer-retry",
@@ -112,9 +137,11 @@ async fn journey(
     assert_eq!(report["result"], ANSWER);
     assert_eq!(report["execution"], 0);
     assert_eq!(report["questions"], json!([]));
-    assert_eq!(report["outcomes"].as_array().map(Vec::len), Some(1));
-    assert_eq!(report["outcomes"][0]["node"], "review");
-    assert_eq!(report["outcomes"][0]["output"], ANSWER);
+    assert_outcomes(
+        report
+            .get("outcomes")
+            .context("missing recorded outcomes")?,
+    )?;
     assert_eq!(answers(pool, run).await?, 1);
     let before = committed(pool, run).await?;
     browser.click("#native-refresh").await?;

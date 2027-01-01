@@ -103,16 +103,21 @@ async fn rejections(
     runs: &Runs,
 ) -> anyhow::Result<()> {
     let before = counts(pool).await?;
-    for source in [
-        "nodes: [",
-        "nodes: {effect: {step: model, config: {model: auto, prompt: forbidden}}}\n",
-        "nodes: {effect: {step: process, config: {command: forbidden}}}\n",
+    for (source, expected) in [
+        ("nodes: [", ""),
+        (preview::UNKNOWN_KEY, "line 2, column "),
+        (
+            "nodes: {private_node: {step: model, config: {model: auto, prompt: forbidden}}}\n",
+            "noop",
+        ),
+        (
+            "nodes: {private_node: {step: process, config: {command: forbidden}}}\n",
+            "noop",
+        ),
     ] {
         let body = json!({"source": source, "request_id": Uuid::new_v4(), "approved": true});
-        assert_eq!(
-            submit(client, base, runs.project, &body).await?.status(),
-            reqwest::StatusCode::UNPROCESSABLE_ENTITY
-        );
+        let response = submit(client, base, runs.project, &body).await?;
+        preview::diagnostic(response, expected).await?;
         assert_eq!(counts(pool).await?, before);
     }
     let denied = json!({"source": SOURCE, "request_id": Uuid::new_v4(), "approved": false});

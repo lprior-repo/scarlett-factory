@@ -1,0 +1,12 @@
+version: scarlett/v1
+name: release-question
+when:
+  manual: {}
+steps:
+  - id: review
+    ask:
+      question: 'Which release should ship?'
+      output: selected
+  - id: result
+    finish:
+      result: selected

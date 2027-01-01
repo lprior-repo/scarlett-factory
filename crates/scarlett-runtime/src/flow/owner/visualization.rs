@@ -215,15 +215,24 @@ fn diagram(
 }
 
 pub fn visualize(source: &str, report: &Value) -> Result<String, sqlx::Error> {
-    render(source, Some(report))
+    render(&super::api::definition(source)?, Some(report))
 }
 
 pub fn preview(source: &str) -> Result<String, sqlx::Error> {
-    render(source, None)
+    render(&super::api::definition(source)?, None)
 }
 
-fn render(source: &str, report: Option<&Value>) -> Result<String, sqlx::Error> {
-    let checked = super::api::definition(source)?;
+pub fn preview_with_diagnostics(source: &str) -> Result<String, super::api::SourceDiagnostic> {
+    let checked = super::api::checked_definition(source)?;
+    render(&checked, None).map_err(|_| {
+        super::api::SourceDiagnostic::new("invalid or oversized workflow visualization")
+    })
+}
+
+fn render(
+    checked: &scarlett_flow::CheckedGraph,
+    report: Option<&Value>,
+) -> Result<String, sqlx::Error> {
     let graph = checked.graph();
     let mut incoming = vec![Vec::new(); graph.nodes.len()];
     let mut outgoing = vec![Vec::new(); graph.nodes.len()];

@@ -17,7 +17,10 @@ struct PreparedStart {
     calculation: owner::PreparedCalculation,
 }
 
-async fn validated(body: Body) -> Result<(PreparedStart, SemaphorePermit<'static>), StatusCode> {
+async fn validated(
+    body: Body,
+) -> Result<Result<(PreparedStart, SemaphorePermit<'static>), owner::SourceDiagnostic>, StatusCode>
+{
     let permit = SOURCE_SLOTS
         .try_acquire()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -27,20 +30,18 @@ async fn validated(body: Body) -> Result<(PreparedStart, SemaphorePermit<'static
         return Err(StatusCode::BAD_REQUEST);
     }
     tokio::task::spawn_blocking(move || {
-        owner::PreparedCalculation::prepare(start.source)
-            .map(|calculation| {
-                (
-                    PreparedStart {
-                        request_id,
-                        calculation,
-                    },
-                    permit,
-                )
-            })
-            .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)
+        owner::PreparedCalculation::prepare_with_diagnostics(start.source).map(|calculation| {
+            (
+                PreparedStart {
+                    request_id,
+                    calculation,
+                },
+                permit,
+            )
+        })
     })
     .await
-    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
 async fn enqueue(
@@ -83,7 +84,14 @@ async fn authorized_start(
         };
     }
     let (start, _permit) = match validated(body).await {
-        Ok(start) => start,
+        Ok(Ok(start)) => start,
+        Ok(Err(error)) => {
+            return failure(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &error.to_string(),
+                headers,
+            );
+        }
         Err(status) => return failure(status, "Could not start workflow", headers),
     };
     enqueue(pool, project, start, headers).await
