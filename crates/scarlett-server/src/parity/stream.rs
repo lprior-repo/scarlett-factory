@@ -2,14 +2,14 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::http::{HeaderValue, header};
+use axum::http::{header, HeaderValue};
 use axum::response::Response;
 use futures_util::stream;
 use scarlett_router::scrub::Redactor;
 use scarlett_runtime::api_runs::{
-    FailureReason, FollowEnd, Following, ItemBody, RunStatus, StreamItem, uuid_to_ulid,
+    uuid_to_ulid, FailureReason, FollowEnd, Following, ItemBody, RunStatus, StreamItem,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 pub const EVENT_CONTRACT_VERSION: u32 = 6;
 pub const FABRO_KEEP_ALIVE: &str = ": keep-alive\n\n";

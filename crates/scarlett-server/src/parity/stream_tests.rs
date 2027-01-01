@@ -2,14 +2,14 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use super::stream::{Encoding, fabro_frame, fabro_page, follow_response, mastra_frame};
-use scarlett_router::scrub::Redactor;
-use scarlett_router::scrub::Policy;
+use super::stream::{fabro_frame, fabro_page, follow_response, mastra_frame, Encoding};
 use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
+use scarlett_router::scrub::Policy;
+use scarlett_router::scrub::Redactor;
 use scarlett_runtime::api_runs::{
-    EventSource, EventSubscription, FailureReason, FollowConfig, FollowFrom, Following, ItemBody,
-    Page, PageRequest, RunStatus, SourceError, StreamItem, follow,
+    follow, EventSource, EventSubscription, FailureReason, FollowConfig, FollowFrom, Following,
+    ItemBody, Page, PageRequest, RunStatus, SourceError, StreamItem,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -118,7 +118,14 @@ fn mastra_chunks_are_record_separated_json() {
     assert!(rec_str.contains("\"output\":{\"k\":1}"));
 }
 
-const SECRET: &str = "supersecret123";
+const SECRET: &str = "supersecret456";
+
+fn fail_config() -> FollowConfig {
+    FollowConfig {
+        poll: Duration::from_millis(1),
+        ..FollowConfig::default()
+    }
+}
 
 fn redactor() -> Redactor {
     Redactor::new(
@@ -149,15 +156,15 @@ fn redactor_scrubs_secret_from_data_frames() {
     let text = String::from_utf8_lossy(&frame).to_string();
     assert!(!text.contains(SECRET), "secret leaked: {text}");
     assert!(text.contains(scarlett_router::scrub::MARKER));
-    let body = text
-        .trim_start_matches("data: ")
-        .trim_end()
-        .trim();
+    let body = text.trim_start_matches("data: ").trim_end().trim();
     let parsed: serde_json::Value = serde_json::from_str(body).expect("frame stays valid JSON");
     assert_eq!(parsed["stream_seq"], 1);
     let mastra = mastra_frame(&secret_record(1), Some(&redactor));
     let mastra_text = String::from_utf8_lossy(&mastra).to_string();
-    assert!(!mastra_text.contains(SECRET), "secret leaked: {mastra_text}");
+    assert!(
+        !mastra_text.contains(SECRET),
+        "secret leaked: {mastra_text}"
+    );
 }
 
 #[tokio::test]
@@ -165,23 +172,22 @@ async fn redactor_scrubs_secret_from_error_frames() {
     let following = follow(
         Failing {
             message: format!("upstream rejected token {SECRET}"),
+            pages: std::sync::Mutex::new(0),
         },
         run(),
         FollowFrom::After(0),
-        FollowConfig::default(),
+        fail_config(),
     )
     .await
     .unwrap();
     let response = follow_response(following, Encoding::FabroSse, Some(redactor()));
-    let collected = response
-        .into_body()
-        .collect()
-        .await
-        .unwrap()
-        .to_bytes();
+    let collected = response.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8_lossy(&collected).to_string();
     assert!(text.contains("\"error\":"), "expected error frame: {text}");
-    assert!(!text.contains(SECRET), "secret leaked in error frame: {text}");
+    assert!(
+        !text.contains(SECRET),
+        "secret leaked in error frame: {text}"
+    );
 }
 
 #[tokio::test]
@@ -252,19 +258,24 @@ async fn head_started_follower_closes_without_delivering_replayed_items() {
     let following = follow(
         Fixture {
             fail_after_pages: false,
-            pages: std::sync::Mutex::new(vec![Page {
-                items: vec![record(1)],
-                head: 1,
-                status: RunStatus::Succeeded,
-                has_more: false,
-            }]),
+            pages: std::sync::Mutex::new(vec![
+                Page {
+                    items: vec![record(1)],
+                    head: 1,
+                    status: RunStatus::Succeeded,
+                    has_more: false,
+                },
+                Page {
+                    items: Vec::new(),
+                    head: 1,
+                    status: RunStatus::Succeeded,
+                    has_more: false,
+                },
+            ]),
         },
         run(),
         FollowFrom::Head,
-        FollowConfig {
-            poll: Duration::from_millis(1),
-            ..FollowConfig::default()
-        },
+        fail_config(),
     )
     .await
     .unwrap();
@@ -300,6 +311,7 @@ impl EventSubscription for Watch {
 
 struct Failing {
     message: String,
+    pages: std::sync::Mutex<usize>,
 }
 
 impl EventSource for Failing {
@@ -311,10 +323,25 @@ impl EventSource for Failing {
 
     fn read_page(
         &self,
-        _request: PageRequest,
+        request: PageRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>> {
+        let mut served = self.pages.lock().unwrap();
+        if *served == 0 {
+            *served = 1;
+            return Box::pin(async move {
+                Ok(Page {
+                    items: vec![record(1)],
+                    head: 1,
+                    status: RunStatus::Running,
+                    has_more: false,
+                })
+            });
+        }
         let message = self.message.clone();
-        Box::pin(async move { Err(SourceError::Failed(message)) })
+        Box::pin(async move {
+            let _ = request;
+            Err(SourceError::Failed(message))
+        })
     }
 }
 
@@ -418,18 +445,22 @@ async fn response_makes_source_failure_visible_and_retryable() {
 async fn terminal_status_without_item_surfaces_visible_error_frame() {
     let source = Fixture {
         fail_after_pages: false,
-        pages: std::sync::Mutex::new(vec![Page {
-            items: vec![record(1)],
-            head: 1,
-            status: RunStatus::Succeeded,
-            has_more: false,
-        }]),
+        pages: std::sync::Mutex::new(vec![
+            Page {
+                items: vec![record(1)],
+                head: 1,
+                status: RunStatus::Succeeded,
+                has_more: false,
+            },
+            Page {
+                items: Vec::new(),
+                head: 1,
+                status: RunStatus::Succeeded,
+                has_more: false,
+            },
+        ]),
     };
-    let config = FollowConfig {
-        poll: Duration::from_millis(1),
-        ..FollowConfig::default()
-    };
-    let following = follow(source, run(), FollowFrom::After(0), config)
+    let following = follow(source, run(), FollowFrom::After(0), fail_config())
         .await
         .unwrap();
     let response = follow_response(following, Encoding::FabroSse, None);
@@ -438,10 +469,7 @@ async fn terminal_status_without_item_surfaces_visible_error_frame() {
     let mut frames = text.split("\n\n").filter(|frame| !frame.is_empty());
     assert!(frames.next().unwrap().contains("\"stream_seq\":1"));
     let error = frames.next().unwrap();
-    assert!(
-        error.contains("terminal item never arrived"),
-        "{error}"
-    );
+    assert!(error.contains("terminal item never arrived"), "{error}");
     assert!(error.contains("\"retryable\":true"));
     assert!(frames.next().is_none());
 }
@@ -466,7 +494,10 @@ async fn mastra_response_emits_record_and_lifecycle_chunks() {
     assert!(text.contains("workflow-step-output"), "{text}");
     assert!(text.contains("workflow-finish"), "{text}");
     assert!(text.ends_with('\u{1e}'));
-    let chunks: Vec<&str> = text.split('\u{1e}').filter(|chunk| !chunk.is_empty()).collect();
+    let chunks: Vec<&str> = text
+        .split('\u{1e}')
+        .filter(|chunk| !chunk.is_empty())
+        .collect();
     assert_eq!(chunks.len(), 2);
     let step: serde_json::Value = serde_json::from_str(chunks[0]).unwrap();
     assert_eq!(step["type"], "workflow-step-output");
@@ -481,10 +512,11 @@ async fn mastra_source_failure_is_a_redacted_workflow_finish_chunk() {
     let following = follow(
         Failing {
             message: format!("upstream rejected token {SECRET}"),
+            pages: std::sync::Mutex::new(0),
         },
         run(),
         FollowFrom::After(0),
-        FollowConfig::default(),
+        fail_config(),
     )
     .await
     .unwrap();
@@ -493,8 +525,15 @@ async fn mastra_source_failure_is_a_redacted_workflow_finish_chunk() {
     let text = String::from_utf8_lossy(&bytes).to_string();
     assert!(text.ends_with('\u{1e}'), "{text}");
     assert!(!text.contains(SECRET), "secret leaked: {text}");
-    let chunk = text.trim_end_matches('\u{1e}');
-    let parsed: serde_json::Value = serde_json::from_str(chunk).expect("chunk stays valid JSON");
+    let chunks: Vec<&str> = text
+        .split('\u{1e}')
+        .filter(|chunk| !chunk.is_empty())
+        .collect();
+    assert_eq!(chunks.len(), 2, "{text}");
+    let step: serde_json::Value = serde_json::from_str(chunks[0]).unwrap();
+    assert_eq!(step["type"], "workflow-step-output");
+    let parsed: serde_json::Value =
+        serde_json::from_str(chunks[1]).expect("chunk stays valid JSON");
     assert_eq!(parsed["type"], "workflow-finish");
     assert_eq!(parsed["payload"]["workflowStatus"], "failed");
     assert_eq!(parsed["payload"]["metadata"]["retryable"], true);
