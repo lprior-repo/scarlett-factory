@@ -11,6 +11,9 @@ mod structured;
 #[path = "browser/harness.rs"]
 mod harness;
 
+#[path = "browser/harness_p1.rs"]
+mod harness_p1;
+
 use ui_support::Support;
 
 pub(crate) const SECTION: &str = "section[aria-labelledby='native-run-heading']";

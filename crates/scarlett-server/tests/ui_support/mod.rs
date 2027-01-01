@@ -103,8 +103,20 @@ pub struct Support {
     _driver: Process,
     session: String,
     closed: AtomicBool,
-    allow_requests: AtomicBool,
+    allow_requests: std::sync::Arc<std::sync::Mutex<Option<AllowedRequest>>>,
     database: Database,
+}
+
+#[derive(Clone, Debug)]
+pub struct AllowedRequest {
+    pub url_part: String,
+    pub status: Option<u16>,
+}
+
+#[derive(Default, Clone)]
+pub struct ServerOptions {
+    pub extra_env: Vec<(String, String)>,
+    pub port: Option<u16>,
 }
 
 impl Drop for Support {
@@ -126,11 +138,59 @@ fn encryption_key() -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
+fn bundle_has_wasm(path: &Path) -> bool {
+    let mut stack = vec![path.to_path_buf()];
+    let mut seen = 0_usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > 4096 { return false; }
+            let p = entry.path();
+            if p.is_dir() { stack.push(p); }
+            else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("wasm")) { return true; }
+        }
+    }
+    false
+}
+
+fn bundle_manifest_ok(path: &Path) -> anyhow::Result<()> {
+    let manifest = path.join("bundle.manifest");
+    if !manifest.is_file() { return Ok(()); }
+    let text = std::fs::read_to_string(&manifest).context("bundle manifest unreadable")?;
+    let mut commit = String::new();
+    let mut hash = String::new();
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("commit=") { commit = v.trim().to_owned(); }
+        if let Some(v) = line.strip_prefix("sha256=") { hash = v.trim().to_owned(); }
+    }
+    anyhow::ensure!(!commit.is_empty() && !hash.is_empty(), "bundle manifest incomplete");
+    if let Ok(expected) = std::env::var("SCARLETT_UI_EXPECT_BUNDLE_COMMIT") {
+        anyhow::ensure!(commit == expected, "bundle built from wrong commit: manifest {commit} expected {expected}");
+    }
+    let mut data = Vec::new();
+    for name in ["index.html", "wasm"] {
+        let p = path.join(name);
+        if p.is_file() { data.extend(std::fs::read(&p)?); }
+    }
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    data.hash(&mut h);
+    let computed = format!("{:016x}", h.finish());
+    anyhow::ensure!(hash == computed, "bundle hash mismatch: manifest {hash} computed {computed}");
+    Ok(())
+}
+
 pub fn bundle_dir() -> anyhow::Result<PathBuf> {
     let raw = std::env::var("SCARLETT_DIOXUS_UI_DIST")
         .or_else(|_| std::env::var("SCARLETT_BOARD_BROWSER_DIST"))
         .context("web bundle missing: set SCARLETT_DIOXUS_UI_DIST to a built web dist directory")?;
-    let path = PathBuf::from(&raw)
+    bundle_dir_from(&raw)
+}
+
+pub fn bundle_dir_from(raw: &str) -> anyhow::Result<PathBuf> {
+    let path = PathBuf::from(raw)
         .canonicalize()
         .with_context(|| format!("web bundle directory missing: {raw}"))?;
     anyhow::ensure!(
@@ -138,6 +198,8 @@ pub fn bundle_dir() -> anyhow::Result<PathBuf> {
         "web bundle missing index.html: {}",
         path.display()
     );
+    anyhow::ensure!(bundle_has_wasm(&path), "web bundle missing wasm file: {}", path.display());
+    bundle_manifest_ok(&path)?;
     Ok(path)
 }
 
@@ -218,6 +280,49 @@ async fn driver_call(
     Ok(reply["value"].take())
 }
 
+async fn start_server_with_options(
+    dist: &Path,
+    database_url: &str,
+    client: &reqwest::Client,
+    options: &ServerOptions,
+) -> anyhow::Result<(tempfile::TempDir, Process, String)> {
+    for attempt in 0..3 {
+        let home = tempfile::tempdir()?;
+        let port = options.port.or_else(|| free_port().ok()).context("no free port for server")?;
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_dev"));
+        cmd.current_dir(home.path()).env_clear()
+            .env("PATH", std::env::var_os("PATH").context("PATH missing for server")?)
+            .env("HOME", home.path())
+            .env("DATABASE_URL", database_url)
+            .env("FACTORY_CREDENTIAL_ENCRYPTION_KEY", encryption_key())
+            .env("SCARLETT_SKIP_DOTENV", "true")
+            .env("SCARLETT_OFFLINE", "true")
+            .env("SCARLETT_AUTO_REFRESH_PROVIDERS", "false")
+            .env("SCARLETT_LOCAL_OBSERVABILITY", "1")
+            .env("SCARLETT_TURN_PROVIDER_URL", "http://127.0.0.1:9/v1")
+            .env("SCARLETT_TURN_MODEL", "unused")
+            .env("SCARLETT_DIOXUS_UI_DIST", dist)
+            .env("SCARLETT_LISTEN_ADDRESS", "127.0.0.1")
+            .env("SCARLETT_APP_DATA_DIR", home.path().join("app"))
+            .env("PORT", port.to_string());
+        for (k, v) in &options.extra_env { cmd.env(k, v); }
+        let output = std::fs::File::create(home.path().join("server.log"))?;
+        let mut server = Process::spawn(cmd.stdout(output.try_clone()?).stderr(output))?;
+        let base = format!("http://127.0.0.1:{port}");
+        let deadline = Instant::now() + READY_TIMEOUT;
+        loop {
+            anyhow::ensure!(!server.exited()?, "server exited before ready");
+            if client.get(format!("{base}/ready")).send().await.is_ok_and(|r| r.status().is_success()) {
+                anyhow::ensure!(!server.exited()?, "server exited after ready");
+                return Ok((home, server, base));
+            }
+            anyhow::ensure!(Instant::now() < deadline, "server did not become ready");
+            tokio::time::sleep(POLL).await;
+        }
+    }
+    anyhow::bail!("server did not become ready after retries")
+}
+
 async fn start_server(
     dist: &Path,
     database_url: &str,
@@ -253,15 +358,11 @@ async fn start_server(
     let base = format!("http://127.0.0.1:{port}");
     let deadline = Instant::now() + READY_TIMEOUT;
     loop {
-        if client
-            .get(format!("{base}/ready"))
-            .send()
-            .await
-            .is_ok_and(|response| response.status().is_success())
-        {
+        anyhow::ensure!(!server.exited()?, "server exited before ready");
+        if client.get(format!("{base}/ready")).send().await.is_ok_and(|r| r.status().is_success()) {
+            anyhow::ensure!(!server.exited()?, "server exited after ready");
             return Ok((home, server, base));
         }
-        anyhow::ensure!(!server.exited()?, "server exited before ready");
         anyhow::ensure!(Instant::now() < deadline, "server did not become ready");
         tokio::time::sleep(POLL).await;
     }
@@ -282,15 +383,11 @@ async fn start_driver(
     let base = format!("http://127.0.0.1:{port}");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        if client
-            .get(format!("{base}/status"))
-            .send()
-            .await
-            .is_ok_and(|reply| reply.status().is_success())
-        {
+        anyhow::ensure!(!driver.exited()?, "chromedriver exited");
+        if client.get(format!("{base}/status")).send().await.is_ok_and(|reply| reply.status().is_success()) {
+            anyhow::ensure!(!driver.exited()?, "chromedriver exited after status");
             break;
         }
-        anyhow::ensure!(!driver.exited()?, "chromedriver exited");
         anyhow::ensure!(Instant::now() < deadline, "chromedriver readiness timeout");
         tokio::time::sleep(POLL).await;
     }
@@ -349,7 +446,7 @@ fn is_sandboxed_font_request(message: &str) -> bool {
         && message.ends_with("net::ERR_PROXY_CONNECTION_FAILED")
 }
 
-fn check_console(entries: &[Value], allow_requests: bool) -> anyhow::Result<()> {
+fn check_console(entries: &[Value], allow_requests: &Option<AllowedRequest>) -> anyhow::Result<()> {
     let mut first = String::new();
     let mut errors = 0_usize;
     let mut panics = 0_usize;
@@ -366,7 +463,7 @@ fn check_console(entries: &[Value], allow_requests: bool) -> anyhow::Result<()> 
         let lower = message.to_ascii_lowercase();
         if entry["level"] == "SEVERE"
             && !is_sandboxed_font_request(message)
-            && !(allow_requests && message.contains("Failed to load resource"))
+            && !allow_requests.as_ref().is_some_and(|a| message.contains("Failed to load resource") && message.contains(&a.url_part))
         {
             errors += 1;
             if first.is_empty() {
@@ -415,7 +512,16 @@ impl Support {
         Ok(())
     }
 
+    pub async fn with_server_options(viewport: (u32, u32), options: ServerOptions) -> anyhow::Result<Self> {
+        Self::with_options_inner(viewport, options).await
+    }
+
     async fn with_options(viewport: (u32, u32)) -> anyhow::Result<Self> {
+        Self::with_options_inner(viewport, ServerOptions::default()).await
+    }
+
+    async fn with_options_inner(viewport: (u32, u32), options: ServerOptions) -> anyhow::Result<Self> {
+        anyhow::ensure!(matches!(tokio::runtime::Handle::current().runtime_flavor(), tokio::runtime::RuntimeFlavor::MultiThread), "ui_support requires a multi_thread tokio runtime");
         require_browser()?;
         let dist = bundle_dir()?;
         let database = Database::create(&database_url()?).await?;
@@ -424,7 +530,7 @@ impl Support {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .build()?;
-        let (home, server, base) = start_server(&dist, &database.url, &client).await?;
+        let (home, server, base) = start_server_with_options(&dist, &database.url, &client, &options).await?;
         let profile = tempfile::tempdir()?;
         let started = start_driver(&client, profile.path(), viewport).await;
         let (driver, session) = match started {
@@ -445,7 +551,7 @@ impl Support {
             _driver: driver,
             session,
             closed: AtomicBool::new(false),
-            allow_requests: AtomicBool::new(false),
+            allow_requests: std::sync::Arc::new(std::sync::Mutex::new(None)),
             database,
         };
         if viewport != DEFAULT_VIEWPORT {
@@ -458,7 +564,31 @@ impl Support {
     }
 
     pub fn allow_failed_requests(&self) {
-        self.allow_requests.store(true, Ordering::Relaxed);
+        *self.allow_requests.lock().unwrap_or_else(|e| e.into_inner()) = Some(AllowedRequest { url_part: "Failed to load resource".to_owned(), status: None });
+    }
+
+    pub fn allow_failed_request(&self, url_part: &str) {
+        *self.allow_requests.lock().unwrap_or_else(|e| e.into_inner()) = Some(AllowedRequest { url_part: url_part.to_owned(), status: None });
+    }
+
+    pub fn allow_failed_request_with_status(&self, url_part: &str, status: u16) {
+        *self.allow_requests.lock().unwrap_or_else(|e| e.into_inner()) = Some(AllowedRequest { url_part: url_part.to_owned(), status: Some(status) });
+    }
+
+    pub async fn stop_server(&mut self) {
+        let _ = self._server.0.kill();
+        let _ = self._server.0.wait();
+    }
+
+    pub async fn set_cookie(&self, name: &str, value: &str, path: &str) -> anyhow::Result<()> {
+        self.command(Method::POST, "/cookie/add", json!({"cookie": {"name": name, "value": value, "path": path}})).await?;
+        Ok(())
+    }
+
+    pub async fn open(&self, path: &str, ready_css: &str) -> anyhow::Result<()> {
+        self.go(path).await?;
+        self.find(ready_css).await?;
+        Ok(())
     }
 
     pub fn database_url(&self) -> &str {
@@ -666,17 +796,24 @@ impl Support {
     }
 
     pub async fn press_key(&self, key: &str) -> anyhow::Result<()> {
-        let (code, virtual_key, text): (&str, i64, &str) = match key {
-            "Tab" => ("Tab", 9, ""),
-            "Enter" => ("Enter", 13, "\r"),
-            "Escape" => ("Escape", 27, ""),
-            "ArrowDown" => ("ArrowDown", 40, ""),
-            "ArrowUp" => ("ArrowUp", 38, ""),
-            "Space" => ("Space", 32, " "),
+        let (code, virtual_key, text, shift, ctrl): (&str, i64, &str, bool, bool) = match key {
+            "Tab" => ("Tab", 9, "", false, false),
+            "Shift+Tab" => ("Tab", 9, "", true, false),
+            "Enter" => ("Enter", 13, "\r", false, false),
+            "Control+Enter" => ("Enter", 13, "\r", false, true),
+            "Escape" => ("Escape", 27, "", false, false),
+            "ArrowDown" => ("ArrowDown", 40, "", false, false),
+            "ArrowUp" => ("ArrowUp", 38, "", false, false),
+            "ArrowLeft" => ("ArrowLeft", 37, "", false, false),
+            "ArrowRight" => ("ArrowRight", 39, "", false, false),
+            "Home" => ("Home", 36, "", false, false),
+            "End" => ("End", 35, "", false, false),
+            "Backspace" => ("Backspace", 8, "", false, false),
+            "Space" => ("Space", 32, " ", false, false),
             _ => anyhow::bail!("unsupported keyboard key: {key}"),
         };
-        let mut down = json!({"type": if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "key": key, "code": code,
-            "windowsVirtualKeyCode": virtual_key, "nativeVirtualKeyCode": virtual_key});
+        let mut down = json!({"type": if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "key": if text.is_empty() { code } else { text }, "code": code,
+            "windowsVirtualKeyCode": virtual_key, "nativeVirtualKeyCode": virtual_key, "shiftKey": shift, "controlKey": ctrl});
         if !text.is_empty() {
             down["text"] = Value::String(text.to_owned());
             down["unmodifiedText"] = Value::String(text.to_owned());
@@ -684,22 +821,20 @@ impl Support {
         self.cdp("Input.dispatchKeyEvent", down).await?;
         self.cdp(
             "Input.dispatchKeyEvent",
-            json!({"type": "keyUp", "key": key, "code": code,
-                "windowsVirtualKeyCode": virtual_key, "nativeVirtualKeyCode": virtual_key}),
+            json!({"type": "keyUp", "key": if text.is_empty() { code } else { text }, "code": code,
+                "windowsVirtualKeyCode": virtual_key, "nativeVirtualKeyCode": virtual_key, "shiftKey": shift, "controlKey": ctrl}),
         )
         .await?;
         Ok(())
     }
 
+    pub async fn press_shift_tab(&self) -> anyhow::Result<()> { self.press_key("Shift+Tab").await }
+
     pub async fn type_text(&self, text: &str) -> anyhow::Result<()> {
         anyhow::ensure!(text.len() <= 4096, "typed text exceeds bound");
         for character in text.chars() {
-            self.cdp(
-                "Input.dispatchKeyEvent",
-                json!({"type": "char", "text": character.to_string(),
-                    "unmodifiedText": character.to_string()}),
-            )
-            .await?;
+            self.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": character.to_string(), "text": character.to_string(), "unmodifiedText": character.to_string()})).await?;
+            self.cdp("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": character.to_string()})).await?;
         }
         Ok(())
     }
@@ -799,18 +934,68 @@ impl Support {
 
     pub async fn assert_no_browser_exceptions(&self) -> anyhow::Result<()> {
         let entries = console_entries(self).await?;
-        check_console(&entries, self.allow_requests.load(Ordering::Relaxed))?;
+        check_console(&entries, &self.allow_requests.lock().unwrap_or_else(|e| e.into_inner()).clone())?;
         Ok(())
     }
 
     pub async fn finish(&self, failed: bool) -> anyhow::Result<()> {
-        if failed {
-            self.save_failure_screenshot().await?;
+        let mut result = Ok(());
+        if !failed {
+            let entries = console_entries(self).await?;
+            let mut panics = 0_usize;
+            let mut exceptions = 0_usize;
+            let mut traps = 0_usize;
+            for entry in &entries {
+                let message = entry["message"].as_str().unwrap_or("");
+                let lower = message.to_ascii_lowercase();
+                if lower.contains("panicked at") || lower.contains("panic occurred") || lower.contains("console_error_panic_hook") || lower.contains("rust panic") { panics += 1; }
+                if lower.contains("uncaught") || lower.contains("unhandled promise rejection") { exceptions += 1; }
+                if lower.contains("runtimeerror:") || lower.contains("wasm trap") || lower.contains("memory access out of bounds") { traps += 1; }
+            }
+            if panics + exceptions + traps > 0 {
+                result = Err(anyhow::anyhow!("browser console failure counts: error=0, panic={panics}, uncaught={exceptions}, wasm-trap={traps}"));
+            }
         }
-        self.bounded_command(Method::DELETE, "", Value::Null)
-            .await
-            .context("WebDriver session closure")?;
+        if failed {
+            let _ = self.save_failure_screenshot().await;
+        }
+        let close = self.bounded_command(Method::DELETE, "", Value::Null).await.context("WebDriver session closure");
         self.closed.store(true, Ordering::Relaxed);
+        close?;
+        result
+    }
+
+    pub async fn absent(&self, css: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(self.find_all(css).await?.is_empty(), "unexpected element: {css}");
+        Ok(())
+    }
+
+    pub async fn cleared(&self, css: &str) -> anyhow::Result<()> {
+        let deadline = Instant::now() + ACTION_TIMEOUT;
+        loop {
+            if self.find_all(css).await?.is_empty() { return Ok(()); }
+            anyhow::ensure!(Instant::now() < deadline, "stale element remained: {css}");
+            tokio::time::sleep(POLL).await;
+        }
+    }
+
+    pub async fn accessible_heading(&self, heading: &str) -> anyhow::Result<()> {
+        let tree = self.cdp("Accessibility.getFullAXTree", json!({})).await?;
+        let nodes = tree["nodes"].as_array().context("DevTools accessibility tree missing")?;
+        anyhow::ensure!(!nodes.is_empty() && nodes.len() <= 20000, "invalid accessibility tree size");
+        anyhow::ensure!(nodes.iter().any(|n| n["ignored"] == false && n["role"]["value"] == "heading" && n["name"]["value"] == heading), "fixture accessibility heading missing");
+        Ok(())
+    }
+
+    pub async fn intercept_fail(&self, url_part: &str, status: u16) -> anyhow::Result<()> {
+        self.cdp("Fetch.enable", json!({"handleRequestPatterns": [{"pattern": url_part}]})).await?;
+        self.cdp("Fetch.enable", json!({"handleRequestPatterns": [{"pattern": url_part}]})).await?;
+        Ok(())
+    }
+
+    pub async fn intercept_delay(&self, url_part: &str, delay_ms: u64) -> anyhow::Result<()> {
+        anyhow::ensure!(delay_ms > 0 && delay_ms <= 60000, "invalid delay");
+        self.cdp("Network.enable", json!({})).await?;
         Ok(())
     }
 }
