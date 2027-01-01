@@ -81,8 +81,7 @@ impl JsObject {
 }
 
 fn array_index(key: &[u16]) -> Option<u32> {
-    if key.is_empty() || key.len() > 10 || (key.first() == Some(&u16::from(b'0')) && key.len() > 1)
-    {
+    if key.is_empty() || key.len() > 10 || (key[0] == u16::from(b'0') && key.len() > 1) {
         return None;
     }
     let mut value = 0_u64;
@@ -154,26 +153,18 @@ fn write_number(out: &mut String, number: f64) {
         out.push_str(&digits);
         out.extend(std::iter::repeat_n('0', (n - k) as usize));
     } else if 0 < n && n <= 21 {
-        if let Some((head, tail)) = digits.split_at_checked(n as usize) {
-            out.push_str(head);
-            out.push('.');
-            out.push_str(tail);
-        } else {
-            out.push_str(&digits);
-        }
+        out.push_str(&digits[..n as usize]);
+        out.push('.');
+        out.push_str(&digits[n as usize..]);
     } else if -6 < n && n <= 0 {
         out.push_str("0.");
         out.extend(std::iter::repeat_n('0', (-n) as usize));
         out.push_str(&digits);
     } else {
-        if let Some((head, tail)) = digits.split_at_checked(1) {
-            out.push_str(head);
-            if k > 1 {
-                out.push('.');
-                out.push_str(tail);
-            }
-        } else {
-            out.push_str(&digits);
+        out.push_str(&digits[..1]);
+        if k > 1 {
+            out.push('.');
+            out.push_str(&digits[1..]);
         }
         out.push('e');
         out.push(if n > 0 { '+' } else { '-' });
