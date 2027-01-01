@@ -316,7 +316,7 @@ async fn mounted_responses_create_get_and_delete_use_the_production_router() -> 
     assert_eq!(status, StatusCode::NOT_FOUND, "{missing_get}");
     assert_eq!(
         missing_get,
-        json!({"error":format!("Stored response {RESPONSE_ID} was not found")})
+        json!({"error":{"code":"BRANCH_NOT_FOUND","message":"Thread branch was not found or is not accessible."}})
     );
     let (status, missing_delete) = send(
         &router,

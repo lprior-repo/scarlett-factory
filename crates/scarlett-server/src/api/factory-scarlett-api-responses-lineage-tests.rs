@@ -102,7 +102,7 @@ pub(super) async fn check_response_lineage(fixture: &Fixture) -> TestResult {
             })),
         )
         .await?;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
     assert_eq!(fixture.counts().await?, before_rejections);
     assert_eq!(response_count(fixture).await?, responses_before_rejections);
 
@@ -143,14 +143,14 @@ pub(super) async fn check_response_lineage(fixture: &Fixture) -> TestResult {
     let path = format!("{RESPONSES}/{root_id}");
     assert_eq!(
         fixture.send(Method::GET, &path, Some(OWNER), None).await?.0,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         fixture
             .send(Method::GET, &path, Some("other-resource"), None)
             .await?
             .0,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         fixture.send(Method::DELETE, &path, None, None).await?.0,
