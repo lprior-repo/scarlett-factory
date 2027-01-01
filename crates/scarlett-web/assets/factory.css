@@ -797,7 +797,13 @@ kbd { font: 500 .68rem/1.6 system-ui; padding-inline: .32rem; border-radius: .3r
 .attention-filters { position: relative; }
 .attention-filters summary { cursor: pointer; padding: 8px 12px; color: var(--accent); }
 .attention-kinds { display: grid; margin: 0; gap: 8px; padding: 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); }
-.attention-filters[open] .attention-kinds { position: absolute; z-index: 3; min-inline-size: 260px; }
+.attention-kinds { overflow-wrap: anywhere; }
+.attention-filters[open] .attention-kinds { position: absolute; inset-inline-start: 0; z-index: 3; inline-size: min(260px, calc(100vw - 2 * var(--lg))); max-inline-size: min(260px, calc(100vw - 2 * var(--lg))); }
+@media (max-width: 720px) {
+  .attention-toolbar { position: relative; }
+  .attention-filters { position: static; }
+  .attention-filters[open] .attention-kinds { inset-inline: 0; inset-block-start: calc(100% + 4px); inline-size: auto; min-inline-size: 0; max-inline-size: 100%; }
+}
 .attention-list { padding: 0; margin: 0; list-style: none; }
 .attention-item { display: grid; grid-template-columns: minmax(0,1fr) max-content; align-items: center; gap: 24px; border-bottom: 1px solid var(--rule); padding: 20px 0; }
 .attention-item header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{ErrorNotice, api};
+use crate::{api, shell::ErrorNotice};
 
 #[derive(Deserialize)]
 struct Accepted {
