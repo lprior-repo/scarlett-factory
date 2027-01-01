@@ -14,6 +14,7 @@ pub mod factory_review_verdict;
 pub mod js_json;
 pub mod js_value;
 pub mod locale_order;
+pub mod memory_api;
 pub mod memory_message_save;
 pub mod memory_message_write;
 pub mod memory_messages;
