@@ -4,9 +4,12 @@ use scarlett_flow::ids::ScopeId;
 
 fn admitted_graph() -> Graph {
     let mut start = Node::new("start");
+    start.fresh_workspace = true;
     start.groups = vec![Group::first(vec![EdgeId::new(0)])];
+    let mut finish = Node::new("finish");
+    finish.fresh_workspace = true;
     Graph {
-        nodes: vec![start, Node::new("finish")],
+        nodes: vec![start, finish],
         edges: vec![Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1))],
         scopes: vec![Scope {
             name: "root".to_owned(),
@@ -25,9 +28,11 @@ fn live_graph() -> Result<LiveGraph, Box<dyn std::error::Error>> {
 
 fn nested_growth() -> Growth {
     let mut child = Node::new("nested-child");
+    child.fresh_workspace = true;
     child.scope = ScopeId::new(1);
     child.groups = vec![Group::first(vec![EdgeId::new(2)])];
     let mut grandchild = Node::new("nested-grandchild");
+    grandchild.fresh_workspace = true;
     grandchild.scope = ScopeId::new(2);
     grandchild.groups = vec![Group::first(vec![EdgeId::new(3)])];
     Growth {
