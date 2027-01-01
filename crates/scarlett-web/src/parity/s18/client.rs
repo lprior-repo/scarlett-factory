@@ -1,5 +1,5 @@
 use super::types::*;
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{Deserialize, de::DeserializeOwned};
 use std::fmt::{self, Display};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -213,14 +213,14 @@ pub trait KnowledgeApi {
         request: &PageRequest,
     ) -> Result<KnowledgePageView, ClientError>;
     async fn graph(&self, key: &str, request: &GraphRequest)
-        -> Result<KnowledgeGraph, ClientError>;
+    -> Result<KnowledgeGraph, ClientError>;
     async fn link_counts(
         &self,
         key: &str,
         page_ids: &[String],
     ) -> Result<KnowledgeLinkCounts, ClientError>;
     async fn page_links(&self, key: &str, page_id: &str)
-        -> Result<KnowledgePageLinks, ClientError>;
+    -> Result<KnowledgePageLinks, ClientError>;
     async fn item_links(
         &self,
         key: &str,

@@ -1,5 +1,4 @@
 use super::client::{ActivityRequest, ClientError, PageRequest, SequenceRequest, TreeRequest};
-use super::graph::iso_from_local;
 use super::types::*;
 use super::url::{ExplorerUrl, ExplorerView};
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,7 +114,11 @@ impl SequenceState {
     }
 
     pub fn next_cursor(&self) -> Option<String> {
-        if self.pages.iter().any(|page| page.data.is_none()) {
+        if self
+            .pages
+            .iter()
+            .any(|page| page.loading || page.data.is_none())
+        {
             return None;
         }
         self.pages
@@ -124,10 +127,7 @@ impl SequenceState {
     }
 
     pub fn load_error(&self) -> Option<&ClientError> {
-        self.pages
-            .iter()
-            .find(|page| page.data.is_none())
-            .and_then(|page| page.error.as_ref())
+        self.pages.iter().find_map(|page| page.error.as_ref())
     }
 }
 
@@ -227,15 +227,61 @@ pub enum Work {
 impl Work {
     pub fn ticket_key(&self) -> String {
         match self {
-            Self::Page { page_id, .. } | Self::MoreNotes { page_id, .. } => {
-                format!("page:{page_id}")
+            Self::Page { key, page_id, .. } => format!("page:{key}:{page_id}"),
+            Self::MoreNotes { key, page_id, .. } => {
+                format!("more-notes:{key}:{page_id}")
             }
-            Self::LinkedPage { reference, .. } => format!("linked:{reference}"),
-            Self::Tree {
-                parent_id, cursor, ..
-            } => format!("tree:{parent_id:?}:{cursor:?}"),
-            Self::Sequence { index, .. } => format!("sequence:{index}"),
-            _ => format!("{:?}", self.kind()),
+            Self::LinkedPage { key, reference, .. } => format!("linked:{key}:{reference}"),
+            Self::Tree { key, parent_id, .. } => format!("tree:{key}:{parent_id:?}"),
+            Self::Sequence {
+                key,
+                page_id,
+                index,
+                request,
+            } => format!(
+                "sequence:{key}:{page_id}:{index}:{:?}",
+                (
+                    &request.item_id,
+                    &request.since,
+                    &request.until,
+                    &request.order,
+                    &request.types,
+                    request.untyped,
+                    request.include_deleted,
+                    &request.q,
+                    &request.cursor,
+                    request.limit,
+                )
+            ),
+            Self::FocusedItem {
+                key,
+                page_id,
+                item_id,
+            } => format!("focused:{key}:{page_id}:{item_id}"),
+            Self::TimelineItems {
+                key,
+                page_id,
+                request,
+                append,
+            } => format!(
+                "timeline-items:{key}:{page_id}:{append}:{:?}",
+                request.cursor
+            ),
+            Self::TimelineLinks {
+                key,
+                page_id,
+                item_ids,
+            } => format!("timeline-links:{key}:{page_id}:{item_ids:?}"),
+            Self::Activity { key, request } => {
+                format!("activity:{key}:{:?}", request.page_id)
+            }
+            Self::Search { key, query } => format!("search:{key}:{query}"),
+            Self::LinkCounts { key, batches } => {
+                format!("link-counts:{key}:{batches:?}")
+            }
+            Self::PageLinks { key, page_id } => format!("page-links:{key}:{page_id}"),
+            Self::Instances => "instances".to_owned(),
+            Self::Graph { key } => format!("graph:{key}"),
         }
     }
 
@@ -389,7 +435,8 @@ impl Controller {
 
     pub fn set_url(&mut self, url: ExplorerUrl) {
         let instance_changed = self.url.instance != url.instance;
-        let page_changed = self.url.page != url.page || self.url.item != url.item;
+        let page_changed = self.url.page != url.page;
+        let item_changed = self.url.item != url.item;
         self.generation += 1;
         self.url = url;
         if instance_changed {
@@ -403,6 +450,7 @@ impl Controller {
             self.timeline = TimelineState::default();
             self.link_counts = Remote::default();
             self.page_links = Remote::default();
+            self.linked_pages.clear();
             self.focus_history.clear();
         }
         if page_changed {
@@ -411,6 +459,9 @@ impl Controller {
             self.sequence.clear();
             self.timeline = TimelineState::default();
             self.page_links = Remote::default();
+            self.linked_pages.clear();
+        } else if item_changed {
+            self.sequence.focused = Remote::default();
         }
     }
 
@@ -458,6 +509,19 @@ impl Controller {
         ticket
     }
 
+    fn invalidate_sequence(&mut self, key: &str, page_id: &str) {
+        let prefix = format!("sequence:{key}:{page_id}:");
+        let keys = self
+            .tickets
+            .keys()
+            .filter(|ticket| ticket.starts_with(&prefix))
+            .cloned()
+            .collect::<Vec<_>>();
+        for ticket in keys {
+            self.next_ticket(&ticket);
+        }
+    }
+
     pub fn enqueue(&mut self, work: Work) -> Option<TicketedWork> {
         let ticket = self.next_ticket(&work.ticket_key());
         let accepted = match &work {
@@ -470,8 +534,11 @@ impl Controller {
                 true
             }
             Work::Tree {
-                parent_id, cursor, ..
-            } => {
+                key,
+                parent_id,
+                cursor,
+                ..
+            } if Some(key.as_str()) == self.selected_instance() => {
                 let level = self.tree.levels.entry(parent_id.clone()).or_default();
                 if cursor.is_some() {
                     level.loading = true;
@@ -484,18 +551,35 @@ impl Controller {
                 }
                 true
             }
-            Work::Page { page_id, .. } | Work::MoreNotes { page_id, .. }
-                if self.url.page.as_deref() == Some(page_id.as_str()) =>
+            Work::Page { key, page_id, .. }
+                if Some(key.as_str()) == self.selected_instance()
+                    && self.url.page.as_deref() == Some(page_id.as_str()) =>
             {
                 self.page.start();
                 true
             }
-            Work::Activity { .. } => {
-                self.activity.start();
+            Work::MoreNotes { key, page_id, .. }
+                if Some(key.as_str()) == self.selected_instance()
+                    && self.url.page.as_deref() == Some(page_id.as_str()) =>
+            {
+                self.page.loading = true;
+                self.page.error = None;
                 true
             }
-            Work::Search { query, .. } => {
-                if query.trim().chars().count() >= MIN_SEARCH_LENGTH && query == &self.search_query
+            Work::Activity { key, request } => {
+                if Some(key.as_str()) != self.selected_instance()
+                    || request.page_id.as_deref() != self.url.page.as_deref()
+                {
+                    false
+                } else {
+                    self.activity.start();
+                    true
+                }
+            }
+            Work::Search { key, query } => {
+                if Some(key.as_str()) == self.selected_instance()
+                    && query.trim().chars().count() >= MIN_SEARCH_LENGTH
+                    && query == &self.search_query
                 {
                     self.search.start();
                     true
@@ -503,25 +587,40 @@ impl Controller {
                     false
                 }
             }
-            Work::Sequence { index, .. } => {
-                if *index < self.sequence.pages.len() {
-                    self.sequence.pages[*index].start();
-                    true
-                } else {
-                    false
+            Work::Sequence {
+                key,
+                page_id,
+                index,
+                ..
+            } if Some(key.as_str()) == self.selected_instance()
+                && self.url.page.as_deref() == Some(page_id.as_str()) =>
+            {
+                if *index > self.sequence.pages.len() {
+                    return None;
                 }
+                if *index == self.sequence.pages.len() {
+                    self.sequence.pages.push(Remote::default());
+                }
+                self.sequence.pages[*index].start();
+                true
             }
-            Work::FocusedItem { item_id, .. } => {
-                if self.url.item.as_deref() == Some(item_id.as_str()) {
-                    self.sequence.focused.start();
-                    true
-                } else {
-                    false
-                }
+            Work::FocusedItem {
+                key,
+                page_id,
+                item_id,
+            } if Some(key.as_str()) == self.selected_instance()
+                && self.url.page.as_deref() == Some(page_id.as_str())
+                && self.url.item.as_deref() == Some(item_id.as_str()) =>
+            {
+                self.sequence.focused.start();
+                true
             }
             Work::TimelineItems {
-                page_id, append, ..
-            } => {
+                key,
+                page_id,
+                append,
+                ..
+            } if Some(key.as_str()) == self.selected_instance() => {
                 if *append && self.timeline.items.data.is_none() {
                     false
                 } else if self.timeline.page_id.as_deref() == Some(page_id.as_str()) {
@@ -531,7 +630,9 @@ impl Controller {
                     false
                 }
             }
-            Work::TimelineLinks { page_id, .. } => {
+            Work::TimelineLinks { key, page_id, .. }
+                if Some(key.as_str()) == self.selected_instance() =>
+            {
                 if self.timeline.page_id.as_deref() == Some(page_id.as_str()) {
                     self.timeline.links.start();
                     true
@@ -539,19 +640,20 @@ impl Controller {
                     false
                 }
             }
-            Work::LinkCounts { .. } => {
+            Work::LinkCounts { key, .. } if Some(key.as_str()) == self.selected_instance() => {
                 self.link_counts.start();
                 true
             }
-            Work::PageLinks { page_id, .. } => {
-                if self.url.page.as_deref() == Some(page_id.as_str()) {
-                    self.page_links.start();
-                    true
-                } else {
-                    false
-                }
+            Work::PageLinks { key, page_id, .. }
+                if Some(key.as_str()) == self.selected_instance()
+                    && self.url.page.as_deref() == Some(page_id.as_str()) =>
+            {
+                self.page_links.start();
+                true
             }
-            Work::LinkedPage { reference, .. } => {
+            Work::LinkedPage { key, reference, .. }
+                if Some(key.as_str()) == self.selected_instance() =>
+            {
                 self.linked_pages
                     .entry(reference.clone())
                     .or_default()
@@ -635,12 +737,37 @@ impl Controller {
             WorkResult::Activity(result) => self.activity.finish(result),
             WorkResult::Search(result) => self.search.finish(result),
             WorkResult::Sequence { index, result } => {
+                let Work::Sequence { page_id, .. } = &ticketed.work else {
+                    return false;
+                };
+                if self.url.page.as_deref() != Some(page_id.as_str()) {
+                    return false;
+                }
                 if let Some(page) = self.sequence.pages.get_mut(index) {
                     page.finish(result);
                 }
             }
-            WorkResult::FocusedItem(result) => self.sequence.focused.finish(result),
+            WorkResult::FocusedItem(result) => {
+                let Work::FocusedItem {
+                    page_id, item_id, ..
+                } = &ticketed.work
+                else {
+                    return false;
+                };
+                if self.url.page.as_deref() != Some(page_id.as_str())
+                    || self.url.item.as_deref() != Some(item_id.as_str())
+                {
+                    return false;
+                }
+                self.sequence.focused.finish(result);
+            }
             WorkResult::TimelineItems { append, result } => {
+                let Work::TimelineItems { page_id, .. } = &ticketed.work else {
+                    return false;
+                };
+                if self.timeline.page_id.as_deref() != Some(page_id.as_str()) {
+                    return false;
+                }
                 if append {
                     self.timeline.items.loading = false;
                     match result {
@@ -659,7 +786,15 @@ impl Controller {
                     self.timeline.items.finish(result);
                 }
             }
-            WorkResult::TimelineLinks(result) => self.timeline.links.finish(result),
+            WorkResult::TimelineLinks(result) => {
+                let Work::TimelineLinks { page_id, .. } = &ticketed.work else {
+                    return false;
+                };
+                if self.timeline.page_id.as_deref() != Some(page_id.as_str()) {
+                    return false;
+                }
+                self.timeline.links.finish(result);
+            }
             WorkResult::LinkCounts(results) => {
                 self.link_counts.loading = false;
                 let mut merged = KnowledgeLinkCounts::default();
@@ -716,10 +851,10 @@ pub fn sequence_request(
     }
     if !position {
         if !filters.from.trim().is_empty() {
-            request.since = iso_from_local(&filters.from);
+            request.since = Some(local_datetime_to_utc(&filters.from));
         }
         if !filters.to.trim().is_empty() {
-            request.until = iso_from_local(&filters.to);
+            request.until = Some(local_datetime_to_utc(&filters.to));
         }
     }
     match &filters.type_filter {
@@ -731,6 +866,34 @@ pub fn sequence_request(
         request.q = Some(filters.query.clone());
     }
     request
+}
+
+pub fn local_datetime_to_utc(value: &str) -> String {
+    let Some((date, time)) = value.split_once('T') else {
+        return value.to_owned();
+    };
+    let mut parts = date.split('-');
+    let (Some(year), Some(month), Some(day), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return value.to_owned();
+    };
+    if year.len() != 4
+        || month.len() != 2
+        || day.len() != 2
+        || !year.bytes().all(|byte| byte.is_ascii_digit())
+        || !month.bytes().all(|byte| byte.is_ascii_digit())
+        || !day.bytes().all(|byte| byte.is_ascii_digit())
+        || !time.split_once(':').is_some_and(|(hour, minute)| {
+            hour.len() == 2
+                && minute.len() == 2
+                && hour.bytes().all(|byte| byte.is_ascii_digit())
+                && minute.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    {
+        return value.to_owned();
+    }
+    format!("{value}:00Z")
 }
 
 pub fn focus_request(item_id: String) -> SequenceRequest {
@@ -753,21 +916,11 @@ pub fn timeline_item_ids(items: &KnowledgeSequenceResponse) -> Vec<String> {
     items.items.iter().map(|item| item.id.clone()).collect()
 }
 
-pub fn initial_work(url: &ExplorerUrl) -> Vec<Work> {
-    let mut work = vec![Work::Instances];
-    if let Some(key) = &url.instance {
-        work.push(Work::Graph { key: key.clone() });
-        work.push(Work::Tree {
-            key: key.clone(),
-            parent_id: None,
-            cursor: None,
-            request: TreeRequest::default(),
-        });
-    }
-    work
+pub fn initial_work(_url: &ExplorerUrl) -> Vec<Work> {
+    vec![Work::Instances]
 }
 
-pub fn instance_work(controller: &Controller) -> Vec<Work> {
+pub fn navigation_work(controller: &Controller) -> Vec<Work> {
     let Some(key) = controller.selected_instance().map(str::to_owned) else {
         return Vec::new();
     };
@@ -781,78 +934,83 @@ pub fn instance_work(controller: &Controller) -> Vec<Work> {
         },
     ];
     if let Some(page_id) = &controller.url.page {
-        work.extend(page_work(
-            &key,
-            page_id,
-            controller.url.item.as_deref(),
-            controller.url.effective_view(),
-            &controller.filters,
-            false,
-        ));
+        work.push(Work::Page {
+            key,
+            page_id: page_id.clone(),
+            request: PageRequest::default(),
+        });
     }
     work
 }
 
-pub fn page_work(
-    key: &str,
-    page_id: &str,
-    item_id: Option<&str>,
-    view: ExplorerView,
-    filters: &SequenceFilters,
-    position: bool,
-) -> Vec<Work> {
-    let mut work = vec![
-        Work::Page {
-            key: key.to_owned(),
-            page_id: page_id.to_owned(),
-            request: PageRequest::default(),
-        },
-        Work::Activity {
-            key: key.to_owned(),
+pub fn page_work(controller: &mut Controller) -> Vec<TicketedWork> {
+    let Some(key) = controller.selected_instance().map(str::to_owned) else {
+        return Vec::new();
+    };
+    let Some(page_id) = controller.url.page.clone() else {
+        return Vec::new();
+    };
+    let Some(view) = controller.page.data.as_ref() else {
+        return Vec::new();
+    };
+    if view.page.id != page_id || controller.url.effective_view() != ExplorerView::Page {
+        return Vec::new();
+    }
+    let mut work = Vec::new();
+    if controller.activity.data.is_none() && !controller.activity.loading {
+        if let Some(ticketed) = controller.enqueue(Work::Activity {
+            key: key.clone(),
             request: ActivityRequest {
-                page_id: Some(page_id.to_owned()),
+                page_id: Some(page_id.clone()),
                 ..ActivityRequest::default()
             },
-        },
-        Work::PageLinks {
-            key: key.to_owned(),
-            page_id: page_id.to_owned(),
-        },
-    ];
-    if view == ExplorerView::Page {
-        work.push(Work::Sequence {
-            key: key.to_owned(),
-            page_id: page_id.to_owned(),
+        }) {
+            work.push(ticketed);
+        }
+    }
+    if controller.page_links.data.is_none() && !controller.page_links.loading {
+        if let Some(ticketed) = controller.enqueue(Work::PageLinks {
+            key: key.clone(),
+            page_id: page_id.clone(),
+        }) {
+            work.push(ticketed);
+        }
+    }
+    let info = view.sequence.as_ref();
+    let position = info.is_some_and(|sequence| sequence.order_by == SequenceOrder::Position);
+    if info.is_some() && controller.sequence.pages.is_empty() {
+        let request = sequence_request(&controller.filters, None, position);
+        if let Some(ticketed) = controller.enqueue(Work::Sequence {
+            key: key.clone(),
+            page_id: page_id.clone(),
             index: 0,
-            request: sequence_request(filters, None, position),
-        });
+            request,
+        }) {
+            work.push(ticketed);
+        }
     }
-    if let Some(item_id) = item_id {
-        work.push(Work::FocusedItem {
-            key: key.to_owned(),
-            page_id: page_id.to_owned(),
-            item_id: item_id.to_owned(),
-        });
-    }
+    work.extend(linked_page_work(controller));
+    work.extend(focused_item_work(controller));
     work
 }
 
 pub fn set_search_query(controller: &mut Controller, query: &str) -> Option<TicketedWork> {
-    controller.search_query = query.to_owned();
     let trimmed = query.trim();
     if trimmed.chars().count() < MIN_SEARCH_LENGTH {
+        let previous = Work::Search {
+            key: controller
+                .selected_instance()
+                .unwrap_or_default()
+                .to_owned(),
+            query: controller.search_query.clone(),
+        }
+        .ticket_key();
+        controller.next_ticket(&previous);
         controller.search = Remote::default();
         controller.search_query.clear();
-        controller.tickets.insert(
-            Work::Search {
-                key: String::new(),
-                query: String::new(),
-            }
-            .ticket_key(),
-            controller.next_ticket("Search"),
-        );
         return None;
     }
+    controller.search_query = query.to_owned();
     let key = controller.selected_instance()?.to_owned();
     controller.enqueue(Work::Search {
         key,
@@ -876,16 +1034,16 @@ pub fn toggle_tree(controller: &mut Controller, page_id: &str) -> Option<Tickete
     })
 }
 
-pub fn more_tree(controller: &mut Controller, parent_id: &str) -> Option<TicketedWork> {
-    let level = controller.tree.levels.get(&Some(parent_id.to_owned()))?;
+pub fn more_tree(controller: &mut Controller, parent_id: Option<&str>) -> Option<TicketedWork> {
+    let level = controller.tree.levels.get(&parent_id.map(str::to_owned))?;
     let cursor = level.next_cursor.clone()?;
     let key = controller.selected_instance()?.to_owned();
     controller.enqueue(Work::Tree {
         key,
-        parent_id: Some(parent_id.to_owned()),
+        parent_id: parent_id.map(str::to_owned),
         cursor: Some(cursor.clone()),
         request: TreeRequest {
-            parent_id: Some(parent_id.to_owned()),
+            parent_id: parent_id.map(str::to_owned),
             cursor: Some(cursor),
             ..TreeRequest::default()
         },
@@ -910,6 +1068,7 @@ pub fn more_notes(controller: &mut Controller) -> Option<TicketedWork> {
 pub fn apply_filters(controller: &mut Controller, position: bool) -> Option<TicketedWork> {
     let key = controller.selected_instance()?.to_owned();
     let page_id = controller.url.page.clone()?;
+    controller.invalidate_sequence(&key, &page_id);
     controller.sequence.clear();
     controller.sequence.pages.push(Remote::default());
     let request = sequence_request(&controller.filters, None, position);
@@ -926,15 +1085,15 @@ pub fn more_sequence(controller: &mut Controller, position: bool) -> Option<Tick
     let index = controller.sequence.pages.len();
     let key = controller.selected_instance()?.to_owned();
     let page_id = controller.url.page.clone()?;
-    controller.sequence.pages.push(Remote::default());
-    controller.sequence.cursors.push(cursor.clone());
-    let request = sequence_request(&controller.filters, Some(cursor), position);
-    controller.enqueue(Work::Sequence {
+    let request = sequence_request(&controller.filters, Some(cursor.clone()), position);
+    let ticketed = controller.enqueue(Work::Sequence {
         key,
         page_id,
         index,
         request,
-    })
+    })?;
+    controller.sequence.cursors.push(cursor);
+    Some(ticketed)
 }
 
 pub fn focus_item(controller: &mut Controller, item_id: &str) -> Option<TicketedWork> {
@@ -962,9 +1121,22 @@ pub fn clear_focus(controller: &mut Controller) {
 }
 
 pub fn ensure_timeline(controller: &mut Controller) -> Option<TicketedWork> {
+    if controller.page.loading {
+        return None;
+    }
     let page_id = controller.url.page.clone()?;
+    let sequence = controller
+        .page
+        .data
+        .as_ref()
+        .and_then(|view| view.page.sequence.as_ref())?;
+    if controller.page.data.as_ref()?.page.id != page_id
+        || sequence.order_by != SequenceOrder::Timeline
+    {
+        return None;
+    }
     if controller.timeline.page_id.as_deref() == Some(page_id.as_str())
-        && controller.timeline.items.data.is_some()
+        && (controller.timeline.items.data.is_some() || controller.timeline.items.loading)
     {
         return None;
     }
@@ -1022,7 +1194,7 @@ pub fn live_message(controller: &mut Controller, key: &str, event: &str) {
 }
 
 pub fn refresh_work(controller: &Controller) -> Vec<Work> {
-    instance_work(controller)
+    navigation_work(controller)
 }
 
 pub fn live_error(controller: &mut Controller, error: ClientError) {
@@ -1107,7 +1279,7 @@ pub fn linked_page_work(controller: &mut Controller) -> Vec<TicketedWork> {
         if controller
             .linked_pages
             .get(&reference)
-            .is_some_and(|remote| remote.data.is_some() || remote.loading)
+            .is_some_and(|remote| remote.data.is_some() || remote.loading || remote.error.is_some())
         {
             continue;
         }
@@ -1130,7 +1302,11 @@ pub fn focused_outside_list(controller: &Controller) -> bool {
 }
 
 pub fn focused_item_work(controller: &mut Controller) -> Option<TicketedWork> {
-    if !focused_outside_list(controller) {
+    if !focused_outside_list(controller)
+        || controller.sequence.focused.loading
+        || controller.sequence.focused.data.is_some()
+        || controller.sequence.focused.error.is_some()
+    {
         return None;
     }
     let item_id = controller.url.item.clone()?;
@@ -1144,6 +1320,9 @@ pub fn focused_item_work(controller: &mut Controller) -> Option<TicketedWork> {
 }
 
 pub fn more_timeline(controller: &mut Controller) -> Option<TicketedWork> {
+    if controller.timeline.items.loading {
+        return None;
+    }
     let cursor = controller
         .timeline
         .items
@@ -1186,15 +1365,19 @@ pub fn reanchor_sequence(controller: &mut Controller, position: bool) -> Vec<Tic
             None => {
                 controller.sequence.cursors.truncate(index);
                 controller.sequence.pages.truncate(index + 1);
+                break;
             }
         }
-        let cursor = controller.sequence.cursors.get(index).cloned();
-        let Some(cursor) = cursor else { break };
+        let cursor = controller.sequence.cursors[index].clone();
+        let next_index = index + 1;
+        if next_index == controller.sequence.pages.len() {
+            controller.sequence.pages.push(Remote::default());
+        }
         let request = sequence_request(&controller.filters, Some(cursor), position);
         if let Some(ticketed) = controller.enqueue(Work::Sequence {
             key: key.clone(),
             page_id: page_id.clone(),
-            index: index + 1,
+            index: next_index,
             request,
         }) {
             work.push(ticketed);
@@ -1321,6 +1504,20 @@ mod tests {
             .map(|item| item.id.as_str())
             .collect::<Vec<_>>();
         assert_eq!(ids, vec!["a"]);
+        assert_eq!(controller.sequence.next_cursor(), None);
+    }
+
+    #[test]
+    fn sequence_next_cursor_waits_for_loading_pages() {
+        let mut controller = controller_with_instance();
+        controller.sequence.pages = vec![
+            Remote {
+                data: Some(sequence_page(vec![], Some("c1".to_owned()))),
+                loading: true,
+                error: None,
+            },
+            Remote::default(),
+        ];
         assert_eq!(controller.sequence.next_cursor(), None);
     }
 
@@ -1792,9 +1989,21 @@ mod tests {
     }
 
     #[test]
-    fn ensure_timeline_is_idempotent() {
+    fn ensure_timeline_requires_a_loaded_timeline_page() {
         let mut controller = controller_with_instance();
         controller.url.page = Some("p1".to_owned());
+        assert!(ensure_timeline(&mut controller).is_none());
+        controller.page.data = Some(KnowledgePageView {
+            page: KnowledgePage {
+                id: "p1".to_owned(),
+                sequence: Some(PageSequence {
+                    order_by: SequenceOrder::Timeline,
+                    item_count: None,
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
         let first = ensure_timeline(&mut controller);
         assert!(first.is_some());
         controller.timeline.items.data = Some(sequence_page(vec![], None));
@@ -1859,6 +2068,22 @@ mod tests {
     }
 
     #[test]
+    fn changing_filters_invalidates_old_sequence_tickets() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        let ticketed = controller
+            .enqueue(Work::Sequence {
+                key: "main".to_owned(),
+                page_id: "p1".to_owned(),
+                index: 0,
+                request: SequenceRequest::default(),
+            })
+            .unwrap();
+        apply_filters(&mut controller, false);
+        assert!(!controller.is_current(&ticketed));
+    }
+
+    #[test]
     fn search_query_below_minimum_clears_results() {
         let mut controller = controller_with_instance();
         controller.search.data = Some(KnowledgeSearchResults::default());
@@ -1870,32 +2095,66 @@ mod tests {
     }
 
     #[test]
-    fn page_work_includes_sequence_only_in_page_view() {
-        let filters = SequenceFilters::default();
-        let work = page_work("main", "p1", None, ExplorerView::Graph, &filters, false);
-        assert!(!work
+    fn page_work_waits_for_page_order_before_loading_items() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.url.view = Some(ExplorerView::Page);
+        assert!(page_work(&mut controller).is_empty());
+        controller.page.data = Some(KnowledgePageView {
+            page: KnowledgePage {
+                id: "p1".to_owned(),
+                sequence: Some(PageSequence {
+                    order_by: SequenceOrder::Position,
+                    item_count: None,
+                }),
+                ..Default::default()
+            },
+            sequence: Some(PageSequenceInfo {
+                order_by: SequenceOrder::Position,
+                item_schema: None,
+            }),
+            ..Default::default()
+        });
+        let work = page_work(&mut controller);
+        let sequence = work
             .iter()
-            .any(|item| matches!(item, Work::Sequence { .. })));
-        let work = page_work("main", "p1", None, ExplorerView::Page, &filters, false);
-        assert!(work
-            .iter()
-            .any(|item| matches!(item, Work::Sequence { .. })));
+            .find(|ticketed| matches!(ticketed.work, Work::Sequence { .. }))
+            .unwrap();
+        let Work::Sequence { request, .. } = &sequence.work else {
+            unreachable!()
+        };
+        assert_eq!(request.order, None);
+        assert!(
+            work.iter()
+                .any(|ticketed| matches!(ticketed.work, Work::Activity { .. }))
+        );
+        assert!(
+            work.iter()
+                .any(|ticketed| matches!(ticketed.work, Work::PageLinks { .. }))
+        );
+    }
+
+    #[test]
+    fn local_datetime_values_are_sent_as_utc() {
+        assert_eq!(
+            local_datetime_to_utc("2027-01-01T12:30"),
+            "2027-01-01T12:30:00Z"
+        );
+        assert_eq!(local_datetime_to_utc("invalid"), "invalid");
     }
 
     #[test]
     fn page_work_includes_focused_item_when_item_selected() {
-        let filters = SequenceFilters::default();
-        let work = page_work(
-            "main",
-            "p1",
-            Some("i1"),
-            ExplorerView::Page,
-            &filters,
-            false,
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.url.item = Some("i1".to_owned());
+        controller.url.view = Some(ExplorerView::Page);
+        controller.page.data = Some(page_view("p1"));
+        let work = page_work(&mut controller);
+        assert!(
+            work.iter()
+                .any(|item| matches!(item.work, Work::FocusedItem { .. }))
         );
-        assert!(work
-            .iter()
-            .any(|item| matches!(item, Work::FocusedItem { .. })));
     }
 
     #[test]
@@ -1956,16 +2215,72 @@ mod tests {
     }
 
     #[test]
-    fn initial_work_loads_instances_and_selected_instance_data() {
+    fn root_tree_pagination_uses_the_root_level() {
+        let mut controller = controller_with_instance();
+        controller.tree.levels.insert(
+            None,
+            TreeLevel {
+                next_cursor: Some("root-cursor".to_owned()),
+                ..Default::default()
+            },
+        );
+        let ticketed = more_tree(&mut controller, None).unwrap();
+        match ticketed.work {
+            Work::Tree {
+                parent_id,
+                cursor,
+                request,
+                ..
+            } => {
+                assert_eq!(parent_id, None);
+                assert_eq!(cursor.as_deref(), Some("root-cursor"));
+                assert_eq!(request.parent_id, None);
+                assert_eq!(request.cursor.as_deref(), Some("root-cursor"));
+            }
+            other => panic!("unexpected work: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn more_notes_does_not_clear_the_loaded_page() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.page.data = Some(page_view("p1"));
+        let ticketed = controller
+            .enqueue(Work::MoreNotes {
+                key: "main".to_owned(),
+                page_id: "p1".to_owned(),
+                request: PageRequest::default(),
+            })
+            .unwrap();
+        assert!(controller.page.data.is_some());
+        assert!(controller.page.loading);
+        assert!(controller.is_current(&ticketed));
+    }
+
+    #[test]
+    fn changing_items_preserves_the_timeline() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.timeline.page_id = Some("p1".to_owned());
+        controller.set_url(ExplorerUrl {
+            instance: Some("main".to_owned()),
+            page: Some("p1".to_owned()),
+            item: Some("i1".to_owned()),
+            view: Some(ExplorerView::Graph),
+        });
+        assert_eq!(controller.timeline.page_id.as_deref(), Some("p1"));
+    }
+
+    #[test]
+    fn initial_work_waits_for_instances_before_selecting_data() {
         let url = ExplorerUrl {
             instance: Some("main".to_owned()),
             ..Default::default()
         };
         let work = initial_work(&url);
-        assert_eq!(work.len(), 3);
+        assert_eq!(work.len(), 1);
         assert!(matches!(work[0], Work::Instances));
-        assert!(matches!(work[1], Work::Graph { .. }));
-        assert!(matches!(work[2], Work::Tree { .. }));
     }
 
     #[test]

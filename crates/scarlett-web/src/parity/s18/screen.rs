@@ -5,20 +5,19 @@ use dioxus::prelude::*;
 use futures::channel::oneshot;
 use gloo_net::http::Request;
 use js_sys::{Reflect, Uint8Array};
-use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortController, ReadableStreamDefaultReader};
 
-use super::client::{execute, push_sse_text, status_error, ClientError, HttpKnowledgeClient};
+use super::client::{ClientError, HttpKnowledgeClient, execute, push_sse_text, status_error};
 use super::controller::{
-    apply_filters, clear_focus, ensure_timeline, focus_item, focused_item_work, initial_work,
-    instance_work, link_counts_work, linked_page_work, live_error, live_message, more_notes,
-    more_sequence, more_timeline, more_tree, polling, reanchor_sequence, refresh_work,
-    set_search_query, timeline_links_work, toggle_tree, Controller, LiveState, TicketedWork, Work,
-    WorkKind,
+    Controller, LiveState, TicketedWork, Work, WorkKind, apply_filters, clear_focus,
+    ensure_timeline, focus_item, initial_work, link_counts_work, linked_page_work, live_error, live_message,
+    more_notes, more_sequence, more_timeline, more_tree, navigation_work, page_work, polling,
+    refresh_work, set_search_query, timeline_links_work, toggle_tree,
 };
 use super::graph::{self, visible_links};
-use super::refs::{render_body, BodySegment, KnowledgeRefIndex};
+use super::refs::{BodySegment, KnowledgeRefIndex, render_body};
 use super::types::*;
 use super::url::{ExplorerUrl, ExplorerView};
 
@@ -29,16 +28,15 @@ const SEARCH_DEBOUNCE_MS: i32 = 350;
 
 fn sleep(milliseconds: i32) -> impl std::future::Future<Output = ()> {
     let (sender, receiver) = oneshot::channel();
-    let callback = Closure::once(move || {
+    let callback = Closure::once_into_js(move || {
         let _ = sender.send(());
     });
     if let Some(window) = web_sys::window() {
         let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-            callback.as_ref().unchecked_ref(),
+            callback.unchecked_ref(),
             milliseconds,
         );
     }
-    callback.forget();
     async move {
         let _ = receiver.await;
     }
@@ -59,6 +57,7 @@ struct Dispatch {
     search_input: Signal<String>,
     search_generation: Signal<u64>,
     stream_generation: Signal<u64>,
+    poll_generation: Signal<u64>,
     visible: Signal<bool>,
 }
 
@@ -68,70 +67,62 @@ impl Dispatch {
     }
 
     fn send_ticketed(&self, ticketed: TicketedWork) {
-        let state = self.state;
-        let client = self.client.peek().clone();
-        let kind = ticketed.work.kind();
+        let dispatch = self.clone();
         spawn(async move {
-            let result = execute(&client, &ticketed.work).await;
-            let applied = {
-                let mut controller = state.write();
-                controller.apply(&ticketed, result)
-            };
-            if !applied {
-                return;
-            }
-            let follow_ups = {
-                let mut controller = state.write();
-                match kind {
-                    WorkKind::Instances => instance_work(&controller)
-                        .into_iter()
-                        .filter_map(|work| controller.enqueue(work))
-                        .collect::<Vec<_>>(),
-                    WorkKind::Graph => {
-                        let mut work = Vec::new();
-                        if controller.show_link_counts {
-                            work.extend(link_counts_work(&mut controller));
-                        }
-                        work.extend(linked_page_work(&mut controller));
-                        work
-                    }
-                    WorkKind::Page | WorkKind::Sequence | WorkKind::FocusedItem => {
-                        let mut work = linked_page_work(&mut controller);
-                        work.extend(focused_item_work(&mut controller));
-                        work
-                    }
-                    WorkKind::TimelineItems => {
-                        timeline_links_work(&mut controller).into_iter().collect()
-                    }
-                    _ => Vec::new(),
-                }
-            };
-            for follow_up in follow_ups {
-                let client = client.clone();
-                let follow_kind = follow_up.work.kind();
-                spawn(async move {
-                    let result = execute(&client, &follow_up.work).await;
-                    {
-                        let mut controller = state.write();
-                        controller.apply(&follow_up, result);
-                    }
-                    if follow_kind == WorkKind::TimelineItems {
-                        let next = {
-                            let mut controller = state.write();
-                            timeline_links_work(&mut controller)
-                        };
-                        if let Some(next) = next {
-                            let client = client.clone();
-                            spawn(async move {
-                                let result = execute(&client, &next.work).await;
-                                let mut controller = state.write();
-                                controller.apply(&next, result);
-                            });
-                        }
-                    }
-                });
-            }
+            dispatch.deliver(ticketed).await;
         });
+    }
+
+    async fn deliver(&self, ticketed: TicketedWork) {
+        let client = self.client.peek().clone();
+        let result = execute(&client, &ticketed.work).await;
+        let (applied, follow_ups) = {
+            let mut controller = self.state.write();
+            let applied = controller.apply(&ticketed, result);
+            let follow_ups = if applied {
+                self.follow_ups(&mut controller, ticketed.work.kind())
+            } else {
+                Vec::new()
+            };
+            (applied, follow_ups)
+        };
+        if !applied {
+            return;
+        }
+        self.revision.set(self.revision.peek().wrapping_add(1));
+        for follow_up in follow_ups {
+            Box::pin(self.deliver(follow_up)).await;
+        }
+    }
+
+    fn follow_ups(&self, controller: &mut Controller, kind: WorkKind) -> Vec<TicketedWork> {
+        match kind {
+            WorkKind::Instances => navigation_work(controller)
+                .into_iter()
+                .filter_map(|work| controller.enqueue(work))
+                .collect(),
+            WorkKind::Graph => {
+                let mut work = Vec::new();
+                if controller.show_link_counts {
+                    work.extend(link_counts_work(controller));
+                }
+                work
+            }
+            WorkKind::Page => page_work(controller),
+            WorkKind::Sequence | WorkKind::FocusedItem => {
+                let mut work = linked_page_work(controller);
+                work.extend(super::controller::focused_item_work(controller));
+                work
+            }
+            WorkKind::TimelineItems => {
+                let mut work = timeline_links_work(controller)
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                work.extend(super::controller::linked_page_work(controller));
+                work
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn send(&self, work: Work) {
@@ -157,30 +148,38 @@ impl Dispatch {
     }
 
     fn select_instance(&self, key: String) {
+        self.stream_generation.set(self.stream_generation.peek().wrapping_add(1));
         self.state.write().select_instance(&key);
-        self.changed();
+        self.search_input.set(String::new());
+        self.navigate();
     }
 
     fn open_page(&self, page_id: String, item_id: Option<String>) {
         self.state.write().select_page(&page_id, item_id.as_deref());
         self.search_input.set(String::new());
-        self.changed();
+        self.navigate();
     }
 
     fn change_view(&self, view: ExplorerView) {
         self.state.write().select_view(view);
-        self.changed();
+        self.navigate();
     }
 
     fn clear_page(&self) {
         self.state.write().clear_page();
-        self.changed();
+        self.navigate();
     }
 
     fn back(&self) {
         if self.state.write().back() {
-            self.changed();
+            self.navigate();
         }
+    }
+
+    fn navigate(&self) {
+        let work = navigation_work(&self.state.read());
+        self.changed();
+        self.send_all(work);
     }
 
     fn connect(&self, project: String, organization: String) {
@@ -194,8 +193,12 @@ impl Dispatch {
             project,
             organization,
         )));
-        self.revision.set(0);
+        self.stream_generation
+            .set(self.stream_generation.peek().wrapping_add(1));
+        self.poll_generation
+            .set(self.poll_generation.peek().wrapping_add(1));
         self.changed();
+        self.send(Work::Instances);
     }
 }
 
@@ -211,6 +214,7 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
     let search_input = use_signal(String::new);
     let search_generation = use_signal(|| 0_u64);
     let stream_generation = use_signal(|| 0_u64);
+    let poll_generation = use_signal(|| 0_u64);
     let visible = use_signal(is_visible);
     let project_input = use_signal(String::new);
     let organization_input = use_signal(String::new);
@@ -221,13 +225,15 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
         search_input,
         search_generation,
         stream_generation,
+        poll_generation,
         visible,
     };
 
     use_effect(move || {
-        let query = state.read().url.query();
+        revision.read();
+        let query = state.with_peek(|controller| controller.url.query());
         if let Some(window) = web_sys::window() {
-            if let Some(history) = window.history().ok().flatten() {
+            if let Ok(history) = window.history() {
                 let url = if query.is_empty() {
                     "?".to_owned()
                 } else {
@@ -240,17 +246,10 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
 
     let effect_dispatch = dispatch.clone();
     use_effect(move || {
-        revision.read();
-        let configured = !state.read().project.is_empty() && !state.read().organization.is_empty();
-        if !configured {
+        if client.peek().project().is_empty() {
             return;
         }
-        let work = if revision.peek() == 0 {
-            initial_work(&state.read().url)
-        } else {
-            instance_work(&state.read())
-        };
-        effect_dispatch.send_all(work);
+        effect_dispatch.send_all(initial_work(&state.peek().url));
     });
 
     let effect_dispatch = dispatch.clone();
@@ -266,16 +265,23 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
             }
             let work = set_search_query(&mut dispatch.state.write(), &query);
             dispatch.request(work);
+            dispatch.changed();
         });
     });
 
+    let selected_key = use_memo(move || {
+        state.with(|controller| controller.selected_instance().map(str::to_owned))
+    });
+    let configured_for_stream = !state.read().project.is_empty();
     let effect_dispatch = dispatch.clone();
     use_effect(move || {
-        let key = state.read().selected_instance().map(str::to_owned);
         stream_generation.read();
-        let is_visible = visible.read();
-        let configured = !state.read().project.is_empty();
-        let Some(key) = key.filter(|_| configured && is_visible) else {
+        let is_visible = *visible.read();
+        let Some(key) = selected_key
+            .read()
+            .clone()
+            .filter(|_| configured_for_stream && is_visible)
+        else {
             return;
         };
         let generation = stream_generation.peek();
@@ -287,41 +293,44 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
 
     let effect_dispatch = dispatch.clone();
     use_effect(move || {
-        let live = state.read().live;
-        let configured = !state.read().project.is_empty();
-        if !configured {
+        let generation = poll_generation.read();
+        let is_visible = *visible.read();
+        let configured = !client.read().project().is_empty();
+        if !configured || !is_visible {
             return;
         }
-        let interval = if live == LiveState::Live {
-            LIVE_POLL_INTERVAL_MS
-        } else {
-            POLL_INTERVAL_MS
-        };
-        let revision_at_start = revision.peek();
         let dispatch = effect_dispatch.clone();
         spawn(async move {
-            sleep(interval).await;
-            if revision.peek() != revision_at_start {
-                return;
+            loop {
+                let live = dispatch.state.with_peek(|controller| controller.live);
+                let interval = if live == LiveState::Live {
+                    LIVE_POLL_INTERVAL_MS
+                } else {
+                    POLL_INTERVAL_MS
+                };
+                sleep(interval).await;
+                if poll_generation.peek() != generation || !is_visible() {
+                    return;
+                }
+                let work = dispatch
+                    .state
+                    .with_peek(|controller| refresh_work(controller));
+                dispatch.send_all(work);
             }
-            if state.read().live == LiveState::Live && is_visible() {
-                return;
-            }
-            let work = refresh_work(&dispatch.state.read());
-            dispatch.send_all(work);
-            revision.set(revision.peek().wrapping_add(1));
         });
     });
 
     let effect_dispatch = dispatch.clone();
     use_effect(move || {
-        let show = state.read().show_link_counts;
-        let loaded = state.read().graph.data.is_some();
-        if show
-            && loaded
-            && state.read().link_counts.data.is_none()
-            && !state.read().link_counts.loading
-        {
+        revision.read();
+        let should_load = state.with_peek(|controller| {
+            controller.show_link_counts
+                && controller.graph.data.is_some()
+                && controller.link_counts.data.is_none()
+                && !controller.link_counts.loading
+                && controller.link_counts.error.is_none()
+        });
+        if should_load {
             let work = {
                 let mut controller = effect_dispatch.state.write();
                 link_counts_work(&mut controller)
@@ -332,9 +341,11 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
 
     let effect_dispatch = dispatch.clone();
     use_effect(move || {
-        let view = state.read().url.effective_view();
-        let page = state.read().url.page.clone();
-        if view == ExplorerView::Graph && page.is_some() {
+        revision.read();
+        let should_load = state.with_peek(|controller| {
+            controller.url.effective_view() == ExplorerView::Graph && controller.url.page.is_some()
+        });
+        if should_load {
             let work = {
                 let mut controller = effect_dispatch.state.write();
                 ensure_timeline(&mut controller)
@@ -343,26 +354,36 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
         }
     });
 
-    use_effect(move || {
-        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
-            return;
-        };
-        let callback = Closure::<dyn FnMut()>::new(move || {
+    let visibility_listener = use_hook(|| {
+        let document = web_sys::window().and_then(|window| window.document())?;
+        let callback = Rc::new(Closure::<dyn FnMut()>::new(move || {
             let now_visible = is_visible();
             let was_visible = visible.peek();
             visible.set(now_visible);
+            stream_generation.set(stream_generation.peek().wrapping_add(1));
+            poll_generation.set(poll_generation.peek().wrapping_add(1));
             if now_visible && !was_visible {
-                stream_generation.set(stream_generation.peek().wrapping_add(1));
                 revision.set(revision.peek().wrapping_add(1));
-            } else if !now_visible && was_visible {
-                stream_generation.set(stream_generation.peek().wrapping_add(1));
             }
-        });
-        let _ = document.add_event_listener_with_callback(
-            "visibilitychange",
-            callback.as_ref().unchecked_ref(),
-        );
-        callback.forget();
+        }));
+        document
+            .add_event_listener_with_callback(
+                "visibilitychange",
+                callback.as_ref().as_ref().unchecked_ref(),
+            )
+            .ok()?;
+        Some((document, callback))
+    });
+    use_drop({
+        let listener = visibility_listener.clone();
+        move || {
+            if let Some((document, callback)) = listener {
+                let _ = document.remove_event_listener_with_callback(
+                    "visibilitychange",
+                    callback.as_ref().as_ref().unchecked_ref(),
+                );
+            }
+        }
     });
 
     let configured = !state.read().project.is_empty() && !state.read().organization.is_empty();
@@ -387,7 +408,7 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
         };
     }
 
-    let snapshot = state.read().clone();
+    let snapshot = state.with(|controller| controller.clone());
     knowledge_body(&snapshot, &dispatch)
 }
 
@@ -616,20 +637,13 @@ fn tree_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                         onclick: {
                             let dispatch = dispatch.clone();
                             move |_| {
-                            let work = {
-                                let mut controller = dispatch.state.write();
-                                controller.tree.levels.get(&None).and_then(|level| level.next_cursor.clone()).and_then(|cursor| {
-                                    let key = controller.selected_instance()?.to_owned();
-                                    controller.enqueue(Work::Tree {
-                                        key,
-                                        parent_id: None,
-                                        cursor: Some(cursor.clone()),
-                                        request: super::client::TreeRequest { cursor: Some(cursor), ..Default::default() },
-                                    })
-                                })
-                            };
-                            dispatch.request(work);
-                        }
+                                let work = {
+                                    let mut controller = dispatch.state.write();
+                                    more_tree(&mut controller, None)
+                                };
+                                dispatch.request(work);
+                                dispatch.changed();
+                            }
                         },
                         "Load more"
                     }
@@ -683,6 +697,7 @@ fn tree_levels(
                                         toggle_tree(&mut controller, &id)
                                     };
                                     dispatch.request(work);
+                                    dispatch.changed();
                                 }
                             },
                             if snapshot.tree.expanded.contains(&page.id) { "−" } else { "+" }
@@ -708,9 +723,10 @@ fn tree_levels(
                                         move |_| {
                                             let work = {
                                                 let mut controller = dispatch.state.write();
-                                                more_tree(&mut controller, &id)
+                                                more_tree(&mut controller, Some(&id))
                                             };
                                             dispatch.request(work);
+                                            dispatch.changed();
                                         }
                                     },
                                     "Load more"
@@ -765,6 +781,8 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                         move |_| {
                             let mut controller = dispatch.state.write();
                             controller.all_links = !controller.all_links;
+                            drop(controller);
+                            dispatch.changed();
                         }
                     },
                     "All links"
@@ -781,6 +799,7 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                                 if controller.show_link_counts { link_counts_work(&mut controller) } else { None }
                             };
                             dispatch.request(work);
+                            dispatch.changed();
                         }
                     },
                     "Link counts"
@@ -836,8 +855,8 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                             }
                             if let Some(hidden) = visibility.hidden.get(&page.id) {
                                 span {
-                                    title: "{super::client::link_counts_text(*hidden, 0)}",
-                                    aria_label: "{super::client::link_counts_text(*hidden, 0)}",
+                                    title: "{graph::link_counts_hidden_text(*hidden)}",
+                                    aria_label: "{graph::link_counts_hidden_text(*hidden)}",
                                     if hidden.incoming > 0 { "→{hidden.incoming}" }
                                     if hidden.outgoing > 0 { "{hidden.outgoing}→" }
                                 }
@@ -955,6 +974,7 @@ fn timeline_card(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                                 more_timeline(&mut controller)
                             };
                             dispatch.request(work);
+                            dispatch.changed();
                         }
                     },
                     "Load more"
@@ -1144,6 +1164,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                                     apply_filters(&mut controller, position)
                                 };
                                 dispatch.request(work);
+                                dispatch.changed();
                             }
                         },
                     }
@@ -1163,6 +1184,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                                     apply_filters(&mut controller, position)
                                 };
                                 dispatch.request(work);
+                                dispatch.changed();
                             }
                             },
                         }
@@ -1181,6 +1203,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                                     apply_filters(&mut controller, position)
                                 };
                                 dispatch.request(work);
+                                dispatch.changed();
                             }
                             },
                         }
@@ -1207,6 +1230,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                                     apply_filters(&mut controller, position)
                                 };
                                 dispatch.request(work);
+                                dispatch.changed();
                             }
                         },
                         option { value: "all", "All types" }
@@ -1231,6 +1255,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                                 apply_filters(&mut controller, position)
                             };
                             dispatch.request(work);
+                            dispatch.changed();
                         }
                     },
                     "Reverse order"
@@ -1274,6 +1299,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                                 more_sequence(&mut controller, position)
                             };
                             dispatch.request(work);
+                            dispatch.changed();
                         }
                     },
                     "Load more"
@@ -1412,7 +1438,15 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
         dispatch.changed();
         let client = dispatch.client.peek().clone();
         let url = client.events_url(&key);
-        let abort = AbortController::new();
+        let Ok(abort) = AbortController::new() else {
+            live_error(
+                &mut dispatch.state.write(),
+                ClientError::Failed("Unable to start live updates".to_owned()),
+            );
+            polling(&mut dispatch.state.write());
+            dispatch.changed();
+            return;
+        };
         let signal = abort.signal();
         let request = Request::get(&url)
             .header("accept", "text/event-stream")
@@ -1422,6 +1456,9 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
         let response = match request.send().await {
             Ok(response) => response,
             Err(error) => {
+                if dispatch.stream_generation.peek() != generation {
+                    return;
+                }
                 live_error(
                     &mut dispatch.state.write(),
                     ClientError::Failed(error.to_string()),
@@ -1435,10 +1472,11 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
         if !response.ok() {
             let error = status_error(response.status());
             let final_error = error.is_final();
-            live_error(&mut dispatch.state.write(), error);
-            if final_error {
-                polling(&mut dispatch.state.write());
+            if dispatch.stream_generation.peek() != generation {
+                return;
             }
+            live_error(&mut dispatch.state.write(), error);
+            polling(&mut dispatch.state.write());
             dispatch.changed();
             if final_error {
                 return;
@@ -1447,6 +1485,9 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
             continue;
         }
         let Some(body) = response.body() else {
+            if dispatch.stream_generation.peek() != generation {
+                return;
+            }
             live_error(
                 &mut dispatch.state.write(),
                 ClientError::Failed("Stream has no body".to_owned()),
@@ -1465,6 +1506,7 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
         let mut buffer = String::new();
         loop {
             if dispatch.stream_generation.peek() != generation {
+                abort.abort();
                 let _ = reader.cancel();
                 return;
             }
@@ -1472,6 +1514,11 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
             let result = match JsFuture::from(promise).await {
                 Ok(result) => result,
                 Err(error) => {
+                    if dispatch.stream_generation.peek() != generation {
+                        abort.abort();
+                        let _ = reader.cancel();
+                        return;
+                    }
                     live_error(
                         &mut dispatch.state.write(),
                         ClientError::Failed(format!("{error:?}")),
@@ -1508,19 +1555,14 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
                     }
                 }
                 if changed {
-                    let position = controller
-                        .page
-                        .data
-                        .as_ref()
-                        .and_then(|view| view.sequence.as_ref())
-                        .is_some_and(|sequence| sequence.order_by == SequenceOrder::Position);
-                    reanchor_sequence(&mut controller, position)
+                    controller.sequence.clear();
+                    controller.timeline = super::controller::TimelineState::default();
+                    controller.activity = super::controller::Remote::default();
+                    controller.page_links = super::controller::Remote::default();
+                    controller.link_counts = super::controller::Remote::default();
+                    refresh_work(&controller)
                         .into_iter()
-                        .chain(
-                            instance_work(&controller)
-                                .into_iter()
-                                .filter_map(|work| controller.enqueue(work)),
-                        )
+                        .filter_map(|work| controller.enqueue(work))
                         .collect::<Vec<_>>()
                 } else {
                     Vec::new()
@@ -1715,6 +1757,7 @@ fn notes_section(snapshot: &Controller, dispatch: &Dispatch, view: &KnowledgePag
                                                 more_notes(&mut controller)
                                             };
                                             dispatch.request(work);
+                                            dispatch.changed();
                                         }
                                     },
                     "Load more notes"

@@ -165,21 +165,8 @@ pub fn timeline_links(links: &KnowledgeItemLinks) -> (Vec<TimelineLink>, Vec<(St
     (rows, more)
 }
 
-pub fn iso_from_local(value: &str) -> Option<String> {
-    let (date, time) = value.split_once('T')?;
-    let mut parts = date.split('-');
-    let year = parts.next()?;
-    let month = parts.next()?;
-    let day = parts.next()?;
-    if parts.next().is_some()
-        || year.len() != 4
-        || month.len() != 2
-        || day.len() != 2
-        || time.is_empty()
-    {
-        return None;
-    }
-    Some(format!("{value}:00Z"))
+pub fn link_counts_hidden_text(links: LinkCount) -> String {
+    super::client::link_counts_text(links, 0)
 }
 
 #[cfg(test)]
@@ -263,11 +250,13 @@ mod tests {
     }
 
     #[test]
-    fn local_datetime_becomes_utc_iso() {
+    fn hidden_link_counts_have_accessible_text() {
         assert_eq!(
-            iso_from_local("2027-01-01T12:30").as_deref(),
-            Some("2027-01-01T12:30:00Z")
+            link_counts_hidden_text(LinkCount {
+                incoming: 2,
+                outgoing: 3
+            }),
+            "2 links in, 3 links out"
         );
-        assert_eq!(iso_from_local("not-a-date"), None);
     }
 }
