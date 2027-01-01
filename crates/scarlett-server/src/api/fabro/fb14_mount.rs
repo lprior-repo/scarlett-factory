@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::Router;
 use serde_json::json;
 
-use super::super::{ProjectReads, factory_projects, factory_request_auth};
+use super::super::{Original, ProjectReads, factory_projects, factory_request_auth};
 use super::fb14_catalog::registry_catalog;
 use super::fb14_credentials::StorageCredentials;
 use super::fb14_llm::HttpLlm;
@@ -36,7 +36,7 @@ struct MountState {
 
 /// Models/completions router wired to the real catalog, credential storage and
 /// HTTP LLM port, with project authentication applied to every route.
-pub fn router(storage: ProjectReads) -> Router {
+pub fn router(storage: ProjectReads) -> Router<Original> {
     let storage = Arc::new(storage);
     let catalog = registry_catalog();
     let service = ModelsService::new(
@@ -47,10 +47,12 @@ pub fn router(storage: ProjectReads) -> Router {
         )),
         Arc::new(HttpLlm::new(Arc::clone(&storage), catalog)),
     );
-    models::router(service).layer(axum::middleware::from_fn_with_state(
-        MountState { storage },
-        project_caller,
-    ))
+    models::router(service)
+        .layer(axum::middleware::from_fn_with_state(
+            MountState { storage },
+            project_caller,
+        ))
+        .with_state::<Original>(())
 }
 
 async fn project_caller(

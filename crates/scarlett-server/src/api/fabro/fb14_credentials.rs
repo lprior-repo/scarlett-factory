@@ -34,13 +34,16 @@ impl CredentialStore for StorageCredentials {
         &self,
         caller: &Caller,
     ) -> Pin<Box<dyn Future<Output = Result<Vec<Credential>, String>> + Send + '_>> {
+        let storage = Arc::clone(&self.storage);
+        let catalog = Arc::clone(&self.catalog);
+        let caller = caller.clone();
         Box::pin(async move {
-            let personal_only = project_model_scope(&self.storage, caller).await?;
+            let personal_only = project_model_scope(&storage, &caller).await?;
             let rows = factory_model_credential_reads::read_secret_rows(
-                &self.storage.pool,
+                &storage.pool,
                 &caller.org_id,
                 &caller.user_id,
-                &self.storage.sandbox_env_key,
+                &storage.sandbox_env_key,
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -53,7 +56,7 @@ impl CredentialStore for StorageCredentials {
                     continue;
                 }
                 let provider = catalog_provider_for_credential(&row.provider).to_owned();
-                if self.catalog.provider(&provider).is_none() || !seen.insert(provider.clone()) {
+                if catalog.provider(&provider).is_none() || !seen.insert(provider.clone()) {
                     continue;
                 }
                 let (secret, issue) = api_key(&row.secret, row.refresh_failed);
