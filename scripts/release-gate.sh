@@ -32,6 +32,9 @@ case "${1:-all}" in
     export SCARLETT_TEST_DISPOSABLE_DB=yes
     bash scripts/with-disposable-postgres.sh --workflow-lab \
       cargo test --locked --no-fail-fast --workspace
+    SCARLETT_DST_CASES=100000 "$SCARLETT_CARGO" test --locked --release -p scarlett-flow --test dst_random -- --nocapture
+    "$SCARLETT_CARGO" test --locked --release -p scarlett-flow --test recorded_cases -- --nocapture
+    "$SCARLETT_CARGO" test --locked --release -p scarlett-flow --test fanout_hatchet -- --nocapture
     ;;
   web-wasm)
     require wasm
@@ -41,7 +44,7 @@ case "${1:-all}" in
     require bwrap postgres
     sandbox_toolchain
     export SCARLETT_TEST_DISPOSABLE_DB=yes
-    bash scripts/with-disposable-postgres.sh bash scripts/ci-database-tests.sh
+    bash scripts/with-disposable-postgres.sh --workflow-lab bash scripts/ci-database-tests.sh
     ;;
   postgres-safety)
     require postgres
