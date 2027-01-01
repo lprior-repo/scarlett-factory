@@ -3,11 +3,23 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
+#[path = "credentials.rs"]
+pub(crate) mod credentials;
+#[path = "error.rs"]
+pub(crate) mod error;
 #[cfg(test)]
 #[path = "mounted_tests.rs"]
 mod mounted_tests;
 #[path = "operations.rs"]
 pub(crate) mod operations;
+#[path = "page.rs"]
+pub(crate) mod page;
+#[path = "principal.rs"]
+pub(crate) mod principal;
+#[path = "project.rs"]
+pub(crate) mod project;
+#[path = "request_id.rs"]
+pub(crate) mod request_id;
 #[path = "slices/mod.rs"]
 mod slices;
 #[cfg(test)]
