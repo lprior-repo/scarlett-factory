@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{Stream, StreamExt};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -126,10 +127,23 @@ impl Catalog {
         })
     }
 
-    fn listed(&self) -> impl Iterator<Item = &ProviderEntry> {
-        self.providers
+    fn enabled(&self) -> impl Iterator<Item = &ProviderEntry> {
+        let mut providers = self
+            .providers
             .iter()
-            .filter(|provider| provider.enabled && provider.listed)
+            .filter(|provider| provider.enabled)
+            .collect::<Vec<_>>();
+        providers.sort_by(|left, right| {
+            right
+                .priority
+                .cmp(&left.priority)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        providers.into_iter()
+    }
+
+    fn listed(&self) -> impl Iterator<Item = &ProviderEntry> {
+        self.enabled().filter(|provider| provider.listed)
     }
 
     fn model(&self, provider: &str, selector: &str) -> Option<&ModelEntry> {
@@ -351,7 +365,20 @@ impl ModelsService {
             .provider
             .as_ref()
             .map_or_else(|| id.to_owned(), |provider| format!("{provider}/{id}"));
-        let Some((provider, model)) = self.select_probe(&selector) else {
+        let ready = credentials
+            .iter()
+            .filter(|credential| credential.issue.is_none())
+            .map(|credential| credential.provider.as_str())
+            .collect::<BTreeSet<_>>();
+        let selection = self.select_probe(&selector, &ready).or_else(|| {
+            let all = self
+                .catalog
+                .enabled()
+                .map(|provider| provider.id.as_str())
+                .collect::<BTreeSet<_>>();
+            self.select_probe(&selector, &all)
+        });
+        let Some((provider, model)) = selection else {
             return Ok(probe_json(ProbeReport {
                 route: None,
                 outcome: ProbeOutcome::Failed(LlmError {
@@ -625,16 +652,18 @@ impl ModelsService {
             .collect())
     }
 
-    fn select_probe(&self, selector: &str) -> Option<(String, String)> {
+    fn select_probe(&self, selector: &str, ready: &BTreeSet<&str>) -> Option<(String, String)> {
         if let Some((prefix, rest)) = selector.split_once('/') {
             let provider = self.catalog.provider(prefix)?;
             let model = self.catalog.model(&provider.id, rest)?;
             return Some((provider.id.clone(), model.id.clone()));
         }
         self.catalog.listed().find_map(|provider| {
-            self.catalog
-                .model(&provider.id, selector)
-                .map(|model| (provider.id.clone(), model.id.clone()))
+            ready.contains(provider.id.as_str()).then(|| {
+                self.catalog
+                    .model(&provider.id, selector)
+                    .map(|model| (provider.id.clone(), model.id.clone()))
+            })?
         })
     }
 
@@ -652,14 +681,43 @@ impl ModelsService {
             if !ready.contains(&entry.id) {
                 return Err(format!("model provider '{}' is unavailable", entry.id));
             }
-            return Ok((entry.id.clone(), selector.map_or_else(|| entry.default_model.clone().ok_or_else(|| "no default model is available on an eligible provider; providers with defaults: []".to_owned()), |model| {
-                Ok(self.catalog.model(&entry.id, model).map_or_else(|| model.to_owned(), |entry| entry.id.clone()))
-            })?));
+            return Ok((
+                entry.id.clone(),
+                selector.map_or_else(
+                    || {
+                        entry.default_model.clone().ok_or_else(|| {
+                            format!(
+                                "no default model is available on an eligible provider; providers with defaults: {:?}",
+                                self.providers_with_defaults()
+                            )
+                        })
+                    },
+                    |model| {
+                        Ok(self.catalog.model(&entry.id, model).map_or_else(
+                            || model.to_owned(),
+                            |entry| entry.id.clone(),
+                        ))
+                    },
+                )?,
+            ));
         }
         let Some(selector) = selector else {
-            return self.catalog.listed().find(|provider| ready.contains(&provider.id)).and_then(|provider| {
-                provider.default_model.clone().map(|model| (provider.id.clone(), model))
-            }).ok_or_else(|| "no default model is available on an eligible provider; providers with defaults: []".to_owned());
+            return self
+                .catalog
+                .listed()
+                .filter(|provider| ready.contains(&provider.id))
+                .find_map(|provider| {
+                    provider
+                        .default_model
+                        .clone()
+                        .map(|model| (provider.id.clone(), model))
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "no default model is available on an eligible provider; providers with defaults: {:?}",
+                        self.providers_with_defaults()
+                    )
+                });
         };
         if let Some((prefix, rest)) = selector.split_once('/')
             && let Some(provider) = self.catalog.provider(prefix)
@@ -692,9 +750,25 @@ impl ModelsService {
             }
             return Err(format!("unknown model selector '{selector}'"));
         }
-        matches.into_iter().find(|(provider, _)| ready.contains(&provider.id)).map(|(provider, model)| (provider.id.clone(), model.id.clone())).ok_or_else(|| {
-            format!("model selector '{selector}' is known but has no offering on an eligible provider; available providers: []")
-        })
+        let providers = matches
+            .iter()
+            .map(|(provider, _)| provider.id.clone())
+            .collect::<Vec<_>>();
+        matches
+            .into_iter()
+            .find(|(provider, _)| ready.contains(&provider.id))
+            .map(|(provider, model)| (provider.id.clone(), model.id.clone()))
+            .ok_or_else(|| {
+                format!("model selector '{selector}' is known but has no offering on an eligible provider; available providers: {providers:?}")
+            })
+    }
+
+    fn providers_with_defaults(&self) -> Vec<String> {
+        self.catalog
+            .enabled()
+            .filter(|provider| provider.default_model.is_some())
+            .map(|provider| provider.id.clone())
+            .collect()
     }
 }
 
@@ -731,7 +805,7 @@ pub struct ProviderCredentialTestRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateCompletionRequest {
-    pub messages: Vec<Value>,
+    pub messages: Vec<CompletionMessage>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -741,11 +815,11 @@ pub struct CreateCompletionRequest {
     #[serde(default = "default_stream")]
     pub stream: bool,
     #[serde(default)]
-    pub tools: Vec<Value>,
+    pub tools: Vec<CompletionToolDefinition>,
     #[serde(default)]
-    pub tool_choice: Option<Value>,
+    pub tool_choice: Option<CompletionToolChoice>,
     #[serde(default)]
-    pub response_format: Option<Value>,
+    pub response_format: Option<CompletionResponseFormat>,
     #[serde(default)]
     pub schema: Option<Value>,
     #[serde(default)]
@@ -764,6 +838,120 @@ pub struct CreateCompletionRequest {
     pub metadata: BTreeMap<String, String>,
     #[serde(default)]
     pub provider_options: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompletionMessage {
+    pub role: CompletionRole,
+    pub content: Vec<CompletionContentPart>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CompletionRole {
+    System,
+    Developer,
+    User,
+    Assistant,
+    Tool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CompletionContentPart {
+    Text {
+        text: String,
+    },
+    Image {
+        source: Value,
+    },
+    Audio {
+        source: Value,
+    },
+    Document {
+        source: Value,
+    },
+    Reasoning {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signature: Option<String>,
+        #[serde(default)]
+        redacted: bool,
+    },
+    ToolCall {
+        id: String,
+        name: String,
+        input: Value,
+    },
+    ToolResult {
+        tool_call_id: String,
+        content: Vec<CompletionContentPart>,
+        #[serde(default)]
+        is_error: bool,
+    },
+    Json {
+        value: Value,
+    },
+    Opaque {
+        kind: String,
+        data: Value,
+    },
+    #[serde(untagged)]
+    Unknown(UnknownContentPart),
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(transparent)]
+pub struct UnknownContentPart(pub Map<String, Value>);
+
+impl<'de> Deserialize<'de> for UnknownContentPart {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let object = Map::<String, Value>::deserialize(deserializer)?;
+        if object.get("type").and_then(Value::as_str).is_none() {
+            return Err(serde::de::Error::custom(
+                "content part requires a string type field",
+            ));
+        }
+        Ok(Self(object))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompletionToolDefinition {
+    pub name: String,
+    pub description: String,
+    pub kind: CompletionToolDefinitionKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CompletionToolDefinitionKind {
+    Function { input_schema: Value },
+    Custom { format: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CompletionToolChoice {
+    Auto,
+    None,
+    Required,
+    Tool { name: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CompletionResponseFormat {
+    Text,
+    JsonObject,
+    JsonSchema { name: String, schema: Value },
 }
 
 fn default_stream() -> bool {
@@ -815,6 +1003,7 @@ impl IntoResponse for ApiError {
 }
 
 fn error_response(status: StatusCode, detail: &str) -> Response {
+    let detail = redact(detail, &[]);
     let body = json!({"errors": [{"status": status.as_u16().to_string(), "title": status.canonical_reason().unwrap_or("Unknown"), "detail": detail}]});
     (status, Json(body)).into_response()
 }
@@ -1054,6 +1243,7 @@ fn validate_completion(request: &CreateCompletionRequest) -> Result<(), ApiError
 }
 
 fn probe_json(report: ProbeReport) -> Value {
+    let report = redact_probe(report, &[]);
     let outcome = match report.outcome {
         ProbeOutcome::Passed => json!({"status": "passed"}),
         ProbeOutcome::Incorrect { detail } => json!({"status": "incorrect", "detail": detail}),
@@ -1128,7 +1318,29 @@ fn redact(input: &str, additional_secrets: &[String]) -> String {
     {
         output = output.replace(secret, "REDACTED");
     }
-    redact_high_entropy(&output)
+    redact_known_credentials(&redact_high_entropy(&output))
+}
+
+fn redact_known_credentials(input: &str) -> String {
+    static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+        [
+            r"gh[pousr]_[A-Za-z0-9]{36,255}",
+            r"github_pat_[A-Za-z0-9_]{22,255}",
+            r"glpat-[A-Za-z0-9_-]{20}",
+            r"sk-(?:proj-)?[A-Za-z0-9_-]{20,}",
+            r"sk-ant-[A-Za-z0-9_-]{20,}",
+            r"xox[baprs]-[A-Za-z0-9-]{10,}",
+            r"AKIA[0-9A-Z]{16}",
+            r"AIza[0-9A-Za-z_-]{35}",
+            r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+        ]
+        .into_iter()
+        .filter_map(|pattern| Regex::new(pattern).ok())
+        .collect()
+    });
+    PATTERNS.iter().fold(input.to_owned(), |output, pattern| {
+        pattern.replace_all(&output, "REDACTED").into_owned()
+    })
 }
 
 fn redact_high_entropy(input: &str) -> String {
@@ -1247,6 +1459,7 @@ mod tests {
         probes: Mutex<Vec<ProbeRequest>>,
         completions: Mutex<Vec<CompletionRequest>>,
         probe_result: Mutex<Option<ProbeReport>>,
+        probe_results: Mutex<HashMap<String, ProbeReport>>,
         completion_result: Mutex<Option<Result<Completion, LlmFailure>>>,
         events: Mutex<Vec<Result<Value, LlmFailure>>>,
     }
@@ -1261,10 +1474,17 @@ mod tests {
                 .unwrap_or_else(|error| error.into_inner())
                 .push(request.clone());
             let result = self
-                .probe_result
+                .probe_results
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .clone()
+                .get(&request.provider)
+                .cloned()
+                .or_else(|| {
+                    self.probe_result
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .clone()
+                })
                 .unwrap_or_else(|| ProbeReport {
                     route: Some(format!("{}/{}", request.provider, request.model)),
                     outcome: ProbeOutcome::Passed,
@@ -2140,6 +2360,407 @@ mod tests {
                 .first()
                 .and_then(|request| request.structured_schema.as_ref()),
             Some(&json!({"type": "object"}))
+        );
+    }
+
+    #[tokio::test]
+    async fn duplicate_probe_selects_ready_offering_in_priority_order() {
+        let mut low = provider("low", vec![model("shared")]);
+        low.priority = 10;
+        let mut high = provider("high", vec![model("shared")]);
+        high.priority = 20;
+        let (app, credentials, llm) = fixture(vec![low, high]);
+        credentials.insert(
+            &caller("A"),
+            Credential {
+                provider: "high".to_owned(),
+                secret: KEY.to_owned(),
+                issue: None,
+            },
+        );
+        let (_, _, body) = send(
+            &app,
+            request(Method::POST, "/api/v1/models/shared/test", "A", None),
+        )
+        .await;
+        let report: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert_eq!(report["route"], "high/shared");
+        assert_eq!(report["outcome"]["status"], "passed");
+        assert_eq!(
+            llm.probes
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .first()
+                .map(|request| request.provider.as_str()),
+            Some("high")
+        );
+        credentials.insert(
+            &caller("A"),
+            Credential {
+                provider: "low".to_owned(),
+                secret: KEY.to_owned(),
+                issue: None,
+            },
+        );
+        let (_, _, body) = send(
+            &app,
+            request(Method::POST, "/api/v1/models/shared/test", "A", None),
+        )
+        .await;
+        let report: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert_eq!(report["route"], "high/shared");
+    }
+
+    #[tokio::test]
+    async fn known_low_entropy_credentials_are_redacted_at_response_boundaries() {
+        let token = format!("ghp_{}", "a".repeat(36));
+        assert!(entropy(&token) < 4.5);
+        let (app, credentials, llm) = fixture(vec![provider("acme", vec![model("acme-large")])]);
+        credentials.insert(
+            &caller("A"),
+            Credential {
+                provider: "acme".to_owned(),
+                secret: "**redacted**".to_owned(),
+                issue: None,
+            },
+        );
+        *llm.probe_result
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(ProbeReport {
+            route: Some("acme/acme-large".to_owned()),
+            outcome: ProbeOutcome::Failed(LlmError {
+                kind: "authentication".to_owned(),
+                message: format!("rejected {token}"),
+                provider: Some("acme".to_owned()),
+                status: Some(401),
+                provider_code: Some(token.clone()),
+                retry: json!("none"),
+                provider_retry_after_millis: None,
+            }),
+            latency_ms: 1,
+            usage: TokenCounts::default(),
+        });
+        let (_, _, body) = send(
+            &app,
+            request(Method::POST, "/api/v1/models/acme-large/test", "A", None),
+        )
+        .await;
+        assert!(!body.contains(&token));
+        assert!(body.contains("REDACTED"));
+        *llm.completion_result
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(Err(LlmFailure {
+            kind: "provider".to_owned(),
+            message: format!("completion rejected {token}"),
+        }));
+        let (_, _, body) = send(
+            &app,
+            request(
+                Method::POST,
+                "/api/v1/completions",
+                "A",
+                Some(completion_body()),
+            ),
+        )
+        .await;
+        assert!(!body.contains(&token));
+        assert!(body.contains("REDACTED"));
+        *llm.events.lock().unwrap_or_else(|error| error.into_inner()) = vec![Err(LlmFailure {
+            kind: "provider".to_owned(),
+            message: format!("stream rejected {token}"),
+        })];
+        let mut streaming = completion_body();
+        streaming["stream"] = json!(true);
+        let (_, _, body) = send(
+            &app,
+            request(Method::POST, "/api/v1/completions", "A", Some(streaming)),
+        )
+        .await;
+        assert!(!body.contains(&token));
+        assert!(body.contains("REDACTED"));
+    }
+
+    #[tokio::test]
+    async fn malformed_messages_and_tools_are_rejected_before_llm_calls() {
+        let (app, credentials, llm) = fixture(vec![provider("acme", vec![model("acme-large")])]);
+        credentials.insert(
+            &caller("A"),
+            Credential {
+                provider: "acme".to_owned(),
+                secret: KEY.to_owned(),
+                issue: None,
+            },
+        );
+        for body in [
+            json!({"messages": [{}]}),
+            json!({"messages": [{"role": "user", "content": [{}]}]}),
+            json!({"messages": [message()], "tools": [{}]}),
+            json!({"messages": [message()], "tools": [{"name": "lookup", "description": "Lookup", "kind": {}}]}),
+        ] {
+            let mut body = body;
+            body["provider"] = json!("acme");
+            body["model"] = json!("acme-large");
+            let (status, _, _) = send(
+                &app,
+                request(Method::POST, "/api/v1/completions", "A", Some(body)),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        assert!(
+            llm.completions
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_empty()
+        );
+        let mut valid = completion_body();
+        valid["messages"] = json!([{"role": "user", "content": [{"type": "mystery", "x": 1}]}]);
+        let (status, _, _) = send(
+            &app,
+            request(Method::POST, "/api/v1/completions", "A", Some(valid)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            llm.completions
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .first()
+                .map(|request| request.document["messages"].clone()),
+            Some(json!([{"role": "user", "content": [{"type": "mystery", "x": 1}]}]))
+        );
+    }
+
+    #[tokio::test]
+    async fn priority_ties_use_provider_id_order() {
+        let (app, credentials, llm) = fixture(vec![
+            provider("zeta", vec![model("zeta-model")]),
+            provider("alpha", vec![model("alpha-model")]),
+        ]);
+        for provider in ["zeta", "alpha"] {
+            credentials.insert(
+                &caller("A"),
+                Credential {
+                    provider: provider.to_owned(),
+                    secret: KEY.to_owned(),
+                    issue: None,
+                },
+            );
+        }
+        let (_, _, body) = send(&app, request(Method::GET, "/api/v1/providers", "A", None)).await;
+        let list: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert_eq!(list["data"][0]["id"], "alpha");
+        assert_eq!(list["data"][1]["id"], "zeta");
+        let mut completion = completion_body();
+        completion["provider"] = Value::Null;
+        completion["model"] = Value::Null;
+        let (status, _, _) = send(
+            &app,
+            request(Method::POST, "/api/v1/completions", "A", Some(completion)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            llm.completions
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .first()
+                .map(|request| request.provider.as_str()),
+            Some("alpha")
+        );
+    }
+
+    #[tokio::test]
+    async fn priority_controls_listing_probe_suite_and_default_completion() {
+        let mut low = provider("low", vec![model("low-model")]);
+        low.priority = 10;
+        let mut high = provider("high", vec![model("high-model")]);
+        high.priority = 30;
+        let mut middle = provider("middle", vec![model("middle-model")]);
+        middle.priority = 20;
+        let (app, credentials, llm) = fixture(vec![low, middle, high]);
+        for provider in ["low", "middle", "high"] {
+            credentials.insert(
+                &caller("A"),
+                Credential {
+                    provider: provider.to_owned(),
+                    secret: KEY.to_owned(),
+                    issue: None,
+                },
+            );
+        }
+        let (_, _, body) = send(&app, request(Method::GET, "/api/v1/providers", "A", None)).await;
+        let list: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert_eq!(
+            list["data"].as_array().map(|rows| rows
+                .iter()
+                .map(|row| row["id"].as_str().unwrap_or(""))
+                .collect::<Vec<_>>()),
+            Some(vec!["high", "middle", "low"])
+        );
+        let (_, _, body) = send(&app, request(Method::GET, "/api/v1/models", "A", None)).await;
+        let list: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert_eq!(
+            list["data"].as_array().map(|rows| rows
+                .iter()
+                .map(|row| row["provider"].as_str().unwrap_or(""))
+                .collect::<Vec<_>>()),
+            Some(vec!["high", "middle", "low"])
+        );
+        let mut completion = completion_body();
+        completion["provider"] = Value::Null;
+        completion["model"] = Value::Null;
+        let (status, _, _) = send(
+            &app,
+            request(Method::POST, "/api/v1/completions", "A", Some(completion)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            llm.completions
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .first()
+                .map(|request| request.provider.as_str()),
+            Some("high")
+        );
+        let (_, _, body) = send(
+            &app,
+            request(Method::POST, "/api/v1/providers/test", "A", None),
+        )
+        .await;
+        let report: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert_eq!(
+            report["data"].as_array().map(|rows| rows
+                .iter()
+                .map(|row| row["provider"].as_str().unwrap_or(""))
+                .collect::<Vec<_>>()),
+            Some(vec!["high", "middle", "low"])
+        );
+    }
+
+    #[tokio::test]
+    async fn selection_errors_include_actual_provider_diagnostics() {
+        let mut alpha = provider("alpha", vec![model("shared")]);
+        alpha.default_model = None;
+        let mut beta = provider("beta", vec![model("beta-model")]);
+        beta.default_model = Some("beta-model".to_owned());
+        let (app, _, _) = fixture(vec![alpha, beta]);
+        let mut request_body = completion_body();
+        request_body["provider"] = Value::Null;
+        request_body["model"] = Value::Null;
+        let (_, _, body) = send(
+            &app,
+            request(Method::POST, "/api/v1/completions", "A", Some(request_body)),
+        )
+        .await;
+        let error: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert!(
+            error["errors"][0]["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("providers with defaults: [\"beta\"]"))
+        );
+        let mut request_body = completion_body();
+        request_body["provider"] = Value::Null;
+        request_body["model"] = json!("shared");
+        let (_, _, body) = send(
+            &app,
+            request(Method::POST, "/api/v1/completions", "A", Some(request_body)),
+        )
+        .await;
+        let error: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert!(
+            error["errors"][0]["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("available providers: [\"alpha\"]"))
+        );
+    }
+
+    #[tokio::test]
+    async fn pagination_clamps_zero_and_large_limits_and_offsets() {
+        let (app, _, _) = fixture(vec![provider(
+            "acme",
+            vec![model("one"), model("two"), model("three")],
+        )]);
+        for (uri, expected_len, has_more) in [
+            ("/api/v1/models?page[limit]=0", 1, true),
+            ("/api/v1/models?page[limit]=500", 3, false),
+            (
+                "/api/v1/models?page[limit]=2&page[offset]=4294967295",
+                0,
+                false,
+            ),
+        ] {
+            let (status, _, body) = send(&app, request(Method::GET, uri, "A", None)).await;
+            assert_eq!(status, StatusCode::OK);
+            let page: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            assert_eq!(page["data"].as_array().map(Vec::len), Some(expected_len));
+            assert_eq!(page["meta"]["has_more"], json!(has_more));
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_suite_preserves_mixed_per_provider_results() {
+        let (app, credentials, llm) = fixture(vec![
+            provider("alpha", vec![model("alpha-probe")]),
+            provider("zeta", vec![model("zeta-probe")]),
+        ]);
+        for provider in ["alpha", "zeta"] {
+            credentials.insert(
+                &caller("A"),
+                Credential {
+                    provider: provider.to_owned(),
+                    secret: KEY.to_owned(),
+                    issue: None,
+                },
+            );
+        }
+        llm.probe_results
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                "alpha".to_owned(),
+                ProbeReport {
+                    route: Some("alpha/alpha-probe".to_owned()),
+                    outcome: ProbeOutcome::Passed,
+                    latency_ms: 1,
+                    usage: TokenCounts::default(),
+                },
+            );
+        llm.probe_results
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                "zeta".to_owned(),
+                ProbeReport {
+                    route: Some("zeta/zeta-probe".to_owned()),
+                    outcome: ProbeOutcome::Failed(LlmError {
+                        kind: "provider".to_owned(),
+                        message: "zeta failed".to_owned(),
+                        provider: Some("zeta".to_owned()),
+                        status: Some(500),
+                        provider_code: None,
+                        retry: json!("none"),
+                        provider_retry_after_millis: None,
+                    }),
+                    latency_ms: 1,
+                    usage: TokenCounts::default(),
+                },
+            );
+        let (_, _, body) = send(
+            &app,
+            request(Method::POST, "/api/v1/providers/test", "A", None),
+        )
+        .await;
+        let report: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert_eq!(report["data"][0]["provider"], "alpha");
+        assert_eq!(report["data"][0]["status"], "ok");
+        assert_eq!(report["data"][1]["provider"], "zeta");
+        assert_eq!(report["data"][1]["status"], "error");
+        assert_eq!(report["data"][1]["error_message"], "zeta failed");
+        assert_eq!(
+            report["summary"],
+            json!({"status": "error", "total": 2, "passed": 1, "failed": 1})
         );
     }
 
