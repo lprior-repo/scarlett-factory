@@ -20,6 +20,8 @@ fn invalid(message: &str) -> Error {
 struct Turn<'a, P> {
     policy: &'a P,
     view: PolicyView,
+    capacity_known: bool,
+    released: bool,
     reservations: BTreeMap<(i64, i32), i64>,
     save: Save,
     local: Vec<(StepKey, Job)>,
@@ -30,6 +32,7 @@ struct Turn<'a, P> {
 }
 
 const MAX_TURN_ITERATIONS: usize = limits::MAX_LOG_RECORDS;
+const MAX_SAVE_TIMERS: usize = limits::MAX_RUNNING_STEPS;
 
 pub(super) fn prepare(
     mut active: Active,
@@ -41,78 +44,149 @@ pub(super) fn prepare(
     if active.project != view.project || view.remaining < 0 || machine.is_empty() {
         return Err(invalid("invalid policy view"));
     }
-    let pending = active.state.pending_starts();
-    let acquiring = pending
-        .iter()
-        .filter_map(|command| match command {
-            Command::Start { scope, .. } => Some(*scope),
-            _ => None,
-        })
-        .collect();
-    let mut turn = Turn {
-        policy,
-        view: view.to_owned(),
-        reservations: BTreeMap::new(),
-        save: Save {
-            applied: ready.applied,
-            completed: ready.completed,
-            fired: ready.fired,
-            ..Save::default()
-        },
-        local: Vec::new(),
-        replies: VecDeque::new(),
-        pending,
-        acquiring,
-        running: BTreeSet::new(),
-    };
-    let mut inputs = ready.events.into_iter().peekable();
-    let mut recheck = ready.recheck.into_iter();
-    let mut out = Out::default();
-    let mut iterations = 0;
-    loop {
-        iterations += 1;
-        assert!(iterations <= MAX_TURN_ITERATIONS);
-        let incoming_stop = matches!(inputs.peek(), Some(Event::Cancel(_) | Event::Kill(_)));
-        let event = if active.state.finished() || incoming_stop {
-            inputs.next()
-        } else {
-            turn.replies.pop_front().or_else(|| inputs.next())
-        };
-        let event = match event {
-            Some(event) => event,
-            None if active.state.finished() => break,
-            None => {
-                if let Some((id, attempt)) = recheck.next() {
-                    let firing = Some(id);
-                    if active.state.awaits_decision(&Event::Admitted {
-                        firing,
-                        attempt,
-                        decision: Admission::Admit,
-                    }) {
-                        turn.command(&mut active, Command::Admit { firing, attempt })?;
-                    }
-                    continue;
-                }
-                turn.dispatch(&active)?;
-                let Some(event) = turn.replies.pop_front() else {
-                    break;
-                };
-                event
-            }
-        };
-        if matches!(event, Event::Admitted { .. } | Event::Routed { .. })
-            && !active.state.awaits_decision(&event)
-        {
-            continue;
+    let mut drive = Drive::new(&active, ready, policy, view);
+    active.readmit = false;
+    for _ in 0..MAX_TURN_ITERATIONS {
+        match drive.next_event(&mut active)? {
+            Next::Done => return drive.finish(active),
+            Next::Skip => {}
+            Next::Event(event) => active = drive.apply_event(active, event)?,
         }
+    }
+    Err(invalid("turn iteration limit exceeded"))
+}
+
+enum Next {
+    Done,
+    Skip,
+    Event(Event),
+}
+
+struct Drive<'a, P> {
+    turn: Turn<'a, P>,
+    inputs: VecDeque<Event>,
+    recheck: std::collections::btree_set::IntoIter<(FiringId, u32)>,
+    out: Out,
+}
+
+impl<'a, P: Policy> Drive<'a, P> {
+    fn new(active: &Active, ready: Ready, policy: &'a P, view: &PolicyView) -> Self {
+        let pending = active.state.pending_starts();
+        let acquiring = pending
+            .iter()
+            .filter_map(|command| match command {
+                Command::Start { scope, .. } => Some(*scope),
+                _ => None,
+            })
+            .chain(active.acquiring.iter().map(|scope| ScopeId::new(*scope)))
+            .collect();
+        let turn = Turn {
+            policy,
+            view: PolicyView {
+                project: String::from(view.project.as_str()),
+                approved: view.approved,
+                remaining: view.remaining,
+                capacity: view.capacity,
+            },
+            capacity_known: false,
+            released: active.readmit,
+            reservations: BTreeMap::new(),
+            save: Save {
+                applied: ready.applied,
+                completed: ready.completed,
+                fired: ready.fired,
+                ..Save::default()
+            },
+            local: Vec::new(),
+            replies: VecDeque::new(),
+            pending,
+            acquiring,
+            running: BTreeSet::new(),
+        };
+        Self {
+            turn,
+            inputs: ready.events.into(),
+            recheck: ready.recheck.into_iter(),
+            out: Out::default(),
+        }
+    }
+
+    fn current(active: &Active, event: Event) -> Next {
+        let stale = matches!(event, Event::Admitted { .. } | Event::Routed { .. })
+            && !active.state.awaits_decision(&event);
+        if stale { Next::Skip } else { Next::Event(event) }
+    }
+
+    fn next_event(&mut self, active: &mut Active) -> Result<Next, Error> {
+        let incoming_stop = matches!(self.inputs.front(), Some(Event::Cancel(_) | Event::Kill(_)));
+        let event = if active.state.finished() || incoming_stop {
+            self.inputs.pop_front()
+        } else {
+            self.turn
+                .replies
+                .pop_front()
+                .or_else(|| self.inputs.pop_front())
+        };
+        if let Some(event) = event {
+            return Ok(Self::current(active, event));
+        }
+        if active.state.finished() {
+            return Ok(Next::Done);
+        }
+        if let Some((id, attempt)) = self.recheck.next() {
+            let firing = Some(id);
+            let decision = Event::Admitted {
+                firing,
+                attempt,
+                decision: Admission::Admit,
+            };
+            if active.state.awaits_decision(&decision) {
+                self.turn
+                    .command(active, Command::Admit { firing, attempt })?;
+            }
+            return Ok(Next::Skip);
+        }
+        self.turn.dispatch(active)?;
+        self.turn.readmit(active)?;
+        Ok(self
+            .turn
+            .replies
+            .pop_front()
+            .map_or(Next::Done, |event| Self::current(active, event)))
+    }
+
+    fn apply_event(&mut self, mut active: Active, event: Event) -> Result<Active, Error> {
         let delivered = match &event {
             Event::Deliver { firing, .. } => Some(*firing),
             _ => None,
         };
         let cancelling = matches!(event, Event::Cancel(Target::Root));
-        turn.observe(&mut active, &event)?;
-        (active.state, out) = apply(active.state, event, out);
-        for record in &out.records {
+        self.turn.note_release(&event);
+        self.turn.observe(&mut active, &event)?;
+        let out = std::mem::take(&mut self.out);
+        (active.state, self.out) = apply(active.state, event, out);
+        self.save_records(&mut active)?;
+        let controlled = self
+            .out
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Control { .. }));
+        if delivered.is_some() || controlled {
+            self.turn.refresh_running(&active.state);
+        }
+        self.settle_ask(&active.state, delivered);
+        self.settle_cancel(&active.state, cancelling);
+        for command in self.out.commands.drain(..) {
+            self.turn.command(&mut active, command)?;
+        }
+        if self.turn.save.records.len() + self.turn.replies.len() > limits::MAX_LOG_RECORDS {
+            return Err(invalid("turn event limit exceeded"));
+        }
+        Ok(active)
+    }
+
+    fn save_records(&mut self, active: &mut Active) -> Result<(), Error> {
+        for record in &self.out.records {
             let payload = match record {
                 Record::Emitted { token, .. } => Some(&token.payload),
                 Record::Expanded { items, .. } => Some(items),
@@ -123,59 +197,64 @@ pub(super) fn prepare(
             }
             let encoded = wire::encode(record)?;
             active.bytes_since_snapshot += encoded.body.len();
-            turn.save.records.push(encoded);
+            self.turn.save.records.push(encoded);
         }
-        if delivered.is_some()
-            || out
-                .commands
-                .iter()
-                .any(|cmd| matches!(cmd, Command::Control { .. }))
-        {
-            turn.running.clear();
-            turn.running
-                .extend(owed(&active.state).into_iter().filter_map(|cmd| match cmd {
-                    Command::Start { firing, .. } => Some(firing),
-                    _ => None,
-                }));
-        }
+        Ok(())
+    }
+
+    fn settle_ask(&mut self, state: &State, delivered: Option<FiringId>) {
         if let Some(firing) = delivered
-            && out.commands.is_empty()
-            && let Some((node, attempt)) = active.state.attempt(firing)
-            && active.state.live().graph().nodes[node.as_usize()].kind == "ask"
-            && turn.running.contains(&firing)
+            && self.out.commands.is_empty()
+            && let Some((node, attempt)) = state.attempt(firing)
+            && state
+                .live()
+                .graph()
+                .nodes
+                .get(node.as_usize())
+                .is_some_and(|step| step.kind == "ask")
+            && self.turn.running.contains(&firing)
         {
-            turn.cancelled(firing, attempt);
+            self.turn.cancelled(firing, attempt);
         }
+    }
+
+    fn settle_cancel(&mut self, state: &State, cancelling: bool) {
         if cancelling
-            && out.commands.is_empty()
+            && self.out.commands.is_empty()
             && matches!(
-                owed(&active.state).first(),
+                owed(state).first(),
                 Some(Command::Admit { firing: None, .. })
             )
         {
-            turn.replies.push_back(Event::Admitted {
+            self.turn.replies.push_back(Event::Admitted {
                 firing: None,
                 attempt: 0,
-                decision: Admission::Block("cancelled".to_owned()),
+                decision: Admission::Block(String::from("cancelled")),
             });
         }
-        for command in out.commands.drain(..) {
-            turn.command(&mut active, command)?;
-        }
-        if turn.save.records.len() + turn.replies.len() > limits::MAX_LOG_RECORDS {
-            return Err(invalid("turn event limit exceeded"));
-        }
     }
-    for step in &turn.save.steps {
-        if let Some(cost) = turn.reservations.get(&(step.firing, step.attempt)) {
-            turn.save.reserve += cost;
+
+    fn finish(mut self, mut active: Active) -> Result<Pending, Error> {
+        for step in &self.turn.save.steps {
+            if let Some(cost) = self.turn.reservations.get(&(step.firing, step.attempt)) {
+                self.turn.save.reserve += cost;
+            }
         }
+        snapshot_if_due(&mut active, &mut self.turn.save)?;
+        Ok(Pending {
+            active,
+            save: self.turn.save,
+            local: self.turn.local,
+        })
     }
-    active.records_since_snapshot += turn.save.records.len();
+}
+
+fn snapshot_if_due(active: &mut Active, save: &mut Save) -> Result<(), Error> {
+    active.records_since_snapshot += save.records.len();
     if active.records_since_snapshot >= limits::MAX_SNAPSHOT_RECORDS
         || active.bytes_since_snapshot >= limits::MAX_SNAPSHOT_BYTES
     {
-        turn.save.snapshot = Some(
+        save.snapshot = Some(
             active
                 .state
                 .snapshot()
@@ -184,14 +263,88 @@ pub(super) fn prepare(
         active.records_since_snapshot = 0;
         active.bytes_since_snapshot = 0;
     }
-    Ok(Pending {
-        active,
-        save: turn.save,
-        local: turn.local,
-    })
+    Ok(())
+}
+
+fn running_steps(state: &State) -> usize {
+    let started = owed(state)
+        .iter()
+        .filter(|command| matches!(command, Command::Start { .. }))
+        .count();
+    started.saturating_add(state.pending_starts().len())
 }
 
 impl<P: Policy> Turn<'_, P> {
+    fn refresh_running(&mut self, state: &State) {
+        self.running.clear();
+        self.running
+            .extend(owed(state).into_iter().filter_map(|cmd| match cmd {
+                Command::Start { firing, .. } => Some(firing),
+                _ => None,
+            }));
+    }
+
+    fn ask_admit(&mut self, state: &State, request: &AdmitRequest) -> Reply {
+        if request.firing.is_some() {
+            self.ensure_capacity(state);
+        }
+        self.policy.admit(&self.view, request)
+    }
+
+    fn note_release(&mut self, event: &Event) {
+        self.released |= matches!(
+            event,
+            Event::Finished { .. }
+                | Event::Elapsed { .. }
+                | Event::Cancel(_)
+                | Event::Kill(_)
+                | Event::Deliver { .. }
+                | Event::ScopeFailed(_)
+        );
+    }
+
+    fn ensure_capacity(&mut self, state: &State) {
+        if !self.capacity_known {
+            self.capacity_known = true;
+            self.view.capacity = limits::MAX_RUNNING_STEPS.saturating_sub(running_steps(state)).saturating_sub(self.save.timers.len());
+        }
+    }
+
+    fn readmit(&mut self, active: &mut Active) -> Result<(), Error> {
+        if !self.released || !self.replies.is_empty() {
+            return Ok(());
+        }
+        self.released = false;
+        self.capacity_known = true;
+        let mut waiting = Vec::new();
+        let mut started = 0usize;
+        for command in owed(&active.state) {
+            match command {
+                Command::Admit {
+                    firing: Some(_), ..
+                } => waiting.push(command),
+                Command::Start { .. } => started += 1,
+                _ => {}
+            }
+        }
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        let running = started.saturating_add(active.state.pending_starts().len());
+        let free = limits::MAX_RUNNING_STEPS.saturating_sub(running);
+        let headroom =
+            MAX_SAVE_TIMERS.saturating_sub(self.save.timers.len().saturating_add(self.pending.len()));
+        self.view.capacity = free.min(headroom);
+        active.readmit |= headroom < free;
+        for command in waiting {
+            if self.view.capacity == 0 {
+                break;
+            }
+            self.command(active, command)?;
+        }
+        Ok(())
+    }
+
     fn command(&mut self, active: &mut Active, command: Command) -> Result<(), Error> {
         match command {
             Command::Admit { firing, attempt } => {
@@ -216,7 +369,7 @@ impl<P: Policy> Turn<'_, P> {
                     node,
                     kind,
                 };
-                let reply = self.policy.admit(&self.view, &request);
+                let reply = self.ask_admit(&active.state, &request);
                 if let Reply::Now {
                     event:
                         Event::Admitted {
@@ -360,6 +513,7 @@ impl<P: Policy> Turn<'_, P> {
         self.save.scopes.clear();
         self.local.clear();
         active.spaces.clear();
+        active.acquiring.clear();
         if let Some(entry) = restart {
             let execution = u32::try_from(active.lease.execution)
                 .ok()
