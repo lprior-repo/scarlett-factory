@@ -2143,7 +2143,7 @@ fn provision_workspace(
 
 /// Names the artifact scope of one project repository. The independent
 /// verifier derives the same name from its own operator policy.
-fn artifact_resource(project: &str, repository: Option<&str>) -> String {
+pub(crate) fn artifact_resource(project: &str, repository: Option<&str>) -> String {
     format!(
         "project:{project}:repository:{}",
         repository.unwrap_or("unlinked")
