@@ -66,38 +66,90 @@ pub fn cpus() -> Result<usize> {
     Ok(std::thread::available_parallelism()?.get())
 }
 
-fn row(config: &Config, measured: &Measured) -> (String, Option<String>) {
+const DURABLE: [&str; 3] = ["enqueue", "owner_save", "full_run"];
+const FDATASYNC: &str = "fdatasync";
+const PG_COMMIT: &str = "pg_commit";
+
+struct Baselines {
+    fdatasync: (u64, u64),
+    pg_commit: (u64, u64),
+}
+
+fn baseline_of(rows: &[Measured], name: &str) -> Result<(u64, u64)> {
+    rows.iter()
+        .find(|measured| measured.plan.name == name)
+        .map(|measured| (measured.summary.p50, measured.summary.p99))
+        .ok_or_else(|| proc_error("baseline row is missing"))
+}
+
+fn baselines(rows: &[Measured]) -> Result<Baselines> {
+    Ok(Baselines {
+        fdatasync: baseline_of(rows, FDATASYNC)?,
+        pg_commit: baseline_of(rows, PG_COMMIT)?,
+    })
+}
+
+fn attribution(name: &str, limit_nanos: u64, load1: &str, cpus: usize, base: &Baselines) -> String {
+    let mut notes = Vec::new();
+    if DURABLE.contains(&name) && base.fdatasync.1 > limit_nanos {
+        notes.push("fdatasync p99 alone exceeds the limit");
+    }
+    if DURABLE.contains(&name) && base.pg_commit.1 > limit_nanos {
+        notes.push("a bare commit p99 exceeds the limit");
+    }
+    let whole = load1.split('.').next().map(str::parse::<usize>);
+    if matches!(whole, Some(Ok(load)) if load >= cpus) {
+        notes.push("load average at or above cpu count");
+    }
+    if notes.is_empty() { String::new() } else { format!(" [{}]", notes.join("; ")) }
+}
+
+fn row(config: &Config, profile: &str, environment: &Environment, base: &Baselines, measured: &Measured) -> (String, Option<String>) {
     let summary = &measured.summary;
     let name = measured.plan.name;
     let limit_us = config.limit_us(name);
-    let over = summary.p99 > limit_us.saturating_mul(1_000);
+    let limit_nanos = limit_us.saturating_mul(1_000);
+    let over = summary.p99 > limit_nanos;
     let verdict = match (measured.plan.gated, over) {
         (false, _) => String::from("baseline"),
         (true, false) => format!("ok (<= {limit_us} us)"),
         (true, true) => format!("MISS (> {limit_us} us)"),
     };
+    let note = if over && measured.plan.gated {
+        attribution(name, limit_nanos, &measured.load1, environment.cpus, base)
+    } else {
+        String::new()
+    };
     let line = format!(
-        "{:<13} {:<8} {:>7} {:>10} {:>10} {:>10} {:>10} {:>10}  {}",
+        "{:<13} {:<10} {:<7} {:>6} {:>7} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10}  {}{}",
         name,
+        profile,
         config.storage,
+        measured.load1,
         summary.count,
         micros(summary.p50),
         micros(summary.p95),
         micros(summary.p99),
         micros(summary.max),
-        micros(summary.min),
-        verdict
+        micros(base.fdatasync.0),
+        micros(base.fdatasync.1),
+        micros(base.pg_commit.0),
+        micros(base.pg_commit.1),
+        verdict,
+        note
     );
-    let miss = (measured.plan.gated && over)
-        .then(|| format!("{name} p99 {} us exceeds {limit_us} us", micros(summary.p99)));
+    let miss = (measured.plan.gated && over).then(|| {
+        format!("{name} [{} {}] p99 {} us exceeds {limit_us} us{note}", profile, config.storage, micros(summary.p99))
+    });
     (line, miss)
 }
 
-fn header(config: &Config, environment: &Environment) -> String {
+fn header(config: &Config, profile: &str, environment: &Environment) -> String {
     let mut text = String::new();
     let _ = writeln!(
         text,
-        "storage={} seed={} cpus={} load_before={} load_after={} cpu_busy_during_run={}%",
+        "profile={} storage={} seed={} cpus={} load_before={} load_after={} cpu_busy_during_run={}%",
+        profile,
         config.storage,
         config.seed,
         environment.cpus,
@@ -107,22 +159,32 @@ fn header(config: &Config, environment: &Environment) -> String {
     );
     let _ = writeln!(
         text,
-        "{:<13} {:<8} {:>7} {:>10} {:>10} {:>10} {:>10} {:>10}  {}",
-        "operation", "storage", "samples", "p50_us", "p95_us", "p99_us", "max_us", "min_us", "limit"
+        "{:<13} {:<10} {:<7} {:>6} {:>7} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10}  {}",
+        "operation", "profile", "storage", "load1", "samples", "p50_us", "p95_us", "p99_us", "max_us",
+        "fsync_p50", "fsync_p99", "commit_p50", "commit_p99", "limit"
     );
     text
 }
 
-pub fn render(config: &Config, rows: &[Measured], environment: &Environment) -> Verdict {
-    let mut table = header(config, environment);
+pub fn render(config: &Config, profile: &str, rows: &[Measured], environment: &Environment) -> Result<Verdict> {
+    let base = baselines(rows)?;
+    let mut table = header(config, profile, environment);
     let mut misses = Vec::new();
     for measured in rows {
-        let (line, miss) = row(config, measured);
+        let (line, miss) = row(config, profile, environment, &base, measured);
         table.push_str(&line);
         table.push('\n');
         misses.extend(miss);
     }
-    Verdict { table, misses }
+    Ok(Verdict { table, misses })
+}
+
+pub fn load1() -> Result<String> {
+    load_average()?
+        .split_whitespace()
+        .next()
+        .map(String::from)
+        .ok_or_else(|| proc_error("/proc/loadavg is empty"))
 }
 
 #[cfg(test)]

@@ -16,6 +16,8 @@ pub enum BenchError {
     Workflow(String),
     #[error("http: {0}")]
     Http(String),
+    #[error("prerequisite: {0}")]
+    Prerequisite(String),
     #[error("server: {0}")]
     Server(String),
 }

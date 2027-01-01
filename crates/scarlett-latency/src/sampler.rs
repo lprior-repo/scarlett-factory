@@ -16,6 +16,7 @@ pub struct Plan {
 pub struct Measured {
     pub plan: Plan,
     pub summary: Summary,
+    pub load1: String,
 }
 
 pub trait Operation {
@@ -33,5 +34,6 @@ pub async fn measure(plan: Plan, seed: &mut Seed, operation: &mut impl Operation
     }
     let summary = summarize(nanos)
         .ok_or_else(|| BenchError::Engine(String::from("no samples collected")))?;
-    Ok(Measured { plan, summary })
+    let load1 = crate::report::load1()?;
+    Ok(Measured { plan, summary, load1 })
 }
