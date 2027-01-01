@@ -17,11 +17,14 @@ const THREAD_NOT_FOUND: &str = "Thread not found";
 mod clone_om;
 #[path = "factory-memory-threads.rs"]
 mod mutations;
+#[path = "factory-memory-branch.rs"]
+mod branch;
 #[path = "factory-memory-observations.rs"]
 mod observations;
 #[path = "factory-memory-working.rs"]
 mod working;
 use mutations::{clone_thread, create_thread, delete_thread, transfer_thread, update_thread};
+use branch::{branch_history, branch_thread, list_branches, parent_thread};
 use working::{update_working_memory, working_memory};
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
@@ -46,7 +49,8 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    let path = request.uri().path().to_owned();
+    let raw_path = request.uri().path().to_owned();
+    let path = if raw_path.starts_with("/api/memory/network/") { raw_path.replacen("/api/memory/network", "/api/memory", 1) } else { raw_path };
     let method = request.method().clone();
     if method == axum::http::Method::GET {
         return handle_get(&storage.pool, &path, &query, request.headers()).await;
@@ -116,6 +120,17 @@ async fn handle_get(
         return observations::search(pool, query, headers).await;
     }
     if path.starts_with("/api/memory/threads/") {
+        if let Some(thread_id) = path.strip_prefix("/api/memory/threads/").and_then(|p| p.strip_suffix("/parent")) {
+            return parent_thread(pool, thread_id, headers).await;
+        }
+        if let Some(thread_id) = path.strip_prefix("/api/memory/threads/").and_then(|p| p.strip_suffix("/branch-history")) {
+            return branch_history(pool, thread_id, headers).await;
+        }
+        if let Some(thread_id) = path.strip_prefix("/api/memory/threads/").and_then(|p| p.strip_suffix("/branches")) {
+            let page = parse_number(value(query, "page"), 0).unwrap_or(0);
+            let per_page = parse_number(value(query, "perPage"), 100).unwrap_or(100);
+            return list_branches(pool, thread_id, page, per_page, headers).await;
+        }
         return thread_read(pool, path, agent_id, query, headers).await;
     }
     native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers)
@@ -579,6 +594,12 @@ async fn handle_mutation(
         if let Some(thread_id) = suffix.strip_suffix("/working-memory") {
             return update_working_memory(pool, thread_id, agent_id, query, &body, headers).await;
         }
+        if let Some(thread_id) = suffix.strip_suffix("/branch") {
+            if let Some(response) = agent_gate(pool, agent_id, headers).await {
+                return response;
+            }
+            return branch_thread(pool, thread_id, &body, headers).await;
+        }
         if let Some(thread_id) = suffix.strip_suffix("/clone") {
             if let Some(response) = agent_gate(pool, agent_id, headers).await {
                 return response;
@@ -926,3 +947,6 @@ mod memory_content_tests {
 #[cfg(test)]
 #[path = "factory-scarlett-api-memory-mounted-message-tests.rs"]
 mod mounted_message_tests;
+#[cfg(test)]
+#[path = "factory-scarlett-api-memory-branch-tests.rs"]
+mod branch_tests;
