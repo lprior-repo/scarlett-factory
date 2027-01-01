@@ -4,16 +4,16 @@ pub use chrono::NaiveDate;
 use chrono::{DateTime, Days, NaiveTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
-/// Days a measure needs before its normal range means anything.
+ 
 pub const SAMPLES: usize = 20;
-/// Turns the mean day-to-day change into three standard deviations.
+ 
 const LIMIT_FACTOR: f64 = 2.66;
 const REPORT_TIME: NaiveTime = match NaiveTime::from_hms_opt(8, 0, 0) {
     Some(time) => time,
     None => NaiveTime::MIN,
 };
 
-/// When the report of `date` is due: 8:00 that day in the reader's time zone.
+ 
 pub fn due<Z: TimeZone>(date: NaiveDate, zone: &Z) -> DateTime<Utc> {
     let local = date.and_time(REPORT_TIME);
     zone.from_local_datetime(&local)
@@ -21,7 +21,7 @@ pub fn due<Z: TimeZone>(date: NaiveDate, zone: &Z) -> DateTime<Utc> {
         .map_or_else(|| local.and_utc(), |time| time.with_timezone(&Utc))
 }
 
-/// The newest date whose report is due.
+ 
 pub fn latest<Z: TimeZone>(now: DateTime<Utc>, zone: &Z) -> NaiveDate {
     let today = now.with_timezone(zone).date_naive();
     if due(today, zone) <= now {
@@ -39,9 +39,9 @@ pub fn before(date: NaiveDate, days: u64) -> NaiveDate {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Signal {
-    /// The day has no value to judge.
+     
     NoValue,
-    /// Fewer than [`SAMPLES`] earlier days have a value.
+     
     Learning {
         days: usize,
     },
@@ -55,7 +55,7 @@ pub enum Signal {
     },
 }
 
-/// One number of the day, with the day before and its normal range.
+ 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Measure {
     pub value: Option<f64>,
@@ -64,7 +64,7 @@ pub struct Measure {
 }
 
 impl Measure {
-    /// `days` runs from the oldest day to the reported one.
+     
     pub fn of(days: &[Option<f64>]) -> Self {
         let (value, earlier) = days
             .split_last()
@@ -96,7 +96,7 @@ fn signal(value: f64, earlier: &[Option<f64>]) -> Signal {
         _ => None,
     });
     let reach = LIMIT_FACTOR * moves.sum::<f64>() / (samples.len() - 1) as f64;
-    // Nothing the report counts can be negative.
+     
     let (low, high) = ((mean - reach).max(0.0), mean + reach);
     if value < low || value > high {
         Signal::Unusual { low, high }
@@ -129,7 +129,7 @@ pub struct DailyBoard {
     pub completed_by_kind: BTreeMap<String, u32>,
     pub flow_time_p50_ms: Measure,
     pub efficiency_percent: Measure,
-    /// Cards in each phase at the end of the day, without empty phases.
+     
     pub load: Vec<Station>,
     pub biggest_wait: Option<String>,
 }
@@ -143,18 +143,18 @@ pub struct DailyReport {
     pub earlier: Option<NaiveDate>,
     pub later: Option<NaiveDate>,
     pub goals: Vec<DailyGoal>,
-    /// Cards that reached their first verified publish.
+     
     pub published: Measure,
     pub runs_started: Measure,
-    /// Of the runs that ended that day, the share that completed.
+     
     pub run_success_percent: Measure,
     pub runs_ended: u32,
     pub tokens: Measure,
-    /// Ended runs that recorded their tokens; the others are not in the sum.
+     
     pub runs_with_tokens: u32,
     pub cost_usd: Measure,
     pub runs_with_cost: u32,
-    /// Failed runs by cause; `None` holds those without a recorded cause.
+     
     pub failures: Vec<Failure>,
     pub boards: Vec<DailyBoard>,
     #[serde(default)]
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn limits_follow_the_day_to_day_change_and_skip_days_without_a_value() {
-        // Mean 11, mean change 2: limits 11 +/- 5.32.
+         
         let mut days: Vec<Option<f64>> = (0..20)
             .flat_map(|n| [None, Some(if n % 2 == 0 { 10.0 } else { 12.0 })])
             .collect();

@@ -93,7 +93,7 @@ fn number(row: &Value, key: &str) -> Result<u64> {
         .ok_or_else(|| format!("missing or invalid {key}").into())
 }
 
-// Compare deterministic outcomes only. Elapsed CPU time is not a provider charge.
+ 
 fn compare(baseline: &Value, shadow: &Value) -> Result<()> {
     let tiers = |v: &Value| v["tiers"].as_array().is_some_and(|a| a.len() == 4);
     if !tiers(baseline) || !tiers(shadow) {

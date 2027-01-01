@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 
 use crate::board_engine::board_events::{UpdateEvent, list_change, update_event_facts};
 
-/// What a GitLab delivery says was edited.
+ 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Delivery {
     pub edited: bool,
@@ -13,7 +13,7 @@ pub struct Delivery {
 #[derive(Deserialize)]
 struct ActivityContext<'a> {
     event: &'a str,
-    /// Required: a delivery with no card is not activity on one.
+     
     #[serde(rename = "item")]
     _item: Map<String, Value>,
     #[serde(borrow)]
@@ -79,7 +79,7 @@ struct ActivitySignal<'a> {
     idle_behavior: &'static str,
 }
 
-/// The decision that keeps a card's session informed of a comment or an edit.
+ 
 pub fn activity_signal_for(context: &Value, delivery: Delivery) -> Option<Value> {
     let context = ActivityContext::deserialize(context).ok()?;
     let event = match context.event {
@@ -108,7 +108,7 @@ pub fn activity_signal_for(context: &Value, delivery: Delivery) -> Option<Value>
     .ok()
 }
 
-/// One side-by-side list from a GitLab `changes` block.
+ 
 #[derive(Deserialize)]
 struct ListDelta<T> {
     previous: Option<Vec<T>>,
@@ -154,7 +154,7 @@ fn names<T>(entries: Option<Vec<T>>, name: fn(T) -> Option<String>) -> Vec<Strin
     entries.into_iter().flatten().filter_map(name).collect()
 }
 
-/// The board event for an issue or merge request whose labels or assignees changed.
+ 
 pub fn update_event_for(event: &str, changes: Option<&Value>) -> Option<UpdateEvent> {
     let kind = match event {
         "issueUpdated" => "work_item.updated",

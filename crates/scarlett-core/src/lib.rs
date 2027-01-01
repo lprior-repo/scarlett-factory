@@ -1,4 +1,4 @@
-//! Deterministic decisions shared by the server, workers and browser.
+ 
 
 pub mod admission;
 pub mod board_engine;

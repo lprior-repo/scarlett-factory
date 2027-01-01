@@ -41,15 +41,15 @@ const EXPECTED_COLON: &str = "Expected ':' after property name in JSON";
 const EXPECTED_COMMA_OR_BRACE: &str = "Expected ',' or '}' after property value in JSON";
 const EXPECTED_COMMA_OR_BRACKET: &str = "Expected ',' or ']' after array element in JSON";
 
-/// Returns the V8-style JSON parse diagnostic for UTF-8 text.
+ 
 pub fn json_parse_error(source: &str) -> Option<String> {
     let text = source.strip_prefix('\u{feff}').unwrap_or(source);
     let units: Vec<u16> = text.encode_utf16().collect();
     json_parse_error_units(&units, Some(text)).map(|message| String::from_utf16_lossy(&message))
 }
 
-/// Returns the V8-style JSON parse diagnostic as UTF-16 code units.
-/// A leading BOM is ignored, as it is by JSON.parse.
+ 
+ 
 pub fn json_parse_error_utf16(source: &[u16]) -> Option<Vec<u16>> {
     let units = source.strip_prefix(&[0xFEFF]).unwrap_or(source);
     json_parse_error_units(units, None)

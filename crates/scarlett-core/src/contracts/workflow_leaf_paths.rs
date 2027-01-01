@@ -2,8 +2,8 @@ use serde_json::Value;
 
 pub fn workflow_leaf_paths(graph: &[Value]) -> Vec<String> {
     let mut paths = Vec::new();
-    // The recorded path list skips top-level timers. Structural validation
-    // still needs their IDs, and a timer in a container occupies a child slot.
+     
+     
     visit_workflow_leaves(graph, |entry, path, top_level| {
         if !top_level
             || !matches!(

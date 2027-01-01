@@ -159,9 +159,9 @@ pub struct Explanation {
 
 const MAX_RULE_GROUP_DEPTH: usize = 32;
 
-// Reject the whole group before evaluation, including an oversized branch of an OR.
-// Iterative walk with an explicit depth stack. A nested group at depth
-// remaining == 0 fails, matching the recursive bound.
+ 
+ 
+ 
 fn group_depth_ok(group: &Value, remaining: usize) -> bool {
     let mut stack: Vec<(&Value, usize)> = vec![(group, remaining)];
     while let Some((node, depth)) = stack.pop() {
@@ -359,19 +359,19 @@ mod tests {
 
     #[test]
     fn group_depth_ok_accepts_32_rejects_33_and_oversized_branch() {
-        // Depth 32: nest 32 levels (root depth 32, leaf at depth 1).
+         
         let mut depth32 = json!({"operator": "AND", "conditions": []});
         for _ in 1..32 {
             depth32 = json!({"operator": "AND", "conditions": [depth32]});
         }
         assert!(group_depth_ok(&depth32, MAX_RULE_GROUP_DEPTH));
-        // Depth 33: one more nesting level.
+         
         let mut depth33 = json!({"operator": "AND", "conditions": []});
         for _ in 1..33 {
             depth33 = json!({"operator": "AND", "conditions": [depth33]});
         }
         assert!(!group_depth_ok(&depth33, MAX_RULE_GROUP_DEPTH));
-        // Oversized branch beside a valid one.
+         
         let over = json!({"operator": "OR", "conditions": [
             {"operator": "AND", "conditions": []},
             depth33,

@@ -192,7 +192,7 @@ fn low_escape_at(bytes: &[u8], at: usize) -> bool {
         && escape_unit(bytes, at).is_some_and(|unit| (0xDC00..=0xDFFF).contains(&unit))
 }
 
-/// Check all descendants before cloning or recursively processing a request.
+ 
 pub fn within_json_limits(root: &Value, max_depth: usize, max_nodes: usize) -> bool {
     let mut pending = vec![(root, 0usize)];
     let Some(mut remaining) = max_nodes.checked_sub(1) else {
@@ -349,7 +349,7 @@ pub(crate) fn array_index_units(key: &[u16]) -> Option<u32> {
 }
 
 pub fn write_js_value(value: &Value, out: &mut String) {
-    // Visit each item once. Closing delimiters and keys live on the heap.
+     
     enum Task<'a> {
         Visit(&'a Value),
         Key(&'a str),

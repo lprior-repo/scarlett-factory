@@ -285,7 +285,7 @@ pub fn json_string_literal(units: &[u16]) -> String {
 }
 
 fn write_js_json(value: &JsValue, out: &mut String) {
-    // Visit each item once. Closing delimiters and keys live on the heap.
+     
     enum Task<'a> {
         Visit(&'a JsValue),
         Key(&'a [u16]),

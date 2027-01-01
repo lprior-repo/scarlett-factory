@@ -1,16 +1,16 @@
-//! Fail-closed evidence gate for existing trial artifacts; never performs a rollout.
-//!
-//! Offline mode binds `rollback_trial` to the exact dispatch reports it compared,
-//! validates paired environment identities, kernel correctness, and supplied cohort
-//! measurements, and rejects missing or regressed evidence. Live mode is explicitly
-//! denied: the current trial producers emit offline evidence only. A passing result
-//! is evidence only, never rollout authorization.
-//!
-//! Run: `cargo run -p scarlett-core --example promotion_gate -- --mode offline \
-//!   --rollback ROLLBACK.json --baseline-dispatch BASE.json --shadow-dispatch SHADOW.json \
-//!   --baseline-environment BASE-ENV.json --shadow-environment SHADOW-ENV.json \
-//!   --baseline-kernel BASE-KERNEL.json --shadow-kernel SHADOW-KERNEL.json \
-//!   --baseline-cohort BASE-COHORT.json --shadow-cohort SHADOW-COHORT.json`
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

@@ -1,13 +1,13 @@
-//! Offline evaluation of supplied cohort observations; no outcomes are synthesized.
-//!
-//! Input is one JSON object containing `window_hours`, `arrivals`,
-//! `accepted_changes`, and `attempts`. An attempt's optional `usage` may contain
-//! `cost_usd`, `input_tokens`, `cached_input_tokens`, and `output_tokens`. Missing
-//! values remain unknown. Exact duplicate record IDs are counted once; conflicting
-//! duplicates are rejected.
-//!
-//! Run: `cargo run -p scarlett-core --example cohort_trial -- OBSERVATIONS.json`
-//! Use `-` instead of a path to read stdin. Stdout is one stable JSON result.
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

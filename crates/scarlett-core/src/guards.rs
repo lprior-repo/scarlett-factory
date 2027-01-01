@@ -1,32 +1,32 @@
-//! Pure eligibility and fencing guards shared by production code and verification crates.
+ 
 
 use std::collections::BTreeSet;
 
-/// The largest representable attempt generation.
+ 
 pub const MAX_GENERATION: u32 = u32::MAX;
 
-/// An attempt's absorbing terminal outcome.
+ 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalOutcome {
     TerminalGenerationExhausted,
     TerminalBudgetExhausted,
 }
 
-/// Result of advancing an attempt generation.
+ 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GenerationTransition {
     Advanced(u32),
     Terminal(TerminalOutcome),
 }
 
-/// Result of charging an attempt's remaining budget.
+ 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BudgetTransition {
     Remaining(u32),
     Terminal(TerminalOutcome),
 }
 
-/// Advance a generation without allowing `u32::MAX` to wrap.
+ 
 #[inline]
 pub fn advance_generation(previous: u32) -> GenerationTransition {
     match previous.checked_add(1) {
@@ -35,7 +35,7 @@ pub fn advance_generation(previous: u32) -> GenerationTransition {
     }
 }
 
-/// Charge a budget without allowing the remaining balance to underflow.
+ 
 #[inline]
 pub fn charge_budget(remaining: u32, cost: u32) -> BudgetTransition {
     match remaining.checked_sub(cost) {
@@ -44,7 +44,7 @@ pub fn charge_budget(remaining: u32, cost: u32) -> BudgetTransition {
     }
 }
 
-/// A bounded slot allocator whose retired slots are permanently quarantined.
+ 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SlotPool {
     capacity: usize,
@@ -64,7 +64,7 @@ impl SlotPool {
         }
     }
 
-    /// Allocate a slot, reusing only slots that were released normally.
+     
     pub fn allocate(&mut self) -> Option<usize> {
         self.free.pop().or_else(|| {
             if self.next >= self.capacity {
@@ -76,14 +76,14 @@ impl SlotPool {
         })
     }
 
-    /// Return an active slot to the reusable pool.
+     
     pub fn release(&mut self, slot: usize) {
         if slot < self.next && !self.quarantined.contains(&slot) && !self.free.contains(&slot) {
             self.free.push(slot);
         }
     }
 
-    /// Permanently retire a slot so it can never be allocated again.
+     
     pub fn quarantine(&mut self, slot: usize) -> bool {
         if slot >= self.next {
             return false;
@@ -98,28 +98,28 @@ impl SlotPool {
     }
 }
 
-/// Whether work with `cost` credits is eligible once all dependencies are satisfied.
+ 
 #[inline]
 #[cfg_attr(flux, flux_rs::sig(fn(remaining: u32, cost: u32, available: u32) -> bool[remaining == 0 && cost > 0 && cost <= available]))]
 pub fn eligible(remaining: u32, cost: u32, available: u32) -> bool {
     remaining == 0 && cost > 0 && cost <= available
 }
 
-/// Whether a supplied fencing generation is the current, nonzero generation.
+ 
 #[inline]
 #[cfg_attr(flux, flux_rs::sig(fn(expected: u64, supplied: u64) -> bool[expected > 0 && expected == supplied]))]
 pub fn current(expected: u64, supplied: u64) -> bool {
     expected > 0 && expected == supplied
 }
 
-/// Whether a result may be published for the current generation and matching verified tree.
+ 
 #[inline]
 #[cfg_attr(flux, flux_rs::sig(fn(expected: u64, supplied: u64, verified: bool, same_tree: bool) -> bool[(expected > 0 && expected == supplied) && verified && same_tree]))]
 pub fn publish(expected: u64, supplied: u64, verified: bool, same_tree: bool) -> bool {
     current(expected, supplied) && verified && same_tree
 }
 
-/// Return the next fencing generation, or `None` when incrementing would overflow.
+ 
 #[inline]
 #[cfg_attr(flux, flux_rs::sig(fn(previous: u64) -> Option<u64[previous + 1]>[previous + 1 <= u64::MAX]))]
 pub fn next_generation(previous: u64) -> Option<u64> {

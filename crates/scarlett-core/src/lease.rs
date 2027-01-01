@@ -6,7 +6,7 @@ pub enum LeaseError {
     FenceExhausted,
 }
 
-/// Zero-allocation, deterministic fenced lease pool for `N` fixed nodes.
+ 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeasePool<const N: usize> {
     owner: Option<usize>,
@@ -38,7 +38,7 @@ impl<const N: usize> LeasePool<N> {
         &self.last_seen
     }
 
-    /// Acquire the exclusive lease for `node`, returning a strictly monotonic fencing token.
+     
     pub fn acquire(&mut self, node: usize) -> Result<u64, LeaseError> {
         if node >= N {
             return Err(LeaseError::InvalidNode);
@@ -54,7 +54,7 @@ impl<const N: usize> LeasePool<N> {
         Ok(next_fence)
     }
 
-    /// Release the lease; only the current owner may release it.
+     
     pub fn release(&mut self, node: usize) -> Result<(), LeaseError> {
         if node >= N {
             return Err(LeaseError::InvalidNode);
@@ -66,7 +66,7 @@ impl<const N: usize> LeasePool<N> {
         Ok(())
     }
 
-    /// Expire / revoke an active lease (e.g., on heartbeat timeout).
+     
     pub fn force_revoke(&mut self) -> bool {
         if self.owner.is_some() {
             self.owner = None;
@@ -76,7 +76,7 @@ impl<const N: usize> LeasePool<N> {
         }
     }
 
-    /// Runtime invariant mirroring `specs/lease_pool.qnt::safety`.
+     
     pub fn check_invariant(&self) -> bool {
         let valid_owner = match self.owner {
             None => true,
@@ -105,13 +105,13 @@ impl<const N: usize> Default for LeasePool<N> {
     }
 }
 
-/// Checked monotonic fence increment (never overflows or panics).
+ 
 #[inline]
 pub const fn next_monotonic_fence(current: u64) -> Option<u64> {
     current.checked_add(1)
 }
 
-/// Safe bounds-checked slot reader.
+ 
 #[inline]
 pub const fn read_slot(slots: &[u64], idx: usize) -> Option<u64> {
     if idx < slots.len() {

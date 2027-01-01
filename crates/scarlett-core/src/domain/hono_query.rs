@@ -14,8 +14,8 @@ pub fn pairs(raw: Option<&str>) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
         .collect()
 }
 
-// Pinned normalizeQueryParams: gather repeated values, and JSON-stringify
-// bracket children only when the corresponding plain key is absent.
+ 
+ 
 pub fn project<'a>(raw: Option<&str>, keys: &'a [&'a str]) -> IndexMap<&'a str, Vec<String>> {
     let mut plain: IndexMap<_, Vec<_>> = IndexMap::new();
     let mut brackets: IndexMap<_, Map<String, Value>> = IndexMap::new();

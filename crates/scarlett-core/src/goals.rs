@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 const MAX_OBJECTIVES_PER_PROJECT: usize = 5;
 const MAX_TEXT: usize = 256;
 
-/// The operator's goals file. Agents never write it.
+ 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoalsFile {
@@ -19,7 +19,7 @@ pub struct Objective {
     pub id: String,
     pub factory_project_id: String,
     pub title: String,
-    /// Cards that first started before this time are not counted.
+     
     pub since: DateTime<Utc>,
     pub key_results: Vec<KeyResult>,
 }
@@ -35,8 +35,8 @@ pub struct KeyResult {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Metric {
-    /// Share of started cards that reached a verified publish with no human
-    /// action on the card between its first run and that publish.
+     
+     
     CardsPublishedUnaided,
 }
 
@@ -107,18 +107,18 @@ impl GoalsFile {
 pub struct CardPublishes {
     pub started: u64,
     pub published: u64,
-    /// Published with no human action on the card after its first run began.
+     
     pub unaided: u64,
 }
 
 impl CardPublishes {
-    /// `None` until a card has started: no evidence is not a zero.
+     
     pub fn unaided_percent(self) -> Option<f64> {
         (self.started > 0).then(|| self.unaided as f64 * 100.0 / self.started as f64)
     }
 }
 
-/// What the server reports and the Operations page shows for one objective.
+ 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalReport {

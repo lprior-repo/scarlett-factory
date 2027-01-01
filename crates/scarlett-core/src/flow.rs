@@ -76,13 +76,13 @@ pub enum RunOutcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunEnd {
-    /// The run has not ended yet.
+     
     Open,
     At {
         ended_ms: i64,
         outcome: RunOutcome,
     },
-    /// The run is over, but nothing recorded when or how it ended.
+     
     Lost,
 }
 
@@ -116,14 +116,14 @@ pub struct BoardFlow {
     pub flow_time_p50_ms: Option<i64>,
     pub flow_time_p85_ms: Option<i64>,
     pub flow_time_count: u32,
-    /// Recorded run time over flow time, for the cards in `efficiency_count`.
+     
     pub efficiency: Option<f64>,
     pub efficiency_count: u32,
     pub phases: Vec<PhaseFlow>,
     pub constraint: Option<String>,
 }
 
-/// Outcomes, at the cutoff, of the runs that started inside the window.
+ 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct RunFlow {
     pub started: u32,
@@ -132,7 +132,7 @@ pub struct RunFlow {
     pub interrupted: u32,
     pub unknown: u32,
     pub running: u32,
-    /// Complete runs over every run that is no longer running.
+     
     pub success_rate: Option<f64>,
 }
 
@@ -311,8 +311,8 @@ fn nearest_rank(sorted: &[i64], percent: usize) -> Option<i64> {
     sorted.get(rank.saturating_sub(1)).copied()
 }
 
-/// Time between `from` and `to` in which at least one run was active, or `None`
-/// when no run was recorded by `to` or one of them has no known end.
+ 
+ 
 fn active_time(runs: &[&Run], from: i64, to: i64) -> Option<i64> {
     let mut spans = Vec::with_capacity(runs.len());
     for run in runs.iter().filter(|run| run.started_ms <= to) {

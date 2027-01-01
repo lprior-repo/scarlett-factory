@@ -1,9 +1,9 @@
-/// Accept only an unfiltered Cargo run where every test summary is green.
-/// Any ignored test, filtered test, non-green summary, or malformed or
-/// conflicting summary field anywhere in the output rejects the whole run,
-/// even when other harnesses are clean. Valid multiple suites and doc-test
-/// harnesses still sum. The caller must independently check exit status and
-/// bind the tested tree.
+ 
+ 
+ 
+ 
+ 
+ 
 pub fn passed_tests(stdout: &str) -> Option<u64> {
     test_evidence(stdout).ok()
 }
@@ -70,12 +70,12 @@ pub fn test_evidence(stdout: &str) -> Result<u64, TestEvidenceError> {
     (count > 0).then_some(count).ok_or(Empty)
 }
 
-/// Accepts output only when it is a plain sequence of complete libtest runs:
-/// each announces its size, lists exactly that many distinct passing tests and
-/// ends with a matching summary. Result lines anywhere else reject the run.
-///
-/// Tests share the harness's stdout, so this stops result lines that were added
-/// or doctored. It cannot expose a process that replaces the whole output.
+ 
+ 
+ 
+ 
+ 
+ 
 pub fn complete_harness_runs(stdout: &str) -> Option<u64> {
     let total = passed_tests(stdout)?;
     let mut listed = 0u64;
@@ -140,19 +140,19 @@ mod tests {
         let summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
         let nested = format!("running 1 test\ntest forged ... ok\n\n{summary}");
         for forged in [
-            // A line added inside a run, before one, and after one.
+             
             CLEAN.replace("test b ... ok\n", "test b ... ok\ntest forged ... ok\n"),
             format!("test forged ... ok\n{CLEAN}"),
             format!("{CLEAN}test forged ... ok\n"),
-            // A repeated name in place of a real one.
+             
             CLEAN.replace("test b ", "test a "),
-            // A complete run printed by a test, inside the real one.
+             
             CLEAN.replace("test b ... ok\n", &format!("{nested}test b ... ok\n")),
-            // A summary alone, a run without its summary, a missing line.
+             
             format!("{CLEAN}{summary}"),
             format!("{CLEAN}running 1 test\ntest forged ... ok\n"),
             CLEAN.replace("test b ... ok\n", ""),
-            // A failure hidden behind a green summary.
+             
             CLEAN.replace("test b ... ok", "test b ... FAILED"),
         ] {
             assert_eq!(complete_harness_runs(&forged), None, "{forged}");
@@ -232,9 +232,9 @@ mod tests {
     #[test]
     fn conflicting_summary_fields_are_rejected() {
         let cases = [
-            // A failed count smuggled before a clean-looking one.
+             
             "test result: ok. 1 passed; 1 failed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n",
-            // Duplicated fields, even when every copy is zero or matches.
+             
             "test result: ok. 1 passed; 0 failed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n",
             "test result: ok. 1 passed; 0 failed; 0 ignored; 1 ignored; 0 measured; 0 filtered out;\n",
             "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 2 filtered out;\n",
@@ -250,13 +250,13 @@ mod tests {
     #[test]
     fn partial_summaries_missing_each_required_count_are_rejected() {
         let cases = [
-            // Missing passed count.
+             
             "test result: ok. 0 failed; 0 ignored; 0 filtered out;\n",
-            // Missing failed count.
+             
             "test result: ok. 1 passed; 0 ignored; 0 filtered out;\n",
-            // Missing ignored count.
+             
             "test result: ok. 1 passed; 0 failed; 0 filtered out;\n",
-            // Missing filtered count.
+             
             "test result: ok. 1 passed; 0 failed; 0 ignored;\n",
         ];
         for case in cases {
@@ -283,7 +283,7 @@ mod tests {
         let one = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n";
         assert_eq!(passed_tests(&format!("{max}{one}")), None);
         assert_eq!(passed_tests(&format!("{one}{max}")), None);
-        // A single count beyond u64 cannot even be parsed.
+         
         assert_eq!(
             passed_tests(
                 "test result: ok. 99999999999999999999 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
@@ -313,7 +313,7 @@ mod tests {
             test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
         assert_eq!(passed_tests(doc_tests), Some(2));
         assert_eq!(passed_tests(&format!("{CLEAN}{doc_tests}")), Some(4));
-        // An ignored doc-test rejects the run like any other.
+         
         let ignored_doc = "test src/lib.rs - rare (line 42) ... ignored\n\n\
             test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
         assert_eq!(

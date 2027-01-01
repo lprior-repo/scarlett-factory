@@ -1,15 +1,15 @@
-//! Reproducible, machine-readable identity for a Scarlett trial run.
-//!
-//! Prints one JSON object to stdout. The environment digest covers operator-supplied
-//! trial identity and observed machine facts; it excludes timestamps, paths, hostnames,
-//! command lines, and environment-variable values. Collection is read-only and does not
-//! access the network. Toolchain commands run with a cleared environment (PATH only).
-//!
-//! Required inputs: commit, seed, profile, cache warmth, and database placement class.
-//! Values are validated and errors never echo user-supplied strings, preventing an
-//! accidental secret passed as a malformed value from appearing in diagnostics.
-//!
-//! Run: `cargo run -p scarlett-core --example trial_environment -- --commit <sha> --seed <n> --profile <name> --cache-warmth cold --db-placement local`
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

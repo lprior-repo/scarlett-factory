@@ -1,5 +1,5 @@
-//! Dates outside the ISO 8601 grammar, read as V8's `Date.parse` reads them.
-//! Webhooks send some, such as `2013-12-03 17:15:43 UTC`.
+ 
+ 
 
 use super::compose::Fields;
 use super::token::{Kind, Scanner, Token, read_milliseconds};

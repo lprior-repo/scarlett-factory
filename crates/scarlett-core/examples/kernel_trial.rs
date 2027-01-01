@@ -1,12 +1,12 @@
-//! Reproducible batch benchmark for the production pure admission transition.
-//!
-//! Each sample times exactly 64 calls to `scarlett_core::admission::admission` on a
-//! deterministic, balanced mix of real `AdmissionGate` inputs. Input generation and
-//! correctness accounting are outside the timed region. `--k` controls measured batches;
-//! checked command-count arithmetic and a hard K limit reject overflow and runaway work.
-//! Output is one JSON object. No allocation metrics are collected.
-//!
-//! Run: `cargo run --release -p scarlett-core --example kernel_trial -- --seed 123 --k 1000`
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 use scarlett_core::admission::{
     Actor, Admission, AdmissionGate, GateDecision, ItemGate, admission,
