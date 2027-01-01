@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
 
+#[path = "factory-observability-branch-delta.rs"]
+pub(super) mod branch_delta;
 #[path = "factory-observability-trace-delta.rs"]
 pub(super) mod delta;
 
@@ -59,12 +61,10 @@ pub(super) async fn read(
         .into_owned()
         .collect();
     let parts: Vec<_> = path.trim_matches('/').split('/').collect();
-    if parts.as_slice() == ["api", "observability", "branches"] && q.get("mode").is_some_and(|m| m == "delta") {
-        let (status, mut body) = delta::read(client, query, false).await?;
-        if let Some(spans) = body.as_object_mut().and_then(|o| o.remove("spans")) {
-            body.as_object_mut().unwrap().insert("branches".into(), spans);
-        }
-        return Ok((status, body));
+    if parts.as_slice() == ["api", "observability", "branches"]
+        && q.get("mode").is_some_and(|m| m == "delta")
+    {
+        return branch_delta::read(client, query).await;
     }
     match parts.as_slice() {
         ["api", "observability", "traces", "light"] => list_traces(client, &q, true).await,
@@ -280,10 +280,16 @@ async fn list(
     let order_field = q.get("field").map(String::as_str).unwrap_or("startedAt");
     let order_direction = q.get("direction").map(String::as_str).unwrap_or("DESC");
     if !matches!(order_field, "startedAt" | "endedAt") {
-        return Ok((StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"field","message":format!("Invalid option: expected one of \"startedAt\" | \"endedAt\"")}] })));
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"field","message":format!("Invalid option: expected one of \"startedAt\" | \"endedAt\"")}] }),
+        ));
     }
     if !matches!(order_direction, "ASC" | "DESC") {
-        return Ok((StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"direction","message":format!("Invalid option: expected one of \"ASC\" | \"DESC\"")}] })));
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"direction","message":format!("Invalid option: expected one of \"ASC\" | \"DESC\"")}] }),
+        ));
     }
     let order_by = format!(r#"ORDER BY "{order_field}" {order_direction}, "traceId", "spanId""#);
     let predicate = if branches {

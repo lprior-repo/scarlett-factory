@@ -593,7 +593,13 @@ pub(super) async fn handle(
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
             return not_found();
         }
-        return super::factory_scarlett_api_scores::get_trace_score(&storage.pool, request, trace, score_id).await;
+        return super::factory_scarlett_api_scores::get_trace_score(
+            &storage.pool,
+            request,
+            trace,
+            score_id,
+        )
+        .await;
     }
     if let Some(trace) = trace_scores_path(&path) {
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
@@ -623,6 +629,14 @@ pub(super) async fn handle(
             flags["traceAggregate"] = json!(true);
             flags["aggregateTimeToFirstMeasures"] = json!(true);
             flags["traceQueryDiscovery"] = json!(true);
+            flags["traceQuery"] = json!(true);
+            flags["spanQuery"] = json!(true);
+            flags["spanQueryContextFields"] = json!(true);
+            flags["spanQueryDurationSort"] = json!(true);
+            flags["spanQueryModelFields"] = json!(true);
+            flags["spanQueryModelProviderSort"] = json!(true);
+            flags["spanQueryOutcomeFields"] = json!(true);
+            flags["spanAggregateModelDimensions"] = json!(true);
             if let Some(discovery) = flags["discovery"].as_object_mut() {
                 for value in discovery.values_mut() {
                     *value = json!(true);
@@ -684,7 +698,8 @@ pub(super) async fn handle(
                         | "/api/observability/scores"
                         | "/api/observability/feedback"
                 );
-            if !trace_delta && !signal_delta {
+            let branches_delta = delta && path == "/api/observability/branches";
+            if !trace_delta && !signal_delta && !branches_delta {
                 if query_has_value(query, "mode", "delta") {
                     return native_json(
                         StatusCode::NOT_IMPLEMENTED,
@@ -699,6 +714,8 @@ pub(super) async fn handle(
             let query = query.unwrap_or_default();
             let result = if trace_delta {
                 super::observability_traces::read_delta(pool, query, path.ends_with("/light")).await
+            } else if branches_delta {
+                super::observability_traces::branch_delta::read(pool, query).await
             } else if signal_delta {
                 super::observability_signal_delta::read_delta(pool, &path, query).await
             } else if path.starts_with("/api/observability/discovery/") {
@@ -919,7 +936,12 @@ fn is_observability_path(path: &str) -> bool {
     let parts = suffix.split('/').collect::<Vec<_>>();
     matches!(
         parts.as_slice(),
-        [_] | [_, "light"] | [_, "trajectory"] | [_, "spans", _] | [_, "branches", _] | [_, "scores"] | [_, "scores", _]
+        [_] | [_, "light"]
+            | [_, "trajectory"]
+            | [_, "spans", _]
+            | [_, "branches", _]
+            | [_, "scores"]
+            | [_, "scores", _]
     )
 }
 fn single_id_path(path: &str, prefix: &str) -> bool {
@@ -966,12 +988,20 @@ fn score_path(path: &str) -> Option<(&str, &str)> {
 
 fn trace_score_path(path: &str) -> Option<(&str, &str)> {
     let parts: Vec<_> = path.trim_matches('/').split('/').collect();
-    matches!(parts.as_slice(), ["api", "observability", "traces", _, "scores", _]).then(|| (parts[3], parts[5]))
+    matches!(
+        parts.as_slice(),
+        ["api", "observability", "traces", _, "scores", _]
+    )
+    .then(|| (parts[3], parts[5]))
 }
 
 fn trace_scores_path(path: &str) -> Option<&str> {
     let parts: Vec<_> = path.trim_matches('/').split('/').collect();
-    matches!(parts.as_slice(), ["api", "observability", "traces", _, "scores"]).then(|| parts[3])
+    matches!(
+        parts.as_slice(),
+        ["api", "observability", "traces", _, "scores"]
+    )
+    .then(|| parts[3])
 }
 
 fn observability_unavailable(query: Option<&str>, headers: &axum::http::HeaderMap) -> Response {
@@ -1019,15 +1049,19 @@ mod query_validation_tests {
     #[test]
     fn delta_refinements_and_orderby_enums() {
         let headers = axum::http::HeaderMap::new();
-        let r = validate_pagination_and_filters(Some("mode=delta&page=1"), &headers).expect("delta page");
+        let r = validate_pagination_and_filters(Some("mode=delta&page=1"), &headers)
+            .expect("delta page");
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
-        let r = validate_pagination_and_filters(Some("after=x"), &headers).expect("after without delta");
+        let r = validate_pagination_and_filters(Some("after=x"), &headers)
+            .expect("after without delta");
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
         let r = validate_pagination_and_filters(Some("field=endedAt&direction=ASC"), &headers);
         assert!(r.is_none());
-        let r = validate_pagination_and_filters(Some("field=traceId"), &headers).expect("bad field");
+        let r =
+            validate_pagination_and_filters(Some("field=traceId"), &headers).expect("bad field");
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
-        let r = validate_pagination_and_filters(Some("direction=asc"), &headers).expect("bad direction");
+        let r = validate_pagination_and_filters(Some("direction=asc"), &headers)
+            .expect("bad direction");
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
     }
     fn mode_must_be_a_supported_value_for_every_occurrence() {
@@ -1121,17 +1155,26 @@ fn validate_pagination_and_filters(
 
     let delta_mode = query_value(query, "mode") == Some("delta");
     if delta_mode {
-        for (field, message) in [("page", "`page` is not allowed when `mode=delta`"), ("perPage", "`perPage` is not allowed when `mode=delta`"), ("field", "`field` is not allowed when `mode=delta`"), ("direction", "`direction` is not allowed when `mode=delta`")] {
+        for (field, message) in [
+            ("page", "`page` is not allowed when `mode=delta`"),
+            ("perPage", "`perPage` is not allowed when `mode=delta`"),
+            ("field", "`field` is not allowed when `mode=delta`"),
+            ("direction", "`direction` is not allowed when `mode=delta`"),
+        ] {
             if query_has(query, field) {
                 issues.push(json!({"field": field, "message": message}));
             }
         }
     } else {
         if query_has(query, "after") {
-            issues.push(json!({"field": "after", "message": "`after` is only allowed when `mode=delta`"}));
+            issues.push(
+                json!({"field": "after", "message": "`after` is only allowed when `mode=delta`"}),
+            );
         }
         if query_has(query, "limit") {
-            issues.push(json!({"field": "limit", "message": "`limit` is only allowed when `mode=delta`"}));
+            issues.push(
+                json!({"field": "limit", "message": "`limit` is only allowed when `mode=delta`"}),
+            );
         }
     }
     if let Some(field) = query_value(query, "field") {
