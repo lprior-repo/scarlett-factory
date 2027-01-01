@@ -132,7 +132,7 @@ fn validate_branch_step(at: &Source, step: &Value, path: &str, depth: usize) -> 
         if depth >= MAX_TOGETHER_DEPTH {
             return Err(at.error(path, "together nested deeper than depth 2"));
         }
-        if fields.keys().any(|key| key != "id" && key != "needs" && key != "together") {
+        if fields.keys().any(|key| key != "id" && key != "together") {
             return Err(at.error(path, "together must be a standalone action"));
         }
         let Some(Value::Object(together)) = fields.get("together") else {
