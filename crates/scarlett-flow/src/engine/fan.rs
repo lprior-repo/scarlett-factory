@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 const MAX_PARENT_HOPS: usize = 256;
 
@@ -193,7 +194,7 @@ fn fail_parent(
     added_by.and_then(|id| s.firing(id)).map(|owner| owner.node)
 }
 
-fn seed_payload(inputs: Vec<Token>) -> Rc<Value> {
+fn seed_payload(inputs: &[Token]) -> Rc<Value> {
     match inputs
         .iter()
         .find_map(|token| (!token.payload.is_null()).then(|| Rc::clone(&token.payload)))
@@ -310,9 +311,9 @@ fn evaluated_items(
     s: &State,
     n: NodeId,
     generation: u32,
-    inputs: Vec<Token>,
+    inputs: &[Token],
 ) -> Result<(Vec<Value>, Rc<Value>), ErrorKind> {
-    let value = items_value(s, n, generation, &inputs).and_then(item_list)?;
+    let value = items_value(s, n, generation, inputs).and_then(item_list)?;
     let payload = seed_payload(inputs);
     admission_quota(s, value.len(), &payload).map_err(|_| ErrorKind::Limit)?;
     Ok((value, payload))
@@ -363,6 +364,167 @@ fn install_band(
     Ok(expanded_members)
 }
 
+pub(super) fn empty_fan_rules(_s: &State) -> bool {
+    true
+}
+
+struct Route {
+    exit: NodeId,
+    generation: u32,
+    payload: Rc<Value>,
+}
+
+fn winner(proposal: &Proposal) -> Result<Option<&Candidate>, ErrorKind> {
+    let Some(first) = proposal.candidates.first() else {
+        return Ok(None);
+    };
+    if proposal.rule == Rule::WeightedRandom && proposal.candidates.len() > 1 {
+        return Err(ErrorKind::InvalidRouting);
+    }
+    if first.restart {
+        return Err(ErrorKind::InvalidRouting);
+    }
+    Ok(Some(first))
+}
+
+fn route_payload(
+    s: &State,
+    edge: &Edge,
+    context: &env::Context<'_>,
+    errors: &mut Vec<ErrorKind>,
+) -> Rc<Value> {
+    let Some(source) = edge.map.as_deref() else {
+        return Rc::new(Value::Array(Vec::new()));
+    };
+    match env::eval(s, source, context) {
+        Ok(value) => Rc::new(value),
+        Err(kind) => {
+            errors.push(kind);
+            Rc::new(Value::Null)
+        }
+    }
+}
+
+fn empty_routes(
+    s: &State,
+    generation: u32,
+    inputs: &[Token],
+    region: &BTreeSet<NodeId>,
+    errors: &mut Vec<ErrorKind>,
+) -> Result<Vec<Route>, ErrorKind> {
+    let graph = s.live().graph();
+    let outcome = Outcome::new(Status::Success, Value::Array(Vec::new()));
+    let keep = |edge: &Edge| !region.contains(&edge.to);
+    let mut routes: Vec<Route> = Vec::new();
+    for source in region {
+        let node = graph
+            .nodes
+            .get(source.as_usize())
+            .ok_or(ErrorKind::Expansion)?;
+        let context = env::settled(s, *source, generation, inputs, &outcome);
+        let proposals = super::choose::propose_groups(s, node, &context, &keep, errors)?;
+        for (group, proposal) in node.groups.iter().zip(proposals.iter()) {
+            let Some(candidate) = winner(proposal)? else {
+                let reachable = group
+                    .tiers
+                    .iter()
+                    .flat_map(|tier| tier.edges.iter())
+                    .filter_map(|id| graph.edges.get(id.as_usize()))
+                    .any(|edge| s.live().edge_active(edge.id) && keep(edge));
+                if group.fallthrough_error && reachable {
+                    errors.push(ErrorKind::Fallthrough);
+                }
+                continue;
+            };
+            let edge = graph
+                .edges
+                .get(candidate.edge.as_usize())
+                .ok_or(ErrorKind::InvalidRouting)?;
+            let routed_generation = generation.saturating_add(u32::from(edge.back));
+            if routes
+                .iter()
+                .any(|route| route.exit == edge.to && route.generation == routed_generation)
+            {
+                continue;
+            }
+            routes.push(Route {
+                exit: edge.to,
+                generation: routed_generation,
+                payload: route_payload(s, edge, &context, errors),
+            });
+        }
+    }
+    Ok(routes)
+}
+
+fn quorum_shortfall(s: &State, routes: &[Route], region: &BTreeSet<NodeId>) -> Option<ErrorKind> {
+    let graph = s.live().graph();
+    routes.iter().find_map(|route| {
+        let node = graph.nodes.get(route.exit.as_usize())?;
+        let Join::Quorum(needed) = node.join else {
+            return None;
+        };
+        let remaining = graph
+            .edges
+            .iter()
+            .filter(|edge| edge.to == route.exit && s.live().edge_active(edge.id))
+            .filter(|edge| !region.contains(&edge.from))
+            .count();
+        let available = u32::try_from(remaining).unwrap_or(u32::MAX);
+        (needed > 1 && needed > available).then_some(ErrorKind::QuorumUnreachable {
+            node: route.exit,
+            needed,
+            available,
+        })
+    })
+}
+
+fn emit_routes(s: &mut State, routes: Vec<Route>, o: &mut Out) {
+    for route in routes {
+        let token = Token {
+            edge: Token::empty_fan_edge(route.exit),
+            from: FiringId::new(0),
+            generation: route.generation,
+            payload: route.payload,
+        };
+        s.enqueue(Record::Emitted {
+            to: route.exit,
+            token,
+        });
+    }
+}
+
+fn install_empty(
+    s: &mut State,
+    n: NodeId,
+    generation: u32,
+    inputs: &[Token],
+    o: &mut Out,
+) -> Result<(), ErrorKind> {
+    let mut piece = super::region::piece(s, n, 0)?;
+    let region: BTreeSet<NodeId> = piece.growth.withdraw_nodes.iter().copied().collect();
+    let mut errors = Vec::new();
+    let routes = empty_routes(s, generation, inputs, &region, &mut errors)?;
+    for kind in errors {
+        s.error(kind, o);
+    }
+    if let Some(shortfall) = quorum_shortfall(s, &routes, &region) {
+        s.error(shortfall, o);
+        return Ok(());
+    }
+    grown_entries(s, &mut piece)?;
+    install_band(s, n, &mut piece, &[])?;
+    s.enqueue(Record::Expanded {
+        node: n,
+        generation,
+        copies: Vec::new(),
+        items: Rc::new(Value::Array(Vec::new())),
+    });
+    emit_routes(s, routes, o);
+    super::tokens::recheck_pending(s, o);
+    Ok(())
+}
+
 fn install(
     s: &mut State,
     n: NodeId,
@@ -394,8 +556,13 @@ fn install(
 }
 
 pub(super) fn expand(s: &mut State, n: NodeId, generation: u32, inputs: Vec<Token>, o: &mut Out) {
-    let result = evaluated_items(s, n, generation, inputs)
-        .and_then(|(value, payload)| install(s, n, generation, value, payload));
+    let result = evaluated_items(s, n, generation, &inputs).and_then(|(value, payload)| {
+        if value.is_empty() && empty_fan_rules(s) {
+            install_empty(s, n, generation, &inputs, o)
+        } else {
+            install(s, n, generation, value, payload)
+        }
+    });
     if let Err(kind) = result {
         s.error(kind, o);
     }

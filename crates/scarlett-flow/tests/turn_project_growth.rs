@@ -242,7 +242,7 @@ fn missing_live_name_falls_back_to_null() -> Result<(), String> {
 }
 
 #[test]
-fn empty_fanout_items_emit_no_copy_admissions() -> Result<(), String> {
+fn empty_fanout_items_admit_only_the_collector() -> Result<(), String> {
     let checked = check(graph()).map_err(|issues| format!("graph rejected: {issues:?}"))?;
     let (state, _) = apply_event(
         start(checked),
@@ -253,7 +253,7 @@ fn empty_fanout_items_emit_no_copy_admissions() -> Result<(), String> {
             max_executions: 1,
         },
     );
-    let (_, out) = apply_event(
+    let (state, out) = apply_event(
         state,
         Event::Admitted {
             firing: None,
@@ -261,8 +261,27 @@ fn empty_fanout_items_emit_no_copy_admissions() -> Result<(), String> {
             decision: Admission::Admit,
         },
     );
+    let copies = out
+        .records
+        .iter()
+        .find_map(|record| match record {
+            Record::Expanded { copies, .. } => Some(copies.len()),
+            _ => None,
+        })
+        .ok_or_else(|| format!("missing expansion: {:?}", out.records))?;
+    if copies != 0 {
+        return Err(format!("empty fanout created copies: {:?}", out.records));
+    }
     if copy_firings(&out) != vec![FiringId::new(1)] {
-        return Err(format!("empty fanout emitted copy admissions: {:?}", out.commands));
+        return Err(format!("expected only the collector admission: {:?}", out.commands));
+    }
+    let (_, started) = admitted(state, FiringId::new(1));
+    let node = started.commands.iter().find_map(|command| match command {
+        Command::Start { firing, node, .. } if *firing == FiringId::new(1) => Some(*node),
+        _ => None,
+    });
+    if node != Some(NodeId::new(1)) {
+        return Err(format!("admitted node is not collect: {:?}", started.commands));
     }
     Ok(())
 }
