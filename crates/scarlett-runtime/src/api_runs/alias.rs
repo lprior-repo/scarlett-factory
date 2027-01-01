@@ -1,42 +1,47 @@
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{ApiRunError, MAX_ALIAS_BYTES, Scope, check_identity};
 
-pub(crate) async fn attach(
-    pool: &PgPool,
+pub(crate) async fn attach_in(
+    conn: &mut PgConnection,
     scope: &Scope,
     alias: &str,
     run: Uuid,
 ) -> Result<(), ApiRunError> {
     sqlx::query(
         "INSERT INTO public.scarlett_api_run_alias (org, project_id, alias, run_id)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (org, project_id, alias) DO NOTHING",
+         VALUES ($1, $2, $3, $4)",
     )
     .bind(scope.org())
     .bind(scope.project())
     .bind(alias)
     .bind(run)
-    .execute(pool)
+    .execute(conn)
     .await?;
-    let owner: Uuid = sqlx::query_scalar(
-        "SELECT run_id FROM public.scarlett_api_run_alias
-         WHERE org = $1 AND project_id = $2 AND alias = $3",
-    )
-    .bind(scope.org())
-    .bind(scope.project())
-    .bind(alias)
-    .fetch_one(pool)
-    .await?;
-    if owner != run {
-        return Err(ApiRunError::Conflict);
-    }
     Ok(())
 }
 
 pub async fn resolve_optional(
     pool: &PgPool,
+    scope: &Scope,
+    alias: &str,
+) -> Result<Option<Uuid>, ApiRunError> {
+    resolve_optional_in(&mut *pool.acquire().await?, scope, alias).await
+}
+
+pub(crate) async fn resolve_in(
+    conn: &mut PgConnection,
+    scope: &Scope,
+    alias: &str,
+) -> Result<Uuid, ApiRunError> {
+    resolve_optional_in(conn, scope, alias)
+        .await?
+        .ok_or(ApiRunError::NotFound)
+}
+
+async fn resolve_optional_in(
+    conn: &mut PgConnection,
     scope: &Scope,
     alias: &str,
 ) -> Result<Option<Uuid>, ApiRunError> {
@@ -50,13 +55,11 @@ pub async fn resolve_optional(
     .bind(scope.org())
     .bind(scope.project())
     .bind(alias)
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await?;
     Ok(run)
 }
 
 pub async fn resolve(pool: &PgPool, scope: &Scope, alias: &str) -> Result<Uuid, ApiRunError> {
-    resolve_optional(pool, scope, alias)
-        .await?
-        .ok_or(ApiRunError::NotFound)
+    resolve_in(&mut *pool.acquire().await?, scope, alias).await
 }

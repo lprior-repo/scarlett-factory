@@ -1,3 +1,4 @@
+mod atomic;
 mod create;
 mod isolation;
 mod lifecycle;

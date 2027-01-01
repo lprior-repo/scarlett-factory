@@ -248,20 +248,6 @@ pub async fn delete(
         Err(RemovalError::Active) => return Err(ApiRunError::Active),
         Err(RemovalError::Database(error)) => return Err(error.into()),
     }
-    for table in [
-        "scarlett_api_run_records",
-        "scarlett_api_run_alias",
-        "scarlett_api_runs",
-    ] {
-        sqlx::query(&format!(
-            "DELETE FROM public.{table} WHERE org = $1 AND project_id = $2 AND run_id = $3"
-        ))
-        .bind(scope.org())
-        .bind(scope.project())
-        .bind(run)
-        .execute(&mut *tx)
-        .await?;
-    }
     tx.commit().await?;
     Ok(Deletion::Deleted)
 }

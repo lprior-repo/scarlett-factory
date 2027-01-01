@@ -45,6 +45,8 @@ pub enum ApiRunError {
     Active,
     #[error("parent link would create a cycle")]
     Cycle,
+    #[error("start unavailable: {0}")]
+    Unavailable(&'static str),
     #[error("database: {0}")]
     Database(String),
 }

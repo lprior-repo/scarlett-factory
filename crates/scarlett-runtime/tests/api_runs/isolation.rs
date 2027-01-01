@@ -45,8 +45,8 @@ async fn a_run_id_has_at_most_one_metadata_row() -> TestResult {
     let pool = pool().await?;
     let created = start(&pool, &Scope::new("acme", "demo")?, request("a", "A")).await?;
     let duplicate = sqlx::query(
-        "INSERT INTO public.scarlett_api_runs (org, project_id, run_id, title)
-         VALUES ('rival', 'demo', $1, 'stolen')",
+        "INSERT INTO public.scarlett_api_runs (org, project_id, run_id, request_digest, title)
+         VALUES ('rival', 'demo', $1, decode(repeat('00', 32), 'hex'), 'stolen')",
     )
     .bind(created.id)
     .execute(&pool)
