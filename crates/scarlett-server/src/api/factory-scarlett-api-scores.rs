@@ -28,6 +28,7 @@ const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 
 const ENTITY_TYPES: &[&str] = &[
     "AGENT",
+    "AGENT-CONTROLLER",
     "WORKFLOW",
     "TRAJECTORY",
     "STEP",
@@ -35,6 +36,7 @@ const ENTITY_TYPES: &[&str] = &[
     "PROCESSOR",
     "EXTERNAL",
     "CUSTOM",
+    "agent_signal",
     "agent_run",
     "scorer_run",
     "classifier_evaluation",
@@ -85,15 +87,15 @@ pub(super) async fn handle(
     let query = request.uri().query().map(str::to_owned);
     let method = request.method().clone();
     let headers = request.headers().clone();
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(error) => return auth_failure(&headers, error),
+    };
     if path == "/api/scores/scorers" {
         return registry(&headers, None);
     }
     if let Some(id) = path.strip_prefix("/api/scores/scorers/") {
         return registry(&headers, Some(&hono_decode_component(id)));
-    }
-    let auth = match resolve_request_auth(&request) {
-        Ok(auth) => auth,
-        Err(error) => return auth_failure(&headers, error),
     };
     if path == "/api/scores" {
         if method == Method::POST {
@@ -799,7 +801,7 @@ fn parse_pagination(query: Option<&str>, policy: PagePolicy) -> Result<(i64, i64
             Some(value) => {
                 let parsed = match policy {
                     PagePolicy::Scores => {
-                        coerce_query_number(value, 0).map(|n| n.min(MAX_PER_PAGE))
+                        coerce_query_number(value, 0)
                     }
                     PagePolicy::Observability => match coerce_query_number(value, 1) {
                         Ok(n) if n > MAX_PER_PAGE => Err("Too big: expected number to be <=100"),

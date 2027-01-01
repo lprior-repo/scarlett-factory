@@ -546,7 +546,7 @@ async fn invalid_requests_return_400() -> Result<(), Box<dyn Error>> {
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{resp}");
-    assert_eq!(resp["pagination"]["perPage"], json!(100));
+    assert_eq!(resp["pagination"]["perPage"], json!(500));
 
     let (status, resp) = send(
         &router,
