@@ -52,7 +52,8 @@ pub(super) fn prepare_firing(
             return Ok(Some(Rc::clone(&definition.config)));
         }
         let context = inputs(state, node, generation, tokens, attempt);
-        if let Some(condition) = definition.condition.as_deref() {
+        let reevaluate = attempt == 1 || !state.rules.keeps_first_condition();
+        if let Some(condition) = definition.condition.as_deref().filter(|_| reevaluate) {
             let evaluated = eval(state, condition, &context).map_err(|_| PrepareError::IfEval)?;
             if !truthy(&evaluated) {
                 return Ok(None);
