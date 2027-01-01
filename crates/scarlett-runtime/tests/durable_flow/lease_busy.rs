@@ -150,6 +150,7 @@ async fn lost_lease_is_dropped_and_owner_cannot_save() -> Result<(), Box<dyn std
         &lease,
         &Save {
             applied: Vec::new(),
+            rejected: Vec::new(),
             records: vec![Record {
                 origin: "host".into(),
                 body: "{}".into(),
