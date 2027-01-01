@@ -8,17 +8,31 @@ pub enum Restarted {
     Missing,
     Settled(String),
     Owned,
+    AwaitingTakeover(Vec<StepKey>),
     Idle,
     Resumed {
         requeued: Vec<StepKey>,
         failed: Vec<StepKey>,
     },
+    Interrupted {
+        requeued: Vec<StepKey>,
+        failed: Vec<StepKey>,
+        stopped: Vec<(StepKey, Stop)>,
+    },
     Uncertain {
         requeued: Vec<StepKey>,
         failed: Vec<StepKey>,
+        stopped: Vec<(StepKey, Stop)>,
         completed: Vec<StepKey>,
         unresolved: Vec<StepKey>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    Cancelled,
+    Killed,
+    Uncertain,
 }
 
 struct Locked {
@@ -55,6 +69,7 @@ async fn lock_run(
 struct InFlight {
     key: StepKey,
     live: bool,
+    local: bool,
 }
 
 async fn lock_in_flight(
@@ -63,7 +78,8 @@ async fn lock_in_flight(
 ) -> Result<Vec<InFlight>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT s.execution, s.firing, s.attempt,
-                s.local_lease IS NOT NULL OR s.claim_until > clock_timestamp() AS live
+                COALESCE(s.claim_until > clock_timestamp(), false) AS live,
+                s.local_lease IS NOT NULL AS local
          FROM flow.step s JOIN flow.run r USING (run_id, execution)
          WHERE s.run_id = $1 AND s.state = 'running'
          ORDER BY s.firing, s.attempt LIMIT $2 FOR UPDATE OF s",
@@ -82,6 +98,7 @@ async fn lock_in_flight(
                     attempt: row.try_get("attempt")?,
                 },
                 live: row.try_get("live")?,
+                local: row.try_get("local")?,
             })
         })
         .collect()
@@ -90,6 +107,7 @@ async fn lock_in_flight(
 enum Outcome {
     Requeued,
     Failed,
+    Stopped(Stop),
     Completed,
     Unresolved,
 }
@@ -128,11 +146,16 @@ async fn recorded(tx: &mut Transaction<'_, Postgres>, key: StepKey) -> Result<Ou
     };
     let value: serde_json::Value = serde_json::from_str(&store::codec::unpack(&body)?)
         .map_err(|_| invalid("invalid recorded step outcome"))?;
-    Ok(if value.get("class").is_some() {
-        Outcome::Failed
-    } else {
-        Outcome::Completed
-    })
+    let Some(class) = value.get("class") else {
+        return Ok(Outcome::Completed);
+    };
+    match class.as_str() {
+        Some("worker_lost" | "workspace_lost") => Ok(Outcome::Failed),
+        Some("cancelled") => Ok(Outcome::Stopped(Stop::Cancelled)),
+        Some("killed") => Ok(Outcome::Stopped(Stop::Killed)),
+        Some("uncertain") => Ok(Outcome::Stopped(Stop::Uncertain)),
+        _ => Err(invalid("unknown recorded step class")),
+    }
 }
 
 pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarted, sqlx::Error> {
@@ -141,27 +164,38 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
     }
     let mut tx = pool.begin().await?;
     let Some(locked) = lock_run(&mut tx, project, run).await? else {
+        tx.rollback().await?;
         return Ok(Restarted::Missing);
     };
     if locked.status != "running" {
+        tx.rollback().await?;
         return Ok(Restarted::Settled(locked.status));
     }
     let before = lock_in_flight(&mut tx, run).await?;
     if locked.leased || before.iter().any(|step| step.live) {
+        tx.rollback().await?;
         return Ok(Restarted::Owned);
     }
+    let local: Vec<StepKey> = before.iter().filter(|step| step.local).map(|step| step.key).collect();
+    if !local.is_empty() {
+        tx.rollback().await?;
+        return Ok(Restarted::AwaitingTakeover(local));
+    }
     if before.is_empty() {
+        tx.rollback().await?;
         return Ok(Restarted::Idle);
     }
     store::expiry::resolve_run(&mut tx, run, ENGINE_VERSION, MAX_IN_FLIGHT).await?;
     let mut requeued = Vec::new();
     let mut failed = Vec::new();
+    let mut stopped = Vec::new();
     let mut completed = Vec::new();
     let mut unresolved = Vec::new();
     for step in before {
         match outcome(&mut tx, step.key).await? {
             Outcome::Requeued => requeued.push(step.key),
             Outcome::Failed => failed.push(step.key),
+            Outcome::Stopped(stop) => stopped.push((step.key, stop)),
             Outcome::Completed => completed.push(step.key),
             Outcome::Unresolved => unresolved.push(step.key),
         }
@@ -172,11 +206,16 @@ pub async fn restart(pool: &PgPool, project: &str, run: Uuid) -> Result<Restarte
         .await?;
     tx.commit().await?;
     if completed.is_empty() && unresolved.is_empty() {
-        return Ok(Restarted::Resumed { requeued, failed });
+        return Ok(if stopped.is_empty() {
+            Restarted::Resumed { requeued, failed }
+        } else {
+            Restarted::Interrupted { requeued, failed, stopped }
+        });
     }
     Ok(Restarted::Uncertain {
         requeued,
         failed,
+        stopped,
         completed,
         unresolved,
     })

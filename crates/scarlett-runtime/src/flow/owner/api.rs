@@ -9,7 +9,7 @@ pub use super::visualization::preview_with_diagnostics;
 pub use answer::answer_execution;
 pub use calculation::PreparedCalculation;
 pub use diagnostic::SourceDiagnostic;
-pub use restart::{Restarted, restart};
+pub use restart::{Restarted, Stop, restart};
 pub use suspend::{Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions};
 
 use std::io::{self, Write};

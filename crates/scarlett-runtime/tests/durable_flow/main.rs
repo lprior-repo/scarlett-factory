@@ -50,6 +50,7 @@ mod mastra_restart;
 mod mastra_restart_shapes;
 mod owner_api_errors;
 mod mastra_fenced;
+mod mastra_fenced_restart;
 mod mastra_fenced_resume;
 mod mastra_rejections;
 mod mastra_suspend;
