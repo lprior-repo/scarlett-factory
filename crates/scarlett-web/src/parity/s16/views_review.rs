@@ -336,6 +336,7 @@ pub fn review_queue(context: ScreenContext) -> Element {
     let featured_index = items.iter().position(|item| item.result.id == featured);
     let key_context = context.clone();
     let key_featured = featured.clone();
+    let key_navigator = navigator.clone();
 
     rsx! {
         main {
@@ -348,7 +349,7 @@ pub fn review_queue(context: ScreenContext) -> Element {
                         show_analyze.set(false);
                     } else if !key_featured.is_empty() {
                         let query = changed_query(&key_context, &[("review", None)]);
-                        navigator.replace(review_path(&key_context, query));
+                        key_navigator.replace(review_path(&key_context, query));
                     }
                 }
             },
@@ -1011,6 +1012,7 @@ pub fn review_queue(context: ScreenContext) -> Element {
                                         let item = item.to_owned();
                                         let project_id = context.project_id.clone();
                                         let context = context.clone();
+                                        let navigator = navigator.clone();
                                         move |_| {
                                             let result_id = item.result.id.clone();
                                             mutation_pending.write().insert(result_id.clone());

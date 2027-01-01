@@ -281,12 +281,12 @@ pub fn datasets_list(ctx: ScreenContext) -> Element {
                     let experiment_ok = match experiment_filter_value.as_str() {
                         "with" => experiments_loaded.as_ref().is_some_and(|items| {
                             items.iter().any(|experiment| {
-                                experiment.dataset_id.as_deref() == Some(&dataset.id)
+                                experiment.dataset_id.as_deref() == Some(dataset.id.as_str())
                             })
                         }),
                         "without" => experiments_loaded.as_ref().is_some_and(|items| {
                             !items.iter().any(|experiment| {
-                                experiment.dataset_id.as_deref() == Some(&dataset.id)
+                                experiment.dataset_id.as_deref() == Some(dataset.id.as_str())
                             })
                         }),
                         _ => true,
@@ -326,6 +326,7 @@ pub fn datasets_list(ctx: ScreenContext) -> Element {
                     button { r#type: "button", disabled: creating() || name().trim().is_empty(), onclick: {
                         let create_ctx = ctx.clone();
                         let project_id = ctx.project_id.clone();
+                        let navigator = navigator.clone();
                         move |_| {
                             if name().trim().is_empty() {
                                 create_error.set(Some("Dataset name is required".to_owned()));
@@ -441,6 +442,9 @@ pub fn datasets_list(ctx: ScreenContext) -> Element {
                 },
                 Some(Err(error)) => rsx! { ErrorView { error: error.clone(), title: "Failed to load datasets".to_owned(), retry: { let mut refresh = refresh; move |_| refresh += 1 } } },
                 None => rsx! { Loading { label: "Loading datasets".to_owned() } },
+            }
+            if let Some(Err(error)) = &experiments_snapshot {
+                ErrorView { error: error.clone(), title: "Failed to load experiments".to_owned(), retry: { let mut refresh = refresh; move |_| refresh += 1 } }
             }
         }
     }
@@ -683,7 +687,7 @@ fn CsvImport(
                                     }
                                     if imported > 0 {
                                         message.set(Some(format!("Imported {imported} rows")));
-                                        refresh += 1;
+                                        *refresh.write() += 1;
                                     }
                                 },
                             }
@@ -756,8 +760,8 @@ pub fn dataset_edit(ctx: ScreenContext) -> Element {
                         let project_id = project_id.clone();
                         spawn(async move {
                             match api::update_dataset(&project_id, &id, &json!({"name":name,"description":description})).await {
-                                Ok(_) => { navigator.push(destination); },
-                                Err(message) => error.set(Some(format!("Failed to update dataset: {message}"))),
+                                Ok(_) => { navigator.push(destination); }
+                                Err(message) => { error.set(Some(format!("Failed to update dataset: {message}"))); }
                             }
                             saving.set(false);
                         });
@@ -1069,6 +1073,8 @@ fn VersionSelect(
             let mut ids = [selected, other];
             ids[slot] = positive(Some(&event.value()));
             let value = ids.iter().flatten().map(i64::to_string).collect::<Vec<_>>().join(",");
+            let path = path.clone();
+            let ctx = ctx.clone();
             navigator.replace(with_query(&path, &ctx, &[("ids", Some(&value))]));
         },
             option { value: "", "Select version" }

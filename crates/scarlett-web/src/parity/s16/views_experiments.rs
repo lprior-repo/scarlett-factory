@@ -382,6 +382,7 @@ pub fn experiments_list(context: ScreenContext) -> Element {
     let sort_filter = context.first("sort").unwrap_or("createdAt").to_owned();
     let direction_filter = context.first("dir").unwrap_or("DESC").to_owned();
     let experiments_snapshot = experiments.read().clone();
+    let created_navigator = navigator.clone();
     rsx! {
         main { class: "experiments-page",
             header { class: "page-header",
@@ -399,9 +400,10 @@ pub fn experiments_list(context: ScreenContext) -> Element {
                     on_cancel: move |_| creating.set(false),
                     on_created: {
                         let context = context.clone();
+                        let created_navigator = created_navigator.clone();
                         move |id: String| {
                             creating.set(false);
-                            navigator.push(experiment_path(&context.project_id, &id));
+                            created_navigator.push(experiment_path(&context.project_id, &id));
                         }
                     },
                 }
@@ -772,6 +774,8 @@ pub fn compare_experiments(context: ScreenContext) -> Element {
                                                             let experiment_id = experiment.id.clone();
                                                             let experiments = data.experiments.clone();
                                                             move |_| {
+                                                            let context = context.clone();
+                                                            let dataset = dataset.clone();
                                                             let next_baseline = experiment_id.clone();
                                                             let mut next_contenders = vec![experiments[0].id.clone()];
                                                             next_contenders.extend(experiments.iter().skip(1).filter(|item| item.id != next_baseline).map(|item| item.id.clone()));
@@ -855,6 +859,8 @@ fn ExperimentSettings(
     let mut pending = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let experiment_id = experiment.id.clone();
+    let submit_experiment_id = experiment_id.clone();
+    let delete_project_id = project_id.clone();
     rsx! {
         section { class: "experiment-settings", aria_label: "Experiment actions",
             h2 { "Experiment settings" }
@@ -868,7 +874,7 @@ fn ExperimentSettings(
                     let description = description.read().trim().to_owned();
                     let description = (!description.is_empty()).then_some(description);
                     let dataset = dataset.clone();
-                    let experiment_id = experiment_id.clone();
+                    let experiment_id = submit_experiment_id.clone();
                     pending.set(true);
                     error.set(None);
                     spawn(async move {
@@ -907,6 +913,7 @@ fn ExperimentSettings(
                         disabled: *pending.read(),
                         onclick: move |_| {
                             let experiment_id = experiment_id.clone();
+                            let project_id = delete_project_id.clone();
                             pending.set(true);
                             error.set(None);
                             spawn(async move {
@@ -943,10 +950,12 @@ fn ResultEditor(
     let mut pending = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let result_id = result.id.clone();
+    let editor_project_id = project_id.clone();
+    let result_label = result.id.clone();
     rsx! {
         form {
             class: "result-review-editor",
-            aria_label: "Review result {result.id}",
+            aria_label: "Review result {result_label}",
             onsubmit: move |event| {
                 event.prevent_default();
                 if *pending.read() {
@@ -963,6 +972,7 @@ fn ResultEditor(
                 let dataset = dataset.clone();
                 let experiment = experiment.clone();
                 let result_id = result_id.clone();
+                let project_id = editor_project_id.clone();
                 pending.set(true);
                 error.set(None);
                 spawn(async move {
@@ -974,9 +984,9 @@ fn ResultEditor(
                     }
                 });
             },
-            label { r#for: "result-status-{result.id}", "Review status" }
+            label { r#for: "result-status-{result_label}", "Review status" }
             select {
-                id: "result-status-{result.id}",
+                id: "result-status-{result_label}",
                 value: status.read().clone(),
                 onchange: move |event| status.set(event.value()),
                 option { value: "", "No review status" }
@@ -984,16 +994,16 @@ fn ResultEditor(
                 option { value: "reviewed", "Reviewed" }
                 option { value: "complete", "Complete" }
             }
-            label { r#for: "result-tags-{result.id}", "Tags" }
+            label { r#for: "result-tags-{result_label}", "Tags" }
             input {
-                id: "result-tags-{result.id}",
+                id: "result-tags-{result_label}",
                 placeholder: "tag, another-tag",
                 value: tags.read().clone(),
                 oninput: move |event| tags.set(event.value()),
             }
-            label { r#for: "result-comment-{result.id}", "Comment" }
+            label { r#for: "result-comment-{result_label}", "Comment" }
             textarea {
-                id: "result-comment-{result.id}",
+                id: "result-comment-{result_label}",
                 value: comment.read().clone(),
                 oninput: move |event| comment.set(event.value()),
             }
@@ -1081,6 +1091,7 @@ pub fn experiment_detail(context: ScreenContext) -> Element {
                             on_changed: { let mut refresh = refresh; move |_| refresh += 1 },
                             on_deleted: {
                                 let context = context.clone();
+                                let navigator = navigator.clone();
                                 move |_| {
                                     navigator.push(experiments_path(&context.project_id, "", String::new()));
                                 }
@@ -1133,7 +1144,7 @@ pub fn experiment_detail(context: ScreenContext) -> Element {
                                                     td { pre { "{payload(&result.output)}" } }
                                                     td { pre { "{payload(&result.error)}" } }
                                                     td { "{result.status.as_deref().unwrap_or_default()}" }
-                                                    td { "{result.tags.clone().unwrap_or_default().join(\", \")}" }
+                                                    td { "{result.tags.as_deref().unwrap_or_default().join(\", \")}" }
                                                     td { "{result.completed_at.as_deref().or(result.started_at.as_deref()).unwrap_or_default()}" }
                                                 }
                                             }
