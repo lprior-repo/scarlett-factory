@@ -42,6 +42,7 @@ mod lock_deadlines;
 mod machine_arbitration;
 mod machines;
 mod metrics;
+mod native_acceptance;
 mod mixed_budget;
 mod mixed_queues;
 mod mixed_shard;
