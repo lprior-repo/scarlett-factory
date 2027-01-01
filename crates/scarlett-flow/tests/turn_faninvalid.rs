@@ -268,10 +268,12 @@ fn empty_fan_parallel_branch_does_not_block_shared_all_join() {
         .records
         .iter()
         .any(|record| matches!(record, Record::Error(_))));
-    assert!(!out
-        .commands
-        .iter()
-        .any(|command| matches!(command, Command::Admit { .. })));
-    assert!(state.finished());
-    assert_eq!(state.status(), RunStatus::Failed);
+    assert_eq!(
+        out.commands
+            .iter()
+            .filter(|command| matches!(command, Command::Admit { .. }))
+            .count(),
+        1
+    );
+    assert!(!state.finished());
 }

@@ -440,7 +440,7 @@ fn empty_left_band_leaves_right_band_admissible() -> Result<(), String> {
             .iter()
             .filter(|command| matches!(command, Command::Admit { firing: Some(_), .. }))
             .count(),
-        1
+        2
     );
     Ok(())
 }

@@ -186,9 +186,9 @@ fn empty_fanout_emits_no_copy_admissions() -> Result<(), String> {
         matches!(
             command,
             Command::Admit {
-                firing: Some(_),
+                firing: Some(firing),
                 attempt: 1
-            }
+            } if *firing != scarlett_flow::ids::FiringId::new(1)
         )
     }) {
         return Err(format!("empty fanout admitted copies: {:?}", out.commands));

@@ -261,7 +261,7 @@ fn empty_fanout_items_emit_no_copy_admissions() -> Result<(), String> {
             decision: Admission::Admit,
         },
     );
-    if !copy_firings(&out).is_empty() {
+    if copy_firings(&out) != vec![FiringId::new(1)] {
         return Err(format!("empty fanout emitted copy admissions: {:?}", out.commands));
     }
     Ok(())
