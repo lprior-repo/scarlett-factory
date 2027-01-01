@@ -7,6 +7,7 @@ fn restart_graph() -> Graph {
     first.join = Join::Any;
     let mut second = Node::new("second");
     second.join = Join::Any;
+    second.condition = Some("generation == 0".to_owned());
     let mut restart = Edge::new(EdgeId::new(2), NodeId::new(1), NodeId::new(0));
     restart.restart = true;
     let mut graph = Graph {
@@ -49,6 +50,8 @@ fn restart_quorum_graph() -> Graph {
     joiner.join = Join::Quorum(2);
     let mut other = Node::new("other");
     other.join = Join::Any;
+    let mut other_edge = Edge::new(EdgeId::new(2), NodeId::new(2), NodeId::new(1));
+    other_edge.when = Some("generation == 0".to_owned());
     let mut restart = Edge::new(EdgeId::new(3), NodeId::new(2), NodeId::new(1));
     restart.restart = true;
     let mut graph = Graph {
@@ -56,8 +59,8 @@ fn restart_quorum_graph() -> Graph {
         edges: vec![
             Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1)), // root -> joiner
             Edge::new(EdgeId::new(1), NodeId::new(0), NodeId::new(2)), // root -> other
-            Edge::new(EdgeId::new(2), NodeId::new(2), NodeId::new(1)), // other -> joiner
-            restart,                                                  // other -> joiner (restart)
+            other_edge, // other -> joiner
+            restart, // other -> joiner (restart)
         ],
         scopes: vec![Scope::default()],
         entries: vec![NodeId::new(0)],
@@ -167,10 +170,10 @@ fn restart_after_join_quorum_miss_fires() -> Result<(), String> {
         record,
         Record::Emitted { to, token } if *to == NodeId::new(2) && token.generation == 0 && token.edge == EdgeId::new(1)
     )));
-    // Quorum(2) is not met: no Admit for the joiner yet.
+    // Quorum(2) is not met: no Admit for the joiner yet (other fires).
     assert!(!out.commands.iter().any(|command| matches!(
         command,
-        Command::Admit { firing: Some(_), .. }
+        Command::Admit { firing: Some(id), .. } if *id == FiringId::new(1)
     )));
 
     // `other` fires, then takes the restart arm only: the joiner never
@@ -190,10 +193,10 @@ fn restart_after_join_quorum_miss_fires() -> Result<(), String> {
         command,
         Command::Finish { restart: Some(node), .. } if *node == NodeId::new(1)
     )));
-    // No Admit for the joiner in the first execution.
+    // No Admit for the joiner in the first execution (restart emits Finish).
     assert!(!out.commands.iter().any(|command| matches!(
         command,
-        Command::Admit { firing: Some(_), .. }
+        Command::Admit { firing: Some(id), .. } if *id == FiringId::new(3)
     )));
 
     // Re-entry: the host starts a fresh execution at the restart target.
