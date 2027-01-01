@@ -1,4 +1,4 @@
-use super::{CheckInput, Violation, check};
+use super::{ActualPins, CheckInput, Violation, check, check_pins};
 use crate::error::ParityError;
 use crate::extract::{Extracted, SourceSet};
 use crate::manifest::Manifest;
@@ -114,4 +114,14 @@ fn existing_test_that_did_not_pass_fails() -> Result<(), ParityError> {
     let other = PassedTests::parse(Path::new("p"), "Running x (target/debug/deps/other-ab)\ntest t ... ok\n")?;
     assert_eq!(run(&rows, 1, &[], Some(&other)), vec!["test-not-passed fabro-api:GET /"]);
     Ok(())
+}
+
+#[test]
+fn source_checkout_at_another_commit_fails() {
+    let mut manifest = manifest(1);
+    manifest.mastra_pin = "aaa".into();
+    manifest.fabro_pin = "bbb".into();
+    let pins = ActualPins { fabro: Some("bbb".into()), mastra: Some("ccc".into()) };
+    let kinds: Vec<String> = check_pins(&manifest, &pins).into_iter().map(|v| format!("{} {} {}", v.kind, v.id, v.detail)).collect();
+    assert_eq!(kinds, vec!["source-pin mastra checkout is at ccc, manifest pins aaa"]);
 }

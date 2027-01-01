@@ -14,6 +14,12 @@ fn indent_of(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
+fn component_name(line: &str) -> &str {
+    let Some((_, rest)) = line.split_once("\", ") else { return "" };
+    let end = rest.find([',', ')']).map_or(rest.len(), |at| at);
+    rest.get(..end).map_or("", |name| name)
+}
+
 pub fn collect_fabro_router(text: &str, collector: &mut Collector) {
     let mut stack: Vec<(usize, String)> = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -35,9 +41,11 @@ pub fn collect_fabro_router(text: &str, collector: &mut Collector) {
         }
         let segment = or_empty(between(trimmed, "route(\"", "\""));
         let full = if parent.is_empty() { segment.to_string() } else { format!("{parent}/{segment}") };
-        let component = or_empty(between(trimmed, "\", ", ",").or_else(|| between(trimmed, "\", ", ")")));
+        let component = component_name(trimmed);
         collector.push(&full, first_segment(&full), &location, component);
-        stack.push((indent, full));
+        if trimmed.ends_with('{') {
+            stack.push((indent, full));
+        }
     }
 }
 
@@ -128,6 +136,14 @@ mod tests {
         let mut collector = Collector::new(Source::FabroWeb);
         collect_fabro_router(text, &mut collector);
         assert_eq!(keys(collector), vec!["runs/:id", "runs/:id#index", "runs/:id/stages", "runs"]);
+    }
+
+    #[test]
+    fn fabro_router_keeps_leaf_routes_out_of_the_parent_path() {
+        let text = "      route(\"runs/:id/terminal\", RunTerminal),\n      route(\"start\", Start),\n      route(\"runs\", Runs),\n";
+        let mut collector = Collector::new(Source::FabroWeb);
+        collect_fabro_router(text, &mut collector);
+        assert_eq!(keys(collector), vec!["runs/:id/terminal", "start", "runs"]);
     }
 
     #[test]

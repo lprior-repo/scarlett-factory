@@ -13,6 +13,12 @@ pub struct Violation {
     pub detail: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActualPins {
+    pub fabro: Option<String>,
+    pub mastra: Option<String>,
+}
+
 pub struct CheckInput<'a> {
     pub rows: &'a [Row],
     pub manifest: &'a Manifest,
@@ -33,6 +39,22 @@ pub fn check(input: &CheckInput) -> Vec<Violation> {
     live_sources(input, &mut found);
     for row in input.rows {
         row_rules(row, input, &mut found);
+    }
+    found
+}
+
+pub fn check_pins(manifest: &Manifest, pins: &ActualPins) -> Vec<Violation> {
+    let mut found = Vec::new();
+    let expected = [
+        ("fabro", pins.fabro.as_deref(), manifest.fabro_pin.as_str()),
+        ("mastra", pins.mastra.as_deref(), manifest.mastra_pin.as_str()),
+    ];
+    for (name, actual, pin) in expected {
+        if let Some(actual) = actual
+            && actual != pin
+        {
+            found.push(violation("source-pin", name, format!("checkout is at {actual}, manifest pins {pin}")));
+        }
     }
     found
 }

@@ -84,6 +84,10 @@ fn generate(options: &Options) -> Result<()> {
     };
     let old = ledger::load(&options.docs)?;
     let previous = Manifest::load_optional(&options.docs)?;
+    let (fabro_head, mastra_head) = (git_head(fabro)?, git_head(mastra)?);
+    if let Some(manifest) = &previous {
+        require_pins(manifest, &fabro_head, &mastra_head)?;
+    }
     let sets = extract(&roots(options))?;
     let rows = ledger::merge(&sets, old);
     ledger::write(&options.docs, &rows)?;
@@ -94,8 +98,8 @@ fn generate(options: &Options) -> Result<()> {
         .or_else(|| previous.map(|manifest| manifest.reference_date))
         .ok_or_else(|| ParityError::Usage("first generate needs --reference-date".to_string()))?;
     let mut manifest = Manifest {
-        fabro_pin: git_head(fabro)?,
-        mastra_pin: git_head(mastra)?,
+        fabro_pin: fabro_head,
+        mastra_pin: mastra_head,
         reference_date,
         reference_sha256: snapshot_sha256(&options.docs)?,
         ..Manifest::default()
@@ -106,6 +110,23 @@ fn generate(options: &Options) -> Result<()> {
     ledger::write_file(&options.docs.join(MANIFEST_FILE), &manifest.render())?;
     println!("generated {} rows", rows.len());
     Ok(())
+}
+
+fn require_pins(manifest: &Manifest, fabro: &str, mastra: &str) -> Result<()> {
+    if manifest.fabro_pin == fabro && manifest.mastra_pin == mastra {
+        return Ok(());
+    }
+    Err(ParityError::Usage(format!(
+        "source checkouts are at fabro {fabro} and mastra {mastra}, manifest pins fabro {} and mastra {}",
+        manifest.fabro_pin, manifest.mastra_pin
+    )))
+}
+
+fn actual_pins(options: &Options) -> Result<check::ActualPins> {
+    Ok(check::ActualPins {
+        fabro: options.fabro.as_deref().map(git_head).transpose()?,
+        mastra: options.mastra.as_deref().map(git_head).transpose()?,
+    })
 }
 
 fn live_sets(options: &Options) -> Result<Vec<SourceSet>> {
@@ -125,8 +146,10 @@ fn run_check(options: &Options) -> Result<bool> {
         None => None,
     };
     let sha = snapshot_sha256(&options.docs)?;
+    let pins = actual_pins(options)?;
     let input = check::CheckInput { rows: &rows, manifest: &manifest, live: &live, reference_sha256: &sha, inventory: &inventory, passed: passed.as_ref() };
-    let violations = check::check(&input);
+    let mut violations = check::check(&input);
+    violations.extend(check::check_pins(&manifest, &pins));
     print_violations(&violations, rows.len());
     Ok(violations.is_empty())
 }

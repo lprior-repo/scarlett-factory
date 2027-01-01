@@ -3,7 +3,7 @@ pin mastra fa6d89490e8eb6451d329397271e4d48269b37a0
 reference-date 2027-01-01
 reference-sha256 10e75e49a93f80310cf8be2fd7c7c409bee83b6665516f396eeb949643907514
 count fabro-api 165
-count mastra-routes 447
+count mastra-routes 465
 count mastra-reference 442
 count fabro-web 57
 count fabro-web-v2 10
