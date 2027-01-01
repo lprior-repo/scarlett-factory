@@ -27,7 +27,7 @@ pub(super) fn parse(body: Option<Value>) -> Result<Request, String> {
     let targets = object
         .get("targets")
         .and_then(Value::as_array)
-        .filter(|targets| !targets.is_empty() && targets.len() <= MAX_TARGETS)
+        .filter(|targets| !targets.is_empty())
         .ok_or_else(|| "Invalid targets".to_owned())?;
     let parsed = targets
         .iter()

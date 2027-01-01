@@ -589,6 +589,18 @@ pub(super) async fn handle(
         return update_feedback_review(&storage.pool, request, id, local).await;
     }
     let headers = request.headers();
+    if let Some((trace, score_id)) = trace_score_path(&path) {
+        if !matches!(*request.method(), Method::GET | Method::HEAD) {
+            return not_found();
+        }
+        return super::factory_scarlett_api_scores::get_trace_score(&storage.pool, request, trace, score_id).await;
+    }
+    if let Some(trace) = trace_scores_path(&path) {
+        if !matches!(*request.method(), Method::GET | Method::HEAD) {
+            return not_found();
+        }
+        return super::factory_scarlett_api_scores::list_trace(&storage.pool, request, trace).await;
+    }
     if let Some((trace, span)) = score_path(&path) {
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
             return not_found();
@@ -907,7 +919,7 @@ fn is_observability_path(path: &str) -> bool {
     let parts = suffix.split('/').collect::<Vec<_>>();
     matches!(
         parts.as_slice(),
-        [_] | [_, "light"] | [_, "trajectory"] | [_, "spans", _] | [_, "branches", _]
+        [_] | [_, "light"] | [_, "trajectory"] | [_, "spans", _] | [_, "branches", _] | [_, "scores"] | [_, "scores", _]
     )
 }
 fn single_id_path(path: &str, prefix: &str) -> bool {
@@ -950,6 +962,16 @@ fn score_path(path: &str) -> Option<(&str, &str)> {
         .strip_suffix("/scores")?
         .split_once('/')?;
     (!trace.is_empty() && !span.is_empty() && !span.contains('/')).then_some((trace, span))
+}
+
+fn trace_score_path(path: &str) -> Option<(&str, &str)> {
+    let parts: Vec<_> = path.trim_matches('/').split('/').collect();
+    matches!(parts.as_slice(), ["api", "observability", "traces", _, "scores", _]).then(|| (parts[3], parts[5]))
+}
+
+fn trace_scores_path(path: &str) -> Option<&str> {
+    let parts: Vec<_> = path.trim_matches('/').split('/').collect();
+    matches!(parts.as_slice(), ["api", "observability", "traces", _, "scores"]).then(|| parts[3])
 }
 
 fn observability_unavailable(query: Option<&str>, headers: &axum::http::HeaderMap) -> Response {
@@ -995,6 +1017,19 @@ mod query_validation_tests {
     use super::{StatusCode, validate_pagination_and_filters};
 
     #[test]
+    fn delta_refinements_and_orderby_enums() {
+        let headers = axum::http::HeaderMap::new();
+        let r = validate_pagination_and_filters(Some("mode=delta&page=1"), &headers).expect("delta page");
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        let r = validate_pagination_and_filters(Some("after=x"), &headers).expect("after without delta");
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        let r = validate_pagination_and_filters(Some("field=endedAt&direction=ASC"), &headers);
+        assert!(r.is_none());
+        let r = validate_pagination_and_filters(Some("field=traceId"), &headers).expect("bad field");
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        let r = validate_pagination_and_filters(Some("direction=asc"), &headers).expect("bad direction");
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    }
     fn mode_must_be_a_supported_value_for_every_occurrence() {
         let headers = axum::http::HeaderMap::new();
         assert!(validate_pagination_and_filters(Some("mode=page"), &headers).is_none());
@@ -1084,6 +1119,31 @@ fn validate_pagination_and_filters(
         }
     }
 
+    let delta_mode = query_value(query, "mode") == Some("delta");
+    if delta_mode {
+        for (field, message) in [("page", "`page` is not allowed when `mode=delta`"), ("perPage", "`perPage` is not allowed when `mode=delta`"), ("field", "`field` is not allowed when `mode=delta`"), ("direction", "`direction` is not allowed when `mode=delta`")] {
+            if query_has(query, field) {
+                issues.push(json!({"field": field, "message": message}));
+            }
+        }
+    } else {
+        if query_has(query, "after") {
+            issues.push(json!({"field": "after", "message": "`after` is only allowed when `mode=delta`"}));
+        }
+        if query_has(query, "limit") {
+            issues.push(json!({"field": "limit", "message": "`limit` is only allowed when `mode=delta`"}));
+        }
+    }
+    if let Some(field) = query_value(query, "field") {
+        if !matches!(field, "startedAt" | "endedAt") {
+            issues.push(json!({"field": "field", "message": "Invalid option: expected one of \"startedAt\" | \"endedAt\""}));
+        }
+    }
+    if let Some(direction) = query_value(query, "direction") {
+        if !matches!(direction, "ASC" | "DESC") {
+            issues.push(json!({"field": "direction", "message": "Invalid option: expected one of \"ASC\" | \"DESC\""}));
+        }
+    }
     if issues.is_empty() {
         None
     } else {
