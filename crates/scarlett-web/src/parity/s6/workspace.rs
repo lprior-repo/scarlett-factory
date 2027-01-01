@@ -1,0 +1,594 @@
+use dioxus::prelude::*;
+use serde::Deserialize;
+
+use super::{empty_state, error_state, loading_state};
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub source: Option<String>,
+    pub agent_name: Option<String>,
+    pub safety: WorkspaceSafety,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WorkspaceSafety {
+    pub read_only: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WorkspaceInfo {
+    pub is_workspace_configured: bool,
+    pub status: Option<String>,
+    pub capabilities: WorkspaceCapabilities,
+    pub mounts: Vec<WorkspaceMount>,
+    pub safety: WorkspaceSafety,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WorkspaceCapabilities {
+    pub has_filesystem: bool,
+    pub has_dynamic_filesystem: bool,
+    pub has_skills: bool,
+    pub can_bm25: bool,
+    pub can_vector: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WorkspaceMount {
+    pub path: String,
+    pub display_name: Option<String>,
+    pub provider: Option<String>,
+    pub read_only: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WorkspaceItem {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub size: Option<u64>,
+    pub mount: Option<String>,
+}
+
+impl WorkspaceItem {
+    pub fn is_dir(&self) -> bool {
+        self.kind == "directory" || self.kind == "dir"
+    }
+}
+
+pub fn workspace_permissions(
+    info: &WorkspaceInfo,
+    can_edit: bool,
+    can_delete: bool,
+    can_execute: bool,
+) -> WorkspacePermissions {
+    let read_only = info.safety.read_only;
+    WorkspacePermissions {
+        can_write: can_edit && !read_only,
+        can_remove: can_delete && !read_only,
+        can_search: can_execute,
+        can_manage_skills: info.capabilities.has_filesystem
+            && info.capabilities.has_skills
+            && can_edit
+            && !read_only,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WorkspacePermissions {
+    pub can_write: bool,
+    pub can_remove: bool,
+    pub can_search: bool,
+    pub can_manage_skills: bool,
+}
+
+pub fn normalize_folder_path(path: &str) -> String {
+    path.trim()
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+pub fn describe_workspace_error(error: &super::ClientError, fallback: &str) -> String {
+    match error.status {
+        Some(401) => "Your session has expired. Sign in again to continue.".to_owned(),
+        Some(403) => "You don't have permission to access this.".to_owned(),
+        Some(404) => "Not found.".to_owned(),
+        _ => error.description(fallback),
+    }
+}
+
+pub fn mutation_error(error: &super::ClientError) -> String {
+    if error.status == Some(403) {
+        "you don't have permission to modify this workspace".to_owned()
+    } else {
+        error.description("Unknown error")
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum WorkspacePage {
+    Loading,
+    SessionExpired,
+    PermissionDenied,
+    NotSupported,
+    Error(String),
+    Empty,
+    NotConfigured,
+    DynamicFilesystem,
+    NoFilesystem,
+    Ready,
+}
+
+pub fn page_state(result: Option<&Result<Vec<Workspace>, super::ClientError>>) -> WorkspacePage {
+    match result {
+        None => WorkspacePage::Loading,
+        Some(Err(error)) => match error.status {
+            Some(401) => WorkspacePage::SessionExpired,
+            Some(403) => WorkspacePage::PermissionDenied,
+            Some(501) => WorkspacePage::NotSupported,
+            _ => WorkspacePage::Error(error.description("Could not load workspace.")),
+        },
+        Some(Ok(workspaces)) if workspaces.is_empty() => WorkspacePage::Empty,
+        Some(Ok(_)) => WorkspacePage::Ready,
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FileKind {
+    Image,
+    Video,
+    Markdown,
+    Json,
+    Code,
+    Binary,
+}
+
+pub fn file_kind(path: &str, mime_type: Option<&str>, content: &str) -> FileKind {
+    let extension = path
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if mime_type.is_some_and(|mime| mime.starts_with("image/"))
+        || matches!(
+            extension.as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "avif" | "tiff" | "tif"
+        )
+    {
+        FileKind::Image
+    } else if matches!(extension.as_str(), "mp4" | "webm" | "mov" | "m4v" | "ogv") {
+        FileKind::Video
+    } else if content.as_bytes().iter().take(8000).any(|byte| *byte == 0) {
+        FileKind::Binary
+    } else if matches!(extension.as_str(), "md" | "mdx") {
+        FileKind::Markdown
+    } else if extension == "json" {
+        FileKind::Json
+    } else {
+        FileKind::Code
+    }
+}
+
+pub fn format_file_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TreeRow {
+    pub path: String,
+    pub name: String,
+    pub depth: usize,
+    pub is_dir: bool,
+    pub expanded: bool,
+    pub size: Option<u64>,
+}
+
+pub fn visible_rows(
+    root: &[WorkspaceItem],
+    expanded: &std::collections::BTreeSet<String>,
+    listings: &std::collections::BTreeMap<String, Vec<WorkspaceItem>>,
+) -> Vec<TreeRow> {
+    fn append(
+        rows: &mut Vec<TreeRow>,
+        items: &[WorkspaceItem],
+        parent: &str,
+        depth: usize,
+        expanded: &std::collections::BTreeSet<String>,
+        listings: &std::collections::BTreeMap<String, Vec<WorkspaceItem>>,
+    ) {
+        for item in items {
+            let path = super::sandbox::join_path(parent, &item.name);
+            let is_dir = item.is_dir();
+            let is_expanded = is_dir && expanded.contains(&path);
+            rows.push(TreeRow {
+                path: path.clone(),
+                name: item.name.clone(),
+                depth,
+                is_dir,
+                expanded: is_expanded,
+                size: item.size,
+            });
+            if is_expanded {
+                if let Some(children) = listings.get(&path) {
+                    append(rows, children, &path, depth + 1, expanded, listings);
+                }
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    append(&mut rows, root, "", 1, expanded, listings);
+    rows
+}
+
+pub fn move_tree_cursor(
+    rows: &[TreeRow],
+    current: usize,
+    key: &str,
+    expanded: &mut std::collections::BTreeSet<String>,
+) -> Option<usize> {
+    if rows.is_empty() {
+        return None;
+    }
+    let current = current.min(rows.len() - 1);
+    match key {
+        "ArrowDown" => Some((current + 1).min(rows.len() - 1)),
+        "ArrowUp" => Some(current.saturating_sub(1)),
+        "Home" => Some(0),
+        "End" => Some(rows.len() - 1),
+        "ArrowRight" => {
+            if rows[current].is_dir && !rows[current].expanded {
+                expanded.insert(rows[current].path.clone());
+            }
+            Some(current)
+        }
+        "ArrowLeft" => {
+            if rows[current].is_dir && rows[current].expanded {
+                expanded.remove(&rows[current].path);
+                Some(current)
+            } else {
+                (0..current)
+                    .rev()
+                    .find(|index| rows[*index].is_dir && rows[*index].depth < rows[current].depth)
+            }
+        }
+        _ => Some(current),
+    }
+}
+
+#[component]
+pub fn WorkspaceScreen(
+    registration: super::Registration,
+    project_id: String,
+    workspace_id: Option<String>,
+    file: Option<String>,
+) -> Element {
+    let api = registration.workspace.clone();
+    let mut workspaces = use_resource(move || {
+        let api = api.clone();
+        async move { api.list().await }
+    });
+    let state = page_state(workspaces.read().as_ref());
+    match state {
+        WorkspacePage::Loading => rsx! { {loading_state("Loading workspaces…")} },
+        WorkspacePage::SessionExpired => {
+            rsx! { {empty_state("Session expired", "Your session has expired. Sign in again to continue.")} }
+        }
+        WorkspacePage::PermissionDenied => {
+            rsx! { {empty_state("Permission denied", "You don't have permission to access workspaces.")} }
+        }
+        WorkspacePage::NotSupported => {
+            rsx! { {empty_state("Workspace Not Supported", "The workspace feature requires a newer version of @mastra/core. Please upgrade your dependencies to enable workspace functionality.")} }
+        }
+        WorkspacePage::Error(message) => {
+            rsx! { {error_state("Failed to load workspace", &message, Some(move |_| workspaces.restart()))} }
+        }
+        WorkspacePage::Empty => {
+            rsx! { {empty_state("No Workspaces yet", "Create a workspace to browse files written by your agents.")} }
+        }
+        WorkspacePage::NotConfigured => {
+            rsx! { {empty_state("Workspace Not Configured", "This workspace is not configured.")} }
+        }
+        WorkspacePage::DynamicFilesystem => {
+            rsx! { {empty_state("Filesystem resolved per request", "This workspace creates its filesystem when an agent runs, so its files can't be browsed here.")} }
+        }
+        WorkspacePage::NoFilesystem => {
+            rsx! { {empty_state("No filesystem or skills configured", "Add a filesystem or skills to this workspace to browse its files here.")} }
+        }
+        WorkspacePage::Ready => rsx! {
+            WorkspaceBrowser {
+                registration: registration.clone(),
+                project_id,
+                workspaces: workspaces.read().as_ref().and_then(|result| result.as_ref().ok()).cloned().unwrap_or_default(),
+                workspace_id,
+                file,
+            }
+        },
+    }
+}
+
+#[component]
+fn WorkspaceBrowser(
+    registration: super::Registration,
+    project_id: String,
+    workspaces: Vec<Workspace>,
+    workspace_id: Option<String>,
+    file: Option<String>,
+) -> Element {
+    let mut selected_id = use_signal(|| {
+        workspace_id
+            .clone()
+            .or_else(|| workspaces.first().map(|workspace| workspace.id.clone()))
+            .unwrap_or_default()
+    });
+    let mut selected_file = use_signal(|| file.clone());
+    let api = registration.workspace.clone();
+    let mut info_resource = use_resource(move || {
+        let api = api.clone();
+        let id = selected_id.read().clone();
+        async move { api.info(&id).await }
+    });
+    let info = info_resource
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .cloned();
+    let Some(info) = info else {
+        return match &*info_resource.read() {
+            None => rsx! { {loading_state("Loading workspace…")} },
+            Some(Err(error)) => {
+                rsx! { {error_state("Failed to load workspace", &error.description("Could not load workspace."), Some(move |_| info_resource.restart()))} }
+            }
+            Some(Ok(_)) => {
+                rsx! { {empty_state("Workspace Not Configured", "This workspace is not configured.")} }
+            }
+        };
+    };
+    if !info.is_workspace_configured {
+        return rsx! { {empty_state("Workspace Not Configured", "This workspace is not configured.")} };
+    }
+    if info.capabilities.has_dynamic_filesystem {
+        return rsx! { {empty_state("Filesystem resolved per request", "This workspace creates its filesystem when an agent runs, so its files can't be browsed here.")} };
+    }
+    if !info.capabilities.has_filesystem && !info.capabilities.has_skills {
+        return rsx! { {empty_state("No filesystem or skills configured", "Add a filesystem or skills to this workspace to browse its files here.")} };
+    }
+    let permissions = workspace_permissions(&info, true, true, true);
+    rsx! {
+        div { class: "flex min-h-0 flex-1 flex-col gap-4",
+            div { class: "flex flex-wrap items-center gap-3",
+                label { class: "text-sm", r#for: "workspace-select", "Workspace" }
+                select {
+                    id: "workspace-select",
+                    aria_label: "Workspace",
+                    class: "w-full rounded border border-line bg-panel px-3 py-2 sm:w-auto",
+                    value: selected_id.read().clone(),
+                    onchange: move |event| {
+                        let _ = project_id.clone();
+                        selected_id.set(event.value());
+                        selected_file.set(None);
+                    },
+                    for workspace in &workspaces {
+                        option { key: "{workspace.id}", value: workspace.id.clone(), selected: workspace.id == *selected_id.read(),
+                            "{workspace.name}"
+                            " — "
+                            {workspace.agent_name.as_ref().map(|name| format!("Agent: {name}")).unwrap_or_else(|| "Global workspace".to_owned())}
+                        }
+                    }
+                }
+                if info.safety.read_only { span { class: "rounded bg-overlay px-2 py-1 text-xs", "Read-only" } }
+            }
+            div { class: "grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(200px,1fr)_2fr]",
+                aside { class: "min-w-0 overflow-auto rounded-md border border-line",
+                    div { class: "flex items-center justify-between border-b border-line p-3",
+                        h2 { class: "text-sm font-medium", "Files" }
+                        div { class: "flex gap-1",
+                            if permissions.can_search { button { r#type: "button", aria_label: "Search files and skills", aria_pressed: "false", class: "rounded border px-2 py-1 text-xs", "Search files and skills" } }
+                            if permissions.can_write { button { r#type: "button", aria_label: "New folder", class: "rounded border px-2 py-1 text-xs", "New folder" } }
+                            if permissions.can_manage_skills { button { r#type: "button", aria_label: "Add skill", class: "rounded border px-2 py-1 text-xs", "Add skill" } }
+                        }
+                    }
+                    WorkspaceTree { registration: registration.clone(), workspace_id: selected_id.read().clone(), selected_file: selected_file.read().clone(), can_remove: permissions.can_remove, can_write: permissions.can_write }
+                }
+                main { class: "min-w-0 overflow-auto rounded-md border border-line",
+                    if let Some(file) = selected_file.read().clone() {
+                        WorkspaceFilePreview { registration: registration.clone(), workspace_id: selected_id.read().clone(), path: file }
+                    } else {
+                        {empty_state("No file selected", "Select a file from the workspace tree to preview its contents.")}
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn WorkspaceTree(
+    registration: super::Registration,
+    workspace_id: String,
+    selected_file: Option<String>,
+    can_remove: bool,
+    can_write: bool,
+) -> Element {
+    let mut expanded = use_signal(std::collections::BTreeSet::<String>::new);
+    let mut cursor = use_signal(|| 0_usize);
+    let mut listings = use_signal(std::collections::BTreeMap::<String, Vec<WorkspaceItem>>::new);
+    let mut selected = use_signal(|| selected_file);
+    let revision = use_signal(|| 0_u64);
+    let api = registration.workspace.clone();
+    let id = workspace_id.clone();
+    let root = use_resource(move || {
+        revision.read();
+        let api = api.clone();
+        let id = id.clone();
+        async move { api.directory(&id, "").await }
+    });
+    let root_items = root
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .cloned()
+        .unwrap_or_default();
+    let rows = visible_rows(&root_items, &expanded.read(), &listings.read());
+    let key_rows = rows.clone();
+    let tree_id = workspace_id.clone();
+    rsx! {
+        div {
+            role: "tree",
+            aria_label: "Workspace files",
+            tabindex: 0,
+            class: "min-h-32 p-2 outline-none focus-visible:outline focus-visible:outline-2",
+            onkeydown: move |event| {
+                let key = event.key().to_string();
+                if key == "Enter" || key == " " {
+                    if let Some(row) = key_rows.get(cursor.read().min(key_rows.len().saturating_sub(1))) {
+                        if !row.is_dir {
+                            selected.set(Some(row.path.clone()));
+                        }
+                    }
+                    return;
+                }
+                let next = move_tree_cursor(&key_rows, *cursor.read(), &key, &mut expanded.write());
+                if let Some(next) = next {
+                    cursor.set(next);
+                    let row = &key_rows[next];
+                    if key == "ArrowRight" && row.is_dir && !listings.read().contains_key(&row.path) {
+                        let api = registration.workspace.clone();
+                        let id = tree_id.clone();
+                        let path = row.path.clone();
+                        spawn(async move {
+                            if let Ok(items) = api.directory(&id, &path).await {
+                                listings.write().insert(path, items);
+                            }
+                        });
+                    }
+                }
+            },
+            match &*root.read() {
+                None => rsx! { {loading_state("Loading files…")} },
+                Some(Err(error)) => rsx! { p { role: "alert", class: "p-3 text-sm text-coral", "{describe_workspace_error(error, \"Could not load files.\")}" } },
+                Some(Ok(items)) if items.is_empty() => rsx! { {empty_state("This workspace is empty", "Files written by your agents will show up here.")} },
+                Some(Ok(_)) => rsx! {
+                    for (index, row) in rows.into_iter().enumerate() {
+                        WorkspaceTreeRow {
+                            key: "{row.path}",
+                            selected: selected.read().as_deref() == Some(row.path.as_str()),
+                            row,
+                            index,
+                            focused: index == *cursor.read(),
+                            cursor,
+                            expanded,
+                            selected_file: selected,
+                            can_write,
+                            can_remove,
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[component]
+fn WorkspaceTreeRow(
+    row: TreeRow,
+    index: usize,
+    focused: bool,
+    selected: bool,
+    mut cursor: Signal<usize>,
+    mut expanded: Signal<std::collections::BTreeSet<String>>,
+    mut selected_file: Signal<Option<String>>,
+    can_write: bool,
+    can_remove: bool,
+) -> Element {
+    let action_path = row.path.clone();
+    let action_is_dir = row.is_dir;
+    rsx! {
+        div {
+            role: "treeitem",
+            aria_level: row.depth,
+            aria_selected: selected,
+            aria_expanded: row.is_dir.then_some(row.expanded),
+            tabindex: if focused { 0 } else { -1 },
+            class: "flex items-center gap-2 rounded px-2 py-1 text-sm hover:bg-overlay focus:bg-overlay",
+            style: "padding-left: {row.depth * 12}px",
+            onclick: move |_| {
+                cursor.set(index);
+                if action_is_dir {
+                    if expanded.read().contains(&action_path) {
+                        expanded.write().remove(&action_path);
+                    } else {
+                        expanded.write().insert(action_path.clone());
+                    }
+                } else {
+                    selected_file.set(Some(action_path.clone()));
+                }
+            },
+            span { class: "min-w-0 flex-1 truncate", "{row.name}" if row.is_dir { "/" } }
+            if let Some(size) = row.size { span { class: "text-xs text-fg-3", "{format_file_size(size)}" } }
+            if can_write && row.is_dir { button { r#type: "button", aria_label: "New folder in {row.name}", class: "text-xs opacity-60 focus:opacity-100 hover:opacity-100", "New folder" } }
+            if can_remove { button { r#type: "button", aria_label: "Delete {row.name}", class: "text-xs text-coral opacity-60 focus:opacity-100 hover:opacity-100", "Delete" } }
+        }
+    }
+}
+
+#[component]
+fn WorkspaceFilePreview(
+    registration: super::Registration,
+    workspace_id: String,
+    path: String,
+) -> Element {
+    let api = registration.workspace.clone();
+    let id = workspace_id.clone();
+    let file_path = path.clone();
+    let file = use_resource(move || {
+        let api = api.clone();
+        let id = id.clone();
+        let path = file_path.clone();
+        let media = file_kind(&path, None, "");
+        let encoding = matches!(media, FileKind::Image | FileKind::Video).then_some("base64");
+        async move { api.read(&id, &path, encoding).await }
+    });
+    rsx! {
+        div { class: "flex min-h-0 flex-col",
+            header { class: "border-b border-line p-3 font-mono text-xs", "{path}" }
+            match &*file.read() {
+                None => rsx! { {loading_state("Loading file…")} },
+                Some(Err(error)) => rsx! { p { role: "alert", class: "p-3 text-sm text-coral", "{describe_workspace_error(error, \"Could not load file.\")}" } },
+                Some(Ok(file)) => {
+                    let kind = file_kind(&file.path, file.mime_type.as_deref(), &file.content);
+                    let mime = file.mime_type.clone().unwrap_or_else(|| "image/png".to_owned());
+                    let image_src = format!("data:{mime};base64,{}", file.content);
+                    let video_src = format!("data:video/mp4;base64,{}", file.content);
+                    rsx! {
+                        match kind {
+                            FileKind::Binary => rsx! { {empty_state("No preview available", "This file isn’t text, so it can’t be shown here.")} },
+                            FileKind::Image => rsx! { img { class: "max-w-full", src: image_src, alt: file.path.clone() } },
+                            FileKind::Video => rsx! { video { class: "max-w-full", controls: true, src: video_src } },
+                            FileKind::Markdown | FileKind::Json | FileKind::Code => rsx! { pre { class: "overflow-auto p-4 text-sm", code { "{file.content}" } } },
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
