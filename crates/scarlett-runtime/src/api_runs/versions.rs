@@ -127,6 +127,17 @@ impl TryFrom<String> for WorkflowVersionId {
     }
 }
 
+impl TryFrom<&[u8]> for WorkflowVersionId {
+    type Error = VersionError;
+
+    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
+        let bytes: [u8; 32] = value
+            .try_into()
+            .map_err(|_| VersionError::InvalidId)?;
+        Ok(Self(bytes))
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowVersion {
@@ -231,9 +242,50 @@ fn is_dot(path: &str, source: &str) -> bool {
 pub struct StoredVersion {
     pub id: WorkflowVersionId,
     pub entrypoint: String,
+    pub name: String,
+    pub slug: String,
     pub canonical_bytes: Vec<u8>,
     pub dependencies: BTreeMap<String, WorkflowVersionId>,
     pub created_at: i64,
+}
+
+#[must_use]
+pub fn workflow_name(entrypoint: &str, source: &str) -> String {
+    let parsed = scarlett_flow::yaml_guard::parse(source)
+        .ok()
+        .and_then(|document| document.value.get("name").cloned())
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .filter(|name| !name.trim().is_empty());
+    parsed.unwrap_or_else(|| {
+        entrypoint
+            .rsplit('/')
+            .next()
+            .and_then(|file| file.rsplit_once('.').map_or(Some(file), |(stem, _)| Some(stem)))
+            .unwrap_or(entrypoint)
+            .to_owned()
+    })
+}
+
+#[must_use]
+pub fn workflow_slug(name: &str) -> String {
+    let mut slug = String::with_capacity(name.len());
+    let mut separator = false;
+    for character in name.trim().chars() {
+        if character.is_ascii_alphanumeric() {
+            if separator && !slug.is_empty() {
+                slug.push('-');
+            }
+            separator = false;
+            slug.extend(character.to_lowercase());
+        } else {
+            separator = true;
+        }
+    }
+    if slug.is_empty() {
+        "workflow".to_owned()
+    } else {
+        slug
+    }
 }
 
 pub async fn create(
@@ -244,16 +296,21 @@ pub async fn create(
     let canonical = version.validate()?;
     let id = WorkflowVersionId::from_bytes(&canonical);
     validate_dependencies(pool, scope, version).await?;
+    let source = &version.files[&version.entrypoint];
+    let name = workflow_name(&version.entrypoint, source);
+    let slug = workflow_slug(&name);
     sqlx::query(
         "INSERT INTO public.scarlett_api_workflow_versions
-         (org, project_id, workflow_version_id, entrypoint, canonical_bytes, dependencies)
-         VALUES ($1, $2, $3, $4, $5, $6)
+         (org, project_id, workflow_version_id, entrypoint, workflow_name, workflow_slug, canonical_bytes, dependencies)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (org, project_id, workflow_version_id) DO NOTHING",
     )
     .bind(scope.org())
     .bind(scope.project())
     .bind(id.as_bytes().as_slice())
     .bind(&version.entrypoint)
+    .bind(name)
+    .bind(slug)
     .bind(&canonical)
     .bind(serde_json::to_value(&version.workflow_dependencies).map_err(|error| {
         VersionError::Invalid(error.to_string())
@@ -302,7 +359,7 @@ pub async fn get(
     id: WorkflowVersionId,
 ) -> Result<StoredVersion, VersionError> {
     let row = sqlx::query(
-        "SELECT workflow_version_id, entrypoint, canonical_bytes, dependencies,
+        "SELECT workflow_version_id, entrypoint, workflow_name, workflow_slug, canonical_bytes, dependencies,
                 EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at
          FROM public.scarlett_api_workflow_versions
          WHERE org = $1 AND project_id = $2 AND workflow_version_id = $3",
@@ -325,7 +382,7 @@ pub async fn list(
     let limit = i64::try_from(limit.clamp(1, 100)).unwrap_or(100);
     let offset = i64::try_from(offset).unwrap_or(i64::MAX);
     let rows = sqlx::query(
-        "SELECT workflow_version_id, entrypoint, canonical_bytes, dependencies,
+        "SELECT workflow_version_id, entrypoint, workflow_name, workflow_slug, canonical_bytes, dependencies,
                 EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at
          FROM public.scarlett_api_workflow_versions
          WHERE org = $1 AND project_id = $2
@@ -349,6 +406,8 @@ fn decode(row: sqlx::postgres::PgRow) -> Result<StoredVersion, VersionError> {
     Ok(StoredVersion {
         id: WorkflowVersionId(bytes),
         entrypoint: row.try_get("entrypoint")?,
+        name: row.try_get("workflow_name")?,
+        slug: row.try_get("workflow_slug")?,
         canonical_bytes: row.try_get("canonical_bytes")?,
         dependencies: row.try_get::<sqlx::types::Json<BTreeMap<String, WorkflowVersionId>>, _>("dependencies")?.0,
         created_at: row.try_get("created_at")?,

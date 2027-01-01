@@ -3,6 +3,8 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_workflow_versions (
     project_id uuid NOT NULL,
     workflow_version_id bytea NOT NULL CHECK (octet_length(workflow_version_id) = 32),
     entrypoint text NOT NULL CHECK (octet_length(entrypoint) BETWEEN 1 AND 240),
+    workflow_name text NOT NULL CHECK (octet_length(workflow_name) BETWEEN 1 AND 512),
+    workflow_slug text NOT NULL CHECK (octet_length(workflow_slug) BETWEEN 1 AND 512),
     canonical_bytes bytea NOT NULL CHECK (octet_length(canonical_bytes) BETWEEN 1 AND 2097152),
     dependencies jsonb NOT NULL CHECK (jsonb_typeof(dependencies) = 'object'),
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -12,6 +14,33 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_workflow_versions (
 CREATE INDEX IF NOT EXISTS scarlett_api_workflow_versions_page
     ON public.scarlett_api_workflow_versions
     (org, project_id, created_at DESC, workflow_version_id DESC);
+
+CREATE INDEX IF NOT EXISTS scarlett_api_workflow_versions_workflow
+    ON public.scarlett_api_workflow_versions
+    (org, project_id, workflow_slug, created_at DESC, workflow_version_id DESC);
+
+CREATE TABLE IF NOT EXISTS public.scarlett_api_run_definitions (
+    org text NOT NULL,
+    project_id uuid NOT NULL,
+    run_id text NOT NULL,
+    workflow_version_id bytea NOT NULL,
+    workflow_name text NOT NULL,
+    workflow_slug text NOT NULL,
+    entrypoint text NOT NULL,
+    source text NOT NULL,
+    title text NOT NULL,
+    target jsonb NOT NULL,
+    environment_id text NOT NULL,
+    parent_id text,
+    labels jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, project_id, run_id),
+    FOREIGN KEY (org, project_id, workflow_version_id)
+        REFERENCES public.scarlett_api_workflow_versions(org, project_id, workflow_version_id) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS scarlett_api_run_definitions_workflow
+    ON public.scarlett_api_run_definitions(org, project_id, workflow_slug, created_at DESC, run_id DESC);
 
 CREATE OR REPLACE FUNCTION public.reject_scarlett_api_workflow_version_mutation()
 RETURNS trigger
