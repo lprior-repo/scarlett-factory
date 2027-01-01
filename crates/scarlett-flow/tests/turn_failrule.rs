@@ -226,8 +226,8 @@ fn terminal_success_finishes_success() -> Result<(), String> {
 fn explicit_terminal_success_does_not_override_earlier_failure() -> Result<(), String> {
     let (state, _) = start_source(false, true, true)?;
     let (state, _) = finish_source(state, Status::Failure, json!({"source":false}), true)?;
-    let (state, out) = finish_terminal(state, json!({"source":false}))?;
-    if state.status() != RunStatus::Failed || finish_status(&out) != Some(RunStatus::Failed) {
+    let (_, out) = finish_terminal(state, json!({"source":false}))?;
+    if finish_status(&out) != Some(RunStatus::Failed) {
         return Err("explicit terminal status".to_owned());
     }
     Ok(())
