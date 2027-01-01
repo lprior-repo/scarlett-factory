@@ -73,7 +73,10 @@ impl Dispatch {
         let kind = ticketed.work.kind();
         spawn(async move {
             let result = execute(&client, &ticketed.work).await;
-            let applied = state.write().apply(&ticketed, result);
+            let applied = {
+                let mut controller = state.write();
+                controller.apply(&ticketed, result)
+            };
             if !applied {
                 return;
             }
@@ -108,13 +111,21 @@ impl Dispatch {
                 let follow_kind = follow_up.work.kind();
                 spawn(async move {
                     let result = execute(&client, &follow_up.work).await;
-                    state.write().apply(&follow_up, result);
+                    {
+                        let mut controller = state.write();
+                        controller.apply(&follow_up, result);
+                    }
                     if follow_kind == WorkKind::TimelineItems {
-                        if let Some(next) = timeline_links_work(&mut state.write()) {
+                        let next = {
+                            let mut controller = state.write();
+                            timeline_links_work(&mut controller)
+                        };
+                        if let Some(next) = next {
                             let client = client.clone();
                             spawn(async move {
                                 let result = execute(&client, &next.work).await;
-                                state.write().apply(&next, result);
+                                let mut controller = state.write();
+                                controller.apply(&next, result);
                             });
                         }
                     }
@@ -124,7 +135,10 @@ impl Dispatch {
     }
 
     fn send(&self, work: Work) {
-        let ticketed = self.state.write().enqueue(work);
+        let ticketed = {
+            let mut controller = self.state.write();
+            controller.enqueue(work)
+        };
         if let Some(ticketed) = ticketed {
             self.send_ticketed(ticketed);
         }
@@ -293,7 +307,8 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
             if state.read().live == LiveState::Live && is_visible() {
                 return;
             }
-            dispatch.send_all(refresh_work(&dispatch.state.read()));
+            let work = refresh_work(&dispatch.state.read());
+            dispatch.send_all(work);
             revision.set(revision.peek().wrapping_add(1));
         });
     });
@@ -307,7 +322,11 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
             && state.read().link_counts.data.is_none()
             && !state.read().link_counts.loading
         {
-            effect_dispatch.request(link_counts_work(&mut effect_dispatch.state.write()));
+            let work = {
+                let mut controller = effect_dispatch.state.write();
+                link_counts_work(&mut controller)
+            };
+            effect_dispatch.request(work);
         }
     });
 
@@ -316,7 +335,11 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
         let view = state.read().url.effective_view();
         let page = state.read().url.page.clone();
         if view == ExplorerView::Graph && page.is_some() {
-            effect_dispatch.request(ensure_timeline(&mut effect_dispatch.state.write()));
+            let work = {
+                let mut controller = effect_dispatch.state.write();
+                ensure_timeline(&mut controller)
+            };
+            effect_dispatch.request(work);
         }
     });
 
@@ -377,7 +400,10 @@ fn knowledge_body(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                 select {
                     aria_label: "Knowledge instance",
                     value: snapshot.selected_instance().unwrap_or_default(),
-                    onchange: move |event| dispatch.select_instance(event.value()),
+                    onchange: {
+                        let dispatch = dispatch.clone();
+                        move |event| dispatch.select_instance(event.value())
+                    },
                     for instance in instances.into_iter().flat_map(|data| data.instances.iter()) {
                         option { key: "{instance.key}", value: "{instance.key}", "{instance.key}" }
                     }
@@ -426,7 +452,10 @@ fn instance_failure(snapshot: &Controller, dispatch: &Dispatch, error: &ClientEr
             div { role: "alert",
                 h2 { "Failed to load Knowledge" }
                 p { "{error}" }
-                button { onclick: move |_| dispatch.send(Work::Instances), "Retry" }
+                button { onclick: {
+                    let dispatch = dispatch.clone();
+                    move |_| dispatch.send(Work::Instances)
+                }, "Retry" }
             }
         },
     }
@@ -452,13 +481,19 @@ fn explorer(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                     role: "tab",
                     aria_selected: view == tab,
                     tabindex: if view == tab { "0" } else { "-1" },
-                    onclick: move |_| dispatch.change_view(tab),
-                    onkeydown: move |event| {
-                        let key = event.key();
-                        if key == Key::ArrowRight {
-                            dispatch.change_view(view.next());
-                        } else if key == Key::ArrowLeft {
-                            dispatch.change_view(view.previous());
+                    onclick: {
+                        let dispatch = dispatch.clone();
+                        move |_| dispatch.change_view(tab)
+                    },
+                    onkeydown: {
+                        let dispatch = dispatch.clone();
+                        move |event| {
+                            let key = event.key();
+                            if key == Key::ArrowRight {
+                                dispatch.change_view(view.next());
+                            } else if key == Key::ArrowLeft {
+                                dispatch.change_view(view.previous());
+                            }
                         }
                     },
                     "{tab.label()}"
@@ -470,7 +505,10 @@ fn explorer(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                 r#type: "search",
                 placeholder: "Search pages and notes",
                 value: "{dispatch.search_input}",
-                oninput: move |event| dispatch.search_input.set(event.value()),
+                oninput: {
+                    let dispatch = dispatch.clone();
+                    move |event| dispatch.search_input.set(event.value())
+                },
             }
         }
         {search_results(snapshot, dispatch)}
@@ -578,16 +616,18 @@ fn tree_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                         onclick: {
                             let dispatch = dispatch.clone();
                             move |_| {
-                            let mut controller = dispatch.state.write();
-                            let work = controller.tree.levels.get(&None).and_then(|level| level.next_cursor.clone()).and_then(|cursor| {
-                                let key = controller.selected_instance()?.to_owned();
-                                controller.enqueue(Work::Tree {
-                                    key,
-                                    parent_id: None,
-                                    cursor: Some(cursor.clone()),
-                                    request: super::client::TreeRequest { cursor: Some(cursor), ..Default::default() },
+                            let work = {
+                                let mut controller = dispatch.state.write();
+                                controller.tree.levels.get(&None).and_then(|level| level.next_cursor.clone()).and_then(|cursor| {
+                                    let key = controller.selected_instance()?.to_owned();
+                                    controller.enqueue(Work::Tree {
+                                        key,
+                                        parent_id: None,
+                                        cursor: Some(cursor.clone()),
+                                        request: super::client::TreeRequest { cursor: Some(cursor), ..Default::default() },
+                                    })
                                 })
-                            });
+                            };
                             dispatch.request(work);
                         }
                         },
@@ -638,8 +678,10 @@ fn tree_levels(
                                 let dispatch = dispatch.clone();
                                 let id = page.id.clone();
                                 move |_| {
-                                    let mut controller = dispatch.state.write();
-                                    let work = toggle_tree(&mut controller, &id);
+                                    let work = {
+                                        let mut controller = dispatch.state.write();
+                                        toggle_tree(&mut controller, &id)
+                                    };
                                     dispatch.request(work);
                                 }
                             },
@@ -664,8 +706,10 @@ fn tree_levels(
                                         let dispatch = dispatch.clone();
                                         let id = page.id.clone();
                                         move |_| {
-                                            let mut controller = dispatch.state.write();
-                                            let work = more_tree(&mut controller, &id);
+                                            let work = {
+                                                let mut controller = dispatch.state.write();
+                                                more_tree(&mut controller, &id)
+                                            };
                                             dispatch.request(work);
                                         }
                                     },
@@ -707,7 +751,10 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                     aria_label: "Back",
                     disabled: snapshot.focus_history.is_empty(),
                     title: if snapshot.focus_history.is_empty() { "Nothing to go back to yet" } else { "Back to the previous page" },
-                    onclick: move |_| dispatch.back(),
+                    onclick: {
+                        let dispatch = dispatch.clone();
+                        move |_| dispatch.back()
+                    },
                     "Back"
                 }
                 button {
@@ -728,9 +775,11 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                     onclick: {
                         let dispatch = dispatch.clone();
                         move |_| {
-                            let mut controller = dispatch.state.write();
-                            controller.show_link_counts = !controller.show_link_counts;
-                            let work = if controller.show_link_counts { link_counts_work(&mut controller) } else { None };
+                            let work = {
+                                let mut controller = dispatch.state.write();
+                                controller.show_link_counts = !controller.show_link_counts;
+                                if controller.show_link_counts { link_counts_work(&mut controller) } else { None }
+                            };
                             dispatch.request(work);
                         }
                     },
@@ -738,17 +787,29 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                 }
                 if selected.is_some() {
                     button {
-                        onclick: move |_| dispatch.clear_page(),
+                        onclick: {
+                            let dispatch = dispatch.clone();
+                            move |_| dispatch.clear_page()
+                        },
                         "Clear selection"
                     }
                 }
             }
             div { role: "group", aria_label: "Zoom",
-                button { aria_label: "Zoom out", title: "Zoom out", onclick: move |_| zoom(dispatch.clone(), -1), "Zoom out" }
-                button { aria_label: "Zoom in", title: "Zoom in", onclick: move |_| zoom(dispatch.clone(), 1), "Zoom in" }
-                button { aria_label: "Fit view", title: "Fit view", onclick: move |_| zoom(dispatch.clone(), 0), "Fit view" }
+                button { aria_label: "Zoom out", title: "Zoom out", onclick: {
+                    let dispatch = dispatch.clone();
+                    move |_| zoom(dispatch.clone(), -1)
+                }, "Zoom out" }
+                button { aria_label: "Zoom in", title: "Zoom in", onclick: {
+                    let dispatch = dispatch.clone();
+                    move |_| zoom(dispatch.clone(), 1)
+                }, "Zoom in" }
+                button { aria_label: "Fit view", title: "Fit view", onclick: {
+                    let dispatch = dispatch.clone();
+                    move |_| zoom(dispatch.clone(), 0)
+                }, "Fit view" }
             }
-            div { data_testid: "knowledge-graph-container", style: "transform: scale({}); transform-origin: center;", snapshot.graph_zoom,
+            div { "data-testid": "knowledge-graph-container", style: "transform: scale({}); transform-origin: center;", snapshot.graph_zoom,
                 ul {
                     for page in graph.pages.iter() {
                         li { key: "{page.id}",
@@ -860,8 +921,10 @@ fn timeline_card(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                                 let dispatch = dispatch.clone();
                                 let id = item.id.clone();
                                 move |_| {
-                                    let mut controller = dispatch.state.write();
-                                    let work = focus_item(&mut controller, &id);
+                                    let work = {
+                                        let mut controller = dispatch.state.write();
+                                        focus_item(&mut controller, &id)
+                                    };
                                     dispatch.request(work);
                                     dispatch.changed();
                                 }
@@ -887,8 +950,10 @@ fn timeline_card(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                     onclick: {
                         let dispatch = dispatch.clone();
                         move |_| {
-                            let mut controller = dispatch.state.write();
-                            let work = more_timeline(&mut controller);
+                            let work = {
+                                let mut controller = dispatch.state.write();
+                                more_timeline(&mut controller)
+                            };
                             dispatch.request(work);
                         }
                     },
@@ -1002,7 +1067,7 @@ fn render_item_body(body: &Option<String>, snapshot: &Controller, dispatch: &Dis
     let index = KnowledgeRefIndex::new(pages.iter(), fetched);
     let segments = render_body(body);
     rsx! {
-        div { data_testid: "knowledge-page-body",
+        div { "data-testid": "knowledge-page-body",
             for segment in segments {
                 match segment {
                     BodySegment::Text(text) => rsx! { span { "{text}" } },
@@ -1013,7 +1078,7 @@ fn render_item_body(body: &Option<String>, snapshot: &Controller, dispatch: &Dis
                         if let Some((page, item_id)) = item_target {
                             rsx! {
                                 button {
-                                    data_testid: "knowledge-body-link",
+                                    "data-testid": "knowledge-body-link",
                                     title: "{link.ref_}",
                                     onclick: {
                                         let dispatch = dispatch.clone();
@@ -1026,7 +1091,7 @@ fn render_item_body(body: &Option<String>, snapshot: &Controller, dispatch: &Dis
                         } else if let Some(page) = target {
                             rsx! {
                                 button {
-                                    data_testid: "knowledge-body-link",
+                                    "data-testid": "knowledge-body-link",
                                     title: "{link.ref_}",
                                     onclick: {
                                         let dispatch = dispatch.clone();
@@ -1039,7 +1104,7 @@ fn render_item_body(body: &Option<String>, snapshot: &Controller, dispatch: &Dis
                         } else {
                             rsx! {
                                 span {
-                                    data_testid: "knowledge-body-link-unresolved",
+                                    "data-testid": "knowledge-body-link-unresolved",
                                     title: "No loaded page has this address",
                                     "{label}"
                                 }
@@ -1072,9 +1137,12 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                         oninput: {
                             let dispatch = dispatch.clone();
                             move |event| {
-                                let mut controller = dispatch.state.write();
-                                controller.filters.query = event.value();
-                                let work = apply_filters(&mut controller, position);
+                                let value = event.value();
+                                let work = {
+                                    let mut controller = dispatch.state.write();
+                                    controller.filters.query = value;
+                                    apply_filters(&mut controller, position)
+                                };
                                 dispatch.request(work);
                             }
                         },
@@ -1087,12 +1155,15 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                             value: "{snapshot.filters.from}",
                             oninput: {
                                 let dispatch = dispatch.clone();
-                                move |event| {
+                            move |event| {
+                                let value = event.value();
+                                let work = {
                                     let mut controller = dispatch.state.write();
-                                    controller.filters.from = event.value();
-                                    let work = apply_filters(&mut controller, position);
-                                    dispatch.request(work);
-                                }
+                                    controller.filters.from = value;
+                                    apply_filters(&mut controller, position)
+                                };
+                                dispatch.request(work);
+                            }
                             },
                         }
                     }
@@ -1102,12 +1173,15 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                             value: "{snapshot.filters.to}",
                             oninput: {
                                 let dispatch = dispatch.clone();
-                                move |event| {
+                            move |event| {
+                                let value = event.value();
+                                let work = {
                                     let mut controller = dispatch.state.write();
-                                    controller.filters.to = event.value();
-                                    let work = apply_filters(&mut controller, position);
-                                    dispatch.request(work);
-                                }
+                                    controller.filters.to = value;
+                                    apply_filters(&mut controller, position)
+                                };
+                                dispatch.request(work);
+                            }
                             },
                         }
                     }
@@ -1123,13 +1197,15 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                             let dispatch = dispatch.clone();
                             move |event| {
                                 let value = event.value();
-                                let mut controller = dispatch.state.write();
-                                controller.filters.type_filter = match value.as_str() {
-                                    "all" => super::controller::TypeFilter::All,
-                                    "untyped" => super::controller::TypeFilter::Untyped,
-                                    kind => super::controller::TypeFilter::Type(kind.to_owned()),
+                                let work = {
+                                    let mut controller = dispatch.state.write();
+                                    controller.filters.type_filter = match value.as_str() {
+                                        "all" => super::controller::TypeFilter::All,
+                                        "untyped" => super::controller::TypeFilter::Untyped,
+                                        kind => super::controller::TypeFilter::Type(kind.to_owned()),
+                                    };
+                                    apply_filters(&mut controller, position)
                                 };
-                                let work = apply_filters(&mut controller, position);
                                 dispatch.request(work);
                             }
                         },
@@ -1149,9 +1225,11 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                     onclick: {
                         let dispatch = dispatch.clone();
                         move |_| {
-                            let mut controller = dispatch.state.write();
-                            controller.filters.reversed = !controller.filters.reversed;
-                            let work = apply_filters(&mut controller, position);
+                            let work = {
+                                let mut controller = dispatch.state.write();
+                                controller.filters.reversed = !controller.filters.reversed;
+                                apply_filters(&mut controller, position)
+                            };
                             dispatch.request(work);
                         }
                     },
@@ -1191,8 +1269,10 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                     onclick: {
                         let dispatch = dispatch.clone();
                         move |_| {
-                            let mut controller = dispatch.state.write();
-                            let work = more_sequence(&mut controller, position);
+                            let work = {
+                                let mut controller = dispatch.state.write();
+                                more_sequence(&mut controller, position)
+                            };
                             dispatch.request(work);
                         }
                     },
@@ -1226,7 +1306,7 @@ fn sequence_item_row(
         li {
             key: "{item.id}",
             aria_current: if focused { "true" } else { "false" },
-            data_item_id: "{item.id}",
+            "data-item-id": "{item.id}",
             style: if focused { "border: 1px solid var(--chart-blue); border-radius: 4px; padding: 8px;" } else { "" },
             div {
                 if let Some(kind) = item.item_type.as_ref() {
@@ -1285,8 +1365,10 @@ fn sequence_item_row(
                     onclick: {
                         let dispatch = dispatch.clone();
                         move |_| {
-                            let mut controller = dispatch.state.write();
-                            let work = focus_item(&mut controller, &id);
+                            let work = {
+                                let mut controller = dispatch.state.write();
+                                focus_item(&mut controller, &id)
+                            };
                             dispatch.request(work);
                             dispatch.changed();
                         }
@@ -1628,8 +1710,10 @@ fn notes_section(snapshot: &Controller, dispatch: &Dispatch, view: &KnowledgePag
                                     onclick: {
                                         let dispatch = dispatch.clone();
                                         move |_| {
-                                            let mut controller = dispatch.state.write();
-                                            let work = more_notes(&mut controller);
+                                            let work = {
+                                                let mut controller = dispatch.state.write();
+                                                more_notes(&mut controller)
+                                            };
                                             dispatch.request(work);
                                         }
                                     },
