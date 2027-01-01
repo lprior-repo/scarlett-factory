@@ -222,6 +222,9 @@ pub fn preview(source: &str) -> Result<String, sqlx::Error> {
     render(&super::api::definition(source)?, None)
 }
 
+/// Browser rendering entry: one `checked_definition` pass, then render.
+/// Failures use the typed `SourceDiagnostic` (static allowlisted reason,
+/// 1-based location); render failures use a static generic reason.
 pub fn preview_with_diagnostics(source: &str) -> Result<String, super::api::SourceDiagnostic> {
     let checked = super::api::checked_definition(source)?;
     render(&checked, None).map_err(|_| {
@@ -439,6 +442,16 @@ mod tests {
         assert!(html.contains("width=\"234\" height=\"64\""));
         assert!(html.contains(".diagram{overflow:auto;"));
         Ok(())
+    }
+
+    #[test]
+    fn preview_with_diagnostics_reports_static_location_without_echo() {
+        let error = super::preview_with_diagnostics("nodes: [secret_node: {step: noop}]")
+            .err()
+            .unwrap();
+        let message = error.browser_message();
+        assert!(message.contains("line ") && message.contains(", column "));
+        assert!(!message.contains("secret_node"));
     }
 
     #[test]

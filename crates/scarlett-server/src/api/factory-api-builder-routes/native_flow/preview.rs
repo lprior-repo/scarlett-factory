@@ -47,7 +47,7 @@ async fn authorized_preview(
         Ok(Ok(html)) => native_json(StatusCode::OK, json!({"html": html}), headers),
         Ok(Err(error)) => failure(
             StatusCode::UNPROCESSABLE_ENTITY,
-            &error.to_string(),
+            &error.browser_message(),
             headers,
         ),
         Err(status) => failure(status, "Could not preview workflow", headers),

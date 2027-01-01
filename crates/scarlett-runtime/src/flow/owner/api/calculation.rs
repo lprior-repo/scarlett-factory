@@ -55,7 +55,7 @@ fn validate_graph(graph: &Graph) -> Result<(), SourceDiagnostic> {
     }
     let [scope] = graph.scopes.as_slice() else {
         return Err(SourceDiagnostic::new(
-            "calculation cannot use workspace scopes",
+            "calculation requires exactly one scope",
         ));
     };
     if scope.name != "root" || scope.parent.is_some() {
@@ -239,6 +239,39 @@ mod tests {
             fallthrough_error: false,
         });
         assert!(validate_graph(&graph).is_err());
+    }
+
+    #[test]
+    fn diagnostic_messages_are_static_and_do_not_echo_input() {
+        let source = "nodes: {secret_node: {step: model, config: {model: auto, prompt: forbidden}}}\n";
+        let error = PreparedCalculation::prepare_with_diagnostics(source.to_owned());
+        let message = error.map(|_| ()).err().unwrap().browser_message();
+        assert!(message.contains("noop"));
+        assert!(!message.contains("secret_node"));
+        assert!(!message.contains("forbidden"));
+        let error = PreparedCalculation::prepare_with_diagnostics("nodes: [".to_owned());
+        let message = error.err().unwrap().browser_message();
+        assert!(message.contains("line ") && message.contains(", column "));
+        assert!(!message.contains("secret_node"));
+    }
+
+    #[test]
+    fn validate_graph_reports_specific_static_reasons() {
+        let mut graph = simple();
+        graph.finish = None;
+        assert_eq!(
+            validate_graph(&graph).err().unwrap().browser_message(),
+            "calculation requires an explicit finish"
+        );
+        let mut graph = simple();
+        graph.scopes.push(Scope {
+            name: "child".into(),
+            parent: Some(ScopeId::new(0)),
+        });
+        assert_eq!(
+            validate_graph(&graph).err().unwrap().browser_message(),
+            "calculation requires exactly one scope"
+        );
     }
 
     #[test]

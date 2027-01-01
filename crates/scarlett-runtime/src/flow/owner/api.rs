@@ -73,6 +73,9 @@ pub(super) fn definition(source: &str) -> Result<CheckedGraph, sqlx::Error> {
     checked_definition(source).map_err(|error| invalid(error.definition_message()))
 }
 
+/// Single compile entry for source diagnostics: one `yaml::load` pass.
+/// Browser rendering uses `SourceDiagnostic::browser_message`; internal
+/// callers keep the location-free `definition_message` via `definition`.
 pub(super) fn checked_definition(source: &str) -> Result<CheckedGraph, SourceDiagnostic> {
     if source.is_empty() || source.len() > limits::MAX_WORKFLOW_BYTES || source.contains('\0') {
         return Err(SourceDiagnostic::new("invalid flow definition"));

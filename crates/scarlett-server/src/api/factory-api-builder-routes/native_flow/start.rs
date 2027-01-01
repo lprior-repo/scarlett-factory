@@ -88,7 +88,7 @@ async fn authorized_start(
         Ok(Err(error)) => {
             return failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                &error.to_string(),
+                &error.browser_message(),
                 headers,
             );
         }
