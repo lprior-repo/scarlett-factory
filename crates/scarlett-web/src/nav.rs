@@ -243,13 +243,19 @@ pub(crate) fn group_entries(group: Group) -> impl Iterator<Item = &'static NavEn
         .filter(move |entry| entry.group == group && entry.sidebar.is_some())
 }
 
-pub(crate) fn palette_entries() -> impl Iterator<Item = &'static PaletteEntry> {
-    NAV.iter().filter_map(|entry| entry.palette.as_ref())
+pub(crate) fn palette_entries(
+    work_board: bool,
+    flags: &Option<Result<Features, ApiError>>,
+) -> impl Iterator<Item = &'static PaletteEntry> {
+    NAV.iter()
+        .filter(move |entry| entry.gate.allows(work_board, flags))
+        .filter_map(|entry| entry.palette.as_ref())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{NAV, palette_entries};
+    use crate::api::Features;
     use crate::routes::Route;
     use std::str::FromStr;
 
@@ -264,13 +270,50 @@ mod tests {
         assert_eq!(parsed, route, "{label} ({url}) must round trip");
     }
 
+    fn flags_on() -> Option<Result<Features, crate::api::ApiError>> {
+        Some(Ok(
+            serde_json::from_str(r#"{"knowledge":true}"#).expect("features json")
+        ))
+    }
+
+    fn flags_off() -> Option<Result<Features, crate::api::ApiError>> {
+        Some(Ok(
+            serde_json::from_str(r#"{"knowledge":false}"#).expect("features json")
+        ))
+    }
+
+    fn labels(
+        work_board: bool,
+        flags: &Option<Result<Features, crate::api::ApiError>>,
+    ) -> Vec<&'static str> {
+        palette_entries(work_board, flags)
+            .map(|entry| entry.label)
+            .collect()
+    }
+
+    #[test]
+    fn work_hidden_without_work_board() {
+        assert!(!labels(false, &flags_on()).contains(&"Go to Work"));
+        assert!(labels(true, &flags_on()).contains(&"Go to Work"));
+    }
+
+    #[test]
+    fn knowledge_hidden_when_feature_off() {
+        assert!(labels(true, &flags_on()).contains(&"Go to Knowledge"));
+        assert!(!labels(true, &flags_off()).contains(&"Go to Knowledge"));
+    }
     #[test]
     fn every_navigation_entry_resolves_to_a_declared_route() {
         assert!(!NAV.is_empty());
         for entry in NAV {
             assert_declared(entry.label, (entry.to)("f1".to_string()));
         }
-        for palette in palette_entries() {
+        for palette in palette_entries(
+            true,
+            &Some(Ok(
+                serde_json::from_str(r#"{"knowledge":true}"#).expect("features json")
+            )),
+        ) {
             assert_declared(palette.label, (palette.to)("f1".to_string()));
         }
     }
