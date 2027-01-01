@@ -1,5 +1,6 @@
 //! Durable on-disk structures for Scarlett.
 
+pub mod journal_replay;
 pub mod pg_durable;
 pub mod state_machine;
 pub mod timer_queue;
