@@ -3,7 +3,7 @@ use scarlett_flow::engine::{
 };
 use scarlett_flow::graph::{NodeId, Rule};
 use scarlett_flow::{
-    CheckedGraph, Command, Event, Out, Record, State, apply, catch_up, replay, start, yaml,
+    CheckedGraph, Command, Event, Out, Record, State, apply, catch_up, owed, replay, start, yaml,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
@@ -382,4 +382,89 @@ fn pick(group: Proposal) -> Result<Choice, Box<dyn std::error::Error>> {
         draw: None,
         reason: None,
     })
+}
+
+pub fn run_crashing(
+    source: &str,
+    script: &Script,
+    crash_at_record: usize,
+) -> Result<Run, Box<dyn std::error::Error>> {
+    let checked = yaml::load(source)?;
+    let mut firings: BTreeMap<NodeId, u32> = BTreeMap::new();
+    let mut invoked: BTreeMap<String, usize> = BTreeMap::new();
+    let first = Event::Started {
+        context: std::rc::Rc::new(serde_json::json!({})),
+        entry: None,
+        execution: 0,
+        max_executions: 8,
+    };
+    let execution = drive_crashing(
+        &checked,
+        script,
+        first,
+        &mut firings,
+        &mut invoked,
+        crash_at_record,
+    )?;
+    check_replay(&checked, &execution)?;
+    Ok(Run {
+        checked,
+        executions: vec![execution],
+    })
+}
+
+fn drive_crashing(
+    checked: &CheckedGraph,
+    script: &Script,
+    first: Event,
+    firings: &mut BTreeMap<NodeId, u32>,
+    invoked: &mut BTreeMap<String, usize>,
+    crash_at_record: usize,
+) -> Result<Execution, Box<dyn std::error::Error>> {
+    let mut state = start(checked.clone());
+    let mut queue = VecDeque::from([first]);
+    let mut out = Out::default();
+    let mut execution = Execution {
+        state: start(checked.clone()),
+        log: Vec::new(),
+        starts: Vec::new(),
+        retries: Vec::new(),
+        finish: None,
+    };
+    let mut crashed = false;
+    let mut seen_firings = std::collections::BTreeSet::<u32>::new();
+    for _ in 0..EVENT_BUDGET {
+        let Some(event) = queue.pop_front() else {
+            break;
+        };
+        (state, out) = apply(state, event, out);
+        execution.log.append(&mut out.records);
+        let due: Vec<Command> = if !crashed && execution.log.len() >= crash_at_record {
+            crashed = true;
+            queue.clear();
+            out.commands.clear();
+            state = replay(checked.clone(), &execution.log)?;
+            owed(&state)
+                .into_iter()
+                .chain(state.pending_starts())
+                .collect()
+        } else {
+            out.commands.drain(..).collect()
+        };
+        for command in due {
+            answer(
+                &state,
+                script,
+                command,
+                &mut queue,
+                &mut execution,
+                firings,
+                invoked,
+                &mut seen_firings,
+            )?;
+        }
+    }
+    assert!(queue.is_empty(), "event budget exhausted");
+    execution.state = state;
+    Ok(execution)
 }
