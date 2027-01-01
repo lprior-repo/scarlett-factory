@@ -1184,8 +1184,8 @@ pub(super) async fn submit_result(
             item_id,
             ExperimentResultDefaults {
                 item_version: dataset_version.map_or(0, |version| version),
-                organization_id.clone(),
-                project_id.clone(),
+                organization_id: organization_id.clone(),
+                project_id: project_id.clone(),
                 item_input,
                 item_ground_truth,
                 item_metadata,
