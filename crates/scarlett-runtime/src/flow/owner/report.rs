@@ -68,14 +68,20 @@ pub async fn inspect_execution(
     tx.commit().await?;
     attach_result(&mut report, &row, execution, current)?;
     let mut merged = merge_projection(report, projection(&row, frames, length, bytes, &pending))?;
+    let dropped = rejected.dropped;
     let listed: Value = rejected
+        .rows
         .into_iter()
-        .map(|(key, reason)| json!({"key": key, "reason": reason}))
+        .map(|(key, reason)| {
+            let shown = json!(key);
+            let shown = if results::safe(&shown) { shown } else { json!("[redacted]") };
+            json!({"key": shown, "reason": reason})
+        })
         .collect();
-    merged
-        .as_object_mut()
-        .ok_or_else(invalid)?
-        .extend([(String::from("rejections"), listed)]);
+    merged.as_object_mut().ok_or_else(invalid)?.extend([
+        (String::from("rejections"), listed),
+        (String::from("rejections_dropped"), json!(dropped)),
+    ]);
     Ok(merged)
 }
 
