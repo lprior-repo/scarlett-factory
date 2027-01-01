@@ -55,7 +55,7 @@ pub(crate) fn EditAgent(
     project: Option<String>,
     versionId: Option<String>,
 ) -> Element {
-    rsx! { Gate { agent: agent_id, section, project, version: versionId } }
+    rsx! { Gate { agent: agent_id, section, project, version: versionId.filter(|version| !version.is_empty()) } }
 }
 
 #[component]

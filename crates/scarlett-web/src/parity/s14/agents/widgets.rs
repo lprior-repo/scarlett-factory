@@ -16,10 +16,11 @@ pub(super) struct Toast {
     pub text: String,
 }
 
+static TOASTS: GlobalSignal<Vec<Toast>> = Signal::global(Vec::new);
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Editor {
     pub session: Signal<Session>,
-    pub toasts: Signal<Vec<Toast>>,
 }
 
 impl Editor {
@@ -33,13 +34,13 @@ impl Editor {
         self.session.read().viewing.is_some()
     }
 
-    fn toast(mut self, error: bool, text: String) {
-        let id = self.toasts.peek().last().map_or(0, |toast| toast.id + 1);
-        self.toasts.write().push(Toast { id, error, text });
+    fn toast(self, error: bool, text: String) {
+        let id = TOASTS.peek().last().map_or(0, |toast| toast.id + 1);
+        TOASTS.write().push(Toast { id, error, text });
         if !error {
-            spawn(async move {
+            dioxus::core::spawn_forever(async move {
                 pause(5_000).await;
-                self.toasts.write().retain(|toast| toast.id != id);
+                TOASTS.write().retain(|toast| toast.id != id);
             });
         }
     }
@@ -73,15 +74,15 @@ pub(super) async fn pause(milliseconds: i32) {
 
 #[component]
 pub(super) fn Toasts() -> Element {
-    let mut toasts = use_editor().toasts;
+    let toasts = TOASTS.read().clone();
     rsx! {
         div { class: "cms-toasts", aria_live: "polite",
-            for toast in toasts() {
+            for toast in toasts {
                 div { key: "{toast.id}", class: if toast.error { "cms-toast error" } else { "cms-toast" },
                     role: if toast.error { "alert" } else { "status" },
                     span { "{toast.text}" }
                     button { r#type: "button", aria_label: "Dismiss message",
-                        onclick: move |_| toasts.write().retain(|other| other.id != toast.id),
+                        onclick: move |_| TOASTS.write().retain(|other| other.id != toast.id),
                         {Icon::Cancel.draw()}
                     }
                 }

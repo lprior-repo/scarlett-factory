@@ -15,6 +15,7 @@ use super::{
     schema::Variable,
     section::Section,
     session::{ProjectChange, Session, Viewing},
+    skills::skill_files,
 };
 use crate::routes::Route;
 
@@ -69,16 +70,31 @@ fn versions(ids: &[(&str, u64)]) -> Value {
 }
 
 fn ready() -> Draft {
-    let mut draft = Draft {
-        name: "Support".into(),
-        model: ModelRef {
-            provider: "openai".into(),
-            name: "gpt-5".into(),
-        },
-        ..Draft::default()
+    let mut draft = Draft::default();
+    draft.name = "Support".into();
+    draft.model = ModelRef {
+        provider: "openai".into(),
+        name: "gpt-5".into(),
     };
     draft.blocks[0].body = BlockBody::Text("Be kind.".into());
     draft
+}
+
+fn named(key: u64, name: &str) -> Variable {
+    let mut variable = Variable::blank(key);
+    variable.name = name.into();
+    variable
+}
+
+fn long() -> String {
+    "x".repeat(501)
+}
+
+fn wordy() -> EntityConfig {
+    EntityConfig {
+        description: Some(long()),
+        rules: None,
+    }
 }
 
 fn stored_agent() -> Value {
@@ -183,10 +199,7 @@ fn creating_an_agent_sends_the_upstream_body() {
     draft.memory.read_only = Some(false);
     draft.memory.vector = Some("pg".into());
     draft.memory.embedder = Some("openai/text-embedding-3-small".into());
-    draft.variables.push(Variable {
-        name: "tier".into(),
-        ..Variable::blank(90)
-    });
+    draft.variables.push(named(90, "tier"));
     draft.sync_schema();
     draft.mcp_clients.push(McpClient {
         key: 91,
@@ -482,10 +495,7 @@ fn one_draft_holds_the_edits_of_all_nine_sections() {
         }),
         (Section::Memory, |draft| draft.memory.enabled = true),
         (Section::Variables, |draft| {
-            draft.variables.push(Variable {
-                name: "tier".into(),
-                ..Variable::blank(50)
-            });
+            draft.variables.push(named(50, "tier"));
             draft.sync_schema();
         }),
     ];
@@ -569,96 +579,88 @@ fn another_project_clears_the_draft_only_after_confirmation() {
     assert_eq!(session.request_project("three"), ProjectChange::Switched);
 }
 
+type Spoiled = (Section, &'static str, &'static str, fn(&mut Draft));
+
 #[test]
 fn every_section_reports_its_own_problems() {
-    let long = || "x".repeat(501);
-    let wordy = || EntityConfig {
-        description: Some(long()),
-        rules: None,
-    };
-    let cases: Vec<(Section, &str, String, Box<dyn Fn(&mut Draft)>)> = vec![
+    let cases: [Spoiled; 11] = [
+        (Section::Information, "name", "Name is required", |draft| {
+            draft.name = " ".into();
+        }),
         (
             Section::Information,
             "name",
-            "Name is required".into(),
-            Box::new(|draft| draft.name = " ".into()),
-        ),
-        (
-            Section::Information,
-            "name",
-            "Name must be 100 characters or less".into(),
-            Box::new(|draft| draft.name = "é".repeat(101)),
+            "Name must be 100 characters or less",
+            |draft| draft.name = "é".repeat(101),
         ),
         (
             Section::Information,
             "description",
-            "Description must be 500 characters or less".into(),
-            Box::new(move |draft| draft.description = long()),
+            "Description must be 500 characters or less",
+            |draft| draft.description = long(),
         ),
         (
             Section::Information,
             "provider",
-            "Provider is required".into(),
-            Box::new(|draft| draft.model.provider.clear()),
+            "Provider is required",
+            |draft| draft.model.provider.clear(),
         ),
         (
             Section::Information,
             "model",
-            "Model is required".into(),
-            Box::new(|draft| draft.model.name.clear()),
+            "Model is required",
+            |draft| draft.model.name.clear(),
         ),
         (
             Section::Instructions,
             "instructions",
-            "Instructions are required".into(),
-            Box::new(|draft| draft.blocks[0].body = BlockBody::Text("\n".into())),
+            "Instructions are required",
+            |draft| draft.blocks[0].body = BlockBody::Text("\n".into()),
         ),
         (
             Section::Tools,
             "entity",
-            "The description of search must be 500 characters or less".into(),
-            Box::new(move |draft| {
+            "The description of search must be 500 characters or less",
+            |draft| {
                 draft.tools.insert("search".into(), wordy());
-            }),
+            },
         ),
         (
             Section::Agents,
             "entity",
-            "The description of billing must be 500 characters or less".into(),
-            Box::new(move |draft| {
+            "The description of billing must be 500 characters or less",
+            |draft| {
                 draft.agents.insert("billing".into(), wordy());
-            }),
+            },
         ),
         (
             Section::Workflows,
             "entity",
-            "The description of refund must be 500 characters or less".into(),
-            Box::new(move |draft| {
+            "The description of refund must be 500 characters or less",
+            |draft| {
                 draft.workflows.insert("refund".into(), wordy());
-            }),
+            },
         ),
         (
             Section::Scorers,
             "rate",
-            "Sample Rate for tone must be between 0 and 1".into(),
-            Box::new(|draft| {
-                draft.scorers.insert(
-                    "tone".into(),
-                    ScorerConfig {
-                        rate: Some(1.5),
-                        ..ScorerConfig::default()
-                    },
-                );
-            }),
+            "Sample Rate for tone must be between 0 and 1",
+            |draft| {
+                let scorer = ScorerConfig {
+                    rate: Some(1.5),
+                    ..ScorerConfig::default()
+                };
+                draft.scorers.insert("tone".into(), scorer);
+            },
         ),
         (
             Section::Memory,
             "memory",
-            "Semantic recall requires both vector and embedder to be configured".into(),
-            Box::new(|draft| {
+            "Semantic recall requires both vector and embedder to be configured",
+            |draft| {
                 draft.memory.enabled = true;
                 draft.memory.semantic_recall = Some(true);
-            }),
+            },
         ),
     ];
     assert!(ready().problems().is_empty());
@@ -666,6 +668,7 @@ fn every_section_reports_its_own_problems() {
         let mut session = Session::create("one");
         session.draft = ready();
         spoil(&mut session.draft);
+        let message = message.to_owned();
         assert_eq!(
             session.draft.problems(),
             [(section, field, message.clone())]
@@ -674,16 +677,22 @@ fn every_section_reports_its_own_problems() {
         assert_eq!(session.problem(section, field), Some(message));
     }
     let mut draft = ready();
-    for key in [1, 2] {
-        draft.variables.push(Variable {
-            name: "tier".into(),
-            ..Variable::blank(key)
-        });
-    }
+    draft.variables = vec![named(1, "tier"), named(2, "tier")];
     assert!(matches!(
         draft.problems().as_slice(),
         [(Section::Variables, ..)]
     ));
+}
+
+#[test]
+fn a_skill_folder_is_named_after_the_skill() {
+    let files = skill_files("Refund Policy!", "# Rules");
+    assert_eq!(files[0]["name"], json!("refund-policy"));
+    assert_eq!(
+        files[0]["children"][0],
+        json!({"id": "skill-md", "name": "SKILL.md", "type": "file", "content": "# Rules"})
+    );
+    assert_eq!(skill_files("!!", "")[0]["name"], json!("untitled"));
 }
 
 #[test]

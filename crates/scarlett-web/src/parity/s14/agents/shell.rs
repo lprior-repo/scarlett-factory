@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use super::{
-    actions::{self, Busy},
+    actions::{self, Action, Busy},
     client::{self, Failure},
     entities::{AgentsSection, ScorersSection, WorkflowsSection},
     information::InformationSection,
@@ -27,19 +27,18 @@ enum Phase {
 
 #[component]
 pub(super) fn AgentEditor(place: Place) -> Element {
-    let toasts = use_signal(Vec::new);
     let shown = place.agent.clone().unwrap_or_default();
     rsx! {
         for agent in [shown] {
-            Workbench { key: "{agent}", place: place.clone(), toasts }
+            Workbench { key: "{agent}", place: place.clone() }
         }
     }
 }
 
 #[component]
-fn Workbench(place: Place, toasts: Signal<Vec<super::widgets::Toast>>) -> Element {
+fn Workbench(place: Place) -> Element {
     let mut session = use_signal(|| Session::create(&place.project));
-    let editor = use_context_provider(|| Editor { session, toasts });
+    let editor = use_context_provider(|| Editor { session });
     let agent = use_hook(|| place.agent.clone());
     let mut phase = use_signal(|| {
         if agent.is_some() {
@@ -81,15 +80,19 @@ fn Workbench(place: Place, toasts: Signal<Vec<super::widgets::Toast>>) -> Elemen
         }
     }));
     let mut version_failure = use_signal(|| None::<Failure>);
+    let mut version_attempt = use_signal(|| 0_u32);
+    let mut wanted_version = use_signal(|| None::<String>);
     let wanted = place.version.clone();
     let viewed_agent = agent.clone();
     use_effect(use_reactive!(|wanted| {
+        let asked = version_attempt();
         if phase() != Phase::Ready {
             return;
         }
         version_failure.set(None);
         let state = session.peek();
         let wanted = wanted.filter(|wanted| Some(wanted) != state.base.as_ref());
+        wanted_version.set(wanted.clone());
         let seen = state.viewing.as_ref().map(|viewing| &viewing.version);
         if seen == wanted.as_ref() {
             return;
@@ -99,11 +102,15 @@ fn Workbench(place: Place, toasts: Signal<Vec<super::widgets::Toast>>) -> Elemen
         let (Some(version), Some(agent)) = (wanted, viewed_agent.clone()) else {
             return;
         };
-        let asked = *attempt.peek();
+        let started = *attempt.peek();
         spawn(async move {
             let net = editor.net();
             let result = client::load_version(&net, &agent, &version).await;
-            if *attempt.peek() != asked || session.peek().project != net.project {
+            if *attempt.peek() != started
+                || *version_attempt.peek() != asked
+                || wanted_version.peek().as_ref() != Some(&version)
+                || session.peek().project != net.project
+            {
                 return;
             }
             match result {
@@ -132,7 +139,8 @@ fn Workbench(place: Place, toasts: Signal<Vec<super::widgets::Toast>>) -> Elemen
             }
         },
         Phase::Ready => {
-            rsx! { Editing { place: place.clone(), version_failure, reload: move |()| attempt += 1 } }
+            rsx! { Editing { place: place.clone(), version_failure,
+            retry_version: move |()| version_attempt += 1, reload: move |()| attempt += 1 } }
         }
     };
     let held = session.read().project.clone();
@@ -157,10 +165,42 @@ fn Workbench(place: Place, toasts: Signal<Vec<super::widgets::Toast>>) -> Elemen
 fn Editing(
     place: Place,
     version_failure: Signal<Option<Failure>>,
+    retry_version: EventHandler<()>,
     reload: EventHandler<()>,
 ) -> Element {
-    let session = use_context::<Editor>().session;
-    let busy = use_signal(|| Busy::Idle);
+    let editor = use_context::<Editor>();
+    let session = editor.session;
+    let mut busy = use_signal(|| Busy::Idle);
+    let mut message = use_signal(String::new);
+    let current = place.clone();
+    let run = use_callback(move |action: Action| {
+        if busy() != Busy::Idle {
+            return;
+        }
+        let place = current.clone();
+        let agent = place.agent.clone().unwrap_or_default();
+        busy.set(match action {
+            Action::Create | Action::Save { .. } => Busy::Saving,
+            Action::Publish => Busy::Publishing,
+            Action::Restore(_) => Busy::Restoring,
+        });
+        spawn(async move {
+            match action {
+                Action::Create => actions::create(editor, place).await,
+                Action::Save { overwrite } => {
+                    let note = message.peek().clone();
+                    if actions::save(editor, place, agent, note, overwrite).await {
+                        message.set(String::new());
+                    }
+                }
+                Action::Publish => actions::publish(editor, place, agent).await,
+                Action::Restore(version) => {
+                    actions::restore(editor, place, agent, version).await;
+                }
+            }
+            busy.set(Busy::Idle);
+        });
+    });
     let state = session.read();
     let previous = place
         .version
@@ -170,13 +210,13 @@ fn Editing(
     let editing = place.agent.is_some();
     rsx! {
         div { class: if editing { "cms-editor" } else { "cms-editor creating" },
-            Header { place: place.clone(), busy, previous }
+            Header { place: place.clone(), busy, message, previous, run }
             SectionNav { place: place.clone() }
             main { class: "cms-main", id: "cms-main",
-                if previous { PreviousVersion { place: place.clone(), busy } }
-                if state.conflict { Conflict { place: place.clone(), busy, reload } }
+                if previous { PreviousVersion { place: place.clone(), busy, run } }
+                if state.conflict { Conflict { busy, run, reload } }
                 if let Some(failure) = version_failure() {
-                    Problem { failure, what: "this version", retry: move |()| reload.call(()) }
+                    Problem { failure, what: "this version", retry: move |()| retry_version.call(()) }
                 } else if waiting {
                     p { class: "muted", role: "status", "Loading version..." }
                 } else {
@@ -184,7 +224,7 @@ fn Editing(
                         SectionBody { section: place.section }
                     }
                 }
-                BottomBar { place: place.clone(), busy }
+                BottomBar { place: place.clone(), busy, run }
             }
             if editing { VersionPanel { place: place.clone() } }
         }
@@ -207,28 +247,30 @@ fn SectionBody(section: Section) -> Element {
 }
 
 #[component]
-fn Header(place: Place, busy: Signal<Busy>, previous: bool) -> Element {
-    let editor = use_context::<Editor>();
-    let state = editor.session.read();
-    let mut message = use_signal(String::new);
+fn Header(
+    place: Place,
+    busy: Signal<Busy>,
+    message: Signal<String>,
+    previous: bool,
+    run: EventHandler<Action>,
+) -> Element {
+    let session = use_context::<Editor>().session;
+    let state = session.read();
     let working = busy() != Busy::Idle;
     let dirty = state.is_dirty();
     let unpublished = state.has_unpublished();
-    let name = state.saved.name.clone();
-    let Some(agent) = place.agent.clone() else {
+    if place.agent.is_none() {
         return rsx! {
             header { class: "cms-header",
                 h1 { "Create an agent" }
-                CreateButton { place, busy }
+                CreateButton { busy, run }
             }
         };
-    };
-    let publisher = agent.clone();
-    let publish_place = place.clone();
+    }
     rsx! {
         header { class: "cms-header",
             div { class: "cms-heading",
-                h1 { "{name}" }
+                h1 { "{state.saved.name}" }
                 if dirty { span { class: "cms-badge warn", role: "status", "Unsaved changes" } }
                 else if unpublished { span { class: "cms-badge warn", role: "status", "Unpublished changes" } }
             }
@@ -236,24 +278,14 @@ fn Header(place: Place, busy: Signal<Busy>, previous: bool) -> Element {
                 form { class: "actions",
                     onsubmit: move |event| {
                         event.prevent_default();
-                        if working || !dirty { return; }
-                        let (place, agent) = (place.clone(), agent.clone());
-                        busy.set(Busy::Saving);
-                        spawn(async move {
-                            if actions::save(editor, place, agent, message(), false).await { message.set(String::new()); }
-                            busy.set(Busy::Idle);
-                        });
+                        if dirty { run.call(Action::Save { overwrite: false }); }
                     },
                     input { aria_label: "Change message (optional)", placeholder: "Change message (optional)", maxlength: 500, disabled: !dirty,
                         value: "{message}", oninput: move |event| message.set(event.value()),
                     }
                     Button { submit: true, disabled: working || !dirty, if busy() == Busy::Saving { "Saving..." } else { "Save" } }
                     Button { primary: true, icon: Icon::Done, disabled: working || dirty || !unpublished,
-                        onclick: move |_| {
-                            let (place, agent) = (publish_place.clone(), publisher.clone());
-                            busy.set(Busy::Publishing);
-                            spawn(async move { actions::publish(editor, place, agent).await; busy.set(Busy::Idle); });
-                        },
+                        onclick: move |_| run.call(Action::Publish),
                         if busy() == Busy::Publishing { "Publishing..." } else { "Publish" }
                     }
                 }
@@ -263,15 +295,10 @@ fn Header(place: Place, busy: Signal<Busy>, previous: bool) -> Element {
 }
 
 #[component]
-fn CreateButton(place: Place, busy: Signal<Busy>) -> Element {
-    let editor = use_context::<Editor>();
+fn CreateButton(busy: Signal<Busy>, run: EventHandler<Action>) -> Element {
     rsx! {
         Button { primary: true, icon: Icon::Done, disabled: busy() != Busy::Idle,
-            onclick: move |_| {
-                let place = place.clone();
-                busy.set(Busy::Saving);
-                spawn(async move { actions::create(editor, place).await; busy.set(Busy::Idle); });
-            },
+            onclick: move |_| run.call(Action::Create),
             if busy() == Busy::Idle { "Create agent" } else { "Creating..." }
         }
     }
@@ -299,7 +326,7 @@ fn SectionNav(place: Place) -> Element {
 }
 
 #[component]
-fn BottomBar(place: Place, busy: Signal<Busy>) -> Element {
+fn BottomBar(place: Place, busy: Signal<Busy>, run: EventHandler<Action>) -> Element {
     let session = use_context::<Editor>().session;
     let done = place.section.is_done(session.read().shown());
     let back = place
@@ -318,18 +345,18 @@ fn BottomBar(place: Place, busy: Signal<Busy>) -> Element {
             if let Some((section, to)) = next {
                 Button { primary: true, disabled: !done, onclick: move |_| { navigator().push(to.clone()); }, "Next: {section.label()}" }
             } else if place.agent.is_none() {
-                CreateButton { place, busy }
+                CreateButton { busy, run }
             }
         }
     }
 }
 
 #[component]
-fn PreviousVersion(place: Place, busy: Signal<Busy>) -> Element {
-    let editor = use_context::<Editor>();
+fn PreviousVersion(place: Place, busy: Signal<Busy>, run: EventHandler<Action>) -> Element {
+    let session = use_context::<Editor>().session;
     let mut asking = use_signal(|| false);
-    let state = editor.session.read();
-    let (Some(agent), Some(version)) = (place.agent.clone(), place.version.clone()) else {
+    let state = session.read();
+    let Some(version) = place.version.clone() else {
         return rsx! {};
     };
     let ready = state.viewing.is_some() && busy() == Busy::Idle;
@@ -339,21 +366,14 @@ fn PreviousVersion(place: Place, busy: Signal<Busy>) -> Element {
     } else {
         "This version becomes the newest draft. Nothing is published until you choose to."
     };
-    let latest = place.with_version(None);
-    let (publish_place, publisher) = (place.clone(), agent.clone());
     rsx! {
         section { class: "cms-notice", aria_label: "Previous version",
             strong { "This is a previous version" }
             p { "You are seeing a specific version of the agent." }
             div { class: "actions",
-                Link { to: latest, class: "action", "View latest version" }
+                Link { to: place.with_version(None), class: "action", "View latest version" }
                 Button { disabled: !ready, onclick: move |_| asking.set(true), if busy() == Busy::Restoring { "Restoring..." } else { "Restore this version" } }
-                Button { primary: true, disabled: !ready || published,
-                    onclick: move |_| {
-                        let (place, agent) = (publish_place.clone(), publisher.clone());
-                        busy.set(Busy::Publishing);
-                        spawn(async move { actions::publish(editor, place, agent).await; busy.set(Busy::Idle); });
-                    },
+                Button { primary: true, disabled: !ready || published, onclick: move |_| run.call(Action::Publish),
                     if busy() == Busy::Publishing { "Publishing..." } else { "Publish this version" }
                 }
             }
@@ -362,10 +382,8 @@ fn PreviousVersion(place: Place, busy: Signal<Busy>) -> Element {
             Confirm { title: "Restore this version?", description, action: "Restore version",
                 on_close: move |()| asking.set(false),
                 on_confirm: move |()| {
-                    let (place, agent, version) = (place.clone(), agent.clone(), version.clone());
                     asking.set(false);
-                    busy.set(Busy::Restoring);
-                    dioxus::core::spawn_forever(async move { actions::restore(editor, place, agent, version).await; busy.set(Busy::Idle); });
+                    run.call(Action::Restore(version.clone()));
                 },
             }
         }
@@ -373,12 +391,10 @@ fn PreviousVersion(place: Place, busy: Signal<Busy>) -> Element {
 }
 
 #[component]
-fn Conflict(place: Place, busy: Signal<Busy>, reload: EventHandler<()>) -> Element {
-    let editor = use_context::<Editor>();
-    let mut session = editor.session;
+fn Conflict(busy: Signal<Busy>, run: EventHandler<Action>, reload: EventHandler<()>) -> Element {
+    let mut session = use_context::<Editor>().session;
     let dirty = session.read().is_dirty();
     let working = busy() != Busy::Idle;
-    let agent = place.agent.clone().unwrap_or_default();
     rsx! {
         section { class: "cms-notice warn", role: "alert",
             strong { "This agent changed since you opened it" }
@@ -386,14 +402,7 @@ fn Conflict(place: Place, busy: Signal<Busy>, reload: EventHandler<()>) -> Eleme
             div { class: "actions",
                 Button { disabled: working, onclick: move |_| reload.call(()), if dirty { "Discard my edits and load latest" } else { "Load latest version" } }
                 if dirty {
-                    Button { disabled: working,
-                        onclick: move |_| {
-                            let (place, agent) = (place.clone(), agent.clone());
-                            busy.set(Busy::Saving);
-                            dioxus::core::spawn_forever(async move { actions::save(editor, place, agent, String::new(), true).await; busy.set(Busy::Idle); });
-                        },
-                        "Save my edits anyway"
-                    }
+                    Button { disabled: working, onclick: move |_| run.call(Action::Save { overwrite: true }), "Save my edits anyway" }
                 }
                 Button { onclick: move |_| session.write().conflict = false, "Keep editing" }
             }

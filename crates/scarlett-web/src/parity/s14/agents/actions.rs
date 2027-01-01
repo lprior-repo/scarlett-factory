@@ -17,6 +17,14 @@ pub(super) enum Busy {
     Restoring,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Action {
+    Create,
+    Save { overwrite: bool },
+    Publish,
+    Restore(String),
+}
+
 fn refuse_incomplete(editor: Editor, place: &Place) -> bool {
     let mut session = editor.session;
     let problem = session.write().first_problem();
