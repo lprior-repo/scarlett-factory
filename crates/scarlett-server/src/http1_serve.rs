@@ -18,6 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tower::{Service, ServiceExt};
 
+use crate::connection_metadata::ConnectionMetadata;
 use crate::http1_front::{self, HEADERS_TIMEOUT, Verdict};
 
 const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\n";
@@ -41,7 +42,8 @@ where
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
+                Ok((stream, peer)) => {
+                    let local = stream.local_addr().ok();
                     if let Err(error) = stream.set_nodelay(true) {
                         eprintln!("Could not enable TCP_NODELAY on HTTP connection: {error}");
                     }
@@ -61,7 +63,11 @@ where
                         };
                         let connection = http1::Builder::new().serve_connection(
                             TokioIo::new(PrefixedIo::new(head, stream)),
-                            TowerToHyperService::new(close_streams_on_shutdown(service, watcher.clone())),
+                            TowerToHyperService::new(close_streams_on_shutdown(
+                                service,
+                                watcher.clone(),
+                                local.map(|local| ConnectionMetadata::new(peer, local)),
+                            )),
                         ).with_upgrades();
                         tokio::pin!(connection);
                         tokio::select! {
@@ -218,6 +224,7 @@ impl AsyncWrite for PrefixedIo {
 fn close_streams_on_shutdown<S>(
     service: S,
     shutdown: tokio::sync::watch::Receiver<()>,
+    connection: Option<ConnectionMetadata>,
 ) -> impl Service<
     Request<Incoming>,
     Response = Response,
@@ -228,9 +235,12 @@ where
     S: Service<Request<Incoming>, Response = Response, Error = Infallible> + Clone + Send + 'static,
     S::Future: Send + 'static,
 {
-    tower::service_fn(move |request: Request<Incoming>| {
+    tower::service_fn(move |mut request: Request<Incoming>| {
         let service = service.clone();
         let shutdown = shutdown.clone();
+        if let Some(connection) = connection {
+            request.extensions_mut().insert(connection);
+        }
         let response: BoxFuture<'static, Result<Response, Infallible>> = Box::pin(async move {
             let response = service.oneshot(request).await?;
             if response

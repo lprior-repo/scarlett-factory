@@ -269,8 +269,8 @@ fn auth_mode(path: &str, method: &str) -> RouteAuth {
     }
 }
 
-pub(super) fn local_host(request: &Request) -> bool {
-    let Some(request_origin) = request_origin(request) else {
+pub(super) fn local_host<'a>(view: impl Into<crate::request_view::RequestView<'a>>) -> bool {
+    let Some(request_origin) = request_origin(view) else {
         return false;
     };
     request_origin.host_str().is_some_and(loopback)
@@ -321,11 +321,12 @@ fn native_flow_path(path: &str) -> bool {
     }
 }
 
-pub(super) fn local_request(request: &Request) -> bool {
-    if !local_host(request) {
+pub(super) fn local_request<'a>(view: impl Into<crate::request_view::RequestView<'a>>) -> bool {
+    let view = view.into();
+    if !local_host(view) {
         return false;
     }
-    let mut origins = request.headers().get_all(header::ORIGIN).iter();
+    let mut origins = view.headers.get_all(header::ORIGIN).iter();
     let Some(origin) = origins.next() else {
         return false;
     };
@@ -340,7 +341,7 @@ pub(super) fn local_request(request: &Request) -> bool {
     else {
         return false;
     };
-    let Some(request_origin) = request_origin(request) else {
+    let Some(request_origin) = request_origin(view) else {
         return false;
     };
     origin.scheme() == request_origin.scheme()
@@ -363,11 +364,12 @@ fn valid_origin(origin: &url::Url) -> bool {
         && origin.fragment().is_none()
 }
 
-fn request_origin(request: &Request) -> Option<url::Url> {
-    let scheme = match request.uri().scheme_str() {
+fn request_origin<'a>(view: impl Into<crate::request_view::RequestView<'a>>) -> Option<url::Url> {
+    let view = view.into();
+    let scheme = match view.uri.scheme_str() {
         Some(scheme @ ("http" | "https")) => scheme,
         Some(_) => return None,
-        None => match request.headers().get("x-forwarded-proto") {
+        None => match view.headers.get("x-forwarded-proto") {
             Some(value) => {
                 let value = value.to_str().ok()?.trim();
                 if !matches!(value, "http" | "https") {
@@ -378,11 +380,11 @@ fn request_origin(request: &Request) -> Option<url::Url> {
             None => "http",
         },
     };
-    let authority = request
-        .uri()
+    let authority = view
+        .uri
         .authority()
         .map(|authority| authority.as_str())
-        .or_else(|| request.headers().get(header::HOST)?.to_str().ok())?;
+        .or_else(|| view.headers.get(header::HOST)?.to_str().ok())?;
     let origin = url::Url::parse(&format!("{scheme}://{authority}")).ok()?;
     valid_origin(&origin).then_some(origin)
 }

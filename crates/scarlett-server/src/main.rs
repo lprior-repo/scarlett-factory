@@ -1,6 +1,8 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
 mod gitlab_group_review;
+mod connection_metadata;
+mod request_view;
 mod health_mode;
 mod launch_environment;
 mod launch_root;

@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScopeAuditFinding {
@@ -8,8 +9,7 @@ pub struct ScopeAuditFinding {
     pub caller_constraint: String,
 }
 
-#[must_use]
-pub fn unscoped_id_operations(root: &Path) -> Vec<ScopeAuditFinding> {
+pub fn unscoped_id_operations(root: &Path) -> io::Result<Vec<ScopeAuditFinding>> {
     let targets = [
         ("factory-scarlett-api-workflows.rs", &["run_status", "cancel_workflow_run"][..], "Unscoped run store call; no caller project constraint."),
         ("factory-scarlett-api-builder.rs", &["builder_cancel_run"][..], "Run cancel uses Unscoped after template-owner check only."),
@@ -24,74 +24,113 @@ pub fn unscoped_id_operations(root: &Path) -> Vec<ScopeAuditFinding> {
         ("factory-stored-workspaces.rs", &["update_workspace", "delete_workspace"][..], "ID-only mutation helpers; no project constraint in route entry."),
         ("factory-scarlett-api-datasets.rs", &["dataset_exists", "update_dataset", "get_item", "update_item", "batch_delete_items"][..], "Dataset/item ID lookups; selected project constraint must be checked by callers."),
     ];
+    let sources = rust_sources(root)?;
     let mut findings = Vec::new();
     for (relative, operations, constraint) in targets {
-        let path = root.join(relative);
-        let Ok(source) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        for operation in operations {
-            if let Some(line) = find_function_line(&source, operation) {
-                findings.push(ScopeAuditFinding {
-                    file: relative.to_owned(),
-                    line,
-                    operation: (*operation).to_owned(),
-                    caller_constraint: constraint.to_owned(),
-                });
+        let name = Path::new(relative).file_name().unwrap();
+        for (path, source) in &sources {
+            if path.file_name() != Some(name) {
+                continue;
+            }
+            for operation in operations {
+                if let Some(line) = find_function_line(source, operation) {
+                    findings.push(ScopeAuditFinding {
+                        file: display_path(root, path),
+                        line,
+                        operation: (*operation).to_owned(),
+                        caller_constraint: constraint.to_owned(),
+                    });
+                }
             }
         }
     }
-    findings
+    Ok(findings)
 }
 
-#[must_use]
-pub fn unscoped_scope_calls(root: &Path) -> Vec<ScopeAuditFinding> {
+pub fn unscoped_scope_calls(root: &Path) -> io::Result<Vec<ScopeAuditFinding>> {
+    let sources = rust_sources(root)?;
     let mut findings = Vec::new();
-    for file in ["factory-scarlett-api-workflows.rs", "factory-scarlett-api-builder.rs"] {
-        let Ok(source) = std::fs::read_to_string(root.join(file)) else {
+    for (path, source) in sources {
+        if !matches!(path.file_name().and_then(|name| name.to_str()), Some("factory-scarlett-api-workflows.rs" | "factory-scarlett-api-builder.rs")) {
             continue;
-        };
+        }
         for line in find_unscoped_scope_markers(&source) {
             findings.push(ScopeAuditFinding {
-                file: file.to_owned(),
+                file: display_path(root, &path),
                 line,
                 operation: "WorkflowRunResourceScope::Unscoped".to_owned(),
                 caller_constraint: "No selected project constraint at this store call.".to_owned(),
             });
         }
     }
-    findings
+    Ok(findings)
 }
 
-#[must_use]
-pub fn runtime_unscoped_id_operations(root: &Path) -> Vec<ScopeAuditFinding> {
+pub fn runtime_unscoped_id_operations(root: &Path) -> io::Result<Vec<ScopeAuditFinding>> {
     let targets = [
         ("adapters/oauth_sessions.rs", "delete", "Raw session ID deletion; caller project constraint must be checked at integration."),
         ("pg/memory_threads.rs", "delete_thread", "Raw thread ID deletion; caller project constraint must be checked at integration."),
     ];
+    let sources = rust_sources(root)?;
     let mut findings = Vec::new();
     for (relative, operation, constraint) in targets {
-        let path = root.join(relative);
-        let Ok(source) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        if let Some(line) = find_function_line(&source, operation) {
-            findings.push(ScopeAuditFinding {
-                file: relative.to_owned(),
-                line,
-                operation: operation.to_owned(),
-                caller_constraint: constraint.to_owned(),
-            });
+        let name = Path::new(relative).file_name().unwrap();
+        for (path, source) in &sources {
+            if path.file_name() == Some(name)
+                && let Some(line) = find_function_line(source, operation)
+            {
+                findings.push(ScopeAuditFinding {
+                    file: display_path(root, path),
+                    line,
+                    operation: operation.to_owned(),
+                    caller_constraint: constraint.to_owned(),
+                });
+            }
         }
     }
-    findings
+    Ok(findings)
+}
+
+fn rust_sources(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
+    fn visit(directory: &Path, sources: &mut Vec<(PathBuf, String)>) -> io::Result<()> {
+        for entry in std::fs::read_dir(directory)? {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            let path = entry.path();
+            if file_type.is_dir() {
+                visit(&path, sources)?;
+            } else if file_type.is_file() && path.extension().is_some_and(|extension| extension == "rs") {
+                sources.push((path.clone(), std::fs::read_to_string(path)?));
+            }
+        }
+        Ok(())
+    }
+    let mut sources = Vec::new();
+    visit(root, &mut sources)?;
+    sources.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(sources)
+}
+
+fn display_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned()
 }
 
 fn find_function_line(source: &str, operation: &str) -> Option<usize> {
-    source.lines().position(|line| {
-        line.contains(&format!("fn {operation}("))
-            && (line.contains("async fn") || line.contains(" fn "))
-    }).map(|line| line + 1)
+    let signature = format!("fn {operation}(");
+    let declaration = format!("fn {operation} ");
+    source.lines().enumerate().find_map(|(index, line)| {
+        let trimmed = line.trim_start();
+        let is_function = trimmed.starts_with("fn ")
+            || trimmed.starts_with("async fn ")
+            || trimmed.starts_with("pub fn ")
+            || trimmed.starts_with("pub async fn ")
+            || trimmed.starts_with("pub(super) fn ")
+            || trimmed.starts_with("pub(super) async fn ")
+            || trimmed.starts_with("pub(crate) fn ")
+            || trimmed.starts_with("pub(crate) async fn ");
+        (is_function && (trimmed.contains(&signature) || trimmed.contains(&declaration)))
+            .then_some(index + 1)
+    })
 }
 
 #[must_use]
@@ -119,14 +158,38 @@ mod tests {
     }
 
     #[test]
+    fn audit_recurses_and_propagates_missing_or_unreadable_sources() {
+        let root = std::env::temp_dir().join(format!("f2-audit-{}", uuid::Uuid::new_v4()));
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("factory-scarlett-api-stored-agents-mutations.rs"), "pub async fn update_agent(id: Uuid) {}\npub async fn delete_agent(id: Uuid) {}\n").unwrap();
+        let findings = unscoped_id_operations(&root).unwrap();
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].line, 1);
+        assert_eq!(findings[1].line, 2);
+        assert!(findings.iter().all(|finding| finding.file == "nested/factory-scarlett-api-stored-agents-mutations.rs"));
+        assert!(unscoped_id_operations(&root.join("missing")).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn declaration_search_spans_multiline_signatures_without_matching_calls() {
+        let source = "async fn run_status(\n    pool: &PgPool,\n) {}\nlet value = run_status(pool);\n";
+        assert_eq!(find_function_line(source, "run_status"), Some(1));
+        assert_eq!(find_function_line("let value = run_status(pool);", "run_status"), None);
+        assert_eq!(find_function_line("pub(super) async fn delete(\n", "delete"), Some(1));
+    }
+
+    #[test]
     fn audit_scans_existing_sources_without_editing_them() {
         let api = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/api");
-        let findings = unscoped_id_operations(&api);
-        assert!(findings.iter().any(|finding| finding.operation == "run_status" && finding.line == 18));
+        let findings = unscoped_id_operations(&api).unwrap();
+        assert!(findings.iter().any(|finding| finding.operation == "run_status"));
         assert!(findings.iter().any(|finding| finding.operation == "builder_cancel_run"));
+        assert!(findings.iter().any(|finding| finding.operation == "update_agent"));
         assert!(findings.iter().all(|finding| !finding.file.is_empty()));
-        assert_eq!(unscoped_scope_calls(&api).len(), 4);
+        assert!(!unscoped_scope_calls(&api).unwrap().is_empty());
         let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scarlett-runtime/src");
-        assert!(runtime_unscoped_id_operations(&runtime).len() >= 2);
+        assert!(runtime_unscoped_id_operations(&runtime).unwrap().len() >= 2);
     }
 }

@@ -2,7 +2,7 @@ use std::error::Error;
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use chrono::{Duration, Utc};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
@@ -10,6 +10,8 @@ use uuid::Uuid;
 
 use super::principal::{ApiPrincipal, CredentialKind, CredentialStore, NewCredential, PrincipalKind};
 use super::project::ProjectScope;
+use crate::connection_metadata::ConnectionMetadata;
+use std::net::{IpAddr, SocketAddr};
 
 struct Fixture {
     pool: PgPool,
@@ -111,10 +113,18 @@ impl Drop for Fixture {
     }
 }
 
+#[test]
+fn principal_resolution_is_send_for_handlers() {
+    let pool = PgPool::connect_lazy("postgres://localhost/scarlett").unwrap();
+    let request = Request::new(Body::empty());
+    fn assert_send<T: Send>(_: T) {}
+    assert_send(ApiPrincipal::resolve(&pool, &request, Utc::now()));
+}
+
 fn error_code(error: &super::error::ApiError) -> Option<&str> {
     match error {
         super::error::ApiError::Http(error) => error.code.as_deref(),
-        super::error::ApiError::Validation(_) => None,
+        super::error::ApiError::Validation { .. } => None,
     }
 }
 
@@ -187,15 +197,102 @@ async fn loopback_request_resolves_local_principal_without_a_token() -> Result<(
     .bind(local_project)
     .execute(&fixture.pool)
     .await?;
-    let request = Request::builder()
+    let mut request = Request::builder()
         .uri("/api/v1/user")
         .header("host", "localhost:4111")
         .header("origin", "http://localhost:4111")
         .body(Body::empty())?;
+    request.extensions_mut().insert(ConnectionMetadata::new(
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+    ));
     let principal = ApiPrincipal::resolve(&fixture.pool, &request, Utc::now()).await?;
     assert_eq!(principal.org_id(), "local");
     assert_eq!(principal.user_id(), "local");
     assert_eq!(principal.projects(), &[local_project]);
     assert!(matches!(principal.kind(), PrincipalKind::Local));
+    assert_eq!(ProjectScope::resolve(&fixture.pool, &principal, None).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&ProjectScope::resolve(&fixture.pool, &principal, None).await.unwrap_err()), Some("project_required"));
+    assert_eq!(ProjectScope::resolve(&fixture.pool, &principal, Some(&local_project.to_string())).await?.project_id(), local_project);
+    assert_eq!(ProjectScope::resolve(&fixture.pool, &principal, Some(&Uuid::nil().to_string())).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn websocket_project_selection_uses_the_same_scope_and_validation() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    fixture.insert("websocket", CredentialKind::Token, &[fixture.project], None, Utc::now() + Duration::hours(1)).await?;
+    let principal = CredentialStore::new(fixture.pool.clone()).authenticate("websocket", Utc::now()).await?;
+    let mut headers = HeaderMap::new();
+    headers.insert(ProjectScope::HEADER, fixture.project.to_string().parse()?);
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await?.project_id(), fixture.project);
+    headers.clear();
+    headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, format!("scarlett.v1,scarlett.project.{}", fixture.project).parse()?);
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await?.project_id(), fixture.project);
+    headers.clear();
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+    headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, "scarlett.project.malformed".parse()?);
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+    headers.clear();
+    headers.insert(ProjectScope::HEADER, fixture.other_project.to_string().parse()?);
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+    headers.clear();
+    headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, format!("scarlett.project.{0},scarlett.project.{0}", fixture.project).parse()?);
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+    headers.clear();
+    headers.insert(ProjectScope::HEADER, fixture.project.to_string().parse()?);
+    headers.insert(axum::http::header::SEC_WEBSOCKET_PROTOCOL, format!("scarlett.project.{}", fixture.other_project).parse()?);
+    assert_eq!(ProjectScope::from_websocket_headers(&fixture.pool, &principal, &headers).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_operator_rejects_remote_peers_forwarded_headers_and_spoofed_hosts() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let local_project = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO factory_projects \
+         (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1, 'local', 'local', 'local fixture', now(), now())",
+    )
+    .bind(local_project)
+    .execute(&fixture.pool)
+    .await?;
+    let remote = |request: &mut Request| {
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([192, 0, 2, 1]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+    };
+    let cases = [
+        ("localhost:4111", "http://localhost:4111", None),
+        ("example.com", "http://example.com", None),
+        ("localhost:4111", "http://localhost:4111", Some("for=127.0.0.1;host=localhost;proto=http")),
+    ];
+    for (host, origin, forwarded) in cases {
+        let mut request = Request::builder()
+            .uri("/api/v1/user")
+            .header("host", host)
+            .header("origin", origin)
+            .body(Body::empty())?;
+        remote(&mut request);
+        if let Some(forwarded) = forwarded {
+            request.headers_mut().insert("forwarded", forwarded.parse()?);
+        }
+        let error = ApiPrincipal::resolve(&fixture.pool, &request, Utc::now()).await.unwrap_err();
+        assert_eq!(error.status(), StatusCode::UNAUTHORIZED);
+    }
+    let mut request = Request::builder()
+        .uri("/api/v1/user")
+        .header("host", "localhost:4111")
+        .header("origin", "http://localhost:4111")
+        .header("x-forwarded-proto", "http")
+        .body(Body::empty())?;
+    request.extensions_mut().insert(ConnectionMetadata::new(
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+    ));
+    let error = ApiPrincipal::resolve(&fixture.pool, &request, Utc::now()).await.unwrap_err();
+    assert_eq!(error.status(), StatusCode::UNAUTHORIZED);
     Ok(())
 }

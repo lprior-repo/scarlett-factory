@@ -7,7 +7,7 @@ pub mod scope_audit;
 #[cfg(test)]
 mod tests;
 
-pub use error::{ApiError, ErrorIssue, HttpError};
+pub use error::{ApiError, ErrorIssue, HttpError, ValidationContext};
 pub use page::{Page, PageCursor, PageRequest};
 pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind};
 pub use project::ProjectScope;

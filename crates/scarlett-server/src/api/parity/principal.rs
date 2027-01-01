@@ -88,14 +88,20 @@ impl ApiPrincipal {
         request: &Request,
         now: DateTime<Utc>,
     ) -> Result<Self, ApiError> {
+        let view = crate::request_view::RequestView::from(request);
+        let local_operator = crate::connection_metadata::local_operator(view);
+        let local_flow = super::super::factory_request_gate::local_request(view);
+        let bearer = bearer_token(request).map(str::to_owned);
+        let session = session_token(request).map(str::to_owned);
+        let local = local_operator && local_flow;
         let credentials = CredentialStore::new(pool.clone());
-        if let Some(token) = bearer_token(request) {
-            return credentials.authenticate(token, now).await;
+        if let Some(token) = bearer {
+            return credentials.authenticate(&token, now).await;
         }
-        if let Some(token) = session_token(request) {
-            return credentials.authenticate_session(token, now).await;
+        if let Some(token) = session {
+            return credentials.authenticate_session(&token, now).await;
         }
-        if super::super::factory_request_gate::local_request(request) {
+        if local {
             let projects = sqlx::query_scalar::<_, Uuid>(
                 "SELECT id FROM factory_projects WHERE org_id = 'local' ORDER BY updated_at DESC, id",
             )

@@ -22,17 +22,37 @@ pub struct ErrorIssue {
     pub message: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValidationContext {
+    Body,
+    Query,
+    Path,
+}
+
+impl ValidationContext {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Body => "Invalid request body",
+            Self::Query => "Invalid query parameters",
+            Self::Path => "Invalid path parameters",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ApiError {
     Http(HttpError),
-    Validation(Vec<ErrorIssue>),
+    Validation {
+        context: ValidationContext,
+        issues: Vec<ErrorIssue>,
+    },
 }
 
 impl fmt::Display for ApiError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Http(error) => formatter.write_str(&error.detail),
-            Self::Validation(_) => formatter.write_str("Invalid request body"),
+            Self::Validation { context, .. } => formatter.write_str(context.label()),
         }
     }
 }
@@ -101,13 +121,17 @@ impl ApiError {
     }
 
     pub fn validation(issues: Vec<ErrorIssue>) -> Self {
-        Self::Validation(issues)
+        Self::validation_for(ValidationContext::Body, issues)
+    }
+
+    pub fn validation_for(context: ValidationContext, issues: Vec<ErrorIssue>) -> Self {
+        Self::Validation { context, issues }
     }
 
     pub fn status(&self) -> StatusCode {
         match self {
             Self::Http(error) => error.status,
-            Self::Validation(_) => StatusCode::BAD_REQUEST,
+            Self::Validation { .. } => StatusCode::BAD_REQUEST,
         }
     }
 
@@ -151,10 +175,11 @@ impl ApiError {
     pub fn encode_mastra(&self) -> Response {
         let status = self.status();
         let body = match self {
-            Self::Validation(issues) => json!({
-                "error": "Invalid request body",
+            Self::Validation { context, issues } => json!({
+                "error": context.label(),
                 "issues": issues.iter().map(|issue| json!({
                     "field": if issue.path.is_empty() { "root".to_owned() } else { issue.path.join(".") },
+                    "code": issue.code,
                     "message": issue.message
                 })).collect::<Vec<_>>()
             }),
@@ -176,7 +201,7 @@ impl ApiError {
     fn fabro_detail(&self) -> &str {
         match self {
             Self::Http(error) => &error.detail,
-            Self::Validation(_) => "Invalid request body",
+            Self::Validation { context, .. } => context.label(),
         }
     }
 }
@@ -230,7 +255,20 @@ mod tests {
         .encode_mastra();
         assert_eq!(body(invalid).await, json!({
             "error": "Invalid request body",
-            "issues": [{"field": "runId", "message": "Required"}]
+            "issues": [{"field": "runId", "code": "invalid_type", "message": "Required"}]
+        }));
+        let issue = ErrorIssue {
+            path: vec!["limit".into()],
+            code: "too_big".into(),
+            message: "Too large".into(),
+        };
+        assert_eq!(body(ApiError::validation_for(ValidationContext::Query, vec![issue.clone()]).encode_mastra()).await, json!({
+            "error": "Invalid query parameters",
+            "issues": [{"field": "limit", "code": "too_big", "message": "Too large"}]
+        }));
+        assert_eq!(body(ApiError::validation_for(ValidationContext::Path, vec![issue]).encode_mastra()).await, json!({
+            "error": "Invalid path parameters",
+            "issues": [{"field": "limit", "code": "too_big", "message": "Too large"}]
         }));
     }
 

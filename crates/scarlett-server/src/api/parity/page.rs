@@ -47,6 +47,12 @@ impl PageRequest {
         Ok(Self { limit, cursor })
     }
 
+    pub fn fetch_limit(self) -> Result<usize, ApiError> {
+        self.limit
+            .checked_add(1)
+            .ok_or_else(|| ApiError::bad_request("Invalid page limit"))
+    }
+
     pub fn keyset_predicate(self) -> &'static str {
         if self.cursor.is_some() {
             "(created_at, id) < ($1, $2)"
@@ -122,5 +128,7 @@ mod tests {
         assert_eq!(page.fabro_meta(Some(3))["total"], 3);
         assert!(PageRequest::new(0, None, 100).is_err());
         assert!(PageRequest::new(101, None, 100).is_err());
+        assert!(PageRequest::new(usize::MAX, None, usize::MAX).unwrap().fetch_limit().is_err());
+        assert_eq!(PageRequest::new(10, None, 100).unwrap().fetch_limit().unwrap(), 11);
     }
 }
