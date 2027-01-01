@@ -70,6 +70,110 @@ pub(super) fn guarded(fields: &Fields) -> bool {
     fallible(fields) && (!tolerated(fields) || has_handler(fields))
 }
 
+pub(super) fn guarded_for(dag: &super::Dag, fields: &Fields) -> bool {
+    if fields.contains_key("run") || fields.get("step").and_then(Value::as_str) != Some("noop") {
+        return fallible(fields) && (!tolerated(fields) || has_handler(fields));
+    }
+    let Some(Value::String(config)) = fields.get("config") else {
+        return false;
+    };
+    let Some(inner) = config.strip_prefix("${{ ").and_then(|s| s.strip_suffix(" }}")) else {
+        return false;
+    };
+    fallible_expr(dag, inner, &mut Default::default()) && (!tolerated(fields) || has_handler(fields))
+}
+
+fn fallible_expr(dag: &super::Dag, expr: &str, seen: &mut std::collections::BTreeSet<String>) -> bool {
+    if expr.contains('/') || expr.contains('%') {
+        return true;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    for (i, ch) in expr.chars().enumerate() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '+' | '-' | '*' | '/' | '%' if depth == 0 && i > 0 => {
+                parts.push(&expr[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&expr[start..]);
+    parts.iter().any(|part| {
+        let part = part.trim().trim_matches(|c| c == '(' || c == ')');
+        if part.parse::<f64>().is_ok() {
+            return false;
+        }
+        if part.starts_with('$') || part.starts_with("nodes.") {
+            let producer = if part.starts_with("nodes.") {
+                part.strip_prefix("nodes.").and_then(|s| s.split('.').next()).unwrap_or("").to_owned()
+            } else {
+                dag.outputs.get(part.trim_start_matches('$')).cloned().unwrap_or_default()
+            };
+            if seen.insert(producer.clone()) {
+                if let Some(Value::Object(node)) = dag.nodes.get(&producer) {
+                    if let Some(Value::String(cfg)) = node.get("config") {
+                        if let Some(inner) = cfg.strip_prefix("${{ ").and_then(|s| s.strip_suffix(" }}")) {
+                            return !numeric_expr(dag, inner, seen);
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+        true
+    })
+}
+
+fn numeric_expr(dag: &super::Dag, expr: &str, seen: &mut std::collections::BTreeSet<String>) -> bool {
+    let expr = expr.trim();
+    if expr.parse::<f64>().is_ok() {
+        return true;
+    }
+    if expr.contains('/') || expr.contains('%') {
+        return false;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    for (i, ch) in expr.chars().enumerate() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '+' | '*' | '-' if depth == 0 && i > 0 => {
+                parts.push(&expr[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&expr[start..]);
+    parts.iter().all(|part| {
+        let part = part.trim().trim_matches(|c| c == '(' || c == ')');
+        part.parse::<f64>().is_ok() || (part.starts_with('$') || part.starts_with("nodes.")) && {
+            let producer = if part.starts_with("nodes.") {
+                part.strip_prefix("nodes.").and_then(|s| s.split('.').next()).unwrap_or("").to_owned()
+            } else {
+                dag.outputs.get(part.trim_start_matches('$')).cloned().unwrap_or_default()
+            };
+            if seen.insert(producer.clone()) {
+                if let Some(Value::Object(node)) = dag.nodes.get(&producer) {
+                    if let Some(Value::String(cfg)) = node.get("config") {
+                        if let Some(inner) = cfg.strip_prefix("${{ ").and_then(|s| s.strip_suffix(" }}")) {
+                            return numeric_expr(dag, inner, seen);
+                        }
+                    }
+                }
+                return false;
+            }
+            true
+        }
+    })
+}
+
 fn has_handler(fields: &Fields) -> bool {
     fields
         .get("parallel")
