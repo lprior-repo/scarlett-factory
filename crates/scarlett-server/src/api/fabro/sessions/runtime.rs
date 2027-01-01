@@ -26,7 +26,11 @@ pub struct TurnLease {
 
 impl TurnLease {
     pub fn cancellation(&self) -> CancellationToken {
-        self.active.lock().ok().and_then(|active| active.as_ref().map(|active| active.cancel.clone())).unwrap_or_default()
+        self.active
+            .lock()
+            .ok()
+            .and_then(|active| active.as_ref().map(|active| active.cancel.clone()))
+            .unwrap_or_default()
     }
 
     pub fn interrupted(&self) -> bool {
@@ -37,7 +41,9 @@ impl TurnLease {
 impl Drop for TurnLease {
     fn drop(&mut self) {
         if let Ok(mut active) = self.active.lock()
-            && active.as_ref().is_some_and(|current| current.turn_id == self.turn_id)
+            && active
+                .as_ref()
+                .is_some_and(|current| current.turn_id == self.turn_id)
         {
             *active = None;
         }
@@ -52,7 +58,9 @@ pub struct PendingInterrupt {
 impl PendingInterrupt {
     pub fn cancel(self) {
         let cancel = self.active.lock().ok().and_then(|mut active| {
-            let current = active.as_mut().filter(|current| current.turn_id == self.turn_id)?;
+            let current = active
+                .as_mut()
+                .filter(|current| current.turn_id == self.turn_id)?;
             Some(current.cancel.clone())
         });
         if let Some(cancel) = cancel {
@@ -73,29 +81,64 @@ impl TurnRuntimes {
     }
 
     fn key(scope: &Scope, session_id: &Ulid) -> TurnKey {
-        (scope.org_id.clone(), scope.project_id.clone(), session_id.to_string())
+        (
+            scope.org_id.clone(),
+            scope.project_id.clone(),
+            session_id.to_string(),
+        )
     }
 
     fn slot(&self, scope: &Scope, session_id: &Ulid) -> Result<ActiveSlot, ReserveTurnError> {
-        let mut entries = self.entries.lock().map_err(|_| ReserveTurnError::Unavailable)?;
-        Ok(entries.entry(Self::key(scope, session_id)).or_insert_with(|| Arc::new(Mutex::new(None))).clone())
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| ReserveTurnError::Unavailable)?;
+        Ok(entries
+            .entry(Self::key(scope, session_id))
+            .or_insert_with(|| Arc::new(Mutex::new(None)))
+            .clone())
     }
 
-    pub fn reserve(self: &Arc<Self>, scope: &Scope, session_id: &Ulid, turn_id: Ulid) -> Result<TurnLease, ReserveTurnError> {
+    pub fn reserve(
+        self: &Arc<Self>,
+        scope: &Scope,
+        session_id: &Ulid,
+        turn_id: Ulid,
+    ) -> Result<TurnLease, ReserveTurnError> {
         let active = self.slot(scope, session_id)?;
         let mut slot = active.lock().map_err(|_| ReserveTurnError::Unavailable)?;
         if let Some(current) = slot.as_ref() {
             return Err(ReserveTurnError::Active(current.turn_id.clone()));
         }
-        *slot = Some(ActiveTurn { turn_id: turn_id.clone(), cancel: CancellationToken::new() });
+        *slot = Some(ActiveTurn {
+            turn_id: turn_id.clone(),
+            cancel: CancellationToken::new(),
+        });
         drop(slot);
         Ok(TurnLease { active, turn_id })
     }
 
-    pub fn request_interrupt(&self, scope: &Scope, session_id: &Ulid, turn_id: &Ulid) -> Option<PendingInterrupt> {
-        let active = self.entries.lock().ok()?.get(&Self::key(scope, session_id))?.clone();
-        let matches = active.lock().ok()?.as_ref().is_some_and(|current| current.turn_id == *turn_id);
-        matches.then(|| PendingInterrupt { active, turn_id: turn_id.clone() })
+    pub fn request_interrupt(
+        &self,
+        scope: &Scope,
+        session_id: &Ulid,
+        turn_id: &Ulid,
+    ) -> Option<PendingInterrupt> {
+        let active = self
+            .entries
+            .lock()
+            .ok()?
+            .get(&Self::key(scope, session_id))?
+            .clone();
+        let matches = active
+            .lock()
+            .ok()?
+            .as_ref()
+            .is_some_and(|current| current.turn_id == *turn_id);
+        matches.then(|| PendingInterrupt {
+            active,
+            turn_id: turn_id.clone(),
+        })
     }
 }
 
@@ -119,7 +162,16 @@ pub async fn forward_turn_events(
     sender: mpsc::Sender<Result<axum::response::sse::Event, std::convert::Infallible>>,
     next_seq: u32,
 ) {
-    forward(scope, session_id, Some(turn_id), store, receiver, sender, next_seq).await;
+    forward(
+        scope,
+        session_id,
+        Some(turn_id),
+        store,
+        receiver,
+        sender,
+        next_seq,
+    )
+    .await;
 }
 
 async fn forward(
@@ -133,7 +185,16 @@ async fn forward(
 ) {
     let mut next_seq = next_seq;
     loop {
-        if !replay(&scope, &session_id, turn_id.as_ref(), &store, &sender, &mut next_seq).await {
+        if !replay(
+            &scope,
+            &session_id,
+            turn_id.as_ref(),
+            &store,
+            &sender,
+            &mut next_seq,
+        )
+        .await
+        {
             return;
         }
         let received = tokio::select! {
@@ -192,20 +253,40 @@ async fn send_if_match(
     turn_id: Option<&Ulid>,
 ) -> bool {
     let matching_turn = turn_id.is_none_or(|id| event.turn_id().as_ref() == Some(id));
-    if matching_turn && sender.send(Ok(super::http::sse_event(event))).await.is_err() {
+    if matching_turn
+        && sender
+            .send(Ok(super::http::sse_event(event)))
+            .await
+            .is_err()
+    {
         return true;
     }
     matching_turn && turn_id.is_some() && event.ends_turn()
 }
 
-pub fn event_sink(scope: Scope, run_id: Ulid, session_id: Ulid, store: Arc<dyn SessionStore>) -> super::TurnEventSink {
+pub fn event_sink(
+    scope: Scope,
+    run_id: Ulid,
+    session_id: Ulid,
+    store: Arc<dyn SessionStore>,
+) -> super::TurnEventSink {
     Arc::new(move |event: &'static str, properties: serde_json::Value| {
         let scope = scope.clone();
         let run_id = run_id.clone();
         let session_id = session_id.clone();
         let store = store.clone();
         Box::pin(async move {
-            store.append(&scope, &run_id, &session_id, event, properties, jiff::Timestamp::now()).await.map_err(|error| error.to_string())
+            store
+                .append(
+                    &scope,
+                    &run_id,
+                    &session_id,
+                    event,
+                    properties,
+                    jiff::Timestamp::now(),
+                )
+                .await
+                .map_err(|error| error.to_string())
         })
     })
 }

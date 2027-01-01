@@ -14,7 +14,9 @@ impl<'de> Deserialize<'de> for Ulid {
     where
         D: serde::Deserializer<'de>,
     {
-        String::deserialize(deserializer)?.parse().map_err(serde::de::Error::custom)
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -61,7 +63,10 @@ pub struct Scope {
 
 impl Scope {
     pub fn new(org_id: impl Into<Arc<str>>, project_id: impl Into<Arc<str>>) -> Self {
-        Self { org_id: org_id.into(), project_id: project_id.into() }
+        Self {
+            org_id: org_id.into(),
+            project_id: project_id.into(),
+        }
     }
 }
 
@@ -118,7 +123,12 @@ impl SessionEvent {
     }
 
     pub fn ends_turn(&self) -> bool {
-        matches!(self.event.as_str(), "run.session.turn.succeeded" | "run.session.turn.failed" | "run.session.turn.interrupted")
+        matches!(
+            self.event.as_str(),
+            "run.session.turn.succeeded"
+                | "run.session.turn.failed"
+                | "run.session.turn.interrupted"
+        )
     }
 }
 
@@ -136,16 +146,32 @@ pub fn project_session(events: &[SessionEvent]) -> Option<ProjectedSession> {
     let mut record = RunSessionMetadata {
         id: first.session_id.clone(),
         run_id: first.run_id.clone(),
-        title: first.properties.get("title").and_then(serde_json::Value::as_str).map(str::to_owned),
+        title: first
+            .properties
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
         status: SessionStatus::Idle,
-        model: first.properties.get("model").and_then(serde_json::Value::as_str).map(str::to_owned),
-        provider: first.properties.get("provider").and_then(serde_json::Value::as_str).map(str::to_owned),
+        model: first
+            .properties
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        provider: first
+            .properties
+            .get("provider")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
         active_turn: None,
         created_at: first.ts,
         updated_at: first.ts,
     };
     let mut last_seq = first.seq;
-    for event in events.iter().skip(1).filter(|event| event.session_id == first.session_id) {
+    for event in events
+        .iter()
+        .skip(1)
+        .filter(|event| event.session_id == first.session_id)
+    {
         last_seq = event.seq;
         record.updated_at = event.ts;
         match event.event.as_str() {
@@ -172,11 +198,20 @@ pub fn project_session(events: &[SessionEvent]) -> Option<ProjectedSession> {
 }
 
 pub fn project_sessions(events: &[SessionEvent]) -> Vec<RunSessionMetadata> {
-    let mut ids = events.iter().map(|event| event.session_id.clone()).collect::<Vec<_>>();
+    let mut ids = events
+        .iter()
+        .map(|event| event.session_id.clone())
+        .collect::<Vec<_>>();
     ids.sort();
     ids.dedup();
-    ids.iter().filter_map(|id| {
-        let owned = events.iter().filter(|event| &event.session_id == id).cloned().collect::<Vec<_>>();
-        project_session(&owned).map(|session| session.record)
-    }).collect()
+    ids.iter()
+        .filter_map(|id| {
+            let owned = events
+                .iter()
+                .filter(|event| &event.session_id == id)
+                .cloned()
+                .collect::<Vec<_>>();
+            project_session(&owned).map(|session| session.record)
+        })
+        .collect()
 }

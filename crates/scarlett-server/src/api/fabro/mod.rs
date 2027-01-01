@@ -30,19 +30,71 @@ pub struct Operation {
 }
 
 pub const OPERATIONS: [Operation; 13] = [
-    Operation { method: RouteMethod::Get, path: "/api/v1/runs/{id}/sessions", name: "listRunSessions" },
-    Operation { method: RouteMethod::Post, path: "/api/v1/runs/{id}/sessions", name: "createRunSession" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/sessions/{id}", name: "getSession" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/sessions/{id}/events", name: "listSessionEvents" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/sessions/{id}/attach", name: "attachSessionEvents" },
-    Operation { method: RouteMethod::Post, path: "/api/v1/sessions/{id}/turns", name: "submitSessionTurn" },
-    Operation { method: RouteMethod::Post, path: "/api/v1/sessions/{id}/turns/{turnId}/interrupt", name: "interruptSessionTurn" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/runs/{id}/pair", name: "getRunPairStatus" },
-    Operation { method: RouteMethod::Post, path: "/api/v1/runs/{id}/pair", name: "startRunPair" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/runs/{id}/pair/{pair_id}", name: "getRunPair" },
-    Operation { method: RouteMethod::Delete, path: "/api/v1/runs/{id}/pair/{pair_id}", name: "endRunPair" },
-    Operation { method: RouteMethod::Post, path: "/api/v1/runs/{id}/pair/{pair_id}/messages", name: "sendRunPairMessage" },
-    Operation { method: RouteMethod::Get, path: "/api/v1/runs/{id}/pair/{pair_id}/transcript", name: "getRunPairTranscript" },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/runs/{id}/sessions",
+        name: "listRunSessions",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/runs/{id}/sessions",
+        name: "createRunSession",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/sessions/{id}",
+        name: "getSession",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/sessions/{id}/events",
+        name: "listSessionEvents",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/sessions/{id}/attach",
+        name: "attachSessionEvents",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/sessions/{id}/turns",
+        name: "submitSessionTurn",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/sessions/{id}/turns/{turnId}/interrupt",
+        name: "interruptSessionTurn",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/runs/{id}/pair",
+        name: "getRunPairStatus",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/runs/{id}/pair",
+        name: "startRunPair",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/runs/{id}/pair/{pair_id}",
+        name: "getRunPair",
+    },
+    Operation {
+        method: RouteMethod::Delete,
+        path: "/api/v1/runs/{id}/pair/{pair_id}",
+        name: "endRunPair",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/runs/{id}/pair/{pair_id}/messages",
+        name: "sendRunPairMessage",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/runs/{id}/pair/{pair_id}/transcript",
+        name: "getRunPairTranscript",
+    },
 ];
 
 #[derive(Clone)]

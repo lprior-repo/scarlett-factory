@@ -7,9 +7,16 @@ mod store;
 mod types;
 
 pub use http::routes;
-pub use service::{SessionService, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest, TurnRunFuture};
-pub use store::{LiveEvent, MemorySessionStore, PgSessionStore, SessionStore, StaticRuns, StoreError};
-pub use types::{ProjectedSession, RunSessionMetadata, Scope, SessionDetail, SessionEvent, SessionStatus, SessionTurn, Ulid, project_session, project_sessions};
+pub use service::{
+    SessionService, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest, TurnRunFuture,
+};
+pub use store::{
+    LiveEvent, MemorySessionStore, PgSessionStore, SessionStore, StaticRuns, StoreError,
+};
+pub use types::{
+    ProjectedSession, RunSessionMetadata, Scope, SessionDetail, SessionEvent, SessionStatus,
+    SessionTurn, Ulid, project_session, project_sessions,
+};
 
 use std::fmt;
 use std::sync::Arc;
@@ -43,11 +50,23 @@ pub struct ApiError {
 
 impl ApiError {
     pub fn new(status: StatusCode, detail: impl Into<String>) -> Self {
-        Self { status, detail: detail.into(), code: None }
+        Self {
+            status,
+            detail: detail.into(),
+            code: None,
+        }
     }
 
-    pub fn with_code(status: StatusCode, detail: impl Into<String>, code: impl Into<String>) -> Self {
-        Self { status, detail: detail.into(), code: Some(code.into()) }
+    pub fn with_code(
+        status: StatusCode,
+        detail: impl Into<String>,
+        code: impl Into<String>,
+    ) -> Self {
+        Self {
+            status,
+            detail: detail.into(),
+            code: Some(code.into()),
+        }
     }
 
     pub fn bad_request(detail: impl Into<String>) -> Self {
@@ -75,12 +94,19 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut entry = serde_json::Map::new();
         entry.insert("status".to_owned(), json!(self.status.as_u16().to_string()));
-        entry.insert("title".to_owned(), json!(self.status.canonical_reason().unwrap_or("Unknown")));
+        entry.insert(
+            "title".to_owned(),
+            json!(self.status.canonical_reason().unwrap_or("Unknown")),
+        );
         entry.insert("detail".to_owned(), json!(self.detail));
         if let Some(code) = self.code {
             entry.insert("code".to_owned(), json!(code));
         }
-        (self.status, axum::Json(json!({ "errors": [Value::Object(entry)] }))).into_response()
+        (
+            self.status,
+            axum::Json(json!({ "errors": [Value::Object(entry)] })),
+        )
+            .into_response()
     }
 }
 
