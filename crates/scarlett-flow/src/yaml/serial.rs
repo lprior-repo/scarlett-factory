@@ -546,7 +546,7 @@ impl Header<'_> {
         }
         let failed = advance.replacen(
             "concat(input.results, [output])",
-            "concat(input.results, [{status: 'failure', output: output}])",
+            "concat(input.results, [{status: status, output: output}])",
             1,
         );
         self.body.insert(
@@ -555,7 +555,7 @@ impl Header<'_> {
                 "fallthrough": "error",
                 "arms": [
                     arm,
-                    {"when": "failure()", "to": self.plan.head, "back": true, "map": failed}
+                    {"when": "failure() || timed_out()", "to": self.plan.head, "back": true, "map": failed}
                 ]
             }),
         );
