@@ -1,4 +1,5 @@
 use scarlett_runtime::flow::owner::{self, Owner, StandardPolicy};
+use scarlett_runtime::flow::steps::Worker;
 use scarlett_runtime::flow::store::{projects, types::StepKey};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -90,6 +91,26 @@ async fn driver(
     Ok((owner, shard))
 }
 
+async fn driver_on_machine(
+    pool: &PgPool,
+    run: Uuid,
+    name: &str,
+    machine: &str,
+) -> Result<(Owner<StandardPolicy>, i16), sqlx::Error> {
+    let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    let mut owner = Owner::new(
+        pool.to_owned(),
+        name.to_owned(),
+        machine.to_owned(),
+        StandardPolicy::default(),
+    );
+    assert!(owner.claim(shard).await?);
+    Ok((owner, shard))
+}
+
 async fn settle(
     owner: &mut Owner<StandardPolicy>,
     pool: &PgPool,
@@ -98,6 +119,30 @@ async fn settle(
 ) -> Result<(), sqlx::Error> {
     for _ in 0..48 {
         owner.tick().await?;
+        if projects::status(pool, project, run).await?.as_deref() != Some("running") {
+            return Ok(());
+        }
+    }
+    Err(sqlx::Error::RowNotFound)
+}
+
+async fn settle_with_worker(
+    owner: &mut Owner<StandardPolicy>,
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+) -> Result<(), sqlx::Error> {
+    let worker = Worker {
+        pool: pool.to_owned(),
+        machine: "fabro-child-machine".to_owned(),
+        owner: "fabro-child-worker".to_owned(),
+        model: None,
+        judge: None,
+        publish: None,
+    };
+    for _ in 0..48 {
+        owner.tick().await?;
+        worker.tick("local_lease").await?;
         if projects::status(pool, project, run).await?.as_deref() != Some("running") {
             return Ok(());
         }
@@ -196,5 +241,109 @@ async fn child_gate_answer_after_parent_takeover_completes_the_parent() -> Resul
         Some(&json!("shipped"))
     );
     assert_eq!(latest_output(&child_report, "hold"), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelling_the_parent_cancels_its_waiting_child_and_skips_the_rest()
+-> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    let project = format!("fabro-child-{}", Uuid::new_v4());
+    let run = owner::start_yaml(pool, &project, "cancelled", GATED_CHILD, json!({})).await?;
+    let (mut driver, _) = driver(pool, run, "fabro-child-cancel").await?;
+    for _ in 0..6 {
+        driver.tick().await?;
+    }
+    let kids = children(pool, run).await?;
+    assert_eq!(kids.len(), 1);
+    assert_eq!(kids[0].1, "running");
+    assert!(owner::cancel_execution(pool, &project, run, 0).await?);
+    settle(&mut driver, pool, &project, run).await?;
+    for _ in 0..12 {
+        driver.tick().await?;
+    }
+    assert_eq!(
+        projects::status(pool, &project, run).await?.as_deref(),
+        Some("cancelled")
+    );
+    assert_eq!(
+        children(pool, run).await?,
+        [(kids[0].0, "cancelled".to_owned())]
+    );
+    let report = owner::inspect(pool, &project, run).await?;
+    assert_eq!(report["result"], Value::Null, "{report}");
+    let statuses: Vec<(&str, &str)> = report["outcomes"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| Some((item["node"].as_str()?, item["status"].as_str()?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        statuses,
+        [("review", "cancelled"), ("report", "cancelled")],
+        "{report}"
+    );
+    let child_report = owner::inspect(pool, &project, kids[0].0).await?;
+    assert_eq!(child_report["status"], "cancelled", "{child_report}");
+    let child_statuses: Vec<&str> = child_report["outcomes"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item["status"].as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(child_statuses, ["cancelled"; 3], "{child_report}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn crash_at_every_tick_of_a_failure_route_still_recovers_once() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    owner::install(pool).await?;
+    for ticks in 1..=10 {
+        let project = format!("fabro-crash-{}", Uuid::new_v4());
+        let run = owner::start_yaml(pool, &project, "crash", FAILING_CHILD, json!({})).await?;
+        let (mut first, shard) = driver_on_machine(
+            pool,
+            run,
+            &format!("crash-a-{ticks}"),
+            "fabro-child-machine",
+        )
+        .await?;
+        for _ in 0..ticks {
+            first.tick().await?;
+        }
+        super::expire(pool, shard).await?;
+        let (mut second, second_shard) = driver_on_machine(
+            pool,
+            run,
+            &format!("crash-b-{ticks}"),
+            "fabro-child-machine",
+        )
+        .await?;
+        settle_with_worker(&mut second, pool, &project, run).await?;
+        super::expire(pool, second_shard).await?;
+        let report = owner::inspect(pool, &project, run).await?;
+        assert_eq!(report["status"], "success", "ticks {ticks}: {report}");
+        assert_eq!(
+            latest_output(&report, "recover"),
+            Some(&json!("recovered")),
+            "ticks {ticks}"
+        );
+        let kids = children(pool, run).await?;
+        assert_eq!(
+            kids.iter().map(|kid| kid.1.as_str()).collect::<Vec<_>>(),
+            ["failed"],
+            "ticks {ticks}"
+        );
+    }
     Ok(())
 }
