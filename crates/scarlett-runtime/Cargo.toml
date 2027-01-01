@@ -52,10 +52,11 @@ sqlx = { version = "0.8", default-features = false, features = ["chrono", "deriv
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3"
 thiserror = "2"
-tokenizers = { version = "=0.21.4", default-features = false, features = ["onig"] }
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 tracing = { version = "0.1", features = ["attributes"] }
+unicode-normalization-alignments = "=0.1.12"
+unicode_categories = "=0.1.1"
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
 xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64"] }
@@ -78,8 +79,7 @@ tower = { version = "0.5", features = ["util"] }
 url = "2"
 
 [build-dependencies]
-saphyr = "=0.0.6"
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+scarlett-build-assets = { path = "../scarlett-build-assets" }
 
 [lints]
 workspace = true
