@@ -40,7 +40,7 @@ const PAGE: i64 = 256;
 const MAX_PAGES: usize = 16;
 
 async fn wait_page(
-    pool: &PgPool,
+    tx: &mut Transaction<'_, Postgres>,
     project: &str,
     run: Uuid,
     after: (i64, i32),
@@ -66,7 +66,7 @@ async fn wait_page(
     .bind(PAGE)
     .bind(after.0)
     .bind(after.1)
-    .fetch_all(pool)
+    .fetch_all(&mut **tx)
     .await
 }
 
@@ -98,19 +98,26 @@ pub async fn suspension_listing(
     if !valid_name(project) {
         return Err(invalid("invalid suspension project"));
     }
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     let mut items = Vec::new();
     let mut after = (-1_i64, -1_i32);
     for _ in 0..MAX_PAGES {
-        let rows = wait_page(pool, project, run, after).await?;
+        let rows = wait_page(&mut tx, project, run, after).await?;
         items.extend(asks(run, &rows)?);
         let Some(last) = rows.last() else {
+            tx.commit().await?;
             return Ok(Listing { items, complete: true });
         };
         after = (last.try_get("firing")?, last.try_get("attempt")?);
         if i64::try_from(rows.len()).map_or(false, |count| count < PAGE) {
+            tx.commit().await?;
             return Ok(Listing { items, complete: true });
         }
     }
+    tx.commit().await?;
     Ok(Listing { items, complete: false })
 }
 
@@ -226,6 +233,16 @@ async fn decide(
     }
     if status != "running" {
         return Ok(Decision::Final(Resumed::Ended(status)));
+    }
+    let cancelled: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM flow.inbox WHERE run_id = $1 AND dedupe_key = concat('external:cancel:', $2::integer))",
+    )
+    .bind(key.run_id)
+    .bind(key.execution)
+    .fetch_one(&mut **tx)
+    .await?;
+    if cancelled {
+        return Ok(Decision::Final(Resumed::NotSuspended));
     }
     Ok(Decision::Queue)
 }
