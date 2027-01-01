@@ -1,7 +1,7 @@
-use axum::{Router, routing::any};
 use axum::extract::{Extension, Request};
 use axum::http::StatusCode;
 use axum::response::Response;
+use axum::{Router, routing::any};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
@@ -54,7 +54,10 @@ async fn list_agents_light(
 }
 
 fn light_entry(id: &str, agent: &Value) -> Option<Value> {
-    let name = agent.get("name")?.as_str().filter(|name| !name.is_empty())?;
+    let name = agent
+        .get("name")?
+        .as_str()
+        .filter(|name| !name.is_empty())?;
     let mut entry = serde_json::Map::new();
     entry.insert("id".to_owned(), json!(id));
     entry.insert("name".to_owned(), json!(name));

@@ -10,11 +10,11 @@ use std::sync::OnceLock;
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 #[path = "factory-agent-create-workflow.rs"]
 mod create_workflow;
+#[path = "factory-agent-direct-inbox.rs"]
+mod direct_inbox;
 #[cfg_attr(not(test), allow(dead_code))]
 #[path = "factory-agent-ma01-routes.rs"]
 pub(super) mod ma01_routes;
-#[path = "factory-agent-direct-inbox.rs"]
-mod direct_inbox;
 #[path = "factory-agent-save-workflow.rs"]
 mod save_workflow;
 #[path = "factory-agent-workflow-management.rs"]
@@ -1011,7 +1011,7 @@ pub(super) async fn enhance_instructions(
         Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => return snapshot_unavailable(&request),
     };
-    use super::factory_scarlett_api_agent_generate::{NO_MODEL_ERROR, enhance};
+    use super::factory_scarlett_api_agent_generate::enhance;
     use super::factory_scarlett_api_stored_agents::models::Selections;
     let model = match Selections::generation(Some(&models), &agent_id, &agent, false).await {
         Ok(model) => model,
@@ -1022,8 +1022,8 @@ pub(super) async fn enhance_instructions(
     };
     let Some(model) = model else {
         return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":NO_MODEL_ERROR}),
+            StatusCode::BAD_REQUEST,
+            json!({"error":"No model with a configured API key found. Please set the required environment variable for your model provider."}),
             request.headers(),
         );
     };
@@ -1170,8 +1170,8 @@ async fn dispatch_tool(
     }
     if REGISTRY_SNAPSHOT["toolDetails"].get(tool_id).is_none() {
         return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Tool not found"}),
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"native_route_unavailable"}),
             headers,
         );
     }
@@ -1498,37 +1498,51 @@ pub(super) async fn get_tool(Path(tool_id): Path<String>, request: Request) -> R
 }
 
 pub(super) async fn get_agent_tool(
+    Extension(storage): Extension<ProjectReads>,
     Path((agent_id, tool_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let registry = registry();
-    let Some(agent) = registry
-        .get("agentDetails")
-        .and_then(|agents| agents.get(&agent_id))
-    else {
-        return not_found(format!("Agent with id {agent_id} not found"), &request);
+    let auth = resolve_request_auth(&request).ok();
+    let agent = match agent_detail(&storage, &agent_id, &serde_json::Map::new()).await {
+        Ok(Some(agent)) => agent,
+        Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
+        Err(_) => return snapshot_unavailable(&request),
     };
     if let Some(tool) = browser::definition(request.extensions(), &agent_id, &tool_id) {
         return native_json(StatusCode::OK, tool, request.headers());
     }
-    let Some(tool) = assigned_tool(agent, &tool_id) else {
+    let tool = if agent["source"] == "stored" {
+        match serialized_read::project(
+            &storage,
+            &agent_id,
+            agent,
+            request.extensions(),
+            request.uri(),
+            auth.as_ref(),
+        )
+        .await
+        {
+            Ok(projected) => projected["tools"].clone(),
+            Err(_) => return snapshot_unavailable(&request),
+        }
+    } else {
+        agent["tools"].clone()
+    };
+    let Some(tool) = assigned_tool(&tool, &tool_id) else {
         return not_found("Tool not found".to_owned(), &request);
     };
     native_json(StatusCode::OK, tool.clone(), request.headers())
 }
 
-fn assigned_tool<'a>(agent: &'a Value, tool_id: &str) -> Option<&'a Value> {
-    agent
-        .get("tools")
-        .and_then(Value::as_object)
-        .and_then(|tools| {
-            tools
-                .values()
-                .find(|tool| tool.get("id").and_then(Value::as_str) == Some(tool_id))
-        })
+fn assigned_tool<'a>(tools: &'a Value, tool_id: &str) -> Option<&'a Value> {
+    tools.as_object().and_then(|tools| {
+        tools
+            .values()
+            .find(|tool| tool.get("id").and_then(Value::as_str) == Some(tool_id))
+    })
 }
 
 pub(super) async fn execute_agent_tool(
@@ -1587,12 +1601,27 @@ pub(super) async fn execute_agent_tool(
             request.headers(),
         );
     }
-    let registry = registry();
-    let Some(agent) = registry
-        .get("agentDetails")
-        .and_then(|agents| agents.get(&agent_id))
-    else {
-        return not_found(format!("Agent with id {agent_id} not found"), &request);
+    let agent = match agent_detail(&storage, &agent_id, &serde_json::Map::new()).await {
+        Ok(Some(agent)) => agent,
+        Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
+        Err(_) => return snapshot_unavailable(&request),
+    };
+    let tools = if agent["source"] == "stored" {
+        match serialized_read::project(
+            &storage,
+            &agent_id,
+            agent,
+            request.extensions(),
+            request.uri(),
+            Some(&auth),
+        )
+        .await
+        {
+            Ok(projected) => projected["tools"].clone(),
+            Err(_) => return snapshot_unavailable(&request),
+        }
+    } else {
+        agent["tools"].clone()
     };
     if browser::tool_name(&tool_id).is_some()
         && let Some(runtime) = browser::runtime(request.extensions(), &agent_id)
@@ -1611,7 +1640,7 @@ pub(super) async fn execute_agent_tool(
         };
         return native_json(status, result, request.headers());
     }
-    if assigned_tool(agent, &tool_id).is_none() {
+    if assigned_tool(&tools, &tool_id).is_none() {
         return not_found("Tool not found".to_owned(), &request);
     }
     if tool_id == "run-workflow" {

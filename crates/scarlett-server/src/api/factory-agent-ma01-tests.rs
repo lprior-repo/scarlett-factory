@@ -28,11 +28,7 @@ async fn fixture() -> TestResult<Fixture> {
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    Ok(Fixture {
-        pool,
-        url,
-        _db: db,
-    })
+    Ok(Fixture { pool, url, _db: db })
 }
 
 fn router(fx: &Fixture) -> Router {
@@ -191,7 +187,10 @@ async fn light_list_uses_exact_fields_latest_versions_and_visible_rows() -> Test
     );
     assert_eq!(
         light["code-agent"].as_object().map(|entry| {
-            entry.keys().map(String::as_str).collect::<std::collections::BTreeSet<_>>()
+            entry
+                .keys()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>()
         }),
         Some(["description", "id", "name"].into_iter().collect())
     );
