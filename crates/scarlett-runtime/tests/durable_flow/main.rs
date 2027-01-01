@@ -44,6 +44,7 @@ mod machines;
 mod metrics;
 mod mastra_support;
 mod mastra_restart;
+mod owner_api_errors;
 mod mastra_suspend;
 mod mixed_budget;
 mod mixed_queues;
