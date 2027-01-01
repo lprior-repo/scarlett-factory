@@ -23,6 +23,8 @@ use scarlett_runtime::adapters::{
 mod factory_mounted_contracts;
 #[path = "factory-scarlett-api-auth.rs"]
 mod factory_scarlett_api_auth;
+#[path = "parity/mod.rs"]
+pub mod parity;
 #[path = "factory-scarlett-api-conversations.rs"]
 mod factory_scarlett_api_conversations;
 #[cfg(test)]
