@@ -10,7 +10,7 @@ pub use answer::answer_execution;
 pub use calculation::PreparedCalculation;
 pub use diagnostic::SourceDiagnostic;
 pub use restart::{Restarted, restart};
-pub use suspend::{Resumed, Suspension, resume, resume_only, suspensions};
+pub use suspend::{Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions};
 
 use std::io::{self, Write};
 use std::rc::Rc;

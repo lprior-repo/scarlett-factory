@@ -5,7 +5,6 @@ use super::{
 };
 use sqlx::Row;
 
-const MAX_SUSPENSIONS: i64 = 256;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Suspension {
@@ -24,28 +23,36 @@ pub enum Resumed {
     Missing,
     Ended(String),
     Ambiguous(usize),
+    Truncated,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listing {
+    pub items: Vec<Suspension>,
+    pub complete: bool,
 }
 
 fn decode_job(bytes: &[u8]) -> Result<steps::Job, sqlx::Error> {
     serde_json::from_str::<steps::Job>(&codec::unpack(bytes)?).map_err(|_| invalid("invalid wait step"))
 }
 
-pub async fn suspensions(
+const PAGE: i64 = 256;
+const MAX_PAGES: usize = 16;
+
+async fn wait_page(
     pool: &PgPool,
     project: &str,
     run: Uuid,
-) -> Result<Vec<Suspension>, sqlx::Error> {
-    if !valid_name(project) {
-        return Err(invalid("invalid suspension project"));
-    }
-    let rows = sqlx::query(
+    after: (i64, i32),
+) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
+    sqlx::query(
         "SELECT s.execution, s.firing, s.attempt, s.body
          FROM flow.step s
          JOIN flow.run r ON r.run_id = s.run_id AND r.execution = s.execution
                         AND r.shard = s.shard
          WHERE r.project_id = $1 AND r.run_id = $2 AND r.engine_version = $3
            AND r.status = 'running' AND s.queue = 'wait' AND s.state = 'queued'
-           AND s.signal IS NULL
+           AND s.signal IS NULL AND (s.firing, s.attempt) > ($5, $6)
            AND NOT EXISTS (SELECT 1 FROM flow.step n WHERE n.run_id = s.run_id
                            AND n.execution = s.execution AND n.firing = s.firing
                            AND n.attempt > s.attempt)
@@ -56,27 +63,68 @@ pub async fn suspensions(
     .bind(project)
     .bind(run)
     .bind(ENGINE_VERSION)
-    .bind(MAX_SUSPENSIONS)
+    .bind(PAGE)
+    .bind(after.0)
+    .bind(after.1)
     .fetch_all(pool)
-    .await?;
-    let mut found = Vec::with_capacity(rows.len());
+    .await
+}
+
+fn asks(run: Uuid, rows: &[sqlx::postgres::PgRow]) -> Result<Vec<Suspension>, sqlx::Error> {
+    let mut found = Vec::new();
     for row in rows {
         let job = decode_job(row.try_get::<&[u8], _>("body")?)?;
-        if job.kind != "ask" {
-            continue;
+        if job.kind == "ask" {
+            found.push(Suspension {
+                key: StepKey {
+                    run_id: run,
+                    execution: row.try_get("execution")?,
+                    firing: row.try_get("firing")?,
+                    attempt: row.try_get("attempt")?,
+                },
+                node: job.node,
+                payload: job.config,
+            });
         }
-        found.push(Suspension {
-            key: StepKey {
-                run_id: run,
-                execution: row.try_get("execution")?,
-                firing: row.try_get("firing")?,
-                attempt: row.try_get("attempt")?,
-            },
-            node: job.node,
-            payload: job.config,
-        });
     }
     Ok(found)
+}
+
+pub async fn suspension_listing(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+) -> Result<Listing, sqlx::Error> {
+    if !valid_name(project) {
+        return Err(invalid("invalid suspension project"));
+    }
+    let mut items = Vec::new();
+    let mut after = (-1_i64, -1_i32);
+    for _ in 0..MAX_PAGES {
+        let rows = wait_page(pool, project, run, after).await?;
+        items.extend(asks(run, &rows)?);
+        let Some(last) = rows.last() else {
+            return Ok(Listing { items, complete: true });
+        };
+        after = (last.try_get("firing")?, last.try_get("attempt")?);
+        if i64::try_from(rows.len()).map_or(false, |count| count < PAGE) {
+            return Ok(Listing { items, complete: true });
+        }
+    }
+    Ok(Listing { items, complete: false })
+}
+
+pub async fn suspensions(
+    pool: &PgPool,
+    project: &str,
+    run: Uuid,
+) -> Result<Vec<Suspension>, sqlx::Error> {
+    let listing = suspension_listing(pool, project, run).await?;
+    if listing.complete {
+        Ok(listing.items)
+    } else {
+        Err(invalid("too many waiting steps to list"))
+    }
 }
 
 fn resume_body(project: &str, key: StepKey, data: Value) -> Result<String, sqlx::Error> {
@@ -207,23 +255,28 @@ pub async fn resume_only(
     run: Uuid,
     data: Value,
 ) -> Result<Resumed, sqlx::Error> {
-    let live = suspensions(pool, project, run).await?;
-    match live.as_slice() {
-        [only] => resume(pool, project, only.key, data).await,
-        [] => {
-            let known: Option<String> = sqlx::query_scalar(
-                "SELECT status FROM flow.run WHERE project_id = $1 AND run_id = $2",
-            )
-            .bind(project)
-            .bind(run)
-            .fetch_optional(pool)
-            .await?;
-            Ok(match known {
-                None => Resumed::Missing,
-                Some(status) if status != "running" => Resumed::Ended(status),
-                Some(_) => Resumed::NotSuspended,
-            })
-        }
+    let listing = suspension_listing(pool, project, run).await?;
+    match listing.items.as_slice() {
+        [only] if listing.complete => resume(pool, project, only.key, data).await,
+        [] if listing.complete => absent(pool, project, run).await,
+        many if !listing.complete && many.len() < 2 => Ok(Resumed::Truncated),
         many => Ok(Resumed::Ambiguous(many.len())),
     }
+}
+
+async fn absent(pool: &PgPool, project: &str, run: Uuid) -> Result<Resumed, sqlx::Error> {
+    let known: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM flow.run
+         WHERE project_id = $1 AND run_id = $2 AND engine_version = $3",
+    )
+    .bind(project)
+    .bind(run)
+    .bind(ENGINE_VERSION)
+    .fetch_optional(pool)
+    .await?;
+    Ok(match known {
+        None => Resumed::Missing,
+        Some(status) if status != "running" => Resumed::Ended(status),
+        Some(_) => Resumed::NotSuspended,
+    })
 }
