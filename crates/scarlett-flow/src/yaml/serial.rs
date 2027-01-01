@@ -244,10 +244,10 @@ fn redirect(
     assert!(remaining > 0);
     let mut stack: Vec<(&mut Value, bool, usize)> = Vec::with_capacity(64);
     stack.push((value, ordinary, remaining));
-    let mut steps = 0usize;
-    while let Some((value, ordinary, remaining)) = stack.pop() {
-        assert!(steps < MAX_ROUTE_STEPS);
-        steps += 1;
+    for _ in 0..MAX_ROUTE_STEPS {
+        let Some((value, ordinary, remaining)) = stack.pop() else {
+            break;
+        };
         let next = remaining.checked_sub(1).ok_or("route nesting too deep")?;
         match value {
             Value::String(target) => {
@@ -261,6 +261,9 @@ fn redirect(
             }
             _ => {}
         }
+    }
+    if !stack.is_empty() {
+        return Err("too many route steps");
     }
     Ok(())
 }
