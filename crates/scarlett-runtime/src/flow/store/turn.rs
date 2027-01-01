@@ -531,6 +531,22 @@ pub async fn save_batch(pool: &PgPool, batch: &[(&Lease, &Save)]) -> Result<bool
         tx.rollback().await?;
         return Ok(false);
     }
+    let stream_items: Vec<super::stream::StreamAppend<'_>> = batch
+        .iter()
+        .zip(payloads.rec_body.iter())
+        .zip(payloads.rec_counts.iter())
+        .filter(|(_, (_, count))| **count > 0)
+        .map(|(((lease, _), packed), count)| super::stream::StreamAppend {
+            run_id: lease.run_id,
+            execution: lease.execution,
+            first_seq: lease.next_seq,
+            record_count: *count,
+            packed_records: packed,
+        })
+        .collect();
+    if !stream_items.is_empty() {
+        super::stream::append_flow_records(&mut tx, &stream_items).await?;
+    }
     super::snapshots::save_batch(&mut tx, batch, &payloads.total_bytes).await?;
     super::inbox::apply_batch(&mut tx, batch).await?;
     if !payloads.restart_runs.is_empty() {
