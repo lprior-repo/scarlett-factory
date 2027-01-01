@@ -1,7 +1,8 @@
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::error::{BenchError, Result};
 
@@ -10,6 +11,80 @@ const READY_PAUSE: Duration = Duration::from_millis(100);
 const PGVECTOR_ENV: &str = "SCARLETT_PGVECTOR_DIR";
 const PGVECTOR_DEFAULT: &str = "/tmp/scarlett-pgvector";
 const FORBIDDEN_PORT: u16 = 5432;
+const STOP_LIMIT: Duration = Duration::from_secs(60);
+const STOP_POLL: Duration = Duration::from_millis(20);
+const INTERRUPTED: i32 = 130;
+const TMPFS_ENV: &str = "LATENCY_TMPFS_DIR";
+const DISK_ENV: &str = "LATENCY_DISK_DIR";
+
+#[derive(Default)]
+struct Live {
+    pids: Vec<u32>,
+    dirs: Vec<PathBuf>,
+}
+
+static LIVE: Mutex<Live> = Mutex::new(Live { pids: Vec::new(), dirs: Vec::new() });
+
+fn live() -> std::sync::MutexGuard<'static, Live> {
+    LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub fn register_pid(pid: u32) {
+    live().pids.push(pid);
+}
+
+pub fn unregister_pid(pid: u32) {
+    live().pids.retain(|known| *known != pid);
+}
+
+fn signal_pid(signal: &str, pid: u32) {
+    let _ = Command::new("kill").args([signal, &pid.to_string()]).stderr(Stdio::null()).status();
+}
+
+fn pid_alive(pid: u32) -> bool {
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn terminate_all() {
+    let (pids, dirs) = {
+        let mut guard = live();
+        (std::mem::take(&mut guard.pids), std::mem::take(&mut guard.dirs))
+    };
+    for pid in &pids {
+        signal_pid("-INT", *pid);
+    }
+    let started = Instant::now();
+    while pids.iter().any(|pid| pid_alive(*pid)) && started.elapsed() < STOP_LIMIT {
+        std::thread::sleep(STOP_POLL);
+    }
+    for pid in pids.iter().filter(|pid| pid_alive(**pid)) {
+        signal_pid("-KILL", *pid);
+    }
+    for dir in dirs {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+pub fn install_signal_cleanup() -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let mut interrupt = runtime.block_on(async { tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()) })?;
+    let mut terminate = runtime.block_on(async { tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) })?;
+    std::thread::spawn(move || {
+        runtime.block_on(async {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+            }
+        });
+        terminate_all();
+        std::process::exit(INTERRUPTED);
+    });
+    Ok(())
+}
 const DURABILITY: [(&str, &str); 3] =
     [("fsync", "on"), ("synchronous_commit", "on"), ("full_page_writes", "on")];
 
@@ -91,8 +166,8 @@ fn filesystem_type(dir: &Path) -> Result<String> {
 
 fn base_dir(spec: &Spec) -> PathBuf {
     match spec.storage {
-        Storage::Tmpfs => PathBuf::from("/dev/shm"),
-        Storage::Disk => spec.target_dir.join("latency-pg"),
+        Storage::Tmpfs => std::env::var_os(TMPFS_ENV).map_or_else(|| PathBuf::from("/dev/shm"), PathBuf::from),
+        Storage::Disk => std::env::var_os(DISK_ENV).map_or_else(|| spec.target_dir.join("latency-pg"), PathBuf::from),
     }
 }
 
@@ -154,20 +229,33 @@ impl Cluster {
             require_tool(tool)?;
         }
         let vector = pgvector_dir()?;
-        if TcpListener::bind(("127.0.0.1", spec.port)).is_err() {
-            return Err(missing(format!("port {} is already in use", spec.port)));
-        }
+        let reservation = TcpListener::bind(("127.0.0.1", spec.port))
+            .map_err(|_| missing(format!("port {} is already in use", spec.port)))?;
         let base = base_dir(spec);
         std::fs::create_dir_all(&base)?;
         check_filesystem(spec, &base)?;
         let work = base.join(unique_name());
-        std::fs::create_dir_all(work.join("sock"))?;
+        std::fs::create_dir(&work)?;
+        live().dirs.push(work.clone());
         let mut cluster = Self { work, port: spec.port, child: None };
+        std::fs::create_dir(cluster.work.join("sock"))?;
         cluster.init()?;
+        drop(reservation);
         cluster.spawn(spec, &vector, instrument)?;
         cluster.wait_ready()?;
+        cluster.verify_identity()?;
         cluster.verify_durability()?;
         Ok(cluster)
+    }
+
+    fn verify_identity(&self) -> Result<()> {
+        let found = self.psql("SHOW data_directory")?;
+        let expected = self.work.join("data");
+        if Path::new(found.trim()) == expected {
+            Ok(())
+        } else {
+            Err(missing(format!("server on port {} uses {} not {}", self.port, found.trim(), expected.display())))
+        }
     }
 
     fn init(&self) -> Result<()> {
@@ -199,6 +287,7 @@ impl Cluster {
             .stdout(Stdio::from(log.try_clone()?))
             .stderr(Stdio::from(log))
             .spawn()?;
+        register_pid(child.id());
         self.child = Some(child);
         Ok(())
     }
@@ -259,8 +348,20 @@ impl Cluster {
 
     pub fn stop(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = Command::new("kill").args(["-INT", &child.id().to_string()]).status();
-            let _ = child.wait();
+            signal_pid("-INT", child.id());
+            let started = Instant::now();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) | Err(_) => break,
+                    Ok(None) if started.elapsed() >= STOP_LIMIT => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                    Ok(None) => std::thread::sleep(STOP_POLL),
+                }
+            }
+            unregister_pid(child.id());
         }
     }
 }
@@ -269,5 +370,6 @@ impl Drop for Cluster {
     fn drop(&mut self) {
         self.stop();
         let _ = std::fs::remove_dir_all(&self.work);
+        live().dirs.retain(|dir| *dir != self.work);
     }
 }
