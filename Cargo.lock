@@ -5117,6 +5117,7 @@ name = "scarlett-web"
 version = "0.1.0"
 dependencies = [
  "dioxus",
+ "form_urlencoded",
  "futures",
  "gloo-net",
  "js-sys",

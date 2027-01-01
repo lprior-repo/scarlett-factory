@@ -1,0 +1,197 @@
+use std::collections::BTreeMap;
+
+use dioxus::prelude::*;
+
+mod agents;
+mod api;
+mod collections;
+mod common;
+mod infrastructure;
+mod model;
+mod skills;
+mod templates;
+
+pub use agents::{agents_list, builder_root, create_agent, edit_agent, view_agent};
+pub use api::{BuilderClient, ClientError, HttpTransport, RequestSpec, StreamEvent, Transport};
+pub use collections::{favorites, library};
+pub use common::{Load, parse_query};
+pub use infrastructure::infrastructure;
+pub use model::*;
+pub use skills::{create_skill, edit_skill, skills_list, view_skill};
+pub use templates::{template_detail, templates_list};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScreenKind {
+    BuilderRoot,
+    Agents,
+    CreateAgent,
+    EditAgent,
+    ViewAgent,
+    Skills,
+    CreateSkill,
+    EditSkill,
+    ViewSkill,
+    Favorites,
+    Library,
+    Infrastructure,
+    Templates,
+    Template,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessContext {
+    pub authenticated: bool,
+    pub auth_enabled: bool,
+    pub user_id: Option<String>,
+    pub can_write_agents: bool,
+    pub can_write_skills: bool,
+    pub can_use_favorites: bool,
+    pub can_read_infrastructure: bool,
+}
+
+impl Default for AccessContext {
+    fn default() -> Self {
+        Self {
+            authenticated: true,
+            auth_enabled: false,
+            user_id: None,
+            can_write_agents: true,
+            can_write_skills: true,
+            can_use_favorites: true,
+            can_read_infrastructure: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScreenContext {
+    pub id: Option<String>,
+    pub template_slug: Option<String>,
+    pub query: BTreeMap<String, Vec<String>>,
+    pub access: AccessContext,
+}
+
+impl ScreenContext {
+    pub fn first(&self, key: &str) -> Option<&str> {
+        self.query.get(key)?.first().map(String::as_str)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ScreenDescriptor {
+    pub kind: ScreenKind,
+    pub path: &'static str,
+}
+
+#[derive(Clone)]
+pub struct Registration {
+    pub screens: [ScreenDescriptor; 14],
+    pub client: BuilderClient,
+}
+
+pub fn registration(client: BuilderClient) -> Registration {
+    use ScreenKind::*;
+    Registration {
+        screens: [
+            ScreenDescriptor {
+                kind: BuilderRoot,
+                path: "/agent-builder",
+            },
+            ScreenDescriptor {
+                kind: Agents,
+                path: "/agent-builder/agents",
+            },
+            ScreenDescriptor {
+                kind: CreateAgent,
+                path: "/agent-builder/agents/create",
+            },
+            ScreenDescriptor {
+                kind: EditAgent,
+                path: "/agent-builder/agents/:id/edit",
+            },
+            ScreenDescriptor {
+                kind: ViewAgent,
+                path: "/agent-builder/agents/:id/view",
+            },
+            ScreenDescriptor {
+                kind: Skills,
+                path: "/agent-builder/skills",
+            },
+            ScreenDescriptor {
+                kind: CreateSkill,
+                path: "/agent-builder/skills/create",
+            },
+            ScreenDescriptor {
+                kind: EditSkill,
+                path: "/agent-builder/skills/:id/edit",
+            },
+            ScreenDescriptor {
+                kind: ViewSkill,
+                path: "/agent-builder/skills/:id/view",
+            },
+            ScreenDescriptor {
+                kind: Favorites,
+                path: "/agent-builder/favorite",
+            },
+            ScreenDescriptor {
+                kind: Library,
+                path: "/agent-builder/library",
+            },
+            ScreenDescriptor {
+                kind: Infrastructure,
+                path: "/agent-builder/infrastructure",
+            },
+            ScreenDescriptor {
+                kind: Templates,
+                path: "/templates",
+            },
+            ScreenDescriptor {
+                kind: Template,
+                path: "/templates/:templateSlug",
+            },
+        ],
+        client,
+    }
+}
+
+pub fn render(registration: &Registration, kind: ScreenKind, context: ScreenContext) -> Element {
+    let client = registration.client.clone();
+    match kind {
+        ScreenKind::BuilderRoot => agents::builder_root(client, context),
+        ScreenKind::Agents => agents::agents_list(client, context),
+        ScreenKind::CreateAgent => agents::create_agent(client, context),
+        ScreenKind::EditAgent => agents::edit_agent(client, context),
+        ScreenKind::ViewAgent => agents::view_agent(client, context),
+        ScreenKind::Skills => skills::skills_list(client, context),
+        ScreenKind::CreateSkill => skills::create_skill(client, context),
+        ScreenKind::EditSkill => skills::edit_skill(client, context),
+        ScreenKind::ViewSkill => skills::view_skill(client, context),
+        ScreenKind::Favorites => collections::favorites(client, context),
+        ScreenKind::Library => collections::library(client, context),
+        ScreenKind::Infrastructure => infrastructure::infrastructure(client, context),
+        ScreenKind::Templates => templates::templates_list(client, context),
+        ScreenKind::Template => templates::template_detail(client, context),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registration_exposes_every_contract_path_once() {
+        let registration = registration(BuilderClient::new(
+            std::sync::Arc::new(HttpTransport),
+            "project-1",
+        ));
+        let paths = registration.screens.map(|screen| screen.path);
+        assert_eq!(paths.len(), 14);
+        assert!(paths.contains(&"/agent-builder/agents/:id/edit"));
+        assert!(paths.contains(&"/agent-builder/skills/:id/view"));
+        assert!(paths.contains(&"/templates/:templateSlug"));
+        let mut unique = paths.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), paths.len());
+    }
+}
