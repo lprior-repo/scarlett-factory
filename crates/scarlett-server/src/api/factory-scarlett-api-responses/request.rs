@@ -2,9 +2,7 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 
-use super::{TextFormat, body_issue, unsupported};
-
-pub(super) const MAX_INPUT_MESSAGES: usize = 128;
+use super::{TextFormat, body_issue};
 
 pub(super) struct Create<'a> {
     pub agent_id: Option<&'a str>,
@@ -27,14 +25,11 @@ impl<'a> Create<'a> {
     ) -> Result<Self, Response> {
         let messages = messages(body.get("input"))
             .ok_or_else(|| body_issue(headers, "input", "Invalid input"))?;
-        let agent_id = string(body, "agent_id", headers)?;
+        let agent_id = required_string(body, "agent_id", headers)?;
         let model = string(body, "model", headers)?;
         let instructions = match body.get("instructions") {
             None => None,
-            Some(Value::String(text)) if !text.is_empty() => Some(text.as_str()),
-            Some(Value::String(_)) => {
-                return Err(unsupported(headers, "empty instructions override"));
-            }
+            Some(Value::String(text)) => Some(text.as_str()),
             Some(_) => return Err(body_issue(headers, "instructions", "Expected a string")),
         };
         let stream = flag(body, "stream", headers)?;
@@ -144,7 +139,7 @@ impl<'a> Create<'a> {
                     }
                 }
             };
-        let previous = string(body, "previous_response_id", headers)?;
+        let previous = required_string(body, "previous_response_id", headers)?;
         let conversation = string(body, "conversation_id", headers)?;
         if agent_id.is_none() && previous.is_none() {
             return Err(body_issue(
@@ -153,34 +148,7 @@ impl<'a> Create<'a> {
                 "agent_id is required unless previous_response_id is provided",
             ));
         }
-        if conversation.is_some() && previous.is_none() {
-            return Err(body_issue(
-                headers,
-                "conversation_id",
-                "Select a previous_response_id in this conversation",
-            ));
-        }
         let request_context = body.get("requestContext");
-        if request_context.is_some_and(|context| !context.is_object()) {
-            return Err(body_issue(headers, "requestContext", "Expected an object"));
-        }
-        if let Some(field) = body.keys().find(|field| {
-            !matches!(
-                field.as_str(),
-                "agent_id"
-                    | "previous_response_id"
-                    | "conversation_id"
-                    | "input"
-                    | "model"
-                    | "instructions"
-                    | "stream"
-                    | "store"
-                    | "text"
-                    | "requestContext"
-            )
-        }) {
-            return Err(unsupported(headers, field));
-        }
         Ok(Self {
             agent_id,
             previous_response_id: previous,
@@ -218,8 +186,23 @@ fn string<'a>(
 ) -> Result<Option<&'a str>, Response> {
     match body.get(field) {
         None => Ok(None),
-        Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(text)),
-        Some(_) => Err(body_issue(headers, field, "Expected a nonempty string")),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(_) => Err(body_issue(headers, field, "Expected a string")),
+    }
+}
+
+fn required_string<'a>(
+    body: &'a Map<String, Value>,
+    field: &str,
+    headers: &HeaderMap,
+) -> Result<Option<&'a str>, Response> {
+    match string(body, field, headers)? {
+        Some("") => Err(body_issue(
+            headers,
+            field,
+            "String must contain at least 1 character(s)",
+        )),
+        value => Ok(value),
     }
 }
 
@@ -233,31 +216,21 @@ fn flag(body: &Map<String, Value>, field: &str, headers: &HeaderMap) -> Result<b
 
 pub(super) fn messages(input: Option<&Value>) -> Option<Vec<Value>> {
     match input? {
-        Value::String(text) if !text.is_empty() => {
-            Some(vec![json!({"role":"user", "content":text})])
-        }
-        Value::Array(items) if (1..=MAX_INPUT_MESSAGES).contains(&items.len()) => {
-            items.iter().map(message).collect()
-        }
+        Value::String(text) => Some(vec![json!({"role":"user", "content":text})]),
+        Value::Array(items) => items.iter().map(message).collect(),
         _ => None,
     }
 }
 
 fn message(input: &Value) -> Option<Value> {
     let fields = input.as_object()?;
-    if fields
-        .keys()
-        .any(|key| !matches!(key.as_str(), "role" | "content"))
-    {
-        return None;
-    }
     let role = match fields.get("role")?.as_str()? {
         "system" | "developer" => "system",
         role @ ("user" | "assistant") => role,
         _ => return None,
     };
     let content = match fields.get("content")? {
-        Value::String(content) if !content.is_empty() => {
+        Value::String(content) => {
             return Some(json!({"role":role, "content":content}));
         }
         Value::Array(parts) => parts.iter().try_fold(String::new(), |mut content, part| {
@@ -266,18 +239,80 @@ fn message(input: &Value) -> Option<Value> {
         })?,
         _ => return None,
     };
-    (!content.is_empty()).then(|| json!({"role":role, "content":content}))
+    Some(json!({"role":role, "content":content}))
 }
 
 fn text_part(part: &Value) -> Option<&str> {
     let fields = part.as_object()?;
-    if fields.len() != 2
-        || !matches!(
-            fields.get("type")?.as_str()?,
-            "input_text" | "text" | "output_text"
-        )
-    {
+    if !matches!(
+        fields.get("type")?.as_str()?,
+        "input_text" | "text" | "output_text"
+    ) {
         return None;
     }
     fields.get("text")?.as_str()
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderMap;
+    use serde_json::{Map, Value, json};
+
+    fn parse<'a>(
+        body: &'a Map<String, Value>,
+    ) -> Result<super::Create<'a>, axum::response::Response> {
+        super::Create::parse(body, &HeaderMap::new())
+    }
+
+    #[test]
+    fn accepts_passthrough_fields_empty_strings_and_message_arrays() {
+        let body = json!({
+            "agent_id":"agent","input":[],"instructions":"","conversation_id":"",
+            "providerOptions":{"openai":{"x":1}},"temperature":0,"unknown":true
+        });
+        let input =
+            parse(body.as_object().expect("request object")).expect("upstream passthrough request");
+        assert!(input.messages.is_empty());
+        assert_eq!(input.instructions, Some(""));
+        assert_eq!(input.conversation_id, Some(""));
+
+        let body = json!({
+            "agent_id":"agent",
+            "input":[{"role":"user","content":"","ignored":true}],
+            "requestContext":{"anything":true}
+        });
+        let input =
+            parse(body.as_object().expect("request object")).expect("empty message content");
+        assert_eq!(input.messages, json!([{"role":"user","content":""}]));
+    }
+
+    #[test]
+    fn accepts_more_than_the_old_message_cap_and_strips_part_fields() {
+        let messages = (0..129)
+            .map(|index| {
+                json!({"role":"user","content":[{
+                    "type":"input_text","text":index.to_string(),"ignored":true
+                }]})
+            })
+            .collect::<Vec<_>>();
+        let body = json!({"agent_id":"agent","input":messages});
+        let input = parse(body.as_object().expect("request object"))
+            .expect("body limit is the request bound");
+        assert_eq!(input.messages.len(), 129);
+        assert_eq!(input.messages[128]["content"], "128");
+    }
+
+    #[test]
+    fn rejects_only_schema_invalid_required_values() {
+        for body in [
+            json!({"input":"hi"}),
+            json!({"agent_id":"","input":"hi"}),
+            json!({"agent_id":"agent","input":null}),
+            json!({
+                "agent_id":"agent","input":[{"role":"user","content":[{"type":"input_text","text":1}]}]
+            }),
+        ] {
+            assert!(parse(body.as_object().expect("request object")).is_err());
+        }
+    }
 }
