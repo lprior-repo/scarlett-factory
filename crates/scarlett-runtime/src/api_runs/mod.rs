@@ -1,5 +1,6 @@
 mod alias;
 mod control;
+mod follow;
 mod manage;
 mod status;
 mod store;
@@ -12,6 +13,11 @@ use uuid::Uuid;
 
 pub use alias::{resolve, resolve_optional};
 pub use control::{Action, apply};
+pub use follow::{
+    CHANNEL, DEFAULT_BATCH, DEFAULT_BUFFER, DEFAULT_POLL, DEFAULT_STALL, FollowConfig, FollowEnd,
+    Following, FollowFrom, ItemBody, Page as StreamPage, STREAM_PAGE_MAX, Signals, StreamItem, follow,
+    head as stream_head, read_page,
+};
 pub use manage::{
     Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,
 };

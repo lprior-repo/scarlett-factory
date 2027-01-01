@@ -1,4 +1,8 @@
 mod create;
+mod follow;
+mod follow_bench;
+mod follow_store;
+mod follow_support;
 mod lifecycle;
 mod manage;
 mod paging;

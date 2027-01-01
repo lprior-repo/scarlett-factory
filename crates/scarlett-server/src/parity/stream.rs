@@ -1,0 +1,215 @@
+use std::convert::Infallible;
+use std::time::Duration;
+
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderValue, header};
+use axum::response::Response;
+use futures_util::stream;
+use scarlett_router::scrub::Redactor;
+use scarlett_runtime::api_runs::{
+    FailureReason, Following, ItemBody, RunStatus, StreamItem, uuid_to_ulid,
+};
+use serde_json::{Value, json};
+
+pub const EVENT_CONTRACT_VERSION: u32 = 6;
+pub const FABRO_KEEP_ALIVE: &str = ": keep-alive\n\n";
+pub const FABRO_KEEP_ALIVE_EVERY: Duration = Duration::from_secs(15);
+pub const MASTRA_SEPARATOR: u8 = 0x1e;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Encoding {
+    FabroSse,
+    MastraChunks,
+}
+
+fn millis(item: &StreamItem) -> i64 {
+    item.recorded_at.timestamp_millis()
+}
+
+fn status_json(status: RunStatus) -> Value {
+    match status {
+        RunStatus::Running => json!({"kind": "running"}),
+        RunStatus::Succeeded => json!({"kind": "succeeded", "reason": "completed"}),
+        RunStatus::Failed(FailureReason::WorkflowError) => {
+            json!({"kind": "failed", "reason": "workflow_error"})
+        }
+        RunStatus::Failed(FailureReason::Cancelled) => {
+            json!({"kind": "failed", "reason": "cancelled"})
+        }
+        RunStatus::Failed(FailureReason::Terminated) => {
+            json!({"kind": "failed", "reason": "terminated"})
+        }
+    }
+}
+
+fn transition(status: RunStatus) -> &'static str {
+    match status {
+        RunStatus::Running => "running",
+        RunStatus::Succeeded => "succeeded",
+        RunStatus::Failed(_) => "failed",
+    }
+}
+
+fn run_text(item: &StreamItem) -> String {
+    uuid_to_ulid(item.run).to_string()
+}
+
+pub fn fabro_item(item: &StreamItem) -> Value {
+    let record = match &item.body {
+        ItemBody::Lifecycle { status } => json!({
+            "kind": "run.lifecycle",
+            "transition": transition(*status),
+            "status": status_json(*status),
+        }),
+        ItemBody::Record {
+            execution,
+            seq,
+            origin,
+            body,
+        } => json!({
+            "kind": "flow.record",
+            "execution": execution,
+            "seq": seq,
+            "origin": origin,
+            "body": body,
+        }),
+    };
+    json!({
+        "run_id": run_text(item),
+        "stream_seq": item.seq,
+        "kind": "platform",
+        "id": item.seq.to_string(),
+        "recorded_at": millis(item),
+        "item": {
+            "seq": item.seq,
+            "recorded_at": millis(item),
+            "record": record,
+        },
+    })
+}
+
+fn redacted(text: String, redactor: Option<&Redactor>) -> Bytes {
+    match redactor.and_then(|redactor| redactor.bytes(text.as_bytes())) {
+        Some(changed) => changed,
+        None => Bytes::from(text),
+    }
+}
+
+pub fn fabro_frame(item: &StreamItem, redactor: Option<&Redactor>) -> Bytes {
+    let body = redacted(fabro_item(item).to_string(), redactor);
+    let mut frame = Vec::with_capacity(body.len() + 8);
+    frame.extend_from_slice(b"data: ");
+    frame.extend_from_slice(&body);
+    frame.extend_from_slice(b"\n\n");
+    Bytes::from(frame)
+}
+
+pub fn fabro_page(
+    items: &[StreamItem],
+    has_more: bool,
+    redactor: Option<&Redactor>,
+) -> Result<Value, serde_json::Error> {
+    let mut data = Vec::with_capacity(items.len());
+    for item in items {
+        let value = fabro_item(item);
+        let changed = match redactor {
+            Some(redactor) => redactor.bytes(value.to_string().as_bytes()),
+            None => None,
+        };
+        data.push(match changed {
+            Some(bytes) => serde_json::from_slice(&bytes)?,
+            None => value,
+        });
+    }
+    Ok(json!({
+        "data": data,
+        "meta": {"has_more": has_more},
+        "event_contract_version": EVENT_CONTRACT_VERSION,
+    }))
+}
+
+pub fn mastra_chunk(item: &StreamItem) -> Option<Value> {
+    let ItemBody::Lifecycle { status } = &item.body else {
+        return None;
+    };
+    let run = run_text(item);
+    let index = item.seq.saturating_sub(1);
+    let (kind, payload) = match status {
+        RunStatus::Running => ("workflow-start", json!({"runId": run})),
+        RunStatus::Succeeded => (
+            "workflow-finish",
+            json!({"runId": run, "workflowStatus": "success"}),
+        ),
+        RunStatus::Failed(FailureReason::Cancelled) => ("workflow-canceled", json!({})),
+        RunStatus::Failed(_) => (
+            "workflow-finish",
+            json!({"runId": run, "workflowStatus": "failed"}),
+        ),
+    };
+    Some(json!({
+        "type": kind,
+        "runId": run,
+        "from": "WORKFLOW",
+        "payload": payload,
+        "index": index,
+    }))
+}
+
+pub fn mastra_frame(item: &StreamItem, redactor: Option<&Redactor>) -> Option<Bytes> {
+    let chunk = mastra_chunk(item)?;
+    let body = redacted(chunk.to_string(), redactor);
+    let mut frame = Vec::with_capacity(body.len() + 1);
+    frame.extend_from_slice(&body);
+    frame.push(MASTRA_SEPARATOR);
+    Some(Bytes::from(frame))
+}
+
+enum Phase {
+    Open(Following, Option<Redactor>, Encoding),
+}
+
+pub fn follow_response(
+    following: Following,
+    encoding: Encoding,
+    redactor: Option<Redactor>,
+) -> Response {
+    let frames = stream::unfold(Phase::Open(following, redactor, encoding), |phase| async move {
+        let Phase::Open(mut following, redactor, encoding) = phase;
+        loop {
+            let keep_alive = tokio::time::sleep(FABRO_KEEP_ALIVE_EVERY);
+            tokio::select! {
+                next = following.next() => match next {
+                    Ok(Some(item)) => {
+                        let frame = match encoding {
+                            Encoding::FabroSse => Some(fabro_frame(&item, redactor.as_ref())),
+                            Encoding::MastraChunks => mastra_frame(&item, redactor.as_ref()),
+                        };
+                        if let Some(frame) = frame {
+                            return Some((Ok::<_, Infallible>(frame), Phase::Open(following, redactor, encoding)));
+                        }
+                    }
+                    Ok(None) | Err(_) => return None,
+                },
+                () = keep_alive, if encoding == Encoding::FabroSse => {
+                    return Some((
+                        Ok(Bytes::from_static(FABRO_KEEP_ALIVE.as_bytes())),
+                        Phase::Open(following, redactor, encoding),
+                    ));
+                }
+            }
+        }
+    });
+    let mut response = Response::new(Body::from_stream(frames));
+    let headers = response.headers_mut();
+    match encoding {
+        Encoding::FabroSse => {
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            headers.insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
+        }
+        Encoding::MastraChunks => {
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+        }
+    }
+    response
+}

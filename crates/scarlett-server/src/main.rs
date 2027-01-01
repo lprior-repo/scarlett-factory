@@ -1,5 +1,6 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
+mod parity;
 mod gitlab_group_review;
 mod health_mode;
 mod launch_environment;
