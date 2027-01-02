@@ -4,7 +4,8 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::{
-    ProjectReads, factory_scarlett_api_agent_subscribe as runs, factory_scarlett_api_agents,
+    ProjectReads, factory_scarlett_api_agent_generate::approval,
+    factory_scarlett_api_agent_subscribe as runs, factory_scarlett_api_agents,
     factory_scarlett_api_stored_agents, native_json,
 };
 use scarlett_runtime::pg::memory_api::MemoryScope;
@@ -38,9 +39,13 @@ pub(super) async fn abort_run(
         Ok(scope) => scope,
         Err(response) => return response,
     };
+    let owner = match super::factory_request_auth::resolve_request_auth(&request) {
+        Ok(auth) => auth.user_id,
+        Err(_) => return unauthorized(&headers),
+    };
     let resource = super::agent_reads::query_value(&request, "resourceId");
     let instance = runs::storage_instance_id(&storage);
-    let record = match run_record(&storage, &scope, &agent_id, &run_id).await {
+    let record = match run_record(&storage, &scope, &agent_id, &run_id, &owner).await {
         Ok(record) => record,
         Err(_) => return abort_error(&headers),
     };
@@ -63,6 +68,20 @@ pub(super) async fn abort_run(
         Ok(aborted) => aborted,
         Err(_) => return abort_error(&headers),
     };
+    if aborted.is_some()
+        && let Err(error) = approval::abort_approval(
+            &storage.pool,
+            &owner,
+            &agent_id,
+            Some(&run_id),
+            None,
+            resource.as_deref(),
+        )
+        .await
+    {
+        tracing::warn!(%error, "Could not abort pending approval snapshot");
+        return abort_error(&headers);
+    }
     if aborted.is_none() {
         return match record {
             Some(record) if finished(&record) => native_json(
@@ -80,7 +99,7 @@ pub(super) async fn abort_run(
     }
     match aborted {
         Some(true) => native_json(StatusCode::OK, json!({"aborted":true}), &headers),
-        Some(false) => match run_record(&storage, &scope, &agent_id, &run_id).await {
+        Some(false) => match run_record(&storage, &scope, &agent_id, &run_id, &owner).await {
             Ok(Some(record)) if finished(&record) => native_json(
                 StatusCode::OK,
                 json!({"aborted":false,"reason":"finished"}),
@@ -104,6 +123,10 @@ pub(super) async fn abort_thread(
     if !factory_scarlett_api_agents::agent_is_registered(&agent_id) {
         return agent_not_found(&headers);
     }
+    let auth_owner = match super::factory_request_auth::resolve_request_auth(&request) {
+        Ok(auth) => auth.user_id,
+        Err(_) => return unauthorized(&headers),
+    };
     let scope = match request_scope(&request, &headers) {
         Ok(scope) => scope,
         Err(response) => return response,
@@ -163,6 +186,20 @@ pub(super) async fn abort_thread(
         &scope,
     )
     .await;
+    if matches!(aborted, Ok(true))
+        && let Err(error) = approval::abort_approval(
+            &storage.pool,
+            &auth_owner,
+            &agent_id,
+            expected_run_id.as_deref(),
+            Some(thread_id),
+            resource,
+        )
+        .await
+    {
+        tracing::warn!(%error, "Could not abort pending approval snapshot");
+        return abort_error(&headers);
+    }
     let stale = matches!(
         &aborted,
         Err(runs::ThreadRunError::TargetRunMismatch { .. })
@@ -190,7 +227,8 @@ pub(super) async fn abort_thread(
     }
     if !aborted
         && let Some(expected) = expected_run_id.as_deref()
-        && let Ok(Some(record)) = run_record(&storage, &scope, &agent_id, expected).await
+        && let Ok(Some(record)) =
+            run_record(&storage, &scope, &agent_id, expected, &auth_owner).await
         && finished(&record)
         && record.get("threadId").and_then(Value::as_str) == Some(thread_id)
         && record
@@ -314,8 +352,8 @@ async fn run_record(
     scope: &MemoryScope,
     agent_id: &str,
     run_id: &str,
+    auth: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
-    let auth = "local";
     sqlx::query_scalar::<_, Value>(
         r#"SELECT snapshot FROM public.scarlett_workflow_snapshot
         WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'agentId'=$3 AND snapshot->>'owner'=$4
