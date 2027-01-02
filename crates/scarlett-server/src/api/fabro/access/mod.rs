@@ -20,7 +20,10 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use uuid::Uuid;
 
+mod postgres;
 mod sessions;
+
+pub use postgres::PostgresCliSessions;
 
 pub const SESSION_COOKIE_NAME: &str = "__fabro_session";
 pub const DEV_TOKEN_PREFIX: &str = "fabro_dev_";
@@ -70,6 +73,7 @@ pub struct AccessConfig {
 pub struct CliSession {
     pub id: Uuid,
     pub login: String,
+    pub provider: AuthMethod,
     pub user_agent: String,
     pub created_at: Timestamp,
     pub last_seen_at: Timestamp,
@@ -639,7 +643,7 @@ fn session_entry(session: CliSession) -> SessionEntry {
         id: format!("cli:{}", session.id),
         kind: "cli",
         current: false,
-        provider: "github",
+        provider: session.provider.as_str(),
         login: session.login,
         label: "Fabro CLI",
         user_agent: Some(session.user_agent),

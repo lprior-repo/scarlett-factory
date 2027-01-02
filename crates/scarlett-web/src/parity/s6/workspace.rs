@@ -109,21 +109,29 @@ pub fn valid_workspace_mutation_path(path: &str) -> bool {
             .all(|part| part != "..")
 }
 
-pub fn describe_workspace_error(error: &super::ClientError, fallback: &str) -> String {
-    match error.status {
-        Some(401) => "Your session has expired. Sign in again to continue.".to_owned(),
-        Some(403) => "You don't have permission to access this.".to_owned(),
-        Some(404) => "Not found.".to_owned(),
-        _ => error.description(fallback),
+pub fn joined_path(parent: &str, name: &str) -> String {
+    match (parent.is_empty(), name.is_empty()) {
+        (_, true) => parent.to_owned(),
+        (true, false) => name.to_owned(),
+        (false, false) => format!("{parent}/{name}"),
     }
 }
 
+pub fn describe_workspace_error(error: &super::ClientError, fallback: &str) -> String {
+    let fallback = match error.status {
+        Some(401) => "Your session has expired. Sign in again to continue.",
+        Some(400) => "The workspace request is invalid.",
+        Some(403) => "You don't have permission to access this workspace.",
+        Some(404) => "The workspace path was not found.",
+        Some(409) => "The workspace path conflicts with existing contents.",
+        Some(413) => "The workspace content is too large.",
+        _ => fallback,
+    };
+    error.description(fallback)
+}
+
 pub fn mutation_error(error: &super::ClientError) -> String {
-    if error.status == Some(403) {
-        "you don't have permission to modify this workspace".to_owned()
-    } else {
-        error.description("Unknown error")
-    }
+    describe_workspace_error(error, "The workspace operation failed.")
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -228,7 +236,7 @@ pub fn visible_rows(
         listings: &std::collections::BTreeMap<String, Vec<WorkspaceItem>>,
     ) {
         for item in items {
-            let path = super::sandbox::join_path(parent, &item.name);
+            let path = joined_path(parent, &item.name);
             let is_dir = item.is_dir();
             let is_expanded = is_dir && expanded.contains(&path);
             rows.push(TreeRow {

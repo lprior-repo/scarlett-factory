@@ -86,6 +86,31 @@ fn terminal_url_has_no_project_or_token_query() {
 }
 
 #[test]
+fn terminal_new_tab_url_preserves_project_identity() {
+    assert_eq!(
+        routes::terminal_full_path("wf/one", "run one", Some("project/one")),
+        "/workflows/wf%2Fone/runs/run%20one/terminal/full?project=project%2Fone"
+    );
+    assert_eq!(
+        routes::terminal_full_path("wf", "run", None),
+        "/workflows/wf/runs/run/terminal/full"
+    );
+}
+
+#[test]
+fn terminal_waits_for_a_real_measurement_before_resizing() {
+    assert!(!should_send_resize(TerminalStatus::Connected, 0.0, 0.0));
+    assert!(!should_send_resize(TerminalStatus::Connected, 640.0, 0.0));
+    assert!(!should_send_resize(
+        TerminalStatus::Connecting,
+        640.0,
+        384.0
+    ));
+    assert!(should_send_resize(TerminalStatus::Connected, 640.0, 384.0));
+    assert_eq!(terminal_dimensions(640.0, 384.0), (80, 24));
+}
+
+#[test]
 fn workspace_page_and_permissions_cover_visible_states() {
     assert_eq!(page_state(None), WorkspacePage::Loading);
     let unauthorized = Err(ClientError::http(401, None));
@@ -131,19 +156,47 @@ fn workspace_file_formats_and_tree_keys_follow_contract() {
     }];
     let mut expanded = std::collections::BTreeSet::new();
     let mut rows = visible_rows(&root, &expanded, &Default::default());
-    assert_eq!(rows[0].path, "/docs");
+    assert_eq!(rows[0].path, "docs");
     assert_eq!(
         move_tree_cursor(&rows, 0, "ArrowRight", &mut expanded),
         Some(0)
     );
-    assert!(expanded.contains("/docs"));
-    rows = visible_rows(&root, &expanded, &Default::default());
+    assert!(expanded.contains("docs"));
+    let children = vec![WorkspaceItem {
+        name: "guide.md".to_owned(),
+        kind: "file".to_owned(),
+        size: Some(12),
+        mount: None,
+    }];
+    let listings = std::collections::BTreeMap::from([("docs".to_owned(), children)]);
+    rows = visible_rows(&root, &expanded, &listings);
     assert!(rows[0].expanded);
+    assert_eq!(rows[1].path, "docs/guide.md");
+    assert_eq!(rows[1].depth, 2);
     assert_eq!(
         move_tree_cursor(&rows, 0, "ArrowLeft", &mut expanded),
         Some(0)
     );
-    assert!(!expanded.contains("/docs"));
+    assert!(!expanded.contains("docs"));
+}
+
+#[test]
+fn workspace_errors_keep_server_details_with_status_fallbacks() {
+    let conflict = ClientError::http(409, None);
+    assert_eq!(
+        describe_workspace_error(&conflict, "Could not load files."),
+        "The workspace path conflicts with existing contents."
+    );
+    let too_large = ClientError::http(413, Some("File exceeds the workspace limit".to_owned()));
+    assert_eq!(
+        mutation_error(&too_large),
+        "File exceeds the workspace limit"
+    );
+    let forbidden = ClientError::http(403, None);
+    assert_eq!(
+        mutation_error(&forbidden),
+        "You don't have permission to access this workspace."
+    );
 }
 
 #[test]

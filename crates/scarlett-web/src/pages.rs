@@ -3,11 +3,11 @@ use dioxus::prelude::*;
 use crate::{
     api, attention, audit,
     board::BoardScreen,
-    board_settings, card_page, create_board, datasets,
+    board_settings, card_page, create_board,
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview, parity,
     parity::s9::{S9Page, ScreenKind},
-    routes::{Route, config_route, return_to_route, skills_route},
+    routes::{Route, config_route, raw_query, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
     stored_agents, ui,
@@ -202,6 +202,87 @@ pub(crate) fn RunAskFabro(project_id: String, run_id: String) -> Element {
 #[component]
 pub(crate) fn StoredAgents() -> Element {
     rsx! { stored_agents::StoredAgents {} }
+}
+
+fn s17_context(project_id: &str) -> crate::parity::s17::ScreenContext {
+    use crate::parity::s17::{Capabilities, Navigation, ScreenContext, StudioClient};
+    let navigator = use_navigator();
+    let local = web_sys::window()
+        .and_then(|window| window.location().hostname().ok())
+        .is_some_and(|host| host == "localhost" || host == "127.0.0.1" || host == "::1");
+    let capabilities = crate::parity::s17::Capabilities {
+        can_execute_tools: local,
+        can_edit_mcp: local,
+        tool_provider_admin: local,
+    };
+    let base = format!(
+        "/factories/{}",
+        crate::parity::s17::encode_segment(project_id)
+    );
+    let navigation = Navigation::new(move |path: &str, replace: bool| {
+        if replace {
+            let _ = navigator.replace(path.to_owned());
+        } else {
+            let _ = navigator.push(path.to_owned());
+        }
+    });
+    ScreenContext::new(
+        StudioClient::http().with_project_id(project_id.to_owned()),
+        navigation,
+        base,
+        capabilities,
+    )
+}
+
+#[component]
+pub(crate) fn Tools(project_id: String, tool: Option<String>) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ToolsScreen { key: "{project_id}", context, tool } };
+    rsx! { FactoryShell { project_id, active: "tools".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Processors(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ProcessorsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "processors".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Processor(project_id: String, processor_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::ProcessorScreen { key: "{project_id}:{processor_id}", context, processor_id } };
+    rsx! { FactoryShell { project_id, active: "processors".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn McpServers(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::McpsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "mcps".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn McpServer(
+    project_id: String,
+    server_id: String,
+    tool: Option<String>,
+    task: Option<String>,
+    event: Option<String>,
+    status: Option<String>,
+    surface: Option<String>,
+    client: Option<String>,
+) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::McpServerScreen { key: "{project_id}:{server_id}", context, server_id, tool, task, event, status, surface, client } };
+    rsx! { FactoryShell { project_id, active: "mcps".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Integrations(project_id: String) -> Element {
+    let context = s17_context(&project_id);
+    let child = rsx! { crate::parity::s17::IntegrationsScreen { key: "{project_id}", context } };
+    rsx! { FactoryShell { project_id, active: "integrations".to_string(), child } }
 }
 
 #[component]
@@ -525,10 +606,161 @@ pub(crate) fn Attention(project_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+pub(crate) fn parity_screen(
+    project_id: String,
+    kind: parity::s16::ScreenKind,
+    dataset_id: Option<String>,
+    item_id: Option<String>,
+    experiment_id: Option<String>,
+) -> Element {
+    let location = use_router().full_route_string();
+    let query = raw_query(&location);
+    let key = format!("{project_id}/{kind:?}/{query}/{dataset_id:?}/{item_id:?}/{experiment_id:?}");
+    let context = parity::s16::ScreenContext {
+        project_id: project_id.clone(),
+        dataset_id,
+        item_id,
+        experiment_id,
+        query: parity::s16::query_pairs(query),
+    };
+    let active = match kind {
+        parity::s16::ScreenKind::Experiments
+        | parity::s16::ScreenKind::CompareExperiments
+        | parity::s16::ScreenKind::ReviewQueue
+        | parity::s16::ScreenKind::Experiment => "experiments",
+        _ => "datasets",
+    };
+    let child = rsx! { parity::s16::Screen { key: "{key}", kind, context } };
+    rsx! { FactoryShell { project_id, active: active.to_string(), child } }
+}
+
 #[component]
-pub(crate) fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
-    let child = rsx! { datasets::DatasetsPage { project_id: project_id.clone(), dataset_id } };
-    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+pub(crate) fn Datasets(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Datasets,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Dataset(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Dataset,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetItem(project_id: String, dataset_id: String, item_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Dataset,
+        Some(dataset_id),
+        Some(item_id),
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetEdit(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::DatasetEdit,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetItemVersions(
+    project_id: String,
+    dataset_id: String,
+    item_id: String,
+) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::ItemVersions,
+        Some(dataset_id),
+        Some(item_id),
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn DatasetVersions(project_id: String, dataset_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::DatasetVersions,
+        Some(dataset_id),
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Experiments(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiments,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn CompareExperiments(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::CompareExperiments,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn ExperimentReviewQueue(project_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::ReviewQueue,
+        None,
+        None,
+        None,
+    )
+}
+
+#[component]
+pub(crate) fn Experiment(project_id: String, experiment_id: String) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiment,
+        None,
+        None,
+        Some(experiment_id),
+    )
+}
+
+#[component]
+pub(crate) fn ExperimentItem(
+    project_id: String,
+    experiment_id: String,
+    item_id: String,
+) -> Element {
+    parity_screen(
+        project_id,
+        parity::s16::ScreenKind::Experiment,
+        None,
+        Some(item_id),
+        Some(experiment_id),
+    )
 }
 
 #[component]

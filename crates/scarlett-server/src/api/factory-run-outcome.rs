@@ -583,6 +583,23 @@ impl OutcomeTool {
         claim
             .verify(&mut tx, &card.project, &self.binding.id)
             .await?;
+        let mut stamp = stamp;
+        if pull.is_some_and(|pull| {
+            card.metadata["openPullRequestNumber"].as_u64() != Some(pull.number)
+        }) {
+            let metadata = stamp.as_object_mut().ok_or_else(|| {
+                "Factory outcome metadata is not an object".to_owned()
+            })?;
+            for key in [
+                "reviewVerdict",
+                "reviewedHeadSha",
+                "reviewedPullRequestNumber",
+                "reviewedAt",
+                "reviewFindings",
+            ] {
+                metadata.insert(key.to_owned(), Value::Null);
+            }
+        }
         let updated = sqlx::query_scalar::<_, i32>(
             "WITH scope AS (
                 SELECT r.work_item_id FROM factory_run_bindings r JOIN factory_boards d
