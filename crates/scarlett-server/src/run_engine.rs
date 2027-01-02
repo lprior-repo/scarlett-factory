@@ -334,6 +334,7 @@ pub(crate) async fn start(
     let stop = CancellationToken::new();
     let child = stop.clone();
     let thread_pool = pool.clone();
+    let machine = settings.identity.machine.clone();
     let thread = std::thread::Builder::new()
         .name("scarlett-run-engine".into())
         .spawn(move || {
@@ -343,7 +344,7 @@ pub(crate) async fn start(
             child.cancel();
         })
         .map_err(std::io::Error::other)?;
-    eprintln!("durable run engine started for {}", settings.identity.machine);
+    eprintln!("durable run engine started for {machine}");
     Ok(Some(Engine {
         stop,
         thread: Some(thread),

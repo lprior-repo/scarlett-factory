@@ -65,7 +65,7 @@ fn open_root(_root: &Path) -> io::Result<File> {
     ))
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn root_is_locked(root: &Path) -> bool {
     let probe = open_root(root).expect("probe root");
     matches!(probe.try_lock(), Err(TryLockError::WouldBlock))
@@ -232,7 +232,7 @@ mod tests {
     fn simultaneous_first_starts_admit_one_holder_and_refuse_the_other() {
         let root = tempfile::tempdir().unwrap();
         let barrier = Arc::new(Barrier::new(2));
-        let threads: Vec<_> = (0..2)
+        let mut threads: Vec<_> = (0..2)
             .map(|_| {
                 let root = root.path().to_path_buf();
                 let barrier = Arc::clone(&barrier);
