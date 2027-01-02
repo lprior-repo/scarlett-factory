@@ -285,6 +285,8 @@ pub fn is_heartbeat(event: &StreamEvent) -> bool {
 }
 
 pub async fn sleep_ms(milliseconds: u64) {
+    #[cfg(test)]
+    DELAYS.with(|delays| delays.lock().unwrap().push(milliseconds));
     #[cfg(target_arch = "wasm32")]
     {
         let promise = js_sys::Promise::new(&mut |resolve, _| {
@@ -319,6 +321,7 @@ pub async fn subscribe_stream(
     mut on_event: impl FnMut(StreamEvent),
 ) -> ClientError {
     let mut attempt = 0_u32;
+    let mut clean_streak = 0_u32;
     loop {
         input.with_initial_history = true;
         let started = now_ms();
@@ -330,14 +333,21 @@ pub async fn subscribe_stream(
         };
         if now_ms().saturating_sub(started) >= RECONNECT_RESET_MS {
             attempt = 0;
+            clean_streak = 0;
         }
         let error = match result {
             Ok(()) => {
-                sleep_ms(super::model::reconnect_delay(1)).await;
+                clean_streak = clean_streak.saturating_add(1);
+                sleep_ms(super::model::reconnect_delay(clean_streak)).await;
                 continue;
             }
-            Err(error) if !retryable_stream_error(&error) => return error,
-            Err(error) => error,
+            Err(error) => {
+                clean_streak = 0;
+                if !retryable_stream_error(&error) {
+                    return error;
+                }
+                error
+            }
         };
         if attempt >= MAX_RECONNECT_ATTEMPTS {
             return error;
@@ -383,6 +393,11 @@ pub fn thread_id_for(access: &super::AccessContext, agent_id: &str) -> String {
         Some(user) => format!("{user}-{agent_id}"),
         None => agent_id.to_owned(),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static DELAYS: std::sync::Mutex<Vec<u64>> = const { std::sync::Mutex::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -667,14 +682,45 @@ mod tests {
     }
 
     #[test]
-    fn clean_eof_reconnects() {
-        let (client, transport) = scripted(vec![
-            Session::Events(Vec::new()),
-            Session::Error(ClientError::new(Some(400), "stop")),
-        ]);
+    fn clean_eof_reconnects_with_a_growing_delay() {
+        DELAYS.with(|delays| delays.lock().unwrap().clear());
+        let clean_closes = 4_u32;
+        let sessions = (0..clean_closes)
+            .map(|_| Session::Events(Vec::new()))
+            .chain([Session::Error(ClientError::new(Some(400), "stop"))])
+            .collect::<Vec<_>>();
+        let (client, transport) = scripted(sessions);
         let error = subscribe(&client);
         assert_eq!(error.status, Some(400));
-        assert_eq!(transport.requests.lock().unwrap().len(), 2);
+        assert_eq!(
+            transport.requests.lock().unwrap().len(),
+            clean_closes as usize + 1
+        );
+        let delays = DELAYS.with(|delays| delays.lock().unwrap().clone());
+        assert_eq!(
+            delays,
+            (1..=clean_closes)
+                .map(super::super::model::reconnect_delay)
+                .collect::<Vec<_>>()
+        );
+        assert!(delays.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn clean_close_delay_saturates_at_the_maximum() {
+        DELAYS.with(|delays| delays.lock().unwrap().clear());
+        let clean_closes = 20_u32;
+        let sessions = (0..clean_closes)
+            .map(|_| Session::Events(Vec::new()))
+            .chain([Session::Error(ClientError::new(Some(400), "stop"))])
+            .collect::<Vec<_>>();
+        let (client, transport) = scripted(sessions);
+        let error = subscribe(&client);
+        assert_eq!(error.status, Some(400));
+        let delays = DELAYS.with(|delays| delays.lock().unwrap().clone());
+        assert_eq!(delays.len(), clean_closes as usize);
+        assert_eq!(delays.last(), Some(&10_000));
+        assert!(delays.windows(2).all(|pair| pair[0] <= pair[1]));
     }
 
     #[test]

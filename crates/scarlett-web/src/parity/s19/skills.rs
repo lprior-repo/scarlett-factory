@@ -967,6 +967,7 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
     });
 
     let save_pending = pending_save.clone();
+    let delete_pending = save_pending.clone();
     let save = use_callback({
         let client = client.clone();
         let id = id.clone();
@@ -1061,10 +1062,11 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
             let client = client.clone();
             let id = id.clone();
             let navigator = navigator.clone();
+            let pending = delete_pending.clone();
             spawn(async move {
                 match client.delete_skill(&id).await {
                     Ok(_) => {
-                        save_pending.borrow_mut().take();
+                        pending.borrow_mut().take();
                         navigate(&navigator, format!("{SKILLS_PATH}?deleted=1"));
                     }
                     Err(error) => action_error.set(Some(format!(
