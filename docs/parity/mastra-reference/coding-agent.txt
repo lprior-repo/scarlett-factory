@@ -1,2 +1,2 @@
-mastra-reference:https://mastra.ai/reference/coding-agent/build-base-prompt | pending | coding-agent | parity/source/mastra-reference.md:92 | buildBasePrompt() | - | -
-mastra-reference:https://mastra.ai/reference/coding-agent/create-coding-agent | pending | coding-agent | parity/source/mastra-reference.md:93 | createCodingAgent() | - | -
+mastra-reference:https://mastra.ai/reference/coding-agent/build-base-prompt | pending | coding-agent | docs/src/content/en/reference/sidebars.js:202 | buildBasePrompt() | - | -
+mastra-reference:https://mastra.ai/reference/coding-agent/create-coding-agent | pending | coding-agent | docs/src/content/en/reference/sidebars.js:203 | createCodingAgent() | - | -

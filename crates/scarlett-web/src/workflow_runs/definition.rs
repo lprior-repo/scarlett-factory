@@ -6,7 +6,7 @@ use super::actions::{self, Action};
 use super::reads::{WORKFLOWS, WorkflowSegment};
 use super::{RunMonitor, runs_route};
 use crate::api::{ApiError, get};
-use crate::{ErrorNotice, Route};
+use crate::{routes::Route, shell::ErrorNotice};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
