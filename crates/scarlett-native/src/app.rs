@@ -1,0 +1,506 @@
+use crate::fence::{Selection, SelectionFence};
+use crate::model::{DailyCost, FlowRun, Goal, Project};
+use crate::remote::{ReadState, RemoteData};
+use crate::transport::{LoopbackUrl, format_measure};
+use crate::worker::{Command, Message, ProjectData, Worker};
+use makepad_widgets::*;
+
+app_main!(App);
+
+script_mod! {
+    use mod.prelude.widgets.*
+
+    mod.widgets.CostRowsBase = #(CostRows::register_widget(vm))
+    mod.widgets.CostRows = set_type_default() do mod.widgets.CostRowsBase {
+        width: Fill
+        height: Fill
+        flow: Down
+        list := PortalList {
+            width: Fill
+            height: Fill
+            flow: Down
+            drag_scrolling: true
+            scroll_bar: ScrollBar {}
+            Row := View {
+                width: Fill
+                height: Fit
+                flow: Down
+                padding: Inset { top: 10 bottom: 10 left: 12 right: 12 }
+                spacing: 5
+                draw_bg: { color: #x17191d }
+                title := Label {
+                    width: Fill
+                    draw_text.color: #xffffff
+                    draw_text.text_style: theme.font_bold { font_size: 12 }
+                }
+                detail := Label {
+                    width: Fill
+                    draw_text.color: #xb7c3d9
+                    draw_text.text_style.font_size: 10
+                }
+                inspect := Button { text: "Inspect run" visible: false }
+            }
+        }
+    }
+
+    load_all_resources() do #(App::script_component(vm)) {
+        ui: Root {
+            main_window := Window {
+                window.inner_size: vec2(1100, 760)
+                caption: "Scarlett project costs"
+                body +: {
+                    main := View {
+                        width: Fill
+                        height: Fill
+                        flow: Down
+                        padding: Inset { top: 20 bottom: 20 left: 20 right: 20 }
+                        spacing: 12
+                        draw_bg: { color: #x101216 }
+                        Label {
+                            text: "Scarlett project outcomes and costs"
+                            draw_text.color: #xffffff
+                            draw_text.text_style: theme.font_bold { font_size: 20 }
+                        }
+                        controls := View {
+                            width: Fill
+                            height: Fit
+                            flow: Right
+                            spacing: 10
+                            align: { y: 0.5 }
+                            project := DropDown {
+                                width: 300
+                                height: Fit
+                                labels: ["Loading projects"]
+                            }
+                            date := TextInput {
+                                width: 150
+                                height: Fit
+                                text: "2027-01-01"
+                                empty_text: "YYYY-MM-DD"
+                            }
+                            refresh := Button { text: "Refresh" }
+                        }
+                        status := Label {
+                            width: Fill
+                            text: "Loading projects"
+                            draw_text.color: #xb7c3d9
+                        }
+                        project_name := Label {
+                            width: Fill
+                            text: "No project selected"
+                            draw_text.color: #xffffff
+                            draw_text.text_style: theme.font_bold { font_size: 16 }
+                        }
+                        tabs := View {
+                            width: Fill
+                            height: Fill
+                            flow: Down
+                            spacing: 8
+                            section_label := Label {
+                                text: "Goals, daily measures, and flow runs"
+                                draw_text.color: #xffffff
+                                draw_text.text_style: theme.font_bold { font_size: 14 }
+                            }
+                            rows := mod.widgets.CostRows {}
+                        }
+                        unavailable := Label {
+                            width: Fill
+                            height: Fit
+                            text: "Budget remaining, tier/period spend, needs-owner state, and routing recommendations: unavailable; the server has no authoritative read API for these values."
+                            draw_text.color: #xe0b66a
+                            draw_text.text_style.font_size: 10
+                        }
+                        run_detail := Label {
+                            width: Fill
+                            height: Fit
+                            text: "Select Inspect run to load its server report."
+                            draw_text.color: #xb7c3d9
+                            draw_text.text_style.font_size: 10
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Script, ScriptHook)]
+pub struct App {
+    #[live]
+    ui: WidgetRef,
+    #[rust]
+    worker: Option<Worker>,
+    #[rust]
+    state: ReadState,
+    #[rust]
+    fence: SelectionFence,
+    #[rust]
+    selection: Selection,
+    #[rust]
+    latest_request: u64,
+    #[rust]
+    projects: Vec<Project>,
+    #[rust]
+    rows: Vec<RowData>,
+    #[rust]
+    started: bool,
+}
+
+#[derive(Clone)]
+enum RowData {
+    Goal(Goal),
+    Daily(DailyCost),
+    Run(FlowRun),
+    Message(String),
+}
+
+#[derive(Script, ScriptHook, Widget)]
+pub struct CostRows {
+    #[deref]
+    view: View,
+    #[rust]
+    rows: Vec<RowData>,
+}
+
+impl CostRows {
+    fn set_rows(&mut self, cx: &mut Cx, rows: Vec<RowData>) {
+        self.rows = rows;
+        self.redraw(cx);
+    }
+
+    fn draw_row(&self, cx: &mut Cx, item: WidgetRef, row: &RowData) {
+        match row {
+            RowData::Goal(goal) => {
+                item.label(cx, ids!(title)).set_text(cx, &goal.title);
+                let detail = if goal.key_results.is_empty() {
+                    "No key results".to_owned()
+                } else {
+                    goal.key_results
+                        .iter()
+                        .map(|result| match result.current_percent {
+                            Some(current) => format!("{}: {current}% / {}%", result.id, result.target_percent),
+                            None => format!("{}: no value / {}%", result.id, result.target_percent),
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                };
+                item.label(cx, ids!(detail)).set_text(cx, &detail);
+                item.button(cx, ids!(inspect)).set_visible(cx, false);
+            }
+            RowData::Daily(daily) => {
+                item.label(cx, ids!(title)).set_text(cx, &format!("Daily cost {}", daily.date));
+                item.label(cx, ids!(detail)).set_text(
+                    cx,
+                    &format!(
+                        "Cost USD: {}; tokens: {}; runs started: {}; runs with cost: {}; runs with tokens: {}",
+                        format_measure(&daily.cost_usd),
+                        format_measure(&daily.tokens),
+                        format_measure(&daily.runs_started),
+                        daily.runs_with_cost,
+                        daily.runs_with_tokens
+                    ),
+                );
+                item.button(cx, ids!(inspect)).set_visible(cx, false);
+            }
+            RowData::Run(run) => {
+                item.label(cx, ids!(title)).set_text(cx, &format!("{} {}", run.status, run.id));
+                item.label(cx, ids!(detail)).set_text(
+                    cx,
+                    &format!("Created {}; execution {:?}; next sequence {}", run.created_at, run.execution, run.next_seq),
+                );
+                item.button(cx, ids!(inspect)).set_visible(cx, true);
+            }
+            RowData::Message(message) => {
+                item.label(cx, ids!(title)).set_text(cx, message);
+                item.label(cx, ids!(detail)).set_text(cx, "");
+                item.button(cx, ids!(inspect)).set_visible(cx, false);
+            }
+        }
+    }
+}
+
+impl Widget for CostRows {
+    fn draw_walk(&mut self, cx: &mut Cx2d, scope: &mut Scope, walk: Walk) -> DrawStep {
+        while let Some(item) = self.view.draw_walk(cx, scope, walk).step() {
+            if let Some(mut list) = item.as_portal_list().borrow_mut() {
+                list.set_item_range(cx, 0, self.rows.len());
+                while let Some(index) = list.next_visible_item(cx) {
+                    let widget = list.item(cx, index, id!(Row));
+                    if let Some(row) = self.rows.get(index) {
+                        self.draw_row(cx, widget.clone(), row);
+                    }
+                    widget.draw_all_unscoped(cx);
+                }
+            }
+        }
+        DrawStep::done()
+    }
+
+    fn handle_event(&mut self, cx: &mut Cx, event: &Event, scope: &mut Scope) {
+        self.view.handle_event(cx, event, scope);
+    }
+}
+
+impl App {
+    fn start_worker(&mut self, cx: &mut Cx) {
+        let url = std::env::var("SCARLETT_NATIVE_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:4111".into());
+        match LoopbackUrl::parse(&url).and_then(Worker::start) {
+            Ok(worker) => {
+                if let Err(error) = worker.send(Command::Projects) {
+                    self.state.projects.failed(error);
+                }
+                self.worker = Some(worker);
+            }
+            Err(error) => self.state.projects.failed(error),
+        }
+        self.sync_labels(cx);
+    }
+
+    fn request_projects(&mut self) {
+        self.state.projects.begin_loading();
+        if let Some(worker) = &self.worker {
+            if let Err(error) = worker.send(Command::Projects) {
+                self.state.projects.failed(error);
+            }
+        }
+    }
+
+    fn request_project(&mut self, cx: &mut Cx) {
+        let Some(project) = self
+            .ui
+            .drop_down(cx, ids!(project))
+            .selected_item_index()
+            .and_then(|index| self.projects.get(index))
+        else {
+            return;
+        };
+        let date = self.ui.text_input(cx, ids!(date)).text();
+        self.selection = self.fence.select_project(&project.id);
+        self.latest_request = self.fence.next_request();
+        self.state.goals.begin_loading();
+        self.state.daily.begin_loading();
+        self.state.runs.begin_loading();
+        let command = Command::Project {
+            selection: self.selection.clone(),
+            request: self.latest_request,
+            project: project.id.clone(),
+            date,
+        };
+        if let Some(worker) = &self.worker {
+            if let Err(error) = worker.send(command) {
+                self.state.goals.failed(error.clone());
+                self.state.daily.failed(error.clone());
+                self.state.runs.failed(error);
+            }
+        }
+        self.rebuild_rows();
+        self.sync_labels(cx);
+    }
+
+    fn poll_worker(&mut self, cx: &mut Cx) {
+        let messages = self.worker.as_ref().map_or_else(Vec::new, Worker::poll);
+        for message in messages {
+            match message {
+                Message::Projects(result) => match result {
+                    Ok(projects) => {
+                        self.projects = projects.clone();
+                        self.state.projects.loaded(projects);
+                        let labels = self
+                            .state
+                            .projects
+                            .value()
+                            .map(|projects| {
+                                projects
+                                    .iter()
+                                    .map(|project| project.name.clone())
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        let dropdown = self.ui.drop_down(cx, ids!(project));
+                        dropdown.set_labels(cx, if labels.is_empty() { vec!["No projects".into()] } else { labels });
+                        dropdown.set_selected_item(cx, 0);
+                        self.request_project(cx);
+                    }
+                    Err(error) => self.state.projects.failed(format!("{}: {}", error.code, error.message)),
+                },
+                Message::Project {
+                    selection,
+                    request,
+                    result,
+                } => {
+                    if !self.fence.accepts(&selection, request, self.latest_request) {
+                        continue;
+                    }
+                    match result {
+                        Ok(data) => self.apply_project(data),
+                        Err(error) => {
+                            let message = format!("{}: {}", error.code, error.message);
+                            self.state.goals.failed(message.clone());
+                            self.state.daily.failed(message.clone());
+                            self.state.runs.failed(message);
+                        }
+                    }
+                    self.rebuild_rows();
+                }
+                Message::RunDetail {
+                    selection,
+                    request,
+                    result,
+                } => {
+                    if !self.fence.accepts(&selection, request, self.latest_request) {
+                        continue;
+                    }
+                    match result {
+                        Ok(report) => self.state.run_detail.loaded(report),
+                        Err(error) => self
+                            .state
+                            .run_detail
+                            .failed(format!("{}: {}", error.code, error.message)),
+                    }
+                }
+            }
+        }
+        self.sync_labels(cx);
+    }
+
+    fn apply_project(&mut self, data: ProjectData) {
+        self.state.goals.loaded(data.goals);
+        self.state.daily.loaded(data.daily);
+        self.state.runs.loaded(data.runs);
+    }
+
+    fn rebuild_rows(&mut self) {
+        let mut rows = Vec::new();
+        match self.state.goals.value() {
+            Some(goals) if goals.is_empty() => rows.push(RowData::Message("No goals for this project".into())),
+            Some(goals) => rows.extend(goals.iter().cloned().map(RowData::Goal)),
+            None => rows.push(RowData::Message("Goals have not loaded".into())),
+        }
+        if let Some(daily) = self.state.daily.value() {
+            rows.push(RowData::Daily(daily.clone()));
+        }
+        match self.state.runs.value() {
+            Some(runs) if runs.is_empty() => rows.push(RowData::Message("No flow runs".into())),
+            Some(runs) => rows.extend(runs.iter().cloned().map(RowData::Run)),
+            None => rows.push(RowData::Message("Flow runs have not loaded".into())),
+        }
+        self.rows = rows;
+    }
+
+    fn sync_labels(&mut self, cx: &mut Cx) {
+        let status = self
+            .state
+            .projects
+            .error()
+            .or_else(|| self.state.goals.error())
+            .or_else(|| self.state.daily.error())
+            .or_else(|| self.state.runs.error())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if self.state.projects.is_loading()
+                    || self.state.goals.is_loading()
+                    || self.state.daily.is_loading()
+                    || self.state.runs.is_loading()
+                {
+                    "Loading; previous values remain visible".into()
+                } else {
+                    "Read-only data from the Scarlett server".into()
+                }
+            });
+        self.ui.label(cx, ids!(status)).set_text(cx, &status);
+        let project_name = self
+            .ui
+            .drop_down(cx, ids!(project))
+            .selected_item_index()
+            .and_then(|index| self.projects.get(index))
+            .map(|project| project.name.clone())
+            .unwrap_or_else(|| "No project selected".into());
+        self.ui.label(cx, ids!(project_name)).set_text(cx, &project_name);
+        let detail = self
+            .state
+            .run_detail
+            .error()
+            .map(str::to_owned)
+            .or_else(|| self.state.run_detail.value().cloned())
+            .unwrap_or_else(|| "Select Inspect run to load its server report.".into());
+        self.ui.label(cx, ids!(run_detail)).set_text(cx, &detail);
+        if let Some(mut rows) = self.ui.widget(cx, ids!(rows)).borrow_mut::<CostRows>() {
+            rows.set_rows(cx, self.rows.clone());
+        }
+    }
+
+    fn inspect_runs(&mut self, cx: &mut Cx, actions: &Actions) {
+        let list = self.ui.widget(cx, ids!(rows)).portal_list(cx, ids!(list));
+        for (index, item) in list.items_with_actions(actions) {
+            if !item.button(cx, ids!(inspect)).clicked(actions) {
+                continue;
+            }
+            let Some(RowData::Run(run)) = self.rows.get(index) else {
+                continue;
+            };
+            let Some(project) = self
+                .ui
+                .drop_down(cx, ids!(project))
+                .selected_item_index()
+                .and_then(|index| self.projects.get(index))
+            else {
+                continue;
+            };
+            self.selection = self.fence.select_project(&project.id);
+            self.latest_request = self.fence.next_request();
+            self.state.run_detail.begin_loading();
+            let command = Command::RunDetail {
+                selection: self.selection.clone(),
+                request: self.latest_request,
+                project: project.id.clone(),
+                run: run.id.clone(),
+            };
+            if let Some(worker) = &self.worker {
+                if let Err(error) = worker.send(command) {
+                    self.state.run_detail.failed(error);
+                }
+            }
+        }
+    }
+}
+
+impl MatchEvent for App {
+    fn handle_actions(&mut self, cx: &mut Cx, actions: &Actions) {
+        if self.ui.button(cx, ids!(refresh)).clicked(actions) {
+            self.request_projects();
+        }
+        if self
+            .ui
+            .drop_down(cx, ids!(project))
+            .selected(actions)
+            .is_some()
+        {
+            self.request_project(cx);
+        }
+        if let Some((date, _)) = self.ui.text_input(cx, ids!(date)).returned(actions) {
+            self.ui.text_input(cx, ids!(date)).set_text(cx, &date);
+            self.request_project(cx);
+        }
+        self.inspect_runs(cx, actions);
+    }
+}
+
+impl AppMain for App {
+    fn script_mod(vm: &mut ScriptVm) -> ScriptValue {
+        makepad_widgets::script_mod(vm);
+        self::script_mod(vm)
+    }
+
+    fn handle_event(&mut self, cx: &mut Cx, event: &Event) {
+        if matches!(event, Event::Startup) && !self.started {
+            self.started = true;
+            self.start_worker(cx);
+        }
+        if matches!(event, Event::Signal) {
+            self.poll_worker(cx);
+        }
+        self.match_event(cx, event);
+        self.ui.handle_event(cx, event, &mut Scope::empty());
+    }
+}
