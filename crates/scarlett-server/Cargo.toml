@@ -13,21 +13,23 @@ path = "src/main.rs"
 
 [dependencies]
 aes-gcm = "0.10.3"
-anyhow = "1"
 async-trait = "0.1"
+anyhow = "1"
 async_zip = { version = "0.0.18", features = ["tokio", "deflate"] }
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 blake3 = "1"
 bytes = "1"
-chrono = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "=0.10.4"
+cookie = { version = "0.18", features = ["private", "key-expansion", "percent-encode"] }
 flate2 = "1"
-jiff = { version = "1.1.1", features = ["serde"] }
 form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink", "io"] }
 gitlab = { version = "=0.1907.0", default-features = false, features = ["client_api"] }
 globset = "0.4"
+hkdf = "0.12"
+hmac = "0.12"
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["server-graceful", "service", "tokio"] }
@@ -36,7 +38,8 @@ icu_collator = "=2.4.0"
 icu_locale = "=2.4.0"
 ignore = "0.4"
 indexmap = "2"
-jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+ipnet = "2"
+jiff = { version = "1.1.1", features = ["serde"] }
 multer = "3"
 regex = "1"
 rig-core = { version = "=0.47.1", default-features = false }
@@ -47,13 +50,15 @@ ryu-js = "=1.0.4"
 saphyr = "=0.0.6"
 saphyr-parser = "=0.0.6"
 scarlett-core = { path = "../scarlett-core" }
+scarlett-flow = { path = "../scarlett-flow" }
+scarlett-ma18-schedules = { path = "../scarlett-ma18-schedules" }
 scarlett-router = { path = "../scarlett-router" }
 scarlett-runtime = { path = "../scarlett-runtime" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
 sha2 = "0.10"
 subtle = "2.6"
-sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio"] }
+sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio", "uuid"] }
 quote = "1"
 syn = { version = "2", features = ["full", "visit-mut"] }
 tempfile = "3"
@@ -64,6 +69,7 @@ tokio-tungstenite = "0.29"
 tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 toml = "1"
+toml_edit = "0.25"
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-subscriber = { workspace = true }
@@ -79,7 +85,6 @@ assert_cmd = "2"
 futures-executor = "0.3"
 replay-db-rs = { path = "../replay-db-rs" }
 tokio = { version = "1", features = ["test-util"] }
-tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true

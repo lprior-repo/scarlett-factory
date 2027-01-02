@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
 use super::factory_scarlett_api_stored_agents::{invalid_body, read_body};
+use super::parity::mastra::stored_scope::{StoredAction, StoredResource, StoredScope};
 use super::{ProjectReads, local_mutation_request, native_json};
 
 pub(super) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
@@ -22,61 +23,76 @@ pub(super) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     ] {
         sqlx::query(ddl).execute(pool).await?;
     }
-    Ok(())
+    super::factory_scarlett_api_stored_agents::scope_schema(pool).await
 }
 
 pub(super) async fn toggle_favorite(
     pool: &PgPool,
-    user_id: &str,
-    entity_type: &str,
+    scope: &StoredScope,
+    resource: StoredResource,
     entity_id: &str,
     favorited: bool,
 ) -> Result<Value, sqlx::Error> {
-    let entity_table = match entity_type {
-        "agent" => "scarlett_agents",
-        "skill" => "scarlett_skills",
-        _ => {
+    let (entity_type, table) = match resource {
+        StoredResource::Agents => ("agent", "scarlett_agents"),
+        StoredResource::Skills => ("skill", "scarlett_skills"),
+        StoredResource::Workspaces => {
             return Err(sqlx::Error::Protocol(
                 "unsupported favorite entity type".to_owned(),
             ));
         }
     };
     let mut transaction = pool.begin().await?;
-    let exists = sqlx::query(&format!("SELECT id FROM {entity_table} WHERE id=$1 AND (\"authorId\"=$2 OR \"authorId\" IS NULL OR visibility='public') FOR UPDATE"))
-        .bind(entity_id).bind(user_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
-    if exists.is_none() {
+    let (owner, public) = sqlx::query_as::<_, (Option<String>, bool)>(&format!(
+        r#"SELECT "authorId",(visibility='public' AND ($4 OR status='published')) IS TRUE
+           FROM {table} WHERE id=$1 AND org_id=$2 AND project_id=$3::uuid FOR UPDATE"#
+    ))
+    .bind(entity_id)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .bind(resource != StoredResource::Agents)
+    .fetch_optional(&mut *transaction)
+    .await?
+    .ok_or(sqlx::Error::RowNotFound)?;
+    if !scope.allows(
+        resource,
+        StoredAction::Read,
+        entity_id,
+        owner.as_deref(),
+        public,
+    ) {
         return Err(sqlx::Error::RowNotFound);
     }
-    let changed = if favorited {
-        sqlx::query("INSERT INTO scarlett_favorites (\"userId\",\"entityType\",\"entityId\",\"createdAt\") VALUES ($1,$2,$3,now()) ON CONFLICT (\"userId\",\"entityType\",\"entityId\") DO NOTHING")
-            .bind(user_id)
-            .bind(entity_type)
-            .bind(entity_id)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected() > 0
+    let statement = if favorited {
+        r#"INSERT INTO scarlett_favorites ("userId","entityType","entityId","createdAt",org_id,project_id)
+           VALUES ($1,$2,$3,now(),$4,$5::uuid) ON CONFLICT DO NOTHING"#
     } else {
-        sqlx::query("DELETE FROM scarlett_favorites WHERE \"userId\"=$1 AND \"entityType\"=$2 AND \"entityId\"=$3")
-            .bind(user_id)
-            .bind(entity_type)
-            .bind(entity_id)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected() > 0
+        r#"DELETE FROM scarlett_favorites WHERE "userId"=$1 AND "entityType"=$2 AND "entityId"=$3
+           AND org_id=$4 AND project_id=$5::uuid"#
     };
-    let count = sqlx::query_scalar::<_, i32>("SELECT COUNT(*)::integer FROM scarlett_favorites WHERE \"entityType\"=$1 AND \"entityId\"=$2")
+    let changed = sqlx::query(statement)
+        .bind(scope.user_id())
         .bind(entity_type)
         .bind(entity_id)
-        .fetch_one(&mut *transaction)
-        .await?;
-    sqlx::query(&format!("UPDATE {entity_table} SET \"favoriteCount\"=$2,\"updatedAt\"=CASE WHEN $3 THEN now() ELSE \"updatedAt\" END WHERE id=$1"))
-        .bind(entity_id)
-        .bind(count)
-        .bind(changed)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .execute(&mut *transaction)
-        .await?;
+        .await?
+        .rows_affected()
+        > 0;
+    let count: i32 = sqlx::query_scalar(&format!(
+        r#"UPDATE {table} SET "updatedAt"=CASE WHEN $5 THEN now() ELSE "updatedAt" END,
+           "favoriteCount"=(SELECT COUNT(*)::integer FROM scarlett_favorites WHERE "entityType"=$4
+               AND "entityId"=$1 AND org_id=$2 AND project_id=$3::uuid)
+           WHERE id=$1 AND org_id=$2 AND project_id=$3::uuid RETURNING "favoriteCount""#
+    ))
+    .bind(entity_id)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .bind(entity_type)
+    .bind(changed)
+    .fetch_one(&mut *transaction)
+    .await?;
     transaction.commit().await?;
     Ok(json!({"favorited":favorited,"favoriteCount":count}))
 }
@@ -300,8 +316,6 @@ fn response_version(version: Value, optional: &[&str]) -> Value {
     response_version_fields(version, optional, None)
 }
 
-#[path = "factory-stored-mcp.rs"]
-mod clients;
 #[path = "factory-stored-skills.rs"]
 mod skill_store;
 pub(super) use skill_store::import_registry_skill;
@@ -454,7 +468,6 @@ pub(super) async fn handle(
 ) -> Response {
     let path = request.uri().path().to_owned();
     let prefix = [
-        "/api/stored/mcp-clients",
         "/api/stored/skills",
         "/api/stored/workflows",
         "/api/stored/workspaces",
@@ -476,9 +489,7 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    if path.starts_with("/api/stored/mcp-clients") {
-        clients::mcp(&storage.pool, request, &headers).await
-    } else if path.starts_with("/api/stored/skills") {
+    if path.starts_with("/api/stored/skills") {
         skill_store::skills(&storage.pool, request, &headers).await
     } else if path.starts_with("/api/stored/workflows") {
         workflows(&storage.pool, request, &headers).await

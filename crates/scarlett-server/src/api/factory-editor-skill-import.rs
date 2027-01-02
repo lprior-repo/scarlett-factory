@@ -1,3 +1,4 @@
+use super::publish::{add_skill_file_node, parse_skill_frontmatter};
 use super::*;
 use crate::units::factory_scarlett_api_workspaces::{skill_bundle, skills_registry_github};
 
@@ -7,6 +8,10 @@ pub(in crate::units) async fn import_registry_skill(
     input: Value,
 ) -> Response {
     let headers = request.headers();
+    let scope = match StoredScope::require(request.extensions(), headers) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let (Some(owner), Some(repo), Some(skill)) = (
         input["owner"].as_str(),
         input["repo"].as_str(),
@@ -39,7 +44,10 @@ pub(in crate::units) async fn import_registry_skill(
             markdown = content.clone();
         }
     }
-    let (frontmatter, instructions) = parse_skill_frontmatter(&markdown);
+    let (frontmatter, instructions) = match parse_skill_frontmatter(&markdown) {
+        Ok(parsed) => parsed,
+        Err(message) => return err(StatusCode::INTERNAL_SERVER_ERROR, message, headers),
+    };
     let name = frontmatter
         .get("name")
         .and_then(Value::as_str)
@@ -57,7 +65,8 @@ pub(in crate::units) async fn import_registry_skill(
         "instructions":if instructions.is_empty() {&description} else {&instructions},
         "metadata":{"origin":{"type":"skills-sh","owner":owner,"repo":repo,"skillName":skill}}});
     config["files"] = Value::Array(files);
-    match insert_skill(pool, id, visibility, &config).await {
+    index_files(&mut config);
+    match insert_skill(pool, &scope, id, visibility, &config).await {
         Ok(true) => native_json(
             StatusCode::OK,
             json!({"storedSkillId":id,"name":name,"filesWritten":count}),

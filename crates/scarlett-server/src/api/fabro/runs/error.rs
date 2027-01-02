@@ -65,6 +65,10 @@ impl ApiError {
         Self::new(StatusCode::FORBIDDEN, "Access denied.")
     }
 
+    pub fn unauthorized() -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, "Authentication required.")
+    }
+
     pub fn internal(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, detail)
     }

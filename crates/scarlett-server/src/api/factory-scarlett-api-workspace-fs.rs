@@ -13,6 +13,8 @@ pub(super) use super::registrations::discovery;
 pub(super) use native::detail;
 #[cfg(target_os = "linux")]
 pub(super) use native::failure;
+#[cfg(target_os = "linux")]
+pub(super) use native::handle;
 
 #[cfg(not(target_os = "linux"))]
 pub(super) async fn discovery(

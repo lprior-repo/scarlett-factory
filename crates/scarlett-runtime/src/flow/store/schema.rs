@@ -33,7 +33,7 @@ pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
     let migrations = migrations();
-    assert!(migrations.len() == 4);
+    assert!(migrations.len() == 7);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(SCHEMA_LOCK_KEY)

@@ -250,3 +250,16 @@ pub(super) fn respond_run(
     let events = events(workflow_id, run_id, run, older_data);
     respond(Body::from(frame(&events)), headers)
 }
+
+pub(super) fn respond_observed(
+    workflow_id: &str,
+    run_id: &str,
+    run: &Value,
+    older_data: bool,
+    offset: usize,
+    headers: &HeaderMap,
+) -> Response {
+    let events = events(workflow_id, run_id, run, older_data);
+    let suffix = &events[offset.min(events.len())..];
+    respond(Body::from(frame(suffix)), headers)
+}

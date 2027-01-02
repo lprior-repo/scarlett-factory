@@ -18,6 +18,83 @@ const SCOPED_THREAD_SQL: &str = r#"SELECT 1 FROM scarlett_threads WHERE "resourc
     AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
     LIMIT 1"#;
 
+pub(super) async fn interrupt_current(
+    registry: &Registry,
+    storage: &ProjectReads,
+    session_id: &str,
+    runtime: Option<&super::TurnRuntime>,
+) -> Result<(), Response> {
+    let _transition = registry.transition_guard(session_id).await;
+    match resumable(registry, &storage.pool, session_id).await {
+        Ok(true) => {
+            let target = {
+                let mut sessions = registry.shard(session_id).lock().await;
+                if let Err(error) =
+                    super::lifecycle::resume_session(&mut sessions, storage, session_id).await
+                {
+                    return Err(error.stream_response(&HeaderMap::new()));
+                }
+                sessions
+                    .get(session_id)
+                    .filter(|session| !session.thread.is_empty())
+                    .map(|session| {
+                        if let Some(runtime) = runtime {
+                            runtime.abort_session_thread(session_id, &session.thread);
+                        }
+                        (session.thread.clone(), session.resource.clone())
+                    })
+            };
+            if let Some((thread_id, resource)) = target {
+                if let Err(error) =
+                    super::pending::close(&storage.pool, session_id, &thread_id, None).await
+                {
+                    tracing::error!(%error, "controller durable abort failed");
+                    return Err(native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"error aborting controller session"}),
+                        &HeaderMap::new(),
+                    ));
+                }
+                if let Some(events) = registry.stream_for(session_id).await {
+                    super::stream::clear_wait(&events, &thread_id);
+                }
+                use crate::units::factory_scarlett_api_agent_subscribe as runs;
+                if let Err(error) = runs::abort_thread(
+                    runs::storage_instance_id(storage),
+                    "code",
+                    Some(&resource),
+                    &thread_id,
+                    None,
+                    false,
+                )
+                .await
+                {
+                    tracing::error!(?error, "controller inbox abort failed");
+                    return Err(native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"error aborting controller session"}),
+                        &HeaderMap::new(),
+                    ));
+                }
+            }
+            Ok(())
+        }
+        Ok(false) => Err(native_json(
+            StatusCode::NOT_FOUND,
+            session_not_started(session_id),
+            &HeaderMap::new(),
+        )),
+        Err(error) => {
+            tracing::error!(%error, "controller abort storage failed");
+            Err(native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "error aborting controller session"}),
+                &HeaderMap::new(),
+            ))
+        }
+    }
+}
+
 pub(super) async fn handle(
     registry: &Registry,
     storage: &ProjectReads,

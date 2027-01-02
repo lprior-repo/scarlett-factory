@@ -8,12 +8,25 @@ pub(crate) mod codec;
 mod error;
 #[path = "runs/port.rs"]
 pub mod port;
+#[cfg(not(test))]
+#[path = "runs/production.rs"]
+mod production;
 #[path = "runs/query.rs"]
 mod query;
 #[path = "runs/request.rs"]
 mod request;
 #[path = "runs/shape.rs"]
 pub(crate) mod shape;
+#[path = "runs/store.rs"]
+pub(crate) mod store;
+
+#[cfg(not(test))]
+pub fn production_state(pool: sqlx::PgPool) -> RunsState {
+    RunsState {
+        access: Arc::new(production::ProductionAccess),
+        store: Arc::new(store::PgRunStore::new(pool)),
+    }
+}
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -87,7 +100,7 @@ fn run_response(view: &RunView) -> Response {
     (StatusCode::OK, Json(shape::run_json(view))).into_response()
 }
 
-async fn list_runs(State(state): State<RunsState>, call: Call) -> Result<Response, Failure> {
+async fn list_runs(State(state): State<RunsState>, mut call: Call) -> Result<Response, Failure> {
     let scope = call.admit(Capability::RunTools).await?;
     let query = query::parse_list_query(call.raw_query())?;
     let page = state
@@ -112,7 +125,7 @@ struct ResolveParams {
     selector: String,
 }
 
-async fn resolve_run(State(state): State<RunsState>, call: Call) -> Result<Response, Failure> {
+async fn resolve_run(State(state): State<RunsState>, mut call: Call) -> Result<Response, Failure> {
     let scope = call.admit(Capability::RunTools).await?;
     let params: ResolveParams = call.query()?;
     let selector = params.selector.trim();

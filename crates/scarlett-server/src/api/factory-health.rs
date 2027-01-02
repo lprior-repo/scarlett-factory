@@ -18,11 +18,8 @@ pub(crate) fn add_cors(origin: &HeaderMap, response: &mut HeaderMap) {
 }
 
 pub(super) fn get(request: &HeaderMap) -> Response {
-    let mut response = (
-        [(header::CONTENT_TYPE, "application/json")],
-        r#"{"success":true}"#,
-    )
-        .into_response();
+    let body = serde_json::json!({"success":true,"status":"ok","mode":"normal"}).to_string();
+    let mut response = ([(header::CONTENT_TYPE, "application/json")], body).into_response();
     add_cors(request, response.headers_mut());
     response
 }
@@ -38,7 +35,7 @@ pub(super) fn options(request: &HeaderMap) -> Response {
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
         HeaderValue::from_static(
-            "Content-Type,Authorization,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+            "Content-Type,Authorization,x-scarlett-client-type,x-scarlett-dev-playground,x-scarlett-project,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
         ),
     );
     headers.insert(

@@ -144,7 +144,7 @@ async fn lifecycle_item(
 
 async fn lifecycle(
     state: &RunsState,
-    call: Call,
+    mut call: Call,
     action: ArchiveAction,
 ) -> Result<Response, Failure> {
     let scope = call.admit(Capability::User).await?;
@@ -165,7 +165,7 @@ pub async fn unarchive(State(state): State<RunsState>, call: Call) -> Result<Res
     lifecycle(&state, call, ArchiveAction::Unarchive).await
 }
 
-pub async fn delete(State(state): State<RunsState>, call: Call) -> Result<Response, Failure> {
+pub async fn delete(State(state): State<RunsState>, mut call: Call) -> Result<Response, Failure> {
     let scope = call.admit(Capability::User).await?;
     let request: DeleteRequest = call.json().await?;
     let ids = validate(&request.run_ids)?;

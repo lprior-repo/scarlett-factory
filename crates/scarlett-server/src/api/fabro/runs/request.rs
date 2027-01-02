@@ -21,8 +21,8 @@ impl FromRequest<RunsState> for Call {
     type Rejection = ApiError;
 
     async fn from_request(request: Request, state: &RunsState) -> Result<Self, ApiError> {
+        let caller = state.access.authenticate(&request).await?;
         let (parts, body) = request.into_parts();
-        let caller = state.access.authenticate(&parts).await?;
         Ok(Self {
             caller,
             parts,
@@ -32,7 +32,7 @@ impl FromRequest<RunsState> for Call {
 }
 
 impl Call {
-    pub async fn admit(&self, capability: Capability) -> Result<Scope, ApiError> {
+    pub async fn admit(&mut self, capability: Capability) -> Result<Scope, ApiError> {
         admit(self.caller.as_ref(), &self.parts, capability).await
     }
 

@@ -129,10 +129,16 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_provider_accounts".to_owned(),
         "scarlett_agent_model_selections".to_owned(),
         "factory_manual_run_consents".to_owned(),
+        "scarlett_api_run_pull_requests".to_owned(),
+        "scarlett_mcp_tasks".to_owned(),
         "scarlett_api_runs".to_owned(),
         "scarlett_api_run_alias".to_owned(),
         "scarlett_api_run_records".to_owned(),
         "scarlett_api_credentials".to_owned(),
+        "scarlett_api_secrets".to_owned(),
+        "scarlett_api_variables".to_owned(),
+        "scarlett_api_environments".to_owned(),
+        "scarlett_api_mcp_servers".to_owned(),
     ]);
     base.sort_unstable();
     base
