@@ -1,5 +1,6 @@
 use axum::{
     Router,
+    middleware::from_fn,
     routing::{any, get, post},
 };
 
@@ -7,26 +8,7 @@ use super::*;
 
 pub(super) fn router() -> Router<Original> {
     Router::new()
-        .route(
-            "/api/agents/{agent_id}/model",
-            post(factory_scarlett_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/model/reset",
-            post(factory_scarlett_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/models/reorder",
-            post(factory_scarlett_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/models/{model_config_id}",
-            post(factory_scarlett_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/clone",
-            post(factory_scarlett_api_stored_agents::clone_agent),
-        )
+        .merge(scoped_router())
         .route(
             "/api/agents/{agent_id}/threads/{thread_id}/objective",
             any(factory_route_registry::fallback)
@@ -39,6 +21,46 @@ pub(super) fn router() -> Router<Original> {
             "/api/agents/{agent_id}/suspended-runs",
             get(agent_reads::suspended_runs),
         )
+        .route(
+            "/api/agents/{agent_id}/runs/{run_id}/abort",
+            post(agent_mutations::abort_run),
+        )
+        .route(
+            "/api/agents/{agent_id}/threads/abort",
+            post(agent_mutations::abort_thread),
+        )
+        .route(
+            "/api/agents/{agent_id}/threads/signals/cancel",
+            post(agent_mutations::cancel_signals),
+        )
+        .route(
+            "/api/agents/{agent_id}/observe",
+            post(factory_agent_lifecycle_routes::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/recover",
+            post(factory_agent_lifecycle_routes::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/network",
+            any(factory_scarlett_api_agent_generate::network::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/network/approval",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-network-tool-call",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-network-tool-call",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+}
+
+fn scoped_router() -> Router<Original> {
+    Router::new()
         .route("/browser/{agent_id}/stream", get(browser::stream))
         .route(
             "/api/agents/{agent_id}/browser/session",
@@ -50,50 +72,6 @@ pub(super) fn router() -> Router<Original> {
             post(browser::ticket),
         )
         .route(
-            "/api/agents/providers",
-            any(factory_scarlett_api_agents::list_agent_providers),
-        )
-        .route(
-            "/api/agents/{agent_id}/instructions/enhance",
-            any(factory_scarlett_api_agents::enhance_instructions),
-        )
-        .route(
-            "/api/agents/{agent_id}",
-            any(factory_scarlett_api_agents::get_agent),
-        )
-        .route(
-            "/api/agents/{agent_id}/plans/file",
-            any(factory_scarlett_api_agents::get_agent_plan),
-        )
-        .route(
-            "/api/agents/{agent_id}/skills/{skill_name}",
-            any(factory_scarlett_api_agents::get_agent_skill),
-        )
-        .route(
-            "/api/agents/{agent_id}/tools/{tool_id}",
-            any(factory_scarlett_api_agents::get_agent_tool),
-        )
-        .route(
-            "/api/agents/{agent_id}/tools/{tool_id}/execute",
-            any(factory_scarlett_api_agents::execute_agent_tool),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/listener",
-            any(factory_scarlett_api_agent_voice::get_listener),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/speakers",
-            any(factory_scarlett_api_agent_voice::get_speakers),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/speak",
-            any(factory_scarlett_api_agent_voice::speak),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/listen",
-            any(factory_scarlett_api_agent_voice::listen),
-        )
-        .route(
             "/api/agents/{agent_id}/generate",
             any(factory_scarlett_api_agent_generate::handle),
         )
@@ -102,12 +80,16 @@ pub(super) fn router() -> Router<Original> {
             post(factory_scarlett_api_agent_generate::handle),
         )
         .route(
-            "/api/agents/{agent_id}/observe",
-            post(factory_agent_lifecycle_routes::handle),
+            "/api/agents/{agent_id}/send-message",
+            post(factory_scarlett_api_agent_generate::handle),
         )
         .route(
-            "/api/agents/{agent_id}/recover",
-            post(factory_agent_lifecycle_routes::handle),
+            "/api/agents/{agent_id}/queue-message",
+            post(factory_scarlett_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/queue-signal",
+            post(factory_scarlett_api_agent_generate::handle),
         )
         .route(
             "/api/agents/{agent_id}/stream",
@@ -133,12 +115,7 @@ pub(super) fn router() -> Router<Original> {
             "/api/agents/{agent_id}/decline-tool-call-generate",
             post(factory_scarlett_api_agent_generate::approval::decide_native),
         )
-        .route(
-            "/api/agents/{agent_id}/network",
-            any(factory_scarlett_api_agent_generate::network::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/network/approval",
-            post(factory_scarlett_api_agent_generate::network::decide),
-        )
+        .route_layer(from_fn(
+            super::parity::mastra::stored_scope::StoredScope::resolve,
+        ))
 }

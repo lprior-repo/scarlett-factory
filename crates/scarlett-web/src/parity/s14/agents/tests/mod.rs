@@ -17,10 +17,43 @@ use super::{
     section::Section,
     session::{ProjectChange, Session, Viewing},
     skills::skill_files,
+    widgets::{Request, visible_result},
 };
 use crate::routes::Route;
 
 type Reply = Result<Value, Failure>;
+
+#[test]
+fn listing_rejects_the_previous_page_while_the_next_page_loads() {
+    let first = Request::new("one", Some("/prompts?page=0".into()));
+    let second = Request::new("one", Some("/prompts?page=1".into()));
+    let loaded = Some(Ok((first, json!({"promptBlocks": [{"id": "old"}]}))));
+    assert_eq!(visible_result(&loaded, &second), None);
+}
+
+#[test]
+fn listing_rejects_previous_project_and_provider_filter_results() {
+    let project = Request::new("one", Some("/tools".into()));
+    let other_project = Request::new("two", Some("/tools".into()));
+    let loaded = Some(Ok((project, json!({"tools": []}))));
+    assert_eq!(visible_result(&loaded, &other_project), None);
+
+    let search = Request::new("one", Some("/tools?search=old".into()));
+    let toolkit = Request::new("one", Some("/tools?toolkit=new".into()));
+    let loaded = Some(Err((search, Failure::http(503, &json!({"error": "old"})))));
+    assert_eq!(visible_result(&loaded, &toolkit), None);
+}
+
+#[test]
+fn listing_accepts_only_the_matching_request_result() {
+    let request = Request::new("one", Some("/tools".into()));
+    let loaded = Some(Ok((request.clone(), json!({"tools": [{"id": "new"}]}))));
+    assert_eq!(
+        visible_result(&loaded, &request),
+        Some(Ok(json!({"tools": [{"id": "new"}]})))
+    );
+    assert_eq!(visible_result(&None, &request), None);
+}
 
 struct Server<F> {
     reply: F,

@@ -5,20 +5,22 @@ use sqlx::PgPool;
 
 use super::{ProjectReads, browser, registry};
 use crate::units::{
-    factory_request_auth::{LOCAL_USER_ID, RequestAuth},
-    factory_scarlett_api_responses::compose,
+    factory_request_auth::RequestAuth, factory_scarlett_api_responses::compose,
+    parity::mastra::stored_scope::StoredScope,
 };
 
 pub(super) async fn project(
     storage: &ProjectReads,
+    scope: &StoredScope,
     id: &str,
     mut agent: Value,
     extensions: &Extensions,
     uri: &Uri,
     auth: Option<&RequestAuth>,
+    requested_project: Option<String>,
 ) -> Result<Value, sqlx::Error> {
-    let workspace = workspace(storage, &agent["workspace"], auth).await?;
-    let skills = skills(&storage.pool, &agent["skills"]).await?;
+    let workspace = workspace(storage, scope, &agent["workspace"], auth).await?;
+    let skills = skills(&storage.pool, scope, &agent["skills"]).await?;
     let mut result = json!({
         "name": agent["name"], "tools": tools(&agent["tools"]),
         "agents": agents(&agent["agents"]), "workflows": workflows(&agent["workflows"]),
@@ -70,6 +72,7 @@ pub(super) async fn project(
         &mut agent["instructions"],
         compose::Inputs {
             scope: compose::scope(extensions),
+            project: requested_project,
             body: None,
             query: uri.query(),
         },
@@ -290,7 +293,11 @@ fn string_array(value: &Value) -> bool {
         .is_some_and(|items| items.iter().all(Value::is_string))
 }
 
-async fn skills(pool: &PgPool, config: &Value) -> Result<Vec<Value>, sqlx::Error> {
+async fn skills(
+    pool: &PgPool,
+    scope: &StoredScope,
+    config: &Value,
+) -> Result<Vec<Value>, sqlx::Error> {
     if config.as_object().is_none_or(Map::is_empty) {
         return Ok(Vec::new());
     }
@@ -299,24 +306,29 @@ async fn skills(pool: &PgPool, config: &Value) -> Result<Vec<Value>, sqlx::Error
         SELECT jsonb_strip_nulls(jsonb_build_object('name',v.name,'path',v.name,
             'description',coalesce(a.config->>'description',v.description),'license',v.license))
         FROM jsonb_each($1::jsonb) AS a(id,config)
-        JOIN scarlett_skills s ON s.id=a.id
-        JOIN scarlett_skill_versions v ON v."skillId"=s.id AND v.id=coalesce(
+        JOIN scarlett_skills s ON s.id=a.id AND s.org_id=$3 AND s.project_id=$4::uuid
+        JOIN scarlett_skill_versions v ON v.org_id=s.org_id AND v.project_id=s.project_id
+            AND v."skillId"=s.id AND v.id=coalesce(
             nullif(a.config->>'pin',''),
             CASE WHEN a.config->>'strategy'='latest' THEN coalesce(s."activeVersionId",
-                (SELECT newest.id FROM scarlett_skill_versions newest WHERE newest."skillId"=s.id
+                (SELECT newest.id FROM scarlett_skill_versions newest WHERE newest.org_id=s.org_id
+                    AND newest.project_id=s.project_id AND newest."skillId"=s.id
                  ORDER BY newest."versionNumber" DESC LIMIT 1)) END)
         WHERE v.tree->'entries' ? 'SKILL.md'
             AND (s."authorId" IS NULL OR s."authorId"=$2 OR s.visibility='public')
         ORDER BY v.name,s.id"#,
     )
     .bind(config)
-    .bind(LOCAL_USER_ID)
+    .bind(scope.user_id())
+    .bind(scope.org_id())
+    .bind(scope.project_key())
     .fetch_all(pool)
     .await
 }
 
 async fn workspace(
     storage: &ProjectReads,
+    scope: &StoredScope,
     reference: &Value,
     auth: Option<&RequestAuth>,
 ) -> Result<Option<(String, Vec<String>)>, sqlx::Error> {
@@ -336,23 +348,27 @@ async fn workspace(
         return Ok(None);
     };
     let config: Option<Value> = sqlx::query_scalar(r#"SELECT to_jsonb(v) FROM scarlett_workspaces w
-        JOIN scarlett_workspace_versions v ON v."workspaceId"=w.id AND v.id=coalesce(w."activeVersionId",
-            (SELECT newest.id FROM scarlett_workspace_versions newest WHERE newest."workspaceId"=w.id
+        JOIN scarlett_workspace_versions v ON v.org_id=w.org_id AND v.project_id=w.project_id
+            AND v."workspaceId"=w.id AND v.id=coalesce(w."activeVersionId",
+            (SELECT newest.id FROM scarlett_workspace_versions newest WHERE newest.org_id=w.org_id
+                AND newest.project_id=w.project_id AND newest."workspaceId"=w.id
              ORDER BY newest."versionNumber" DESC LIMIT 1))
-        WHERE w.id=$1 AND (w."authorId" IS NULL OR w."authorId"=$2)"#)
-        .bind(id).bind(LOCAL_USER_ID).fetch_optional(&storage.pool).await?;
+        WHERE w.id=$1 AND w.org_id=$3 AND w.project_id=$4::uuid AND (w."authorId" IS NULL OR w."authorId"=$2)"#)
+        .bind(id).bind(scope.user_id()).bind(scope.org_id()).bind(scope.project_key()).fetch_optional(&storage.pool).await?;
     if let Some(config) = config {
         return Ok(Some((id.to_owned(), workspace_tools(&config))));
     }
     #[cfg(target_os = "linux")]
     if let Some(auth) = auth
-        && let Ok(Some(())) = crate::units::factory_scarlett_api_workspaces::registrations::read(
-            storage,
-            auth,
-            id,
-            |_| (),
-        )
-        .await
+        && let Ok(Some(())) =
+            crate::units::factory_scarlett_api_workspaces::registrations::read_scoped(
+                storage,
+                auth,
+                scope,
+                id,
+                |_| (),
+            )
+            .await
     {
         let native = registry()["agents"]["code-agent"]["workspaceTools"]
             .as_array()

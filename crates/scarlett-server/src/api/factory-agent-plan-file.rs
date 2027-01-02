@@ -1,4 +1,5 @@
 use super::{ProjectReads, Request, Response, StatusCode, Value, json, native_json, not_found};
+use crate::units::parity::mastra::stored_scope::StoredScope;
 
 fn valid_path(path: &str) -> bool {
     let artifacts_plan = path
@@ -6,7 +7,6 @@ fn valid_path(path: &str) -> bool {
         .is_some_and(|name| !name.contains('/'));
     let older_plan = path.starts_with(".legacycode/plans/");
     let scarlett_plan = path.starts_with(".scarlettcode/plans/");
-    // Plans already in a checkout keep the directory name an older server gave them.
     let earlier_plan = path.starts_with(".mastracode/plans/");
     (artifacts_plan || older_plan || scarlett_plan || earlier_plan)
         && path.ends_with(".md")
@@ -16,6 +16,7 @@ fn valid_path(path: &str) -> bool {
 
 pub(super) async fn read(
     storage: &ProjectReads,
+    scope: &StoredScope,
     agent: &Value,
     path: String,
     request: Request,
@@ -43,7 +44,7 @@ pub(super) async fn read(
         && workspace["type"] == "id"
         && let Some(id) = workspace["workspaceId"].as_str()
     {
-        return read_checkout(storage, id, path, request).await;
+        return read_checkout(storage, scope, id, path, request).await;
     }
     not_found("No workspace filesystem configured".to_owned(), &request)
 }
@@ -51,6 +52,7 @@ pub(super) async fn read(
 #[cfg(target_os = "linux")]
 async fn read_checkout(
     storage: &ProjectReads,
+    scope: &StoredScope,
     id: &str,
     path: String,
     request: Request,
@@ -80,7 +82,7 @@ async fn read_checkout(
             );
         }
     };
-    let result = registrations::read(storage, &auth, id, move |checkout| {
+    let result = registrations::read_scoped(storage, &auth, scope, id, move |checkout| {
         let bytes = checkout
             .resolve_path(&path)
             .and_then(|file| checkout.read_bounded(&file, 1_048_576));

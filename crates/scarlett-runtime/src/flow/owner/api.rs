@@ -10,7 +10,9 @@ pub use answer::answer_execution;
 pub use calculation::PreparedCalculation;
 pub use diagnostic::SourceDiagnostic;
 pub use restart::{Restarted, Stop, restart};
-pub use suspend::{Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions};
+pub use suspend::{
+    Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions,
+};
 
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -250,14 +252,15 @@ fn prepare_yaml(
         return Err(StartError::InvalidArguments);
     }
     if !results::safe(&context) {
-        return Err(StartError::Context(std::borrow::Cow::Borrowed("invalid flow start")));
+        return Err(StartError::Context(std::borrow::Cow::Borrowed(
+            "invalid flow start",
+        )));
     }
     let checked = checked_definition(source)
         .map_err(|error| StartError::Source(error.definition_message()))?;
     let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
         .map_err(|message| StartError::Context(message.into()))?;
-    let max_executions = max_executions_u32()
-        .map_err(|_| StartError::ContextTooLarge)?;
+    let max_executions = max_executions_u32().map_err(|_| StartError::ContextTooLarge)?;
     assert!(max_executions > 0);
     let input = encode(&Event::Started {
         context: Rc::new(context),
@@ -290,6 +293,29 @@ pub async fn begin_yaml(
     let (graph, input) = prepare_yaml(project, key, source, context)?;
     store::runs::begin_compiled(
         pool,
+        project,
+        key,
+        source,
+        &graph,
+        ENGINE_VERSION,
+        &input,
+        None,
+        requested,
+    )
+    .await
+}
+
+pub async fn begin_yaml_in(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+    requested: Option<store::runs::Requested>,
+) -> Result<store::runs::Accepted, store::runs::StartError> {
+    let (graph, input) = prepare_yaml(project, key, source, context)?;
+    store::runs::begin_compiled_in(
+        tx,
         project,
         key,
         source,
@@ -477,12 +503,7 @@ fn check_frame(
     }
 }
 
-fn check_totals(
-    logged: usize,
-    length: i64,
-    total: usize,
-    bytes: i64,
-) -> Result<(), sqlx::Error> {
+fn check_totals(logged: usize, length: i64, total: usize, bytes: i64) -> Result<(), sqlx::Error> {
     let records = usize::try_from(length).map_err(|_| invalid("incomplete flow history"))?;
     let size = usize::try_from(bytes).map_err(|_| invalid("incomplete flow history"))?;
     if logged == records && total == size {
@@ -512,7 +533,8 @@ fn check_first_record(log: &[Record], execution: i32) -> Result<(), sqlx::Error>
     Ok(())
 }
 
-type Frames<'a> = futures_util::stream::BoxStream<'a, Result<(i64, i32, Option<Vec<u8>>), sqlx::Error>>;
+type Frames<'a> =
+    futures_util::stream::BoxStream<'a, Result<(i64, i32, Option<Vec<u8>>), sqlx::Error>>;
 
 async fn collect_log(
     frames: &mut Frames<'_>,
@@ -549,16 +571,16 @@ async fn past_totals(
     execution: i32,
 ) -> Result<(i64, i64), sqlx::Error> {
     sqlx::query_as::<_, (i64, i64)>(
-            "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
+        "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
              FROM flow.record t JOIN flow.run r USING (run_id)
              WHERE r.run_id=$1 AND r.project_id=$2 AND t.execution=$3 AND t.execution<r.execution
              GROUP BY t.execution",
-        )
-        .bind(run)
-        .bind(project)
-        .bind(execution)
-        .fetch_one(pool)
-        .await
+    )
+    .bind(run)
+    .bind(project)
+    .bind(execution)
+    .fetch_one(pool)
+    .await
 }
 
 type LogHeader = (Vec<u8>, i32, i64, i64, String);
@@ -571,23 +593,23 @@ async fn log_header(
 ) -> Result<Option<LogHeader>, sqlx::Error> {
     let max_workflow_bytes = max_workflow_bytes_i32()?;
     let max_execution = max_execution_i32()?;
-        sqlx::query_as::<_, (Vec<u8>, i32, i64, i64, String)>(
-            "SELECT g.body, r.execution, r.next_seq, r.log_bytes, r.status
+    sqlx::query_as::<_, (Vec<u8>, i32, i64, i64, String)>(
+        "SELECT g.body, r.execution, r.next_seq, r.log_bytes, r.status
          FROM flow.run r
          JOIN flow.graph g ON g.digest = r.graph_digest AND sha256(g.body) = g.digest
          JOIN flow.shard s ON r.shard = s.shard AND s.engine_version = r.engine_version
          WHERE r.run_id = $1 AND r.project_id = $2 AND r.engine_version = $3
            AND (NOT $4 OR r.status = 'running') AND r.status <> 'halted'
            AND octet_length(g.body) <= $5 AND r.execution BETWEEN 0 AND $6",
-        )
-        .bind(run)
-        .bind(project)
-        .bind(ENGINE_VERSION)
-        .bind(running_only)
-        .bind(max_workflow_bytes)
-        .bind(max_execution - 1)
-        .fetch_optional(pool)
-        .await
+    )
+    .bind(run)
+    .bind(project)
+    .bind(ENGINE_VERSION)
+    .bind(running_only)
+    .bind(max_workflow_bytes)
+    .bind(max_execution - 1)
+    .fetch_optional(pool)
+    .await
 }
 
 pub(super) async fn read_log(

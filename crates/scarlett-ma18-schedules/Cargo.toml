@@ -1,0 +1,30 @@
+[package]
+name = "scarlett-ma18-schedules"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+publish = false
+
+[dependencies]
+async-trait = "0.1"
+async-stream = "0.3"
+axum = { version = "0.8", features = ["macros"] }
+jiff = { version = "0.2.46", features = ["serde"] }
+jiff-cron = "0.3"
+form_urlencoded = "1"
+futures-util = "0.3"
+http-body-util = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["json", "postgres", "runtime-tokio", "uuid"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-stream = "0.1"
+thiserror = "2"
+tower = { version = "0.5", features = ["util"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
+
+[lints.rust]
+unsafe_code = "forbid"

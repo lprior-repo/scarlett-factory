@@ -120,6 +120,7 @@ mod reserve_handoff;
 mod recovery_scenarios;
 mod residual_timer;
 mod retention;
+mod run_stream;
 mod scope_fence;
 mod scopes;
 mod shard;

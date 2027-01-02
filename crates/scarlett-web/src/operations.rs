@@ -206,13 +206,20 @@ struct CostEvidence {
     unit: Option<String>,
 }
 
-async fn load_observability_capabilities() -> Result<ObservabilityCapabilities, ApiError> {
-    api::get("/api/observability/capabilities").await
+async fn load_observability_capabilities(
+    project: &str,
+) -> Result<ObservabilityCapabilities, ApiError> {
+    api::get_project("/api/observability/capabilities", project).await
 }
 
-async fn load_model_usage(from: String, to: String) -> Result<UsageResponse, ApiError> {
-    api::post(
+async fn load_model_usage(
+    project: &str,
+    from: String,
+    to: String,
+) -> Result<UsageResponse, ApiError> {
+    api::post_project(
         "/api/observability/spans/aggregate",
+        project,
         &json!({
             "timeRange": {"from": from, "to": to},
             "groupBy": ["provider", "model"],
@@ -229,8 +236,8 @@ async fn load_model_usage(from: String, to: String) -> Result<UsageResponse, Api
     .await
 }
 
-async fn load_model_usage_state(from: String, to: String) -> ModelUsageState {
-    let capabilities = match load_observability_capabilities().await {
+async fn load_model_usage_state(project: &str, from: String, to: String) -> ModelUsageState {
+    let capabilities = match load_observability_capabilities(project).await {
         Ok(capabilities) => capabilities,
         Err(error) => return ModelUsageState::CapabilityUnavailable(error.to_string()),
     };
@@ -240,7 +247,7 @@ async fn load_model_usage_state(from: String, to: String) -> ModelUsageState {
     if !capabilities.span_aggregate_enabled() {
         return ModelUsageState::CapabilityUnknown;
     }
-    match load_model_usage(from, to).await {
+    match load_model_usage(project, from, to).await {
         Ok(response) => ModelUsageState::Enabled(response),
         Err(error) => ModelUsageState::AggregateUnavailable(error.to_string()),
     }
@@ -279,12 +286,14 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
     });
     let verification = use_resource(move || {
         let _refresh = refresh();
-        async move { verification::summary().await }
+        let project_id = project_id.clone();
+        async move { verification::summary(&project_id).await }
     });
     let usage = use_resource(use_reactive!(|range| {
         let _refresh = refresh();
+        let project_id = project_id.clone();
         let (from, to) = range.observability_bounds();
-        async move { load_model_usage_state(from, to).await }
+        async move { load_model_usage_state(&project_id, from, to).await }
     }));
     let refreshed = move |_| {
         refresh.with_mut(|value| *value = value.saturating_add(1));
