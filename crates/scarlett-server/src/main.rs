@@ -28,6 +28,7 @@ mod http1_front;
 mod http1_serve;
 mod model_router;
 mod run_engine;
+mod run_identity;
 mod studio_assets;
 #[path = "parity/mastra/vault.rs"]
 pub mod vault;
@@ -760,7 +761,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let engine_model = model_router
         .as_ref()
         .map(|router| (router.base_url(), "local".to_owned()));
-    let run_engine = run_engine::start(&pool, engine_model).await?;
+    let identity = Arc::new(
+        tokio::task::spawn_blocking(|| {
+            run_identity::RunIdentity::load(
+                run_engine::workspace_root()?,
+                run_engine::configured_machine(),
+            )
+        })
+        .await
+        .map_err(|error| std::io::Error::other(format!("run engine identity: {error}")))?
+        .map_err(|error| std::io::Error::other(format!("run engine identity: {error}")))?,
+    );
+    let run_engine = run_engine::start(&pool, Arc::clone(&identity), engine_model).await?;
     let router_failure = model_router.as_ref().map(|router| router.failure());
     let router_failure = async {
         match router_failure {
@@ -827,6 +839,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     let projects = units::ProjectReads {
         pool,
+        run_identity: Some(Arc::clone(&identity)),
         fleet_config: fleet_config.clone(),
         integrations,
         session_repository_registered: version_control_configured
@@ -975,6 +988,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::fabro::terminal::Terminals::new(stop.subscribe(), launch_environment::var("PATH"));
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
         .merge(fabro_access)
+        .layer(axum::Extension(Arc::clone(&identity)))
         .layer(axum::Extension(route_again_wake))
         .layer(axum::Extension(schedule_wake))
         .layer(axum::Extension(background_task_reads))

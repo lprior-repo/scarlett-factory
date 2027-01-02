@@ -1,6 +1,7 @@
 use std::num::NonZeroU8;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use scarlett_flow::engine::{Admission, Event};
@@ -14,7 +15,7 @@ use sqlx::PgPool;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::launch_environment;
+use crate::{launch_environment, run_identity::RunIdentity};
 
 const HEARTBEAT: Duration = Duration::from_secs(5);
 const IDLE: Duration = Duration::from_millis(250);
@@ -23,9 +24,7 @@ const DEFAULT_MODEL_COST_MICROUSD: i64 = 1_000;
 
 #[derive(Clone, Debug)]
 struct Settings {
-    owner: String,
-    machine: String,
-    root: PathBuf,
+    identity: Arc<RunIdentity>,
     jobs: u8,
     model_cost: i64,
     model: Option<(String, String)>,
@@ -48,35 +47,29 @@ fn number(name: &str, default: i64, min: i64, max: i64) -> Result<i64, String> {
 }
 
 fn enabled(read: impl Fn(&str) -> Option<String>) -> bool {
-    matches!(
+    !matches!(
         read("SCARLETT_RUN_ENGINE").as_deref().map(str::trim),
-        Some("1" | "true")
+        Some("0" | "false")
     )
 }
 
-fn settings(model: Option<(String, String)>) -> Result<Settings, String> {
-    let owner = read("SCARLETT_RUN_ENGINE_OWNER").unwrap_or_else(|| "scarlett-server".to_owned());
-    let host = std::env::var("HOSTNAME").unwrap_or_else(|_| "localhost".to_owned());
-    let machine = read("SCARLETT_RUN_ENGINE_MACHINE")
-        .unwrap_or_else(|| format!("{host}-{}", std::process::id()));
-    if owner.trim().is_empty()
-        || owner.len() > 256
-        || owner.chars().any(char::is_control)
-        || machine.trim().is_empty()
-        || machine.len() > 123
-        || machine.chars().any(char::is_control)
-    {
-        return Err("invalid run engine identity".into());
-    }
-    let root = match read("SCARLETT_RUN_WORKSPACE_ROOT") {
-        Some(path) => PathBuf::from(path),
+pub(crate) fn workspace_root() -> Result<PathBuf, std::io::Error> {
+    match read("SCARLETT_RUN_WORKSPACE_ROOT") {
+        Some(path) => Ok(PathBuf::from(path)),
         None => crate::catalog_environment::app_data_dir()
             .map(|path| path.join("flow-workspaces"))
-            .ok_or_else(|| "SCARLETT_RUN_WORKSPACE_ROOT needs a home directory".to_owned())?,
-    };
-    if !root.is_absolute() || root.components().count() >= 64 {
-        return Err("invalid run engine workspace root".into());
+            .ok_or_else(|| std::io::Error::other("SCARLETT_RUN_WORKSPACE_ROOT needs a home directory")),
     }
+}
+
+pub(crate) fn configured_machine() -> Option<String> {
+    read("SCARLETT_RUN_ENGINE_MACHINE")
+}
+
+fn settings(
+    identity: Arc<RunIdentity>,
+    model: Option<(String, String)>,
+) -> Result<Settings, String> {
     let jobs = number("SCARLETT_RUN_ENGINE_JOBS", 2, 1, 16)? as u8;
     let model_cost = number(
         "SCARLETT_RUN_MODEL_COST_MICROUSD",
@@ -85,9 +78,7 @@ fn settings(model: Option<(String, String)>) -> Result<Settings, String> {
         1_000_000_000,
     )?;
     Ok(Settings {
-        owner,
-        machine,
-        root,
+        identity,
         jobs,
         model_cost,
         model,
@@ -190,9 +181,9 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
     let spaces = Rc::new(
         Workspaces::new(
             pool.clone(),
-            settings.machine.clone(),
-            settings.owner.clone(),
-            settings.root.clone(),
+            settings.identity.machine.clone(),
+            settings.identity.process.clone(),
+            settings.identity.root.clone(),
             None,
         )
         .await
@@ -215,16 +206,16 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
     };
     let worker = Rc::new(Worker {
         pool: pool.clone(),
-        machine: settings.machine.clone(),
-        owner: settings.owner.clone(),
+        machine: settings.identity.machine.clone(),
+        owner: settings.identity.process.clone(),
         model,
         judge: None,
         publish: None,
     });
     let owner = Owner::new(
         pool.clone(),
-        settings.owner.clone(),
-        settings.machine.clone(),
+        settings.identity.process.clone(),
+        settings.identity.machine.clone(),
         policy,
     );
     let jobs = NonZeroU8::new(settings.jobs).ok_or("run engine jobs must be positive")?;
@@ -329,12 +320,14 @@ async fn worker_child(
 
 pub(crate) async fn start(
     pool: &PgPool,
+    identity: Arc<RunIdentity>,
     model: Option<(String, String)>,
 ) -> Result<Option<Engine>, std::io::Error> {
     if !enabled(read) {
+        eprintln!("durable run engine disabled; run creation is refused");
         return Ok(None);
     }
-    let settings = settings(model).map_err(std::io::Error::other)?;
+    let settings = settings(identity, model).map_err(std::io::Error::other)?;
     owner::install(pool)
         .await
         .map_err(|error| std::io::Error::other(format!("run engine install: {error}")))?;
@@ -350,6 +343,7 @@ pub(crate) async fn start(
             child.cancel();
         })
         .map_err(std::io::Error::other)?;
+    eprintln!("durable run engine started for {}", settings.identity.machine);
     Ok(Some(Engine {
         stop,
         thread: Some(thread),
