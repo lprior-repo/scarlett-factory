@@ -1,6 +1,6 @@
 use super::super::factory_scores_json::{JsObject, JsValue, Malformed, parse};
 use super::{
-    ENTITY_TYPES, EvalScope, PROJ_COLS, ScoreRow, internal_error, native_json, project_row,
+    ENTITY_TYPES, PROJ_COLS, ScoreRow, StoredScope, internal_error, native_json, project_row,
 };
 use axum::{
     body::to_bytes,
@@ -15,7 +15,7 @@ use sqlx::PgPool;
 
 const BODY_LIMIT: usize = 4_718_592;
 
-pub(super) async fn save(pool: &PgPool, scope: &EvalScope, request: Request) -> Response {
+pub(super) async fn save(pool: &PgPool, scope: &StoredScope, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let bytes = match to_bytes(body, BODY_LIMIT).await {
@@ -321,8 +321,8 @@ RETURNING 0::bigint AS total"#;
     let sql = format!("{sql_base}, {PROJ_COLS}");
     let row = sqlx::query_as::<_, ScoreRow>(&sql)
         .bind(&id)
-        .bind(&scope.user_id)
-        .bind(&scope.org_id)
+        .bind(&scope.user_id())
+        .bind(&scope.org_id())
         .bind(&scorer_id)
         .bind(&entity_id)
         .bind(&entity_type)
@@ -350,7 +350,7 @@ RETURNING 0::bigint AS total"#;
         .bind(&source)
         .bind(&resource_id)
         .bind(&thread_id)
-        .bind(&scope.project_id)
+        .bind(&scope.project_key())
         .bind(&batch_id)
         .bind(&dataset_id)
         .bind(&dataset_item_id)
@@ -362,7 +362,7 @@ RETURNING 0::bigint AS total"#;
         .await;
     match row {
         Ok(Some(row)) => {
-            let mut response = project_row(&row, &scope.org_id);
+            let mut response = project_row(&row, &scope.org_id());
             if let Some(value) = structured_output {
                 response.insert("structuredOutput".into(), json!(value));
             }

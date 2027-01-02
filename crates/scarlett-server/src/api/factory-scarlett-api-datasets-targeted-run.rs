@@ -19,7 +19,7 @@ pub(in super::super) async fn run_experiment_item(
     dataset_id: &str,
     experiment_id: &str,
     item_id: &str,
-    scope: &EvalScope,
+    scope: &StoredScope,
 ) -> Response {
     let headers = request.headers().clone();
     let scoring = request.extensions().get::<ScoringRuntime>().cloned();
@@ -27,8 +27,8 @@ pub(in super::super) async fn run_experiment_item(
         .as_ref()
         .filter(|runtime| runtime.enabled())
         .map(|_| RequestAuth {
-            user_id: scope.user_id.clone(),
-            org_id: scope.org_id.clone(),
+            user_id: scope.user_id().clone(),
+            org_id: scope.org_id().clone(),
         });
     let Some(RunOptions {
         attempt,

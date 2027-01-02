@@ -21,7 +21,7 @@ pub(super) async fn list_datasets(
     pool: &PgPool,
     headers: &HeaderMap,
     query: &str,
-    scope: &EvalScope,
+    scope: &StoredScope,
 ) -> Response {
     let (page, per_page) = page_window(query, 10);
     let per_page = per_page.min(MAX_PER_PAGE);
@@ -57,8 +57,8 @@ pub(super) async fn list_datasets(
         .bind(per_page)
         .bind(offset)
         .bind(dataset_ids_present)
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
         .fetch_one(pool)
         .await;
     match result {
@@ -93,7 +93,11 @@ pub(super) async fn dataset(pool: &PgPool, headers: &HeaderMap, id: &str) -> Res
     }
 }
 
-pub(super) async fn create_dataset(pool: &PgPool, request: Request, scope: &EvalScope) -> Response {
+pub(super) async fn create_dataset(
+    pool: &PgPool,
+    request: Request,
+    scope: &StoredScope,
+) -> Response {
     let (headers, value) = match parse_body(request).await {
         Ok(parsed) => parsed,
         Err(response) => return response,
@@ -137,7 +141,7 @@ pub(super) async fn create_dataset(pool: &PgPool, request: Request, scope: &Eval
         return native_json(StatusCode::BAD_REQUEST, json!({"error":message}), &headers);
     }
     let result = sqlx::query("INSERT INTO scarlett_datasets(id,name,description,metadata,\"inputSchema\",\"groundTruthSchema\",\"requestContextSchema\",\"targetType\",\"targetIds\",\"scorerIds\",\"organizationId\",\"projectId\",version,\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9::jsonb,$10,$11,0,now(),now()) RETURNING (SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb)")
-        .bind(value.get("name").and_then(Value::as_str)).bind(value.get("description").and_then(Value::as_str)).bind(json_field(&value,"metadata")).bind(json_field(&value,"inputSchema")).bind(json_field(&value,"groundTruthSchema")).bind(json_field(&value,"requestContextSchema")).bind(value.get("targetType").and_then(Value::as_str)).bind(json_field(&value,"targetIds")).bind(json_field(&value,"scorerIds")).bind(&scope.org_id).bind(&scope.project_id).fetch_one(pool).await;
+        .bind(value.get("name").and_then(Value::as_str)).bind(value.get("description").and_then(Value::as_str)).bind(json_field(&value,"metadata")).bind(json_field(&value,"inputSchema")).bind(json_field(&value,"groundTruthSchema")).bind(json_field(&value,"requestContextSchema")).bind(value.get("targetType").and_then(Value::as_str)).bind(json_field(&value,"targetIds")).bind(json_field(&value,"scorerIds")).bind(&scope.org_id()).bind(&scope.project_key()).fetch_one(pool).await;
     match result {
         Ok(row) => native_json(StatusCode::OK, row.get::<Value, _>(0), &headers),
         Err(_) => native_json(
@@ -324,7 +328,7 @@ pub(super) async fn delete_dataset(
     pool: &PgPool,
     headers: &HeaderMap,
     id: &str,
-    scope: &EvalScope,
+    scope: &StoredScope,
 ) -> Response {
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
@@ -340,8 +344,8 @@ pub(super) async fn delete_dataset(
         "SELECT 1 FROM scarlett_datasets WHERE id=$1 AND \"organizationId\"=$2 AND \"projectId\"=$3 FOR UPDATE",
     )
     .bind(id)
-    .bind(&scope.org_id)
-    .bind(&scope.project_id)
+    .bind(&scope.org_id())
+    .bind(&scope.project_key())
     .fetch_optional(&mut *transaction)
     .await
     {

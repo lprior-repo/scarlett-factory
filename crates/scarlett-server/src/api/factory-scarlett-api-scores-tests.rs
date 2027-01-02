@@ -23,7 +23,8 @@ mod stored_judge;
 mod stored_version_parent;
 
 #[tokio::test]
-async fn scorer_registry_lists_only_registered_and_agent_or_workflow_attached_stored_scorers() -> Result<(), Box<dyn Error>> {
+async fn scorer_registry_lists_only_registered_and_agent_or_workflow_attached_stored_scorers()
+-> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     sqlx::raw_sql(r#"
@@ -91,7 +92,8 @@ async fn scorer_registry_lists_only_registered_and_agent_or_workflow_attached_st
 }
 
 #[tokio::test]
-async fn scorer_registry_isolates_stored_definitions_and_workflow_ids_by_project() -> Result<(), Box<dyn Error>> {
+async fn scorer_registry_isolates_stored_definitions_and_workflow_ids_by_project()
+-> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     // Project A owns judge-a via wf-a; project B owns judge-b via wf-b.
@@ -132,24 +134,52 @@ async fn scorer_registry_isolates_stored_definitions_and_workflow_ids_by_project
     .execute(&pool)
     .await?;
 
-    let (status, body) = send_for_project(&router, Method::GET, "/api/scores/scorers", None, LOCAL_PROJECT_ID).await?;
+    let (status, body) = send_for_project(
+        &router,
+        Method::GET,
+        "/api/scores/scorers",
+        None,
+        LOCAL_PROJECT_ID,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["judge-a"]["workflowIds"], json!(["wf-a"]), "{body}");
     assert!(body.get("judge-b").is_none(), "{body}");
     assert!(body.get("judge-null").is_none(), "{body}");
     assert!(body.get("judge-other-org").is_none(), "{body}");
 
-    let (status, body) = send_for_project(&router, Method::GET, "/api/scores/scorers/judge-b", None, LOCAL_PROJECT_ID).await?;
+    let (status, body) = send_for_project(
+        &router,
+        Method::GET,
+        "/api/scores/scorers/judge-b",
+        None,
+        LOCAL_PROJECT_ID,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, Value::Null);
 
-    let (status, body) = send_for_project(&router, Method::GET, "/api/scores/scorers", None, OTHER_PROJECT_ID).await?;
+    let (status, body) = send_for_project(
+        &router,
+        Method::GET,
+        "/api/scores/scorers",
+        None,
+        OTHER_PROJECT_ID,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["judge-b"]["workflowIds"], json!(["wf-b"]), "{body}");
     assert!(body.get("judge-a").is_none(), "{body}");
     assert!(body.get("judge-null").is_none(), "{body}");
 
-    let (status, body) = send_for_project(&router, Method::GET, "/api/scores/scorers/judge-a", None, OTHER_PROJECT_ID).await?;
+    let (status, body) = send_for_project(
+        &router,
+        Method::GET,
+        "/api/scores/scorers/judge-a",
+        None,
+        OTHER_PROJECT_ID,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, Value::Null);
     Ok(())
@@ -453,8 +483,7 @@ async fn span_scores_list_only_the_header_project_for_shared_trace_and_span()
         (LOCAL_PROJECT_ID, "local-project-score"),
         (OTHER_PROJECT_ID, "other-project-score"),
     ] {
-        let (status, body) =
-            send_for_project(&router, Method::GET, uri, None, project_id).await?;
+        let (status, body) = send_for_project(&router, Method::GET, uri, None, project_id).await?;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["pagination"]["total"], json!(1), "{body}");
         let scores = body["scores"].as_array().ok_or("missing scores")?;

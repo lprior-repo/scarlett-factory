@@ -153,13 +153,55 @@ fn sampling_uses_a_stable_run_key_and_skips_unsupported_mechanisms() {
 
 #[test]
 fn judge_cache_key_is_deterministic_bounded_and_sensitive_to_rubric() {
-    let key_a = judge_cache_key("judge-1", "Score accuracy.", "org-1", "project-a", (0.0, 1.0));
-    let key_b = judge_cache_key("judge-1", "Score accuracy.", "org-1", "project-a", (0.0, 1.0));
-    let different_id = judge_cache_key("judge-2", "Score accuracy.", "org-1", "project-a", (0.0, 1.0));
-    let different_rubric = judge_cache_key("judge-1", "Score clarity.", "org-1", "project-a", (0.0, 1.0));
-    let different_range = judge_cache_key("judge-1", "Score accuracy.", "org-1", "project-a", (0.0, 10.0));
-    let different_project = judge_cache_key("judge-1", "Score accuracy.", "org-1", "project-b", (0.0, 1.0));
-    let different_org = judge_cache_key("judge-1", "Score accuracy.", "org-2", "project-a", (0.0, 1.0));
+    let key_a = judge_cache_key(
+        "judge-1",
+        "Score accuracy.",
+        "org-1",
+        "project-a",
+        (0.0, 1.0),
+    );
+    let key_b = judge_cache_key(
+        "judge-1",
+        "Score accuracy.",
+        "org-1",
+        "project-a",
+        (0.0, 1.0),
+    );
+    let different_id = judge_cache_key(
+        "judge-2",
+        "Score accuracy.",
+        "org-1",
+        "project-a",
+        (0.0, 1.0),
+    );
+    let different_rubric = judge_cache_key(
+        "judge-1",
+        "Score clarity.",
+        "org-1",
+        "project-a",
+        (0.0, 1.0),
+    );
+    let different_range = judge_cache_key(
+        "judge-1",
+        "Score accuracy.",
+        "org-1",
+        "project-a",
+        (0.0, 10.0),
+    );
+    let different_project = judge_cache_key(
+        "judge-1",
+        "Score accuracy.",
+        "org-1",
+        "project-b",
+        (0.0, 1.0),
+    );
+    let different_org = judge_cache_key(
+        "judge-1",
+        "Score accuracy.",
+        "org-2",
+        "project-a",
+        (0.0, 1.0),
+    );
 
     assert_eq!(key_a, key_b);
     assert_ne!(key_a, different_id);

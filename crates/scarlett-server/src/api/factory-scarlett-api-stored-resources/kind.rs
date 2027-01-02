@@ -8,6 +8,18 @@ pub(super) enum Kind {
 impl Kind {
     pub(super) const ALL: [Self; 3] = [Self::Mcp, Self::Prompt, Self::Scorer];
 
+    pub(super) const fn stored_resource(
+        self,
+    ) -> super::super::parity::mastra::stored_scope::StoredResource {
+        match self {
+            Self::Mcp => super::super::parity::mastra::stored_scope::StoredResource::McpClients,
+            Self::Prompt => {
+                super::super::parity::mastra::stored_scope::StoredResource::PromptBlocks
+            }
+            Self::Scorer => super::super::parity::mastra::stored_scope::StoredResource::Scorers,
+        }
+    }
+
     pub(super) fn from_path(path: &str) -> Option<(Self, &str)> {
         Self::ALL.into_iter().find_map(|kind| {
             path.strip_prefix(kind.root())

@@ -12,7 +12,6 @@ use uuid::Uuid;
 use crate::units::native_json;
 
 pub(crate) const PROJECT_REQUIRED: &str = "Select a project with X-Scarlett-Project.";
-const PROJECT_HEADER: &str = "x-scarlett-project";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StoredScope {
@@ -28,6 +27,9 @@ pub(crate) enum StoredResource {
     Agents,
     Skills,
     Workspaces,
+    McpClients,
+    PromptBlocks,
+    Scorers,
 }
 
 impl StoredResource {
@@ -36,11 +38,14 @@ impl StoredResource {
             Self::Agents => "stored-agents",
             Self::Skills => "stored-skills",
             Self::Workspaces => "stored-workspaces",
+            Self::McpClients => "stored-mcp-clients",
+            Self::PromptBlocks => "stored-prompt-blocks",
+            Self::Scorers => "stored-scorers",
         }
     }
 
     const fn has_visibility(self) -> bool {
-        !matches!(self, Self::Workspaces)
+        matches!(self, Self::Agents | Self::Skills)
     }
 }
 
@@ -112,27 +117,6 @@ impl StoredScope {
         if Self::of(request.extensions()).is_some() {
             return next.run(request).await;
         }
-        let headers = request.headers().clone();
-        let Some(value) = request.headers().get(PROJECT_HEADER) else {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error":PROJECT_REQUIRED}),
-                &headers,
-            );
-        };
-        let Ok(value) = value.to_str() else {
-            return project_not_found(&headers);
-        };
-        let Ok(project_id) = Uuid::parse_str(value) else {
-            return project_not_found(&headers);
-        };
-        let Ok(auth) = crate::units::factory_request_auth::resolve_request_auth(&request) else {
-            return native_json(
-                StatusCode::UNAUTHORIZED,
-                json!({"error":"unauthorized"}),
-                &headers,
-            );
-        };
         let pool = request
             .extensions()
             .get::<crate::units::ProjectReads>()
@@ -141,32 +125,21 @@ impl StoredScope {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal Server Error"}),
-                &headers,
+                request.headers(),
             );
         };
-        let project = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
-        )
-        .bind(&auth.org_id)
-        .bind(project_id)
-        .fetch_one(&pool)
-        .await;
-        match project {
-            Ok(true) => {
-                request
-                    .extensions_mut()
-                    .insert(Self::new(auth.org_id, project_id, auth.user_id));
+        match super::super::authorize_request(&pool, &request).await {
+            Ok((principal, scope)) => {
+                request.extensions_mut().insert(Self::new(
+                    scope.org_id(),
+                    scope.project_id(),
+                    principal.user_id(),
+                ));
+                request.extensions_mut().insert(scope);
+                request.extensions_mut().insert(principal);
                 next.run(request).await
             }
-            Ok(false) => project_not_found(&headers),
-            Err(error) => {
-                tracing::error!(%error, "project scope lookup failed");
-                native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Internal Server Error"}),
-                    &headers,
-                )
-            }
+            Err(error) => error.encode_mastra(),
         }
     }
 
@@ -289,7 +262,10 @@ impl AuthorFilter {
         let public = match resource {
             StoredResource::Agents => "(a.visibility='public' AND a.status='published')",
             StoredResource::Skills => "a.visibility='public'",
-            StoredResource::Workspaces => "FALSE",
+            StoredResource::Workspaces
+            | StoredResource::McpClients
+            | StoredResource::PromptBlocks
+            | StoredResource::Scorers => "FALSE",
         };
         match self {
             Self::Unrestricted => {}

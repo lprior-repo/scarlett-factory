@@ -528,8 +528,7 @@ async fn assert_lock_timeout(
 }
 
 #[tokio::test]
-async fn mounted_generate_scopes_judge_cache_and_scores_by_project()
--> Result<(), Box<dyn Error>> {
+async fn mounted_generate_scopes_judge_cache_and_scores_by_project() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     publish_judge(&router, &pool).await?;
@@ -568,10 +567,7 @@ async fn mounted_generate_scopes_judge_cache_and_scores_by_project()
     );
     assert_ne!(keys[0], keys[1]);
     drop(requests);
-    for (key, project_id) in keys
-        .iter()
-        .zip([LOCAL_PROJECT_ID, OTHER_PROJECT_ID])
-    {
+    for (key, project_id) in keys.iter().zip([LOCAL_PROJECT_ID, OTHER_PROJECT_ID]) {
         let stored_project: Option<String> =
             sqlx::query_scalar(r#"SELECT "projectId" FROM scarlett_scorers WHERE id = $1"#)
                 .bind(key)

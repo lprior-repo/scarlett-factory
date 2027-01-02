@@ -1,10 +1,8 @@
 use super::*;
 
-pub(in super::super) fn query_in_scope(query: &str, scope: &EvalScope) -> bool {
-    scope.admits(
-        query_value(query, "organizationId").as_deref(),
-        query_value(query, "projectId").as_deref(),
-    )
+pub(in super::super) fn query_in_scope(query: &str, scope: &StoredScope) -> bool {
+    query_value(query, "organizationId").is_none_or(|id| id == scope.org_id())
+        && query_value(query, "projectId").is_none_or(|id| id == scope.project_key())
 }
 
 pub(super) fn experiment_not_found(id: &str, headers: &HeaderMap) -> Response {
@@ -105,7 +103,7 @@ pub(in super::super) async fn get_dataset_experiment(
 
 pub(in super::super) async fn experiments(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     method: Method,
     path: &str,
     query: &str,
@@ -128,7 +126,7 @@ pub(in super::super) async fn experiments(
     }
 }
 
-async fn review_summary(pool: &PgPool, scope: &EvalScope, headers: &HeaderMap) -> Response {
+async fn review_summary(pool: &PgPool, scope: &StoredScope, headers: &HeaderMap) -> Response {
     let counts = sqlx::query_scalar::<_, Value>(
         r#"SELECT COALESCE(jsonb_agg(jsonb_build_object(
                'experimentId',"experimentId",'total',total,'needsReview',needs_review,
@@ -144,8 +142,8 @@ async fn review_summary(pool: &PgPool, scope: &EvalScope, headers: &HeaderMap) -
                GROUP BY r."experimentId"
            ) summary"#,
     )
-    .bind(&scope.org_id)
-    .bind(&scope.project_id)
+    .bind(&scope.org_id())
+    .bind(&scope.project_key())
     .fetch_one(pool)
     .await;
     match counts {
@@ -160,7 +158,7 @@ async fn review_summary(pool: &PgPool, scope: &EvalScope, headers: &HeaderMap) -
 
 async fn get_any_experiment(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     headers: &HeaderMap,
     id: &str,
     query: &str,
@@ -171,8 +169,8 @@ async fn get_any_experiment(
     );
     match sqlx::query_scalar::<_, Value>(&sql)
         .bind(id)
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
         .bind(query_in_scope(query, scope))
         .fetch_optional(pool)
         .await
@@ -189,7 +187,7 @@ async fn get_any_experiment(
 
 pub(in super::super) async fn list_experiments(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     headers: &HeaderMap,
     query: &str,
     dataset_id: Option<&str>,
@@ -242,8 +240,8 @@ pub(in super::super) async fn list_experiments(
         .bind(target_id)
         .bind(per_page)
         .bind(offset)
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
         .fetch_one(pool)
         .await;
     match result {

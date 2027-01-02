@@ -8,13 +8,12 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use super::super::{
-    factory_request_auth::resolve_request_auth,
     factory_scarlett_api_gate::DEFAULT_BODY_LIMIT,
-    factory_scarlett_eval_scope::EvalScope,
     factory_stored_judge_runtime::StoredJudgeConfig,
     hono_decode_component, native_json, observability_scope,
     observability_signal_delete::{self, Kind},
     observability_signal_write, observability_trace_delete, observability_trace_score,
+    parity::mastra::stored_scope::StoredScope,
 };
 use super::{QUERY_BODY_LIMIT, local_enabled, media};
 
@@ -46,7 +45,6 @@ impl<'a> Mutation<'a> {
     pub(super) async fn execute(self, pool: &PgPool, request: Request) -> Response {
         let local = local_enabled(&request);
         let evaluation = matches!(self, Self::DeleteTraces | Self::ScoreTraces);
-        let auth = resolve_request_auth(&request);
         let scope = if evaluation {
             None
         } else {
@@ -97,19 +95,9 @@ impl<'a> Mutation<'a> {
                 )
             }
             Self::DeleteTraces => {
-                let auth = match auth.clone() {
-                    Ok(auth) => auth,
-                    Err(_) => {
-                        return native_json(
-                            StatusCode::UNAUTHORIZED,
-                            json!({"error":"unauthorized"}),
-                            headers,
-                        );
-                    }
-                };
-                let scope = match EvalScope::resolve_owned(pool, auth, headers.clone()).await {
+                let scope = match StoredScope::require(&parts.extensions, headers) {
                     Ok(scope) => scope,
-                    Err(response) => return response,
+                    Err(response) => return *response,
                 };
                 (
                     observability_trace_delete::handle(pool, &scope, parsed, local).await,
@@ -117,19 +105,9 @@ impl<'a> Mutation<'a> {
                 )
             }
             Self::ScoreTraces => {
-                let auth = match auth.clone() {
-                    Ok(auth) => auth,
-                    Err(_) => {
-                        return native_json(
-                            StatusCode::UNAUTHORIZED,
-                            json!({"error":"unauthorized"}),
-                            headers,
-                        );
-                    }
-                };
-                let scope = match EvalScope::resolve_owned(pool, auth, headers.clone()).await {
+                let scope = match StoredScope::require(&parts.extensions, headers) {
                     Ok(scope) => scope,
-                    Err(response) => return response,
+                    Err(response) => return *response,
                 };
                 let config = parts
                     .extensions

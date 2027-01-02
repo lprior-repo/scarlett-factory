@@ -83,9 +83,10 @@ impl<'a> Selection<'a> {
         let output = body["response"]["uiMessages"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
-        if let (Some((config, scorers)), Some(project_id)) =
-            (self.judges.filter(|_| can_judge), self.project_id.as_deref())
-        {
+        if let (Some((config, scorers)), Some(project_id)) = (
+            self.judges.filter(|_| can_judge),
+            self.project_id.as_deref(),
+        ) {
             let run = CompletedRun {
                 auth,
                 project_id,

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+use super::super::parity::mastra::stored_scope::StoredScope;
 use super::super::parity::principal::{ApiPrincipal, PrincipalKind};
 use super::kind::Kind;
 use super::test_support::{OTHER_PROJECT, PROJECT, mount};
@@ -23,20 +24,25 @@ pub(super) struct Lab {
     pub(super) router: Router,
 }
 
-async fn foreign_raw(
+async fn scoped_raw(
     router: &Router,
     method: Method,
     path: &str,
+    org: &str,
+    user: &str,
     project: Uuid,
+    permissions: Option<Vec<String>>,
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
     let principal = ApiPrincipal::new(
-        "other-org",
-        "other-user",
+        org,
+        user,
         vec![project],
         Some(project),
         PrincipalKind::Local,
     );
+    let scope = StoredScope::new(org, project, user);
+    let scope = permissions.map_or(scope.clone(), |granted| scope.with_permissions(granted));
     let mut request = Request::builder()
         .method(method)
         .uri(path)
@@ -46,11 +52,32 @@ async fn foreign_raw(
         .header("x-scarlett-project", project.to_string())
         .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))?;
     request.extensions_mut().insert(principal);
+    request.extensions_mut().insert(scope);
     let response =
         tokio::time::timeout(Duration::from_secs(30), router.clone().oneshot(request)).await??;
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
     Ok((status, serde_json::from_slice(&bytes)?))
+}
+
+async fn foreign_raw(
+    router: &Router,
+    method: Method,
+    path: &str,
+    project: Uuid,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    scoped_raw(
+        router,
+        method,
+        path,
+        "other-org",
+        "other-user",
+        project,
+        None,
+        body,
+    )
+    .await
 }
 
 pub(super) async fn raw(
@@ -831,6 +858,92 @@ async fn long_lists_stream_every_row_in_order() -> TestResult {
             assert_eq!(ids(&page), expected[range], "{query}");
             assert_eq!(page["hasMore"], more, "{query}");
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn authorized_project_members_can_read_and_edit_scorers() -> TestResult {
+    let lab = Lab::start().await?;
+    let root = Kind::Scorer.root();
+    let item = format!("{root}/{ITEM}");
+    lab.ok(
+        Method::POST,
+        root,
+        Some(merged(
+            config(Kind::Scorer, "Shared", "First"),
+            &[json!({"id":ITEM})],
+        )),
+    )
+    .await?;
+    let project = Uuid::parse_str(PROJECT)?;
+    let permissions = vec![
+        "stored-scorers:read".to_owned(),
+        "stored-scorers:write".to_owned(),
+    ];
+    let (status, found) = scoped_raw(
+        &lab.router,
+        Method::GET,
+        &item,
+        "local",
+        "second-member",
+        project,
+        Some(permissions.clone()),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found["name"], "Shared");
+    let (status, updated) = scoped_raw(
+        &lab.router,
+        Method::PATCH,
+        &item,
+        "local",
+        "second-member",
+        project,
+        Some(permissions),
+        Some(config(Kind::Scorer, "Shared", "Second")),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["name"], "Shared");
+    assert_eq!(updated["description"], "Second");
+    Ok(())
+}
+
+#[tokio::test]
+async fn project_member_without_scorer_permission_is_refused() -> TestResult {
+    let lab = Lab::start().await?;
+    let root = Kind::Scorer.root();
+    lab.ok(
+        Method::POST,
+        root,
+        Some(merged(
+            config(Kind::Scorer, "Private", "First"),
+            &[json!({"id":ITEM})],
+        )),
+    )
+    .await?;
+    let project = Uuid::parse_str(PROJECT)?;
+    for (method, path) in [
+        (Method::GET, format!("{root}/{ITEM}")),
+        (Method::PATCH, format!("{root}/{ITEM}")),
+        (Method::DELETE, format!("{root}/{ITEM}")),
+    ] {
+        let body = (method == Method::PATCH).then(|| config(Kind::Scorer, "Private", "Second"));
+        let (status, answer) = scoped_raw(
+            &lab.router,
+            method.clone(),
+            &path,
+            "local",
+            "limited-member",
+            project,
+            Some(Vec::new()),
+            body,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {answer}");
+        assert_eq!(answer["error"], "Forbidden");
     }
     Ok(())
 }

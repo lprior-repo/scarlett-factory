@@ -949,20 +949,18 @@ async fn execute(
             .as_ref()
             .is_some_and(|selection| selection.requires_project_scope())
         {
-            match super::factory_scarlett_eval_scope::EvalScope::resolve_owned(
-                &storage.pool,
-                auth.clone(),
-                headers.clone(),
-            )
-            .await
-            {
+            match super::parity::mastra::stored_scope::StoredScope::require(
+                &parts.extensions,
+                &headers,
+            ) {
                 Ok(scope) => {
-                    scoring = scoring.map(|selection| selection.with_project_id(scope.project_id));
+                    scoring = scoring
+                        .map(|selection| selection.with_project_id(scope.project_key().to_owned()));
                 }
                 Err(response) => {
                     journal.settle("failed").await;
                     thread_guard.finish("failed");
-                    return response;
+                    return *response;
                 }
             }
         }

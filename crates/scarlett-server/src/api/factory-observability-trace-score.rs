@@ -4,8 +4,8 @@ use sqlx::PgPool;
 
 use super::{
     factory_request_auth::RequestAuth,
-    factory_scarlett_eval_scope::EvalScope,
     factory_stored_judge_runtime::{self, StoredJudgeConfig, TraceScoreTarget, TraceScorerError},
+    parity::mastra::stored_scope::StoredScope,
 };
 
 pub(super) const BODY_LIMIT: usize = 262_144;
@@ -20,15 +20,11 @@ mod validation;
 async fn resolve_scorer(
     pool: &PgPool,
     config: &StoredJudgeConfig,
-    scope: &EvalScope,
+    scope: &StoredScope,
     scorer_name: &str,
 ) -> Result<factory_stored_judge_runtime::TraceScorer, (StatusCode, Value)> {
-    let error = match factory_stored_judge_runtime::resolve_trace_scorer(
-        pool,
-        config,
-        scope,
-        scorer_name,
-    )
+    let error =
+        match factory_stored_judge_runtime::resolve_trace_scorer(pool, config, scope, scorer_name)
             .await
         {
             Ok(scorer) => return Ok(scorer),
@@ -58,12 +54,12 @@ pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
     local: bool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     config: &StoredJudgeConfig,
 ) -> Result<(StatusCode, Value), String> {
     let auth = RequestAuth {
-        user_id: scope.user_id.clone(),
-        org_id: scope.org_id.clone(),
+        user_id: scope.user_id().clone(),
+        org_id: scope.org_id().clone(),
     };
     if !local {
         return Ok((StatusCode::NOT_IMPLEMENTED, validation::unavailable()));
@@ -110,15 +106,10 @@ pub(super) async fn handle(
         "traceCount":count,
     });
     let pool = pool.clone();
-    let project_id = scope.project_id.clone();
+    let project_id = scope.project_key().clone();
     tokio::spawn(async move {
         factory_stored_judge_runtime::execute_trace_scoring(
-            pool,
-            scorer,
-            auth,
-            project_id,
-            targets,
-            permit,
+            pool, scorer, auth, project_id, targets, permit,
         )
         .await;
     });

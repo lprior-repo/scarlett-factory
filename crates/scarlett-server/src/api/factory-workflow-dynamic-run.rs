@@ -49,7 +49,7 @@ pub(in crate::units) struct Services<'a> {
     pub storage: &'a ProjectReads,
     pub extensions: &'a axum::http::Extensions,
     pub headers: &'a HeaderMap,
-    pub scope: super::factory_scarlett_eval_scope::EvalScope,
+    pub scope: super::parity::mastra::stored_scope::StoredScope,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -347,7 +347,7 @@ mod tests {
 
 pub(in crate::units) async fn lookup(
     storage: &ProjectReads,
-    scope: &super::factory_scarlett_eval_scope::EvalScope,
+    scope: &super::parity::mastra::stored_scope::StoredScope,
     id: &str,
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
@@ -356,8 +356,8 @@ pub(in crate::units) async fn lookup(
     }
     match factory_workflow_live_catalog::get_active_for_scope(
         &storage.pool,
-        &scope.org_id,
-        &scope.project_id,
+        &scope.org_id(),
+        &scope.project_key(),
         id,
     )
     .await
@@ -424,14 +424,12 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
         run_id,
     };
     let extensions = request.extensions().clone();
-    let scope = match super::super::factory_scarlett_eval_scope::EvalScope::resolve(
-        &storage.pool,
-        &request,
-    )
-    .await
-    {
+    let scope = match super::super::parity::mastra::stored_scope::StoredScope::require(
+        request.extensions(),
+        &headers,
+    ) {
         Ok(scope) => scope,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let services = Services {
         storage,

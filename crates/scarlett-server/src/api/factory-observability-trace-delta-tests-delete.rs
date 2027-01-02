@@ -97,7 +97,35 @@ async fn seed_cascade(pool: &PgPool) -> TestResult<()> {
                 .bind(kind).bind(id).bind(payload).execute(pool).await?;
         }
     }
+    for (id, trace, organization, user, project) in [
+        ("remove", "expire", "local", "local", PROJECT),
+        ("other-trace", "keep", "local", "local", PROJECT),
+        ("peer-org", "expire", "peer", "local", PROJECT),
+        ("peer-user", "expire", "local", "peer", PROJECT),
+        ("peer-project", "expire", "local", "local", OTHER_PROJECT),
+    ] {
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_scorers
+               (id,"runId","userId","organizationId","projectId","scorerId","entityId","traceId",entity,score,"createdAt")
+               VALUES ($1,'run',$2,$3,$4,'scorer','entity',$5,'{}',1.0,now())"#,
+        )
+        .bind(id)
+        .bind(user)
+        .bind(organization)
+        .bind(project)
+        .bind(trace)
+        .execute(pool)
+        .await?;
+    }
     Ok(())
+}
+
+async fn scorer_keys(pool: &PgPool) -> TestResult<Vec<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM public.scarlett_scorers ORDER BY id")
+            .fetch_all(pool)
+            .await?,
+    )
 }
 
 async fn span_keys(pool: &PgPool) -> TestResult<Vec<(String, String)>> {
@@ -157,8 +185,15 @@ async fn delete_cascades_only_visible_rows_and_captures_removal_once() -> TestRe
     let expected = KINDS
         .into_iter()
         .flat_map(|kind| {
-            ["no-trace", "other-trace", "peer-org", "peer-project", "peer-user", "unscoped"]
-                .map(|id| (kind, id))
+            [
+                "no-trace",
+                "other-trace",
+                "peer-org",
+                "peer-project",
+                "peer-user",
+                "unscoped",
+            ]
+            .map(|id| (kind, id))
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -169,6 +204,10 @@ async fn delete_cascades_only_visible_rows_and_captures_removal_once() -> TestRe
         expected
     );
     assert_eq!(change_counts(&fx.pool).await?, (1, 8));
+    assert_eq!(
+        scorer_keys(&fx.pool).await?,
+        ["other-trace", "peer-org", "peer-project", "peer-user"]
+    );
     let removed: (String, String) =
         sqlx::query_as("SELECT trace_id,span_id FROM public.scarlett_span_changes WHERE removed")
             .fetch_one(&fx.pool)
@@ -226,6 +265,7 @@ async fn delete_rolls_back_spans_signals_and_audit_when_storage_rejects_a_delete
     seed_cascade(&fx.pool).await?;
     let spans_before = span_keys(&fx.pool).await?;
     let events_before = event_keys(&fx.pool).await?;
+    let scorers_before = scorer_keys(&fx.pool).await?;
     let changes_before = change_counts(&fx.pool).await?;
     sqlx::raw_sql(
         r#"
@@ -235,6 +275,12 @@ async fn delete_rolls_back_spans_signals_and_audit_when_storage_rejects_a_delete
         CREATE TRIGGER reject_feedback_fixture BEFORE DELETE ON public.scarlett_observability_events
         FOR EACH ROW WHEN (OLD.kind = 'feedback' AND OLD.id = 'remove')
         EXECUTE FUNCTION public.reject_feedback_fixture();
+        CREATE FUNCTION public.reject_scorer_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'fixture rejects scorer delete'; END;
+        $$;
+        CREATE TRIGGER reject_scorer_fixture BEFORE DELETE ON public.scarlett_scorers
+        FOR EACH ROW WHEN (OLD.id = 'remove')
+        EXECUTE FUNCTION public.reject_scorer_fixture();
     "#,
     )
     .execute(&fx.pool)
@@ -250,6 +296,17 @@ async fn delete_rolls_back_spans_signals_and_audit_when_storage_rejects_a_delete
     assert_eq!(error, json!({"error":"Error deleting traces"}));
     assert_eq!(span_keys(&fx.pool).await?, spans_before);
     assert_eq!(event_keys(&fx.pool).await?, events_before);
+    assert_eq!(scorer_keys(&fx.pool).await?, scorers_before);
+    assert_eq!(change_counts(&fx.pool).await?, changes_before);
+    sqlx::raw_sql("DROP TRIGGER reject_feedback_fixture ON public.scarlett_observability_events")
+        .execute(&fx.pool)
+        .await?;
+    let response =
+        delete_request(&router, json!({"traceIds":["expire"]}).to_string(), None).await?;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(span_keys(&fx.pool).await?, spans_before);
+    assert_eq!(event_keys(&fx.pool).await?, events_before);
+    assert_eq!(scorer_keys(&fx.pool).await?, scorers_before);
     assert_eq!(change_counts(&fx.pool).await?, changes_before);
     Ok(())
 }
@@ -345,7 +402,10 @@ async fn delete_removes_only_the_requested_project() -> TestResult<()> {
                 format!("other-org-{kind}"),
                 json!({"traceId":"shared-trace","organizationId":"other-org","userId":"other-user","projectId":PROJECT}),
             ),
-            (format!("unscoped-{kind}"), json!({"traceId":"shared-trace"})),
+            (
+                format!("unscoped-{kind}"),
+                json!({"traceId":"shared-trace"}),
+            ),
         ] {
             sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload) VALUES ($1,$2,$3)")
                 .bind(kind)
@@ -431,7 +491,11 @@ async fn delete_requires_an_existing_project_without_mutating_storage() -> TestR
     let spans_before = span_keys(&fx.pool).await?;
     let events_before = event_keys(&fx.pool).await?;
     for (project, status, error) in [
-        (None, StatusCode::BAD_REQUEST, "Select a project with X-Scarlett-Project."),
+        (
+            None,
+            StatusCode::BAD_REQUEST,
+            "Select a project with X-Scarlett-Project.",
+        ),
         (
             Some("00000000-0000-4000-8000-000000000099"),
             StatusCode::NOT_FOUND,
@@ -451,7 +515,10 @@ async fn delete_requires_an_existing_project_without_mutating_storage() -> TestR
             .clone()
             .oneshot(builder.body(Body::from(json!({"traceIds":["expire"]}).to_string()))?)
             .await?;
-        assert_eq!(response_json(response, status).await?["error"], json!(error));
+        assert_eq!(
+            response_json(response, status).await?["error"],
+            json!(error)
+        );
     }
     assert_eq!(span_keys(&fx.pool).await?, spans_before);
     assert_eq!(event_keys(&fx.pool).await?, events_before);

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::factory_scarlett_api_stored_extra;
-use super::super::factory_scarlett_eval_scope::EvalScope;
+use super::super::parity::mastra::stored_scope::StoredScope;
 
 const FIELDS: [&str; 9] = [
     "id",
@@ -17,7 +17,11 @@ const FIELDS: [&str; 9] = [
     "schedule",
 ];
 
-pub(super) async fn execute(data: &Value, pool: &PgPool, scope: &EvalScope) -> (StatusCode, Value) {
+pub(super) async fn execute(
+    data: &Value,
+    pool: &PgPool,
+    scope: &StoredScope,
+) -> (StatusCode, Value) {
     let Some(definition) = data.as_object() else {
         return invalid("root", "Invalid input: expected object");
     };

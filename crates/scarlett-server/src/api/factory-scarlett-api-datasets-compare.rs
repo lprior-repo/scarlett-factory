@@ -16,7 +16,7 @@ struct Side {
 
 pub(in super::super) async fn compare_experiments(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     request: Request,
     dataset_id: &str,
 ) -> Response {
@@ -154,7 +154,7 @@ impl Comparison {
     async fn load(
         &self,
         pool: &PgPool,
-        scope: &EvalScope,
+        scope: &StoredScope,
         dataset_id: &str,
     ) -> Result<Option<Value>, sqlx::Error> {
         let mut transaction = pool.begin().await?;
@@ -167,8 +167,8 @@ impl Comparison {
         )
         .bind(dataset_id)
         .bind(&self.experiment_ids)
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
         .fetch_one(&mut *transaction)
         .await?;
         if usize::try_from(owned).ok() != Some(self.experiment_ids.len()) {
@@ -244,7 +244,7 @@ impl Comparison {
 impl Side {
     async fn load(
         connection: &mut sqlx::PgConnection,
-        scope: &EvalScope,
+        scope: &StoredScope,
         experiment_id: &str,
         item_ids: &mut Vec<String>,
         scorer_ids: &mut Vec<String>,
@@ -278,9 +278,9 @@ impl Side {
                ORDER BY s."scorerId",s."entityId""#,
         )
         .bind(experiment_id)
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
-        .bind(&scope.user_id)
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
+        .bind(&scope.user_id())
         .fetch_all(connection)
         .await?;
         let mut scores = ScoresByItem::new();

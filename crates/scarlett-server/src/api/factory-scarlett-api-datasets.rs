@@ -24,7 +24,7 @@ mod records;
 mod structured;
 #[path = "factory-scarlett-api-datasets-targeted-scoring.rs"]
 pub(super) mod targeted_scoring;
-use crate::units::factory_scarlett_eval_scope::EvalScope;
+use crate::units::parity::mastra::stored_scope::StoredScope;
 use analysis::*;
 use experiments::*;
 use item_writes::{add_item, batch_add_items};
@@ -169,15 +169,15 @@ fn reject_unknown_fields(value: &Value, allowed: &[&str], headers: &HeaderMap) -
 async fn dataset_in_scope(
     pool: &PgPool,
     dataset_id: &str,
-    scope: &EvalScope,
+    scope: &StoredScope,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS(SELECT 1 FROM scarlett_datasets
            WHERE id=$1 AND "organizationId"=$2 AND "projectId"=$3)"#,
     )
     .bind(dataset_id)
-    .bind(&scope.org_id)
-    .bind(&scope.project_id)
+    .bind(&scope.org_id())
+    .bind(&scope.project_key())
     .fetch_one(pool)
     .await
 }
@@ -369,9 +369,9 @@ pub(super) async fn handle(
     {
         return response;
     }
-    let scope = match EvalScope::resolve(&storage.pool, &request).await {
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
         Ok(scope) => scope,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     if path.starts_with("/api/experiments") {
         return experiments(
@@ -395,7 +395,7 @@ pub(super) async fn handle(
         if !query_in_scope(&query, &scope) {
             return dataset_not_found(request.headers());
         }
-        // Authorize the parent dataset against the authenticated EvalScope
+        // Authorize the parent dataset against the verified StoredScope
         // before any handler parses a body or mutates state. Out-of-scope
         // and missing datasets are indistinguishable (404); authorized
         // requests keep their handlers' validation status codes.

@@ -85,15 +85,15 @@ impl DatasetOwner {
 async fn lock_owner(
     tx: &mut Transaction<'_, Postgres>,
     dataset_id: &str,
-    scope: &EvalScope,
+    scope: &StoredScope,
 ) -> Result<DatasetOwner, WriteFailure> {
     let (organization_id, project_id) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
         r#"SELECT "organizationId","projectId" FROM scarlett_datasets
            WHERE id=$1 AND "organizationId"=$2 AND "projectId"=$3 FOR UPDATE"#,
     )
     .bind(dataset_id)
-    .bind(&scope.org_id)
-    .bind(&scope.project_id)
+    .bind(&scope.org_id())
+    .bind(&scope.project_key())
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(WriteFailure::MissingDataset)?;
@@ -151,7 +151,7 @@ pub(super) async fn add_item(
     pool: &PgPool,
     request: Request,
     dataset_id: &str,
-    scope: &EvalScope,
+    scope: &StoredScope,
 ) -> Response {
     let query_context = request
         .uri()
@@ -179,7 +179,7 @@ async fn write_single(
     dataset_id: &str,
     item: &Value,
     context: &Value,
-    scope: &EvalScope,
+    scope: &StoredScope,
 ) -> Result<String, WriteFailure> {
     let mut tx = pool.begin().await?;
     let owner = lock_owner(&mut tx, dataset_id, scope).await?;
@@ -230,7 +230,7 @@ pub(super) async fn batch_add_items(
     pool: &PgPool,
     request: Request,
     dataset_id: &str,
-    scope: &EvalScope,
+    scope: &StoredScope,
 ) -> Response {
     let (headers, value) = match parse_body(request).await {
         Ok(parsed) => parsed,

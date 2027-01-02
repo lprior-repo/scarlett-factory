@@ -31,7 +31,7 @@ enum Outcome {
 
 pub(in super::super) async fn published_experiment_pins(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     ids: &[&str],
 ) -> sqlx::Result<serde_json::Map<String, Value>> {
     let deadline = Instant::now() + TOTAL_BUDGET;
@@ -45,7 +45,14 @@ pub(in super::super) async fn published_experiment_pins(
         {
             if let Some(definition) = db
                 .run(async |conn| {
-                    resolve(conn, &scope.org_id, &scope.project_id, id, VersionSelection::ActiveOrPinned(None)).await
+                    resolve(
+                        conn,
+                        &scope.org_id(),
+                        &scope.project_key(),
+                        id,
+                        VersionSelection::ActiveOrPinned(None),
+                    )
+                    .await
                 })
                 .await?
             {
@@ -69,7 +76,7 @@ pub(in super::super) struct ExperimentJudges {
 
 pub(in super::super) async fn resolve_experiment_judges(
     connection: &mut PgConnection,
-    scope: &EvalScope,
+    scope: &StoredScope,
     references: &Value,
     pins: Option<&Value>,
 ) -> sqlx::Result<Option<ExperimentJudges>> {
@@ -92,8 +99,8 @@ pub(in super::super) async fn resolve_experiment_judges(
         };
         let definition = resolve(
             connection,
-            &scope.org_id,
-            &scope.project_id,
+            &scope.org_id(),
+            &scope.project_key(),
             reference,
             VersionSelection::ActiveOrPinned(pins),
         )

@@ -5,7 +5,7 @@ use super::*;
 
 pub(super) async fn list(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     headers: &HeaderMap,
     scorer_id: Option<&str>,
 ) -> Response {
@@ -23,7 +23,7 @@ pub(super) async fn list(
     native_json(StatusCode::OK, body, headers)
 }
 
-async fn load(pool: &PgPool, scope: &EvalScope) -> Result<Map<String, Value>, sqlx::Error> {
+async fn load(pool: &PgPool, scope: &StoredScope) -> Result<Map<String, Value>, sqlx::Error> {
     let mut scorers = serde_json::from_str::<Map<String, Value>>(SCORERS)
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
     let mut definitions = scorers.clone();
@@ -38,8 +38,8 @@ async fn load(pool: &PgPool, scope: &EvalScope) -> Result<Map<String, Value>, sq
              AND v.model->>'provider'<>'' AND v.model->>'name'<>''
            ORDER BY d.id"#,
     )
-    .bind(&scope.org_id)
-    .bind(&scope.project_id)
+    .bind(&scope.org_id())
+    .bind(&scope.project_key())
     .fetch_all(pool)
     .await?;
     for (id, name, description, instructions, model) in stored {
@@ -63,19 +63,13 @@ async fn load(pool: &PgPool, scope: &EvalScope) -> Result<Map<String, Value>, sq
         };
         let name = agent["name"].as_str().unwrap_or(id);
         for config in attached.values() {
-            attach(
-                &mut scorers,
-                &definitions,
-                config,
-                Some((id, name)),
-                None,
-            );
+            attach(&mut scorers, &definitions, config, Some((id, name)), None);
         }
     }
     for workflow in super::super::factory_workflow_live_catalog::list_active_for_scope(
         pool,
-        &scope.org_id,
-        &scope.project_id,
+        &scope.org_id(),
+        &scope.project_key(),
     )
     .await?
     {

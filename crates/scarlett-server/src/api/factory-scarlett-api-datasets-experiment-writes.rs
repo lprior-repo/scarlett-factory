@@ -37,7 +37,7 @@ fn experiment_patch_issues(value: &Value) -> Vec<Value> {
 
 pub(in super::super) async fn update_experiment(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     request: Request,
     dataset_id: &str,
     experiment_id: &str,
@@ -65,8 +65,8 @@ pub(in super::super) async fn update_experiment(
         )
         .bind(experiment_id)
         .bind(dataset_id)
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
         .fetch_optional(&mut *transaction)
         .await?;
         if exists.is_none() {
@@ -85,8 +85,8 @@ pub(in super::super) async fn update_experiment(
             .bind(value.get("name").and_then(Value::as_str))
             .bind(value.get("description").and_then(Value::as_str))
             .bind(json_field(&value, "metadata"))
-            .bind(&scope.org_id)
-            .bind(&scope.project_id)
+            .bind(&scope.org_id())
+            .bind(&scope.project_key())
             .execute(&mut *transaction).await?;
         transaction.commit().await?;
         Ok(Some(result.rows_affected() > 0))
@@ -119,7 +119,7 @@ enum DeleteTarget {
 
 async fn lock_experiment_for_delete(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    scope: &EvalScope,
+    scope: &StoredScope,
     dataset_id: Option<&str>,
     experiment_id: &str,
 ) -> sqlx::Result<DeleteTarget> {
@@ -129,8 +129,8 @@ async fn lock_experiment_for_delete(
              AND ($4::text IS NULL OR "datasetId"=$4)"#,
     )
     .bind(experiment_id)
-    .bind(&scope.org_id)
-    .bind(&scope.project_id)
+    .bind(&scope.org_id())
+    .bind(&scope.project_key())
     .bind(dataset_id)
     .fetch_optional(&mut **transaction)
     .await?;
@@ -170,7 +170,7 @@ async fn lock_experiment_for_delete(
 
 pub(in super::super) async fn delete_experiment(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     headers: &HeaderMap,
     dataset_id: Option<&str>,
     experiment_id: &str,
@@ -237,7 +237,7 @@ fn managed_conflict(headers: &HeaderMap) -> Response {
 
 pub(in super::super) async fn submit_result(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     request: Request,
     dataset_id: &str,
     experiment_id: &str,
@@ -272,8 +272,8 @@ pub(in super::super) async fn submit_result(
         )
         .bind(experiment_id)
         .bind(dataset_id)
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
         .fetch_optional(&mut *transaction)
         .await?;
         let Some((target_type, target_id, status, dataset_version, _, organization_id, project_id)) = experiment else {
@@ -346,9 +346,9 @@ pub(in super::super) async fn submit_result(
         let score_failures = match scores {
             Some(scores) => {
                 submitted_scores::SubmittedScores {
-                    user_id: &scope.user_id,
-                    org_id: &scope.org_id,
-                    project_id: Some(&scope.project_id),
+                    user_id: scope.user_id(),
+                    org_id: scope.org_id(),
+                    project_id: Some(scope.project_key()),
                     dataset_id,
                     experiment_id,
                     item_id,
@@ -479,7 +479,7 @@ fn result_json<'a>(body: &'a Value, field: &str, purged: bool) -> Option<Json<&'
 
 pub(in super::super) async fn finalize_experiment(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     headers: &HeaderMap,
     dataset_id: &str,
     experiment_id: &str,
@@ -495,8 +495,8 @@ pub(in super::super) async fn finalize_experiment(
         )
         .bind(experiment_id)
         .bind(dataset_id)
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
         .fetch_optional(&mut *transaction)
         .await?;
         if owned.is_none() {
@@ -515,8 +515,8 @@ pub(in super::super) async fn finalize_experiment(
         sqlx::query("WITH item_outcomes AS (SELECT \"itemId\",bool_or(error IS NULL) AS succeeded FROM scarlett_experiment_results WHERE \"experimentId\"=$1 GROUP BY \"itemId\"), counts AS (SELECT count(*) FILTER (WHERE succeeded)::integer AS succeeded,count(*) FILTER (WHERE NOT succeeded)::integer AS failed,count(*)::integer AS recorded FROM item_outcomes) UPDATE scarlett_experiments e SET status='completed',\"succeededCount\"=counts.succeeded,\"failedCount\"=counts.failed,\"skippedCount\"=GREATEST(0,e.\"totalItems\"-counts.recorded),\"completedAt\"=now() AT TIME ZONE 'UTC',\"completedAtZ\"=now(),\"updatedAt\"=now() AT TIME ZONE 'UTC',\"updatedAtZ\"=now() FROM counts WHERE e.id=$1 AND e.\"datasetId\"=$2 AND (e.\"organizationId\" IS NULL OR e.\"organizationId\"=$3) AND (e.\"projectId\" IS NULL OR e.\"projectId\"=$4) AND e.status NOT IN ('completed','failed')")
             .bind(experiment_id)
             .bind(dataset_id)
-            .bind(&scope.org_id)
-            .bind(&scope.project_id)
+            .bind(&scope.org_id())
+            .bind(&scope.project_key())
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await?;
@@ -541,7 +541,7 @@ pub(in super::super) async fn finalize_experiment(
 
 pub(in super::super) async fn update_experiment_result(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     request: Request,
     dataset_id: &str,
     experiment_id: &str,
@@ -557,8 +557,8 @@ pub(in super::super) async fn update_experiment_result(
     )
     .bind(experiment_id)
     .bind(dataset_id)
-    .bind(&scope.org_id)
-    .bind(&scope.project_id)
+    .bind(&scope.org_id())
+    .bind(&scope.project_key())
     .fetch_optional(pool)
     .await
     {
@@ -595,8 +595,8 @@ pub(in super::super) async fn update_experiment_result(
         dataset_id,
         experiment_id,
         result_id,
-        &scope.org_id,
-        &scope.project_id,
+        &scope.org_id(),
+        &scope.project_key(),
         &patch,
     )
     .await;

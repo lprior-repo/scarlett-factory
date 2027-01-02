@@ -59,8 +59,17 @@ async fn answer(
     if !local_mutation_request(&request) {
         return Err(Problem::Unauthorized);
     }
-    let requested = scope::Scope::requested(&request)?;
-    let scope = requested.verify(pool).await?;
+    let scope = scope::Scope::requested(&request)?;
+    let action = match request.method() {
+        &Method::GET => "read",
+        &Method::DELETE => "delete",
+        &Method::POST if request.uri().path().ends_with("/activate") => "publish",
+        _ => "write",
+    };
+    scope
+        .stored
+        .permit(kind.stored_resource(), action, request.headers())
+        .map_err(|response| Problem::Forbidden(*response))?;
     Call { pool, kind, scope }.dispatch(segments, request).await
 }
 

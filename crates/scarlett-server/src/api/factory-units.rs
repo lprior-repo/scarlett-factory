@@ -254,8 +254,6 @@ mod factory_scarlett_api_background_tasks;
 mod factory_scarlett_api_builder;
 #[path = "factory-scarlett-api-datasets.rs"]
 pub(crate) mod factory_scarlett_api_datasets;
-#[path = "factory-scarlett-eval-scope.rs"]
-mod factory_scarlett_eval_scope;
 pub(crate) use factory_scarlett_api_datasets::managed::ManagedDatasetRuntime;
 pub(crate) use factory_scarlett_api_datasets::targeted_scoring::ScoringRuntime;
 #[path = "factory-observability-trace-aggregate.rs"]
@@ -702,8 +700,30 @@ pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
         Original::Disabled,
         runtime,
     )
-    .layer(axum::Extension(
-        parity::mastra::stored_scope::test_support::scope(),
+    .layer(axum::middleware::from_fn(
+        async |mut request: axum::extract::Request, next: axum::middleware::Next| {
+            if parity::mastra::stored_scope::StoredScope::of(request.extensions()).is_none() {
+                let project = request
+                    .headers()
+                    .get("x-scarlett-project")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| uuid::Uuid::parse_str(value).ok());
+                let (org, user, project) = match project {
+                    Some(project) => ("local", "local", project),
+                    None => (
+                        parity::mastra::stored_scope::test_support::ORG,
+                        crate::units::factory_request_auth::LOCAL_USER_ID,
+                        parity::mastra::stored_scope::test_support::PROJECT,
+                    ),
+                };
+                request
+                    .extensions_mut()
+                    .insert(parity::mastra::stored_scope::StoredScope::new(
+                        org, project, user,
+                    ));
+            }
+            next.run(request).await
+        },
     ))
 }
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
@@ -764,8 +784,6 @@ pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 
 #[path = "factory-builtin-mcp.rs"]
 pub(crate) mod builtin_mcp;
-#[path = "factory-mcp-metadata.rs"]
-pub(crate) mod mcp_metadata;
 #[path = "fabro/sandboxes.rs"]
 pub(crate) mod fabro_sandboxes;
 #[path = "fabro/sandboxes-production.rs"]
@@ -773,6 +791,8 @@ pub(crate) mod fabro_sandboxes_production;
 #[cfg(test)]
 #[path = "fabro/sandboxes-tests.rs"]
 mod fabro_sandboxes_tests;
+#[path = "factory-mcp-metadata.rs"]
+pub(crate) mod mcp_metadata;
 
 #[derive(Clone)]
 pub struct ProjectReads {

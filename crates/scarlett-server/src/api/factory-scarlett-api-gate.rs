@@ -151,6 +151,13 @@ pub(crate) async fn authenticate_with_pool(
 ) -> Result<(), ApiError> {
     if !public && !host_global {
         let (principal, scope) = super::parity::authorize_request(pool, request).await?;
+        request
+            .extensions_mut()
+            .insert(super::parity::mastra::stored_scope::StoredScope::new(
+                scope.org_id(),
+                scope.project_id(),
+                principal.user_id(),
+            ));
         request.extensions_mut().insert(scope);
         request.extensions_mut().insert(principal);
         return Ok(());
@@ -424,9 +431,15 @@ mod tests {
             request
                 .extensions_mut()
                 .insert(super::ApiPrincipal::local(Vec::new(), None));
+            let project = super::ProjectScope::new("local", uuid::Uuid::nil());
             request
                 .extensions_mut()
-                .insert(super::ProjectScope::new("local", uuid::Uuid::nil()));
+                .insert(super::parity::mastra::stored_scope::StoredScope::new(
+                    project.org_id(),
+                    project.project_id(),
+                    "local",
+                ));
+            request.extensions_mut().insert(project);
         }
         request
     }

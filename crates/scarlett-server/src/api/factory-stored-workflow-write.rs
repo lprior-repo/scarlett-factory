@@ -1,5 +1,5 @@
+use super::parity::mastra::stored_scope::StoredScope;
 use super::{PgPool, StatusCode, Value, json};
-use super::factory_scarlett_eval_scope::EvalScope;
 
 fn err(status: StatusCode, message: impl Into<String>) -> (StatusCode, Value) {
     (status, json!({"error":message.into()}))
@@ -51,18 +51,18 @@ fn save_query<'q>(
 fn save_query_with_owner<'q>(
     definition: &'q Value,
     statement: &'static str,
-    scope: &'q EvalScope,
+    scope: &'q StoredScope,
 ) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
     save_query(definition, statement)
-        .bind(&scope.user_id)
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
+        .bind(&scope.user_id())
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
 }
 
 fn save_query_with_author<'q>(
     definition: &'q Value,
     statement: &'static str,
-    scope: &'q EvalScope,
+    scope: &'q StoredScope,
 ) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
     save_query_with_owner(definition, statement, scope)
 }
@@ -196,7 +196,7 @@ fn success(config: &Value) -> (StatusCode, Value) {
 
 pub(in crate::units) async fn save_workflow_definition_if_unchanged(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     config: &Value,
     expected: Option<&Value>,
 ) -> (StatusCode, Value) {
@@ -221,7 +221,7 @@ pub(in crate::units) async fn save_workflow_definition_if_unchanged(
 
 pub(in crate::units) async fn save_workflow_definition(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     config: &Value,
 ) -> (StatusCode, Value) {
     let order = match prepare(config, false) {
@@ -231,7 +231,10 @@ pub(in crate::units) async fn save_workflow_definition(
     match persist(pool, scope, ordered_definitions(config, order)).await {
         Ok(()) => {}
         Err(PersistError::Conflict) => {
-            return err(StatusCode::CONFLICT, "Workflow id belongs to another project");
+            return err(
+                StatusCode::CONFLICT,
+                "Workflow id belongs to another project",
+            );
         }
         Err(PersistError::Store(error)) => {
             tracing::error!(%error, "Workflow definition transaction failed");
@@ -248,7 +251,7 @@ enum GuardedSaveError {
 
 async fn persist_if_unchanged(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     definition: &Value,
     root_id: &str,
     expected: Option<&Value>,
@@ -261,8 +264,8 @@ async fn persist_if_unchanged(
         "SELECT to_jsonb(w), w.status FROM scarlett_workflow_definitions w WHERE w.id=$1 AND w.\"organizationId\"=$2 AND w.\"projectId\"=$3 FOR UPDATE",
     )
     .bind(root_id)
-    .bind(&scope.org_id)
-    .bind(&scope.project_id)
+    .bind(&scope.org_id())
+    .bind(&scope.project_key())
     .fetch_optional(&mut *tx)
     .await
     .map_err(GuardedSaveError::Store)?;
@@ -305,7 +308,7 @@ impl From<sqlx::Error> for PersistError {
 
 async fn persist<'a>(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     definitions: impl Iterator<Item = &'a Value>,
 ) -> Result<(), PersistError> {
     ensure_ownership_columns(pool).await?;

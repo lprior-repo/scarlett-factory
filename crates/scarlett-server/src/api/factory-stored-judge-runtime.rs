@@ -21,8 +21,8 @@ use tokio::{
 use uuid::{Builder, Uuid};
 
 use super::factory_request_auth::RequestAuth;
-use super::factory_scarlett_eval_scope::EvalScope;
 use super::factory_scarlett_api_agent_generate::{scoring::ScoringInput, valid_model_id};
+use super::parity::mastra::stored_scope::StoredScope;
 
 #[path = "factory-stored-judge-experiment.rs"]
 mod experiment;
@@ -291,14 +291,19 @@ async fn resolve(
     }))
 }
 
-fn tenancy_matches(org: &str, project: &str, definition_org: &str, definition_project: &str) -> bool {
+fn tenancy_matches(
+    org: &str,
+    project: &str,
+    definition_org: &str,
+    definition_project: &str,
+) -> bool {
     definition_org == org && definition_project == project
 }
 
 pub(super) async fn resolve_trace_scorer(
     pool: &PgPool,
     config: &StoredJudgeConfig,
-    scope: &EvalScope,
+    scope: &StoredScope,
     reference: &str,
 ) -> Result<TraceScorer, TraceScorerError> {
     let deadline = Instant::now() + TOTAL_BUDGET;
@@ -322,9 +327,9 @@ pub(super) async fn resolve_trace_scorer(
                  AND coalesce(octet_length(v."scoreRange"::text), 0) <= 1024
                LIMIT 1"#,
             )
-            .bind(&scope.org_id)
+            .bind(&scope.org_id())
             .bind(reference)
-            .bind(&scope.project_id)
+            .bind(&scope.project_key())
             .fetch_optional(connection)
             .await
         }),
@@ -377,14 +382,7 @@ pub(super) async fn execute_trace_scoring(
     _permit: tokio::sync::SemaphorePermit<'static>,
 ) {
     let deadline = Instant::now() + TOTAL_BUDGET;
-    let run = score_trace_targets(
-        &pool,
-        &scorer,
-        &auth,
-        &project_id,
-        targets,
-        deadline,
-    );
+    let run = score_trace_targets(&pool, &scorer, &auth, &project_id, targets, deadline);
     if timeout_at(deadline, run).await.is_err() {
         tracing::warn!("trace scoring budget expired; an in-flight score may have committed");
     }
@@ -777,8 +775,15 @@ async fn evaluate(
     range: (f64, f64),
 ) -> Result<(JudgeOutput, Option<Value>), &'static str> {
     let (min, max) = range;
-    let (body, cache_key) =
-        build_judge_request(model, judge_id, instructions, user, org_id, project_id, range)?;
+    let (body, cache_key) = build_judge_request(
+        model,
+        judge_id,
+        instructions,
+        user,
+        org_id,
+        project_id,
+        range,
+    )?;
     let response = gateway
         .client
         .post(gateway.endpoint.clone())
