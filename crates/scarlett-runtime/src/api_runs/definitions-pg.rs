@@ -294,7 +294,7 @@ pub(crate) async fn reconcile_scoped(
         "SELECT count(*) FROM public.scarlett_api_run_definitions d
          WHERE d.started_at IS NULL
            AND ($1::text IS NULL OR d.org = $1)
-           AND d.run_id !~* '^[0-9A-HJKMNP-TV-Z]{26}$'",
+           AND d.run_id !~* '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'",
     )
     .bind(org)
     .fetch_one(pool)
@@ -320,14 +320,14 @@ pub(crate) async fn reconcile_scoped(
                  WHERE d.started_at IS NULL
                    AND ($2::text IS NULL OR d.org = $2)
                    AND CASE
-                       WHEN d.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+                       WHEN d.run_id ~* '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
                        THEN public.scarlett_api_run_admission_ulid_uuid(d.run_id)
                    END IS NOT NULL
                    AND EXISTS (
                        SELECT 1 FROM public.scarlett_api_runs n
                        WHERE n.org = d.org AND n.project_id = d.project_id::text
                          AND n.run_id = CASE
-                             WHEN d.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+                             WHEN d.run_id ~* '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
                              THEN public.scarlett_api_run_admission_ulid_uuid(d.run_id)
                          END
                    )
@@ -343,7 +343,7 @@ pub(crate) async fn reconcile_scoped(
                  WHERE d.org = c.org AND d.project_id = c.project_id AND d.run_id = c.run_id
                    AND n.org = d.org AND n.project_id = d.project_id::text
                    AND n.run_id = CASE
-                       WHEN c.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+                       WHEN c.run_id ~* '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
                        THEN public.scarlett_api_run_admission_ulid_uuid(c.run_id)
                    END
                  RETURNING d.run_id,
@@ -370,14 +370,14 @@ pub(crate) async fn reconcile_scoped(
                    AND d.created_at < now() - interval '1 hour'
                    AND ($2::text IS NULL OR d.org = $2)
                    AND CASE
-                       WHEN d.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+                       WHEN d.run_id ~* '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
                        THEN public.scarlett_api_run_admission_ulid_uuid(d.run_id)
                    END IS NOT NULL
                    AND NOT EXISTS (
                        SELECT 1 FROM public.scarlett_api_runs n
                        WHERE n.org = d.org AND n.project_id = d.project_id::text
                          AND n.run_id = CASE
-                             WHEN d.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+                             WHEN d.run_id ~* '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
                              THEN public.scarlett_api_run_admission_ulid_uuid(d.run_id)
                          END
                    )

@@ -140,3 +140,150 @@ async fn workflow_backfill_skips_malformed_id_between_valid_rows() {
     assert!(!started);
     assert_eq!(digest.as_deref(), Some(malformed_digest.as_slice()));
 }
+fn aliased_id(id: Ulid) -> String {
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let text = id.to_string();
+    let first = text.as_bytes()[0];
+    let value = ALPHABET.iter().position(|symbol| *symbol == first).unwrap();
+    let alias = if value + 8 < ALPHABET.len() {
+        value + 8
+    } else {
+        value - 8
+    };
+    assert_ne!(alias, value);
+    assert_eq!(alias % 8, value % 8);
+    format!("{}{}", ALPHABET[alias] as char, &text[1..])
+}
+
+async fn remove_definition(pool: &PgPool, project: &ProjectScope, run_id: Ulid) {
+    sqlx::query(
+        "DELETE FROM public.scarlett_api_run_definitions
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(project.org())
+    .bind(project.project())
+    .bind(run_id.to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn native_run_count(pool: &PgPool, project: &ProjectScope, run_id: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_api_runs
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(project.org())
+    .bind(project.project().to_string())
+    .bind(run_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn overflowing_first_character_is_never_linked_or_deleted() {
+    let pool = pool().await;
+    let org = format!("reconcile-overflow-{}", Uuid::new_v4());
+    let project = ProjectScope::new(org.as_str(), Uuid::new_v4());
+    let stored = version(&pool, &project).await;
+
+    let (twin, twin_request, _) = pending_definition(&stored, "Twin native run");
+    store_interrupted(&pool, &project, &twin, &twin_request, &twin_request).await;
+    remove_definition(&pool, &project, twin.run_id).await;
+    let twin_uuid = super::super::ulid_to_uuid(twin.run_id.0);
+    let aliased_twin = aliased_id(twin.run_id);
+
+    let (damaged, damaged_request, damaged_digest) =
+        pending_definition(&stored, "Damaged twin alias");
+    store_pending(&pool, &project, &damaged, &damaged_request).await;
+    rename_definition(&pool, &project, damaged.run_id, &aliased_twin).await;
+
+    let (orphan, orphan_request, orphan_digest) = pending_definition(&stored, "Damaged orphan");
+    store_pending(&pool, &project, &orphan, &orphan_request).await;
+    let aliased_orphan = aliased_id(orphan.run_id);
+    rename_definition(&pool, &project, orphan.run_id, &aliased_orphan).await;
+
+    for run_id in [&aliased_twin, &aliased_orphan] {
+        age_definition(&pool, &project, run_id, "2 hours").await;
+    }
+
+    let resolved = super::super::definitions_pg::reconcile_scoped(&pool, Some(org.as_str()))
+        .await
+        .unwrap();
+    assert_eq!(resolved, 0);
+
+    for (run_id, digest) in [
+        (&aliased_twin, &damaged_digest),
+        (&aliased_orphan, &orphan_digest),
+    ] {
+        let (native_id, started, stored_digest) =
+            raw_definition_row(&pool, &project, run_id).await.unwrap();
+        assert_eq!(native_id, None);
+        assert!(!started);
+        assert_eq!(stored_digest.as_deref(), Some(digest.as_slice()));
+    }
+    assert_eq!(native_run_count(&pool, &project, twin_uuid).await, 1);
+    assert_eq!(
+        super::super::definitions_pg::reconcile_scoped(&pool, Some(org.as_str()))
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn backfill_ignores_overflowing_first_character_ids() {
+    let pool = pool().await;
+    let org = format!("backfill-overflow-{}", Uuid::new_v4());
+    let project = ProjectScope::new(org.as_str(), Uuid::new_v4());
+    let stored = version(&pool, &project).await;
+
+    let (twin, twin_request, _) = pending_definition(&stored, "Twin native run");
+    store_interrupted(&pool, &project, &twin, &twin_request, &twin_request).await;
+    let twin_uuid = super::super::ulid_to_uuid(twin.run_id.0);
+    let aliased_twin = aliased_id(twin.run_id);
+
+    let (damaged, damaged_request, damaged_digest) =
+        pending_definition(&stored, "Damaged twin alias");
+    store_interrupted(
+        &pool,
+        &project,
+        &damaged,
+        &damaged_request,
+        &damaged_request,
+    )
+    .await;
+    rename_definition(&pool, &project, damaged.run_id, &aliased_twin).await;
+
+    let (orphan, orphan_request, orphan_digest) = pending_definition(&stored, "Damaged orphan");
+    store_interrupted(&pool, &project, &orphan, &orphan_request, &orphan_request).await;
+    let aliased_orphan = aliased_id(orphan.run_id);
+    rename_definition(&pool, &project, orphan.run_id, &aliased_orphan).await;
+
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0120-api-workflow-versions.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (twin_native, twin_started, _) =
+        raw_definition_row(&pool, &project, &twin.run_id.to_string())
+            .await
+            .unwrap();
+    assert_eq!(twin_native, Some(twin_uuid));
+    assert!(twin_started);
+
+    for (run_id, digest) in [
+        (&aliased_twin, &damaged_digest),
+        (&aliased_orphan, &orphan_digest),
+    ] {
+        let (native_id, started, stored_digest) =
+            raw_definition_row(&pool, &project, run_id).await.unwrap();
+        assert_eq!(native_id, None);
+        assert!(!started);
+        assert_eq!(stored_digest.as_deref(), Some(digest.as_slice()));
+    }
+    assert_eq!(native_run_count(&pool, &project, twin_uuid).await, 1);
+}

@@ -110,7 +110,7 @@ BEGIN
     SELECT count(*) INTO malformed
     FROM public.scarlett_api_run_definitions d
     WHERE d.native_run_id IS NULL
-      AND d.run_id !~* '^[0-9A-HJKMNP-TV-Z]{26}$';
+      AND d.run_id !~* '^[0-7][0-9A-HJKMNP-TV-Z]{25}$';
     IF malformed > 0 THEN
         RAISE WARNING 'skipping % malformed API run definition id(s) during workflow-version backfill', malformed;
     END IF;
@@ -123,11 +123,11 @@ FROM public.scarlett_api_runs n
 WHERE n.org = d.org AND n.project_id = d.project_id::text
   AND d.native_run_id IS NULL
   AND CASE
-      WHEN d.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+      WHEN d.run_id ~* '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
       THEN public.scarlett_api_run_definition_ulid_uuid(d.run_id)
   END IS NOT NULL
   AND n.run_id = CASE
-      WHEN d.run_id ~* '^[0-9A-HJKMNP-TV-Z]{26}$'
+      WHEN d.run_id ~* '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
       THEN public.scarlett_api_run_definition_ulid_uuid(d.run_id)
   END;
 
