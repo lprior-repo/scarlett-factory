@@ -106,6 +106,9 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
         return super::factory_scarlett_api_gate::handle(request, next).await;
     }
+    if factory_request_gate::rejects_remote_loopback_impersonation(&request) {
+        return unauthorized(request.headers());
+    }
     if request.method() == Method::QUERY
         && let Some(denial) = factory_request_gate::board_query(&mut request)
     {
@@ -304,7 +307,7 @@ fn loopback_get_project_id(
     if request.method() != Method::GET {
         return Err(factory_request_gate::not_found(request));
     }
-    if !plain_loopback_request(request) && !factory_request_gate::browser_read(request) {
+    if !plain_loopback_request(request) {
         return Err(unauthorized(request.headers()));
     }
     path.map(|Path(id)| id).map_err(|_| {
@@ -1040,8 +1043,8 @@ pub(super) fn router_with_provider_registry(
         ))
         .layer(from_fn(super::parity::dispatch))
         .fallback(factory_route_registry::fallback)
-        .layer(Extension(projects))
         .layer(from_fn(request_gate))
+        .layer(Extension(projects))
         .layer(from_fn(super::parity::outside_api_dispatch))
         .with_state::<()>(original);
     let routes = if let Some(base) = skills_base {

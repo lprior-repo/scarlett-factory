@@ -1,6 +1,6 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -8,7 +8,7 @@ use super::error::ApiError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PageCursor {
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub id: Uuid,
 }
 
@@ -45,6 +45,12 @@ impl PageRequest {
         }
         let cursor = cursor.map(PageCursor::decode).transpose()?;
         Ok(Self { limit, cursor })
+    }
+
+    pub fn fetch_limit(self) -> Result<usize, ApiError> {
+        self.limit
+            .checked_add(1)
+            .ok_or_else(|| ApiError::bad_request("Invalid page limit"))
     }
 
     pub fn keyset_predicate(self) -> &'static str {
@@ -100,7 +106,8 @@ mod tests {
     #[test]
     fn cursor_round_trip_and_tamper_rejection() {
         let cursor = PageCursor {
-            created_at: DateTime::from_timestamp(1_700_000_000, 123).unwrap_or_else(|| panic!("timestamp")),
+            created_at: Timestamp::new(1_700_000_000, 123)
+                .unwrap_or_else(|error| panic!("timestamp: {error}")),
             id: Uuid::nil(),
         };
         assert_eq!(PageCursor::decode(&cursor.encode()).ok(), Some(cursor));
@@ -112,7 +119,8 @@ mod tests {
     fn page_is_bounded_and_exposes_only_a_continuation_when_needed() {
         let rows = vec![1, 2, 3];
         let cursor = |value: &i32| PageCursor {
-            created_at: DateTime::from_timestamp(*value as i64, 0).unwrap_or_else(|| panic!("timestamp")),
+            created_at: Timestamp::from_second(i64::from(*value))
+                .unwrap_or_else(|error| panic!("timestamp: {error}")),
             id: Uuid::nil(),
         };
         let page = Page::from_rows(rows, 2, cursor);
@@ -122,5 +130,18 @@ mod tests {
         assert_eq!(page.fabro_meta(Some(3))["total"], 3);
         assert!(PageRequest::new(0, None, 100).is_err());
         assert!(PageRequest::new(101, None, 100).is_err());
+        assert!(
+            PageRequest::new(usize::MAX, None, usize::MAX)
+                .unwrap()
+                .fetch_limit()
+                .is_err()
+        );
+        assert_eq!(
+            PageRequest::new(10, None, 100)
+                .unwrap()
+                .fetch_limit()
+                .unwrap(),
+            11
+        );
     }
 }

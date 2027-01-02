@@ -224,6 +224,19 @@ async fn assert_new_rows_work(connection: &mut PgConnection) -> TestResult {
     Ok(())
 }
 
+async fn assert_agent_run_tools_column(connection: &mut PgConnection) -> TestResult {
+    let installed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns \
+         WHERE table_schema = 'public' AND table_name = 'scarlett_api_credentials' \
+         AND column_name = 'sandbox_inventory' AND data_type = 'boolean' \
+         AND is_nullable = 'NO' AND column_default = 'false')",
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    assert!(installed);
+    Ok(())
+}
+
 async fn assert_same_schema_as_fresh(
     server: &mut Server,
     upgraded: &mut PgConnection,
@@ -232,6 +245,7 @@ async fn assert_same_schema_as_fresh(
     ensure_public_schema(&mut fresh).await?;
     let wanted = catalog(&mut fresh).await?;
     let actual = catalog(upgraded).await?;
+    assert_agent_run_tools_column(upgraded).await?;
     let missing: Vec<_> = wanted.difference(&actual).collect();
     assert!(
         missing.is_empty(),
@@ -242,6 +256,62 @@ async fn assert_same_schema_as_fresh(
         .filter(|fact| fact.contains("mastra"))
         .collect();
     assert!(old.is_empty(), "old names left after the upgrade: {old:#?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn existing_credentials_gain_and_keep_agent_run_tool_capability() -> TestResult {
+    let mut server = Server::start().await?;
+    let mut db = server.database("agent_run_tools").await?;
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::Created { altered: 0 }
+    );
+    assert_agent_run_tools_column(&mut db).await?;
+    run(
+        &mut db,
+        "ALTER TABLE scarlett_api_credentials DROP COLUMN sandbox_inventory;
+         INSERT INTO scarlett_api_credentials
+             (id, token_hash, kind, org_id, user_id, project_ids, run_id, expires_at, created_at)
+         VALUES
+             ('00000000-0000-4000-8000-000000000430', decode(repeat('11', 32), 'hex'),
+              'worker', 'org', 'user', ARRAY['00000000-0000-4000-8000-000000000431']::uuid[],
+              '00000000-0000-4000-8000-000000000432', now() + interval '1 hour', now())",
+    )
+    .await?;
+
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    assert_agent_run_tools_column(&mut db).await?;
+    let granted: bool = sqlx::query_scalar(
+        "SELECT sandbox_inventory FROM scarlett_api_credentials \
+         WHERE id = '00000000-0000-4000-8000-000000000430'",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert!(!granted);
+
+    run(
+        &mut db,
+        "UPDATE scarlett_api_credentials SET sandbox_inventory = true \
+         WHERE id = '00000000-0000-4000-8000-000000000430'",
+    )
+    .await?;
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    let preserved: bool = sqlx::query_scalar(
+        "SELECT sandbox_inventory FROM scarlett_api_credentials \
+         WHERE id = '00000000-0000-4000-8000-000000000430'",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert!(preserved);
+    db.close().await?;
+    server.db.stop().await?;
     Ok(())
 }
 
