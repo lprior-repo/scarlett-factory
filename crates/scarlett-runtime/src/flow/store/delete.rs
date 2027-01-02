@@ -26,13 +26,23 @@ pub enum RemovalError {
     Database(#[from] sqlx::Error),
 }
 
-/// Locks a native run for removal and returns its status, or `None` when the project has no such
-/// run.
-///
-/// Lock order for every removal path, including `api_runs::manage::delete`: `flow.run` first,
-/// then `flow.step`, then dependent metadata such as `public.scarlett_api_runs`. This is also the
-/// order the engine's answer, resume and restart paths already use, so a removal cannot deadlock
-/// with an owner tick. No path may take a step lock before the run lock.
+pub(crate) fn is_deadlock(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Database(db) if db.code().as_deref() == Some("40P01"))
+}
+
+pub(crate) async fn remove_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+    force: bool,
+) -> Result<Removal, RemovalError> {
+    let Some(status) = lock_run(tx, project, run).await? else {
+        return Ok(Removal::Absent);
+    };
+    remove_locked(tx, project, run, &status, force).await?;
+    Ok(Removal::Removed)
+}
+
 pub(crate) async fn lock_run(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
@@ -54,7 +64,6 @@ pub(crate) async fn lock_run(
     Ok(status)
 }
 
-/// Removes a run whose row and steps are already locked by `lock_run` in this transaction.
 pub(crate) async fn remove_locked(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
@@ -111,11 +120,18 @@ pub async fn remove_run(
     run: Uuid,
     force: bool,
 ) -> Result<Removal, RemovalError> {
-    let mut tx = pool.begin().await?;
-    let Some(status) = lock_run(&mut tx, project, run).await? else {
-        return Ok(Removal::Absent);
-    };
-    remove_locked(&mut tx, project, run, &status, force).await?;
-    tx.commit().await?;
-    Ok(Removal::Removed)
+    let mut attempt = 0;
+    loop {
+        let mut tx = pool.begin().await?;
+        match remove_in_tx(&mut tx, project, run, force).await {
+            Ok(removal) => {
+                tx.commit().await?;
+                return Ok(removal);
+            }
+            Err(RemovalError::Database(error)) if is_deadlock(&error) && attempt < 3 => {
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }

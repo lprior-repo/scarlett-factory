@@ -4,9 +4,9 @@ use scarlett_core::daily::{
 };
 
 use crate::{
-    ErrorNotice,
     api::{self, PROJECTS, encode},
     goals::percent,
+    shell::ErrorNotice,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -19,6 +19,7 @@ enum Unit {
 
 impl Unit {
     fn show(self, value: f64) -> String {
+        let value = if value == 0.0 { 0.0 } else { value };
         match self {
             Self::Count => grouped(value),
             Self::Percent => percent(value),
@@ -63,7 +64,14 @@ impl Unit {
 
 fn grouped(value: f64) -> String {
     let digits = format!("{value:.0}");
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    if digits == "-0" {
+        return "0".to_owned();
+    }
+    let (sign, digits) = digits
+        .strip_prefix('-')
+        .map_or(("", digits.as_str()), |digits| ("-", digits));
+    let mut out = String::with_capacity(sign.len() + digits.len() + digits.len() / 3);
+    out.push_str(sign);
     for (index, digit) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index) % 3 == 0 {
             out.push(',');
@@ -389,5 +397,16 @@ mod tests {
         assert_eq!(Unit::Count.change(1.0, 1.25), "−<1 since the day before");
         assert_eq!(Unit::Count.change(2.0, 1.0), "+1 since the day before");
         assert_eq!(Unit::Count.change(1.0, 1.0), "Same as the day before");
+    }
+
+    #[test]
+    fn negative_count_grouping_and_signed_zero_are_displayed_consistently() {
+        assert_eq!(grouped(-100.0), "-100");
+        assert_eq!(grouped(-100_000.0), "-100,000");
+        assert_eq!(grouped(-0.25), "0");
+        assert_eq!(Unit::Count.show(-0.0), "0");
+        assert_eq!(Unit::Percent.show(-0.0), "0%");
+        assert_eq!(Unit::Duration.show(-0.0), "0m");
+        assert_eq!(Unit::Dollars.show(-0.0), "$0.00");
     }
 }

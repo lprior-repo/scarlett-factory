@@ -1,0 +1,16 @@
+design:24.1 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1331 | Bead: one small unit of work in Scarlett, tracked in the coordination checkout | - | -
+design:24.10 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1340 | Holdout test: written from spec, implementing agents never see; run only by merger | - | -
+design:24.11 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1341 | Open decision: spec leaves undecided, listed on contract as harmless or consequential | - | -
+design:24.12 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1342 | Protected core: goals, budgets, gate config, holdout tests, event log, merge rules; agents cannot change it | - | -
+design:24.13 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1343 | Near miss: defect caught by expensive check before merge, logged as process failure as well as save | - | -
+design:24.14 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1344 | Evidence level: strongest proof a clause has — tested, property-tested, fuzzed, model-checked or proven | - | -
+design:24.15 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1345 | Scaffolding: setting/station covering a current model's weakness; kept in `factory.yaml`, built to be deleted | - | -
+design:24.16 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1346 | Replay suite: past beads with contracts and holdout tests, used to compare factory configurations | - | -
+design:24.2 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1332 | Lane: Factory project pinned to one model, used as a tier's worker pool | - | -
+design:24.3 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1333 | Contract: locked acceptance tests, types and invariants a bead must satisfy | - | -
+design:24.4 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1334 | Gate: ordered machine checks — compile, lint, contract tests, `moon ci` | - | -
+design:24.5 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1335 | Bet verdict: Confirmed, partial, refuted or inconclusive, from post-merge outcome check | - | -
+design:24.6 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1336 | Escalation ladder: cheap tries, then mid-tier triage, then smart tier, each spending from budget | - | -
+design:24.7 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1337 | Variant mode: several sibling beads for one goal on different approaches; best one merges | - | -
+design:24.8 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1338 | Needs-owner: state a goal enters when it needs Lewis's decision or more budget | - | -
+design:24.9 | pending | section-24 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1339 | Generator: whatever turns a contract into a candidate — one model or a planner with many lanes; the replaceable part | - | -

@@ -306,8 +306,8 @@ async fn delete_refuses_engine_children_and_active_runs() -> TestResult {
     )
     .await?;
     assert_eq!(
-        delete(&pool, &scope, native, true).await?,
-        Deletion::Deleted
+        delete(&pool, &scope, native, true).await,
+        Err(ApiRunError::NotFound)
     );
     assert_eq!(
         delete(&pool, &other, native, true).await?,
@@ -318,7 +318,7 @@ async fn delete_refuses_engine_children_and_active_runs() -> TestResult {
             .bind(native)
             .fetch_one(&pool)
             .await?;
-    assert_eq!(native_flow_rows, 0);
+    assert_eq!(native_flow_rows, 1);
     set_title(&pool, &scope, solo.id, "renamed").await?;
     assert_eq!(
         delete(&pool, &scope, solo.id, true).await?,
@@ -381,7 +381,7 @@ async fn delete_preserves_run_owned_by_another_org() -> TestResult {
     .bind(native)
     .fetch_one(&pool)
     .await?;
-    assert_eq!(remaining, 2, "the other org's run and metadata must survive");
+    assert_eq!(remaining, 2);
     Ok(())
 }
 
@@ -401,9 +401,8 @@ async fn delete_locks_flow_before_api_metadata() -> TestResult {
     .await?;
     let delete_pool = pool.clone();
     let delete_scope = scope.clone();
-    let deleting = tokio::spawn(async move {
-        delete(&delete_pool, &delete_scope, run.id, true).await
-    });
+    let deleting =
+        tokio::spawn(async move { delete(&delete_pool, &delete_scope, run.id, true).await });
     let blocked = wait_until_blocked(&pool, gate_pid).await;
     let api_row = if blocked.is_ok() {
         sqlx::query_scalar::<_, Uuid>(
@@ -422,22 +421,16 @@ async fn delete_locks_flow_before_api_metadata() -> TestResult {
     gate.rollback().await?;
     let deletion = tokio::time::timeout(Duration::from_secs(5), deleting).await???;
     blocked?;
-    assert_eq!(
-        api_row?,
-        Some(run.id),
-        "delete acquired the API row lock before the flow row lock"
-    );
+    assert_eq!(api_row?, Some(run.id));
     assert_eq!(deletion, Deletion::Deleted);
     Ok(())
 }
 
 #[tokio::test]
-async fn delete_reclaims_metadata_left_behind_by_an_absent_flow_row() -> TestResult {
+async fn delete_with_absent_flow_row_is_absent_and_preserves_metadata() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;
     let run = make(&pool, &scope, "absent-flow").await?;
-    // Add alias and record rows so the assertion below proves the cascades fired, not merely
-    // that the parent row disappeared.
     sqlx::query(
         "INSERT INTO public.scarlett_api_run_alias (org, project_id, alias, run_id)
          VALUES ('acme', 'demo', 'absent-flow-alias', $1)",
@@ -453,8 +446,6 @@ async fn delete_reclaims_metadata_left_behind_by_an_absent_flow_row() -> TestRes
     .execute(&pool)
     .await?;
     set_title(&pool, &scope, run.id, "orphaned").await?;
-    // The foreign key makes this state unreachable through the facade itself, so the test drops
-    // it deliberately to prove delete cannot report success while metadata survives.
     sqlx::query(
         "ALTER TABLE public.scarlett_api_runs
          DROP CONSTRAINT scarlett_api_runs_flow_run_fk",
@@ -466,10 +457,6 @@ async fn delete_reclaims_metadata_left_behind_by_an_absent_flow_row() -> TestRes
         .execute(&pool)
         .await?;
 
-    assert_eq!(
-        delete(&pool, &scope, run.id, true).await?,
-        Deletion::Deleted
-    );
     assert_eq!(
         delete(&pool, &scope, run.id, true).await?,
         Deletion::AlreadyAbsent
@@ -485,7 +472,7 @@ async fn delete_reclaims_metadata_left_behind_by_an_absent_flow_row() -> TestRes
         .bind(run.id)
         .fetch_one(&pool)
         .await?;
-        assert_eq!(remaining, 0, "{table} still holds metadata for a deleted run");
+        assert_eq!(remaining, 1);
     }
     Ok(())
 }

@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
-    ErrorNotice, Route,
     api::{self, ApiError},
+    routes::Route,
+    shell::ErrorNotice,
 };
 
 const REVISION_MISMATCH: &str = "revision_mismatch";
@@ -245,7 +246,7 @@ pub(super) fn BoardSettingsPage(
     let mut loaded = use_resource(use_reactive!(|project_id, board_id| load_board(
         project_id, board_id
     )));
-    let mut shell = use_context::<crate::FactoryShellData>();
+    let mut shell = use_context::<crate::shell::FactoryShellData>();
     let refresh = EventHandler::new(move |()| {
         loaded.restart();
         shell.restart();

@@ -203,8 +203,6 @@ async fn initialize(
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
-    // This call shares the transaction above: any error rolls back its flow schema and API
-    // migrations, and the single commit below releases install_in's transaction advisory lock.
     api_additive::install(&mut transaction).await?;
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (

@@ -11,6 +11,7 @@ pub mod awakeable;
 pub mod budget;
 pub mod codec;
 pub mod delete;
+pub mod effect_receipt;
 mod effects;
 pub mod expiry;
 pub mod group;
