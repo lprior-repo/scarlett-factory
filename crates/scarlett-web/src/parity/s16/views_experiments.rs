@@ -103,9 +103,10 @@ fn result_patch(result: &ExperimentResult, status: &str, tags: &[String], commen
     let mut body = Map::new();
     let status = (!status.is_empty()).then_some(status);
     if status != result.status.as_deref() {
-        if let Some(status) = status {
-            body.insert("status".to_owned(), json!(status));
-        }
+        body.insert(
+            "status".to_owned(),
+            status.map_or(Value::Null, |status| json!(status)),
+        );
     }
     let tags = (!tags.is_empty()).then_some(tags);
     if tags != result.tags.as_deref() {
@@ -116,9 +117,10 @@ fn result_patch(result: &ExperimentResult, status: &str, tags: &[String], commen
     }
     let comment = (!comment.is_empty()).then_some(comment);
     if comment != result.comment.as_deref() {
-        if let Some(comment) = comment {
-            body.insert("comment".to_owned(), json!(comment));
-        }
+        body.insert(
+            "comment".to_owned(),
+            comment.map_or(Value::Null, |comment| json!(comment)),
+        );
     }
     Value::Object(body)
 }
@@ -1446,10 +1448,6 @@ fn ResultEditor(
                 let status = status.read().trim().to_owned();
                 let tags = tags.read().split(',').map(str::trim).filter(|tag| !tag.is_empty()).map(str::to_owned).collect::<Vec<_>>();
                 let comment = comment.read().trim().to_owned();
-                if status.is_empty() && result.status.is_some() {
-                    error.set(Some("The server does not support clearing the review status. Choose a status or leave the existing value unchanged.".to_owned()));
-                    return;
-                }
                 let body = result_patch(&result, &status, &tags, &comment);
                 if body.as_object().is_some_and(Map::is_empty) {
                     on_changed.call(());
@@ -1887,7 +1885,7 @@ mod tests {
     }
 
     #[test]
-    fn result_patch_omits_unsupported_clears_but_clears_tags() {
+    fn result_patch_clears_status_comment_and_tags() {
         let result = ExperimentResult {
             status: Some("reviewed".to_owned()),
             tags: Some(vec!["one".to_owned()]),
@@ -1895,7 +1893,7 @@ mod tests {
             ..ExperimentResult::default()
         };
         let body = result_patch(&result, "", &[], "");
-        assert_eq!(body, json!({"tags":[]}));
+        assert_eq!(body, json!({"status":null,"tags":[],"comment":null}));
     }
 
     #[test]

@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+
+pub type JsonObject = Map<String, Value>;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -18,9 +20,9 @@ pub struct Dataset {
     pub name: String,
     pub description: Option<String>,
     pub metadata: Option<BTreeMap<String, Value>>,
-    pub input_schema: Option<BTreeMap<String, Value>>,
-    pub ground_truth_schema: Option<BTreeMap<String, Value>>,
-    pub request_context_schema: Option<BTreeMap<String, Value>>,
+    pub input_schema: Option<JsonObject>,
+    pub ground_truth_schema: Option<JsonObject>,
+    pub request_context_schema: Option<JsonObject>,
     pub tags: Option<Vec<String>>,
     pub target_type: Option<String>,
     pub target_ids: Option<Vec<String>>,
