@@ -2,7 +2,9 @@ use dioxus::prelude::*;
 use serde_json::{Value, json};
 
 use super::api::{ClientError, StudioClient, TaskFilters, text};
-use super::common::{JsonView, Loading, ResourceError, ScreenContext, parse_object, schema};
+use super::common::{
+    ConfirmAction, JsonView, Loading, ResourceError, ScreenContext, parse_object, schema,
+};
 use super::mcp_model::{
     EventFeed, MAX_PENDING_SSE_BYTES, apply_stream_frame, event_deliveries, next_cursor, sse_data,
     take_sse_frame, task_input_requests, task_rows, task_terminal,
@@ -641,6 +643,7 @@ fn McpTaskDrawer(
     let mut pending = use_signal(|| false);
     let mut action_error = use_signal(|| None::<String>);
     let mut action_generation = use_signal(|| 0u64);
+    let mut confirm_cancel = use_signal(|| false);
     let task = use_resource(move || {
         let client = client.clone();
         let server = id.clone();
@@ -709,19 +712,35 @@ fn McpTaskDrawer(
                     }
                     if !task_terminal(&task) && context.can_edit_mcp() {
                         button { r#type: "button", disabled: pending(), onclick: move |_| {
-                            pending.set(true);
-                            action_generation += 1;
-                            let generation = action_generation();
-                            let client = cancel_client.clone();
-                            let server = cancel_server.clone();
-                            let key = text(&cancel_task, "taskKey").to_owned();
-                            spawn(async move {
-                                let result = client.cancel_mcp_task(&server, &key).await.map_err(|error| request_error(&error.to_string()));
-                                if action_generation() != generation { return; }
-                                pending.set(false);
-                                match result { Ok(_) => { retry += 1; changed.call(()); }, Err(error) => action_error.set(Some(error)) }
-                            });
+                            if pending.peek() { return; }
+                            confirm_cancel.set(true);
                         }, "Cancel task" }
+                        if confirm_cancel() {
+                            ConfirmAction {
+                                title: "Cancel task?".to_owned(),
+                                description: "This stops the running task and cannot be undone.".to_owned(),
+                                confirm_label: "Cancel task",
+                                pending: pending(),
+                                oncancel: move |_| confirm_cancel.set(false),
+                                onconfirm: move |_| {
+                                    if pending.peek() { return; }
+                                    pending.set(true);
+                                    action_error.set(None);
+                                    action_generation += 1;
+                                    let generation = action_generation();
+                                    let client = cancel_client.clone();
+                                    let server = cancel_server.clone();
+                                    let key = text(&cancel_task, "taskKey").to_owned();
+                                    spawn(async move {
+                                        let result = client.cancel_mcp_task(&server, &key).await.map_err(|error| request_error(&error.to_string()));
+                                        if action_generation() != generation { return; }
+                                        pending.set(false);
+                                        confirm_cancel.set(false);
+                                        match result { Ok(_) => { retry += 1; changed.call(()); }, Err(error) => action_error.set(Some(error)) }
+                                    });
+                                },
+                            }
+                        }
                     } else if !task_terminal(&task) { p { "Cancelling or answering a task needs the mcp:write permission." } }
                     if let Some(error) = action_error() { ErrorNotice { message: error, onretry: move |_| action_error.set(None) } }
                     if let Some(result) = task.get("result") { section { h3 { "Result" } JsonView { value: result.clone() } } }
@@ -746,6 +765,7 @@ fn TaskInputRequest(
     onchanged: EventHandler<()>,
 ) -> Element {
     let mut answer = use_signal(|| "{}".to_owned());
+    let mut confirm_decline = use_signal(|| false);
     let client = context.client.clone();
     let key = request_key;
     let answer_id = format!("task-answer-{key}");
@@ -763,6 +783,7 @@ fn TaskInputRequest(
             textarea { id: "{answer_id}", value: "{answer()}", oninput: move |event| answer.set(event.value()) }
             if can_edit {
                 button { r#type: "button", disabled: pending(), onclick: move |_| {
+                    if pending.peek() { return; }
                     let value = match parse_object(&answer()) { Ok(value) => value, Err(error) => { action_error.set(Some(error)); return; } };
                     let response = json!({(accept_key.clone()): {"action": "accept", "content": value}});
                     pending.set(true);
@@ -780,20 +801,36 @@ fn TaskInputRequest(
                     });
                 }, "Accept" }
                 button { r#type: "button", disabled: pending(), onclick: move |_| {
-                    let response = json!({(decline_key.clone()): {"action": "decline"}});
-                    pending.set(true);
-                    action_generation += 1;
-                    let generation = action_generation();
-                    let client = decline_client.clone();
-                    let server = decline_server.clone();
-                    let task_key = text(&task, "taskKey").to_owned();
-                    spawn(async move {
-                        let result = client.answer_mcp_task(&server, &task_key, response).await.map_err(|error| request_error(&error.to_string()));
-                        if action_generation() != generation { return; }
-                        pending.set(false);
-                        match result { Ok(_) => onchanged.call(()), Err(error) => action_error.set(Some(error)) }
-                    });
+                    if pending.peek() { return; }
+                    confirm_decline.set(true);
                 }, "Decline" }
+                if confirm_decline() {
+                    ConfirmAction {
+                        title: "Decline input request?".to_owned(),
+                        description: "The client will receive a declined response and the task may stop waiting for input.".to_owned(),
+                        confirm_label: "Decline request",
+                        pending: pending(),
+                        oncancel: move |_| confirm_decline.set(false),
+                        onconfirm: move |_| {
+                            if pending.peek() { return; }
+                            let response = json!({(decline_key.clone()): {"action": "decline"}});
+                            pending.set(true);
+                            action_error.set(None);
+                            action_generation += 1;
+                            let generation = action_generation();
+                            let client = decline_client.clone();
+                            let server = decline_server.clone();
+                            let task_key = text(&task, "taskKey").to_owned();
+                            spawn(async move {
+                                let result = client.answer_mcp_task(&server, &task_key, response).await.map_err(|error| request_error(&error.to_string()));
+                                if action_generation() != generation { return; }
+                                pending.set(false);
+                                confirm_decline.set(false);
+                                match result { Ok(_) => onchanged.call(()), Err(error) => action_error.set(Some(error)) }
+                            });
+                        },
+                    }
+                }
             }
         } else {
             p { "Studio can't answer a {text(&request, \"method\")} request; the client that started the task has to." }
