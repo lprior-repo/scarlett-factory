@@ -45,9 +45,9 @@ pub(crate) fn visit_workflow_leaves<'a>(
 }
 #[cfg(test)]
 mod tests {
+    use super::workflow_leaf_paths;
     use serde_json::Value;
     use std::io;
-    use super::workflow_leaf_paths;
     #[test]
     fn matches_pinned_scarlett_recordings() -> Result<(), Box<dyn std::error::Error>> {
         for (line_number, line) in

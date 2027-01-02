@@ -41,7 +41,9 @@ fn should_retire(s: &State, producer: NodeId, mode: Permission, id: NodeId, slot
 }
 
 fn retirement_flags(s: &State, producer: NodeId, mode: Permission) -> Vec<bool> {
-    s.slots.iter().enumerate()
+    s.slots
+        .iter()
+        .enumerate()
         .map(|(index, slot)| should_retire(s, producer, mode, node_id_from_index(index), slot))
         .collect()
 }
@@ -180,14 +182,12 @@ fn close_replaced(s: &mut State, o: &mut Out, mode: Permission, first: usize) {
 }
 
 fn mark_new_slots(s: &mut State, owner: FiringId, cancelled: bool, first: usize) {
-    let mut index = first;
-    while index < s.slots.len() {
+    for index in first..s.slots.len() {
         let Some(slot) = s.slots.get_mut(index) else {
             return;
         };
         slot.added_by = Some(owner);
         slot.cancelled = cancelled;
-        index = index.saturating_add(1);
     }
 }
 
@@ -267,23 +267,21 @@ fn ready(s: &State, barrier: &Barrier) -> bool {
 }
 
 pub(super) fn release(s: &mut State) -> bool {
-    let mut index = 0usize;
-    let mut found = false;
-    while index < s.additions.len() {
+    let mut found = None;
+    for index in 0..s.additions.len() {
         let Some(barrier) = s.additions.get(index) else {
             return false;
         };
         if s.firing(barrier.owner).is_none_or(|f| {
             f.stage == Stage::Done && (!barrier.entries.is_empty() || ready(s, barrier))
         }) {
-            found = true;
+            found = Some(index);
             break;
         }
-        index = index.saturating_add(1);
     }
-    if !found {
+    let Some(index) = found else {
         return false;
-    }
+    };
     let mut barrier = s.additions.remove(index);
     if barrier.entries.is_empty()
         && s.restart.is_none()
@@ -296,17 +294,14 @@ pub(super) fn release(s: &mut State) -> bool {
         })
     {
         let deferred_count = barrier.deferred.len();
-        let mut processed = 0usize;
-        while processed < deferred_count {
+        for _ in 0..deferred_count {
             let record = barrier.deferred.remove(0);
             if let Record::Emitted { token, .. } = &record {
                 if !s.live.edge_active(token.edge) {
-                    processed = processed.saturating_add(1);
                     continue;
                 }
             }
             s.enqueue(record);
-            processed = processed.saturating_add(1);
         }
     }
     true

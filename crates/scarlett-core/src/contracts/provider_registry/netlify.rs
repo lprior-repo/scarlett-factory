@@ -67,6 +67,11 @@ pub fn fetch_providers(data: &Value) -> Result<Gateway, TransformError> {
     Ok(Gateway {
         id: GATEWAY_ID,
         providers: vec![(GATEWAY_ID.to_owned(), config)],
-        capabilities: Capabilities::default(),
+        capabilities: Capabilities {
+            attachment: Map::new(),
+            temperature: Map::new(),
+            structured_output: Map::new(),
+            reasoning: Map::new(),
+        },
     })
 }

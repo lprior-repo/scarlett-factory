@@ -7,15 +7,20 @@ use crate::{api, board::board_start::StartWork, shell::ErrorNotice};
 pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
     let navigator = use_navigator();
     let mut card_refresh = use_signal(|| 0_u64);
-    let mut header = use_signal(|| None::<Item>);
+    let mut header = use_signal(|| None::<(String, Item)>);
     let crate::feed::ProjectFeed { revision, .. } = use_context();
+    let project = project_id.clone();
+    let item = work_item_id.clone();
+    let route_key = format!("{project_id}/{work_item_id}");
+    let heading_key = route_key.clone();
+    let item_key = route_key.clone();
+    let header_item = header;
     let heading = header
         .read()
         .as_ref()
-        .map(|item| (item.title.clone(), item.id.clone()));
-    let project = project_id.clone();
-    let item = work_item_id.clone();
-    let refresh = card_refresh();
+        .filter(|(key, _)| key == &heading_key)
+        .map(|(_, item)| (item.title.clone(), item.id.clone()));
+    let refresh = revision() + card_refresh();
     let work_item = use_resource(use_reactive!(|(project, item, refresh)| {
         revision();
         async move {
@@ -25,7 +30,9 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
             Ok::<_, api::ApiError>((card, board))
         }
     }));
+    let loading = work_item.state()() == UseResourceState::Pending;
     let current_item = work_item.read();
+    let editor_key = format!("{project_id}/{work_item_id}");
 
     rsx! {
         main { class: "card-page", "data-testid": "card-page",
@@ -34,28 +41,34 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
                 CardPageHeading { heading }
             }
             match &*current_item {
+                _ if loading => rsx! { p { role: "status", "Loading work item and board…" } },
                 Some(Ok((card, definition))) => rsx! {
                     StartWork {
                         project_id: project_id.clone(),
                         card: card.clone(),
                         phases: definition.phases.clone(),
-                        refresh: card_refresh(),
+                        refresh,
                     }
                 },
                 Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
                 _ => rsx! { p { role: "status", "Loading work item and board…" } },
             }
-            if let Some(Ok((card, _))) = &*current_item {
-                CardMetadataEditor {
-                    key: "{project_id}/{work_item_id}",
-                    project_id: project_id.clone(),
-                    work_item_id: card.id.clone(),
-                    refresh: card_refresh(),
-                    on_saved: move |_new_revision| {
-                        card_refresh.set(card_refresh() + 1);
-                    },
-                    on_item: move |item| header.set(Some(item)),
-                    on_deleted: move |_| { navigator.replace("/"); },
+            if !loading {
+                if let Some(Ok((card, _))) = &*current_item {
+                    CardMetadataEditor {
+                        key: "{editor_key}",
+                        project_id: project_id.clone(),
+                        work_item_id: card.id.clone(),
+                        refresh,
+                        on_saved: move |_new_revision| {
+                            card_refresh.set(card_refresh() + 1);
+                        },
+                        on_item: {
+                            let item_key = item_key.clone();
+                            move |item| header_item.set(Some((item_key.clone(), item)))
+                        },
+                        on_deleted: move |_| { navigator.replace("/"); },
+                    }
                 }
             }
         }

@@ -42,20 +42,12 @@ pub struct Read {
     pub number: f64,
 }
 
-static ITEM_URL: LazyLock<Regex> = LazyLock::new(|| {
-    compile(concat!(
+static ITEM_URL: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+    Regex::new(concat!(
         r"^(?i-u:https?://(?:www\.)?github\.com/)([^/]+)/([^/]+)/(?i-u:(issues|pull))/([0-9]+)",
         r"(?:[/?#][^\n\r\x{2028}\x{2029}]*)?$",
     ))
 });
-
-#[expect(
-    clippy::expect_used,
-    reason = "constant pattern, exercised by the replay tests"
-)]
-fn compile(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("constant pattern compiles")
-}
 
 struct ItemUrl {
     slug: String,
@@ -120,11 +112,19 @@ pub async fn lookup_github_intake(
 }
 
 fn parse_item_url(url: &str) -> Option<ItemUrl> {
-    let captures = ITEM_URL.captures(js_trim(url))?;
+    let pattern = match &*ITEM_URL {
+        Ok(pattern) => pattern,
+        Err(_) => return None,
+    };
+    let captures = pattern.captures(js_trim(url))?;
+    let owner = captures.get(1)?.as_str();
+    let repository = captures.get(2)?.as_str();
+    let kind = captures.get(3)?.as_str();
+    let number = captures.get(4)?.as_str();
     Some(ItemUrl {
-        slug: format!("{}/{}", &captures[1], &captures[2]).to_lowercase(),
-        issues: captures[3].eq_ignore_ascii_case("issues"),
-        number: string_to_number(&captures[4]),
+        slug: format!("{owner}/{repository}").to_lowercase(),
+        issues: kind.eq_ignore_ascii_case("issues"),
+        number: string_to_number(number),
     })
 }
 
@@ -141,10 +141,10 @@ fn read_property<'a>(holder: Option<&'a Value>, key: &str) -> Result<Option<&'a 
 }
 
 fn slug_text(repository: &Value) -> &str {
-    repository
-        .get("slug")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
+    match repository.get("slug").and_then(Value::as_str) {
+        Some(slug) => slug,
+        None => "",
+    }
 }
 
 async fn find_link(
@@ -169,7 +169,10 @@ async fn find_link(
             let repository = read_property(Some(link), "repository")?;
             linked.push(Link {
                 installation: connection.get("installation").cloned(),
-                repository: repository.cloned().unwrap_or(Value::Null),
+                repository: match repository {
+                    Some(repository) => repository.clone(),
+                    None => Value::Null,
+                },
             });
         }
     }
@@ -218,12 +221,16 @@ async fn found(
     let work_item = resolved.work_item;
     let author = work_item.get("author").filter(|value| value.is_object());
     let trusted = match author {
-        Some(login) => ports
-            .collaborator_permission(resolved.installation_id, resolved.repository, login)
-            .await
-            .ok()
-            .flatten()
-            .is_some_and(|permission| TRUSTED_PERMISSIONS.contains(&permission.as_str())),
+        Some(login) => {
+            let permission = match ports
+                .collaborator_permission(resolved.installation_id, resolved.repository, login)
+                .await
+            {
+                Ok(permission) => permission,
+                Err(_) => None,
+            };
+            permission.is_some_and(|permission| TRUSTED_PERMISSIONS.contains(&permission.as_str()))
+        }
         None => false,
     };
     let metadata = metadata(item, link, work_item, resolved.pull_request, trusted);
@@ -308,11 +315,10 @@ fn metadata(
 }
 
 fn list_or_empty(work_item: &Value, key: &str) -> Value {
-    work_item
-        .get(key)
-        .filter(|value| !value.is_null())
-        .cloned()
-        .unwrap_or_else(|| json!([]))
+    match work_item.get(key).filter(|value| !value.is_null()) {
+        Some(value) => value.clone(),
+        None => json!([]),
+    }
 }
 
 fn source_key(item: &ItemUrl, link: &Link, pull_request: bool) -> String {

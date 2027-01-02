@@ -9,7 +9,7 @@ pub use administration::{
 };
 pub use catalog::models_screen;
 pub use live_events::live_events_screen;
-pub use overview::{settings_index, v2_settings_placeholder};
+pub use overview::settings_index;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NavItem {
@@ -24,21 +24,29 @@ pub(crate) fn is_project_settings(section: &str) -> bool {
     PROJECT_SETTINGS.contains(&section)
 }
 
+
 impl NavItem {
     pub fn section(&self) -> &str {
         self.href.trim_start_matches("/settings/")
     }
 
-    pub fn route(&self, project_id: &str) -> String {
-        let section = self.section();
-        if section == self.href {
-            format!("/factories/{project_id}{}", self.href)
-        } else if is_project_settings(section) {
-            format!("/factories/{project_id}/settings/{section}")
+    pub fn target(&self, project_id: &str) -> crate::Route {
+        let section = self.section().to_owned();
+        if project_id.is_empty() {
+            crate::Route::GlobalSettings { section }
+        } else if is_project_settings(&section) {
+            crate::Route::Settings {
+                project_id: project_id.to_owned(),
+                section,
+            }
         } else {
-            format!("/factories/{project_id}/settings/platform/{section}")
+            crate::Route::PlatformSettingsSection {
+                project_id: project_id.to_owned(),
+                section,
+            }
         }
     }
+
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,7 +164,7 @@ mod tests {
             if PROJECT_SETTINGS.contains(&section) {
                 assert!(crate::pages::platform_screen(section).is_none());
                 assert_eq!(
-                    card.route("f1"),
+                    card.target("f1").to_string(),
                     format!("/factories/f1/settings/{section}")
                 );
             } else {
@@ -166,7 +174,7 @@ mod tests {
                     card.href
                 );
                 assert_eq!(
-                    card.route("f1"),
+                    card.target("f1").to_string(),
                     format!("/factories/f1/settings/platform/{section}")
                 );
             }

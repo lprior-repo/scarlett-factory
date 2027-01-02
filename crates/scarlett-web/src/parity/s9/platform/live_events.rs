@@ -21,15 +21,25 @@ pub fn live_events_screen(events: Arc<dyn EventStreamClient>, access: AccessCont
     let run_ids = access.visible_run_ids.clone();
     let project_id = access.project_id.clone().unwrap_or_default();
     let stream_project_id = project_id.clone();
+    let generation = use_signal(|| 0_u64);
+    let mut stream_task = use_signal(|| None::<Task>);
     use_effect(move || {
         let attempt = retry();
+        let current_generation = generation.peek().wrapping_add(1);
+        generation.set(current_generation);
         let events = events.clone();
         let run_ids = run_ids.clone();
         let project_id = stream_project_id.clone();
-        spawn(async move {
+        if let Some(task) = stream_task.write().take() {
+            task.cancel();
+        }
+        let task = spawn(async move {
             connection.set("Reconnecting");
             stream_error.set(None);
             let update: StreamUpdateHandler = Box::new(move |update: StreamUpdate| {
+                if *generation.peek() != current_generation {
+                    return;
+                }
                 for item in update.items {
                     if append_live_event(&mut buffer.write(), item) {
                         dropped.set(true);
@@ -47,10 +57,14 @@ pub fn live_events_screen(events: Arc<dyn EventStreamClient>, access: AccessCont
                 }
             });
             if let Err(error) = events.connect(&project_id, run_ids, attempt, update).await {
+                if *generation.peek() != current_generation {
+                    return;
+                }
                 connection.set("Reconnecting");
                 stream_error.set(Some(error));
             }
         });
+        stream_task.set(Some(task));
     });
     let snapshot = buffer.read().clone();
     let selected_categories = categories.read().clone();

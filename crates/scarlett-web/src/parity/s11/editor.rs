@@ -402,54 +402,81 @@ pub fn InsightsSidebar(project_id: String, api: InsightsPort, revision: u64) -> 
         async move { futures::join!(api.list(&project_id), api.history(&project_id)) }
     }));
     let sidebar_state = sidebar.read().clone();
+    let sidebar_pending = matches!(sidebar.state().cloned(), UseResourceState::Pending);
+    let new_query_path = insights_new_path(&project_id);
+    let create_query_path = new_query_path.clone();
     rsx! {
         nav { aria_label: "Insights queries",
-            a { href: insights_new_path(&project_id), "New Query" }
+            Link { to: NavigationTarget::Internal(new_query_path), "New Query" }
             h2 { "Saved Queries" }
-            match sidebar_state.as_ref() {
-                None => rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading saved queries…" } },
-                Some((Err(error), _)) => rsx! {
-                    p { role: "alert", "Could not load saved queries: {error.message}" }
-                },
-                Some((Ok(page), _)) if page.data.is_empty() => rsx! {
-                    p { "No saved queries yet" }
-                    a { href: insights_new_path(&project_id), "Create a query" }
-                },
-                Some((Ok(page), _)) => rsx! {
-                    ul { class: "insights-saved-queries",
-                        for query in &page.data {
-                            li { key: "{query.id}",
-                                a {
-                                    href: saved_query_path(&project_id, query),
-                                    strong { "{query.name}" }
-                                    code { "{first_line(&query.sql)}" }
+            if sidebar_pending {
+                rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading saved queries…" } }
+            } else {
+                match sidebar_state.as_ref() {
+                    None => rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading saved queries…" } },
+                    Some((Err(error), _)) => rsx! {
+                        p { role: "alert", "Could not load saved queries: {error.message}" }
+                    },
+                    Some((Ok(page), _)) if page.data.is_empty() => rsx! {
+                        p { "No saved queries yet" }
+                        Link { to: NavigationTarget::Internal(create_query_path), "Create a query" }
+                    },
+                    Some((Ok(page), _)) => rsx! {
+                        ul { class: "insights-saved-queries",
+                            for query in &page.data {
+                                li { key: "{query.id}",
+                                    Link {
+                                        to: NavigationTarget::Internal(saved_query_path(&project_id, query)),
+                                        strong { "{query.name}" }
+                                        code { "{first_line(&query.sql)}" }
+                                    }
                                 }
                             }
                         }
-                    }
-                },
+                    },
+                }
             }
             h2 { "History" }
-            match sidebar_state.as_ref() {
-                None => rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading history…" } },
-                Some((_, Err(error))) => rsx! { p { role: "alert", "Could not load history: {error.message}" } },
-                Some((_, Ok(page))) if page.data.is_empty() => rsx! { p { "No queries yet" } },
-                Some((_, Ok(page))) => rsx! {
-                    ul { class: "insights-history",
-                        for entry in &page.data {
-                            li { key: "{entry.id}",
-                                a {
-                                    href: history_path(&project_id, entry),
-                                    code { "{truncated_sql(&entry.sql)}" }
-                                    span { "{entry.timestamp} · {entry.row_count} rows" }
+            if sidebar_pending {
+                rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading history…" } }
+            } else {
+                match sidebar_state.as_ref() {
+                    None => rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading history…" } },
+                    Some((_, Err(error))) => rsx! { p { role: "alert", "Could not load history: {error.message}" } },
+                    Some((_, Ok(page))) if page.data.is_empty() => rsx! { p { "No queries yet" } },
+                    Some((_, Ok(page))) => rsx! {
+                        ul { class: "insights-history",
+                            for entry in &page.data {
+                                li { key: "{entry.id}",
+                                    Link {
+                                        to: NavigationTarget::Internal(history_path(&project_id, entry)),
+                                        code { "{truncated_sql(&entry.sql)}" }
+                                        span { "{entry.timestamp} · {entry.row_count} rows" }
+                                    }
                                 }
                             }
                         }
-                    }
-                },
+                    },
+                }
             }
         }
     }
+}
+
+pub fn resolve_route_params(
+    raw_query: &str,
+    initial_name: Option<String>,
+    initial_sql: Option<String>,
+    initial_query: Option<String>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    if raw_query.is_empty() {
+        return (initial_name, initial_sql, initial_query);
+    }
+    (
+        super::decode_query_value(raw_query, "name").or(initial_name),
+        super::decode_query_value(raw_query, "sql").or(initial_sql),
+        super::decode_query_value(raw_query, "query").or(initial_query),
+    )
 }
 
 #[component]
@@ -460,6 +487,9 @@ pub fn InsightsEditor(
     initial_sql: Option<String>,
     initial_query: Option<String>,
 ) -> Element {
+    let raw_query = super::raw_route_query();
+    let (initial_name, initial_sql, initial_query) =
+        resolve_route_params(&raw_query, initial_name, initial_sql, initial_query);
     let initial = EditorDraft::from_url(initial_name.as_deref(), initial_sql.as_deref());
     let mut model = use_signal(|| EditorModel::for_project(&project_id, initial));
     let route_draft = EditorDraft::from_url(initial_name.as_deref(), initial_sql.as_deref());
@@ -489,8 +519,10 @@ pub fn InsightsEditor(
     let requested_id = initial_query.clone().filter(|id| !id.trim().is_empty());
     let route_key = (requested_id.clone(), route_draft.clone());
     let load_api = api.clone();
-    let loaded = use_resource(use_reactive!(|requested_id, project_id| {
+    let load_project_id = project_id.clone();
+    let loaded = use_resource(use_reactive!(|requested_id| {
         let api = load_api.clone();
+        let project_id = load_project_id.clone();
         async move {
             match requested_id {
                 Some(id) => {
@@ -501,17 +533,26 @@ pub fn InsightsEditor(
             }
         }
     }));
-    let loaded_state = loaded.read().clone();
     let current_request_id = requested_id.clone();
+    let reactive_requested_id = requested_id.clone();
+    let reactive_route_key = route_key.clone();
+    let reactive_route_draft = route_draft.clone();
     let mut applied_id = use_signal(|| None::<String>);
-    use_effect(use_reactive!(|project_id, route_draft| {
-        if model.peek().project_id != project_id {
-            model.write().reset(&project_id, route_draft);
-            applied_id.set(None);
-            delete_target.set(None);
-        }
-    }));
-    use_effect(use_reactive!(|route_key| {
+    let effect_project_id = project_id.clone();
+    use_effect(use_reactive(
+        &reactive_route_draft,
+        move |route_draft| {
+            let project_id = effect_project_id.clone();
+            if model.peek().project_id != project_id {
+                model.write().reset(&project_id, route_draft);
+                applied_id.set(None);
+                delete_target.set(None);
+            }
+        },
+    ));
+    use_effect(use_reactive(
+        &reactive_route_key,
+        move |route_key| {
         let (requested_id, draft) = route_key;
         if requested_id.is_some() {
             return;
@@ -538,27 +579,32 @@ pub fn InsightsEditor(
         state.failed_run = None;
         state.failed_save = None;
         state.failed_delete = None;
-    }));
-    use_effect(use_reactive!(|(
-        loaded_state,
-        current_request_id,
-        project_id,
-    )| {
-        let Some(Some((loaded_project, requested_id, Ok(query)))) = loaded_state.as_ref() else {
-            return;
-        };
-        if loaded_project != &project_id
-            || Some(requested_id) != current_request_id.as_ref()
-            || requested_id != &query.id
-            || applied_id.peek().as_deref() == Some(query.id.as_str())
-        {
-            return;
-        }
-        applied_id.set(Some(query.id.clone()));
-        model.write().select_query(query.clone());
-        delete_target.set(None);
-    }));
-    let missing_query = matches!(loaded_state.as_ref(), Some(Some((loaded_project, id, Err(error)))) if loaded_project == &project_id && Some(id) == requested_id.as_ref() && error.status == Some(404));
+        },
+    ));
+    let effect_state = loaded();
+    let effect_request_id = current_request_id.clone();
+    let effect_project_id = project_id.clone();
+    use_effect(use_reactive(
+        (&effect_state, &reactive_requested_id),
+        move |(loaded_state, current_request_id)| {
+            let project_id = effect_project_id.clone();
+            let Some(Some((loaded_project, requested_id, Ok(query)))) = loaded_state.as_ref()
+            else {
+                return;
+            };
+            if loaded_project != &project_id
+                || Some(requested_id) != current_request_id.as_ref()
+                || requested_id != &query.id
+                || applied_id.peek().as_deref() == Some(query.id.as_str())
+            {
+                return;
+            }
+            applied_id.set(Some(query.id.clone()));
+            model.write().select_query(query.clone());
+            delete_target.set(None);
+        },
+    ));
+    let missing_query = matches!(effect_state.as_ref(), Some(Some((loaded_project, id, Err(error)))) if loaded_project == &project_id && Some(id) == requested_id.as_ref() && error.status == Some(404));
 
     use_effect(move || {
         let Some(position) = caret() else {
@@ -568,6 +614,9 @@ pub fn InsightsEditor(
         restore_caret(position);
     });
 
+    let pending_delete = delete_target()
+        .filter(|target| model.peek().owns_delete_target(target))
+        .map(|target| (target.clone(), target));
     rsx! {
         section { class: "insights-editor", aria_labelledby: "insights-heading",
             h1 { id: "insights-heading", tabindex: -1, "Insights" }
@@ -575,7 +624,7 @@ pub fn InsightsEditor(
             if missing_query {
                 div { role: "alert", class: "insights-error",
                     p { "Query not found" }
-                    a { href: insights_path(&project_id), "Back to the editor" }
+                    Link { to: NavigationTarget::Internal(insights_path(&project_id)), "Back to the editor" }
                 }
             }
             form {
@@ -649,7 +698,9 @@ pub fn InsightsEditor(
                                 run_query(&key_api, &key_project_id, model, sidebar_revision);
                                 return;
                             }
-                            if event.key() == Key::Tab && !event.modifiers().contains(Modifiers::SHIFT) {
+                            if event.key() == Key::Tab
+                                && !event.modifiers().intersects(Modifiers::SHIFT | Modifiers::CONTROL | Modifiers::META)
+                            {
                                 event.prevent_default();
                                 let sql = model.peek().draft.sql.clone();
                                 let (start, end) = selection(&event, &sql);
@@ -692,9 +743,7 @@ pub fn InsightsEditor(
             }
             if let Some(message) = notice() { p { role: "alert", "{message}" } }
             if let Some(message) = save_notice() { p { role: "status", "{message}" } }
-            if let Some(target) = delete_target().filter(|target| model.peek().owns_delete_target(target)) {
-                let cancel_target = target.clone();
-                let confirm_target = target.clone();
+            if let Some((cancel_target, confirm_target)) = pending_delete {
                 DeleteQueryDialog {
                     name: current.draft.name.clone(),
                     busy: current.deleting,
@@ -781,25 +830,15 @@ fn DeleteQueryDialog(
     on_confirm: EventHandler<()>,
 ) -> Element {
     rsx! {
-        div { class: "insights-dialog-backdrop",
-            div {
-                class: "insights-dialog",
-                role: "alertdialog",
-                aria_modal: "true",
-                aria_labelledby: "delete-query-heading",
-                aria_describedby: "delete-query-description",
-                tabindex: -1,
-                onkeydown: move |event| {
-                    if event.key() == Key::Escape && !busy {
-                        event.prevent_default();
-                        on_cancel.call(());
-                    }
-                },
-                h2 { id: "delete-query-heading", "Delete saved query" }
-                p { id: "delete-query-description", "Delete “{name}”? This cannot be undone." }
-                button { r#type: "button", disabled: busy, onclick: move |_| on_cancel.call(()), "Cancel" }
-                button { r#type: "button", disabled: busy, onclick: move |_| on_confirm.call(()), if busy { "Deleting…" } else { "Delete “{name}”" } }
-            }
+        crate::ui::Dialog {
+            title: "Delete saved query".to_owned(),
+            class: "insights-dialog",
+            alert: true,
+            dismissible: !busy,
+            on_close: on_cancel,
+            p { id: "delete-query-description", "Delete “{name}”? This cannot be undone." }
+            button { r#type: "button", disabled: busy, onclick: move |_| on_cancel.call(()), "Cancel" }
+            button { r#type: "button", disabled: busy, onclick: move |_| on_confirm.call(()), if busy { "Deleting…" } else { "Delete “{name}”" } }
         }
     }
 }
@@ -814,39 +853,28 @@ fn SqlAiDialog(
     on_generate: EventHandler<()>,
 ) -> Element {
     rsx! {
-        div { class: "insights-dialog-backdrop",
-            div {
-                class: "insights-dialog",
-                role: "dialog",
-                aria_modal: "true",
-                aria_labelledby: "sql-ai-heading",
-                tabindex: -1,
-                onkeydown: move |event| {
-                    if event.key() == Key::Escape {
-                        event.prevent_default();
-                        on_cancel.call(());
-                    }
-                },
-                h2 { id: "sql-ai-heading", "SQL AI" }
-                p { role: "note", "Prototype: this inserts the fixed SQL template locally; no AI request is made." }
-                button { r#type: "button", aria_label: "Close SQL AI", onclick: move |_| on_cancel.call(()), "Close" }
-                label { r#for: "sql-ai-prompt", "Describe what you want to query" }
-                textarea {
-                    id: "sql-ai-prompt",
-                    aria_label: "SQL AI prompt",
-                    rows: 3,
-                    placeholder: "e.g. Show me the average build time per workflow over the last 30 days",
-                    value: prompt.clone(),
-                    oninput: move |event| on_prompt.call(event.value()),
-                }
-                div { class: "insights-dialog-actions",
-                    button { r#type: "button", onclick: move |_| on_cancel.call(()), "Cancel" }
-                    button {
-                        r#type: "button",
-                        disabled: prompt.trim().is_empty(),
-                        onclick: move |_| on_generate.call(()),
-                        "Generate SQL"
-                    }
+        crate::ui::Dialog {
+            title: "SQL AI".to_owned(),
+            class: "insights-dialog",
+            on_close: on_cancel,
+            p { role: "note", "Prototype: this inserts the fixed SQL template locally; no AI request is made." }
+            button { r#type: "button", aria_label: "Close SQL AI", onclick: move |_| on_cancel.call(()), "Close" }
+            label { r#for: "sql-ai-prompt", "Describe what you want to query" }
+            textarea {
+                id: "sql-ai-prompt",
+                aria_label: "SQL AI prompt",
+                rows: 3,
+                placeholder: "e.g. Show me the average build time per workflow over the last 30 days",
+                value: prompt.clone(),
+                oninput: move |event| on_prompt.call(event.value()),
+            }
+            div { class: "insights-dialog-actions",
+                button { r#type: "button", onclick: move |_| on_cancel.call(()), "Cancel" }
+                button {
+                    r#type: "button",
+                    disabled: prompt.trim().is_empty(),
+                    onclick: move |_| on_generate.call(()),
+                    "Generate SQL"
                 }
             }
         }
@@ -887,7 +915,7 @@ pub fn history_path(project_id: &str, entry: &HistoryEntry) -> String {
 fn run_query(
     api: &InsightsPort,
     project_id: &str,
-    model: Signal<EditorModel>,
+    mut model: Signal<EditorModel>,
     sidebar_revision: Signal<u64>,
 ) {
     let request = { model.write().begin_run() };
@@ -952,7 +980,7 @@ fn save_request(
 fn retry_operation(
     api: &InsightsPort,
     project_id: &str,
-    model: Signal<EditorModel>,
+    mut model: Signal<EditorModel>,
     sidebar_revision: Signal<u64>,
     mut delete_target: Signal<Option<DeleteTarget>>,
     save_notice: Signal<Option<String>>,
@@ -979,7 +1007,7 @@ fn retry_operation(
 }
 
 pub fn insights_path(project_id: &str) -> String {
-    format!("/dioxus/factories/{}/insights", super::encode(project_id))
+    format!("/factories/{}/insights", super::encode(project_id))
 }
 
 pub fn insights_new_path(project_id: &str) -> String {

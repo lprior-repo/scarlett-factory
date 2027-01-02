@@ -28,6 +28,7 @@ pub use rules::{Rules, RulesVersion};
 pub(crate) use quota::replay_input;
 pub use snapshot::SnapshotError;
 pub use state::State;
+pub use state::{FiringSnapshot, StageSnapshot};
 
 mod protocol;
 

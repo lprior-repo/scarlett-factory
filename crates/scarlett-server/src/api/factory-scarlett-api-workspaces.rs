@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use super::factory_js_text::{self, JsValue, js_number_string, js_units, json_stringify};
+use super::factory_js_text::{
+    self, JsValue, js_number_string, js_units, json_string_literal, json_stringify,
+};
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json, native_raw_json};
 use indexmap::IndexMap;
@@ -549,7 +551,12 @@ pub(in crate::units) async fn skills_sh_search_with_limit(
             .map_err(|message| UpstreamError::Failed(js_units(&message)));
         return match body {
             Ok(body) => native_raw_json(StatusCode::OK, body, request.headers()),
-            Err(error) => upstream_error(error, &request),
+            Err(UpstreamError::Failed(message)) => native_raw_json(
+                StatusCode::BAD_GATEWAY,
+                format!(r#"{{"error":{}}}"#, json_string_literal(&message)),
+                request.headers(),
+            ),
+            Err(error) => upstream_error_timeout(error, SKILLS_SH_TIMEOUT, &request),
         };
     }
     let url = format!(
@@ -602,6 +609,13 @@ async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, U
     let end = skip as f64 + limit.min(PAGE_SIZE);
     let data = popular_page(base, page).await?;
     let count = response_count(&data, "total").map_err(invalid_registry_response)?;
+    let has_more = data
+        .get("hasMore")
+        .and_then(|value| match value {
+            JsValue::Bool(value) => Some(*value),
+            _ => None,
+        })
+        .ok_or_else(|| invalid_registry_response("Invalid hasMore".to_owned()))?;
     let JsValue::Number(total) = count else {
         return Err(invalid_registry_response("Invalid total".to_owned()));
     };
@@ -621,7 +635,7 @@ async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, U
 
 async fn popular_page(base: &str, page: f64) -> Result<JsValue, UpstreamError> {
     let url = format!("{base}/api/skills/all-time/{}", js_number_string(page));
-    fetch_skills_sh(&url, Duration::from_secs(30)).await
+    fetch_skills_sh(&url, POPULAR_SKILLS_SH_TIMEOUT).await
 }
 
 fn invalid_registry_response(message: String) -> UpstreamError {
@@ -660,13 +674,17 @@ pub(in crate::units) async fn skills_sh_preview(request: Request) -> Response {
                 &request,
             ),
             skill_bundle::PreviewError::Upstream(failure) => {
-                upstream_error_timeout(failure, Duration::from_secs(10), &request)
+                upstream_error_timeout(failure, SKILLS_SH_TIMEOUT, &request)
             }
         },
     }
 }
 
 const SKILLS_SH_API_URL: &str = "https://skills.sh";
+const GITHUB_API_URL: &str = "https://api.github.com";
+const GITHUB_RAW_URL: &str = "https://raw.githubusercontent.com";
+const SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(10);
+const POPULAR_SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(30);
 static SKILLS_SH_CLIENT: LazyLock<Result<reqwest::Client, ()>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent("scarlett-factory/1.0")

@@ -67,6 +67,12 @@ pub fn reduce_capabilities(
 #[component]
 pub fn MetricsScreen(project_id: String, query: String) -> Element {
     let api = use_hook(|| super::http::HttpApi::new("").metrics_port());
+    let raw_query = super::raw_route_query();
+    let query = if raw_query.is_empty() {
+        query
+    } else {
+        raw_query
+    };
     rsx! {
         if project_id.trim().is_empty() {
             super::Unconfigured { screen: super::Screen::Metrics }
@@ -91,17 +97,33 @@ pub fn MetricsDashboard(
         rehydrate(&parsed, stored_filters(&key).as_deref(), &project_id)
     });
     let mut url = use_signal(|| initial.clone());
+    let mut environment_draft = use_signal(|| {
+        initial
+            .filters
+            .get("Environment")
+            .and_then(|values| values.first())
+            .cloned()
+            .unwrap_or_default()
+    });
     let mut revision = use_signal(|| 0_u64);
     let mut anchor = use_signal(now_millis);
     let mut applied_route = use_signal(|| route_query.clone());
     let route_project_id = project_id.clone();
     use_effect(use_reactive!(|route_query| {
-        if applied_route.peek() == &route_query {
+        if **applied_route.peek() == *route_query {
             return;
         }
         applied_route.set(route_query.clone());
         let routed = MetricsUrlState::parse(&route_query);
-        url.set(rehydrate(&routed, None, &route_project_id));
+        let next = rehydrate(&routed, None, &route_project_id);
+        environment_draft.set(
+            next.filters
+                .get("Environment")
+                .and_then(|values| values.first())
+                .cloned()
+                .unwrap_or_default(),
+        );
+        url.set(next);
         anchor.set(now_millis());
     }));
     let current = url();
@@ -138,6 +160,7 @@ pub fn MetricsDashboard(
         }
     }));
     let capability_snapshot = capabilities.read().clone();
+    let capabilities_pending = matches!(capabilities.state().cloned(), UseResourceState::Pending);
     // Plain values, not Signal/Memo identities: use_reactive reruns only when a
     // dependency's value changes. This includes the asynchronously resolved gate.
     let gate = capability_snapshot.clone();
@@ -159,13 +182,19 @@ pub fn MetricsDashboard(
             }
         }
     ));
+    let data_pending = matches!(data.state().cloned(), UseResourceState::Pending);
     rsx! {
         section { class: "metrics-dashboard", aria_labelledby: "metrics-heading",
-            nav { aria_label: "Breadcrumb", a { href: format!("/dioxus/factories/{}", super::encode(&project_id)), "Factory" } span { "Metrics" } }
+            nav { aria_label: "Breadcrumb", Link { to: crate::routes::Route::FactoryHome { project_id: project_id.clone() }, "Factory" } span { "Metrics" } }
             h1 { id: "metrics-heading", tabindex: -1, "Metrics" }
             form {
                 aria_label: "Metrics filters",
-                onsubmit: move |event| event.prevent_default(),
+                onsubmit: move |event| {
+                    event.prevent_default();
+                    set_filter(&mut url, "Environment", environment_draft());
+                    anchor.set(now_millis());
+                    revision += 1;
+                },
                 label { r#for: "metrics-period", "Time range" }
                 select {
                     id: "metrics-period",
@@ -180,53 +209,61 @@ pub fn MetricsDashboard(
                         anchor.set(now_millis());
                         revision += 1;
                     },
-                    for period in Period::ALL { option { key: "{period:?}", value: period.as_str(), "{period.label()}" } }
+                    for period in Period::ALL { option { key: "{period:?}", value: period.as_str(), selected: period == current.period, "{period.label()}" } }
                 }
                 if current.period == Period::Custom {
                     label { r#for: "metrics-from", "From (UTC)" }
-                    input { id: "metrics-from", r#type: "datetime-local", value: current.date_from.clone().unwrap_or_default(), oninput: move |event| url.write().date_from = Some(event.value()) }
+                    input { id: "metrics-from", r#type: "datetime-local", value: current.date_from.clone().unwrap_or_default(), onchange: move |event| url.write().date_from = Some(event.value()) }
                     label { r#for: "metrics-to", "To (UTC)" }
-                    input { id: "metrics-to", r#type: "datetime-local", value: current.date_to.clone().unwrap_or_default(), oninput: move |event| url.write().date_to = Some(event.value()) }
+                    input { id: "metrics-to", r#type: "datetime-local", value: current.date_to.clone().unwrap_or_default(), onchange: move |event| url.write().date_to = Some(event.value()) }
                 }
                 label { r#for: "metrics-environment", "Environment" }
                 input {
                     id: "metrics-environment",
                     placeholder: "Filter metrics",
-                    value: current.filters.get("Environment").and_then(|values| values.first()).cloned().unwrap_or_default(),
-                    oninput: move |event| set_filter(&mut url, "Environment", event.value()),
+                    value: environment_draft(),
+                    oninput: move |event| environment_draft.set(event.value()),
                 }
-                if current.has_filters() { button { r#type: "button", onclick: move |_| { url.write().clear_filters(); revision += 1; }, "Clear filters" } }
-                button { r#type: "button", onclick: move |_| { anchor.set(now_millis()); revision += 1; }, "Apply" }
+                if current.has_filters() || !environment_draft().is_empty() { button { r#type: "button", onclick: move |_| { url.write().clear_filters(); environment_draft.set(String::new()); revision += 1; }, "Clear filters" } }
+                button { r#type: "submit", "Apply" }
             }
             if let Some(message) = validation { p { role: "alert", "{message}" } }
-            match &capability_snapshot {
-                None => rsx! { p { role: "status", aria_label: "Loading storage capabilities", "Loading storage capabilities" } },
-                Some(Err(error)) => rsx! { LoadError { title: "Failed to load metrics", error: error.clone(), retry: move |_| revision += 1 } },
-                Some(Ok(capabilities)) if !capabilities.supports_metrics() => rsx! {
-                    div { role: "status", class: "metrics-unsupported",
-                        h2 { "Metrics are not available with your current storage" }
-                        p { "Metrics require ClickHouse, DuckDB, Postgres v-next, Spanner, or in-memory storage for observability. Other relational databases and document stores do not support metrics collection." }
-                        button { r#type: "button", onclick: move |_| revision += 1, "Retry" }
-                    }
-                },
-                Some(Ok(capabilities)) => rsx! {
-                    if capabilities.in_memory() {
-                        div { role: "note", class: "metrics-warning",
-                            h2 { "Metrics are not persisted" }
-                            p { "This project uses in-memory storage for observability. Metrics will be lost on every server restart. For persistent metrics, switch the observability storage to ClickHouse, DuckDB, Postgres v-next, or Spanner." }
+            if capabilities_pending || capability_snapshot.is_none() {
+                rsx! { p { role: "status", aria_label: "Loading storage capabilities", "Loading storage capabilities" } }
+            } else {
+                match &capability_snapshot {
+                    Some(Err(error)) => rsx! { LoadError { title: "Failed to load metrics", error: error.clone(), retry: move |_| revision += 1 } },
+                    Some(Ok(capabilities)) if !capabilities.supports_metrics() => rsx! {
+                        div { role: "status", class: "metrics-unsupported",
+                            h2 { "Metrics are not available with your current storage" }
+                            p { "Metrics require ClickHouse, DuckDB, Postgres v-next, Spanner, or in-memory storage for observability. Other relational databases and document stores do not support metrics collection." }
+                            button { r#type: "button", onclick: move |_| revision += 1, "Retry" }
                         }
-                    }
-                    match &*data.read() {
-                        None => rsx! { MetricsSkeleton {} },
-                        Some(Err(error)) => rsx! { LoadError { title: "Failed to load metrics", error: error.clone(), retry: move |_| revision += 1 } },
-                        Some(Ok(snapshot)) if !snapshot.has_data() => rsx! {
-                            div { class: "metrics-empty",
-                                if current.has_filters() { p { "No metrics match these filters" } } else { p { "No metrics yet" } }
+                    },
+                    Some(Ok(capabilities)) => rsx! {
+                        if capabilities.in_memory() {
+                            div { role: "note", class: "metrics-warning",
+                                h2 { "Metrics are not persisted" }
+                                p { "This project uses in-memory storage for observability. Metrics will be lost on every server restart. For persistent metrics, switch the observability storage to ClickHouse, DuckDB, Postgres v-next, or Spanner." }
                             }
-                        },
-                        Some(Ok(snapshot)) => rsx! { DashboardCards { snapshot: snapshot.clone() } },
-                    }
-                },
+                        }
+                        if data_pending {
+                            rsx! { MetricsSkeleton {} }
+                        } else {
+                            match &*data.read() {
+                                None => rsx! { MetricsSkeleton {} },
+                                Some(Err(error)) => rsx! { LoadError { title: "Failed to load metrics", error: error.clone(), retry: move |_| revision += 1 } },
+                                Some(Ok(snapshot)) if !snapshot.has_data() => rsx! {
+                                    div { class: "metrics-empty",
+                                        if current.has_filters() { p { "No metrics match these filters" } } else { p { "No metrics yet" } }
+                                    }
+                                },
+                                Some(Ok(snapshot)) => rsx! { DashboardCards { snapshot: snapshot.clone() } },
+                            }
+                        }
+                    },
+                    None => rsx! {},
+                }
             }
         }
     }

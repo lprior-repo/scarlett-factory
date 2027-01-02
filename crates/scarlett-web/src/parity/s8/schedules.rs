@@ -226,9 +226,10 @@ pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> E
     let request_project_id = project_id.clone();
     let schedules = use_resource(move || {
         let scoped_id = scoped_id.clone();
+        let project_id = request_project_id.clone();
         async move {
             refresh();
-            api::schedules(&request_project_id, scoped_id.as_deref()).await
+            api::schedules(&project_id, scoped_id.as_deref()).await
         }
     });
     let loaded = schedules.read();
@@ -280,7 +281,7 @@ pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> E
                         tbody {
                             for schedule in rows {
                                 tr { key: "{schedule.id}",
-                                    td { a { href: schedule_path(&project_id, &schedule.id), "{schedule.target()}" } }
+                                    td { Link { to: NavigationTarget::Internal(schedule_path(&project_id, &schedule.id)), "{schedule.target()}" } }
                                     td { code { title: "{schedule.id}", "{schedule.id}" } }
                                     td { "{schedule_cron(&schedule)}" if let Some(timezone) = &schedule.timezone { " {timezone}" } }
                                     td { ScheduleStatus { status: schedule.status.clone() } }
@@ -341,7 +342,7 @@ fn SortHeader(
     let aria_label = format!("{label}, {state}, sort {next_direction}");
     rsx! {
         th { aria_sort: state,
-            a { href: destination, aria_label: "{aria_label}", "{label}" }
+            Link { to: NavigationTarget::Internal(destination), aria_label: "{aria_label}", "{label}" }
         }
     }
 }
@@ -357,19 +358,21 @@ pub fn ScheduleDetailScreen(project_id: String, schedule_id: String) -> Element 
     let schedule_project_id = project_id.clone();
     let schedule = use_resource(move || {
         let id = id.clone();
+        let project_id = schedule_project_id.clone();
         async move {
             refresh();
-            api::schedule(&schedule_project_id, &id).await
+            api::schedule(&project_id, &id).await
         }
     });
     let history_project_id = project_id.clone();
     let history_schedule_id = schedule_id.clone();
     let _triggers = use_resource(move || {
         let id = history_schedule_id.clone();
+        let project_id = history_project_id.clone();
         async move {
             trigger_refresh();
             let (generation, request) = history.write().begin_reload();
-            let result = api::schedule_triggers(&history_project_id, &id, TRIGGER_PAGE_SIZE).await;
+            let result = api::schedule_triggers(&project_id, &id, TRIGGER_PAGE_SIZE).await;
             history.write().finish_reload(generation, request, result);
         }
     });
@@ -442,12 +445,12 @@ fn ScheduleDetail(
     let action_project_id = project_id.clone();
     let mut local_pending = use_signal(|| pending);
     rsx! {
-                nav { aria_label: "Breadcrumb", a { href: "{list_path}", "Schedules" } " › {record.id}" }
+                nav { aria_label: "Breadcrumb", Link { to: NavigationTarget::Internal(list_path.clone()), "Schedules" } " › {record.id}" }
                 h1 { "{record.id}" }
                 div { class: "s8-row-actions",
-                    a { href: "{list_path}", "Back to schedules" }
+                    Link { to: NavigationTarget::Internal(list_path.clone()), "Back to schedules" }
                     if let Some(workflow_id) = &record.workflow_id {
-                        a { href: workflow_path(workflow_id), "Open workflow" }
+                        Link { to: NavigationTarget::Internal(workflow_path(workflow_id)), "Open workflow" }
                     }
                     if record.status != "completed" {
                         button { r#type: "button", "data-testid": "schedule-toggle-button", disabled: local_pending(),
@@ -456,8 +459,9 @@ fn ScheduleDetail(
                                 local_pending.set(true);
                                 let action = if action_status == "active" { "pause" } else { "resume" };
                                 let action_id = action_id.clone();
+                                let action_project = action_project_id.clone();
                                 spawn(async move {
-                                    match api::schedule_action(&action_project_id, &action_id, action).await {
+                                    match api::schedule_action(&action_project, &action_id, action).await {
                                         Ok(_) => {
                                             toast.set(Some((if action == "pause" { "Schedule paused" } else { "Schedule resumed" }.to_owned(), false)));
                                             *refresh.write() = refresh().wrapping_add(1);
@@ -474,7 +478,7 @@ fn ScheduleDetail(
                 div { class: "s8-schedule-layout",
                     section { class: "s8-metadata",
                         p { strong { if record.workflow_id.is_some() { "Workflow" } else { "Agent" } } " "
-                            if let Some(workflow_id) = &record.workflow_id { a { href: workflow_path(workflow_id), "{workflow_id}" } }
+                            if let Some(workflow_id) = &record.workflow_id { Link { to: NavigationTarget::Internal(workflow_path(workflow_id)), "{workflow_id}" } }
                             else if let Some(agent_id) = &record.agent_id { "{agent_id}" } else { "—" } }
                         p {
                             strong { "{schedule_kind(&record)}" }
@@ -494,7 +498,7 @@ fn ScheduleDetail(
                     }
                     section { "data-testid": "schedule-triggers-panel",
                         h2 { "Trigger history" }
-                        if let Some(cause) = history_error {
+                        if let Some(cause) = &history_error {
                             ErrorState { title: "Failed to load trigger history".to_owned(), message: cause.message.clone(), on_retry: move |_| on_retry_history.call(()) }
                         }
                         if history_pending {
@@ -530,7 +534,7 @@ fn TriggerHistory(
                         tr { key: "{trigger.id}",
                             td {
                                 if let Some((workflow_id, run_id)) = linked_trigger_run(&trigger, workflow_id.as_deref()) {
-                                    a { href: workflow_run_path(workflow_id, run_id), "{run_id}" }
+                                    Link { to: NavigationTarget::Internal(workflow_run_path(workflow_id, run_id)), "{run_id}" }
                                 } else if let Some(run_id) = &trigger.run_id { "{run_id}" } else { "—" }
                             }
                             td {

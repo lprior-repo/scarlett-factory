@@ -28,6 +28,7 @@ pub(crate) struct Journal {
     epoch: i32,
     closed: bool,
     truncated: bool,
+    lease: Option<super::factory_scarlett_api_agent_subscribe::lease::HeldLease>,
 }
 
 /// The claim on a run id, taken at the last moment before the run's first model call. Work that
@@ -115,6 +116,53 @@ impl Journal {
         scope: Option<(&str, &str)>,
         headers: &HeaderMap,
     ) -> Result<Self, Response> {
+        let lease = match scope {
+            Some((resource, thread)) => {
+                match super::factory_scarlett_api_agent_subscribe::lease::acquire(
+                    pool, agent_id, Some(resource), thread, run_id,
+                )
+                .await
+                {
+                    Ok(lease) => Some(super::factory_scarlett_api_agent_subscribe::lease::HeldLease::track(lease, None)),
+                    Err(super::factory_scarlett_api_agent_subscribe::lease::LeaseError::Conflict) => {
+                        return Err(native_json(
+                            StatusCode::CONFLICT,
+                            json!({"error":"Thread already has an active run"}),
+                            headers,
+                        ));
+                    }
+                    Err(super::factory_scarlett_api_agent_subscribe::lease::LeaseError::Database) => {
+                        return Err(native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error":"Could not acquire thread lease"}),
+                            headers,
+                        ));
+                    }
+                }
+            }
+            None => None,
+        };
+        match Self::open_snapshot(resume, pool, agent_id, run_id, owner, scope, headers).await {
+            Ok(mut journal) => {
+                journal.lease = lease;
+                Ok(journal)
+            }
+            Err(response) => {
+                drop(lease);
+                Err(response)
+            }
+        }
+    }
+
+    async fn open_snapshot(
+        resume: bool,
+        pool: &PgPool,
+        agent_id: &str,
+        run_id: &str,
+        owner: &str,
+        scope: Option<(&str, &str)>,
+        headers: &HeaderMap,
+    ) -> Result<Self, Response> {
         let (resource, thread) = scope.unzip();
         if resume {
             let row = sqlx::query_as::<_,(i32,i64,bool,i32)>(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || jsonb_build_object('status','running','epoch',COALESCE((snapshot->>'epoch')::int,0)+1),"updatedAt"=now(),"updatedAtZ"=now()
@@ -140,6 +188,7 @@ impl Journal {
                         epoch,
                         closed: truncated,
                         truncated,
+                        lease: None,
                     })
                 }
                 Ok(Some(_)) => Err(native_json(
@@ -185,6 +234,7 @@ impl Journal {
                 epoch: 0,
                 closed: false,
                 truncated: false,
+                lease: None,
             }),
             Ok(_) => Err(already_exists(headers)),
             Err(error) => {
@@ -230,6 +280,7 @@ impl Journal {
     /// Frees the id of a run that failed before any event or model call. When that fails too, the
     /// run is closed like any other dropped one and its id stays used.
     pub(super) async fn release(mut self) {
+        drop(self.lease.take());
         let released = sqlx::query(
             "DELETE FROM public.scarlett_workflow_snapshot \
              WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 \
@@ -414,6 +465,9 @@ impl Journal {
                 "Agent event journal append plan is stale".to_owned(),
             ));
         }
+        if let Some(lease) = &self.lease {
+            super::factory_scarlett_api_agent_subscribe::lease::renew_in(tx, &lease.lease).await?;
+        }
         let inserted: Option<i32> = sqlx::query_scalar(r#"WITH advanced AS (
             UPDATE public.scarlett_workflow_snapshot SET
                 snapshot=snapshot || jsonb_build_object('count',$6::int,'status',$7::text,'bytes',$9::bigint)
@@ -424,7 +478,7 @@ impl Journal {
               AND COALESCE((snapshot->>'epoch')::int,0)=$11 RETURNING run_id
         ), appended AS (
             INSERT INTO public.scarlett_workflow_run_entries (workflow_name,run_id,seq,kind,payload)
-            SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event
+            SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event || jsonb_build_object('journaledAt', floor(extract(epoch from now()) * 1000)::bigint)
             FROM advanced CROSS JOIN jsonb_array_elements($8::jsonb) WITH ORDINALITY AS part(event,ord)
         ) SELECT $6::int FROM advanced"#)
             .bind(WORKFLOW)
@@ -525,7 +579,8 @@ async fn close_run(
 
 impl Drop for Journal {
     fn drop(&mut self) {
-        if self.closed {
+        let lease = self.lease.take();
+        if self.closed && lease.is_none() {
             return;
         }
         let pool = self.pool.clone();
@@ -533,13 +588,15 @@ impl Drop for Journal {
         let owner = self.owner.clone();
         let agent_id = self.agent_id.clone();
         let epoch = self.epoch;
+        let closed = self.closed;
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                if let Err(error) =
-                    close_run(&pool, &run_id, &owner, &agent_id, epoch, "aborted").await
+                if !closed
+                    && let Err(error) = close_run(&pool, &run_id, &owner, &agent_id, epoch, "aborted").await
                 {
                     tracing::warn!(%error,"Could not close dropped stream journal");
                 }
+                drop(lease);
             });
         }
     }
@@ -629,7 +686,11 @@ impl Cursor {
                     .or(self.unnumbered_seq);
                 self.closed = terminal.is_some();
                 for row in events {
-                    encode(&mut output, &row["event"]);
+                    let mut event = row["event"].clone();
+                    if let Some(object) = event.as_object_mut() {
+                        object.remove("journaledAt");
+                    }
+                    encode(&mut output, &event);
                 }
                 self.idle = Instant::now() + IDLE_LIMIT;
                 return Ok(Some(output));

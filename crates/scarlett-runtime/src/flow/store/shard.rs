@@ -347,6 +347,8 @@ pub async fn live(pool: &PgPool, lease: &ShardLease) -> Result<Vec<Lease>, sqlx:
          WHERE r.shard = $1 AND r.status = 'running'
            AND s.lease_no = $2 AND s.lease_owner = $3
            AND COALESCE(s.lease_until > clock_timestamp(), false)
+           AND NOT (r.execution = 0 AND r.next_seq = 0
+                    AND EXISTS (SELECT 1 FROM flow.hold p WHERE p.run_id = r.run_id))
          ORDER BY r.run_id",
     )
     .bind(lease.shard)

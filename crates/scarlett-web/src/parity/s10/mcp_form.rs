@@ -88,7 +88,7 @@ impl McpServerFormValues {
         values.tool_timeout_secs = server.tool_timeout_secs;
         match &server.transport {
             McpTransportView::Stdio { command, env_keys } => {
-                values.command = command.join(" ");
+                values.command = command_to_input(command);
                 values.env = entries_from_keys(env_keys);
             }
             McpTransportView::Http {
@@ -107,7 +107,7 @@ impl McpServerFormValues {
                 env_keys,
             } => {
                 values.protocol = *protocol;
-                values.command = command.join(" ");
+                values.command = command_to_input(command);
                 values.port = u32::from(*port);
                 values.env = entries_from_keys(env_keys);
             }
@@ -183,7 +183,79 @@ pub fn transport_kind(transport: &McpTransportView) -> &'static str {
 }
 
 pub fn command_from_input(command: &str) -> Vec<String> {
-    command.split_whitespace().map(str::to_owned).collect()
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut chars = command.chars();
+    let mut quote = None;
+    let mut started = false;
+    while let Some(character) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if character == '\'' {
+                    quote = None;
+                } else {
+                    word.push(character);
+                }
+            }
+            Some('"') => match character {
+                '"' => quote = None,
+                '\\' => {
+                    if let Some(escaped) = chars.next() {
+                        word.push(escaped);
+                    }
+                }
+                _ => word.push(character),
+            },
+            Some(_) => unreachable!(),
+            None => match character {
+                '\'' | '"' => {
+                    quote = Some(character);
+                    started = true;
+                }
+                '\\' => {
+                    started = true;
+                    if let Some(escaped) = chars.next() {
+                        word.push(escaped);
+                    }
+                }
+                character if character.is_whitespace() => {
+                    if started {
+                        words.push(std::mem::take(&mut word));
+                        started = false;
+                    }
+                }
+                _ => {
+                    started = true;
+                    word.push(character);
+                }
+            },
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
+}
+
+pub fn command_to_input(command: &[String]) -> String {
+    command
+        .iter()
+        .map(|word| {
+            if !word.is_empty()
+                && word.chars().all(|character| {
+                    !character.is_whitespace()
+                        && character != '"'
+                        && character != '\''
+                        && character != '\\'
+                })
+            {
+                word.clone()
+            } else {
+                format!("\"{}\"", word.replace('\\', "\\\\").replace('"', "\\\""))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn is_mcp_form_valid(values: &McpServerFormValues, is_edit: bool) -> bool {
@@ -456,7 +528,7 @@ pub fn McpServerForm(props: McpServerFormProps) -> Element {
                                 on_change.call(next);
                             },
                             for kind in McpTransportKind::ALL {
-                                option { key: "{kind.as_str()}", value: "{kind.as_str()}", "{kind.as_str()}" }
+                                option { key: "{kind.as_str()}", value: "{kind.as_str()}", selected: kind == values.transport, "{kind.as_str()}" }
                             }
                         }
                     }
@@ -709,6 +781,19 @@ mod tests {
             command_from_input(" npx  -y\tserver "),
             vec!["npx", "-y", "server"]
         );
+    }
+
+    #[test]
+    fn command_arguments_with_spaces_survive_a_round_trip() {
+        let command = vec![
+            "npx".to_owned(),
+            "-y".to_owned(),
+            "my server".to_owned(),
+            "quote\"and\\slash".to_owned(),
+            String::new(),
+        ];
+        let formatted = command_to_input(&command);
+        assert_eq!(command_from_input(&formatted), command);
     }
 
     #[test]

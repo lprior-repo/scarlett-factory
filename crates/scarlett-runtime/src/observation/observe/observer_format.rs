@@ -41,10 +41,10 @@ fn part_line(
 
 pub fn format_observer_lines(
     lines: &[ObserverLine<'_>],
-    context: &ObserverLineContext,
+    context: ObserverLineContext,
 ) -> (String, ObserverLineContext) {
-    let mut previous_date = context.previous_date.clone();
-    let mut previous_time = context.previous_time.clone();
+    let mut previous_date = context.previous_date;
+    let mut previous_time = context.previous_time;
     let mut entries: Vec<String> = Vec::with_capacity(lines.len());
     for line in lines {
         if let Some(date) = crate::non_empty(line.date)
@@ -200,7 +200,7 @@ impl ObserverToolFormatting<'_> {
         let occurrence = *self.occurrences.get(&loc)?;
         let call = |signature: &Value| {
             Some((
-                format!("Tool Call {}", signature["toolName"].as_str()?),
+                format!("Tool Call {}", signature.get("toolName")?.as_str()?),
                 format_observer_tool_arguments(signature.get("args"), None),
             ))
         };
@@ -222,7 +222,11 @@ impl ObserverToolFormatting<'_> {
             .is_some_and(|terminal| terminal.occurrence == occurrence)
             && self.emitted_outcomes.insert(key)
         {
-            let (kind, body) = match tool_outcome(part).ok()? {
+            let outcome = match tool_outcome(part) {
+                Ok(outcome) => outcome,
+                Err(_) => return None,
+            };
+            let (kind, body) = match outcome {
                 ToolOutcome::Result { value, .. }
                     if super::observer_attachments::has_tool_attachments(value) =>
                 {
@@ -237,7 +241,7 @@ impl ObserverToolFormatting<'_> {
                 ToolOutcome::Empty(text) => ("Result", text.to_owned()),
             };
             emit(
-                format!("Tool {kind} {}", invocation["toolName"].as_str()?),
+                format!("Tool {kind} {}", invocation.get("toolName")?.as_str()?),
                 body,
             );
         }

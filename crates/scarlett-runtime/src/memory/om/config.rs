@@ -62,7 +62,10 @@ fn resolve_auto_model_id(main: Option<&str>, google_usable: bool) -> Option<Stri
         return Some(google);
     }
     let main = main.filter(|m| !m.is_empty())?;
-    let provider = main.split('/').next().unwrap_or("");
+    let provider = match main.split('/').next() {
+        Some(provider) => provider,
+        None => "",
+    };
     Some(match auto_pick(provider) {
         Some(pick) => pick,
         None => main.to_owned(),
@@ -74,9 +77,10 @@ pub fn resolve_auto_om_model_id(current: Option<&str>, available: &HashSet<Strin
     let Some(current) = current.filter(|c| !c.is_empty()) else {
         return default_om_model_id().to_owned();
     };
-    let memory = current
-        .strip_prefix(SCARLETTCODE_CUSTOM_PREFIX)
-        .unwrap_or(current);
+    let memory = match current.strip_prefix(SCARLETTCODE_CUSTOM_PREFIX) {
+        Some(memory) => memory,
+        None => current,
+    };
     match resolve_auto_model_id(Some(memory), google_usable) {
         Some(picked) if picked != memory => picked,
         _ => current.to_owned(),
@@ -84,10 +88,14 @@ pub fn resolve_auto_om_model_id(current: Option<&str>, available: &HashSet<Strin
 }
 
 pub fn model_provider(model_id: &str) -> &str {
-    let stripped = model_id
-        .strip_prefix(SCARLETTCODE_CUSTOM_PREFIX)
-        .unwrap_or(model_id);
-    stripped.split('/').next().unwrap_or("")
+    let stripped = match model_id.strip_prefix(SCARLETTCODE_CUSTOM_PREFIX) {
+        Some(stripped) => stripped,
+        None => model_id,
+    };
+    match stripped.split('/').next() {
+        Some(provider) => provider,
+        None => "",
+    }
 }
 
 pub fn auth_provider_id(provider: &str) -> &str {
@@ -158,25 +166,43 @@ pub fn read_stored_om_config(
     available: &HashSet<String>,
 ) -> Value {
     let auto_id = resolve_auto_om_model_id(current_model_id, available);
-    let observer_id = record
-        .observer_model_id
-        .clone()
-        .unwrap_or_else(|| auto_id.clone());
-    let reflector_id = record
-        .reflector_model_id
-        .clone()
-        .unwrap_or_else(|| auto_id.clone());
-    let observation = record
-        .observation_threshold
-        .unwrap_or(DEFAULT_OBSERVATION_THRESHOLD)
-        .max(MIN_OBSERVATION_THRESHOLD);
+    let observer_id = match record.observer_model_id.as_deref() {
+        Some(id) => id,
+        None => auto_id.as_str(),
+    };
+    let reflector_id = match record.reflector_model_id.as_deref() {
+        Some(id) => id,
+        None => auto_id.as_str(),
+    };
+    let observation = match record.observation_threshold {
+        Some(threshold) => threshold,
+        None => DEFAULT_OBSERVATION_THRESHOLD,
+    }
+    .max(MIN_OBSERVATION_THRESHOLD);
+    let observer_model = match record.observer_model_id.as_deref() {
+        Some(model) => model,
+        None => "auto",
+    };
+    let reflector_model = match record.reflector_model_id.as_deref() {
+        Some(model) => model,
+        None => "auto",
+    };
+    let reflection = match record.reflection_threshold {
+        Some(threshold) => threshold,
+        None => DEFAULT_REFLECTION_THRESHOLD,
+    };
+    let auto_attachments = json!("auto");
+    let attachments = match &record.observe_attachments {
+        Some(attachments) => attachments,
+        None => &auto_attachments,
+    };
     json!({
-        "observer": role_config(record.observer_model_id.as_deref().unwrap_or("auto"), &observer_id, auto_source, available),
-        "reflector": role_config(record.reflector_model_id.as_deref().unwrap_or("auto"), &reflector_id, auto_source, available),
+        "observer": role_config(observer_model, observer_id, auto_source, available),
+        "reflector": role_config(reflector_model, reflector_id, auto_source, available),
         "observerModelId": observer_id,
         "reflectorModelId": reflector_id,
         "observationThreshold": js_number(observation),
-        "reflectionThreshold": js_number(record.reflection_threshold.unwrap_or(DEFAULT_REFLECTION_THRESHOLD)),
-        "observeAttachments": record.observe_attachments.clone().unwrap_or_else(|| json!("auto")),
+        "reflectionThreshold": js_number(reflection),
+        "observeAttachments": attachments,
     })
 }

@@ -648,6 +648,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 None
             }
         };
+    let performance_indexes = match fresh_schema::performance_index_pool(&pool).await {
+        Ok(indexes) => Some(tokio::spawn(fresh_schema::ensure_performance_indexes(indexes))),
+        Err(error) => {
+            eprintln!("could not open a connection for performance indexes: {error}");
+            None
+        }
+    };
+
     match scarlett_runtime::events::ensure_schema(&ddl).await {
         Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
         Err(error) => {
@@ -1069,6 +1077,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         indexes.abort();
         let _ = indexes.await;
         eprintln!("observability index builds stopped at shutdown; the next start resumes them");
+    }
+    if let Some(mut indexes) = performance_indexes
+        && tokio::time::timeout(Duration::from_secs(5), &mut indexes)
+            .await
+            .is_err()
+    {
+        indexes.abort();
+        let _ = indexes.await;
+        eprintln!("performance index builds stopped at shutdown; the next start resumes them");
     }
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {

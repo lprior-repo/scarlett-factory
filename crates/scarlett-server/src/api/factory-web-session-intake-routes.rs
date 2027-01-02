@@ -107,4 +107,16 @@ pub(super) fn router() -> Router<Original> {
             "/web/factory/projects/{id}/daily",
             any(factory_goals_route::daily),
         )
+        .route(
+            "/web/factory/projects/{id}/costs/summary",
+            any(factory_cost_reads::summary),
+        )
+        .route(
+            "/web/factory/projects/{id}/costs/models",
+            any(factory_cost_reads::models),
+        )
+        .route(
+            "/web/factory/projects/{id}/costs/runs",
+            any(factory_cost_reads::runs),
+        )
 }

@@ -202,6 +202,7 @@ async fn recover_model(saved: bool) -> Test {
         )?),
         judge: None,
         publish: None,
+        remote: None,
     };
     tokio::select! {
         biased;
@@ -243,6 +244,7 @@ async fn old_claim_cannot_attach_a_late_model_response_to_the_replacement() -> T
         )?),
         judge: None,
         publish: None,
+        remote: None,
     };
     let respond = async {
         let (mut connection, _) = socket.accept().await?;
@@ -392,6 +394,7 @@ async fn timed_model(reply_after: Option<Duration>) -> Test {
         )?),
         judge: None,
         publish: None,
+        remote: None,
     };
     let provider = async {
         let (mut connection, _) = socket.accept().await?;

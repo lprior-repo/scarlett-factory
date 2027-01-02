@@ -70,18 +70,24 @@ pub fn encode_uri_component(text: &str) -> Result<String, UriMalformed> {
 }
 
 pub(super) fn encode_bytes(text: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
             out.push(char::from(byte));
         } else {
             out.push('%');
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 0xf)]));
+            out.push(hex_digit(byte >> 4));
+            out.push(hex_digit(byte & 0xf));
         }
     }
     out
+}
+
+fn hex_digit(nibble: u8) -> char {
+    match nibble {
+        0..=9 => char::from(b'0' + nibble),
+        _ => char::from(b'A' + (nibble - 10)),
+    }
 }
 
 fn write_pretty(value: &Value, depth: usize, out: &mut String) {

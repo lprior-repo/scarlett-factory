@@ -1,7 +1,7 @@
-use crate::support::{MIGRATION, SOURCE, TestResult, pool, request, scope};
+use crate::support::{CONTROL_MIGRATION, MIGRATION, SOURCE, TestResult, pool, request, scope};
 use scarlett_runtime::api_runs::{
-    ApiRunError, Identity, RunStatus, MAX_SOURCE_BYTES, Parent, get, resolve, resolve_optional, start,
-    ulid_to_uuid, uuid_to_ulid,
+    ApiRunError, Identity, MAX_SOURCE_BYTES, Parent, RunStatus, get, resolve, resolve_optional,
+    start, ulid_to_uuid, uuid_to_ulid,
 };
 use serde_json::{Value, json};
 use ulid::Ulid;
@@ -11,8 +11,10 @@ async fn applying_migrations_twice_keeps_rows() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;
     let created = start(&pool, &scope, request("a", "First")).await?;
-    sqlx::raw_sql(MIGRATION).execute(&pool).await?;
-    sqlx::raw_sql(MIGRATION).execute(&pool).await?;
+    for migration in [MIGRATION, CONTROL_MIGRATION] {
+        sqlx::raw_sql(migration).execute(&pool).await?;
+        sqlx::raw_sql(migration).execute(&pool).await?;
+    }
     assert_eq!(get(&pool, &scope, created.id).await?, created);
     Ok(())
 }

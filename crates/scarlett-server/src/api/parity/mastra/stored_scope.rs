@@ -108,31 +108,68 @@ impl StoredScope {
         extensions.get()
     }
 
+    pub(crate) async fn resolve_for(
+        request: &Request,
+        pool: &sqlx::PgPool,
+    ) -> Result<Self, Response> {
+        if let Some(scope) = Self::of(request.extensions()) {
+            return Ok(scope.clone());
+        }
+        let headers = request.headers();
+        let Some(value) = headers.get(PROJECT_HEADER) else {
+            return Err(native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":PROJECT_REQUIRED}),
+                headers,
+            ));
+        };
+        let Ok(project_id) = value
+            .to_str()
+            .ok()
+            .and_then(|value| Uuid::parse_str(value).ok())
+        else {
+            return Err(project_not_found(headers));
+        };
+        let Ok(auth) = crate::units::factory_request_auth::resolve_request_auth(request) else {
+            return Err(native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                headers,
+            ));
+        };
+        let project = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
+        )
+        .bind(&auth.org_id)
+        .bind(project_id)
+        .fetch_one(pool)
+        .await;
+        match project {
+            Ok(true) => Ok(Self::new(auth.org_id, project_id, auth.user_id)),
+            Ok(false) => Err(project_not_found(headers)),
+            Err(error) => {
+                tracing::error!(%error, "project scope lookup failed");
+                Err(native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Internal Server Error"}),
+                    headers,
+                ))
+            }
+        }
+    }
+
     pub(crate) async fn resolve(mut request: Request, next: Next) -> Response {
         if Self::of(request.extensions()).is_some() {
             return next.run(request).await;
         }
         let headers = request.headers().clone();
-        let Some(value) = request.headers().get(PROJECT_HEADER) else {
+        if !headers.contains_key(PROJECT_HEADER) {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":PROJECT_REQUIRED}),
                 &headers,
             );
-        };
-        let Ok(value) = value.to_str() else {
-            return project_not_found(&headers);
-        };
-        let Ok(project_id) = Uuid::parse_str(value) else {
-            return project_not_found(&headers);
-        };
-        let Ok(auth) = crate::units::factory_request_auth::resolve_request_auth(&request) else {
-            return native_json(
-                StatusCode::UNAUTHORIZED,
-                json!({"error":"unauthorized"}),
-                &headers,
-            );
-        };
+        }
         let pool = request
             .extensions()
             .get::<crate::units::ProjectReads>()
@@ -144,29 +181,12 @@ impl StoredScope {
                 &headers,
             );
         };
-        let project = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
-        )
-        .bind(&auth.org_id)
-        .bind(project_id)
-        .fetch_one(&pool)
-        .await;
-        match project {
-            Ok(true) => {
-                request
-                    .extensions_mut()
-                    .insert(Self::new(auth.org_id, project_id, auth.user_id));
+        match Self::resolve_for(&request, &pool).await {
+            Ok(scope) => {
+                request.extensions_mut().insert(scope);
                 next.run(request).await
             }
-            Ok(false) => project_not_found(&headers),
-            Err(error) => {
-                tracing::error!(%error, "project scope lookup failed");
-                native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Internal Server Error"}),
-                    &headers,
-                )
-            }
+            Err(response) => response,
         }
     }
 
@@ -384,6 +404,7 @@ pub(crate) mod test_support {
             "scarlett_workspaces",
             "scarlett_workspace_versions",
             "scarlett_favorites",
+            "scarlett_workflow_definitions",
         ] {
             sqlx::query(&format!(
                 "ALTER TABLE IF EXISTS public.{table} ALTER COLUMN org_id SET DEFAULT '{ORG}', \

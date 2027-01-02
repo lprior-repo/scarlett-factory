@@ -13,7 +13,6 @@ use std::fs::OpenOptions;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -583,6 +582,7 @@ pub mod access;
 pub mod action_key;
 pub mod flight;
 pub mod rejection;
+pub mod s3;
 pub mod tree;
 
 /// Largest accepted artifact. The limit is enforced before any disk writes and
@@ -606,8 +606,15 @@ struct ArtifactIndex {
 /// and `get` checks both the bounded rkyv index and the object's BLAKE3 digest.
 pub struct ArtifactStore {
     root: PathBuf,
+    remote: Option<Arc<s3::S3Artifacts>>,
     #[cfg(unix)]
     root_dir: Arc<File>,
+}
+
+fn remote_from_env() -> io::Result<Option<Arc<s3::S3Artifacts>>> {
+    Ok(s3::S3Artifacts::from_environment()
+        .map_err(io::Error::other)?
+        .map(Arc::new))
 }
 
 impl ArtifactStore {
@@ -637,9 +644,20 @@ impl ArtifactStore {
         }
         Ok(Self {
             root,
+            remote: remote_from_env()?,
             #[cfg(unix)]
             root_dir,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_with_remote(root: &Path, remote: s3::S3Artifacts) -> io::Result<Self> {
+        Self::open(root).map(|store| store.with_remote(Arc::new(remote)))
+    }
+
+    pub fn with_remote(mut self, remote: Arc<s3::S3Artifacts>) -> Self {
+        self.remote = Some(remote);
+        self
     }
 
     /// Stores bytes immutably and returns their lowercase BLAKE3 digest.
@@ -1165,6 +1183,7 @@ impl ArtifactPin {
         }
         let store = ArtifactStore {
             root: self.root.clone(),
+            remote: None,
             #[cfg(unix)]
             root_dir: Arc::clone(&self.root_dir),
         };
@@ -1227,6 +1246,7 @@ impl ArtifactPin {
         let reader = self.reader.take().expect("pin checked above");
         let result = ArtifactStore {
             root: self.root.clone(),
+            remote: None,
             #[cfg(unix)]
             root_dir: Arc::clone(&self.root_dir),
         }

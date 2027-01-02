@@ -151,7 +151,7 @@ fn to_candidate(
 
 fn ordered(rule: Rule, mut candidates: Vec<Candidate>, s: &State) -> Vec<Candidate> {
     match rule {
-        Rule::WeightedRandom | Rule::First => {},
+        Rule::WeightedRandom | Rule::First => {}
         Rule::HighestWeight => ordered_by_weight(&mut candidates, s),
         Rule::LowestRank => ordered_by_rank(&mut candidates),
     }
@@ -161,14 +161,13 @@ fn ordered(rule: Rule, mut candidates: Vec<Candidate>, s: &State) -> Vec<Candida
 fn ordered_by_weight(candidates: &mut [Candidate], s: &State) {
     let mut best: Option<usize> = None;
     for (index, item) in candidates.iter().enumerate() {
-        let better = match best {
+        let better = match best.and_then(|previous| candidates.get(previous)) {
             None => true,
-            Some(previous) => {
-                let prior = &candidates[previous];
-                item.weight > prior.weight
-                    || (item.weight == prior.weight
-                        && node_name(s, item.target) < node_name(s, prior.target))
-            }
+            Some(prior) => match item.weight.cmp(&prior.weight) {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Less => false,
+                std::cmp::Ordering::Equal => node_name(s, item.target) < node_name(s, prior.target),
+            },
         };
         if better {
             best = Some(index);
@@ -183,9 +182,9 @@ fn ordered_by_rank(candidates: &mut [Candidate]) {
         let Some(rank) = item.rank else {
             continue;
         };
-        let better = match best {
+        let better = match best.and_then(|previous| candidates.get(previous)) {
             None => true,
-            Some(previous) => candidates[previous].rank.is_some_and(|prior| rank < prior),
+            Some(prior) => prior.rank.is_some_and(|prior_rank| rank < prior_rank),
         };
         if better {
             best = Some(index);
@@ -205,7 +204,9 @@ fn move_winner_to_front(candidates: &mut [Candidate], best: Option<usize>) {
     let Some(index) = best else {
         return;
     };
-    let prefix = &mut candidates[..index + 1];
+    let Some(prefix) = candidates.get_mut(..index.saturating_add(1)) else {
+        return;
+    };
     prefix.rotate_right(1);
 }
 
@@ -220,10 +221,16 @@ pub(super) fn validate(s: &State, id: FiringId, choices: &[Choice]) -> Result<()
         .nodes
         .get(firing.node.as_usize())
         .ok_or(ErrorKind::UnknownFiring)?;
-    let issued = s.issued_groups.get(&id);
-    let groups = issued.unwrap_or(&node.groups);
+    let groups = match s.issued_groups.get(&id) {
+        Some(issued) => issued,
+        None => &node.groups,
+    };
     for (index, proposal) in firing.groups.iter().enumerate() {
         let choice = choices.get(index).ok_or(ErrorKind::InvalidRouting)?;
+        let index = match u32::try_from(index) {
+            Ok(index) => index,
+            Err(_) => return Err(ErrorKind::InvalidRouting),
+        };
         let validator = Validator {
             s,
             firing,
@@ -241,7 +248,7 @@ struct Validator<'a> {
     s: &'a State,
     firing: &'a Firing,
     groups: &'a [Group],
-    index: usize,
+    index: u32,
     proposal: &'a Proposal,
     choice: &'a Choice,
 }
@@ -270,11 +277,14 @@ fn validate_group(v: &Validator) -> Result<(), ErrorKind> {
 }
 
 fn validate_group_header<'a>(v: &Validator<'a>) -> Result<&'a Group, ErrorKind> {
-    let index = u32::try_from(v.index).map_err(|_| ErrorKind::InvalidRouting)?;
-    if v.choice.group != index || v.proposal.group != index {
+    if v.choice.group != v.index || v.proposal.group != v.index {
         return Err(ErrorKind::InvalidRouting);
     }
-    let group = v.groups.get(v.index).ok_or(ErrorKind::InvalidRouting)?;
+    let raw = match usize::try_from(v.index) {
+        Ok(raw) => raw,
+        Err(_) => return Err(ErrorKind::InvalidRouting),
+    };
+    let group = v.groups.get(raw).ok_or(ErrorKind::InvalidRouting)?;
     Ok(group)
 }
 

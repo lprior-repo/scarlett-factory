@@ -9,6 +9,7 @@ members = [
     "crates/scarlett-types",
     "crates/ai-deals-core",
     "crates/scarlett-router",
+    "crates/scarlett-scrub",
     "crates/scarlett-flow",
     "crates/scarlett-durable",
     "crates/scarlett-latency",

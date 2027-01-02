@@ -31,7 +31,7 @@ pub fn low_latency(
     use axum::serve::ListenerExt;
     listener.tap_io(|socket| {
         if let Err(error) = socket.set_nodelay(true) {
-            crate::elog!("model router: setting TCP_NODELAY: {error}");
+            scarlett_scrub::elog!("model router: setting TCP_NODELAY: {error}");
         }
     })
 }

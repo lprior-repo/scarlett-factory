@@ -1564,13 +1564,12 @@ pub fn refresh_work(controller: &Controller) -> Vec<Work> {
         work.push(Work::LinkCounts {
             key,
             batches: link_count_batches(
-                &controller
+                controller
                     .graph
                     .data
                     .iter()
                     .flat_map(|graph| graph.pages.iter())
-                    .map(|page| &page.id)
-                    .collect::<Vec<_>>(),
+                    .map(|page| &page.id),
             ),
         });
     }

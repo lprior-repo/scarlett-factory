@@ -4,15 +4,13 @@ pub mod anthropic_stream;
 pub mod approval_park;
 pub mod builtin_tools;
 pub mod complete_structured;
-pub mod complete_text;
 pub mod controller_chat;
 pub mod controller_rows;
 pub mod controller_title;
 pub mod controller_turn;
 pub mod credential_policy;
+pub mod funded_http;
 mod http_endpoint;
-pub mod http_provider;
-pub(crate) mod http_transport;
 pub mod memory_settings;
 pub mod message_store;
 pub mod model_packs;
@@ -22,6 +20,7 @@ pub mod ports;
 pub mod provider;
 pub mod provider_endpoint;
 pub mod provider_ids;
+pub mod provider_reply;
 pub mod reply_credential;
 pub mod reply_source;
 pub mod request;
@@ -49,8 +48,6 @@ pub mod thread_history;
 pub mod tool_call;
 pub mod turn_task_tools;
 pub mod turn_wire;
-
-pub use http_endpoint::ResolvedEndpoint;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FactoryError(pub String, Option<u16>);
@@ -83,15 +80,15 @@ impl FactoryError {
             }),
             _ => None,
         };
-        Self::new(match (code, error) {
-            (Some(code), _) => format!("database error: SQLSTATE {code}"),
-            (None, sqlx::Error::Io(_) | sqlx::Error::Tls(_)) => {
-                "database connection failed".to_owned()
-            }
-            (None, sqlx::Error::PoolTimedOut) => "database pool timed out".to_owned(),
-            (None, sqlx::Error::PoolClosed) => "database pool is closed".to_owned(),
-            (None, _) => "database error".to_owned(),
-        })
+        match code {
+            Some(code) => Self::new(format!("database error: SQLSTATE {code}")),
+            None => Self::new(match error {
+                sqlx::Error::Io(_) | sqlx::Error::Tls(_) => "database connection failed",
+                sqlx::Error::PoolTimedOut => "database pool timed out",
+                sqlx::Error::PoolClosed => "database pool is closed",
+                _ => "database error",
+            }),
+        }
     }
 }
 
