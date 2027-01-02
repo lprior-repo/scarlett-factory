@@ -618,11 +618,8 @@ async fn app_manifest(
         .into_response()
 }
 
-fn redirect_error(state: &InstallState, code: &str) -> Response {
-    m::redirect(format!(
-        "/install/github?token={}&error={code}",
-        state.token
-    ))
+fn redirect_error(code: &str) -> Response {
+    m::redirect(format!("/install/github?error={code}"))
 }
 
 async fn app_redirect(
@@ -639,35 +636,35 @@ async fn app_redirect(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
     else {
-        return redirect_error(&state, "missing-install-github-app-state");
+        return redirect_error("missing-install-github-app-state");
     };
     let Some(code) = query
         .code
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
     else {
-        return redirect_error(&state, "missing-install-github-app-code");
+        return redirect_error("missing-install-github-app-code");
     };
     let session = match store::load(&state.pool, &state.key).await {
         Ok(Some(session)) => session,
-        Ok(None) => return redirect_error(&state, "invalid-install-github-app-state"),
+        Ok(None) => return redirect_error("invalid-install-github-app-state"),
         Err(error) => return store_error(error),
     };
     let Some(pending) = session.pending else {
-        return redirect_error(&state, "missing-install-github-app-state");
+        return redirect_error("missing-install-github-app-state");
     };
     if pending.expires_at <= store::now_seconds() {
-        return redirect_error(&state, "expired-install-github-app-state");
+        return redirect_error("expired-install-github-app-state");
     }
     if !crate::units::parity::principal::tokens_equal(
         &store::token_hash(&nonce),
         &pending.state_hash,
     ) {
-        return redirect_error(&state, "invalid-install-github-app-state");
+        return redirect_error("invalid-install-github-app-state");
     }
     let conversion = match probes::exchange_app_code(&state.client, &state.upstreams, &code).await {
         Ok(conversion) => conversion,
-        Err(_) => return redirect_error(&state, "github-app-manifest-conversion-failed"),
+        Err(_) => return redirect_error("github-app-manifest-conversion-failed"),
     };
     let selection = json!({
         "strategy": "app",
@@ -699,7 +696,7 @@ async fn app_redirect(
     .await
     {
         Ok(true) => m::redirect(format!("/install/github/done?token={}", state.token)),
-        Ok(false) => redirect_error(&state, "invalid-install-github-app-state"),
+        Ok(false) => redirect_error("invalid-install-github-app-state"),
         Err(error) => store_error(error),
     }
 }

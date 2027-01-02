@@ -430,6 +430,21 @@ async fn github_app_callback_is_single_use_and_persists_only_redacted_state() ->
         "https://example.com/install/github/app/redirect"
     );
     let nonce = body["state"].as_str().ok_or("missing state")?.to_owned();
+    let (status, headers, _) = request(
+        &app,
+        Method::GET,
+        "/install/github/app/redirect?state=wrong-state&code=manifest_code-1",
+        None,
+        false,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FOUND);
+    let location = headers
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .ok_or("missing redirect")?;
+    assert!(location.contains("invalid-install-github-app-state"));
+    assert!(!location.contains(TOKEN));
     let uri = format!("/install/github/app/redirect?state={nonce}&code=manifest_code-1");
     let (status, headers, _) = request(&app, Method::GET, &uri, None, false).await?;
     assert_eq!(status, StatusCode::FOUND);
@@ -441,12 +456,12 @@ async fn github_app_callback_is_single_use_and_persists_only_redacted_state() ->
     );
     let (status, headers, _) = request(&app, Method::GET, &uri, None, false).await?;
     assert_eq!(status, StatusCode::FOUND);
-    assert!(
-        headers
-            .get(header::LOCATION)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|location| location.contains("missing-install-github-app-state"))
-    );
+    let location = headers
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .ok_or("missing redirect")?;
+    assert!(location.contains("missing-install-github-app-state"));
+    assert!(!location.contains(TOKEN));
     let (_, _, body) = request(&app, Method::GET, "/install/session", None, true).await?;
     assert_eq!(body["github"]["strategy"], "app");
     assert_eq!(body["github"]["slug"], "scarlett-test");

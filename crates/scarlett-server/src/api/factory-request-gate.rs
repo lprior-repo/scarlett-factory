@@ -96,6 +96,9 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         return Some(bad_request(request.headers()));
     }
     let path = request.uri().path();
+    if path == "/install" || path.starts_with("/install/") {
+        return install_gate(request);
+    }
     let method = request.method().as_str();
     let (first, allowed) = matching_routes(path, method);
     let Some(first) = first else {
@@ -127,6 +130,29 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         return None;
     }
     Some(not_found(request))
+}
+
+fn install_gate(request: &Request) -> Option<Response> {
+    if !browser_mutation_allowed(request) {
+        return Some(bad_request(request.headers()));
+    }
+    let foreign_origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|origin| url::Url::parse(origin).ok())
+        .is_some_and(|origin| {
+            let Some(request_origin) = request_origin(request) else {
+                return true;
+            };
+            origin.scheme() != request_origin.scheme()
+                || origin.host_str() != request_origin.host_str()
+                || origin.port_or_known_default() != request_origin.port_or_known_default()
+        });
+    if foreign_origin {
+        return Some(unauthorized(RouteAuth::Standard, request.headers()));
+    }
+    None
 }
 
 fn matching_routes(path: &str, method: &str) -> (Option<&'static Route>, Option<&'static Route>) {
@@ -869,5 +895,88 @@ mod tests {
             );
             assert!(response(&local(method, &path)).is_none());
         }
+    }
+
+    #[test]
+    fn install_routes_allow_browser_navigation_without_origin() {
+        for (method, path) in [
+            ("GET", "/install"),
+            ("GET", "/install/session"),
+            ("GET", "/install/github/app/redirect?state=nonce&code=code"),
+        ] {
+            let mut navigation = local(method, path);
+            navigation.headers_mut().remove("origin");
+            navigation
+                .headers_mut()
+                .insert("sec-fetch-site", "none".parse().expect("valid header"));
+            navigation.headers_mut().insert(
+                "accept",
+                "text/html,application/xhtml+xml"
+                    .parse()
+                    .expect("valid header"),
+            );
+            assert!(
+                response(&navigation).is_none(),
+                "{method} {path} must reach the install handler without Origin"
+            );
+        }
+        let mut session = local("GET", "/install/session");
+        session.headers_mut().remove("origin");
+        session.headers_mut().insert(
+            "sec-fetch-site",
+            "same-origin".parse().expect("valid header"),
+        );
+        assert!(response(&session).is_none());
+    }
+
+    #[test]
+    fn install_routes_allow_same_origin_and_public_canonical_hosts() {
+        let same_origin = local("PUT", "/install/server");
+        assert!(response(&same_origin).is_none());
+        let public = request(
+            "GET",
+            "/install/github/app/redirect?state=nonce&code=code",
+            "install.example.com",
+            "https://install.example.com",
+        );
+        assert!(response(&public).is_none());
+    }
+
+    #[test]
+    fn install_routes_reject_foreign_origins_and_cross_site_mutations() {
+        let foreign = request(
+            "PUT",
+            "/install/server",
+            "127.0.0.1:4111",
+            "https://attacker.example",
+        );
+        assert_eq!(
+            response(&foreign)
+                .expect("foreign Origin must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let mut cross_site = local("PUT", "/install/server");
+        cross_site.headers_mut().insert(
+            "sec-fetch-site",
+            "cross-site".parse().expect("valid header"),
+        );
+        assert_eq!(
+            response(&cross_site)
+                .expect("cross-site mutation must be rejected")
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let mut callback = local("GET", "/install/github/app/redirect?state=nonce&code=code");
+        callback.headers_mut().insert(
+            "origin",
+            "https://attacker.example".parse().expect("valid header"),
+        );
+        assert_eq!(
+            response(&callback)
+                .expect("foreign callback Origin must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 }
