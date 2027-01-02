@@ -6,6 +6,26 @@ const MAX_STRING_BYTES: usize = 256 * 1024;
 const MAX_STACK_NODES: usize = 1_048_576;
 const MAX_STACK_STEPS: usize = 4_194_304;
 
+macro_rules! invariant {
+    ($condition:expr, $message:expr) => {
+        assert!($condition, $message)
+    };
+}
+
+fn number_representable(number: &Number) -> bool {
+    if number.as_i64().is_some() {
+        return true;
+    }
+    if number.as_u64().is_some() {
+        return true;
+    }
+    number.as_f64().is_some()
+}
+
+fn require_number(number: &Number, message: &str) {
+    invariant!(number_representable(number), message);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ValueKind {
     Null,
@@ -29,12 +49,24 @@ fn kind_of(value: &Value) -> ValueKind {
 
 fn assert_value_shape(value: &Value) {
     let kind = kind_of(value);
-    assert!(kind != ValueKind::Null || value.is_null());
-    assert!(kind != ValueKind::Bool || value.is_boolean());
-    assert!(kind != ValueKind::Number || value.is_number());
-    assert!(kind != ValueKind::String || value.is_string());
-    assert!(kind != ValueKind::Array || value.is_array());
-    assert!(kind != ValueKind::Object || value.is_object());
+    if kind == ValueKind::Null {
+        assert!(value.is_null());
+    }
+    if kind == ValueKind::Bool {
+        assert!(value.is_boolean());
+    }
+    if kind == ValueKind::Number {
+        assert!(value.is_number());
+    }
+    if kind == ValueKind::String {
+        assert!(value.is_string());
+    }
+    if kind == ValueKind::Array {
+        assert!(value.is_array());
+    }
+    if kind == ValueKind::Object {
+        assert!(value.is_object());
+    }
 }
 
 pub(crate) fn resolve_name(ctx: &Value, name: &str) -> Value {
@@ -152,7 +184,10 @@ pub(crate) fn unary(op: &str, value: &Value) -> Result<Value, String> {
         "-" => number_neg(value),
         "+" => number_value(value).map(owned_number),
         other => {
-            assert!(!(other == "!" || other == "not" || other == "-" || other == "+"));
+            invariant!(
+                !(other == "!" || other == "not" || other == "-" || other == "+"),
+                "unreachable unary operator"
+            );
             Err(format!("unknown unary operator {op}"))
         }
     };
@@ -163,14 +198,8 @@ pub(crate) fn unary(op: &str, value: &Value) -> Result<Value, String> {
 }
 
 pub(crate) fn numeric_compare(a: &Number, b: &Number) -> Option<Ordering> {
-    assert!(
-        a.as_i64().is_some() || a.as_u64().is_some() || a.as_f64().is_some(),
-        "left number must be representable"
-    );
-    assert!(
-        b.as_i64().is_some() || b.as_u64().is_some() || b.as_f64().is_some(),
-        "right number must be representable"
-    );
+    require_number(a, "left number must be representable");
+    require_number(b, "right number must be representable");
     let left = integer_value(a);
     let right = integer_value(b);
     let ordering = match (left, right) {
@@ -200,7 +229,10 @@ fn float_parts(float: f64) -> Option<FloatParts> {
     let bits = float.to_bits();
     let negative = bits >> 63 != 0;
     let exponent_raw = (bits >> 52) & 0x7ff;
-    let exponent = i32::try_from(exponent_raw).ok()?;
+    let exponent = match i32::try_from(exponent_raw) {
+        Ok(value) => value,
+        Err(_) => return None,
+    };
     let fraction = bits & ((1u64 << 52) - 1);
     assert!(fraction < (1u64 << 52));
     Some(FloatParts {
@@ -243,9 +275,18 @@ fn integer_vs_large_float(
     mantissa: u128,
     shift: i32,
 ) -> Option<Ordering> {
-    let shift_u32 = u32::try_from(shift).ok()?;
-    let shift_usize = usize::try_from(shift_u32).ok()?;
-    let leading = usize::try_from(mantissa.leading_zeros()).ok()?;
+    let shift_u32 = match u32::try_from(shift) {
+        Ok(value) => value,
+        Err(_) => return None,
+    };
+    let shift_usize = match usize::try_from(shift_u32) {
+        Ok(value) => value,
+        Err(_) => return None,
+    };
+    let leading = match usize::try_from(mantissa.leading_zeros()) {
+        Ok(value) => value,
+        Err(_) => return None,
+    };
     let magnitude_bits = 128usize.saturating_sub(leading).checked_add(shift_usize)?;
     assert!(magnitude_bits >= shift_usize);
     let integer_negative = integer < 0;
@@ -282,9 +323,15 @@ fn integer_vs_small_float(
     shift: i32,
 ) -> Option<Ordering> {
     assert!(shift < 0);
-    let magnitude = shift.checked_neg()?;
+    let magnitude = match shift.checked_neg() {
+        Some(value) => value,
+        None => return None,
+    };
     assert!(magnitude > 0);
-    let fraction_bits = u32::try_from(magnitude).ok()?;
+    let fraction_bits = match u32::try_from(magnitude) {
+        Ok(value) => value,
+        Err(_) => return None,
+    };
     assert!(fraction_bits >= 1);
     let whole = mantissa >> fraction_bits.min(127);
     let remainder = if fraction_bits >= 128 {
@@ -307,7 +354,10 @@ fn integer_vs_small_float(
     if ordering == Ordering::Equal && remainder != 0 {
         ordering = Ordering::Less;
     }
-    assert!(!(ordering == Ordering::Equal && remainder != 0));
+    invariant!(
+        !(ordering == Ordering::Equal && remainder != 0),
+        "equal ordering with nonzero remainder"
+    );
     Some(if negative {
         ordering.reverse()
     } else {
@@ -326,10 +376,7 @@ fn number_value(v: &Value) -> Result<&Number, String> {
 }
 
 fn integer_value(n: &Number) -> Option<i128> {
-    assert!(
-        n.as_i64().is_some() || n.as_u64().is_some() || n.as_f64().is_some(),
-        "number must be representable"
-    );
+    require_number(n, "number must be representable");
     let value = n
         .as_i64()
         .map(i128::from)
@@ -338,8 +385,14 @@ fn integer_value(n: &Number) -> Option<i128> {
 }
 
 fn integer_json(n: i128) -> Option<Value> {
-    let as_i64 = i64::try_from(n).ok().map(|v| Value::Number(v.into()));
-    let as_u64 = u64::try_from(n).ok().map(|v| Value::Number(v.into()));
+    let as_i64 = match i64::try_from(n) {
+        Ok(v) => Some(Value::Number(v.into())),
+        Err(_) => None,
+    };
+    let as_u64 = match u64::try_from(n) {
+        Ok(v) => Some(Value::Number(v.into())),
+        Err(_) => None,
+    };
     let value = as_i64.or(as_u64);
     if let Some(found) = &value {
         assert_value_shape(found);
@@ -436,7 +489,10 @@ fn display(value: &Value) -> Cow<'_, str> {
 }
 
 pub(crate) fn arithmetic(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
-    assert!(op == "+" || op == "-" || op == "*" || op == "/" || op == "%");
+    invariant!(
+        op == "+" || op == "-" || op == "*" || op == "/" || op == "%",
+        "unknown arithmetic operator"
+    );
     assert_value_shape(a);
     assert_value_shape(b);
     let na = number_value(a)?;
@@ -455,7 +511,10 @@ pub(crate) fn arithmetic(op: &str, a: &Value, b: &Value) -> Result<Value, String
 }
 
 fn i64_arithmetic(op: &str, x: i64, y: i64) -> Result<Value, String> {
-    assert!(op == "+" || op == "-" || op == "*" || op == "/" || op == "%");
+    invariant!(
+        op == "+" || op == "-" || op == "*" || op == "/" || op == "%",
+        "unknown arithmetic operator"
+    );
     let z = match op {
         "+" => x.checked_add(y),
         "-" => x.checked_sub(y),
@@ -475,8 +534,9 @@ fn i64_arithmetic(op: &str, x: i64, y: i64) -> Result<Value, String> {
             x.checked_rem(y)
         }
         other => {
-            assert!(
-                !(other == "+" || other == "-" || other == "*" || other == "/" || other == "%")
+            invariant!(
+                !(other == "+" || other == "-" || other == "*" || other == "/" || other == "%"),
+                "unreachable arithmetic operator"
             );
             None
         }
@@ -486,7 +546,10 @@ fn i64_arithmetic(op: &str, x: i64, y: i64) -> Result<Value, String> {
 }
 
 fn i128_arithmetic(op: &str, x: i128, y: i128) -> Result<Value, String> {
-    assert!(op == "+" || op == "-" || op == "*" || op == "/" || op == "%");
+    invariant!(
+        op == "+" || op == "-" || op == "*" || op == "/" || op == "%",
+        "unknown arithmetic operator"
+    );
     let z = match op {
         "+" => x.checked_add(y),
         "-" => x.checked_sub(y),
@@ -506,8 +569,9 @@ fn i128_arithmetic(op: &str, x: i128, y: i128) -> Result<Value, String> {
             x.checked_rem(y)
         }
         other => {
-            assert!(
-                !(other == "+" || other == "-" || other == "*" || other == "/" || other == "%")
+            invariant!(
+                !(other == "+" || other == "-" || other == "*" || other == "/" || other == "%"),
+                "unreachable arithmetic operator"
             );
             None
         }
@@ -517,7 +581,10 @@ fn i128_arithmetic(op: &str, x: i128, y: i128) -> Result<Value, String> {
 }
 
 fn float_arithmetic(op: &str, a: &Number, b: &Number) -> Result<Value, String> {
-    assert!(op == "+" || op == "-" || op == "*" || op == "/" || op == "%");
+    invariant!(
+        op == "+" || op == "-" || op == "*" || op == "/" || op == "%",
+        "unknown arithmetic operator"
+    );
     let x = a.as_f64().ok_or_else(|| "invalid number".to_string())?;
     let y = b.as_f64().ok_or_else(|| "invalid number".to_string())?;
     assert!(x.is_finite());
@@ -532,8 +599,9 @@ fn float_arithmetic(op: &str, a: &Number, b: &Number) -> Result<Value, String> {
         "/" => x / y,
         "%" => x % y,
         other => {
-            assert!(
-                !(other == "+" || other == "-" || other == "*" || other == "/" || other == "%")
+            invariant!(
+                !(other == "+" || other == "-" || other == "*" || other == "/" || other == "%"),
+                "unreachable arithmetic operator"
             );
             return Err("unknown arithmetic operator".into());
         }
@@ -561,66 +629,8 @@ pub(crate) fn exact_equal(a: &Value, b: &Value) -> bool {
             stack.len() <= MAX_STACK_NODES,
             "exact_equal stack budget exhausted"
         );
-        let left_kind = kind_of(left);
-        let right_kind = kind_of(right);
-        if left_kind != right_kind {
+        if !exact_step(left, right, &mut stack) {
             return false;
-        }
-        assert_eq!(left_kind, right_kind);
-        match left_kind {
-            ValueKind::Null => {}
-            ValueKind::Bool => {
-                let Value::Bool(x) = left else { return false };
-                let Value::Bool(y) = right else { return false };
-                if x != y {
-                    return false;
-                }
-            }
-            ValueKind::Number => {
-                let Value::Number(x) = left else { return false };
-                let Value::Number(y) = right else {
-                    return false;
-                };
-                if !exact_number_equal(x, y) {
-                    return false;
-                }
-            }
-            ValueKind::String => {
-                let Value::String(x) = left else { return false };
-                let Value::String(y) = right else {
-                    return false;
-                };
-                if x != y {
-                    return false;
-                }
-            }
-            ValueKind::Array => {
-                let Value::Array(x) = left else { return false };
-                let Value::Array(y) = right else { return false };
-                if x.len() != y.len() {
-                    return false;
-                }
-                assert_eq!(x.len(), y.len());
-                for (item_left, item_right) in x.iter().zip(y.iter()) {
-                    stack.push((item_left, item_right));
-                }
-            }
-            ValueKind::Object => {
-                let Value::Object(x) = left else { return false };
-                let Value::Object(y) = right else {
-                    return false;
-                };
-                if x.len() != y.len() {
-                    return false;
-                }
-                assert_eq!(x.len(), y.len());
-                for (key, value) in x {
-                    let Some(other) = y.get(key) else {
-                        return false;
-                    };
-                    stack.push((value, other));
-                }
-            }
         }
         assert!(stack.len() <= MAX_STACK_NODES);
     }
@@ -628,15 +638,106 @@ pub(crate) fn exact_equal(a: &Value, b: &Value) -> bool {
     true
 }
 
+fn exact_leaf_equal(kind: ValueKind, left: &Value, right: &Value) -> bool {
+    match kind {
+        ValueKind::Null => true,
+        ValueKind::Bool => {
+            let Value::Bool(x) = left else {
+                return false;
+            };
+            let Value::Bool(y) = right else {
+                return false;
+            };
+            x == y
+        }
+        ValueKind::Number => {
+            let Value::Number(x) = left else {
+                return false;
+            };
+            let Value::Number(y) = right else {
+                return false;
+            };
+            exact_number_equal(x, y)
+        }
+        ValueKind::String => {
+            let Value::String(x) = left else {
+                return false;
+            };
+            let Value::String(y) = right else {
+                return false;
+            };
+            x == y
+        }
+        ValueKind::Array | ValueKind::Object => false,
+    }
+}
+
+fn exact_children<'a>(
+    kind: ValueKind,
+    left: &'a Value,
+    right: &'a Value,
+    stack: &mut Vec<(&'a Value, &'a Value)>,
+) -> bool {
+    match kind {
+        ValueKind::Array => {
+            let Value::Array(x) = left else {
+                return false;
+            };
+            let Value::Array(y) = right else {
+                return false;
+            };
+            if x.len() != y.len() {
+                return false;
+            }
+            assert_eq!(x.len(), y.len());
+            for (item_left, item_right) in x.iter().zip(y.iter()) {
+                stack.push((item_left, item_right));
+            }
+            true
+        }
+        ValueKind::Object => {
+            let Value::Object(x) = left else {
+                return false;
+            };
+            let Value::Object(y) = right else {
+                return false;
+            };
+            if x.len() != y.len() {
+                return false;
+            }
+            assert_eq!(x.len(), y.len());
+            for (key, value) in x {
+                let Some(other) = y.get(key) else {
+                    return false;
+                };
+                stack.push((value, other));
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+fn exact_step<'a>(
+    left: &'a Value,
+    right: &'a Value,
+    stack: &mut Vec<(&'a Value, &'a Value)>,
+) -> bool {
+    let left_kind = kind_of(left);
+    let right_kind = kind_of(right);
+    if left_kind != right_kind {
+        return false;
+    }
+    assert_eq!(left_kind, right_kind);
+    match left_kind {
+        ValueKind::Array | ValueKind::Object => exact_children(left_kind, left, right, stack),
+        _ => exact_leaf_equal(left_kind, left, right),
+    }
+}
+
 fn exact_number_equal(left: &Number, right: &Number) -> bool {
-    assert!(
-        left.as_i64().is_some() || left.as_u64().is_some() || left.as_f64().is_some(),
-        "left number must be representable"
-    );
-    assert!(
-        right.as_i64().is_some() || right.as_u64().is_some() || right.as_f64().is_some(),
-        "right number must be representable"
-    );
+    require_number(left, "left number must be representable");
+    require_number(right, "right number must be representable");
     let left_i64 = left.as_i64();
     let right_i64 = right.as_i64();
     match (left_i64, right_i64) {
@@ -671,12 +772,21 @@ fn compare_ordering(a: &Value, b: &Value) -> Option<Option<Ordering>> {
 }
 
 pub(crate) fn compare(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
-    assert!(op == "<" || op == "<=" || op == ">" || op == ">=");
+    invariant!(
+        op == "<" || op == "<=" || op == ">" || op == ">=",
+        "unknown comparison operator"
+    );
     assert_value_shape(a);
     assert_value_shape(b);
     let Some(ordering) = compare_ordering(a, b) else {
-        assert!(!(a.is_string() && b.is_string()));
-        assert!(!(a.is_number() && b.is_number()));
+        invariant!(
+            !(a.is_string() && b.is_string()),
+            "string comparison reached fallback"
+        );
+        invariant!(
+            !(a.is_number() && b.is_number()),
+            "number comparison reached fallback"
+        );
         return Err("comparison requires two numbers or two strings".into());
     };
     let ordering = ordering.ok_or_else(|| "invalid comparison".to_string())?;
@@ -686,7 +796,10 @@ pub(crate) fn compare(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
         ">" => ordering.is_gt(),
         ">=" => ordering.is_ge(),
         other => {
-            assert!(!(other == "<" || other == "<=" || other == ">" || other == ">="));
+            invariant!(
+                !(other == "<" || other == "<=" || other == ">" || other == ">="),
+                "unreachable comparison operator"
+            );
             false
         }
     };

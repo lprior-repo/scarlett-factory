@@ -9,6 +9,20 @@ use super::js_text::{safe_slice_units, utf16_len};
 const DEFAULT_TOOL_RESULT_TOKENS: u64 = 5_000;
 const PREFIX_CHUNK_MIN_LENGTH: usize = 256;
 
+fn token_count(text: &str) -> i64 {
+    wrapping_i64(estimate_token_count(text))
+}
+
+fn wrapping_i64(value: u64) -> i64 {
+    match i64::try_from(value) {
+        Ok(value) => value,
+        Err(_) => match i64::try_from(value - (1_u64 << 63)) {
+            Ok(value) => value.wrapping_add(i64::MIN),
+            Err(_) => i64::MIN,
+        },
+    }
+}
+
 pub fn maybe_truncate(text: &str, max_len: Option<usize>) -> Cow<'_, str> {
     let total = utf16_len(text);
     match max_len {
@@ -43,7 +57,8 @@ impl<'a> PrefixCounter<'a> {
                 && matches!(ch, ' ' | '\n' | '\t' | '\r')
                 && previous.is_some_and(|p| p.is_ascii_alphanumeric())
             {
-                running += estimate_token_count(&text[chunk_start..byte]) as i64;
+                let chunk = text.split_at(byte).0.split_at(chunk_start).1;
+                running += token_count(chunk);
                 cuts.push(byte);
                 tokens_before.push(running);
                 chunk_start = byte;
@@ -60,9 +75,18 @@ impl<'a> PrefixCounter<'a> {
     }
 
     fn count(&self, end: usize, suffix: &str) -> i64 {
-        let index = self.cuts.partition_point(|&cut| cut <= end) - 1;
-        let tail = format!("{}{suffix}", &self.text[self.cuts[index]..end]);
-        self.tokens_before[index] + estimate_token_count(&tail) as i64
+        let mut cut = 0;
+        let mut before = 0;
+        for (&candidate, &tokens) in self.cuts.iter().zip(&self.tokens_before) {
+            if candidate > end {
+                break;
+            }
+            cut = candidate;
+            before = tokens;
+        }
+        let rest = self.text.split_at(end).0.split_at(cut).1;
+        let tail = format!("{rest}{suffix}");
+        before + token_count(&tail)
     }
 }
 
@@ -71,7 +95,7 @@ pub fn truncate_string_by_tokens(text: &str, max_tokens: u64) -> Cow<'_, str> {
         return Cow::Borrowed("");
     }
     let counter = PrefixCounter::new(text);
-    let max_tokens = max_tokens as i64;
+    let max_tokens = wrapping_i64(max_tokens);
     let total_tokens = counter.count(text.len(), "");
     if total_tokens <= max_tokens {
         return Cow::Borrowed(text);
@@ -86,25 +110,39 @@ pub fn truncate_string_by_tokens(text: &str, max_tokens: u64) -> Cow<'_, str> {
         let tokens = counter.count(visible_end, &suffix);
         (visible_end, suffix, tokens)
     };
-    let (mut low, mut high) = (0isize, utf16_len(text) as isize);
+    let (mut low, mut high) = (0usize, utf16_len(text));
     let mut best = candidate(0);
-    while low <= high {
-        let mid = (low + high) / 2;
-        let next = candidate(mid as usize);
+    for _ in 0..=usize::BITS {
+        if low > high {
+            break;
+        }
+        let mid = low + (high - low) / 2;
+        let next = candidate(mid);
         if next.2 <= max_tokens {
             best = next;
-            low = mid + 1;
+            match mid.checked_add(1) {
+                Some(next_low) => low = next_low,
+                None => break,
+            }
         } else {
-            high = mid - 1;
+            match mid.checked_sub(1) {
+                Some(next_high) => high = next_high,
+                None => break,
+            }
         }
     }
     let (visible_end, suffix, _) = best;
-    Cow::Owned(format!("{}{suffix}", &text[..visible_end]))
+    let (visible, _) = text.split_at(visible_end);
+    Cow::Owned(format!("{visible}{suffix}"))
 }
 
 pub fn format_tool_result_for_observer(value: &Value, max_tokens: Option<u64>) -> String {
     let text = stringify_tool_result(value);
-    truncate_string_by_tokens(&text, max_tokens.unwrap_or(DEFAULT_TOOL_RESULT_TOKENS)).into_owned()
+    let max_tokens = match max_tokens {
+        Some(max_tokens) => max_tokens,
+        None => DEFAULT_TOOL_RESULT_TOKENS,
+    };
+    truncate_string_by_tokens(&text, max_tokens).into_owned()
 }
 
 pub use crate::memory::om::message::tool_error_text_to_string;

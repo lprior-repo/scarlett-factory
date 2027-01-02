@@ -34,22 +34,26 @@ enum DateRule {
 }
 
 pub fn footer(name: &str) -> Option<PosixZone> {
-    ZONE_FOOTERS
-        .binary_search_by_key(&name, |&(zone, _)| zone)
-        .ok()
-        .and_then(|index| PosixZone::parse(ZONE_FOOTERS[index].1))
+    let index = match ZONE_FOOTERS.binary_search_by_key(&name, |&(zone, _)| zone) {
+        Ok(index) => index,
+        Err(_) => return None,
+    };
+    let (_, footer) = ZONE_FOOTERS.get(index)?;
+    PosixZone::parse(footer)
 }
 
 pub fn explicit_offset(name: &str, ms: i64) -> Option<i64> {
     if ms >= days_from_civil(2100, 1, 1) * DAY_MS {
         return None;
     }
-    let index = ZONE_TRANSITIONS
-        .binary_search_by_key(&name, |&(zone, _)| zone)
-        .ok()?;
-    let entries = ZONE_TRANSITIONS[index].1;
+    let index = match ZONE_TRANSITIONS.binary_search_by_key(&name, |&(zone, _)| zone) {
+        Ok(index) => index,
+        Err(_) => return None,
+    };
+    let (_, entries) = ZONE_TRANSITIONS.get(index)?;
     let next = entries.partition_point(|&(at, _)| at <= ms);
-    next.checked_sub(1).map(|last| entries[last].1)
+    let last = next.checked_sub(1)?;
+    entries.get(last).map(|entry| entry.1)
 }
 
 impl PosixZone {
@@ -69,9 +73,9 @@ impl PosixZone {
         } else {
             -cursor.signed_time()?
         };
-        cursor.expect(b',')?;
+        cursor.consume(b',')?;
         let start = cursor.transition()?;
-        cursor.expect(b',')?;
+        cursor.consume(b',')?;
         let end = cursor.transition()?;
         cursor.is_done().then_some(Self {
             standard,
@@ -117,12 +121,11 @@ impl DateRule {
             } => {
                 let first = first_day_of_month(year, month);
                 let first_weekday = (first + 4).rem_euclid(7);
-                let mut day = 1 + (weekday - first_weekday).rem_euclid(7) + 7 * (week - 1);
+                let initial = 1 + (weekday - first_weekday).rem_euclid(7) + 7 * (week - 1);
                 let length = month_length(year, month);
-                while day > length {
-                    day -= 7;
-                }
-                first + day - 1
+                let weeks_back = initial.saturating_sub(length).div_euclid(7)
+                    + i64::from(initial.saturating_sub(length).rem_euclid(7) > 0);
+                first + initial - 7 * weeks_back - 1
             }
             Self::MonthDayOnOrAfter {
                 month,
@@ -162,18 +165,19 @@ impl<'a> Cursor<'a> {
 
     fn bump(&mut self) -> Option<u8> {
         let byte = self.peek()?;
-        self.rest = &self.rest[1..];
+        self.rest = self.rest.get(1..)?;
         Some(byte)
     }
 
-    fn expect(&mut self, byte: u8) -> Option<()> {
+    fn consume(&mut self, byte: u8) -> Option<()> {
         (self.bump()? == byte).then_some(())
     }
 
     fn name(&mut self) -> Option<()> {
         if self.peek() == Some(b'<') {
             self.bump();
-            while self.bump()? != b'>' {}
+            let end = self.rest.iter().position(|byte| *byte == b'>')?;
+            self.rest = self.rest.get(end + 1..)?;
             return Some(());
         }
         let letters = self
@@ -181,7 +185,11 @@ impl<'a> Cursor<'a> {
             .iter()
             .take_while(|byte| byte.is_ascii_alphabetic())
             .count();
-        (letters >= 3).then(|| self.rest = &self.rest[letters..])
+        if letters < 3 {
+            return None;
+        }
+        self.rest = self.rest.get(letters..)?;
+        Some(())
     }
 
     fn number(&mut self) -> Option<i64> {
@@ -193,10 +201,14 @@ impl<'a> Cursor<'a> {
         if digits == 0 {
             return None;
         }
-        let value = self.rest[..digits].iter().try_fold(0i64, |acc, &byte| {
-            acc.checked_mul(10)?.checked_add(i64::from(byte - b'0'))
-        })?;
-        self.rest = &self.rest[digits..];
+        let value = self
+            .rest
+            .get(..digits)?
+            .iter()
+            .try_fold(0i64, |acc, &byte| {
+                acc.checked_mul(10)?.checked_add(i64::from(byte - b'0'))
+            })?;
+        self.rest = self.rest.get(digits..)?;
         Some(value)
     }
 
@@ -258,7 +270,7 @@ impl<'a> Cursor<'a> {
                 if self.peek() == Some(b'>') {
                     self.bump();
                     let day = self.number()?;
-                    self.expect(b'.')?;
+                    self.consume(b'.')?;
                     let weekday = self.number()?;
                     return ((1..=12).contains(&month)
                         && (1..=31).contains(&day)
@@ -269,9 +281,9 @@ impl<'a> Cursor<'a> {
                         weekday,
                     });
                 }
-                self.expect(b'.')?;
+                self.consume(b'.')?;
                 let week = self.number()?;
-                self.expect(b'.')?;
+                self.consume(b'.')?;
                 let weekday = self.number()?;
                 ((1..=12).contains(&month) && (1..=5).contains(&week) && (0..=6).contains(&weekday))
                     .then_some(DateRule::MonthWeekday {

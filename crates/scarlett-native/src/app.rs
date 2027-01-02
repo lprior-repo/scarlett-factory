@@ -3,7 +3,7 @@ use crate::cost_controls::CostBudgets;
 use crate::model::{DailyCost, FlowRun, Goal, Project, RunFilter};
 use crate::remote::{ReadState, RecommendationPages, RemoteData, RunPages};
 use crate::transport::{LoopbackUrl, format_measure};
-use crate::worker::{Command, Message, ProjectData, Worker};
+use crate::worker::{Command, Message, ProjectData, Worker, current_utc_date};
 use makepad_widgets::*;
 
 app_main!(App);
@@ -206,7 +206,7 @@ impl CostRows {
     }
 
     fn draw_row(&self, cx: &mut Cx, item: WidgetRef, row: &RowData) {
-        item.button(cx, ids!(inspect)).set_visible(cx, matches!(row, RowData::Run { .. }));
+        item.button(cx, ids!(inspect)).set_visible(cx, matches!(row, RowData::Run { run, .. } if run.kind == "workflow"));
         match row {
             RowData::Goal(goal) => {
                 item.label(cx, ids!(title)).set_text(cx, &goal.title);
@@ -239,10 +239,37 @@ impl CostRows {
                 );
             }
             RowData::Run { run, .. } => {
-                item.label(cx, ids!(title)).set_text(cx, &format!("{} {}", run.status, run.id));
+                item.label(cx, ids!(title)).set_text(cx, &format!("{} {} {}", run.kind, run.status, run.id));
+                let charged = run.charged_micro_usd.as_deref().unwrap_or("unavailable");
+                let provider = run.provider_reported_micro_usd.as_deref().unwrap_or("unavailable");
+                let input = run.usage.input_tokens.as_deref().unwrap_or("unavailable");
+                let output = run.usage.output_tokens.as_deref().unwrap_or("unavailable");
+                let cached = run.usage.cached_input_tokens.as_deref().unwrap_or("unavailable");
+                let reasoning = run.usage.reasoning_tokens.as_deref().unwrap_or("unavailable");
+                let models = if run.models.is_empty() {
+                    "unavailable".to_string()
+                } else {
+                    run.models.join(", ")
+                };
                 item.label(cx, ids!(detail)).set_text(
                     cx,
-                    &format!("Created {}; execution {:?}; next sequence {}", run.created_at, run.execution, run.next_seq),
+                    &format!(
+                        "Work item {}; started {}; ended {}; models {}; charged cost {} microUSD (basis {}); provider-reported cost {} microUSD; usage {} known/{} unknown calls {} coverage; input tokens {}; output tokens {}; cached input tokens {}; reasoning tokens {}",
+                        run.work_item_id.as_deref().unwrap_or("unavailable"),
+                        run.started_at.as_deref().unwrap_or("unavailable"),
+                        run.ended_at.as_deref().unwrap_or("unavailable"),
+                        models,
+                        charged,
+                        run.cost_basis,
+                        provider,
+                        run.usage.known_calls,
+                        run.usage.unknown_calls,
+                        run.usage.coverage,
+                        input,
+                        output,
+                        cached,
+                        reasoning,
+                    ),
                 );
             }
             RowData::Message(message) => {
@@ -279,7 +306,19 @@ impl App {
     fn start_worker(&mut self, cx: &mut Cx) {
         let url = std::env::var("SCARLETT_NATIVE_URL")
             .unwrap_or_else(|_| "http://127.0.0.1:4111".into());
-        match LoopbackUrl::parse(&url).and_then(Worker::start) {
+        let bearer_token = match std::env::var("SCARLETT_NATIVE_BEARER_TOKEN") {
+            Ok(token) => Some(token),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                self.state.projects.failed("SCARLETT_NATIVE_BEARER_TOKEN must be valid UTF-8".into());
+                self.sync_labels(cx);
+                return;
+            }
+        };
+        match LoopbackUrl::parse(&url)
+            .and_then(|url| url.with_bearer_token(bearer_token))
+            .and_then(Worker::start)
+        {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.request_projects();
@@ -408,7 +447,10 @@ impl App {
             5 => Some("cancelled"),
             _ => None,
         };
-        RunFilter { status: status.map(str::to_owned) }
+        RunFilter {
+            status: status.map(str::to_owned),
+            date: self.ui.text_input(cx, ids!(date)).text(),
+        }
     }
 
     fn request_run_page(&mut self, cx: &mut Cx, mut before: Option<String>) {
@@ -530,8 +572,9 @@ impl App {
                     result,
                 } => {
                     if selection != self.selection
-                        || request != self.latest_recommendation_request
-                        || !self.recommendation_pages.accepts(
+                        || !self.recommendation_pages.accepts_response(
+                            request,
+                            self.latest_recommendation_request,
                             &selection.project_id,
                             &status,
                             before.as_deref(),
@@ -672,9 +715,10 @@ impl App {
             let Some(RowData::Run { project, run }) = self.rows.get(index) else {
                 continue;
             };
-            if *project != project_id || self.selection.project_id != project_id {
+            if run.kind != "workflow" || *project != project_id || self.selection.project_id != project_id {
                 continue;
             }
+            let project_id = project_id.clone();
             self.latest_detail_request = self.fence.next_request();
             self.state.run_detail.begin_loading();
             let command = Command::RunDetail {
@@ -707,9 +751,10 @@ fn format_budgets(remote: &RemoteData<CostBudgets>) -> String {
     }
     let rows = report.budgets.iter().map(|budget| {
         let spent = budget.spent.as_deref().unwrap_or("coverage unavailable");
+        let reserved = budget.reserved.as_deref().unwrap_or("coverage unavailable");
         let remaining = budget.remaining.as_deref().unwrap_or("coverage unavailable");
         format!(
-            "{} | {} | {} {} | limit {} {} | spent {} | remaining {} | {} | goal {} | updated {}",
+            "{} | {} | {} {} | limit {} {} | spent {} (of which reserved {}) | remaining {} | {} | goal {} | updated {}",
             budget.budget_id,
             budget.tier,
             budget.period,
@@ -717,6 +762,7 @@ fn format_budgets(remote: &RemoteData<CostBudgets>) -> String {
             budget.limit,
             budget.unit,
             spent,
+            reserved,
             remaining,
             budget.state,
             budget.goal_id.as_deref().unwrap_or("none"),
@@ -744,6 +790,8 @@ fn format_recommendations(pages: &RecommendationPages) -> String {
         let cost = evidence.cost_per_outcome_micro_usd.as_deref().unwrap_or("unavailable");
         let points = evidence.outcome_points.as_deref().unwrap_or("unavailable");
         let escalation = evidence.escalation_rate.map_or_else(|| "unavailable".into(), |value| value.to_string());
+        let current_tier = recommendation.current.tier.as_deref().unwrap_or("tier unavailable");
+        let proposed_tier = recommendation.proposed.tier.as_deref().unwrap_or("tier unavailable");
         format!(
             "{} rev {} {} | {} {} | {} {} -> {} {} | reasons {} | {}..{} samples {} escalation {} spend {} cost/outcome {} points {}\n{}",
             recommendation.recommendation_id,
@@ -751,13 +799,13 @@ fn format_recommendations(pages: &RecommendationPages) -> String {
             recommendation.status,
             recommendation.task_type,
             recommendation.repo_area.as_deref().unwrap_or("all areas"),
-            recommendation.current.tier,
+            current_tier,
             recommendation.current.model.as_deref().unwrap_or("model unavailable"),
-            recommendation.proposed.tier,
+            proposed_tier,
             recommendation.proposed.model.as_deref().unwrap_or("model unavailable"),
             recommendation.reason_codes.join(","),
-            evidence.from,
-            evidence.to,
+            evidence.from.as_deref().unwrap_or("unavailable"),
+            evidence.to.as_deref().unwrap_or("unavailable"),
             evidence.samples,
             escalation,
             spend,
@@ -782,7 +830,7 @@ fn format_recommendations(pages: &RecommendationPages) -> String {
     text
 }
 
-fn apply_result<T>(remote: &mut RemoteData<T>, result: Result<T, crate::model::ApiError>) {
+fn apply_result<T: Clone>(remote: &mut RemoteData<T>, result: Result<T, crate::model::ApiError>) {
     match result {
         Ok(value) => remote.loaded(value),
         Err(error) => remote.failed(format!("{}: {}", error.code, error.message)),
@@ -897,6 +945,7 @@ impl AppMain for App {
     fn handle_event(&mut self, cx: &mut Cx, event: &Event) {
         if matches!(event, Event::Startup) && !self.started {
             self.started = true;
+            self.ui.text_input(cx, ids!(date)).set_text(cx, &current_utc_date());
             self.start_worker(cx);
         }
         if matches!(event, Event::Signal) {

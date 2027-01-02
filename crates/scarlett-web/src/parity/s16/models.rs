@@ -67,7 +67,7 @@ pub struct Experiment {
     pub name: Option<String>,
     pub description: Option<String>,
     pub metadata: Option<BTreeMap<String, Value>>,
-    pub request_context: Option<BTreeMap<String, Value>>,
+    pub request_context: Option<Value>,
     pub status: String,
     pub total_items: i64,
     pub succeeded_count: i64,
@@ -90,6 +90,13 @@ impl Experiment {
     pub fn settled(&self) -> bool {
         matches!(self.status.as_str(), "completed" | "failed")
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Trace {
+    pub trace_id: String,
+    pub spans: Vec<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

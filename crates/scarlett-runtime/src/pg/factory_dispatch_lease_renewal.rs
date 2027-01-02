@@ -15,10 +15,14 @@ pub enum LeaseError<R, X> {
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
+    let elapsed = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => elapsed,
+        Err(_) => return 0,
+    };
+    match i64::try_from(elapsed.as_millis()) {
+        Ok(milliseconds) => milliseconds,
+        Err(_) => i64::MAX,
+    }
 }
 
 pub async fn with_lease<T, X, R, Renew, RenewFut, Effect>(
@@ -35,28 +39,40 @@ where
         return Err(LeaseError::Lease(LeaseFailure::Lost));
     }
     let period_ms = lease_ms.div_euclid(3).max(1);
-    let period = Duration::from_millis(u64::try_from(period_ms).unwrap_or(1));
+    let period = match u64::try_from(period_ms) {
+        Ok(milliseconds) => Duration::from_millis(milliseconds),
+        Err(_) => Duration::from_millis(1),
+    };
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let renewals = renew_until_stopped(lease_ms, period, &renew, stop_rx);
     tokio::pin!(effect);
     tokio::pin!(renewals);
     tokio::select! {
         biased;
-        failure = &mut renewals => {
-            match failure {
-                Some(failure) => Err(LeaseError::Lease(failure)),
-                None => Err(LeaseError::Lease(LeaseFailure::Lost)),
-            }
-        }
+        failure = &mut renewals => Err(renewal_failure(failure)),
         result = &mut effect => {
             let _ = stop_tx.send(());
             let failure = (&mut renewals).await;
-            match (result, failure) {
-                (Err(error), _) => Err(LeaseError::Effect(error)),
-                (Ok(_), Some(failure)) => Err(LeaseError::Lease(failure)),
-                (Ok(value), None) => Ok(value),
-            }
+            effect_outcome(result, failure)
         }
+    }
+}
+
+fn renewal_failure<X, R>(failure: Option<LeaseFailure<R>>) -> LeaseError<R, X> {
+    match failure {
+        Some(failure) => LeaseError::Lease(failure),
+        None => LeaseError::Lease(LeaseFailure::Lost),
+    }
+}
+
+fn effect_outcome<T, X, R>(
+    result: Result<T, X>,
+    failure: Option<LeaseFailure<R>>,
+) -> Result<T, LeaseError<R, X>> {
+    match (result, failure) {
+        (Err(error), _) => Err(LeaseError::Effect(error)),
+        (Ok(_), Some(failure)) => Err(LeaseError::Lease(failure)),
+        (Ok(value), None) => Ok(value),
     }
 }
 
@@ -70,17 +86,17 @@ where
     Renew: Fn(i64) -> RenewFut,
     RenewFut: Future<Output = Result<bool, R>>,
 {
-    let lease_window = Duration::from_millis(u64::try_from(lease_ms.max(1)).unwrap_or(1));
+    let lease_window = match u64::try_from(lease_ms.max(1)) {
+        Ok(milliseconds) => Duration::from_millis(milliseconds),
+        Err(_) => Duration::from_millis(1),
+    };
     let started = Instant::now();
-    let Some(mut next_tick) = started.checked_add(period) else {
+    let Some((mut next_tick, mut deadline, mut ticks)) =
+        renewal_schedule(started, period, lease_window)
+    else {
         return Some(LeaseFailure::Lost);
     };
-    let Some(mut deadline) = started.checked_add(lease_window) else {
-        return Some(LeaseFailure::Lost);
-    };
-    let mut ticks = interval_at(next_tick, period);
     // Rebase after a slow renewal instead of immediately running an overdue tick.
-    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut failure = None;
     loop {
         if Instant::now() >= deadline {
@@ -124,9 +140,24 @@ where
             return Some(LeaseFailure::Lost);
         };
         next_tick = next.min(deadline);
-        ticks = interval_at(next_tick, period);
-        ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        ticks = delayed_interval(next_tick, period);
     }
+}
+
+fn renewal_schedule(
+    started: Instant,
+    period: Duration,
+    lease_window: Duration,
+) -> Option<(Instant, Instant, tokio::time::Interval)> {
+    let next_tick = started.checked_add(period)?;
+    let deadline = started.checked_add(lease_window)?;
+    Some((next_tick, deadline, delayed_interval(next_tick, period)))
+}
+
+fn delayed_interval(next_tick: Instant, period: Duration) -> tokio::time::Interval {
+    let mut ticks = interval_at(next_tick, period);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    ticks
 }
 
 #[cfg(test)]

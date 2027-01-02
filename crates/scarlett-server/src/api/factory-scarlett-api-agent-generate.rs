@@ -921,6 +921,7 @@ async fn execute(
                     BuilderStore {
                         browser,
                         pool: storage.pool.clone(),
+                        scope: browser_scope.clone(),
                     }
                 }),
                 run_id: &run_id,
@@ -1030,6 +1031,7 @@ async fn execute(
                 &BuilderStore {
                     pool: storage.pool.clone(),
                     browser,
+                    scope: browser_scope.clone(),
                 },
                 approval.as_ref(),
                 code_agent_generate,

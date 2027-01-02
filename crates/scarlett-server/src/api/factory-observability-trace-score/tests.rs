@@ -275,6 +275,22 @@ async fn mounted_trace_scoring_persists_real_judge_result_and_rejects_missing_sc
             PROJECT.to_owned()
         )
     );
+    let job_status = timeout(REQUEST_LIMIT, async {
+        loop {
+            let status = sqlx::query_scalar::<_, String>(
+                "SELECT status FROM public.scarlett_trace_score_jobs WHERE trace_id = $1",
+            )
+            .bind(TRACE)
+            .fetch_one(&fixture.pool)
+            .await?;
+            if status == "completed" {
+                break Ok::<_, sqlx::Error>(status);
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    assert_eq!(job_status, "completed");
     let links: Value = sqlx::query_scalar(
         r#"SELECT links FROM public.scarlett_ai_spans
            WHERE "traceId"=$1 AND "spanId"=$2 AND "projectId"=$3"#,
@@ -358,6 +374,7 @@ async fn mounted_trace_scoring_rejects_invalid_requests_before_runtime_lookup() 
 }
 
 #[tokio::test]
+
 async fn mounted_trace_scoring_requires_project_header_before_runtime_lookup() -> TestResult {
     let fixture = fixture().await?;
     insert_projects(&fixture.pool).await?;
@@ -456,5 +473,66 @@ async fn mounted_trace_scoring_isolates_shared_trace_by_project() -> TestResult 
     .fetch_one(&fixture.pool)
     .await?;
     assert!(other_links.is_none_or(|links| links == json!([])));
+    Ok(})
+}
+
+#[tokio::test]
+
+async fn trace_score_recovery_fails_only_expired_leases_without_rerunning() -> TestResult {
+    use scarlett_runtime::pg::trace_score_jobs as jobs;
+
+    let fixture = fixture().await?;
+    for (id, lease_ms) in [("expired-job", -1_000), ("live-job", 60_000)] {
+        sqlx::query(
+            "INSERT INTO public.scarlett_trace_score_jobs
+                (id, org_id, user_id, project_id, scorer_id, trace_id, span_id,
+                 status, owner_id, lease_until)
+             VALUES ($1, 'local', 'local', NULL, $2, $3, NULL, 'accepted', 'crashed-server',
+                     now() + $4 * interval '1 millisecond')",
+        )
+        .bind(id)
+        .bind(SCORER)
+        .bind(TRACE)
+        .bind(lease_ms)
+        .execute(&fixture.pool)
+        .await?;
+    }
+
+    assert_eq!(super::recover_interrupted(&fixture.pool).await?, 1);
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, status, failure FROM public.scarlett_trace_score_jobs ORDER BY id",
+    )
+    .fetch_all(&fixture.pool)
+    .await?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, "expired-job");
+    assert_eq!(rows[0].1, "failed");
+    assert!(
+        rows[0]
+            .2
+            .as_deref()
+            .is_some_and(|failure| failure.contains("was not rerun")),
+        "{rows:?}"
+    );
+    assert_eq!(rows[1].0, "live-job");
+    assert_eq!(rows[1].1, "accepted");
+    assert_eq!(rows[1].2, None);
+    assert_eq!(super::recover_interrupted(&fixture.pool).await?, 0);
+
+    assert!(!jobs::mark_running(&fixture.pool, "live-job", "other-server").await?);
+    assert!(jobs::mark_running(&fixture.pool, "live-job", "crashed-server").await?);
+    assert!(!jobs::mark_running(&fixture.pool, "live-job", "crashed-server").await?);
+    jobs::record_failed(&fixture.pool, "live-job", "crashed-server", "Trace lookup failed").await?;
+    let failed: (String, Option<String>) = sqlx::query_as(
+        "SELECT status, failure FROM public.scarlett_trace_score_jobs WHERE id = 'live-job'",
+    )
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(failed.0, "failed");
+    assert_eq!(failed.1.as_deref(), Some("Trace lookup failed"));
+    let scores: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_scorers")
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert_eq!(scores, 0);
     Ok(())
 }

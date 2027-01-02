@@ -126,7 +126,7 @@ pub fn Breadcrumbs(
 ) -> Element {
     rsx! {
         nav { class: "s8-breadcrumbs", aria_label: "Breadcrumb",
-            a { href: "{section_path}", "{section}" }
+            Link { to: NavigationTarget::Internal(section_path), "{section}" }
             span { aria_hidden: "true", " › " }
             span { "{current}" }
         }
@@ -159,13 +159,29 @@ pub fn request_error(error: &RequestError, fallback: &str) -> String {
 
 pub fn access_error(error: &RequestError) -> Option<Element> {
     match error.status {
-        Some(401) => Some(
-            rsx! { section { role: "alert", h1 { "Not signed in" } p { "Sign in to continue." } a { href: "/signin", "Sign in" } } },
-        ),
+        Some(401) => Some(rsx! { AccessError {} }),
         Some(403) => Some(
-            rsx! { section { role: "alert", h1 { "Forbidden" } p { "You do not have permission to access schedules." } } },
+            rsx! { section { role: "alert", h1 { "Forbidden" } p { "You do not have permission to access this page." } } },
         ),
         _ => None,
+    }
+}
+
+#[component]
+fn AccessError() -> Element {
+    let return_to = dioxus::router::try_router()
+        .map(|router| router.full_route_string())
+        .unwrap_or_default();
+    let return_to = return_to
+        .strip_prefix("/dioxus")
+        .unwrap_or(&return_to)
+        .to_owned();
+    rsx! {
+        section { role: "alert",
+            h1 { "Not signed in" }
+            p { "Sign in to continue." }
+            Link { to: crate::routes::Route::Signin { returnTo: Some(return_to) }, "Sign in" }
+        }
     }
 }
 

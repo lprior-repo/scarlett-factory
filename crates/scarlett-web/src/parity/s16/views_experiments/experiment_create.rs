@@ -1,7 +1,7 @@
 use super::*;
 
 #[component]
-pub(super) fn NewExperimentForm(
+pub fn NewExperimentForm(
     context: ScreenContext,
     datasets: Vec<Dataset>,
     initial: Option<Experiment>,
@@ -30,12 +30,19 @@ pub(super) fn NewExperimentForm(
         initial
             .as_ref()
             .and_then(|experiment| experiment.target_type.clone())
+            .or_else(|| {
+                context
+                    .first("targetType")
+                    .filter(|value| TARGET_TYPES.iter().any(|(target, _)| target == value))
+                    .map(str::to_owned)
+            })
             .unwrap_or_else(|| "agent".to_owned())
     });
     let mut target_id = use_signal(|| {
         initial
             .as_ref()
             .and_then(|experiment| experiment.target_id.clone())
+            .or_else(|| context.first("targetId").map(str::to_owned))
             .unwrap_or_default()
     });
     let mut version = use_signal(|| {
@@ -48,10 +55,10 @@ pub(super) fn NewExperimentForm(
     let mut request_context = use_signal(|| {
         initial
             .as_ref()
-            .and_then(|experiment| experiment.request_context.clone())
-            .map_or_else(String::new, |context| {
-                serde_json::to_string(&context).unwrap_or_default()
-            })
+            .and_then(|experiment| experiment.request_context.as_ref())
+            .and_then(|value| value.as_object())
+            .map(|value| serde_json::to_string_pretty(value).unwrap_or_default())
+            .unwrap_or_default()
     });
     let mut agent_version = use_signal(|| {
         initial
@@ -137,11 +144,23 @@ pub(super) fn NewExperimentForm(
                 id: "experiment-dataset",
                 required: true,
                 disabled: initial.is_some(),
-                value: dataset.read().clone(),
                 onchange: move |event| dataset.set(event.value()),
-                option { value: "", "Select a dataset" }
+                option { value: "", selected: dataset.read().is_empty(), "Select a dataset" }
                 for item in &datasets {
-                    option { key: "{item.id}", value: "{item.id}", "{item.name}" }
+                    option {
+                        key: "{item.id}",
+                        value: "{item.id}",
+                        selected: dataset.read().as_str() == item.id.as_str(),
+                        "{item.name}"
+                    }
+                }
+                if datasets.is_empty() && !dataset.read().is_empty() {
+                    option {
+                        key: "{dataset}",
+                        value: "{dataset}",
+                        selected: true,
+                        "{dataset}"
+                    }
                 }
             }
             label { r#for: "experiment-name", "Experiment name" }
@@ -151,10 +170,14 @@ pub(super) fn NewExperimentForm(
             label { r#for: "experiment-target-type", "Target type" }
             select {
                 id: "experiment-target-type",
-                value: target_type.read().clone(),
                 onchange: move |event| target_type.set(event.value()),
                 for (value, label) in TARGET_TYPES {
-                    option { key: "{value}", value: "{value}", "{label}" }
+                    option {
+                        key: "{value}",
+                        value: "{value}",
+                        selected: target_type.read().as_str() == value,
+                        "{label}"
+                    }
                 }
             }
             label { r#for: "experiment-target-id", "Target ID" }

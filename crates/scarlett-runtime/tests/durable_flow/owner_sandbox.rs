@@ -164,6 +164,7 @@ async fn judge_work_requires_a_capable_machine_and_a_capable_worker() -> Test {
         model: None,
         judge: None,
         publish: None,
+        remote: None,
     };
     assert!(!worker.tick("sandbox").await?);
     assert!(!worker.tick("judge").await?);
@@ -221,6 +222,7 @@ nodes:
         model: None,
         judge: None,
         publish: None,
+        remote: None,
     };
     let workspace = location(pool, id).await?;
     assert!(worker.tick("sandbox").await?);

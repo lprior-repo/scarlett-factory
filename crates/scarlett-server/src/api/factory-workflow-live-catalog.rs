@@ -2,18 +2,20 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
 use super::factory_scarlett_api_workflows::run_detail;
+use super::parity::mastra::stored_scope::StoredScope;
 
 pub(super) async fn resolve_read(
     pool: &PgPool,
+    scope: &StoredScope,
     mut registered: Value,
     segments: &[&str],
 ) -> Result<Value, sqlx::Error> {
     match segments {
-        [] | ["run-counts"] => workflows_for_get(pool, registered).await,
+        [] | ["run-counts"] => workflows_for_get(pool, scope, registered).await,
         [raw_id] | [raw_id, "runs"] | [raw_id, "runs", _] => {
             let id = run_detail::decode_segment(raw_id);
             if registered.get(id.as_ref()).is_none()
-                && let Some(workflow) = workflow_for_get(pool, &registered, &id).await?
+                && let Some(workflow) = workflow_for_get(pool, scope, &registered, &id).await?
             {
                 registered[id.as_ref()] = workflow;
             }
@@ -23,46 +25,16 @@ pub(super) async fn resolve_read(
     }
 }
 
-const SELECT_ACTIVE: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.status='active' ORDER BY w.id ASC";
-const SELECT_ACTIVE_BY_ID: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.id=$1 AND w.status='active'";
-const SELECT_ACTIVE_FOR_SCOPE: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.status='active' AND w.\"organizationId\"=$1 AND w.\"projectId\"=$2 ORDER BY w.id ASC";
+const SELECT_ACTIVE: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.status='active' AND w.org_id=$1 AND w.project_id=$2::uuid ORDER BY w.id ASC";
+const SELECT_ACTIVE_BY_ID: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.id=$1 AND w.status='active' AND w.org_id=$2 AND w.project_id=$3::uuid";
 
-// Idempotent ownership migration for `scarlett_workflow_definitions`, which
-// shipped without org/project columns. The fresh-schema snapshot still lacks
-// them; running this before a scoped read keeps unmigrated databases
-// fail-closed (the scoped query errors rather than leaking rows) instead of
-// falling back to a global scan. Existing rows keep NULL ownership and are
-// therefore invisible to every scoped read until re-saved with ownership.
-async fn ensure_ownership_columns(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        r#"ALTER TABLE public.scarlett_workflow_definitions
-           ADD COLUMN IF NOT EXISTS "organizationId" text,
-           ADD COLUMN IF NOT EXISTS "projectId" text"#,
-    )
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-pub(super) async fn list_active_for_scope(
+pub(super) async fn list_active(
     pool: &PgPool,
-    org_id: &str,
-    project_id: &str,
+    scope: &StoredScope,
 ) -> Result<Vec<Value>, sqlx::Error> {
-    ensure_ownership_columns(pool).await?;
-    sqlx::query(SELECT_ACTIVE_FOR_SCOPE)
-        .bind(org_id)
-        .bind(project_id)
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .map(record)
-        .collect()
-}
-
-
-pub(super) async fn list_active(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
     sqlx::query(SELECT_ACTIVE)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .fetch_all(pool)
         .await?
         .into_iter()
@@ -72,10 +44,13 @@ pub(super) async fn list_active(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error
 
 pub(super) async fn get_active(
     pool: &PgPool,
+    scope: &StoredScope,
     workflow_id: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
     sqlx::query(SELECT_ACTIVE_BY_ID)
         .bind(workflow_id)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .fetch_optional(pool)
         .await?
         .map(record)
@@ -84,6 +59,7 @@ pub(super) async fn get_active(
 
 pub(super) async fn workflows_for_get(
     pool: &PgPool,
+    scope: &StoredScope,
     mut registered: Value,
 ) -> Result<Value, sqlx::Error> {
     let Some(workflows) = registered.as_object_mut() else {
@@ -91,7 +67,7 @@ pub(super) async fn workflows_for_get(
             "registered workflow catalog must be a JSON object".to_owned(),
         ));
     };
-    for definition in list_active(pool).await? {
+    for definition in list_active(pool, scope).await? {
         let Some(id) = definition.get("id").and_then(Value::as_str) else {
             return Err(sqlx::Error::Protocol(
                 "active workflow definition has no string id".to_owned(),
@@ -106,13 +82,14 @@ pub(super) async fn workflows_for_get(
 
 pub(super) async fn workflow_for_get(
     pool: &PgPool,
+    scope: &StoredScope,
     registered: &Value,
     workflow_id: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
     if let Some(workflow) = registered.get(workflow_id) {
         return Ok(Some(workflow.clone()));
     }
-    get_active(pool, workflow_id)
+    get_active(pool, scope, workflow_id)
         .await?
         .map(|definition| workflow_response(&definition))
         .transpose()
@@ -212,12 +189,18 @@ fn workflow_steps(graph: &[Value], include_workflows: bool) -> Value {
     Value::Object(steps)
 }
 
-pub(super) async fn builder_listing(pool: &PgPool) -> Result<Value, sqlx::Error> {
+pub(super) async fn builder_listing(
+    pool: &PgPool,
+    scope: &StoredScope,
+) -> Result<Value, sqlx::Error> {
     let mut workflows: Vec<_> = super::factory_scarlett_api_workflows::PROCESSORS
         .iter()
         .map(|(id, _)| json!({"id":id}))
         .collect();
-    let rows = sqlx::query(r#"SELECT id, description, "inputSchema", "outputSchema" FROM scarlett_workflow_definitions WHERE status='active' ORDER BY id"#).fetch_all(pool).await?;
+    let rows = sqlx::query(r#"SELECT id, description, "inputSchema", "outputSchema" FROM scarlett_workflow_definitions WHERE status='active' AND org_id=$1 AND project_id=$2::uuid ORDER BY id"#)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
+        .fetch_all(pool).await?;
     for row in rows {
         let id: String = row.try_get("id")?;
         if super::factory_scarlett_api_workflows::is_processor_workflow(&id) {
@@ -237,5 +220,7 @@ pub(super) async fn builder_listing(pool: &PgPool) -> Result<Value, sqlx::Error>
 }
 
 fn record(row: sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
-    row.try_get::<Value, _>("record")
+    let mut record = row.try_get::<Value, _>("record")?;
+    super::factory_scarlett_api_stored_extra::strip(&mut record, &["org_id", "project_id"]);
+    Ok(record)
 }

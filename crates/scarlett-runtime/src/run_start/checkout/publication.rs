@@ -277,10 +277,10 @@ fn required_tests_valid(required: Option<&Vec<String>>, passed: u64) -> bool {
     if !u64::try_from(tests.len()).is_ok_and(|count| count <= passed) {
         return false;
     }
+    let mut seen = std::collections::BTreeSet::new();
     tests
         .iter()
-        .enumerate()
-        .all(|(index, name)| !name.trim().is_empty() && !tests[..index].contains(name))
+        .all(|name| !name.trim().is_empty() && seen.insert(name))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -299,6 +299,7 @@ pub enum PublishError {
     MovedParentAtDelivery { observed_parent: String },
     Interrupted,
     RemoteProbeFailed,
+    SealStorage,
 }
 
 impl From<String> for PublishError {
@@ -342,6 +343,7 @@ impl PublishError {
             Self::MovedParentAtDelivery { .. } => "The repository parent moved during publication; the current attempt must be retired and reverified against the new parent".to_owned(),
             Self::Interrupted => "Git push interrupted, verify the remote branch before retrying".to_owned(),
             Self::RemoteProbeFailed => "Git push failed and the target branch could not be inspected".to_owned(),
+            Self::SealStorage => "Publication storage failed while sealing; retry the publication".to_owned(),
         }
     }
 }
@@ -411,7 +413,13 @@ struct ProcessGroupGuard(Option<i32>);
 
 impl ProcessGroupGuard {
     fn new(child: &tokio::process::Child) -> Self {
-        let group = child.id().and_then(|pid| i32::try_from(pid).ok());
+        let group = match child.id() {
+            Some(pid) => match i32::try_from(pid) {
+                Ok(pid) => Some(pid),
+                Err(_) => None,
+            },
+            None => None,
+        };
         Self(group)
     }
 
@@ -434,6 +442,177 @@ impl Drop for ProcessGroupGuard {
     }
 }
 
+async fn stop_process(child: &mut tokio::process::Child, process_group: &mut ProcessGroupGuard) {
+    process_group.stop();
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+}
+
+const MAX_SEALED_OBJECTS: usize = 64 * 1024 * 1024;
+const PACK_LIMIT: Duration = Duration::from_secs(120);
+
+pub(super) async fn sealed_objects<F, Fut>(
+    command: Command,
+    commit: &str,
+    parent: &str,
+    active: &mut F,
+) -> Result<Vec<u8>, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !active().await {
+        return Err(PublishError::InactiveBinding);
+    }
+    super::validate_revision(commit).map_err(PublishError::InvalidRequest)?;
+    super::validate_revision(parent).map_err(PublishError::InvalidRequest)?;
+    let mut command = AsyncCommand::from(command);
+    command
+        .args(["pack-objects", "--stdout", "--revs"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let input = format!("{commit}\n^{parent}\n");
+    let objects = pack(command, input.as_bytes(), MAX_SEALED_OBJECTS, active).await?;
+    if objects.is_empty() {
+        return Err(PublishError::PushFailed);
+    }
+    Ok(objects)
+}
+
+pub(super) async fn import_objects<F, Fut>(
+    command: Command,
+    objects: &[u8],
+    active: &mut F,
+) -> Result<(), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !active().await {
+        return Err(PublishError::InactiveBinding);
+    }
+    if objects.is_empty() || objects.len() > MAX_SEALED_OBJECTS {
+        return Err(PublishError::OutputLimitExceeded);
+    }
+    let mut command = AsyncCommand::from(command);
+    command
+        .args(["index-pack", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    pack(command, objects, 0, active).await?;
+    Ok(())
+}
+
+async fn pack<F, Fut>(
+    mut command: AsyncCommand,
+    input: &[u8],
+    limit: usize,
+    active: &mut F,
+) -> Result<Vec<u8>, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    command.process_group(0);
+    let mut child = command
+        .spawn()
+        .map_err(|error| PublishError::GitStart(error.to_string()))?;
+    let mut group = ProcessGroupGuard::new(&child);
+    let deadline = tokio::time::sleep(PACK_LIMIT);
+    tokio::pin!(deadline);
+    macro_rules! stop {
+        ($error:expr) => {{
+            group.stop();
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err($error);
+        }};
+    }
+    {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| PublishError::GitStart("stdin".into()))?;
+        let mut write = Box::pin(stdin.write_all(input));
+        loop {
+            tokio::select! {
+                result = &mut write => {
+                    result.map_err(|_| PublishError::PushFailed)?;
+                    break;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                    if !active().await {
+                        stop!(PublishError::Interrupted);
+                    }
+                }
+                _ = &mut deadline => {
+                    stop!(PublishError::Interrupted);
+                }
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    if limit > 0 {
+        let stdout = child.stdout.take().ok_or(PublishError::PushFailed)?;
+        let mut limited = stdout.take((limit + 1) as u64);
+        let mut read = Box::pin(limited.read_to_end(&mut bytes));
+        loop {
+            tokio::select! {
+                result = &mut read => {
+                    result.map_err(|_| PublishError::PushFailed)?;
+                    break;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                    if !active().await {
+                        stop!(PublishError::Interrupted);
+                    }
+                }
+                _ = &mut deadline => {
+                    stop!(PublishError::Interrupted);
+                }
+            }
+        }
+        if bytes.len() > limit {
+            stop!(PublishError::OutputLimitExceeded);
+        }
+    }
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                group.disarm();
+                break;
+            }
+            Ok(Some(_)) => {
+                group.stop();
+                return Err(PublishError::PushFailed);
+            }
+            Ok(None) => {}
+            Err(_) => {
+                group.stop();
+                return Err(PublishError::PushFailed);
+            }
+        }
+        if !active().await {
+            stop!(PublishError::Interrupted);
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            _ = &mut deadline => {
+                stop!(PublishError::Interrupted);
+            }
+        }
+    }
+    if !active().await {
+        return Err(PublishError::Interrupted);
+    }
+    Ok(bytes)
+}
+
 pub(super) async fn run_bounded<F, Fut>(
     command: Command,
     args: &[&str],
@@ -448,10 +627,127 @@ where
     run_async_bounded(&mut command, active).await
 }
 
+pub(super) async fn run_bounded_status<F, Fut>(
+    command: Command,
+    args: &[&str],
+    active: &mut F,
+) -> Result<(std::process::ExitStatus, String), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let mut command = AsyncCommand::from(command);
+    command.args(args);
+    run_async_bounded_status(&mut command, active, true).await
+}
+
+async fn read_process_output<F, Fut>(
+    child: &mut tokio::process::Child,
+    process_group: &mut ProcessGroupGuard,
+    stdout: tokio::process::ChildStdout,
+    bytes: &mut Vec<u8>,
+    mut deadline: std::pin::Pin<&mut tokio::time::Sleep>,
+    active: &mut F,
+) -> Result<(), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let output_limit = match u64::try_from(MAX_PUBLICATION_OUTPUT + 1) {
+        Ok(limit) => limit,
+        Err(_) => return Err(PublishError::OutputLimitExceeded),
+    };
+    let mut limited_stdout = stdout.take(output_limit);
+    let mut read = Box::pin(limited_stdout.read_to_end(bytes));
+    let mut finished = false;
+    for _ in 0..=1200 {
+        tokio::select! {
+            result = &mut read => {
+                result.map_err(|_| PublishError::PushFailed)?;
+                finished = true;
+                break;
+            }
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                if !active().await {
+                    stop_process(child, process_group).await;
+                    return Err(PublishError::Interrupted);
+                }
+            }
+            _ = deadline.as_mut() => {
+                stop_process(child, process_group).await;
+                return Err(PublishError::Interrupted);
+            }
+        }
+    }
+    if !finished || bytes.len() > MAX_PUBLICATION_OUTPUT {
+        stop_process(child, process_group).await;
+        return Err(if finished {
+            PublishError::OutputLimitExceeded
+        } else {
+            PublishError::Interrupted
+        });
+    }
+    Ok(())
+}
+
+async fn wait_process_status<F, Fut>(
+    child: &mut tokio::process::Child,
+    process_group: &mut ProcessGroupGuard,
+    mut deadline: std::pin::Pin<&mut tokio::time::Sleep>,
+    active: &mut F,
+    allow_failure: bool,
+) -> Result<std::process::ExitStatus, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    for _ in 0..=1200 {
+        tokio::select! {
+            status = child.wait() => {
+                let status = status.map_err(|_| PublishError::PushFailed)?;
+                if !allow_failure && !status.success() {
+                    return Err(PublishError::PushFailed);
+                }
+                process_group.disarm();
+                return Ok(status);
+            }
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                if !active().await {
+                    stop_process(child, process_group).await;
+                    return Err(PublishError::Interrupted);
+                }
+            }
+            _ = deadline.as_mut() => {
+                stop_process(child, process_group).await;
+                return Err(PublishError::Interrupted);
+            }
+        }
+    }
+    stop_process(child, process_group).await;
+    Err(PublishError::Interrupted)
+}
+
 async fn run_async_bounded<F, Fut>(
     command: &mut AsyncCommand,
     active: &mut F,
 ) -> Result<String, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let (status, output) = run_async_bounded_status(command, active, false).await?;
+    if status.success() {
+        Ok(output)
+    } else {
+        Err(PublishError::PushFailed)
+    }
+}
+
+async fn run_async_bounded_status<F, Fut>(
+    command: &mut AsyncCommand,
+    active: &mut F,
+    allow_failure: bool,
+) -> Result<(std::process::ExitStatus, String), PublishError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
@@ -471,64 +767,25 @@ where
     let mut bytes = Vec::with_capacity(MAX_PUBLICATION_OUTPUT.min(4096));
     let deadline = tokio::time::sleep(Duration::from_secs(120));
     tokio::pin!(deadline);
-    {
-        let mut limited_stdout = stdout.take((MAX_PUBLICATION_OUTPUT + 1) as u64);
-        let mut read = Box::pin(limited_stdout.read_to_end(&mut bytes));
-        loop {
-            tokio::select! {
-                result = &mut read => {
-                    result.map_err(|_| PublishError::PushFailed)?;
-                    break;
-                }
-                _ = tokio::time::sleep(Duration::from_millis(100)) => {
-                    if !active().await {
-                        process_group.stop();
-                        let _ = child.kill().await;
-                        let _ = child.wait().await;
-                        return Err(PublishError::Interrupted);
-                    }
-                }
-                _ = &mut deadline => {
-                    process_group.stop();
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    return Err(PublishError::Interrupted);
-                }
-            }
-        }
-    }
-    if bytes.len() > MAX_PUBLICATION_OUTPUT {
-        process_group.stop();
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-        return Err(PublishError::OutputLimitExceeded);
-    }
-    loop {
-        tokio::select! {
-            status = child.wait() => {
-                if !status.map_err(|_| PublishError::PushFailed)?.success() {
-                    return Err(PublishError::PushFailed);
-                }
-                process_group.disarm();
-                break;
-            }
-            _ = tokio::time::sleep(Duration::from_millis(100)) => {
-                if !active().await {
-                    process_group.stop();
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    return Err(PublishError::Interrupted);
-                }
-            }
-            _ = &mut deadline => {
-                process_group.stop();
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                return Err(PublishError::Interrupted);
-            }
-        }
-    }
-    String::from_utf8(bytes).map_err(|_| PublishError::PushFailed)
+    read_process_output(
+        &mut child,
+        &mut process_group,
+        stdout,
+        &mut bytes,
+        deadline.as_mut(),
+        active,
+    )
+    .await?;
+    let status = wait_process_status(
+        &mut child,
+        &mut process_group,
+        deadline.as_mut(),
+        active,
+        allow_failure,
+    )
+    .await?;
+    let output = String::from_utf8(bytes).map_err(|_| PublishError::PushFailed)?;
+    Ok((status, output))
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -550,7 +807,10 @@ pub(super) struct ProtectedAuthorization {
 }
 
 pub(super) fn protected_target(branch: &str) -> Option<&str> {
-    let target = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+    let target = match branch.strip_prefix("refs/heads/") {
+        Some(target) => target,
+        None => branch,
+    };
     if target.starts_with("refs/") || target.contains([':', '\\', ' ']) {
         return None;
     }
@@ -568,7 +828,6 @@ pub(super) fn protected_target(branch: &str) -> Option<&str> {
     protected.then_some(target)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn verify_protected_authorization(
     bytes: &[u8],
     signature: &[u8],
@@ -596,7 +855,11 @@ pub(super) fn verify_protected_authorization(
         && authorization.generation == generation
         && authorization.approver_id == release_owner_id
         && authorization.repository == repository
-        && authorization.target == target.strip_prefix("refs/heads/").unwrap_or(target)
+        && authorization.target
+            == match target.strip_prefix("refs/heads/") {
+                Some(target) => target,
+                None => target,
+            }
         && protected_target(&format!("refs/heads/{}", authorization.target))
             == Some(authorization.target.as_str())
         && authorization.candidate_branch == candidate_branch
@@ -622,7 +885,6 @@ pub(super) fn verify_protected_authorization(
         && authorization.expires <= now.saturating_add(3600)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn deliver_protected_effect<F, Fut>(
     probe: Command,
     push: Command,
@@ -712,7 +974,7 @@ pub(super) fn check_protected_parent(
     expected_parent: &str,
 ) -> Result<(), PublishError> {
     let mut target_oid = None;
-    for line in refs.lines() {
+    for line in refs.lines().filter(|line| !line.is_empty()) {
         let Some((oid, name)) = line.split_once('\t') else {
             return Err(PublishError::RemoteProbeFailed);
         };
@@ -749,7 +1011,6 @@ pub(super) fn is_candidate_target(target: &str) -> bool {
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn push_verified<F, Fut>(
     command: Command,
     probe: Command,
@@ -783,7 +1044,10 @@ where
         .arg("--porcelain")
         .arg(format!(
             "--force-with-lease={target}:{}",
-            protected_expected_head.unwrap_or("")
+            match protected_expected_head {
+                Some(head) => head,
+                None => "",
+            }
         ))
         .arg(remote)
         .arg(format!("{commit}:{target}"));
@@ -794,7 +1058,10 @@ where
         &mut probe,
         remote,
         target,
-        protected_expected_head.unwrap_or(pinned_parent),
+        match protected_expected_head {
+            Some(head) => head,
+            None => pinned_parent,
+        },
         protected_expected_head.is_some(),
         protected_candidate_commit,
         &mut active,
@@ -802,7 +1069,48 @@ where
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+async fn observe_failed_push<F, Fut>(
+    probe: &mut AsyncCommand,
+    remote: &str,
+    target: &str,
+    pinned_parent: &str,
+    protected: bool,
+    protected_candidate_commit: Option<&str>,
+    active: &mut F,
+) -> Result<(), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let observed = if protected {
+        observe_protected_target(
+            probe,
+            remote,
+            target,
+            pinned_parent,
+            protected_candidate_commit,
+            active,
+        )
+        .await
+    } else {
+        observe_target(probe, remote, target, pinned_parent, active).await
+    };
+    if let (true, Some(candidate), Ok(observed)) =
+        (protected, protected_candidate_commit, &observed)
+        && observed == candidate
+    {
+        return Ok(());
+    }
+    match observed {
+        Ok(_) => Err(PublishError::PushFailed),
+        Err(PublishError::InactiveBinding | PublishError::Interrupted) => {
+            Err(PublishError::Interrupted)
+        }
+        Err(PublishError::TargetOccupied) => Err(PublishError::TargetOccupied),
+        Err(error) => Err(error),
+    }
+}
+
 async fn publish_push<F, Fut>(
     command: &mut AsyncCommand,
     probe: &mut AsyncCommand,
@@ -830,7 +1138,7 @@ where
     let mut process_group = ProcessGroupGuard::new(&child);
     let deadline = tokio::time::sleep(Duration::from_secs(120));
     tokio::pin!(deadline);
-    loop {
+    for _ in 0..=1200 {
         tokio::select! {
             status = child.wait() => match status {
                 Ok(status) if status.success() => {
@@ -839,31 +1147,16 @@ where
                 }
                 Ok(_) => {
                     process_group.stop();
-                    let observed = if protected {
-                        observe_protected_target(
-                            probe,
-                            remote,
-                            target,
-                            pinned_parent,
-                            protected_candidate_commit,
-                            active,
-                        ).await
-                    } else {
-                        observe_target(probe, remote, target, pinned_parent, active).await
-                    };
-                    if let (true, Some(candidate), Ok(observed)) =
-                        (protected, protected_candidate_commit, &observed)
-                        && observed == candidate {
-                            return Ok(());
-                        }
-                    return match observed {
-                        Ok(_) => Err(PublishError::PushFailed),
-                        Err(PublishError::InactiveBinding | PublishError::Interrupted) => {
-                            Err(PublishError::Interrupted)
-                        }
-                        Err(PublishError::TargetOccupied) => Err(PublishError::TargetOccupied),
-                        Err(error) => Err(error),
-                    };
+                    return observe_failed_push(
+                        probe,
+                        remote,
+                        target,
+                        pinned_parent,
+                        protected,
+                        protected_candidate_commit,
+                        active,
+                    )
+                    .await;
                 }
                 Err(_) => break,
             },
@@ -875,9 +1168,7 @@ where
             _ = &mut deadline => break,
         }
     }
-    process_group.stop();
-    let _ = child.kill().await;
-    let _ = child.wait().await;
+    stop_process(&mut child, &mut process_group).await;
     Err(PublishError::Interrupted)
 }
 

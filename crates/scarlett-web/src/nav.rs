@@ -61,6 +61,7 @@ impl Gate {
 pub(crate) struct PaletteEntry {
     pub label: &'static str,
     pub to: fn(String) -> Route,
+    pub project_query: bool,
 }
 
 pub(crate) struct NavEntry {
@@ -71,6 +72,16 @@ pub(crate) struct NavEntry {
     pub to: fn(String) -> Route,
     pub selected: fn(&Route) -> bool,
     pub palette: Option<PaletteEntry>,
+    pub project_query: bool,
+}
+
+pub(crate) fn path(to: fn(String) -> Route, project_query: bool, project_id: &str) -> String {
+    let path = to(project_id.to_owned()).to_string();
+    if project_query {
+        crate::routes::with_project(&path, project_id)
+    } else {
+        path
+    }
 }
 
 const fn entry(
@@ -88,11 +99,21 @@ const fn entry(
         to,
         selected,
         palette: None,
+        project_query: false,
     }
 }
 
 const fn palette(mut entry: NavEntry, label: &'static str, to: fn(String) -> Route) -> NavEntry {
-    entry.palette = Some(PaletteEntry { label, to });
+    entry.palette = Some(PaletteEntry {
+        label,
+        to,
+        project_query: entry.project_query,
+    });
+    entry
+}
+
+const fn project_scoped(mut entry: NavEntry) -> NavEntry {
+    entry.project_query = true;
     entry
 }
 
@@ -180,14 +201,30 @@ pub(crate) static NAV: &[NavEntry] = &[
         Group::Build,
         "Workflows",
         Some(Icon::Workflow),
-        |_| Route::Workflows {},
+        |project_id| Route::FactoryWorkflows {
+            project_id,
+            source: None,
+            workflow_id: None,
+        },
         |route| {
             matches!(
                 route,
-                Route::Workflows {}
+                Route::Workflows { .. }
                     | Route::WorkflowDefinition { .. }
                     | Route::WorkflowRuns { .. }
                     | Route::WorkflowRun { .. }
+                    | Route::FabroWorkflowDefinition { .. }
+                    | Route::MastraWorkflowDefinition { .. }
+                    | Route::ObservabilityTraces { .. }
+                    | Route::ObservabilityTrace { .. }
+                    | Route::FactoryWorkflows { .. }
+                    | Route::FactoryWorkflowDefinition { .. }
+                    | Route::FactoryWorkflowRuns { .. }
+                    | Route::FactoryWorkflowRun { .. }
+                    | Route::FactoryFabroWorkflowDefinition { .. }
+                    | Route::FactoryMastraWorkflowDefinition { .. }
+                    | Route::FactoryObservabilityTraces { .. }
+                    | Route::FactoryObservabilityTrace { .. }
             )
         },
     ),
@@ -215,12 +252,110 @@ pub(crate) static NAV: &[NavEntry] = &[
             )
         },
     ),
+    palette(
+        entry(
+            Group::Build,
+            "Tools",
+            Some(Icon::Build),
+            |project_id| Route::Tools {
+                project_id,
+                tool: None,
+            },
+            |route| matches!(route, Route::Tools { .. }),
+        ),
+        "Go to Tools",
+        |project_id| Route::Tools {
+            project_id,
+            tool: None,
+        },
+    ),
+    palette(
+        entry(
+            Group::Build,
+            "Processors",
+            Some(Icon::Workflow),
+            |project_id| Route::Processors { project_id },
+            |route| matches!(route, Route::Processors { .. } | Route::Processor { .. }),
+        ),
+        "Go to Processors",
+        |project_id| Route::Processors { project_id },
+    ),
+    palette(
+        entry(
+            Group::Build,
+            "MCP Servers",
+            Some(Icon::Routing),
+            |project_id| Route::McpServers { project_id },
+            |route| matches!(route, Route::McpServers { .. } | Route::McpServer { .. }),
+        ),
+        "Go to MCP Servers",
+        |project_id| Route::McpServers { project_id },
+    ),
+    palette(
+        entry(
+            Group::Build,
+            "Integrations",
+            Some(Icon::Settings),
+            |project_id| Route::Integrations { project_id },
+            |route| matches!(route, Route::Integrations { .. }),
+        ),
+        "Go to Integrations",
+        |project_id| Route::Integrations { project_id },
+    ),
     entry(
         Group::Build,
         "Stored agents",
         Some(Icon::Agent),
         |_| Route::StoredAgents {},
         |route| matches!(route, Route::StoredAgents {}),
+    ),
+    palette(
+        project_scoped(entry(
+            Group::Build,
+            "Agent builder",
+            Some(Icon::Agent),
+            |_| Route::S19BuilderRoot {},
+            |route| {
+                matches!(
+                    route,
+                    Route::S19BuilderRoot {}
+                        | Route::S19Agents {}
+                        | Route::S19CreateAgent {}
+                        | Route::S19EditAgent { .. }
+                        | Route::S19ViewAgent { .. }
+                        | Route::S19Skills {}
+                        | Route::S19CreateSkill {}
+                        | Route::S19EditSkill { .. }
+                        | Route::S19ViewSkill { .. }
+                        | Route::S19Favorites {}
+                        | Route::S19Infrastructure {}
+                )
+            },
+        )),
+        "Go to Agent builder",
+        |_| Route::S19BuilderRoot {},
+    ),
+    palette(
+        project_scoped(entry(
+            Group::Build,
+            "Library",
+            Some(Icon::Book),
+            |_| Route::S19Library {},
+            |route| matches!(route, Route::S19Library {}),
+        )),
+        "Go to Library",
+        |_| Route::S19Library {},
+    ),
+    palette(
+        project_scoped(entry(
+            Group::Build,
+            "Templates",
+            Some(Icon::Data),
+            |_| Route::S19Templates {},
+            |route| matches!(route, Route::S19Templates {} | Route::S19Template { .. }),
+        )),
+        "Go to Templates",
+        |_| Route::S19Templates {},
     ),
     palette(
         gated(
@@ -241,14 +376,29 @@ pub(crate) static NAV: &[NavEntry] = &[
         "Schedules",
         Some(Icon::Calendar),
         |project_id| Route::Schedules { project_id },
-        |route| matches!(route, Route::Schedules { .. } | Route::ScheduleDetail { .. } | Route::WorkflowSchedules { .. }),
+        |route| {
+            matches!(
+                route,
+                Route::Schedules { .. }
+                    | Route::ScheduleDetail { .. }
+                    | Route::WorkflowSchedules { .. }
+            )
+        },
     ),
     entry(
         Group::Run,
         "Automations",
         Some(Icon::Workflow),
         |project_id| Route::Automations { project_id },
-        |route| matches!(route, Route::Automations { .. } | Route::AutomationNew { .. } | Route::AutomationEdit { .. } | Route::AutomationDetail { .. }),
+        |route| {
+            matches!(
+                route,
+                Route::Automations { .. }
+                    | Route::AutomationNew { .. }
+                    | Route::AutomationEdit { .. }
+                    | Route::AutomationDetail { .. }
+            )
+        },
     ),
     entry(
         Group::Evaluate,
@@ -327,11 +477,17 @@ pub(crate) static NAV: &[NavEntry] = &[
             Group::Observe,
             "Metrics",
             Some(Icon::Operations),
-            |project_id| Route::ObserveMetrics { project_id, query: String::new() },
+            |project_id| Route::ObserveMetrics {
+                project_id,
+                query: String::new(),
+            },
             |route| matches!(route, Route::ObserveMetrics { .. }),
         ),
         "Go to Metrics",
-        |project_id| Route::ObserveMetrics { project_id, query: String::new() },
+        |project_id| Route::ObserveMetrics {
+            project_id,
+            query: String::new(),
+        },
     ),
     entry(
         Group::Observe,
@@ -356,12 +512,14 @@ pub(crate) static NAV: &[NavEntry] = &[
                 project_id,
                 section: "preferences".into(),
             },
-            |route| matches!(
-                route,
-                Route::Settings { .. }
-                    | Route::PlatformSettings { .. }
-                    | Route::PlatformSettingsSection { .. }
-            ),
+            |route| {
+                matches!(
+                    route,
+                    Route::Settings { .. }
+                        | Route::PlatformSettings { .. }
+                        | Route::PlatformSettingsSection { .. }
+                )
+            },
         ),
         "Go to Settings",
         |project_id| Route::SettingsIndex { project_id },

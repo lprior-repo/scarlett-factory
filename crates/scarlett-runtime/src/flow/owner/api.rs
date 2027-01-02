@@ -1,16 +1,36 @@
 mod answer;
 mod calculation;
+mod control;
 mod diagnostic;
+mod hold;
 mod fence;
+mod hold;
 mod restart;
+mod signal;
+mod submission;
 mod suspend;
 
 pub use super::visualization::preview_with_diagnostics;
-pub use answer::answer_execution;
+pub use answer::{answer_execution, answer_execution_in};
 pub use calculation::PreparedCalculation;
+pub use control::{
+    ControlQuestion, ControlSnapshot, control_snapshot, control_snapshot_in, request_control_in,
+};
 pub use diagnostic::SourceDiagnostic;
+pub use hold::{
+    Discarded, HoldChange, HoldReason, deny_api, discard, discard_api, hold, holds, release,
+};
 pub use restart::{Restarted, Stop, restart};
-pub use suspend::{Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions};
+pub use signal::{
+    MAX_PENDING_INTERRUPTS, PendingInterrupt, SignalKind, SignalMode, SignalOutcome, SignalRequest,
+    ack_finished_interrupts, apply_interrupt, apply_interrupt_in, pending_interrupts, request_signal,
+    request_signal_in,
+};
+pub use suspend::{
+    Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions,
+};
+
+use submission::{Submission, persist_submission, persist_submission_in};
 
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -137,7 +157,7 @@ pub async fn install(pool: &PgPool) -> Result<Vec<i16>, sqlx::Error> {
     Ok(shards)
 }
 
-const REQUIRED_TABLES: [&str; 16] = [
+const REQUIRED_TABLES: [&str; 19] = [
     "graph",
     "run",
     "record",
@@ -151,6 +171,9 @@ const REQUIRED_TABLES: [&str; 16] = [
     "awakeables",
     "promises",
     "model_receipt",
+    "model_session",
+    "model_turn",
+    "model_turn_steer",
     "effect_receipt",
     "rejection",
     "rejection_overflow",
@@ -250,14 +273,15 @@ fn prepare_yaml(
         return Err(StartError::InvalidArguments);
     }
     if !results::safe(&context) {
-        return Err(StartError::Context(std::borrow::Cow::Borrowed("invalid flow start")));
+        return Err(StartError::Context(std::borrow::Cow::Borrowed(
+            "invalid flow start",
+        )));
     }
     let checked = checked_definition(source)
         .map_err(|error| StartError::Source(error.definition_message()))?;
     let context = scarlett_flow::yaml::inputs::resolve(checked.graph(), context)
         .map_err(|message| StartError::Context(message.into()))?;
-    let max_executions = max_executions_u32()
-        .map_err(|_| StartError::ContextTooLarge)?;
+    let max_executions = max_executions_u32().map_err(|_| StartError::ContextTooLarge)?;
     assert!(max_executions > 0);
     let input = encode(&Event::Started {
         context: Rc::new(context),
@@ -290,6 +314,29 @@ pub async fn begin_yaml(
     let (graph, input) = prepare_yaml(project, key, source, context)?;
     store::runs::begin_compiled(
         pool,
+        project,
+        key,
+        source,
+        &graph,
+        ENGINE_VERSION,
+        &input,
+        None,
+        requested,
+    )
+    .await
+}
+
+pub async fn begin_yaml_in(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    key: &str,
+    source: &str,
+    context: Value,
+    requested: Option<store::runs::Requested>,
+) -> Result<store::runs::Accepted, store::runs::StartError> {
+    let (graph, input) = prepare_yaml(project, key, source, context)?;
+    store::runs::begin_compiled_in(
+        tx,
         project,
         key,
         source,
@@ -477,12 +524,7 @@ fn check_frame(
     }
 }
 
-fn check_totals(
-    logged: usize,
-    length: i64,
-    total: usize,
-    bytes: i64,
-) -> Result<(), sqlx::Error> {
+fn check_totals(logged: usize, length: i64, total: usize, bytes: i64) -> Result<(), sqlx::Error> {
     let records = usize::try_from(length).map_err(|_| invalid("incomplete flow history"))?;
     let size = usize::try_from(bytes).map_err(|_| invalid("incomplete flow history"))?;
     if logged == records && total == size {
@@ -512,7 +554,8 @@ fn check_first_record(log: &[Record], execution: i32) -> Result<(), sqlx::Error>
     Ok(())
 }
 
-type Frames<'a> = futures_util::stream::BoxStream<'a, Result<(i64, i32, Option<Vec<u8>>), sqlx::Error>>;
+type Frames<'a> =
+    futures_util::stream::BoxStream<'a, Result<(i64, i32, Option<Vec<u8>>), sqlx::Error>>;
 
 async fn collect_log(
     frames: &mut Frames<'_>,
@@ -549,16 +592,16 @@ async fn past_totals(
     execution: i32,
 ) -> Result<(i64, i64), sqlx::Error> {
     sqlx::query_as::<_, (i64, i64)>(
-            "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
+        "SELECT sum(t.count)::bigint, sum(octet_length(t.body))::bigint
              FROM flow.record t JOIN flow.run r USING (run_id)
              WHERE r.run_id=$1 AND r.project_id=$2 AND t.execution=$3 AND t.execution<r.execution
              GROUP BY t.execution",
-        )
-        .bind(run)
-        .bind(project)
-        .bind(execution)
-        .fetch_one(pool)
-        .await
+    )
+    .bind(run)
+    .bind(project)
+    .bind(execution)
+    .fetch_one(pool)
+    .await
 }
 
 type LogHeader = (Vec<u8>, i32, i64, i64, String);
@@ -571,23 +614,23 @@ async fn log_header(
 ) -> Result<Option<LogHeader>, sqlx::Error> {
     let max_workflow_bytes = max_workflow_bytes_i32()?;
     let max_execution = max_execution_i32()?;
-        sqlx::query_as::<_, (Vec<u8>, i32, i64, i64, String)>(
-            "SELECT g.body, r.execution, r.next_seq, r.log_bytes, r.status
+    sqlx::query_as::<_, (Vec<u8>, i32, i64, i64, String)>(
+        "SELECT g.body, r.execution, r.next_seq, r.log_bytes, r.status
          FROM flow.run r
          JOIN flow.graph g ON g.digest = r.graph_digest AND sha256(g.body) = g.digest
          JOIN flow.shard s ON r.shard = s.shard AND s.engine_version = r.engine_version
          WHERE r.run_id = $1 AND r.project_id = $2 AND r.engine_version = $3
            AND (NOT $4 OR r.status = 'running') AND r.status <> 'halted'
            AND octet_length(g.body) <= $5 AND r.execution BETWEEN 0 AND $6",
-        )
-        .bind(run)
-        .bind(project)
-        .bind(ENGINE_VERSION)
-        .bind(running_only)
-        .bind(max_workflow_bytes)
-        .bind(max_execution - 1)
-        .fetch_optional(pool)
-        .await
+    )
+    .bind(run)
+    .bind(project)
+    .bind(ENGINE_VERSION)
+    .bind(running_only)
+    .bind(max_workflow_bytes)
+    .bind(max_execution - 1)
+    .fetch_optional(pool)
+    .await
 }
 
 pub(super) async fn read_log(
@@ -882,6 +925,41 @@ pub async fn cancel_execution(
             request_id: "cancel-execution",
             body: &body,
             policy_decision: None,
+            starts_attempt: false,
+            dedicated_cancel: true,
+        },
+    )
+    .await
+}
+
+pub async fn cancel_execution_in(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+    execution: i32,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT run_id FROM flow.run WHERE project_id = $1 AND run_id = $2",
+    )
+    .bind(project)
+    .bind(run)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !valid_name(project) {
+        return Err(invalid("invalid control identity"));
+    }
+    let body = encode(&Event::Cancel(Target::Root))?;
+    persist_submission_in(
+        tx,
+        project,
+        run,
+        Submission {
+            expected_execution: Some(execution),
+            checked_at: None,
+            request_id: "cancel-execution",
+            body: &body,
+            policy_decision: None,
+            starts_attempt: false,
             dedicated_cancel: true,
         },
     )
@@ -987,89 +1065,18 @@ async fn submit(
             request_id,
             body: &body,
             policy_decision: decision_identity(event),
+            starts_attempt: matches!(
+                event,
+                Event::Admitted {
+                    firing: Some(_),
+                    decision: Admission::Admit,
+                    ..
+                }
+            ),
             dedicated_cancel: false,
         },
     )
     .await
-}
-
-struct Submission<'a> {
-    expected_execution: Option<i32>,
-    checked_at: Option<(i32, i64)>,
-    request_id: &'a str,
-    body: &'a str,
-    policy_decision: Option<DecisionIdentity>,
-    dedicated_cancel: bool,
-}
-
-async fn persist_submission(
-    pool: &PgPool,
-    project: &str,
-    run: Uuid,
-    submission: Submission<'_>,
-) -> Result<bool, sqlx::Error> {
-    let Submission {
-        expected_execution,
-        checked_at,
-        request_id,
-        body,
-        policy_decision,
-        dedicated_cancel,
-    } = submission;
-    let mut tx = pool.begin().await?;
-    let Some((execution, seq)) = sqlx::query_as::<_, (i32, i64)>(
-        "SELECT r.execution, r.next_seq FROM flow.run r JOIN flow.shard s ON s.shard = r.shard
-         WHERE r.project_id = $1 AND r.run_id = $2 AND r.status = 'running'
-           AND r.engine_version = $3 AND s.engine_version = $3 FOR NO KEY UPDATE OF r",
-    )
-    .bind(project)
-    .bind(run)
-    .bind(ENGINE_VERSION)
-    .fetch_optional(&mut *tx)
-    .await?
-    else {
-        return Ok(false);
-    };
-    assert!(execution >= 0);
-    assert!(seq >= 0);
-    if !execution_permitted(expected_execution, execution)
-        || checked_at.is_some_and(|position| position != (execution, seq))
-    {
-        return Ok(false);
-    }
-    if let Some(decision) = policy_decision
-        && already_queued(&mut tx, project, run, execution, decision).await?
-    {
-        return Ok(false);
-    }
-    let inserted_rows = sqlx::query(
-        "INSERT INTO flow.inbox (shard, run_id, dedupe_key, body)
-         SELECT shard, run_id, $4, $5 FROM flow.run
-         WHERE run_id = $1 AND project_id = $2 AND execution = $3 AND status = 'running'
-         ON CONFLICT (run_id, dedupe_key) DO NOTHING",
-    )
-    .bind(run)
-    .bind(project)
-    .bind(execution)
-    .bind(if dedicated_cancel {
-        format!("external:cancel:{execution}")
-    } else {
-        format!("external:control:{execution}:{request_id}")
-    })
-    .bind(codec::pack(body)?)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
-    assert!(inserted_rows <= 1);
-    let inserted = inserted_rows == 1;
-    if inserted {
-        sqlx::query("SELECT pg_notify('scarlett_flow', $1)")
-            .bind(run.to_string())
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
-    Ok(inserted)
 }
 
 #[cfg(test)]

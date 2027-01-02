@@ -93,6 +93,7 @@ async fn response(
         route,
         Some(&bytes),
         &headers,
+        None,
     )
     .await;
     Ok((
@@ -292,6 +293,7 @@ async fn exercise(scenario: Scenario) -> RoleTestResult {
             axum::body::Body::empty(),
             &Default::default(),
             Some(&runtime),
+            None,
         )
         .await;
         assert!(result.status().is_success());

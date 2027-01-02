@@ -96,14 +96,12 @@ pub(crate) fn pg_ctl_stop_command(path: &OsString, data_dir: &Path) -> tokio::pr
 
 pub(crate) async fn wait_for_ready(port: u16, log_path: &Path) -> Result<(), ReplayDbError> {
     let address = format!("{HOST}:{port}");
-    let mut attempts: u32 = 0;
-    loop {
+    for attempts in 1..=READINESS_ATTEMPTS {
         let probe = tokio::time::timeout(TCP_PROBE_TIMEOUT, TcpStream::connect(&address)).await;
         if matches!(probe, Ok(Ok(_))) {
             return Ok(());
         }
-        attempts += 1;
-        if attempts >= READINESS_ATTEMPTS {
+        if attempts == READINESS_ATTEMPTS {
             return Err(ReplayDbError::ReadinessTimeout {
                 host: HOST,
                 port,
@@ -113,6 +111,12 @@ pub(crate) async fn wait_for_ready(port: u16, log_path: &Path) -> Result<(), Rep
         }
         tokio::time::sleep(READINESS_INTERVAL).await;
     }
+    Err(ReplayDbError::ReadinessTimeout {
+        host: HOST,
+        port,
+        attempts: READINESS_ATTEMPTS,
+        log: log_tail(log_path),
+    })
 }
 
 async fn check_output(
@@ -145,7 +149,10 @@ fn log_tail(path: &Path) -> String {
     let Ok(len) = file.seek(SeekFrom::End(0)) else {
         return String::new();
     };
-    let limit = LOG_TAIL_BYTES as u64;
+    let limit = match u64::try_from(LOG_TAIL_BYTES) {
+        Ok(limit) => limit,
+        Err(_) => u64::MAX,
+    };
     let mut bytes = Vec::new();
     if file
         .seek(SeekFrom::Start(len.saturating_sub(limit)))

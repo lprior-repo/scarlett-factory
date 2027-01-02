@@ -1,7 +1,7 @@
 use super::super::{
     factory_scarlett_api_stored_extra::save_workflow_definition_if_unchanged,
     factory_scarlett_api_workflows::dynamic::Services, factory_workflow_dynamic_invoke as invoke,
-    factory_workflow_live_catalog as catalog,
+    factory_workflow_live_catalog as catalog, parity::mastra::stored_scope::StoredScope,
 };
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -158,6 +158,7 @@ pub(super) enum RuntimeError {
 
 pub(super) struct Engine<'a> {
     pub services: Services<'a>,
+    pub scope: &'a StoredScope,
     pub run_id: &'a str,
     pub context: &'a Value,
 }
@@ -278,7 +279,7 @@ impl Engine<'_> {
     }
     async fn existing(&self, id: &str) -> Result<Option<Value>, RuntimeError> {
         let pool = &self.services.storage.pool;
-        catalog::get_active(pool, id)
+        catalog::get_active(pool, self.scope, id)
             .await
             .map_err(|e| RuntimeError::Store(e.to_string()))
     }
@@ -314,7 +315,7 @@ impl Engine<'_> {
         let id = definition["id"].as_str().expect("validated workflow id");
         let (status, result) = save_workflow_definition_if_unchanged(
             &self.services.storage.pool,
-            &self.services.scope,
+            self.scope,
             &definition,
             existing.as_ref(),
         )

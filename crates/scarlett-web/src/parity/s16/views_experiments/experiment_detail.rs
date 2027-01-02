@@ -1,7 +1,8 @@
 use super::*;
+use super::experiment_compare::result_duration;
 
 #[component]
-fn RenameExperimentDialog(
+pub(super) fn RenameExperimentDialog(
     project_id: String,
     dataset: String,
     experiment: Experiment,
@@ -169,6 +170,7 @@ fn ResultEditor(
     let mut comment = use_signal(|| result.comment.clone().unwrap_or_default());
     let mut pending = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    let baseline = result.clone();
     let result_id = result.id.clone();
     let editor_project_id = project_id.clone();
     let result_label = result.id.clone();
@@ -184,7 +186,7 @@ fn ResultEditor(
                 let status = status.read().trim().to_owned();
                 let tags = tags.read().split(',').map(str::trim).filter(|tag| !tag.is_empty()).map(str::to_owned).collect::<Vec<_>>();
                 let comment = comment.read().trim().to_owned();
-                let body = result_patch(&result, &status, &tags, &comment);
+                let body = result_patch(&baseline, &status, &tags, &comment);
                 if body.as_object().is_some_and(Map::is_empty) {
                     on_changed.call(());
                     return;
@@ -310,11 +312,14 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                 });
             });
             let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
-            let snapshot = polling_detail.read().clone();
-            match snapshot {
-                Some(Ok((experiment, _))) if experiment.settled() => break,
-                Some(Err(_)) => break,
-                _ => {
+            let action = {
+                let snapshot = polling_detail.read();
+                poll_action(polling_detail.state()(), &snapshot)
+            };
+            match action {
+                PollAction::Stop => break,
+                PollAction::Wait => {}
+                PollAction::Refresh => {
                     polling_detail.restart();
                     polling_results.restart();
                 }
@@ -362,7 +367,7 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                         }
                         if *rerunning.read() {
                             NewExperimentForm {
-                                key: "rerun-{experiment.id}"
+                                key: "rerun-{experiment.id}",
                                 context: context.clone(),
                                 datasets: Vec::new(),
                                 initial: Some(experiment.clone()),
@@ -396,7 +401,6 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                                 label { r#for: "result-status-filter", "Review status" }
                                 select {
                                     id: "result-status-filter",
-                                    value: status_filter.clone(),
                                     onchange: {
                                         let context = context.clone();
                                         let navigator = navigator.clone();
@@ -406,10 +410,10 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                                             navigator.push(experiments_path(&context.project_id, &format!("/{}", encode(&experiment_id)), query));
                                         }
                                     },
-                                    option { value: "", "All statuses" }
-                                    option { value: "needs-review", "Needs review" }
-                                    option { value: "reviewed", "Reviewed" }
-                                    option { value: "complete", "Complete" }
+                                    option { value: "", selected: status_filter.is_empty(), "All statuses" }
+                                    option { value: "needs-review", selected: status_filter == "needs-review", "Needs review" }
+                                    option { value: "reviewed", selected: status_filter == "reviewed", "Reviewed" }
+                                    option { value: "complete", selected: status_filter == "complete", "Complete" }
                                 }
                             }
                             match &results_snapshot {
@@ -565,5 +569,79 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                 None => rsx! { p { class: "parity-loading", role: "status", "Loading experiment…" } },
             }
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PollAction {
+    Refresh,
+    Wait,
+    Stop,
+}
+
+fn poll_action(
+    state: UseResourceState,
+    snapshot: &Option<Result<(Experiment, String), LoadError>>,
+) -> PollAction {
+    if state == UseResourceState::Pending {
+        return PollAction::Wait;
+    }
+    match snapshot {
+        Some(Ok((experiment, _))) if experiment.settled() => PollAction::Stop,
+        Some(Err(_)) => PollAction::Stop,
+        None => PollAction::Stop,
+        _ => PollAction::Refresh,
+    }
+}
+
+#[cfg(test)]
+mod polling_tests {
+    use super::*;
+
+    fn settled_experiment() -> Experiment {
+        Experiment {
+            status: "completed".to_owned(),
+            ..Experiment::default()
+        }
+    }
+
+    fn running_experiment() -> Experiment {
+        Experiment {
+            status: "running".to_owned(),
+            total_items: 2,
+            succeeded_count: 0,
+            ..Experiment::default()
+        }
+    }
+
+    #[test]
+    fn an_in_flight_load_is_not_cancelled_by_the_next_tick() {
+        let stale = Some(Ok((running_experiment(), "dataset".to_owned())));
+        assert_eq!(
+            poll_action(UseResourceState::Pending, &stale),
+            PollAction::Wait,
+            "a slow cold load must be allowed to finish instead of being restarted"
+        );
+    }
+
+    #[test]
+    fn a_loaded_running_experiment_refreshes_and_a_settled_one_stops() {
+        let running = Some(Ok((running_experiment(), "dataset".to_owned())));
+        assert_eq!(
+            poll_action(UseResourceState::Ready, &running),
+            PollAction::Refresh
+        );
+        let settled = Some(Ok((settled_experiment(), "dataset".to_owned())));
+        assert_eq!(
+            poll_action(UseResourceState::Ready, &settled),
+            PollAction::Stop
+        );
+    }
+
+    #[test]
+    fn a_failed_load_stops_polling_instead_of_refreshing_a_broken_page() {
+        let failed = Some(Err(LoadError::NotFound));
+        assert_eq!(poll_action(UseResourceState::Ready, &failed), PollAction::Stop);
+        assert_eq!(poll_action(UseResourceState::Ready, &None), PollAction::Stop);
     }
 }

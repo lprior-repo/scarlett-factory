@@ -1,5 +1,4 @@
-use crate::sessions::memory_resource::is_worker_session;
-use crate::sessions::{SessionIdentity, Visibility};
+use crate::sessions::Visibility;
 
 use super::store::{SessionRow, SessionsStore};
 use crate::processors::js::Thrown;
@@ -47,15 +46,52 @@ pub struct Scope {
     pub origin: Option<Origin>,
 }
 
-fn identity_of(row: &SessionRow) -> SessionIdentity {
-    SessionIdentity {
-        session_id: row.session_id.clone(),
-        user_id: row.user_id.clone(),
-        factory_project_id: row.factory_project_id.clone(),
-        branch: row.branch.clone(),
-        origin_session_id: row.origin_session_id.clone(),
-        visibility: row.visibility,
+fn origin_of(row: &SessionRow) -> Option<Origin> {
+    match (
+        crate::non_empty(row.origin_session_id.as_deref()),
+        crate::non_empty(row.origin_thread_id.as_deref()),
+    ) {
+        (Some(session), Some(thread)) => Some(Origin {
+            session_id: session.to_owned(),
+            thread_id: thread.to_owned(),
+        }),
+        _ => None,
     }
+}
+
+fn has_run_binding<S: SessionsStore + ?Sized>(
+    store: &S,
+    row: &SessionRow,
+    project_id: &str,
+) -> Result<bool, Thrown> {
+    if crate::non_empty(row.origin_session_id.as_deref()).is_some() {
+        return Ok(false);
+    }
+    match (
+        crate::non_empty(Some(&row.org_id)),
+        crate::non_empty(Some(project_id)),
+    ) {
+        (Some(org), Some(project)) => store.has_run_binding(org, project, &row.session_id),
+        _ => Ok(false),
+    }
+}
+
+fn scope_identity<'a>(
+    row: &'a SessionRow,
+    caller: &'a Caller,
+    run_bound: bool,
+) -> Option<(&'a str, &'a str, ScopeKind)> {
+    let worker = crate::non_empty(row.origin_session_id.as_deref()).is_some() || run_bound;
+    if worker {
+        return Some((&row.org_id, &row.user_id, ScopeKind::Worker));
+    }
+    let Caller::Known { org_id, user_id } = caller else {
+        return None;
+    };
+    if matches!(row.visibility, Visibility::Private) && &row.user_id != user_id {
+        return None;
+    }
+    Some((org_id, user_id, ScopeKind::User))
 }
 
 pub fn resolve_scope<S: SessionsStore + ?Sized>(
@@ -65,19 +101,17 @@ pub fn resolve_scope<S: SessionsStore + ?Sized>(
     let Some(controller) = &input.controller else {
         return Ok(None);
     };
-    let (Some(session_id), Some(resource_id), Some(thread_id)) = (
+    let (Some(session_id), Some(_), Some(thread_id)) = (
         crate::non_empty(controller.session_id.as_deref()),
         crate::non_empty(controller.resource_id.as_deref()),
         crate::non_empty(controller.thread_id.as_deref()),
     ) else {
         return Ok(None);
     };
-    let _ = resource_id;
     let caller = match &input.caller {
         Caller::Refused => return Ok(None),
         other => other,
     };
-
     let Some(row) = store.session_by_id(session_id)? else {
         return Ok(None);
     };
@@ -89,51 +123,18 @@ pub fn resolve_scope<S: SessionsStore + ?Sized>(
     {
         return Ok(None);
     }
-
-    let origin = match (
-        crate::non_empty(row.origin_session_id.as_deref()),
-        crate::non_empty(row.origin_thread_id.as_deref()),
-    ) {
-        (Some(session), Some(thread)) => Some(Origin {
-            session_id: session.to_owned(),
-            thread_id: thread.to_owned(),
-        }),
-        _ => None,
+    let origin = origin_of(&row);
+    let run_bound = has_run_binding(store, &row, project_id)?;
+    let Some((org_id, user_id, kind)) = scope_identity(&row, caller, run_bound) else {
+        return Ok(None);
     };
-
-    let run_bound = if crate::non_empty(row.origin_session_id.as_deref()).is_none() {
-        match (
-            crate::non_empty(Some(&row.org_id)),
-            crate::non_empty(Some(project_id)),
-        ) {
-            (Some(org), Some(project)) => store.has_run_binding(org, project, &row.session_id)?,
-            _ => false,
-        }
-    } else {
-        false
-    };
-    let worker = is_worker_session(&identity_of(&row), run_bound);
-
-    let (org_id, user_id, kind) = if worker {
-        (row.org_id.clone(), row.user_id.clone(), ScopeKind::Worker)
-    } else {
-        let Caller::Known { org_id, user_id } = caller else {
-            return Ok(None);
-        };
-        if matches!(row.visibility, Visibility::Private) && row.user_id != *user_id {
-            return Ok(None);
-        }
-        (org_id.clone(), user_id.clone(), ScopeKind::User)
-    };
-
-    if !store.project_exists(&org_id, project_id)? {
+    if !store.project_exists(org_id, project_id)? {
         return Ok(None);
     }
-
     Ok(Some(Scope {
-        org_id,
+        org_id: org_id.to_owned(),
         factory_project_id: project_id.to_owned(),
-        user_id,
+        user_id: user_id.to_owned(),
         session_id: row.session_id.clone(),
         thread_id: thread_id.to_owned(),
         kind,

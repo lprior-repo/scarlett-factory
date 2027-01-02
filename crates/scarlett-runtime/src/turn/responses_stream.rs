@@ -92,21 +92,25 @@ impl StreamReducer {
             }
             return Ok(());
         }
-        let event: Value = serde_json::from_str(data).map_err(|error| {
+        let mut event: Value = serde_json::from_str(data).map_err(|error| {
             FactoryError::new(format!("provider stream event is not JSON: {error}"))
         })?;
         observer.event(&event);
-        match event["type"].as_str() {
+        let kind = event.get("type").and_then(Value::as_str);
+        match kind {
             Some("error" | "response.failed") if fail_fast => {
-                return Err(FactoryError::new(data.to_owned()));
-            }
-            Some("response.completed" | "response.incomplete") if event["response"].is_object() => {
-                self.terminal = Some(event["response"].clone());
+                return Err(FactoryError::new(data));
             }
             Some("response.completed" | "response.incomplete") => {
-                return Err(FactoryError::new(
-                    "terminal response event has no response object",
-                ));
+                let has_response = event
+                    .get("response")
+                    .is_some_and(|response| response.is_object());
+                if !has_response {
+                    return Err(FactoryError::new(
+                        "terminal response event has no response object",
+                    ));
+                }
+                self.terminal = event.get_mut("response").map(Value::take);
             }
             _ => {}
         }

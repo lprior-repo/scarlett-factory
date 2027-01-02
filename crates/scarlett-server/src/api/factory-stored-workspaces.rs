@@ -562,7 +562,7 @@ async fn update_workspace(
             .await
             .map_err(failed)?;
     }
-    let metadata = super::clients::resolve_metadata_patch(&current, &changes);
+    let metadata = resolve_metadata_patch(&current, &changes);
     if metadata.is_some() && metadata.as_ref() != current.get("metadata") {
         sqlx::query("UPDATE scarlett_workspaces SET metadata=$4,\"updatedAt\"=now() AT TIME ZONE 'UTC' WHERE id=$1 AND org_id=$2 AND project_id=$3::uuid")
             .bind(id)

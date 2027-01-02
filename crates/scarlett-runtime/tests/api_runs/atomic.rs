@@ -42,6 +42,40 @@ async fn a_failed_start_leaves_no_run_inbox_or_alias_behind() -> TestResult {
 }
 
 #[tokio::test]
+async fn retry_completes_a_flow_only_run_without_duplicating_it() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let mut body = request("half-saved", "Recovered");
+    body.alias = Some("recovered-alias".to_owned());
+    let created = start(&pool, &scope, body.clone()).await?;
+    sqlx::query("DELETE FROM public.scarlett_api_runs WHERE run_id = $1")
+        .bind(created.id)
+        .execute(&pool)
+        .await?;
+    assert_eq!(flow_runs(&pool).await?, 1);
+    assert_eq!(
+        get(&pool, &scope, created.id).await,
+        Err(ApiRunError::NotFound)
+    );
+
+    let recovered = start(&pool, &scope, body).await?;
+    assert_eq!(recovered, created);
+    assert_eq!(
+        resolve_optional(&pool, &scope, "recovered-alias").await?,
+        Some(created.id)
+    );
+    assert_eq!(flow_runs(&pool).await?, 1);
+    let metadata: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_runs")
+        .fetch_one(&pool)
+        .await?;
+    let aliases: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_run_alias")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!((metadata, aliases), (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
 async fn retrying_a_start_after_a_rename_returns_the_run() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;

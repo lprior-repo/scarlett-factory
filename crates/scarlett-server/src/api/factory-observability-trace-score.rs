@@ -2,6 +2,8 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use scarlett_runtime::pg::trace_score_jobs::{self, NewJob};
+
 use super::{
     factory_request_auth::RequestAuth,
     factory_stored_judge_runtime::{self, StoredJudgeConfig, TraceScoreTarget, TraceScorerError},
@@ -92,14 +94,37 @@ pub(super) async fn handle(
         Err(response) => return Ok(response),
     };
     let count = parsed.targets.len();
-    let targets = parsed
+    let owner_id = crate::server_process::owner_id().to_owned();
+    let scorer_id = factory_stored_judge_runtime::trace_scorer_id(&scorer).to_owned();
+    let targets: Vec<TraceScoreTarget> = parsed
         .targets
         .into_iter()
         .map(|target| TraceScoreTarget {
+            job_id: uuid::Uuid::new_v4().to_string(),
             trace_id: target.trace_id,
             span_id: target.span_id,
         })
         .collect();
+    let jobs: Vec<NewJob<'_>> = targets
+        .iter()
+        .map(|target| NewJob {
+            id: &target.job_id,
+            org_id: &auth.org_id,
+            user_id: &auth.user_id,
+            project_id: Some(&scope.project_key()),
+            scorer_id: &scorer_id,
+            trace_id: &target.trace_id,
+            span_id: target.span_id.as_deref(),
+            owner_id: &owner_id,
+        })
+        .collect();
+    if let Err(error) = trace_score_jobs::insert_jobs(pool, &jobs).await {
+        tracing::warn!(%error, "Trace score jobs could not be recorded");
+        return Ok((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Trace scoring could not be accepted"}),
+        ));
+    }
     let response = json!({
         "status":"success",
         "message":format!("Scoring started for {count} {}", if count == 1 { "trace" } else { "traces" }),
@@ -107,9 +132,9 @@ pub(super) async fn handle(
     });
     let pool = pool.clone();
     let project_id = scope.project_key().clone();
-    tokio::spawn(async move {
+    crate::units::background_tasks::spawn(async move {
         factory_stored_judge_runtime::execute_trace_scoring(
-            pool, scorer, auth, project_id, targets, permit,
+            pool, scorer, auth, project_id, targets, permit, owner_id,
         )
         .await;
     });

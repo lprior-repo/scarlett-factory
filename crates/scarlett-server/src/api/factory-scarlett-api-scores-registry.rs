@@ -66,11 +66,7 @@ async fn load(pool: &PgPool, scope: &StoredScope) -> Result<Map<String, Value>, 
             attach(&mut scorers, &definitions, config, Some((id, name)), None);
         }
     }
-    for workflow in super::super::factory_workflow_live_catalog::list_active_for_scope(
-        pool,
-        &scope.org_id(),
-        &scope.project_key(),
-    )
+    for workflow in super::super::factory_workflow_live_catalog::list_active(pool, scope)
     .await?
     {
         let (Some(id), Some(graph)) = (

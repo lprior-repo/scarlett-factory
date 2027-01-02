@@ -39,9 +39,12 @@ impl<const N: usize> LeasePool<N> {
             return Err(LeaseError::AlreadyHeld);
         }
         let next_fence = next_monotonic_fence(self.fence).ok_or(LeaseError::FenceExhausted)?;
+        let Some(slot) = self.last_seen.get_mut(node) else {
+            return Err(LeaseError::InvalidNode);
+        };
         self.owner = Some(node);
         self.fence = next_fence;
-        self.last_seen[node] = next_fence;
+        *slot = next_fence;
         Ok(next_fence)
     }
     pub fn release(&mut self, node: usize) -> Result<(), LeaseError> {
@@ -70,16 +73,17 @@ impl<const N: usize> LeasePool<N> {
         if !valid_owner {
             return false;
         }
-        let mut i = 0;
-        while i < N {
-            if self.last_seen[i] > self.fence {
+        for seen in &self.last_seen {
+            if *seen > self.fence {
                 return false;
             }
-            i += 1;
         }
         match self.owner {
             None => true,
-            Some(id) => self.fence > 0 && self.last_seen[id] == self.fence,
+            Some(id) => match self.last_seen.get(id) {
+                Some(seen) => self.fence > 0 && *seen == self.fence,
+                None => false,
+            },
         }
     }
 }
@@ -94,10 +98,9 @@ pub const fn next_monotonic_fence(current: u64) -> Option<u64> {
 }
 #[inline]
 pub const fn read_slot(slots: &[u64], idx: usize) -> Option<u64> {
-    if idx < slots.len() {
-        Some(slots[idx])
-    } else {
-        None
+    match slots.get(idx) {
+        Some(slot) => Some(*slot),
+        None => None,
     }
 }
 #[cfg(test)]

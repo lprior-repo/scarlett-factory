@@ -35,7 +35,7 @@ impl ArtifactAccessScope {
         *hasher.finalize().as_bytes()
     }
 
-    fn directory(&self) -> String {
+    pub(crate) fn directory(&self) -> String {
         blake3::Hash::from_bytes(self.key()).to_hex().to_string()
     }
 }
@@ -274,6 +274,19 @@ impl super::ArtifactStore {
 
     pub fn put_scoped(&self, access: &AuthorizedAccess, bytes: &[u8]) -> io::Result<String> {
         let digest = self.put(bytes)?;
+        if let Some(remote) = &self.remote {
+            let remote = std::sync::Arc::clone(remote);
+            let scope = access.scope().clone();
+            let bytes = bytes.to_vec();
+            let mirrored =
+                super::s3::run_bounded(async move { remote.put_scoped(&scope, &bytes).await })?;
+            if mirrored != digest {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "remote artifact mirror digest did not match the local digest",
+                ));
+            }
+        }
         self.publish_scope_grant(access.scope(), &digest)?;
         Ok(digest)
     }
@@ -303,11 +316,47 @@ impl super::ArtifactStore {
                 "artifact is not authorized for this logical scope",
             ));
         }
-        if exclusive {
+        let pinned = if exclusive {
             self.pin_with_lock(digest, true, true)
         } else {
             self.pin(digest)
+        };
+        match pinned {
+            Ok(pinned) => Ok(pinned),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let Some(remote) = &self.remote else {
+                    return Err(error);
+                };
+                self.fetch_remote(remote, digest, access)?;
+                if exclusive {
+                    self.pin_with_lock(digest, true, true)
+                } else {
+                    self.pin(digest)
+                }
+            }
+            Err(error) => Err(error),
         }
+    }
+
+    fn fetch_remote(
+        &self,
+        remote: &std::sync::Arc<super::s3::S3Artifacts>,
+        digest: &str,
+        access: &AuthorizedAccess,
+    ) -> io::Result<()> {
+        let remote = std::sync::Arc::clone(remote);
+        let scope = access.scope().clone();
+        let digest = digest.to_owned();
+        let fetched =
+            super::s3::run_bounded(async move { remote.get_scoped(&scope, &digest).await })?;
+        let restored = self.put(&fetched)?;
+        if restored != digest {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "remote artifact bytes did not match their digest",
+            ));
+        }
+        Ok(())
     }
 
     pub fn list_scoped(&self, access: &AuthorizedAccess) -> io::Result<Vec<ScopedArtifact>> {
@@ -335,11 +384,47 @@ impl super::ArtifactStore {
                 }
             }
         }
-        let mut artifacts = Vec::with_capacity(digests.len());
-        for digest in digests {
-            if let Some(bytes) = self.stored_bytes(&digest)? {
-                artifacts.push(ScopedArtifact { digest, bytes });
+        let mut remote_objects = match &self.remote {
+            Some(remote) => {
+                let remote = std::sync::Arc::clone(remote);
+                let scope = scope.clone();
+                match super::s3::run_bounded(async move { remote.list_scoped(&scope).await }) {
+                    Ok(objects) => objects,
+                    Err(error) => {
+                        tracing::warn!(%error, "remote artifact listing failed; using local grants only");
+                        Vec::new()
+                    }
+                }
             }
+            None => Vec::new(),
+        };
+        remote_objects.retain(|object| {
+            let Some(digest) = object.key.rsplit('/').next() else {
+                return false;
+            };
+            super::validate_digest(digest).is_ok()
+                && self.holds_grant(scope, digest).unwrap_or(false)
+        });
+        let mut artifacts = Vec::with_capacity(digests.len() + remote_objects.len());
+        for digest in &digests {
+            if let Some(bytes) = self.stored_bytes(digest)? {
+                artifacts.push(ScopedArtifact {
+                    digest: digest.clone(),
+                    bytes,
+                });
+            }
+        }
+        for object in remote_objects {
+            let Some(digest) = object.key.rsplit('/').next() else {
+                continue;
+            };
+            if digests.contains(digest) {
+                continue;
+            }
+            artifacts.push(ScopedArtifact {
+                digest: digest.to_owned(),
+                bytes: object.bytes,
+            });
         }
         Ok(artifacts)
     }
@@ -349,7 +434,20 @@ impl super::ArtifactStore {
         if !self.holds_grant(access.scope(), digest)? {
             return Ok(None);
         }
-        self.stored_bytes(digest)
+        match self.stored_bytes(digest)? {
+            Some(bytes) => Ok(Some(bytes)),
+            None => {
+                let Some(remote) = &self.remote else {
+                    return Ok(None);
+                };
+                let remote = std::sync::Arc::clone(remote);
+                let scope = access.scope().clone();
+                let digest = digest.to_owned();
+                Ok(super::s3::run_bounded(async move {
+                    remote.head_scoped(&scope, &digest).await
+                })?)
+            }
+        }
     }
 
     fn stored_bytes(&self, digest: &str) -> io::Result<Option<u64>> {
@@ -637,3 +735,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod remote_tests;

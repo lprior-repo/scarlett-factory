@@ -240,3 +240,94 @@ async fn server_errors_map_to_unavailable_and_bad_json_to_invalid_response() {
     handle.await.expect("server task");
     assert!(matches!(error, GithubError::InvalidResponse(_)));
 }
+
+#[tokio::test]
+async fn create_pull_request_posts_title_head_base_and_body() {
+    let (address, handle) = serve_once(
+        201,
+        r#"{
+            "number": 42,
+            "html_url": "https://github.com/octo/repo/pull/42",
+            "state": "open",
+            "merged": false,
+            "head": {"ref": "run-branch"}
+        }"#,
+    )
+    .await;
+    let created = client(&address)
+        .create_pull_request(
+            "octo",
+            "repo",
+            super::CreatePullRequest {
+                title: "Fix flake",
+                head: "run-branch",
+                base: "main",
+                body: "Body text",
+            },
+        )
+        .await
+        .expect("created pull request");
+    let request = handle.await.expect("server task");
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/repos/octo/repo/pulls");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&request.body).expect("create body"),
+        json!({
+            "title": "Fix flake",
+            "head": "run-branch",
+            "base": "main",
+            "body": "Body text"
+        })
+    );
+    assert_eq!(created.number, 42);
+    assert_eq!(created.html_url, "https://github.com/octo/repo/pull/42");
+    assert_eq!(created.state, "open");
+    assert!(!created.merged);
+    assert_eq!(created.head_branch, "run-branch");
+}
+
+#[tokio::test]
+async fn find_open_pull_request_returns_the_exact_head_branch_match() {
+    let (address, handle) = serve_once(
+        200,
+        r#"[
+            {
+                "number": 1,
+                "html_url": "https://github.com/octo/repo/pull/1",
+                "state": "open",
+                "head": {"ref": "other-branch"}
+            },
+            {
+                "number": 2,
+                "html_url": "https://github.com/octo/repo/pull/2",
+                "state": "open",
+                "head": {"ref": "run-branch"}
+            }
+        ]"#,
+    )
+    .await;
+    let found = client(&address)
+        .find_open_pull_request("octo", "repo", "run-branch")
+        .await
+        .expect("list open pull requests");
+    let request = handle.await.expect("server task");
+    assert_eq!(request.method, "GET");
+    assert_eq!(
+        request.path,
+        "/repos/octo/repo/pulls?state=open&head=run-branch"
+    );
+    let found = found.expect("matching pull request");
+    assert_eq!(found.number, 2);
+    assert_eq!(found.head_branch, "run-branch");
+}
+
+#[tokio::test]
+async fn find_open_pull_request_returns_none_without_a_match() {
+    let (address, handle) = serve_once(200, "[]").await;
+    let found = client(&address)
+        .find_open_pull_request("octo", "repo", "run-branch")
+        .await
+        .expect("list open pull requests");
+    handle.await.expect("server task");
+    assert_eq!(found, None);
+}
