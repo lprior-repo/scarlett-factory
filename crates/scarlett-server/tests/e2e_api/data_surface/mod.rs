@@ -1,6 +1,7 @@
 mod background_tasks;
 mod datasets;
 mod knowledge;
+mod logs;
 mod vectors;
 
 use serde_json::Value;
