@@ -637,6 +637,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
+    units::recover_start_leases(&pool).await;
     let mcp_configuration = units::mcp_metadata::discover();
     let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
     units::observability_store::ensure_schema(&ddl).await?;
@@ -952,6 +953,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         projects.clone(),
         stop.subscribe(),
     ));
+    let lease_recovery = tokio::spawn(units::run_lease_recovery(
+        projects.clone(),
+        stop.subscribe(),
+    ));
     let dispatcher = tokio::spawn(runtime.clone().run(
         projects.clone(),
         feed.clone(),
@@ -1018,11 +1023,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         schedule_result,
         schedules_ma18_result,
         workflow_recovery_result,
+        lease_recovery_result,
         experiment_scoring_result,
         managed_dataset_result,
         custom_provider_result,
         dispatch_result,
         terminal_result,
+        _background_tasks,
     ) = tokio::join!(
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
@@ -1041,6 +1048,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Duration::from_secs(5)
         ),
         drain_dispatch_worker(
+            "lease recovery",
+            Some(lease_recovery),
+            Duration::from_secs(5)
+        ),
+        drain_dispatch_worker(
             "experiment-scoring",
             Some(experiment_scorers),
             units::ScoringRuntime::DRAIN_BUDGET,
@@ -1053,6 +1065,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
         terminals.drain(),
+        units::background_tasks::drain(Duration::from_secs(10)),
     );
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {
@@ -1068,6 +1081,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     schedule_result?;
     schedules_ma18_result?;
     workflow_recovery_result?;
+    lease_recovery_result?;
     experiment_scoring_result?;
     managed_dataset_result?;
     custom_provider_result??;

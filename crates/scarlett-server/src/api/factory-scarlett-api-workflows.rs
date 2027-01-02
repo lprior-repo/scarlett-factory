@@ -217,7 +217,6 @@ async fn cancel_workflow_run(
             headers,
         ),
         Ok(_) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
-        Err(WorkflowLifecycleError::ActiveOwner { .. }) => owner_conflict(headers),
         Err(cause) => {
             tracing::warn!(%cause, "Could not cancel workflow run");
             error(

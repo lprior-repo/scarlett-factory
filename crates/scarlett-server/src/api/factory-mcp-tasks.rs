@@ -8,7 +8,7 @@ use futures_util::stream::{self, StreamExt, TryStreamExt};
 use ring::rand::{SecureRandom, SystemRandom};
 use scarlett_runtime::pg::mcp_server::{
     NewTask, StoredTask, TaskFilter, TaskStatus, cancel_task, insert_task, list_tasks,
-    record_start_error,
+    record_start_error, record_started, renew_lease,
 };
 use sha2::{Digest, Sha256};
 
@@ -17,6 +17,8 @@ pub(super) const DEFAULT_LIMIT: i64 = 50;
 const TTL_MS: i64 = 86_400_000;
 const DETAIL_READS: usize = 8;
 const EARLY_MS: i64 = 60_000;
+const LEASE_MS: i64 = 30_000;
+const RENEW_MS: u64 = 10_000;
 
 #[derive(Debug)]
 pub(super) enum TaskError {
@@ -336,6 +338,8 @@ impl Tasks {
                 principal_key: &hash(principal),
                 client_label: Some(principal),
                 ttl_ms: TTL_MS,
+                owner_id: crate::server_process::owner_id(),
+                lease_ms: LEASE_MS,
             },
         )
         .await
@@ -343,11 +347,33 @@ impl Tasks {
         let task = self.one(&key, None).await?;
         let tasks = self.clone();
         let path = format!("{base}/start?runId={run_id}");
-        tokio::spawn(async move {
-            let Some(error) = refusal(tasks.invoker.invoke(path, Some(start.body)).await) else {
+        crate::units::background_tasks::spawn(async move {
+            let scope = &tasks.scope;
+            let owner = crate::server_process::owner_id();
+            let start = tasks.invoker.invoke(path, Some(start.body));
+            tokio::pin!(start);
+            let mut renew = tokio::time::interval(std::time::Duration::from_millis(RENEW_MS));
+            renew.tick().await;
+            let reply = loop {
+                tokio::select! {
+                    reply = &mut start => break reply,
+                    _ = renew.tick() => {
+                        match renew_lease(&scope.pool, scope.project.key(), &key, owner, LEASE_MS).await {
+                            Ok(true) => {}
+                            Ok(false) => return,
+                            Err(error) => {
+                                tracing::warn!(%error, run_id, "MCP task start lease renewal failed");
+                            }
+                        }
+                    }
+                }
+            };
+            let Some(error) = refusal(reply) else {
+                if let Err(error) = record_started(&scope.pool, scope.project.key(), &key).await {
+                    tracing::error!(%error, run_id, "MCP task start was not recorded");
+                }
                 return;
             };
-            let scope = &tasks.scope;
             if let Err(error) =
                 record_start_error(&scope.pool, scope.project.key(), &key, &error).await
             {

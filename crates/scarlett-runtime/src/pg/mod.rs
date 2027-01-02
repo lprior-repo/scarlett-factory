@@ -31,6 +31,7 @@ pub mod scarlett_memory;
 pub mod scarlett_schemas;
 pub mod thread_session_store;
 pub mod thread_store;
+pub mod trace_score_jobs;
 pub mod tool_provider_connections;
 pub mod workflow_execution_lease;
 pub mod workflow_full_run;

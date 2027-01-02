@@ -25,6 +25,7 @@ use scarlett_runtime::{
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::time::Duration;
 #[path = "factory-workflow-dynamic-run/durable_timer.rs"]
 mod durable_timer;
 #[path = "factory-workflow-dynamic-run/graph.rs"]
@@ -44,6 +45,8 @@ pub(in crate::units::factory_scarlett_api_workflows) mod remote;
 #[cfg(test)]
 #[path = "factory-workflow-dynamic-run/restart_tests.rs"]
 mod restart_tests;
+
+pub(super) const RECOVERY_EXECUTION_LIMIT: Duration = Duration::from_secs(15);
 
 pub(in crate::units) struct Services<'a> {
     pub storage: &'a ProjectReads,
@@ -183,8 +186,16 @@ async fn execute(
         steps: Map::new(),
         path: Vec::new(),
     };
-    let (execution, outcome, terminal_seq) =
-        native::run(execution, run, fence, digest, input, body).await?;
+    let (execution, outcome, terminal_seq) = match native::run(
+        execution, run, fence, digest, input, body, mode,
+    )
+    .await?
+    {
+        native::Driven::Settled(execution, outcome, terminal_seq) => {
+            (execution, outcome, terminal_seq)
+        }
+        native::Driven::Deferred => return Err(StartError::RecoveryDeferred),
+    };
     result["steps"] = Value::Object(execution.steps);
     result["stepExecutionPath"] = json!(execution.path);
     result["input"] = execution.init_data;
@@ -270,10 +281,30 @@ async fn start_mode(
         force: false,
         back_off: false,
     };
+    let deadline = (mode == StartMode::Recover)
+        .then(|| tokio::time::Instant::now() + RECOVERY_EXECUTION_LIMIT);
     let lease_result = with_cancelable_workflow_run_lease(run.pool, lease, async |fence| {
-        execute(run, body, fence, &digest, input, mode).await
+        let execution = execute(run, body, fence, &digest, input, mode);
+        match deadline {
+            Some(deadline) => match tokio::time::timeout_at(deadline, execution).await {
+                Ok(result) => result,
+                Err(_) => Err(StartError::RecoveryTimeout),
+            },
+            None => execution.await,
+        }
     })
     .await;
+    if mode == StartMode::Recover
+        && matches!(
+            &lease_result,
+            Ok(LeasedWorkflowRun::Settled(Some(Err(StartError::RecoveryDeferred))))
+                | Ok(LeasedWorkflowRun::LostOwnership(Some(Err(
+                    StartError::RecoveryDeferred
+                ))))
+        )
+    {
+        return Ok(json!({"runId":run.run_id,"status":"running","deferred":true}));
+    }
     let (settled, lost_ownership) = match lease_result {
         Ok(LeasedWorkflowRun::Settled(Some(result))) => (result, false),
         Ok(LeasedWorkflowRun::LostOwnership(Some(result))) => (result, true),
@@ -342,6 +373,36 @@ mod tests {
             Some(StatusCode::CONFLICT)
         );
     }
+
+    #[tokio::test]
+    async fn dropping_the_start_handle_detaches_the_workflow_start() {
+        let started = std::sync::Arc::new(tokio::sync::Notify::new());
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task = {
+            let started = started.clone();
+            let release = release.clone();
+            let finished = finished.clone();
+            spawn_detached(async move {
+                started.notify_one();
+                release.notified().await;
+                finished.store(true, std::sync::atomic::Ordering::SeqCst);
+            })
+        };
+        drop(task);
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("detached start did not run");
+        assert!(!finished.load(std::sync::atomic::Ordering::SeqCst));
+        release.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !finished.load(std::sync::atomic::Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached start did not finish");
+    }
 }
 
 pub(in crate::units) async fn lookup(
@@ -384,6 +445,14 @@ pub(in crate::units) fn run_new<'a>(
     })
 }
 
+fn spawn_detached<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    crate::units::background_tasks::spawn(future)
+}
+
 pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     storage: &ProjectReads,
     workflow_id: &str,
@@ -402,35 +471,53 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
             headers,
         );
     };
-    let run = MountedRun {
-        pool: &storage.pool,
-        workflow_id,
-        workflow,
-        run_id,
-    };
     let extensions = request.extensions().clone();
-    let services = Services {
-        storage,
-        extensions: &extensions,
-        headers,
-    };
     let body = match workflow_execution_body(request, headers, !streaming).await {
         Ok(body) => body,
         Err(response) => return response,
     };
-    match start(&services, run, &body, existing).await {
-        Err(response) => response,
-        Ok(result) if streaming => factory_scarlett_api_workflow_stream::respond_run(
-            workflow_id,
-            run_id,
-            &result,
-            false,
-            headers,
-        ),
-        Ok(_) => native_json(
-            StatusCode::OK,
-            json!({"message":"Workflow run started"}),
-            headers,
-        ),
+    let storage = storage.clone();
+    let workflow_id = workflow_id.to_owned();
+    let workflow = workflow.clone();
+    let run_id = run_id.to_owned();
+    let headers = headers.clone();
+    let task = spawn_detached(async move {
+        let run = MountedRun {
+            pool: &storage.pool,
+            workflow_id: &workflow_id,
+            workflow: &workflow,
+            run_id: &run_id,
+        };
+        let services = Services {
+            storage: &storage,
+            extensions: &extensions,
+            headers: &headers,
+        };
+        match start(&services, run, &body, existing).await {
+            Err(response) => response,
+            Ok(result) if streaming => factory_scarlett_api_workflow_stream::respond_run(
+                &workflow_id,
+                &run_id,
+                &result,
+                false,
+                &headers,
+            ),
+            Ok(_) => native_json(
+                StatusCode::OK,
+                json!({"message":"Workflow run started"}),
+                &headers,
+            ),
+        }
+    });
+    match task.await {
+        Ok(response) => response,
+        Err(cause) => {
+            tracing::error!(%cause, "Workflow start task failed");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Error starting workflow run",
+                &headers,
+            )
+        }
     }
 }
