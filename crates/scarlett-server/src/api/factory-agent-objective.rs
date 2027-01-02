@@ -8,15 +8,25 @@ use super::{
     ProjectReads, factory_scarlett_api_agents, factory_scarlett_api_stored_agents, native_json,
 };
 
+fn request_scope(request: &Request, headers: &HeaderMap) -> Result<super::parity::ProjectScope, Response> {
+    request
+        .extensions()
+        .get::<super::parity::ProjectScope>()
+        .cloned()
+        .ok_or_else(|| {
+            native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Session not found"}),
+                headers,
+            )
+        })
+}
+
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     Path((agent_id, thread_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    let scope = request
-        .extensions()
-        .get::<super::parity::ProjectScope>()
-        .cloned();
     let headers = request.headers().clone();
     let method = request.method().clone();
     let operation = match method {
@@ -39,6 +49,10 @@ pub(super) async fn handle(
             &headers,
         );
     }
+    let scope = match request_scope(&request, &headers) {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     let resource_id = query_value(&request, "resourceId");
     let body = if operation == Operation::Delete {
         None
@@ -53,7 +67,7 @@ pub(super) async fn handle(
     {
         return response;
     }
-    let owner = match read_thread_owner(&storage, &thread_id, scope.as_ref()).await {
+    let owner = match read_thread_owner(&storage, &thread_id, &scope).await {
         Ok(Some(owner)) => owner,
         Ok(None) => return thread_not_found(&headers),
         Err(error) => return storage_error(error, operation, &headers),
@@ -75,7 +89,7 @@ pub(super) async fn handle(
                 &thread_id,
                 &owner,
                 body.as_ref(),
-                scope.as_ref(),
+                Some(&scope),
             )
             .await
             {
@@ -89,7 +103,7 @@ pub(super) async fn handle(
             &thread_id,
             &owner,
             body.as_ref(),
-            scope.as_ref(),
+            Some(&scope),
         )
         .await
         {
@@ -101,7 +115,7 @@ pub(super) async fn handle(
                 &storage.pool,
                 &thread_id,
                 &owner,
-                scope.as_ref(),
+                Some(&scope),
             )
             .await
             {
@@ -115,16 +129,8 @@ pub(super) async fn handle(
 async fn read_thread_owner(
     storage: &ProjectReads,
     thread_id: &str,
-    scope: Option<&super::parity::ProjectScope>,
+    scope: &super::parity::ProjectScope,
 ) -> Result<Option<String>, sqlx::Error> {
-    let Some(scope) = scope else {
-        return sqlx::query_scalar::<_, String>(
-            r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#,
-        )
-        .bind(thread_id)
-        .fetch_optional(&storage.pool)
-        .await;
-    };
     let predicate =
         super::factory_scarlett_api_agent_controller::lifecycle::thread_scope_predicate("$2", "$3");
     let sql =

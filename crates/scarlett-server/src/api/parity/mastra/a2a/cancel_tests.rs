@@ -69,16 +69,14 @@ impl Fixture {
         agent_id: &str,
         task_id: &str,
     ) -> Result<runs::ThreadRunGuard, String> {
-        let memory =
-            scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id());
-        runs::begin_scoped_thread_run(
+        runs::begin_thread_run_scoped(
             runs::storage_instance_id(&self.storage),
+            (scope.org_id(), scope.project_id()),
             agent_id,
             Some("shared-resource"),
             "shared-thread",
             task_id,
             "model",
-            &memory,
         )
         .map_err(|error| format!("{error:?}"))
     }

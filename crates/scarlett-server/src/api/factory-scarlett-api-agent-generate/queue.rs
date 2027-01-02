@@ -122,7 +122,7 @@ pub(super) struct Generation {
     pub run_id: String,
     pub is_stream: bool,
     pub resume: Option<super::approval::Cursor>,
-    pub scope: Option<ProjectScope>,
+    pub funding_scope: Option<ProjectScope>,
 }
 
 pub(super) struct Pending {
@@ -238,14 +238,14 @@ pub(super) async fn direct_in(
             )
             .await
             {
-                Ok(Some(_)) => runs::begin_scoped_thread_run(
+                Ok(Some(_)) => runs::begin_thread_run_scoped(
                     instance,
+                    (scope.org_id(), scope.project_id()),
                     agent,
                     Some(resource),
                     thread,
                     run_id,
                     model,
-                    scope,
                 ),
                 Ok(None) => {
                     return Err(native_json(
@@ -257,7 +257,13 @@ pub(super) async fn direct_in(
                 Err(_) => return Err(memory::storage_failure(headers)),
             }
         }
-        _ => runs::begin_scoped_standalone_run(instance, agent, run_id, model, scope),
+        _ => runs::begin_standalone_run_scoped(
+            instance,
+            (scope.org_id(), scope.project_id()),
+            agent,
+            run_id,
+            model,
+        ),
     }
     .map_err(|error| rejected(error, headers))
 }
@@ -287,13 +293,13 @@ fn destination(
             resource_id,
             thread_id,
         } => {
-            let active = runs::resolve_scoped_active_thread_run(
+            let active = runs::resolve_active_thread_run_scoped(
                 runs::storage_instance_id(&job.storage),
+                (job.scope.org_id(), job.scope.project_id()),
                 &job.agent_id,
                 &run_id,
                 resource_id.as_deref(),
                 thread_id.as_deref(),
-                &job.scope,
             )
             .map_err(|error| rejected(error, &job.headers))?
             .ok_or_else(|| rejected(ThreadRunError::NoActiveRun, &job.headers))?;
@@ -420,8 +426,9 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         return rejected(ThreadRunError::QueueFull, headers);
     };
     let model = job.input["model"].as_str().or(job.stored_model.as_deref());
-    let admission = match runs::reserve_scoped_thread_work(
+    let admission = match runs::reserve_thread_work_scoped(
         runs::storage_instance_id(&job.storage),
+        (job.scope.org_id(), job.scope.project_id()),
         &job.agent_id,
         Some(&target.resource),
         &target.thread,
@@ -429,7 +436,6 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         target.expected.as_deref(),
         model,
         signal_id,
-        &job.scope,
     ) {
         Ok(admission) => admission,
         Err(error) => return rejected(error, headers),
@@ -483,7 +489,7 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         }
     }
     let (receipt, accepted) = oneshot::channel();
-    let (started_tx, started_rx) = oneshot::channel();
+    let (started_tx, mut started_rx) = oneshot::channel();
     let scheduled = Scheduled {
         admission,
         receipt: Some(receipt),
@@ -539,8 +545,9 @@ pub(super) async fn recover(mut job: Generation, recovery: Recovery) -> Response
     let attempt_id = recovery.attempt_id;
     let attempts = recovery.attempts;
     let model = job.input["model"].as_str().or(job.stored_model.as_deref());
-    let admission = match runs::reserve_scoped_thread_work(
+    let admission = match runs::reserve_thread_work_scoped(
         runs::storage_instance_id(&job.storage),
+        (job.scope.org_id(), job.scope.project_id()),
         &job.agent_id,
         Some(&recovery.resource_id),
         &recovery.thread_id,
@@ -548,7 +555,6 @@ pub(super) async fn recover(mut job: Generation, recovery: Recovery) -> Response
         None,
         model,
         &recovery.signal_id,
-        &job.scope,
     ) {
         Ok(admission) => admission,
         Err(error) => {
@@ -572,7 +578,7 @@ pub(super) async fn recover(mut job: Generation, recovery: Recovery) -> Response
         settle_retry(&job.storage, &job.scope, &job.run_id, attempt_id, attempts).await;
         return rejected(ThreadRunError::QueueFull, &headers);
     };
-    let (started_tx, started_rx) = oneshot::channel();
+    let (started_tx, mut started_rx) = oneshot::channel();
     let scheduled = Scheduled {
         admission,
         receipt: None,
@@ -687,11 +693,13 @@ async fn dispatch_recovered(
         attempt_id: work.attempt_id,
         attempts: work.attempts,
     });
+    #[cfg(test)]
+    if let Some(axum::extract::Extension(endpoint)) = dispatch.endpoint_override.clone() {
+        request.extensions_mut().insert(endpoint);
+    }
     super::dispatch(
         storage.clone(),
         None,
-        #[cfg(test)]
-        dispatch.endpoint_override.clone(),
         request,
         None,
         None,

@@ -42,7 +42,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/agents/:agentId/stream-until-idle",
         slice: "MA02",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },

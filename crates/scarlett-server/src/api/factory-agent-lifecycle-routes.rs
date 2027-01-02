@@ -72,13 +72,30 @@ pub(super) async fn handle(
     if recover && registered {
         return not_durable(headers);
     }
-    match runtime::status(&storage.pool, &agent_id, &run_id, &auth.user_id).await {
+    let Some(tenant) = parts.extensions.get::<super::ProjectScope>().map(|scope| {
+        scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
+    }) else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Run not found"}),
+            headers,
+        );
+    };
+    match runtime::status(&storage.pool, &agent_id, &run_id, &auth.user_id, &tenant).await {
         Ok(Some(_)) if recover => not_durable(headers),
         Ok(Some(_)) => {
-            match approval::resume_uncertain(&storage.pool, &agent_id, &run_id, &auth.user_id).await
+            match approval::resume_uncertain(
+                &storage.pool,
+                &agent_id,
+                &run_id,
+                &auth.user_id,
+                &tenant,
+            )
+            .await
             {
                 Ok(false) => runtime::observe(
                     &storage.pool,
+                    &tenant,
                     run_id,
                     &auth.user_id,
                     &agent_id,

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 pub(crate) const LEASE_TTL: Duration = Duration::from_secs(30);
@@ -109,7 +109,9 @@ fn process_owner() -> Uuid {
 fn pool_identity(pool: &PgPool) -> usize {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     let options = pool.connect_options();
-    let mut pools = pools().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut pools = pools()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((id, _)) = pools
         .pools
         .iter()
@@ -140,10 +142,12 @@ async fn thread_scope(pool: &PgPool, thread_id: &str) -> Result<OwnedScope, sqlx
     .bind(thread_id)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map_or_else(OwnedScope::default, |(org_id, project_id)| OwnedScope {
-        org_id,
-        project_id,
-    }))
+    Ok(
+        row.map_or_else(OwnedScope::default, |(org_id, project_id)| OwnedScope {
+            org_id,
+            project_id,
+        }),
+    )
 }
 
 async fn run_scope(pool: &PgPool, run_id: &str) -> Result<OwnedScope, sqlx::Error> {
@@ -158,10 +162,12 @@ async fn run_scope(pool: &PgPool, run_id: &str) -> Result<OwnedScope, sqlx::Erro
     .bind(run_id)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map_or_else(OwnedScope::default, |(org_id, project_id)| OwnedScope {
-        org_id,
-        project_id,
-    }))
+    Ok(
+        row.map_or_else(OwnedScope::default, |(org_id, project_id)| OwnedScope {
+            org_id,
+            project_id,
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -214,28 +220,6 @@ pub(crate) async fn acquire_scoped(
     .await
 }
 
-pub(crate) async fn acquire_scoped_in(
-    pool: &PgPool,
-    transaction: &mut Transaction<'_, Postgres>,
-    scope: (&str, Uuid),
-    agent_id: &str,
-    resource_id: Option<&str>,
-    thread_id: &str,
-    run_id: &str,
-) -> Result<ThreadLease, LeaseError> {
-    acquire_scoped_on(
-        &mut **transaction,
-        pool,
-        process_owner(),
-        OwnedScope::new(Some(scope.0), Some(scope.1)),
-        agent_id,
-        resource_id,
-        thread_id,
-        run_id,
-    )
-    .await
-}
-
 async fn acquire_as(
     pool: &PgPool,
     process: Uuid,
@@ -245,6 +229,7 @@ async fn acquire_as(
     thread_id: &str,
     run_id: &str,
 ) -> Result<ThreadLease, LeaseError> {
+    let resource_id = resource_id.unwrap_or_default();
     let scope = match scope {
         Some((org_id, project_id)) => OwnedScope::new(Some(org_id), Some(project_id)),
         None => thread_scope(pool, thread_id)
@@ -252,7 +237,7 @@ async fn acquire_as(
             .map_err(|_| LeaseError::Database)?,
     };
     let mut connection = pool.acquire().await.map_err(|_| LeaseError::Database)?;
-    acquire_scoped_on(
+    acquire_on(
         &mut connection,
         pool,
         process,
@@ -265,17 +250,38 @@ async fn acquire_as(
     .await
 }
 
-async fn acquire_scoped_on(
-    connection: &mut PgConnection,
+pub(crate) async fn acquire_scoped_in(
     pool: &PgPool,
-    process: Uuid,
-    scope: OwnedScope,
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: (&str, Uuid),
     agent_id: &str,
     resource_id: Option<&str>,
     thread_id: &str,
     run_id: &str,
 ) -> Result<ThreadLease, LeaseError> {
-    let resource_id = resource_id.unwrap_or_default();
+    acquire_on(
+        &mut **transaction,
+        pool,
+        process_owner(),
+        OwnedScope::new(Some(scope.0), Some(scope.1)),
+        agent_id,
+        resource_id.unwrap_or_default(),
+        thread_id,
+        run_id,
+    )
+    .await
+}
+
+async fn acquire_on(
+    connection: &mut sqlx::PgConnection,
+    pool: &PgPool,
+    process: Uuid,
+    scope: OwnedScope,
+    agent_id: &str,
+    resource_id: &str,
+    thread_id: &str,
+    run_id: &str,
+) -> Result<ThreadLease, LeaseError> {
     let pool_id = pool_identity(pool);
     let refreshed = sqlx::query_scalar::<_, i64>(
         r#"UPDATE public.scarlett_agent_thread_leases
@@ -329,10 +335,10 @@ async fn acquire_scoped_on(
     .bind(thread_id)
     .bind(process)
     .bind(run_id)
-    .bind(LEASE_TTL.as_millis() as i64)
-    .fetch_optional(&mut *connection)
-    .await
-    .map_err(|_| LeaseError::Database)?;
+        .bind(LEASE_TTL.as_millis() as i64)
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(|_| LeaseError::Database)?;
     match row {
         Some((owner, leased_run, org_id, project_id, fence)) => Ok(ThreadLease {
             pool: pool.clone(),
@@ -368,7 +374,15 @@ pub(crate) async fn request_abort(
     expected_run_id: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
     let scope = thread_scope(pool, thread_id).await?;
-    request_abort_in_scope(pool, scope, agent_id, resource_id, thread_id, expected_run_id).await
+    request_abort_in_scope(
+        pool,
+        scope,
+        agent_id,
+        resource_id,
+        thread_id,
+        expected_run_id,
+    )
+    .await
 }
 
 pub(crate) async fn request_abort_scoped(
@@ -605,7 +619,10 @@ pub(crate) fn pool_for(instance: usize) -> Option<PgPool> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let id = pools.instances.get(&instance)?;
-    pools.pools.get(id).map(|registered| registered.pool.clone())
+    pools
+        .pools
+        .get(id)
+        .map(|registered| registered.pool.clone())
 }
 
 pub(crate) fn register_pool(instance: usize, pool: &PgPool) {
@@ -622,7 +639,10 @@ fn start_guardian(id: usize, pool: &PgPool) {
     let mut state = pools()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let guardian = state.guardians.entry(id).or_insert_with(|| Guardian { spawned: false });
+    let guardian = state
+        .guardians
+        .entry(id)
+        .or_insert_with(|| Guardian { spawned: false });
     if guardian.spawned {
         return;
     }
@@ -751,342 +771,7 @@ pub(crate) fn tracked_fence(lease: &ThreadLease) -> Option<i64> {
         .get(&key_for(lease))
         .map(|tracked| tracked.lease.fence)
 }
+
 #[cfg(test)]
-mod tests {
-    use super::{
-        HeldLease, LeaseError, acquire, acquire_scoped, acquire_scoped_in, request_abort,
-        request_abort_run_scoped, request_abort_scoped, tracked_fence,
-    };
-    use replay_db_rs::{ReplayDb, ToolPaths};
-    use sqlx::PgPool;
-    use std::error::Error;
-    use uuid::Uuid;
-
-    type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
-
-    const AGENT: &str = "code";
-    const ORG: &str = "lease-org";
-    const OTHER_ORG: &str = "other-lease-org";
-
-    async fn fixture() -> TestResult<(ReplayDb, PgPool)> {
-        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let pool = PgPool::connect(&db.url()).await?;
-        sqlx::raw_sql(include_str!("../../../../migrations/0482-agent-thread-leases.sql"))
-            .execute(&pool)
-            .await?;
-        sqlx::raw_sql(
-            "CREATE TABLE IF NOT EXISTS public.scarlett_threads (\
-             id text PRIMARY KEY, org_id text, project_id uuid)",
-        )
-        .execute(&pool)
-        .await?;
-        Ok((db, pool))
-    }
-
-    async fn seed_thread(
-        pool: &PgPool,
-        thread_id: &str,
-        org_id: &str,
-        project_id: Uuid,
-    ) -> TestResult {
-        sqlx::query(
-            "INSERT INTO public.scarlett_threads (id, org_id, project_id) VALUES ($1,$2,$3) \
-             ON CONFLICT (id) DO UPDATE SET org_id=EXCLUDED.org_id, project_id=EXCLUDED.project_id",
-        )
-        .bind(thread_id)
-        .bind(org_id)
-        .bind(project_id)
-        .execute(pool)
-        .await?;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn transactional_scoped_acquire_rolls_back_with_its_snapshot() -> TestResult {
-        let (_db, pool) = fixture().await?;
-        let project_id = Uuid::new_v4();
-        let mut transaction = pool.begin().await?;
-        let lease = acquire_scoped_in(
-            &pool,
-            &mut transaction,
-            (ORG, project_id),
-            AGENT,
-            Some("local"),
-            "transactional-thread",
-            "transactional-run",
-        )
-        .await
-        .map_err(|_| "transactional lease acquisition failed")?;
-        let held = HeldLease::track(lease, None);
-        assert!(tracked_fence(&held.lease).is_some());
-        transaction.rollback().await?;
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM public.scarlett_agent_thread_leases WHERE thread_id=$1",
-        )
-        .bind("transactional-thread")
-        .fetch_one(&pool)
-        .await?;
-        assert_eq!(count, 0);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn scoped_acquire_stamps_run_org_and_project_on_lease_row() -> TestResult {
-        let (_db, pool) = fixture().await?;
-        let project_id = Uuid::new_v4();
-        seed_thread(&pool, "scoped-thread", ORG, project_id).await?;
-        let mut transaction = pool.begin().await?;
-        let transactional = acquire_scoped_in(
-            &pool,
-            &mut transaction,
-            (ORG, project_id),
-            AGENT,
-            Some("local"),
-            "scoped-thread",
-            "transactional-committed-run",
-        )
-        .await
-        .map_err(|_| "transactional lease acquisition failed")?;
-        transaction.commit().await?;
-        assert_eq!(transactional.run_id, "transactional-committed-run");
-        let _lease = acquire_scoped(
-            &pool,
-            Some((ORG, project_id)),
-            AGENT,
-            Some("local"),
-            "scoped-thread",
-            "scoped-run",
-        )
-        .await
-        .map_err(|_| "scoped lease acquisition failed")?;
-        let row: (Option<String>, Option<Uuid>) = sqlx::query_as(
-            "SELECT org_id, project_id FROM public.scarlett_agent_thread_leases \
-             WHERE agent_id=$1 AND thread_id=$2 AND run_id=$3",
-        )
-        .bind(AGENT)
-        .bind("scoped-thread")
-        .bind("scoped-run")
-        .fetch_one(&pool)
-        .await?;
-        assert_eq!(row, (Some(ORG.to_owned()), Some(project_id)));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn same_thread_id_in_two_projects_holds_independent_leases() -> TestResult {
-        let (_db, pool) = fixture().await?;
-        let first_project = Uuid::new_v4();
-        let second_project = Uuid::new_v4();
-        seed_thread(&pool, "shared-id", ORG, first_project).await?;
-        let _first = acquire_scoped(
-            &pool,
-            Some((ORG, first_project)),
-            AGENT,
-            Some("local"),
-            "shared-id",
-            "first-run",
-        )
-        .await
-        .map_err(|_| "first scoped lease acquisition failed")?;
-        let _second = acquire_scoped(
-            &pool,
-            Some((ORG, second_project)),
-            AGENT,
-            Some("local"),
-            "shared-id",
-            "second-run",
-        )
-        .await
-        .map_err(|_| "second project lease was blocked by the first")?;
-        let unscoped = acquire(&pool, AGENT, Some("local"), "shared-id", "third-run").await;
-        assert!(matches!(unscoped, Err(LeaseError::Conflict)));
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM public.scarlett_agent_thread_leases WHERE thread_id=$1",
-        )
-        .bind("shared-id")
-        .fetch_one(&pool)
-        .await?;
-        assert_eq!(count, 2);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn scoped_abort_does_not_need_or_fall_back_to_a_thread_row() -> TestResult {
-        let (_db, pool) = fixture().await?;
-        let first_project = Uuid::new_v4();
-        let second_project = Uuid::new_v4();
-        let _first = acquire_scoped(
-            &pool,
-            Some((ORG, first_project)),
-            AGENT,
-            Some("local"),
-            "scoped-abort-shared",
-            "scoped-abort-first",
-        )
-        .await
-        .map_err(|_| "first scoped lease acquisition failed")?;
-        let _second = acquire_scoped(
-            &pool,
-            Some((ORG, second_project)),
-            AGENT,
-            Some("local"),
-            "scoped-abort-shared",
-            "scoped-abort-second",
-        )
-        .await
-        .map_err(|_| "second scoped lease acquisition failed")?;
-        let flagged = request_abort_scoped(
-            &pool,
-            (ORG, first_project),
-            AGENT,
-            Some("local"),
-            "scoped-abort-shared",
-            Some("scoped-abort-first"),
-        )
-        .await?;
-        assert!(flagged);
-        let rows: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT run_id, abort_requested FROM public.scarlett_agent_thread_leases \
-             WHERE thread_id='scoped-abort-shared' ORDER BY run_id",
-        )
-        .fetch_all(&pool)
-        .await?;
-        assert_eq!(
-            rows,
-            vec![
-                ("scoped-abort-first".to_owned(), true),
-                ("scoped-abort-second".to_owned(), false),
-            ]
-        );
-        let foreign = request_abort_scoped(
-            &pool,
-            (OTHER_ORG, first_project),
-            AGENT,
-            Some("local"),
-            "scoped-abort-shared",
-            Some("scoped-abort-first"),
-        )
-        .await?;
-        assert!(!foreign);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn scoped_run_abort_flags_only_the_callers_project_run() -> TestResult {
-        let (_db, pool) = fixture().await?;
-        let first_project = Uuid::new_v4();
-        let second_project = Uuid::new_v4();
-        let _first = acquire_scoped(
-            &pool,
-            Some((ORG, first_project)),
-            AGENT,
-            Some("local"),
-            "scoped-run-abort-first-thread",
-            "scoped-shared-run",
-        )
-        .await
-        .map_err(|_| "first scoped lease acquisition failed")?;
-        let _second = acquire_scoped(
-            &pool,
-            Some((ORG, second_project)),
-            AGENT,
-            Some("local"),
-            "scoped-run-abort-second-thread",
-            "scoped-shared-run",
-        )
-        .await
-        .map_err(|_| "second scoped lease acquisition failed")?;
-        let flagged = request_abort_run_scoped(
-            &pool,
-            (ORG, first_project),
-            AGENT,
-            "scoped-shared-run",
-        )
-        .await?;
-        assert!(flagged);
-        let rows: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT thread_id, abort_requested FROM public.scarlett_agent_thread_leases \
-             WHERE run_id='scoped-shared-run' ORDER BY thread_id",
-        )
-        .fetch_all(&pool)
-        .await?;
-        assert_eq!(
-            rows,
-            vec![
-                ("scoped-run-abort-first-thread".to_owned(), true),
-                ("scoped-run-abort-second-thread".to_owned(), false),
-            ]
-        );
-        let foreign = request_abort_run_scoped(
-            &pool,
-            (OTHER_ORG, first_project),
-            AGENT,
-            "scoped-shared-run",
-        )
-        .await?;
-        assert!(!foreign);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn abort_request_only_flags_the_callers_project_lease() -> TestResult {
-        let (_db, pool) = fixture().await?;
-        let first_project = Uuid::new_v4();
-        let second_project = Uuid::new_v4();
-        seed_thread(&pool, "abort-shared", ORG, first_project).await?;
-        seed_thread(&pool, "abort-shared-other", ORG, second_project).await?;
-        let _first = acquire_scoped(
-            &pool,
-            Some((ORG, first_project)),
-            AGENT,
-            Some("local"),
-            "abort-shared",
-            "abort-first-run",
-        )
-        .await
-        .map_err(|_| "first scoped lease acquisition failed")?;
-        let _second = acquire_scoped(
-            &pool,
-            Some((ORG, second_project)),
-            AGENT,
-            Some("local"),
-            "abort-shared-other",
-            "abort-second-run",
-        )
-        .await
-        .map_err(|_| "second scoped lease acquisition failed")?;
-        let flagged = request_abort(
-            &pool,
-            AGENT,
-            Some("local"),
-            "abort-shared",
-            Some("abort-first-run"),
-        )
-        .await?;
-        assert!(flagged);
-        let rows: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT run_id, abort_requested FROM public.scarlett_agent_thread_leases \
-             WHERE thread_id IN ('abort-shared','abort-shared-other') ORDER BY run_id",
-        )
-        .fetch_all(&pool)
-        .await?;
-        assert_eq!(
-            rows,
-            vec![
-                ("abort-first-run".to_owned(), true),
-                ("abort-second-run".to_owned(), false),
-            ]
-        );
-        seed_thread(&pool, "abort-shared", OTHER_ORG, first_project).await?;
-        let foreign = request_abort(
-            &pool,
-            AGENT,
-            Some("local"),
-            "abort-shared",
-            Some("abort-first-run"),
-        )
-        .await?;
-        assert!(!foreign);
-        Ok(())
-    }
-}
+#[path = "factory-agent-thread-lease-tests.rs"]
+mod tests;

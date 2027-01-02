@@ -51,6 +51,7 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<i64,
         include_str!("../../../../../migrations/0484-session-turn-event-outbox.sql"),
         include_str!("../../../../../migrations/0487-ma16-vault-grants.sql"),
         include_str!("../../../../../migrations/0491-run-environment-local-policy.sql"),
+        include_str!("../../../../../migrations/0481-background-task-event-payload.sql"),
     ] {
         if migration.contains("scarlett_legacy_project_id") {
             let timeout: String = sqlx::query_scalar("SHOW statement_timeout")

@@ -108,6 +108,7 @@ impl RunPermit {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn begin_thread_run(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     resource_id: Option<&str>,
     thread_id: &str,
@@ -115,7 +116,6 @@ pub(super) fn begin_thread_run(
     model: &str,
     standalone: bool,
     starting: bool,
-    tenant: Option<&super::RunTenant>,
 ) -> Result<ThreadRunGuard, ThreadRunError> {
     if run_id.is_empty() && !standalone {
         return Err(ThreadRunError::RunIdRequired);
@@ -123,15 +123,10 @@ pub(super) fn begin_thread_run(
     if model.is_empty() {
         return Err(ThreadRunError::ModelRequired);
     }
-    let key = match (standalone, tenant) {
-        (true, Some(tenant)) => {
-            ThreadKey::scoped_standalone_run(storage_instance, agent_id, thread_id, tenant)
-        }
-        (true, None) => ThreadKey::standalone_run(storage_instance, agent_id, thread_id),
-        (false, Some(tenant)) => {
-            ThreadKey::scoped(storage_instance, agent_id, resource_id, thread_id, tenant)
-        }
-        (false, None) => ThreadKey::new(storage_instance, agent_id, resource_id, thread_id),
+    let key = if standalone {
+        ThreadKey::standalone_run_in_scope(storage_instance, scope, agent_id, thread_id)
+    } else {
+        ThreadKey::new_in_scope(storage_instance, scope, agent_id, resource_id, thread_id)
     };
     let mut channels = hub()
         .lock()
@@ -197,6 +192,7 @@ fn activate_run(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reserve_thread_work(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     resource_id: Option<&str>,
     thread_id: &str,
@@ -204,7 +200,6 @@ pub(super) fn reserve_thread_work(
     active_run_id_filter: Option<&str>,
     model: Option<&str>,
     signal_id: &str,
-    tenant: Option<&super::RunTenant>,
 ) -> Result<ThreadWorkAdmission, ThreadRunError> {
     if new_run_id.is_empty() || signal_id.is_empty() {
         return Err(ThreadRunError::RunIdRequired);
@@ -215,10 +210,7 @@ pub(super) fn reserve_thread_work(
     if active_run_id_filter.is_some_and(str::is_empty) {
         return Err(ThreadRunError::NoActiveRun);
     }
-    let key = tenant.map_or_else(
-        || ThreadKey::new(storage_instance, agent_id, resource_id, thread_id),
-        |tenant| ThreadKey::scoped(storage_instance, agent_id, resource_id, thread_id, tenant),
-    );
+    let key = ThreadKey::new_in_scope(storage_instance, scope, agent_id, resource_id, thread_id);
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -295,11 +287,11 @@ pub(super) fn reserve_thread_work(
 
 pub(super) fn resolve_active_thread_run(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     run_id: &str,
     resource_filter: Option<&str>,
     thread_filter: Option<&str>,
-    tenant: Option<&super::RunTenant>,
 ) -> Result<Option<RunTarget>, ThreadRunError> {
     let channels = hub()
         .lock()
@@ -308,8 +300,8 @@ pub(super) fn resolve_active_thread_run(
     for (key, channel) in channels.iter() {
         if key.standalone
             || key.storage_instance != storage_instance
+            || key.scope() != scope
             || key.agent_id != agent_id
-            || tenant.is_some_and(|tenant| !tenant.matches(key.tenant.as_ref()))
             || resource_filter.is_some_and(|resource| key.resource_id.as_deref() != Some(resource))
             || thread_filter.is_some_and(|thread| key.thread_id != thread)
         {
@@ -432,17 +424,14 @@ fn cancel_reservation(key: &ThreadKey, ticket: u64) {
 
 pub(super) async fn abort_thread(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     resource_id: Option<&str>,
     thread_id: &str,
     expected_run_id: Option<&str>,
     clear_pending: bool,
-    tenant: Option<&super::RunTenant>,
 ) -> Result<bool, ThreadRunError> {
-    let key = tenant.map_or_else(
-        || ThreadKey::new(storage_instance, agent_id, resource_id, thread_id),
-        |tenant| ThreadKey::scoped(storage_instance, agent_id, resource_id, thread_id, tenant),
-    );
+    let key = ThreadKey::new_in_scope(storage_instance, scope, agent_id, resource_id, thread_id);
     let active = {
         let mut channels = hub()
             .lock()
@@ -499,9 +488,9 @@ async fn abort_active(
 
 pub(super) async fn abort_run(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     run_id: &str,
-    tenant: &super::RunTenant,
 ) -> Result<Option<bool>, ThreadRunError> {
     let active = {
         let channels = hub()
@@ -510,8 +499,8 @@ pub(super) async fn abort_run(
         let mut found = None;
         for (key, channel) in channels.iter() {
             if key.storage_instance != storage_instance
+                || key.scope() != scope
                 || key.agent_id != agent_id
-                || !tenant.matches(key.tenant.as_ref())
             {
                 continue;
             }
@@ -537,16 +526,13 @@ pub(super) async fn abort_run(
 
 pub(super) fn cancel_queued(
     storage_instance: usize,
+    scope: Option<(&str, uuid::Uuid)>,
     agent_id: &str,
     resource_id: Option<&str>,
     thread_id: &str,
     signal_ids: &[String],
-    tenant: Option<&super::RunTenant>,
 ) -> Vec<String> {
-    let key = tenant.map_or_else(
-        || ThreadKey::new(storage_instance, agent_id, resource_id, thread_id),
-        |tenant| ThreadKey::scoped(storage_instance, agent_id, resource_id, thread_id, tenant),
-    );
+    let key = ThreadKey::new_in_scope(storage_instance, scope, agent_id, resource_id, thread_id);
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

@@ -20,12 +20,12 @@ pub(super) fn resolve(
         QueueTarget::Thread {
             resource_id,
             thread_id,
-        } => runs::active_thread_run_scoped(
+        } => runs::active_thread_run_in_scope(
             runs::storage_instance_id(storage),
+            (scope.org_id(), scope.project_id()),
             agent,
             resource_id,
             thread_id,
-            scope,
         ),
     };
     if let Some(run_id) = active {
@@ -100,14 +100,14 @@ pub(super) async fn route(
             );
         };
         let reply = receipt(&run_id);
-        return match runs::deliver_active_signal_scoped(
+        return match runs::deliver_active_signal_in_scope(
             runs::storage_instance_id(&job.storage),
+            (job.scope.org_id(), job.scope.project_id()),
             &job.agent_id,
             &run_id,
             &target.resource,
             &target.thread,
             runs::FollowUp { signal, text },
-            &job.scope,
         ) {
             Ok(()) => reply,
             Err(error) => rejected(error, headers),

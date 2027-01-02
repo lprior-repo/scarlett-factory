@@ -84,12 +84,11 @@ async fn abort_scoped_run(
     task_id: &str,
 ) {
     use crate::units::factory_scarlett_api_agent_subscribe as runs;
-    let _ = runs::abort_run(
+    let _ = runs::abort_run_scoped(
         runs::storage_instance_id(storage),
+        (scope.org_id(), scope.project_id()),
         agent_id,
         task_id,
-        scope.org_id(),
-        scope.project_id(),
     )
     .await;
 }

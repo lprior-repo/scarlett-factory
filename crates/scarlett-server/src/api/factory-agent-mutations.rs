@@ -56,12 +56,11 @@ pub(super) async fn abort_run(
     }) {
         return forbidden(&headers);
     }
-    let aborted = match runs::abort_run(
+    let aborted = match runs::abort_run_scoped(
         instance,
+        (scope.org_id(), scope.project_id()),
         &agent_id,
         &run_id,
-        scope.org_id(),
-        scope.project_id(),
     )
     .await
     {
@@ -76,6 +75,7 @@ pub(super) async fn abort_run(
             Some(&run_id),
             None,
             resource.as_deref(),
+            &scope,
         )
         .await
     {
@@ -176,14 +176,14 @@ pub(super) async fn abort_thread(
         return not_found(&headers);
     }
     let resource = resource_id.as_deref().or(Some(&owner));
-    let aborted = runs::abort_scoped_thread(
+    let aborted = runs::abort_thread_scoped(
         runs::storage_instance_id(&storage),
+        (scope.org_id(), scope.project_id()),
         &agent_id,
         resource,
         thread_id,
         expected_run_id.as_deref(),
         clear_pending,
-        &scope,
     )
     .await;
     if matches!(aborted, Ok(true))
@@ -194,6 +194,7 @@ pub(super) async fn abort_thread(
             expected_run_id.as_deref(),
             Some(thread_id),
             resource,
+            &scope,
         )
         .await
     {
@@ -304,13 +305,13 @@ pub(super) async fn cancel_signals(
         return not_found(&headers);
     }
     let resource = resource_id.as_deref().or(Some(&owner));
-    let mut cancelled = runs::cancel_scoped_queued(
+    let mut cancelled = runs::cancel_queued_scoped(
         runs::storage_instance_id(&storage),
+        (scope.org_id(), scope.project_id()),
         &agent_id,
         resource,
         thread_id,
         &ids,
-        &scope,
     );
     match delete_persisted(&storage, &scope, thread_id, resource, &ids).await {
         Ok(mut stored) => cancelled.append(&mut stored),

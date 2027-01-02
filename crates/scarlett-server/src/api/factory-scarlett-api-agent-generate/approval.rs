@@ -34,6 +34,7 @@ struct PendingRestore {
     pool: PgPool,
     run_id: String,
     claim: Option<String>,
+    tenant: scarlett_runtime::pg::memory_api::MemoryScope,
     started: Arc<AtomicBool>,
 }
 
@@ -119,6 +120,7 @@ impl Cursor {
 
 pub(in crate::units) struct Gate {
     pool: PgPool,
+    tenant: scarlett_runtime::pg::memory_api::MemoryScope,
     owner: String,
     agent_id: String,
     input: Value,
@@ -140,6 +142,7 @@ impl Gate {
         agent: &Value,
         tools: &[Value],
         resume: Option<&Cursor>,
+        tenant: &scarlett_runtime::pg::memory_api::MemoryScope,
     ) -> Option<Self> {
         let protected: Vec<_> = tools
             .iter()
@@ -193,6 +196,7 @@ impl Gate {
         let previous = resume.and_then(|state| state.claim.clone());
         Some(Self {
             pool: pool.clone(),
+            tenant: tenant.clone(),
             owner: owner.to_owned(),
             agent_id: agent_id.to_owned(),
             input: saved,
@@ -264,7 +268,7 @@ impl Gate {
         let run_id = self.input["runId"]
             .as_str()
             .ok_or_else(|| sqlx::Error::Protocol("Active approval claim has no run id".into()))?;
-        release(&self.pool, run_id, &token).await
+        release(&self.pool, run_id, &token, &self.tenant).await
     }
 
     /// Called before every tool call. The first call of a resumed run atomically replaces the
@@ -279,10 +283,10 @@ impl Gate {
         let run_id = self.input["runId"].as_str().unwrap_or_default();
         let claimed = match execution.as_deref() {
             Some(active) => {
-                claims::renew_execution(&self.pool, run_id, active).await?;
+                claims::renew_execution(&self.pool, run_id, active, &self.tenant).await?;
                 active.to_owned()
             }
-            None => mark_execution_started(&self.pool, run_id, token).await?,
+            None => mark_execution_started(&self.pool, run_id, token, &self.tenant).await?,
         };
         *execution = Some(claimed);
         Ok(())
@@ -303,11 +307,14 @@ impl Gate {
         let mut state = sqlx::query_scalar::<_, sqlx::types::Json<Cursor>>(
             r#"SELECT snapshot FROM public.scarlett_workflow_snapshot
                WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3
-                 AND snapshot->>'status'='resuming' FOR UPDATE"#,
+                 AND snapshot->>'status'='resuming'
+                 AND snapshot->>'orgId'=$4 AND snapshot->>'projectId'=$5 FOR UPDATE"#,
         )
         .bind(WORKFLOW)
         .bind(run_id)
         .bind(&token)
+        .bind(self.tenant.org_id())
+        .bind(self.tenant.project_id().to_string())
         .fetch_optional(&mut *tx)
         .await?
         .map(|row| row.0)
@@ -341,16 +348,19 @@ impl Gate {
             Ok(value) => json!({"ok":true,"value":value}),
             Err(error) => json!({"ok":false,"error":error}),
         };
-        let snapshot = state.snapshot()?;
+        let snapshot = state.snapshot_in(&self.tenant)?;
         let changed = sqlx::query(
             r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || $3::jsonb,"updatedAt"=now(),"updatedAtZ"=now()
                WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$4
-                 AND snapshot->>'status'='resuming'"#,
+                 AND snapshot->>'status'='resuming'
+                 AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6"#,
         )
         .bind(WORKFLOW)
         .bind(run_id)
         .bind(sqlx::types::Json(snapshot))
         .bind(&token)
+        .bind(self.tenant.org_id())
+        .bind(self.tenant.project_id().to_string())
         .execute(&mut *tx)
         .await?;
         if changed.rows_affected() != 1 {
@@ -445,7 +455,9 @@ impl Gate {
             network: None,
         };
         let previous = self.execution_token().await;
-        state.persist(&self.pool, previous.as_deref()).await?;
+        state
+            .persist(&self.pool, previous.as_deref(), &self.tenant)
+            .await?;
         Ok(state)
     }
 }
@@ -462,15 +474,26 @@ impl Cursor {
         Ok(snapshot)
     }
 
+    fn snapshot_in(
+        &self,
+        tenant: &scarlett_runtime::pg::memory_api::MemoryScope,
+    ) -> Result<Value, sqlx::Error> {
+        let mut snapshot = self.snapshot()?;
+        snapshot["orgId"] = json!(tenant.org_id());
+        snapshot["projectId"] = json!(tenant.project_id().to_string());
+        Ok(snapshot)
+    }
+
     pub(super) async fn persist<'e>(
         &self,
         executor: impl sqlx::PgExecutor<'e>,
         previous: Option<&str>,
+        tenant: &scarlett_runtime::pg::memory_api::MemoryScope,
     ) -> Result<(), sqlx::Error> {
-        let snapshot = self.snapshot()?;
+        let snapshot = self.snapshot_in(tenant)?;
         let changed=sqlx::query(r#"INSERT INTO public.scarlett_workflow_snapshot AS existing (workflow_name,run_id,"resourceId",snapshot,"createdAt","updatedAt") VALUES ($1,$2,$3,$4,now(),now())
- ON CONFLICT(workflow_name,run_id) DO UPDATE SET snapshot=excluded.snapshot,"updatedAt"=now(),"updatedAtZ"=now() WHERE existing.snapshot->>'claim'=$5 AND existing.snapshot->>'status'='resuming'"#)
- .bind(WORKFLOW).bind(&self.run_id).bind(self.input.pointer("/memory/resource").and_then(Value::as_str)).bind(snapshot).bind(previous).execute(executor).await?;
+ ON CONFLICT(workflow_name,run_id) DO UPDATE SET snapshot=excluded.snapshot,"updatedAt"=now(),"updatedAtZ"=now() WHERE existing.snapshot->>'claim'=$5 AND existing.snapshot->>'status'='resuming' AND existing.snapshot->>'orgId'=$6 AND existing.snapshot->>'projectId'=$7"#)
+ .bind(WORKFLOW).bind(&self.run_id).bind(self.input.pointer("/memory/resource").and_then(Value::as_str)).bind(snapshot).bind(previous).bind(tenant.org_id()).bind(tenant.project_id().to_string()).execute(executor).await?;
         if changed.rows_affected() != 1 {
             return Err(sqlx::Error::Protocol(
                 "Run already has a pending approval".into(),
@@ -589,7 +612,8 @@ pub(in crate::units) async fn decide_native(
             &agent,
             &input,
             approved,
-            Some((stream, &storage, &scope, &parts.headers)),
+            Some((stream, &storage, &parts.headers)),
+            &scope,
         )
         .await
         {
@@ -604,6 +628,7 @@ pub(in crate::units) async fn decide_native(
                         pool: pool.clone(),
                         run_id: run_id.clone(),
                         claim: claim.clone(),
+                        tenant: scope.clone(),
                         started: Arc::clone(&started),
                     });
                 }
@@ -620,7 +645,7 @@ pub(in crate::units) async fn decide_native(
                 .await;
                 if !started.load(Ordering::Acquire)
                     && let Err(error) =
-                        restore_before_execution(&pool, &run_id, claim.as_deref()).await
+                        restore_before_execution(&pool, &run_id, claim.as_deref(), &scope).await
                 {
                     return storage_error(error, &headers);
                 }
@@ -669,6 +694,7 @@ pub(in crate::units) async fn decide_native(
                     &pending.pool,
                     &pending.run_id,
                     pending.claim.as_deref(),
+                    &pending.tenant,
                 )
                 .await
             {
