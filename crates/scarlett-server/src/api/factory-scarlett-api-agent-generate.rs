@@ -374,9 +374,14 @@ pub(super) async fn dispatch(
         return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
-    let stored_scope = scoped.map(|scoped| scoped.scope).or_else(|| {
-        super::parity::mastra::stored_scope::StoredScope::from_verified(&parts.extensions)
-    });
+    let stored_scope = scoped
+        .map(|scoped| scoped.scope)
+        .or_else(|| {
+            super::parity::mastra::stored_scope::StoredScope::from_verified(&parts.extensions)
+        })
+        .or_else(|| {
+            super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions).cloned()
+        });
     let Some(stored_scope) = stored_scope else {
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
