@@ -1,7 +1,19 @@
-use super::{Collector, SourceSet, read_text};
+use super::{Collector, SourceSet, read_text, walk_files};
 use crate::error::{ParityError, Result};
 use crate::source::Source;
-use std::path::Path;
+use crate::text::{is_extension, strip_or_same};
+use std::path::{Path, PathBuf};
+
+const MASTRA_DIR: &str = "workflows/_test-utils/src/domains";
+const FABRO_PATHS: [&str; 7] = [
+    "lib/components/fabro-petri",
+    "lib/components/fabro-dot",
+    "lib/components/fabro-graphviz",
+    "lib/components/fabro-checkpoint",
+    "lib/components/fabro-interview",
+    "lib/components/fabro-workflow/src/operations",
+    "lib/components/fabro-workflow/src/error.rs",
+];
 
 pub struct CorpusRow {
     pub location: String,
@@ -30,7 +42,10 @@ pub fn parse_row(line: &str) -> Option<CorpusRow> {
 }
 
 pub fn parse(text: &str) -> Vec<CorpusRow> {
-    text.lines().skip_while(|line| !line.starts_with("## Rows")).filter_map(parse_row).collect()
+    text.lines()
+        .skip_while(|line| !line.starts_with("## Rows"))
+        .filter_map(parse_row)
+        .collect()
 }
 
 pub fn extract(docs: &Path, source: Source, file: &str) -> Result<SourceSet> {
@@ -44,14 +59,103 @@ pub fn extract(docs: &Path, source: Source, file: &str) -> Result<SourceSet> {
     }
     let mut collector = Collector::new(source);
     for row in rows {
-        collector.push(&row.location, &row.area, &format!("docs/{file}:{}", row.location), &row.title);
+        collector.push(
+            &row.location,
+            &row.area,
+            &format!("docs/{file}:{}", row.location),
+            &row.title,
+        );
     }
     Ok(collector.finish())
 }
 
+pub fn mastra_lines(text: &str) -> Vec<usize> {
+    let is_site =
+        |line: &str| line.trim_start().starts_with("it(") || line.trim_start().starts_with("it.");
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| is_site(line))
+        .map(|(index, _)| index + 1)
+        .collect()
+}
+
+pub fn fabro_lines(text: &str) -> Vec<usize> {
+    let mut armed = false;
+    let mut found = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        if line.contains("#[test") || line.contains("#[tokio::test") {
+            armed = true;
+        }
+        let code = strip_or_same(strip_or_same(line.trim_start(), "pub "), "async ");
+        if armed && code.starts_with("fn ") {
+            found.push(index + 1);
+            armed = false;
+        }
+    }
+    found
+}
+
+fn sites(
+    source: Source,
+    base: &Path,
+    files: &[PathBuf],
+    extension: &str,
+    lines: fn(&str) -> Vec<usize>,
+) -> Result<SourceSet> {
+    let mut collector = Collector::new(source);
+    for file in files.iter().filter(|file| is_extension(file, extension)) {
+        let name = file
+            .strip_prefix(base)
+            .map_or(file.as_path(), |path| path)
+            .display()
+            .to_string();
+        for line in lines(&read_text(file)?) {
+            let key = format!("{name}:{line}");
+            collector.push(&key, "upstream", &key, "");
+        }
+    }
+    Ok(collector.finish())
+}
+
+pub fn mastra_sites(root: &Path) -> Result<SourceSet> {
+    let base = root.join(MASTRA_DIR);
+    let mut files = Vec::new();
+    walk_files(&base, &mut files)?;
+    sites(Source::MastraCorpus, &base, &files, "ts", mastra_lines)
+}
+
+pub fn fabro_sites(root: &Path) -> Result<SourceSet> {
+    let mut files = Vec::new();
+    for relative in FABRO_PATHS {
+        let path = root.join(relative);
+        if path.is_dir() {
+            walk_files(&path, &mut files)?;
+        } else {
+            files.push(path);
+        }
+    }
+    sites(Source::FabroCorpus, root, &files, "rs", fabro_lines)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{fabro_lines, mastra_lines, parse};
+
+    #[test]
+    fn upstream_sites_are_found_by_line() {
+        assert_eq!(
+            mastra_lines(
+                "describe('x', () => {\n  it('a', f);\n  it.skipIf(s)('b', f);\n  item(1);\n});\n"
+            ),
+            vec![2, 3]
+        );
+        assert_eq!(
+            fabro_lines(
+                "#[test]\nfn a() {}\nfn helper() {}\n#[tokio::test(flavor = \"x\")]\n#[allow(y)]\nasync fn b() {}\n"
+            ),
+            vec![2, 6]
+        );
+    }
 
     #[test]
     fn reads_rows_after_the_rows_heading_only() {

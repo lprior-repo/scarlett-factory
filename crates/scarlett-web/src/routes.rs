@@ -1,0 +1,495 @@
+use dioxus::prelude::*;
+use std::str::FromStr;
+
+use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
+use crate::pages::*;
+use crate::shell::AppShell;
+use crate::workflow_runs::{
+    WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
+};
+
+#[derive(Clone, Debug, PartialEq, Routable)]
+pub(crate) enum Route {
+    #[layout(AppShell)]
+    #[route("/")]
+    Home {},
+    #[route("/factories/:project_id")]
+    FactoryHome { project_id: String },
+    #[route("/factories/:project_id/activity")]
+    Activity { project_id: String },
+    #[route("/factories/:project_id/attention")]
+    Attention { project_id: String },
+    #[route("/factories/:project_id/audit")]
+    Audit { project_id: String },
+    #[route("/factories/:project_id/boards/:board_id?:item")]
+    CustomBoard {
+        project_id: String,
+        board_id: String,
+        item: Option<String>,
+    },
+    #[route("/factories/:project_id/boards/:board_id/config")]
+    BoardConfig {
+        project_id: String,
+        board_id: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/config/:phase_key")]
+    BoardConfigPhase {
+        project_id: String,
+        board_id: String,
+        phase_key: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/intake?:test&:rule#:fragment")]
+    CustomIntake {
+        project_id: String,
+        board_id: String,
+        test: Option<String>,
+        rule: Option<String>,
+        fragment: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/moves?:into")]
+    BoardMoves {
+        project_id: String,
+        board_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/boards/:board_id/new-skill")]
+    BoardNewSkill {
+        project_id: String,
+        board_id: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/rules?:into")]
+    BoardRules {
+        project_id: String,
+        board_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/boards/:board_id/settings?:phase_key")]
+    BoardSettings {
+        project_id: String,
+        board_id: String,
+        phase_key: Option<String>,
+    },
+    #[route("/factories/:project_id/boards/:board_id/skills")]
+    BoardSkills {
+        project_id: String,
+        board_id: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/skills/:name")]
+    BoardSkill {
+        project_id: String,
+        board_id: String,
+        name: String,
+    },
+    #[route("/factories/:project_id/cards/:work_item_id")]
+    Card {
+        project_id: String,
+        work_item_id: String,
+    },
+    #[route("/factories/:project_id/cards/:work_item_id/new/:draft_session_id")]
+    CardNewSession {
+        project_id: String,
+        work_item_id: String,
+        draft_session_id: String,
+    },
+    #[route("/factories/:project_id/datasets?:dataset_id")]
+    Datasets {
+        project_id: String,
+        dataset_id: Option<String>,
+    },
+    #[route("/factories/:project_id/fleet")]
+    Fleet { project_id: String },
+    #[route("/factories/:project_id/knowledge")]
+    Knowledge { project_id: String },
+    #[route("/factories/:project_id/metrics")]
+    Metrics { project_id: String },
+    #[route("/factories/:project_id/new")]
+    NewSession { project_id: String },
+    #[route("/factories/:project_id/new-board")]
+    CreateBoard { project_id: String },
+    #[route("/factories/:project_id/new-factory")]
+    NewFactory { project_id: String },
+    #[route("/factories/:project_id/overview")]
+    Overview { project_id: String },
+    #[route("/factories/:project_id/review")]
+    Review { project_id: String },
+    #[route("/factories/:project_id/rules?:group#:fragment")]
+    RuleDecisions {
+        project_id: String,
+        group: Option<String>,
+        fragment: String,
+    },
+    #[route("/factories/:project_id/schedules")]
+    Schedules { project_id: String },
+    #[route("/factories/:project_id/settings")]
+    SettingsIndex { project_id: String },
+    #[route("/factories/:project_id/settings/board?:new&:board")]
+    SettingsBoard {
+        project_id: String,
+        new: Option<String>,
+        board: Option<String>,
+    },
+    #[route("/factories/:project_id/settings/environment")]
+    SettingsEnvironment { project_id: String },
+    #[route("/factories/:project_id/settings/factory-memory")]
+    SettingsFactoryMemory { project_id: String },
+    #[route("/factories/:project_id/settings/personal-models")]
+    SettingsPersonalModels { project_id: String },
+    #[route("/factories/:project_id/settings/skills/:name")]
+    SettingsSkill { project_id: String, name: String },
+    #[route("/factories/:project_id/settings/environments/new?:provider")]
+    SettingsEnvironmentsNew {
+        project_id: String,
+        provider: Option<String>,
+    },
+    #[route("/factories/:project_id/settings/environments/:environment_id/edit")]
+    SettingsEnvironmentsEdit {
+        project_id: String,
+        environment_id: String,
+    },
+    #[route("/factories/:project_id/settings/mcps/new?:..query")]
+    SettingsMcpsNew {
+        project_id: String,
+        query: McpNewQuery,
+    },
+    #[route("/factories/:project_id/settings/mcps/:mcp_id/edit")]
+    SettingsMcpsEdit { project_id: String, mcp_id: String },
+    #[route("/factories/:project_id/settings/variables/new")]
+    SettingsVariablesNew { project_id: String },
+    #[route("/factories/:project_id/settings/variables/:name/edit")]
+    SettingsVariablesEdit { project_id: String, name: String },
+    #[route("/factories/:project_id/settings/secrets/new?:name")]
+    SettingsSecretsNew {
+        project_id: String,
+        name: Option<String>,
+    },
+    #[route("/factories/:project_id/settings/:section")]
+    Settings { project_id: String, section: String },
+    #[route("/factories/:project_id/user/new/:draft_session_id")]
+    UserNewSession {
+        project_id: String,
+        draft_session_id: String,
+    },
+    #[route("/factories/:project_id/user/threads/:thread_id")]
+    UserSession {
+        project_id: String,
+        thread_id: String,
+    },
+    #[route("/factories/:project_id/work?:item")]
+    Work {
+        project_id: String,
+        item: Option<String>,
+    },
+    #[route("/factories/:project_id/work/config")]
+    WorkConfig { project_id: String },
+    #[route("/factories/:project_id/work/config/:phase_key")]
+    WorkConfigPhase {
+        project_id: String,
+        phase_key: String,
+    },
+    #[route("/factories/:project_id/work/intake?:test&:rule#:fragment")]
+    WorkIntake {
+        project_id: String,
+        test: Option<String>,
+        rule: Option<String>,
+        fragment: String,
+    },
+    #[route("/factories/:project_id/work/moves?:into")]
+    WorkMoves {
+        project_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/work/new-skill")]
+    WorkNewSkill { project_id: String },
+    #[route("/factories/:project_id/work/rules?:into")]
+    WorkRules {
+        project_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/work/skills")]
+    WorkSkills { project_id: String },
+    #[route("/factories/:project_id/work/skills/:name")]
+    WorkSkill { project_id: String, name: String },
+    #[route("/factories/:project_id/workspaces/:workspace_id/new/:draft_session_id")]
+    WorkspaceNewSession {
+        project_id: String,
+        workspace_id: String,
+        draft_session_id: String,
+    },
+    #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id?:sessionId")]
+    WorkspaceSession {
+        project_id: String,
+        workspace_id: String,
+        thread_id: String,
+        sessionId: Option<String>,
+    },
+    #[route("/onboarding")]
+    Onboarding {},
+    #[route("/settings/connections")]
+    FirstFactoryConnections {},
+    #[route("/settings/:section")]
+    GlobalSettings { section: String },
+    #[route("/signin?:returnTo")]
+    Signin {
+        #[allow(non_snake_case)]
+        returnTo: Option<String>,
+    },
+    #[route("/stored-agents")]
+    StoredAgents {},
+    #[route("/threads/:thread_id?:sessionId")]
+    ChannelThread {
+        thread_id: String,
+        sessionId: Option<String>,
+    },
+    #[route("/workflows")]
+    Workflows {},
+    #[route("/workflows/:workflow_id")]
+    WorkflowDefinition { workflow_id: WorkflowSegment },
+    #[route("/workflows/:workflow_id/runs?:page")]
+    WorkflowRuns {
+        workflow_id: WorkflowSegment,
+        page: Option<u32>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id")]
+    WorkflowRun {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route("/:..segments")]
+    NotFound { segments: Vec<String> },
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct McpNewQuery {
+    pub(crate) transport: Option<String>,
+}
+
+impl From<&str> for McpNewQuery {
+    fn from(query: &str) -> Self {
+        let transport = query.split('&').find_map(|part| {
+            let (key, value) = part.split_once('=')?;
+            (key == "type").then(|| value.to_owned())
+        });
+        Self { transport }
+    }
+}
+
+impl std::fmt::Display for McpNewQuery {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(transport) = &self.transport {
+            write!(formatter, "type={transport}")?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn board_route(project_id: &str, board_id: &str, item: Option<String>) -> Route {
+    if board_id == "work" {
+        Route::Work {
+            project_id: project_id.into(),
+            item,
+        }
+    } else {
+        Route::CustomBoard {
+            project_id: project_id.into(),
+            board_id: board_id.into(),
+            item,
+        }
+    }
+}
+
+pub(crate) fn config_route(project_id: String, board_id: &str, into: Option<String>) -> Route {
+    match (board_id == "work", into) {
+        (true, None) => Route::WorkConfig { project_id },
+        (true, Some(phase_key)) => Route::WorkConfigPhase {
+            project_id,
+            phase_key,
+        },
+        (false, None) => Route::BoardConfig {
+            project_id,
+            board_id: board_id.into(),
+        },
+        (false, Some(phase_key)) => Route::BoardConfigPhase {
+            project_id,
+            board_id: board_id.into(),
+            phase_key,
+        },
+    }
+}
+
+pub(crate) fn skills_route(project_id: String, name: Option<String>) -> Route {
+    match name {
+        Some(name) => Route::SettingsSkill { project_id, name },
+        None => Route::Settings {
+            project_id,
+            section: "skills".into(),
+        },
+    }
+}
+
+pub(crate) fn intake_route(project_id: &str, board_id: &str) -> Route {
+    intake_focus(project_id, board_id, None, None, String::new())
+}
+
+pub(crate) fn intake_focus(
+    project_id: &str,
+    board_id: &str,
+    test: Option<String>,
+    rule: Option<String>,
+    fragment: String,
+) -> Route {
+    if board_id == "work" {
+        Route::WorkIntake {
+            project_id: project_id.to_owned(),
+            test,
+            rule,
+            fragment,
+        }
+    } else {
+        Route::CustomIntake {
+            project_id: project_id.to_owned(),
+            board_id: board_id.to_owned(),
+            test,
+            rule,
+            fragment,
+        }
+    }
+}
+
+pub(crate) fn return_to_route(raw: Option<&str>) -> Option<Route> {
+    let raw = raw?;
+    if raw.starts_with('/') && !raw.starts_with("//") && !raw.starts_with("/\\") {
+        Route::from_str(raw)
+            .ok()
+            .filter(|route| !matches!(route, Route::NotFound { .. }))
+    } else {
+        None
+    }
+}
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use super::{Route, config_route, return_to_route};
+
+    fn route(path: &str) -> Route {
+        Route::from_str(path).unwrap_or_else(|error| panic!("{path} should parse: {error}"))
+    }
+
+    #[test]
+    fn shipped_client_addresses_reach_their_pages_not_the_not_found_page() {
+        assert!(matches!(
+            route("/factories/f1/cards/abc"),
+            Route::Card { work_item_id, .. } if work_item_id == "abc"
+        ));
+        assert!(matches!(
+            route("/factories/f1/cards/abc/new/def"),
+            Route::CardNewSession { work_item_id, draft_session_id, .. } if work_item_id == "abc" && draft_session_id == "def"
+        ));
+        assert!(matches!(
+            route("/factories/f1/settings"),
+            Route::SettingsIndex { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/settings/board?new=1"),
+            Route::SettingsBoard { new: Some(_), .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/settings/board?board=ops"),
+            Route::SettingsBoard { board: Some(board), .. } if board == "ops"
+        ));
+        for page in ["models", "preferences"] {
+            assert!(matches!(
+                route(&format!("/factories/f1/settings/{page}")),
+                Route::Settings { section, .. } if section == page
+            ));
+        }
+        assert!(matches!(
+            route("/settings/models"),
+            Route::GlobalSettings { section } if section == "models"
+        ));
+        assert!(matches!(
+            route("/settings/connections"),
+            Route::FirstFactoryConnections {}
+        ));
+        assert!(matches!(
+            route("/factories/f1/work/config"),
+            Route::WorkConfig { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/work/config/build"),
+            Route::WorkConfigPhase { phase_key, .. } if phase_key == "build"
+        ));
+        assert!(matches!(
+            route("/factories/f1/boards/ops/config/review"),
+            Route::BoardConfigPhase { board_id, phase_key, .. } if board_id == "ops" && phase_key == "review"
+        ));
+        assert!(matches!(
+            route("/threads/abc"),
+            Route::ChannelThread { thread_id, sessionId: None } if thread_id == "abc"
+        ));
+        assert!(matches!(
+            route("/threads/abc?sessionId=session-1"),
+            Route::ChannelThread { thread_id, sessionId } if thread_id == "abc" && sessionId.as_deref() == Some("session-1")
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces/ws/threads/thread?sessionId=session-1"),
+            Route::WorkspaceSession { sessionId, .. } if sessionId.as_deref() == Some("session-1")
+        ));
+        assert_eq!(route("/stored-agents"), Route::StoredAgents {});
+        for page in ["activity", "metrics", "audit"] {
+            assert!(
+                !matches!(
+                    route(&format!("/factories/f1/{page}")),
+                    Route::NotFound { .. }
+                ),
+                "{page}"
+            );
+        }
+        assert!(matches!(
+            route("/factories/f1/fleet"),
+            Route::Fleet { project_id } if project_id == "f1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/boards/ops/moves?into=build"),
+            Route::BoardMoves { board_id, into: Some(into), .. } if board_id == "ops" && into == "build"
+        ));
+        assert_eq!(
+            config_route("f1".into(), "work", Some("build".into())),
+            route("/factories/f1/work/config/build")
+        );
+        assert_eq!(
+            config_route("f1".into(), "ops", None),
+            route("/factories/f1/boards/ops/config")
+        );
+        assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn signin_and_workspace_new_session_routes_parse() {
+        assert!(matches!(route("/signin"), Route::Signin { returnTo: None }));
+        assert!(matches!(
+            route("/signin?returnTo=/factories/f1"),
+            Route::Signin { returnTo: Some(return_to) } if return_to == "/factories/f1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces/ws1/new/draft1"),
+            Route::WorkspaceNewSession { project_id, workspace_id, draft_session_id }
+                if project_id == "f1" && workspace_id == "ws1" && draft_session_id == "draft1"
+        ));
+    }
+
+    #[test]
+    fn return_to_route_only_accepts_safe_internal_paths() {
+        assert!(matches!(
+            return_to_route(Some("/factories/f1")),
+            Some(Route::FactoryHome { .. })
+        ));
+        assert_eq!(return_to_route(Some("/")), Some(Route::Home {}));
+        assert_eq!(return_to_route(None), None);
+        assert_eq!(return_to_route(Some("")), None);
+        assert_eq!(return_to_route(Some("https://evil.example")), None);
+        assert_eq!(return_to_route(Some("//evil.example")), None);
+        assert_eq!(return_to_route(Some("/\\evil.example")), None);
+        assert_eq!(return_to_route(Some("/nowhere/at/all")), None);
+    }
+}

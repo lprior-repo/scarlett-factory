@@ -4,8 +4,9 @@ use gloo_net::http::Request;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ErrorNotice, Route,
     api::{self, ApiError},
+    routes::Route,
+    shell::ErrorNotice,
 };
 
 mod connections;

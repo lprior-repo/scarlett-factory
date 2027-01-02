@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use serde::Deserialize;
 
-use crate::{ErrorNotice, api};
+use crate::{api, shell::ErrorNotice};
 
 #[derive(Deserialize)]
 struct Workspace {
