@@ -355,6 +355,9 @@ fn McpToolDrawer(
         }
     };
     rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Tool details", tabindex: "0",
+        onmounted: move |event| async move {
+            let _ = event.data().set_focus(true).await;
+        },
         onkeydown: move |event: Event<KeyboardData>| match event.key() {
             Key::Escape => { event.prevent_default(); close.call(()); }
             Key::PageDown => { event.prevent_default(); onpage.call(1); }

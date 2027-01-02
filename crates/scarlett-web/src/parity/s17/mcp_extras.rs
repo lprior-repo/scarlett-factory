@@ -176,6 +176,9 @@ fn McpEventDrawer(
     let connecting = matches!(&current_feed, FeedState::Ready(feed) if feed.connecting);
     let busy = matches!(&current_feed, FeedState::Ready(feed) if feed.listening || feed.connecting || feed.polling);
     rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Event details", tabindex: "0",
+        onmounted: move |event| async move {
+            let _ = event.data().set_focus(true).await;
+        },
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape {
             event.prevent_default();
             generation += 1;
@@ -663,6 +666,9 @@ fn McpTaskDrawer(
     let loaded = task.read().clone();
     let close = onclose.clone();
     rsx! { aside { class: "parity-drawer", role: "dialog", aria_label: "Task details", tabindex: "0",
+        onmounted: move |event| async move {
+            let _ = event.data().set_focus(true).await;
+        },
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Escape {
             event.prevent_default();
             close.call(String::new());

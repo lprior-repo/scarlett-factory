@@ -463,7 +463,7 @@ pub fn focus(id: &str) {
     #[cfg(target_arch = "wasm32")]
     {
         let script = format!(
-            "const e=document.getElementById({});if(e){{e.focus();if(e.select)e.select()}};true",
+            "const e=document.getElementById({});if(e){{e.focus();if(e.select)e.select()}}return true",
             serde_json::to_string(id).unwrap_or_default()
         );
         spawn(async move {
