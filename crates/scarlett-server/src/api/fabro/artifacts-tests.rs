@@ -543,6 +543,11 @@ async fn blob_round_trip_accepts_uppercase_hash_and_validates_input() {
     let (status, headers, bytes) = body_bytes(response).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        format!("attachment; filename=\"{HELLO_HASH}\"")
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
     assert_eq!(bytes, b"hello");
     let response = fixture
         .request(
@@ -674,6 +679,26 @@ async fn stage_download_validates_paths_and_uses_capture_source() {
             size: 7,
             source: CaptureSource::Blob,
         });
+    fixture
+        .runs
+        .projections
+        .lock()
+        .unwrap()
+        .get_mut(RUN)
+        .unwrap()
+        .captures
+        .push(Capture {
+            stage_id: StageId::parse("verify@1").unwrap(),
+            retry: 1,
+            relative_path: "src/lib\".rs".to_string(),
+            hash: fixture
+                .store
+                .write_blob(&caller(), run(), b"quoted")
+                .await
+                .unwrap(),
+            size: 6,
+            source: CaptureSource::Blob,
+        });
     fixture.put_historical("verify@1", 1, "src/lib.rs", b"shadow");
     let response = fixture
         .request(
@@ -683,7 +708,32 @@ async fn stage_download_validates_paths_and_uses_capture_source() {
             Body::empty(),
         )
         .await;
-    assert_eq!(body_bytes(response).await.2, b"capture");
+    let (status, headers, bytes) = body_bytes(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, b"capture");
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"lib.rs\""
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+    let response = fixture
+        .request(
+            Method::GET,
+            &format!(
+                "/runs/{RUN}/stages/verify@1/artifacts/download?filename=src/lib%22.rs&retry=1"
+            ),
+            Some("user"),
+            Body::empty(),
+        )
+        .await;
+    let (status, headers, bytes) = body_bytes(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, b"quoted");
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"lib_.rs\""
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
     let response = fixture
         .request(
             Method::GET,

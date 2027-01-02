@@ -244,25 +244,43 @@ async fn read_blob(
     if !valid_hash(&hash) {
         return Err(ArtifactError::bad_request("Invalid blob hash."));
     }
+    let hash = hash.to_ascii_lowercase();
     let caller = authenticated(principal, scope, run_id, Access::WorkerOrUser)?;
     state.runs.projection(caller.clone(), run_id).await?;
-    match state
-        .store
-        .read_blob(&caller, run_id, &hash.to_ascii_lowercase())
-        .await?
-    {
-        Some(bytes) => Ok(octet_stream(bytes)),
+    match state.store.read_blob(&caller, run_id, &hash).await? {
+        Some(bytes) => attachment(bytes, &hash),
         None => Err(ArtifactError::not_found("Blob not found.")),
     }
 }
 
-fn octet_stream(bytes: Vec<u8>) -> Response {
-    (
+fn attachment(bytes: Vec<u8>, path: &str) -> Result<Response, ArtifactError> {
+    let basename = path.rsplit('/').next().unwrap_or(path);
+    let filename: String = basename
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut response = (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/octet-stream")],
         bytes,
     )
-        .into_response()
+        .into_response();
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+            .map_err(|_| ArtifactError::internal("Artifact download could not be prepared."))?,
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    Ok(response)
 }
 
 async fn list_run_artifacts(
@@ -509,7 +527,8 @@ async fn stage_artifact(
     };
     let bytes = read_artifact(&state.store, &caller, run_id, &artifact).await?;
     bytes
-        .map(octet_stream)
+        .map(|bytes| attachment(bytes, &relative_path))
+        .transpose()?
         .ok_or_else(|| ArtifactError::not_found("Artifact not found."))
 }
 
