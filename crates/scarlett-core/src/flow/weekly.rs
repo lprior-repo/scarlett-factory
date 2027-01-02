@@ -1,4 +1,4 @@
-use super::{Board, Card, PhaseKind, PreparedFlow, Run, RunEnd, active_time};
+use super::{Board, Card, PhaseKind, PreparedFlow, Resolved, Run, RunEnd, active_time};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -17,16 +17,7 @@ pub fn waits(
     from: i64,
     to: i64,
 ) -> (Vec<Wait>, usize) {
-    let mut by_card = BTreeMap::<&str, Vec<&Run>>::new();
-    let mut lost_at = BTreeMap::new();
-    for run in runs.iter().filter(|run| run.started_ms < to) {
-        if run.end == RunEnd::Lost {
-            let cutoff = lost_at.entry(run.card_id.as_str()).or_insert(to);
-            *cutoff = (*cutoff).min(run.started_ms);
-        } else if !matches!(run.end, RunEnd::At { ended_ms, .. } if ended_ms <= from) {
-            by_card.entry(&run.card_id).or_default().push(run);
-        }
-    }
+    let (by_card, lost_at) = index_runs(runs, from, to);
     let prepared = PreparedFlow::new(boards, cards, runs);
     let mut totals = BTreeMap::<(&str, &str), i64>::new();
     let mut excluded = 0;
@@ -38,41 +29,14 @@ pub fn waits(
             Some(runs) => runs.as_slice(),
             None => &[],
         };
-        let mut covered = BTreeMap::new();
         let cutoff = match lost_at.get(card.id.as_str()) {
             Some(cutoff) => *cutoff,
             None => to,
         };
-        let mut incomplete = false;
-        for stay in prepared.resolve_card(card_index, to) {
-            let Some(phase) = board.phases.get(stay.phase) else {
-                continue;
-            };
-            let start = stay
-                .start
-                .max(from)
-                .max(*covered.entry(stay.phase).or_insert(from));
-            let end = stay.end.min(to);
-            if start >= end || phase.kind == PhaseKind::Terminal {
-                continue;
-            }
-            incomplete |= end > cutoff;
-            let end = end.min(cutoff);
-            if start >= end {
-                continue;
-            }
-            covered.insert(stay.phase, end);
-            let active = match active_time(runs, start, end) {
-                Some(active) => active,
-                None => 0,
-            };
-            let idle = end.saturating_sub(start).saturating_sub(active);
-            if idle > 0 {
-                let entry = totals.entry((&board.key, &phase.key)).or_default();
-                *entry = entry.saturating_add(idle);
-            }
+        let stays = prepared.resolve_card(card_index, to);
+        if accumulate_card(board, &stays, runs, from, to, cutoff, &mut totals) {
+            excluded += 1;
         }
-        excluded += usize::from(incomplete);
     }
     let mut waits: Vec<_> = totals
         .into_iter()
@@ -84,6 +48,66 @@ pub fn waits(
         .collect();
     waits.sort_by_key(|wait| std::cmp::Reverse(wait.wait_ms));
     (waits, excluded)
+}
+
+fn index_runs<'a>(
+    runs: &'a [Run],
+    from: i64,
+    to: i64,
+) -> (BTreeMap<&'a str, Vec<&'a Run>>, BTreeMap<&'a str, i64>) {
+    let mut by_card = BTreeMap::<&str, Vec<&Run>>::new();
+    let mut lost_at = BTreeMap::new();
+    for run in runs.iter().filter(|run| run.started_ms < to) {
+        if run.end == RunEnd::Lost {
+            let cutoff = lost_at.entry(run.card_id.as_str()).or_insert(to);
+            *cutoff = (*cutoff).min(run.started_ms);
+        } else if !matches!(run.end, RunEnd::At { ended_ms, .. } if ended_ms <= from) {
+            by_card.entry(&run.card_id).or_default().push(run);
+        }
+    }
+    (by_card, lost_at)
+}
+
+fn accumulate_card<'a>(
+    board: &'a Board,
+    stays: &[Resolved],
+    runs: &[&Run],
+    from: i64,
+    to: i64,
+    cutoff: i64,
+    totals: &mut BTreeMap<(&'a str, &'a str), i64>,
+) -> bool {
+    let mut covered = BTreeMap::new();
+    let mut incomplete = false;
+    for stay in stays {
+        let Some(phase) = board.phases.get(stay.phase) else {
+            continue;
+        };
+        let start = stay
+            .start
+            .max(from)
+            .max(*covered.entry(stay.phase).or_insert(from));
+        let end = stay.end.min(to);
+        if start >= end || phase.kind == PhaseKind::Terminal {
+            continue;
+        }
+        incomplete |= end > cutoff;
+        let end = end.min(cutoff);
+        if start >= end {
+            continue;
+        }
+        covered.insert(stay.phase, end);
+        let active = match active_time(runs, start, end) {
+            Some(active) => active,
+            None => 0,
+        };
+        let idle = end.saturating_sub(start).saturating_sub(active);
+        if idle > 0 {
+            let entry = totals.entry((&board.key, &phase.key)).or_default();
+            *entry = entry.saturating_add(idle);
+        }
+    }
+    incomplete
 }
 
 #[cfg(test)]
