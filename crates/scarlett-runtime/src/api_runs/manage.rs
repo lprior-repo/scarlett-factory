@@ -259,6 +259,15 @@ pub trait DeleteHook: Send + Sync {
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), ApiRunError>> + Send + 'a>>;
 }
 
+pub trait DeleteHook: Send + Sync {
+    fn before_commit<'a>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'_, sqlx::Postgres>,
+        scope: &'a Scope,
+        run: Uuid,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), ApiRunError>> + Send + 'a>>;
+}
+
 pub async fn delete(
     pool: &PgPool,
     scope: &Scope,
