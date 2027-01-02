@@ -5,7 +5,7 @@ use crate::{
     board::BoardScreen,
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
-    fleet, intake, knowledge, overview,
+    fleet, intake, knowledge, overview, parity,
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
@@ -484,6 +484,76 @@ pub(crate) fn SettingsEnvironment(project_id: String) -> Element {
 }
 
 #[component]
+pub(crate) fn SettingsEnvironmentsNew(project_id: String, provider: Option<String>) -> Element {
+    rsx! { crate::parity::s10::EnvironmentNewScreen {
+        key: "{project_id}/environments/new/{provider:?}",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        provider,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsEnvironmentsEdit(project_id: String, environment_id: String) -> Element {
+    rsx! { crate::parity::s10::EnvironmentEditScreen {
+        key: "{project_id}/environments/{environment_id}/edit",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        environment_id,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsMcpsNew(project_id: String, query: crate::routes::McpNewQuery) -> Element {
+    let transport = query.transport;
+    rsx! { crate::parity::s10::McpNewScreen {
+        key: "{project_id}/mcps/new/{transport:?}",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        transport,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsMcpsEdit(project_id: String, mcp_id: String) -> Element {
+    rsx! { crate::parity::s10::McpEditScreen {
+        key: "{project_id}/mcps/{mcp_id}/edit",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        mcp_id,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsVariablesNew(project_id: String) -> Element {
+    rsx! { crate::parity::s10::VariableNewScreen {
+        key: "{project_id}/variables/new",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsVariablesEdit(project_id: String, name: String) -> Element {
+    rsx! { crate::parity::s10::VariableEditScreen {
+        key: "{project_id}/variables/{name}/edit",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        name,
+    } }
+}
+
+#[component]
+pub(crate) fn SettingsSecretsNew(project_id: String, name: Option<String>) -> Element {
+    rsx! { crate::parity::s10::SecretNewScreen {
+        key: "{project_id}/secrets/new/{name:?}",
+        project_id: project_id.clone(),
+        client: crate::parity::s10::Client::http(project_id.clone()),
+        name,
+    } }
+}
+
+#[component]
 pub(crate) fn SettingsBoard(
     project_id: String,
     new: Option<String>,
@@ -557,6 +627,56 @@ pub(crate) fn UserSession(project_id: String, thread_id: String) -> Element {
 pub(crate) fn Card(project_id: String, work_item_id: String) -> Element {
     let child = rsx! { card_page::CardPage { key: "{project_id}/{work_item_id}", project_id: project_id.clone(), work_item_id: work_item_id.clone() } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Install() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Welcome } }
+}
+
+#[component]
+pub(crate) fn InstallWelcome() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Welcome } }
+}
+
+#[component]
+pub(crate) fn InstallServer() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Server } }
+}
+
+#[component]
+pub(crate) fn InstallObjectStore() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::ObjectStore } }
+}
+
+#[component]
+pub(crate) fn InstallSandbox() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Sandbox } }
+}
+
+#[component]
+pub(crate) fn InstallLlm() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Llm } }
+}
+
+#[component]
+pub(crate) fn InstallGithub() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Github } }
+}
+
+#[component]
+pub(crate) fn InstallGithubDone() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::GithubDone } }
+}
+
+#[component]
+pub(crate) fn InstallReview() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Review } }
+}
+
+#[component]
+pub(crate) fn InstallFinishing() -> Element {
+    rsx! { parity::s2::screens::InstallApp { screen: parity::s2::InstallScreen::Finishing } }
 }
 
 #[component]

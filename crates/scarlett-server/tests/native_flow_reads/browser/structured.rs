@@ -234,7 +234,10 @@ async fn selected_run(
     cdp::capture(browser, "selected-run", &result, "Native workflow run")
         .await
         .context("selected run: DevTools screenshot")?;
-    if report["timeline"].as_array().map_or(false, |frames| frames.len() > 10) {
+    if report["timeline"]
+        .as_array()
+        .map_or(false, |frames| frames.len() > 10)
+    {
         timeline_navigation(browser, report)
             .await
             .context("selected run: navigate committed timeline")?;
