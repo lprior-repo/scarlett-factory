@@ -91,6 +91,15 @@ pub async fn get_thread_resource(
     thread_id: &str,
     resource_id: &str,
 ) -> Result<Option<Value>, MemoryError> {
+    get_thread_resource_in(pool, scope, thread_id, resource_id).await
+}
+
+pub async fn get_thread_resource_in<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    scope: &MemoryScope,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<Option<Value>, MemoryError> {
     let statement = format!(
         r#"SELECT {THREAD_JSON} FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2 AND org_id=$3 AND project_id=$4"#
     );
@@ -99,7 +108,7 @@ pub async fn get_thread_resource(
         .bind(resource_id)
         .bind(scope.org_id())
         .bind(scope.project_id())
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await?)
 }
 

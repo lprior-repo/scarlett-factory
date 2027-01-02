@@ -24,6 +24,38 @@ pub(in crate::units) enum ClaimError {
     Database(#[from] sqlx::Error),
 }
 
+pub(in crate::units) async fn abort_approval(
+    pool: &PgPool,
+    owner: &str,
+    agent: &str,
+    run_id: Option<&str>,
+    thread_id: Option<&str>,
+    resource_id: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE public.scarlett_workflow_snapshot
+           SET snapshot=(snapshot - 'claimExpiresAt' - 'executionOwner')
+                       || '{"status":"aborted","claim":null}'::jsonb,
+               "updatedAt"=now(),"updatedAtZ"=now()
+           WHERE workflow_name=$1 AND snapshot->>'owner'=$2 AND snapshot->>'agentId'=$3
+             AND snapshot->>'status' IN ('suspended','resuming','retryable')
+             AND NOT snapshot ? 'executionStarted'
+             AND ($4::text IS NULL OR run_id=$4)
+             AND ($5::text IS NULL OR COALESCE(snapshot#>>'{input,memory,thread,id}',
+                   snapshot#>>'{input,memory,thread}')=$5)
+             AND ($6::text IS NULL OR "resourceId"=$6)"#,
+    )
+    .bind(WORKFLOW)
+    .bind(owner)
+    .bind(agent)
+    .bind(run_id)
+    .bind(thread_id)
+    .bind(resource_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub(in crate::units) async fn claim(
     pool: &PgPool,
     owner: &str,
@@ -121,8 +153,9 @@ pub(super) async fn claim_for(
         if let Some((_, storage, scope, headers)) = native {
             let model = state.input["model"].as_str().ok_or(ClaimError::Conflict)?;
             reservation = Some(
-                super::super::queue::direct(
+                super::super::queue::direct_in(
                     storage,
+                    &mut tx,
                     scope,
                     agent,
                     &state.input,
@@ -287,6 +320,34 @@ pub(in crate::units) async fn mark_execution_started(
         )
     })?;
     Ok(changed)
+}
+
+pub(in crate::units) async fn renew_execution(
+    pool: &PgPool,
+    run_id: &str,
+    token: &str,
+) -> Result<(), sqlx::Error> {
+    let changed = sqlx::query(
+        r#"UPDATE public.scarlett_workflow_snapshot
+           SET snapshot=jsonb_set(snapshot,'{claimExpiresAt}',
+                 to_jsonb(floor(extract(epoch FROM clock_timestamp())*1000)::bigint+$4::bigint)),
+               "updatedAt"=now(),"updatedAtZ"=now()
+           WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3
+             AND snapshot->>'status'='resuming' AND snapshot->>'executionOwner'=$3
+             AND snapshot->>'executionStarted'='true'"#,
+    )
+    .bind(WORKFLOW)
+    .bind(run_id)
+    .bind(token)
+    .bind(LEASE_MS)
+    .execute(pool)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(sqlx::Error::Protocol(
+            "Approval execution lease is no longer owned by this run".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Returns an expired claim to its pending decision, if no tool started under it. The caller holds

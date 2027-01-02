@@ -123,12 +123,34 @@ pub(super) async fn direct(
     model: &str,
     headers: &HeaderMap,
 ) -> Result<ThreadRunGuard, Response> {
+    let mut tx = storage
+        .pool
+        .begin()
+        .await
+        .map_err(|_| memory::storage_failure(headers))?;
+    let guard = direct_in(storage, &mut tx, scope, agent, input, run_id, model, headers).await?;
+    tx.commit()
+        .await
+        .map_err(|_| memory::storage_failure(headers))?;
+    Ok(guard)
+}
+
+pub(super) async fn direct_in(
+    storage: &ProjectReads,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &MemoryScope,
+    agent: &str,
+    input: &Value,
+    run_id: &str,
+    model: &str,
+    headers: &HeaderMap,
+) -> Result<ThreadRunGuard, Response> {
     let memory = &input["memory"];
     let instance = runs::storage_instance_id(storage);
     match (memory["resource"].as_str(), memory["thread"].as_str()) {
         (Some(resource), Some(thread)) if !resource.is_empty() && !thread.is_empty() => {
-            match scarlett_runtime::pg::memory_api::get_thread_resource(
-                &storage.pool,
+            match scarlett_runtime::pg::memory_api::get_thread_resource_in(
+                &mut **tx,
                 scope,
                 thread,
                 resource,
