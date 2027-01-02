@@ -521,7 +521,6 @@ impl BackgroundTaskRunner for MemoryRunner {
                 "Background task suspension has changed since it was read".to_owned(),
             ));
         }
-        publications.push(serde_json::json!({"type":"background-task-resumed","payload":{"taskId":id,"resumeData":resume_data,"suspendedAt":token}}));
         let current = state
             .tasks
             .get_mut(&key)
@@ -532,21 +531,58 @@ impl BackgroundTaskRunner for MemoryRunner {
         current.suspend_payload = None;
         current.resume_data = Some(resume_data);
         current.resume_token = Some(token);
-        Ok(current.clone())
+        let event = task_event(current, "background-task-resumed");
+        let current = current.clone();
+        drop(state);
+        publications.push(event);
+        Ok(current)
     }
 }
 
+pub fn task_event(task: &BackgroundTask, kind: &str) -> Value {
+    let mut payload = serde_json::json!({
+        "taskId": task.id,
+        "toolName": task.tool_name,
+        "toolCallId": task.tool_call_id,
+        "agentId": task.agent_id,
+        "runId": task.run_id,
+        "threadId": task.thread_id,
+        "resourceId": task.resource_id,
+        "args": task.args,
+    });
+    match kind {
+        "background-task-running" => payload["startedAt"] = Value::from(task.started_at),
+        "background-task-resumed" => {
+            payload["resumeData"] = task.resume_data.clone().unwrap_or(Value::Null);
+            payload["suspendedAt"] = Value::from(task.resume_token.flatten());
+        }
+        "background-task-completed" => {
+            payload["result"] = task.result.clone().unwrap_or(Value::Null);
+            payload["completedAt"] = Value::from(task.completed_at);
+        }
+        "background-task-failed" => {
+            payload["error"] = task.error.clone().unwrap_or(Value::Null);
+            payload["completedAt"] = Value::from(task.completed_at);
+        }
+        "background-task-cancelled" => {
+            payload["completedAt"] = Value::from(task.completed_at);
+        }
+        "background-task-suspended" => {
+            payload["suspendPayload"] = task.suspend_payload.clone().unwrap_or(Value::Null);
+            payload["suspendedAt"] = Value::from(task.suspended_at);
+        }
+        _ => {}
+    }
+    serde_json::json!({"type":kind,"payload":payload})
+}
+
 pub fn snapshot_event(task: &BackgroundTask) -> Value {
-    let mut payload = serde_json::json!({"taskId":task.id,"toolName":task.tool_name,"toolCallId":task.tool_call_id,"agentId":task.agent_id,"runId":task.run_id,"args":task.args});
     let kind = if task.status == BackgroundStatus::Suspended {
-        payload["suspendPayload"] = task.suspend_payload.clone().unwrap_or(Value::Null);
-        payload["suspendedAt"] = Value::from(task.suspended_at);
         "background-task-suspended"
     } else {
-        payload["startedAt"] = Value::from(task.started_at);
         "background-task-running"
     };
-    serde_json::json!({"type":kind,"payload":payload})
+    task_event(task, kind)
 }
 
 #[derive(Clone)]

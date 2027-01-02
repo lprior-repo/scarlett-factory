@@ -196,9 +196,10 @@ async fn resume_is_scoped_and_only_once() {
         ("org".to_owned(), scope(1).project, "task".to_owned()),
         suspended_task("task", scope(1).project, None),
     );
+    let runner = MemoryRunner::new(store.clone(), 50);
     let service = BackgroundTaskService::new(
         Arc::new(store.clone()),
-        Arc::new(MemoryRunner::new(store.clone(), 50)),
+        Arc::new(runner.clone()),
         Arc::new(MemoryEvents::default()),
     );
     let resumed = service
@@ -217,6 +218,17 @@ async fn resume_is_scoped_and_only_once() {
         resumed.resume_data,
         Some(serde_json::json!({"approve":true}))
     );
+    let publication = &runner.publications.lock().unwrap()[0];
+    assert_eq!(publication["type"], "background-task-resumed");
+    assert_eq!(publication["payload"]["taskId"], "task");
+    assert_eq!(publication["payload"]["agentId"], resumed.agent_id);
+    assert_eq!(publication["payload"]["runId"], resumed.run_id);
+    assert_eq!(publication["payload"]["resourceId"], resumed.resource_id);
+    assert_eq!(
+        publication["payload"]["resumeData"],
+        serde_json::json!({"approve":true})
+    );
+    assert_eq!(publication["payload"]["suspendedAt"], 2);
     let error = service
         .resume(&principal(), &scope(1), "task", serde_json::json!({}), None)
         .await

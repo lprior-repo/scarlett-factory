@@ -3,6 +3,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 
 use crate::domain::*;
+use crate::memory::snapshot_event;
 use crate::ports::*;
 
 const SCHEDULE_COLUMNS: &str = "id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at";
@@ -796,19 +797,9 @@ impl BackgroundTaskStore for PostgresStore {
             .fetch_all(&self.pool)
             .await
             .map_err(internal)?;
-        rows.iter().map(|row| {
-            let task = task_row(row)?;
-            let mut payload = json!({"taskId":task.id,"toolName":task.tool_name,"toolCallId":task.tool_call_id,"agentId":task.agent_id,"runId":task.run_id,"args":task.args});
-            let kind = if task.status == BackgroundStatus::Suspended {
-                payload["suspendPayload"] = task.suspend_payload.unwrap_or(Value::Null);
-                payload["suspendedAt"] = json!(task.suspended_at);
-                "background-task-suspended"
-            } else {
-                payload["startedAt"] = json!(task.started_at);
-                "background-task-running"
-            };
-            Ok(json!({"type":kind,"payload":payload}))
-        }).collect()
+        rows.iter()
+            .map(|row| task_row(row).map(|task| snapshot_event(&task)))
+            .collect()
     }
 }
 
@@ -883,17 +874,9 @@ impl BackgroundTaskRunner for PostgresTaskRunner {
             ));
         }
         let metadata = resume_metadata(row.try_get("metadata").map_err(internal)?, token)?;
-        let channel = format!("scarlett:background-tasks:{}:{}", scope.org, scope.project);
-        let notification = json!({"type":"background-task-resumed","payload":{"taskId":id,"resumeData":resume_data,"suspendedAt":token}}).to_string();
         let row = sqlx::query(&format!("UPDATE public.scarlett_background_tasks SET status = 'running', \"startedAt\" = now(), \"startedAtZ\" = now(), \"suspendedAt\" = NULL, \"suspendedAtZ\" = NULL, suspend_payload = NULL, resume_data = $4, metadata = $5 WHERE org_id = $1 AND project_id = $2 AND id = $3 RETURNING {TASK_COLUMNS}"))
             .bind(&scope.org).bind(scope.project).bind(physical_id(scope, id)).bind(&resume_data).bind(metadata)
             .fetch_one(&mut *tx).await.map_err(internal)?;
-        sqlx::query("SELECT pg_notify($1, $2)")
-            .bind(channel)
-            .bind(notification)
-            .execute(&mut *tx)
-            .await
-            .map_err(internal)?;
         let task = task_row(&row)?;
         tx.commit().await.map_err(internal)?;
         Ok(task)
