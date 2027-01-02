@@ -143,6 +143,39 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn performance_query_indexes_are_installed_idempotently() -> Result<(), Box<dyn Error>> {
+    let Some(lab) = Lab::open("performance_query_indexes").await? else {
+        return Ok(());
+    };
+    sqlx::raw_sql(include_str!(
+        "../../../../../migrations/0465-performance-queries.sql"
+    ))
+    .execute(&lab.pool)
+    .await?;
+    let expected = [
+        "factory_open_runs_org_project_open_idx",
+        "factory_project_repositories_id_text_idx",
+        "factory_project_source_control_connections_id_text_idx",
+        "factory_projects_org_updated_id_idx",
+        "factory_work_items_id_text_idx",
+        "scarlett_api_run_alias_run_alias",
+        "scarlett_messages_physical_order_idx",
+        "source_control_sessions_org_project_idx",
+    ];
+    let mut actual: Vec<String> = sqlx::query_scalar(
+        "SELECT indexname FROM pg_indexes \
+         WHERE schemaname = 'public' AND indexname = ANY($1) ORDER BY indexname",
+    )
+    .bind(expected)
+    .fetch_all(&lab.pool)
+    .await?;
+    actual.sort();
+    assert_eq!(actual, expected);
+    lab.finish().await
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(), Box<dyn Error>> {
     let Ok(database_url) = std::env::var("DATABASE_URL") else {
         eprintln!(

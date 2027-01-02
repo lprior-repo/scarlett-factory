@@ -12,6 +12,7 @@ mod factory_dispatch_loop;
 mod factory_schema;
 mod formal_invariants;
 mod funded_controller_spend;
+mod memory_api_batching;
 mod memory_settings;
 mod notification_receipt;
 mod om_lifecycle;
