@@ -46,6 +46,7 @@ struct SkillForm {
     description: String,
     instructions: String,
     visibility: String,
+    files: Option<Vec<SkillFile>>,
 }
 
 impl SkillForm {
@@ -55,18 +56,53 @@ impl SkillForm {
             description: skill.description.clone(),
             instructions: skill.instructions.clone(),
             visibility: skill.visibility.clone().unwrap_or_else(|| "private".into()),
+            files: Some(skill.files.clone()),
         }
     }
 
-    fn update(&self) -> UpdateSkillInput {
-        UpdateSkillInput {
+    fn update(&self) -> Option<UpdateSkillInput> {
+        let files = self.files.as_deref()?;
+        Some(UpdateSkillInput {
             name: Some(self.name.clone()),
             description: Some(self.description.clone()),
             instructions: Some(self.instructions.clone()),
             visibility: Some(self.visibility.clone()),
-            files: Some(skill_structure(&self.name, &self.instructions)),
+            files: patch_skill_files(files, &self.instructions),
+        })
+    }
+}
+
+fn patch_skill_files(files: &[SkillFile], instructions: &str) -> Option<Vec<SkillFile>> {
+    let mut files = files.to_vec();
+    let mut found = false;
+    for node in &mut files {
+        found |= patch_skill_file(node, instructions);
+    }
+    found.then_some(files)
+}
+
+fn clear_pending<T>(pending: &std::rc::Rc<std::cell::RefCell<Option<(u64, T)>>>, revision: u64) {
+    let matches = pending
+        .borrow()
+        .as_ref()
+        .is_some_and(|(current, _)| *current == revision);
+    if matches {
+        *pending.borrow_mut() = None;
+    }
+}
+
+fn patch_skill_file(node: &mut SkillFile, instructions: &str) -> bool {
+    let mut found = false;
+    if node.r#type == "file" && node.name == "SKILL.md" {
+        node.content = Some(instructions.to_owned());
+        found = true;
+    }
+    if let Some(children) = node.children.as_deref_mut() {
+        for child in children {
+            found |= patch_skill_file(child, instructions);
         }
     }
+    found
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -114,27 +150,6 @@ fn skill_path(id: &str, mode: &str) -> String {
     format!("{SKILLS_PATH}/{}/{mode}", encode(id))
 }
 
-fn slugify(name: &str) -> String {
-    let mut slug = String::new();
-    let mut separator = false;
-    for character in name.trim().chars().flat_map(char::to_lowercase) {
-        if character.is_ascii_alphanumeric() {
-            if separator && !slug.is_empty() {
-                slug.push('-');
-            }
-            separator = false;
-            slug.push(character);
-        } else {
-            separator = true;
-        }
-    }
-    if slug.is_empty() {
-        "untitled".into()
-    } else {
-        slug
-    }
-}
-
 fn file(id: &str, name: &str, content: Option<String>) -> SkillFile {
     SkillFile {
         id: Some(id.into()),
@@ -153,20 +168,6 @@ fn folder(id: &str, name: &str, children: Vec<SkillFile>) -> SkillFile {
         content: None,
         children: (!children.is_empty()).then_some(children),
     }
-}
-
-fn skill_structure(name: &str, instructions: &str) -> Vec<SkillFile> {
-    vec![folder(
-        "root",
-        &slugify(name),
-        vec![
-            file("skill-md", "SKILL.md", Some(instructions.into())),
-            file("license-md", "LICENSE.md", Some(String::new())),
-            folder("references", "references", vec![]),
-            folder("scripts", "scripts", vec![]),
-            folder("assets", "assets", vec![]),
-        ],
-    )]
 }
 
 fn suggest_copy_name(source: &str, existing: &[String]) -> String {
@@ -300,20 +301,7 @@ fn apply_skill_stream(chat: &mut ChatState, events: &[super::StreamEvent]) {
 }
 
 fn message_text(message: &Value) -> String {
-    message
-        .get("content")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| {
-            message.get("parts")?.as_array().map(|parts| {
-                parts
-                    .iter()
-                    .filter_map(|part| part.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("")
-            })
-        })
-        .unwrap_or_default()
+    super::common::message_text(message)
 }
 
 fn message_role(message: &Value) -> &str {
@@ -492,76 +480,80 @@ fn SkillsList(client: BuilderClient, context: ScreenContext) -> Element {
     };
     let can_browse = access.can_write_skills && enabled_registry.is_some();
     let loaded = skills.read();
-    let body = match &*loaded {
-        None => rsx! { Loading {} },
-        Some(Err(error)) => {
-            let message = if error.status == Some(401) {
-                "Your session has expired. Sign in again.".to_owned()
-            } else if error.status == Some(403) {
-                "You do not have permission to view skills.".to_owned()
-            } else {
-                format!("Failed to load skills: {}", visible_error(error))
-            };
-            rsx! { ErrorRetry { message, on_retry: move |_| skills.restart() } }
-        }
-        Some(Ok(items)) if items.is_empty() => rsx! {
-            section { class: "builder-empty",
-                h2 { "No skills yet" }
-                p { "Create your first skill to give agents new capabilities." }
-                if access.can_write_skills {
-                    Link { to: CREATE_PATH, "New skill" }
-                    if can_browse {
-                        EnabledRegistryButton { registry, enabled_registry: enabled_registry.clone() }
+    let body = if skills.state()() == UseResourceState::Pending {
+        rsx! { Loading {} }
+    } else {
+        match &*loaded {
+            None => rsx! { Loading {} },
+            Some(Err(error)) => {
+                let message = if error.status == Some(401) {
+                    "Your session has expired. Sign in again.".to_owned()
+                } else if error.status == Some(403) {
+                    "You do not have permission to view skills.".to_owned()
+                } else {
+                    format!("Failed to load skills: {}", visible_error(error))
+                };
+                rsx! { ErrorRetry { message, on_retry: move |_| skills.restart() } }
+            }
+            Some(Ok(items)) if items.is_empty() => rsx! {
+                section { class: "builder-empty",
+                    h2 { "No skills yet" }
+                    p { "Create your first skill to give agents new capabilities." }
+                    if access.can_write_skills {
+                        Link { to: CREATE_PATH, "New skill" }
+                        if can_browse {
+                            EnabledRegistryButton { registry, enabled_registry: enabled_registry.clone() }
+                        }
                     }
                 }
-            }
-        },
-        Some(Ok(items)) => {
-            let filtered = filtered_skills(items, &search());
-            if filtered.is_empty() {
-                rsx! { section { class: "builder-empty", h2 { "No skills match your search" }, p { "Try a different name or description." } } }
-            } else {
-                rsx! {
-                    ul { class: "skill-list", aria_label: "Skills",
-                        for skill in filtered {
-                            li { key: "{skill.id}", class: "skill-row",
-                                Link { to: skill_path(&skill.id, "edit"), class: "skill-row-link",
-                                    strong { "{skill.name}" }
-                                    if skill.visibility.as_deref() == Some("private") {
-                                        span { aria_label: "Private skill", title: "Only visible to you", "data-testid": "skill-builder-private-visibility-icon", "Private" }
+            },
+            Some(Ok(items)) => {
+                let filtered = filtered_skills(items, &search());
+                if filtered.is_empty() {
+                    rsx! { section { class: "builder-empty", h2 { "No skills match your search" }, p { "Try a different name or description." } } }
+                } else {
+                    rsx! {
+                        ul { class: "skill-list", aria_label: "Skills",
+                            for skill in filtered {
+                                li { key: "{skill.id}", class: "skill-row",
+                                    Link { to: skill_path(&skill.id, "edit"), class: "skill-row-link",
+                                        strong { "{skill.name}" }
+                                        if skill.visibility.as_deref() == Some("private") {
+                                            span { aria_label: "Private skill", title: "Only visible to you", "data-testid": "skill-builder-private-visibility-icon", "Private" }
+                                        }
+                                        if let Some(origin) = origin_label(&skill) {
+                                            span { "data-testid": "skill-builder-origin-badge", "{origin}" }
+                                        }
+                                        span { "{skill_description(&skill)}" }
                                     }
-                                    if let Some(origin) = origin_label(&skill) {
-                                        span { "data-testid": "skill-builder-origin-badge", "{origin}" }
-                                    }
-                                    span { "{skill_description(&skill)}" }
-                                }
-                                if access.can_use_favorites && can_use_favorites(&access) {
-                                    if access.auth_enabled && !access.authenticated {
-                                        span { role: "status", "Sign in to star this skill" }
-                                    } else {
-                                        button {
-                                            r#type: "button",
-                                            aria_label: if skill.is_favorited { "Unstar skill" } else { "Star skill" },
-                                            aria_pressed: skill.is_favorited.to_string(),
-                                            onclick: {
-                                                let client = client.clone();
-                                                let id = skill.id.clone();
-                                                let next = !skill.is_favorited;
-                                                move |_| {
-                                                    favorite_error.set(None);
+                                    if access.can_use_favorites && can_use_favorites(&access) {
+                                        if access.auth_enabled && !access.authenticated {
+                                            span { role: "status", "Sign in to star this skill" }
+                                        } else {
+                                            button {
+                                                r#type: "button",
+                                                aria_label: if skill.is_favorited { "Unstar skill" } else { "Star skill" },
+                                                aria_pressed: skill.is_favorited.to_string(),
+                                                onclick: {
                                                     let client = client.clone();
-                                                    let id = id.clone();
-                                                    spawn(async move {
-                                                        match client.set_skill_favorite(&id, next).await {
-                                                            Ok(_) => skills.restart(),
-                                                            Err(error) => favorite_error.set(Some(visible_error(&error))),
-                                                        }
-                                                    });
-                                                }
-                                            },
-                                            if skill.is_favorited { "Unstar" } else { "Star" }
-                                            " "
-                                            span { "{skill.favorite_count.unwrap_or(0)}" }
+                                                    let id = skill.id.clone();
+                                                    let next = !skill.is_favorited;
+                                                    move |_| {
+                                                        favorite_error.set(None);
+                                                        let client = client.clone();
+                                                        let id = id.clone();
+                                                        spawn(async move {
+                                                            match client.set_skill_favorite(&id, next).await {
+                                                                Ok(_) => skills.restart(),
+                                                                Err(error) => favorite_error.set(Some(visible_error(&error))),
+                                                            }
+                                                        });
+                                                    }
+                                                },
+                                                if skill.is_favorited { "Unstar" } else { "Star" }
+                                                " "
+                                                span { "{skill.favorite_count.unwrap_or(0)}" }
+                                            }
                                         }
                                     }
                                 }
@@ -572,7 +564,8 @@ fn SkillsList(client: BuilderClient, context: ScreenContext) -> Element {
             }
         }
     };
-    let has_skills = matches!(&*skills.read(), Some(Ok(items)) if !items.is_empty());
+    let has_skills = skills.state()() != UseResourceState::Pending
+        && matches!(&*skills.read(), Some(Ok(items)) if !items.is_empty());
     rsx! {
         main { class: "skills-page",
             header {
@@ -739,7 +732,12 @@ fn CreateSkill(client: BuilderClient, context: ScreenContext) -> Element {
 }
 
 pub fn edit_skill(client: BuilderClient, context: ScreenContext) -> Element {
-    rsx! { EditSkill { client, context } }
+    let key = context.id.clone().unwrap_or_default();
+    rsx! {
+        for id in [key] {
+            EditSkill { key: "{id}", client, context }
+        }
+    }
 }
 
 #[component]
@@ -793,6 +791,9 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
     let autosave_client = client.clone();
     let autosave_id = id.clone();
     let autosave_project = client.project_id().to_owned();
+    let pending_save =
+        use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<(u64, UpdateSkillInput)>)));
+    let autosave_pending = pending_save.clone();
     let selected_project = try_consume_context::<crate::parity::SelectedProject>();
     use_effect(move || {
         let current = revision();
@@ -801,9 +802,18 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
             return;
         }
         let snapshot = form();
+        let Some(input) = snapshot.update() else {
+            save_state.set(SaveState::Failed);
+            save_error.set(Some(
+                "Skill files are not loaded. Reload before saving.".into(),
+            ));
+            return;
+        };
         let client = autosave_client.clone();
         let id = autosave_id.clone();
         let project_id = autosave_project.clone();
+        let pending = autosave_pending.clone();
+        *pending.borrow_mut() = Some((current, input.clone()));
         spawn(async move {
             save_state.set(SaveState::Saving);
             save_error.set(None);
@@ -813,8 +823,9 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
             {
                 return;
             }
-            match client.update_skill(&id, snapshot.update()).await {
+            match client.update_skill(&id, input).await {
                 Ok(_) if *revision.peek() == current => {
+                    clear_pending(&pending, current);
                     save_state.set(SaveState::Saved);
                     saved_revision += 1;
                 }
@@ -826,6 +837,21 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
                 Err(_) => {}
             }
         });
+    });
+
+    use_drop({
+        let client = client.clone();
+        let id = id.clone();
+        let pending = pending_save.clone();
+        move || {
+            if let Some((_, input)) = pending.borrow_mut().take() {
+                dioxus::core::spawn_forever(async move {
+                    if let Err(error) = client.update_skill(&id, input).await {
+                        tracing::warn!(?error, "Could not save skill edits on leave");
+                    }
+                });
+            }
+        }
     });
 
     use_effect(move || {
@@ -943,18 +969,30 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
         send.call(message);
     });
 
+    let save_pending = pending_save.clone();
     let save = use_callback({
         let client = client.clone();
         let id = id.clone();
         move |()| {
             let snapshot = form.peek().clone();
+            let Some(input) = snapshot.update() else {
+                save_state.set(SaveState::Failed);
+                save_error.set(Some(
+                    "Skill files are not loaded. Reload before saving.".into(),
+                ));
+                return;
+            };
+            let current = revision.peek();
             save_state.set(SaveState::Saving);
             save_error.set(None);
             let client = client.clone();
             let id = id.clone();
+            let pending = save_pending.clone();
+            *pending.borrow_mut() = Some((current, input.clone()));
             spawn(async move {
-                match client.update_skill(&id, snapshot.update()).await {
+                match client.update_skill(&id, input).await {
                     Ok(_) => {
+                        clear_pending(&pending, current);
                         save_state.set(SaveState::Saved);
                         saved_revision += 1;
                     }
@@ -993,6 +1031,10 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
             });
         }
     });
+
+    if loaded.state()() == UseResourceState::Pending {
+        return rsx! { main { Loading {} } };
+    }
 
     match &*loaded.read() {
         None => return rsx! { main { Loading {} } },
@@ -1137,9 +1179,17 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
                 }
             }
             if delete_open() {
-                div { class: "dialog-backdrop", role: "presentation",
-                    section { role: "alertdialog", aria_modal: "true", aria_label: "Delete skill", "data-testid": "skill-builder-delete-skill-dialog",
-                        h2 { "Delete skill?" }
+                crate::ui::Dialog {
+                    title: "Delete skill?".to_owned(),
+                    alert: true,
+                    dismissible: !deleting(),
+                    on_close: move |()| {
+                        if !deleting() {
+                            delete_open.set(false);
+                            action_error.set(None);
+                        }
+                    },
+                    div { "data-testid": "skill-builder-delete-skill-dialog",
                         p { "This permanently deletes \"{current_form.name}\" and removes its conversation history. This cannot be undone." }
                         if let Some(message) = action_error() {
                             ErrorRetry { message, on_retry: EventHandler::new(move |_| delete.call(())) }
@@ -1150,9 +1200,17 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
                 }
             }
             if visibility_open() {
-                div { class: "dialog-backdrop", role: "presentation",
-                    section { role: "alertdialog", aria_modal: "true", aria_label: "Change skill visibility", "data-testid": "skill-builder-visibility-dialog",
-                        h2 { "Change visibility?" }
+                crate::ui::Dialog {
+                    title: "Change visibility?".to_owned(),
+                    alert: true,
+                    dismissible: !visibility_pending(),
+                    on_close: move |()| {
+                        if !visibility_pending() {
+                            visibility_open.set(false);
+                            action_error.set(None);
+                        }
+                    },
+                    div { "data-testid": "skill-builder-visibility-dialog",
                         p { "Make this skill {visibility_next}?" }
                         if let Some(message) = action_error() {
                             ErrorRetry { message, on_retry: EventHandler::new(move |_| change_visibility.call(())) }
@@ -1167,7 +1225,12 @@ fn EditSkill(client: BuilderClient, context: ScreenContext) -> Element {
 }
 
 pub fn view_skill(client: BuilderClient, context: ScreenContext) -> Element {
-    rsx! { ViewSkill { client, context } }
+    let key = context.id.clone().unwrap_or_default();
+    rsx! {
+        for id in [key] {
+            ViewSkill { key: "{id}", client, context }
+        }
+    }
 }
 
 #[component]
@@ -1206,6 +1269,10 @@ fn ViewSkill(client: BuilderClient, context: ScreenContext) -> Element {
     let mut copying = use_signal(|| false);
     let mut copy_error = use_signal(|| None::<String>);
     let mut favorite_error = use_signal(|| None::<String>);
+
+    if loaded.state()() == UseResourceState::Pending {
+        return rsx! { main { Loading {} } };
+    }
 
     let skill = match &*loaded.read() {
         None => return rsx! { main { Loading {} } },
@@ -1338,9 +1405,16 @@ fn ViewSkill(client: BuilderClient, context: ScreenContext) -> Element {
                 ErrorRetry { message: "Failed to check existing skill names.".to_owned(), on_retry: move |_| own_skills.restart() }
             }
             if copy_open() {
-                div { class: "dialog-backdrop", role: "presentation",
-                    section { role: "dialog", aria_modal: "true", aria_label: "Copy {skill.name}",
-                        h2 { "Copy \"{skill.name}\"" }
+                crate::ui::Dialog {
+                    title: format!("Copy \"{}\"", skill.name),
+                    dismissible: !copying(),
+                    on_close: move |()| {
+                        if !copying() {
+                            copy_open.set(false);
+                            copy_error.set(None);
+                        }
+                    },
+                    div { "data-testid": "copy-skill-dialog",
                         p { "Creates a private copy in your skills that you can edit. The original stays untouched." }
                         label { r#for: "copy-skill-name", "New skill name" }
                         input {
@@ -1458,33 +1532,62 @@ mod tests {
     }
 
     #[test]
-    fn autosave_payload_contains_form_and_file_tree() {
+    fn saving_preserves_every_file_except_skill_markdown() {
+        let license = file("license-md", "LICENSE.md", Some("MIT license text".into()));
+        let reference = file("guide-md", "guide.md", Some("Reference bytes".into()));
+        let script = file("run-sh", "run.sh", Some("#!/bin/sh\necho ok\n".into()));
+        let files = vec![folder(
+            "root",
+            "my-helper",
+            vec![
+                file("skill-md", "SKILL.md", Some("Old instructions".into())),
+                license.clone(),
+                folder("references", "references", vec![reference.clone()]),
+                folder("scripts", "scripts", vec![script.clone()]),
+            ],
+        )];
         let form = SkillForm {
-            name: "My Helper".into(),
+            name: "Renamed helper".into(),
             description: "Helps".into(),
-            instructions: "# Purpose\nHelp".into(),
+            instructions: "# Purpose\nNew help".into(),
             visibility: "public".into(),
+            files: Some(files),
         };
-        let body = serde_json::to_value(form.update()).unwrap();
-        assert_eq!(body["name"], "My Helper");
+        let body = serde_json::to_value(form.update().unwrap()).unwrap();
+        assert_eq!(body["name"], "Renamed helper");
         assert_eq!(body["description"], "Helps");
-        assert_eq!(body["instructions"], "# Purpose\nHelp");
+        assert_eq!(body["instructions"], "# Purpose\nNew help");
         assert_eq!(body["visibility"], "public");
         assert!(body.get("id").is_none());
-        assert_eq!(body["files"][0]["name"], "my-helper");
-        assert_eq!(body["files"][0]["children"][0]["name"], "SKILL.md");
+        let root = &body["files"][0];
+        assert_eq!(root["name"], "my-helper");
+        assert_eq!(root["children"][0]["name"], "SKILL.md");
+        assert_eq!(root["children"][0]["content"], "# Purpose\nNew help");
+        assert_eq!(root["children"][1], serde_json::to_value(&license).unwrap());
         assert_eq!(
-            body["files"][0]["children"][0]["content"],
-            "# Purpose\nHelp"
+            root["children"][2]["children"][0],
+            serde_json::to_value(&reference).unwrap()
         );
-        assert_eq!(body["files"][0]["children"][1]["name"], "LICENSE.md");
+        assert_eq!(
+            root["children"][3]["children"][0],
+            serde_json::to_value(&script).unwrap()
+        );
     }
 
     #[test]
-    fn slugs_are_stable_and_nonempty() {
-        assert_eq!(slugify("  Hello, World!  "), "hello-world");
-        assert_eq!(slugify("---"), "untitled");
-        assert_eq!(slugify("Already-Slugged"), "already-slugged");
+    fn saving_is_impossible_before_the_file_tree_loads() {
+        assert!(SkillForm::default().update().is_none());
+    }
+
+    #[test]
+    fn a_tree_without_skill_markdown_is_left_untouched() {
+        let form = SkillForm {
+            name: "Helper".into(),
+            files: Some(vec![file("license-md", "LICENSE.md", Some("MIT".into()))]),
+            ..Default::default()
+        };
+        let body = serde_json::to_value(form.update().unwrap()).unwrap();
+        assert!(body.get("files").is_none());
     }
 
     #[test]
@@ -1758,14 +1861,11 @@ fn RegistryDialog(
         }
     });
     rsx! {
-        div { class: "dialog-backdrop", role: "presentation",
-            section { role: "dialog", aria_modal: "true", aria_label: "Browse {registry.label}", "data-testid": "builder-add-skill-dialog",
-                onkeydown: move |event: Event<KeyboardData>| {
-                    if event.key().to_string() == "Escape" && !installing() {
-                        on_close.call(());
-                    }
-                },
-                h2 { "Browse {registry.label}" }
+        crate::ui::Dialog {
+            title: format!("Browse {}", registry.label),
+            dismissible: !installing(),
+            on_close: on_close.clone(),
+            div { "data-testid": "builder-add-skill-dialog",
                 p { "Find a public skill from {registry.label} and import it into your Builder skill library." }
                 label { r#for: "registry-skill-search", "Search {registry.label}" }
                 input {
@@ -1797,8 +1897,8 @@ fn RegistryDialog(
                             p { if searching { "No skills found" } else { "No skills available" } }
                         }
                         ul {
-                            for skill in displayed {
-                                li { key: "{skill.id}",
+                            for (index, skill) in displayed.into_iter().enumerate() {
+                                li { key: "{index}-{skill.id}",
                                     button {
                                         r#type: "button",
                                         aria_pressed: selected_skill.as_ref().is_some_and(|selected| selected.id == skill.id).to_string(),

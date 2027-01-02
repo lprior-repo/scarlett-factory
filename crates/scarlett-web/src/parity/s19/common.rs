@@ -10,6 +10,7 @@ pub const MAX_STREAM_EVENTS: usize = 65_536;
 pub const IDLE_TIMEOUT_MS: u64 = 60_000;
 pub const HEARTBEAT_COMMENT: &str = "heartbeat";
 const MAX_RECONNECT_ATTEMPTS: u32 = 8;
+const RECONNECT_RESET_MS: u64 = 30_000;
 
 pub fn parse_query(search: &str) -> BTreeMap<String, Vec<String>> {
     let mut query: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -30,22 +31,27 @@ pub enum Load<T> {
 }
 
 pub fn next_sse_frame(source: &str) -> Option<(usize, usize)> {
-    let mut search = source;
-    let mut offset = 0;
-    while !search.is_empty() {
-        if let Some(position) = search.find("\n\n") {
-            return Some((offset + position, 2));
-        }
-        if let Some(position) = search.find("\r\n\r\n") {
-            return Some((offset + position, 4));
-        }
-        if let Some(position) = search.find('\n') {
-            let rest = &search[position + 1..];
-            offset += position + 1;
-            search = rest;
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    let mut pending_break = None;
+    while index < bytes.len() {
+        let delimiter = match bytes[index] {
+            b'\r' if bytes.get(index + 1) == Some(&b'\n') => 2,
+            b'\r' | b'\n' => 1,
+            _ => 0,
+        };
+        if delimiter == 0 {
+            pending_break = None;
+            index += 1;
             continue;
         }
-        return None;
+        if let Some((start, end)) = pending_break
+            && end == index
+        {
+            return Some((start, index + delimiter - start));
+        }
+        pending_break = Some((index, index + delimiter));
+        index += delimiter;
     }
     None
 }
@@ -147,6 +153,40 @@ pub fn finish_sse(buffer: &mut String) -> Result<Vec<StreamEvent>, ClientError> 
     Ok(events)
 }
 
+pub fn message_text(message: &Value) -> String {
+    let content = message.get("content");
+    if let Some(text) = content.and_then(Value::as_str) {
+        return text.to_owned();
+    }
+    let parts = content
+        .and_then(|content| content.get("parts"))
+        .and_then(Value::as_array)
+        .or_else(|| message.get("parts").and_then(Value::as_array));
+    parts
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(|part| part.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default()
+}
+
+fn now_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now() as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0)
+    }
+}
+
 pub fn session_expired(error: &ClientError) -> bool {
     error.status == Some(401)
 }
@@ -159,35 +199,26 @@ pub fn append_assistant_text(messages: &mut Vec<Value>, id: Option<String>, text
     if text.is_empty() {
         return;
     }
-    let target = id.as_deref().and_then(|id| {
-        messages.iter().rposition(|message| {
-            message.get("role").and_then(Value::as_str) == Some("assistant")
-                && message.get("id").and_then(Value::as_str) == Some(id)
-        })
+    let appendable = messages.last().is_some_and(|message| {
+        message.get("role").and_then(Value::as_str) == Some("assistant")
+            && message.get("id").and_then(Value::as_str) == id.as_deref()
+            && message.get("content").is_some_and(Value::is_string)
     });
-    let index = target.or_else(|| {
-        messages.iter().rposition(|message| {
-            message.get("role").and_then(Value::as_str) == Some("assistant")
-                && message.get("id").is_none()
-        })
-    });
-    match index {
-        Some(index) => {
-            let previous = messages[index]
-                .get("content")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            messages[index]["content"] = Value::String(previous + text);
-        }
-        None => {
-            let mut message = serde_json::json!({"role": "assistant", "content": text});
-            if let Some(id) = id {
-                message["id"] = Value::String(id);
-            }
-            messages.push(message);
-        }
+    if appendable {
+        let index = messages.len().saturating_sub(1);
+        let previous = messages[index]
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        messages[index]["content"] = Value::String(previous + text);
+        return;
     }
+    let mut message = serde_json::json!({"role": "assistant", "content": text});
+    if let Some(id) = id {
+        message["id"] = Value::String(id);
+    }
+    messages.push(message);
 }
 
 pub fn text_delta(chunk: &Value) -> (Option<String>, &str) {
@@ -286,12 +317,15 @@ pub async fn reconnect_subscribe(
     mut on_event: impl FnMut(StreamEvent),
 ) -> Result<(), ClientError> {
     let mut attempt = 0_u32;
+    let mut finished = false;
     loop {
         input.with_initial_history = true;
+        let started = now_ms();
         let result = {
             let mut forward = |event: StreamEvent| {
-                if matches!(event, StreamEvent::Data(_)) {
-                    attempt = 0;
+                if matches!(&event, StreamEvent::Data(value) if value.get("type").and_then(Value::as_str) == Some("finish"))
+                {
+                    finished = true;
                 }
                 on_event(event);
             };
@@ -299,6 +333,12 @@ pub async fn reconnect_subscribe(
                 .subscribe_live(&agent_id, input.clone(), &mut forward)
                 .await
         };
+        if finished {
+            return Ok(());
+        }
+        if now_ms().saturating_sub(started) >= RECONNECT_RESET_MS {
+            attempt = 0;
+        }
         let error = match result {
             Ok(()) => ClientError::new(None, STREAM_ENDED),
             Err(error) if !retryable_stream_error(&error) => return Err(error),
@@ -385,6 +425,9 @@ mod tests {
     fn sse_frames_split_on_double_newlines_only() {
         assert_eq!(next_sse_frame("data: 1\ndata: 2\n\nnext"), Some((15, 2)));
         assert_eq!(next_sse_frame("data: 1\r\n\r\nnext"), Some((7, 4)));
+        assert_eq!(next_sse_frame("data: 1\r\n\nnext"), Some((7, 3)));
+        assert_eq!(next_sse_frame("data: 1\n\r\nnext"), Some((7, 3)));
+        assert_eq!(next_sse_frame("data: 1\r\rnext"), Some((7, 2)));
         assert_eq!(next_sse_frame("data: partial"), None);
         assert_eq!(next_sse_frame(""), None);
     }
@@ -469,6 +512,25 @@ mod tests {
         append_assistant_text(&mut messages, id, text);
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[2]["content"], "!");
+    }
+
+    #[test]
+    fn object_content_renders_its_text_parts() {
+        let message = serde_json::json!({
+            "role": "assistant",
+            "content": {"format": 2, "parts": [{"type": "text", "text": "Hello"}, {"type": "text", "text": " world"}]}
+        });
+        assert_eq!(message_text(&message), "Hello world");
+    }
+
+    #[test]
+    fn a_finished_reply_ends_reconnection_without_an_error() {
+        let (client, transport) = scripted(vec![Session::Events(vec![StreamEvent::Data(
+            serde_json::json!({"type": "finish"}),
+        )])]);
+        let result = subscribe(&client);
+        assert!(result.is_ok());
+        assert_eq!(transport.requests.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -572,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn heartbeats_do_not_reset_the_reconnect_budget() {
+    fn short_lived_sessions_do_not_reset_the_reconnect_budget() {
         let mut sessions = (0..MAX_RECONNECT_ATTEMPTS)
             .map(|_| {
                 Session::EventsError(
@@ -611,24 +673,53 @@ mod tests {
     }
 
     #[test]
-    fn real_data_resets_the_reconnect_budget() {
-        let mut sessions = (0..MAX_RECONNECT_ATTEMPTS)
-            .map(|_| Session::Error(ClientError::new(None, "dropped")))
+    fn data_then_eof_sessions_cannot_reconnect_forever() {
+        let sessions = (0..MAX_RECONNECT_ATTEMPTS + 2)
+            .map(|_| {
+                Session::Events(vec![StreamEvent::Data(serde_json::json!({
+                    "type": "text-delta",
+                    "payload": {"id": "stable-id", "text": "Hi"}
+                }))])
+            })
             .collect::<Vec<_>>();
-        sessions.push(Session::EventsError(
-            vec![StreamEvent::Data(
-                serde_json::json!({"type": "thread-history"}),
-            )],
-            ClientError::new(None, "dropped again"),
-        ));
-        sessions.push(Session::Error(ClientError::new(Some(400), "stop")));
         let (client, transport) = scripted(sessions);
         let result = subscribe(&client);
-        assert_eq!(result.unwrap_err().status, Some(400));
+        assert_eq!(result.unwrap_err().message, STREAM_ENDED);
         assert_eq!(
             transport.requests.lock().unwrap().len(),
-            MAX_RECONNECT_ATTEMPTS as usize + 2
+            MAX_RECONNECT_ATTEMPTS as usize + 1
         );
+    }
+
+    #[test]
+    fn a_new_run_starts_a_new_bubble_instead_of_editing_an_older_answer() {
+        let mut messages = vec![
+            serde_json::json!({"role": "user", "content": "first"}),
+            serde_json::json!({"role": "assistant", "id": "stable-id", "content": "old answer"}),
+            serde_json::json!({"role": "user", "content": "second"}),
+        ];
+        append_assistant_text(&mut messages, Some("stable-id".into()), "new");
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[1]["content"], "old answer");
+        assert_eq!(messages[3]["content"], "new");
+        append_assistant_text(&mut messages, Some("stable-id".into()), " answer");
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[3]["content"], "new answer");
+    }
+
+    #[test]
+    fn structured_assistant_content_is_never_overwritten_by_a_text_delta() {
+        let structured =
+            serde_json::json!({"format": 2, "parts": [{"type": "text", "text": "kept"}]});
+        let mut messages = vec![serde_json::json!({
+            "role": "assistant",
+            "id": "stable-id",
+            "content": structured.clone()
+        })];
+        append_assistant_text(&mut messages, Some("stable-id".into()), "delta");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["content"], structured);
+        assert_eq!(messages[1]["content"], "delta");
     }
 
     #[test]

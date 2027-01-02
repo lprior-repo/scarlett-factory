@@ -841,6 +841,24 @@ mod tests {
     }
 
     #[test]
+    fn send_uses_the_same_project_scope_as_other_api_requests() {
+        let transport = Arc::new(RecordingTransport::new(
+            serde_json::json!({"id": "agent-1"}),
+        ));
+        let client = BuilderClient::new(transport.clone(), "project-1");
+        let response: Value = block_on(client.send(RequestSpec::json(
+            "POST",
+            AGENTS,
+            serde_json::json!({"name": "Agent"}),
+        )))
+        .unwrap();
+        assert_eq!(response["id"], "agent-1");
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].project_id.as_deref(), Some("project-1"));
+    }
+
+    #[test]
     fn catalogue_keeps_the_weather_template_first() {
         let remote = Template {
             slug: "remote".into(),

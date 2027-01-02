@@ -1359,8 +1359,8 @@ fn select_project<'a>(
     selected: Option<&str>,
     requested: Option<&str>,
 ) -> Option<&'a api::Project> {
-    selected
-        .or(requested)
+    requested
+        .or(selected)
         .and_then(|id| projects.iter().find(|project| project.id == id))
 }
 
@@ -1682,10 +1682,10 @@ mod builder_project_tests {
     }
 
     #[test]
-    fn picker_selection_wins_and_missing_selection_requires_a_choice() {
+    fn url_project_wins_and_missing_selection_requires_a_choice() {
         let projects = vec![factory("alpha"), factory("beta")];
         let picked = select_project(&projects, Some("alpha"), Some("beta"));
-        assert_eq!(picked.map(|project| project.id.as_str()), Some("alpha"));
+        assert_eq!(picked.map(|project| project.id.as_str()), Some("beta"));
         let requested = select_project(&projects, None, Some("beta"));
         assert_eq!(requested.map(|project| project.id.as_str()), Some("beta"));
         let selected = select_project(&projects, Some("alpha"), None);

@@ -422,16 +422,16 @@ fn TemplatesList(client: BuilderClient, context: ScreenContext) -> Element {
                     input { id: "template-search", r#type: "search", placeholder: "Search templates", value: "{search}", oninput: move |event| search.set(event.value()) }
                     label { r#for: "template-tag", "Search by tag" }
                     select { id: "template-tag", value: "{tag}", onchange: move |event| tag.set(event.value()),
-                        option { value: "", "Any tag" }
+                        option { value: "", selected: tag().is_empty(), "Any tag" }
                         for value in tags {
-                            option { key: "{value}", value: "{value}", "{value}" }
+                            option { key: "{value}", value: "{value}", selected: tag() == value, "{value}" }
                         }
                     }
                     label { r#for: "template-provider-filter", "Search by provider" }
                     select { id: "template-provider-filter", value: "{provider}", onchange: move |event| provider.set(event.value()),
-                        option { value: "", "Any provider" }
+                        option { value: "", selected: provider().is_empty(), "Any provider" }
                         for value in providers {
-                            option { key: "{value}", value: "{value}", "{value}" }
+                            option { key: "{value}", value: "{value}", selected: provider() == value, "{value}" }
                         }
                     }
                     if filtered_active {
@@ -504,7 +504,18 @@ async fn run_snapshot(client: &BuilderClient, run_id: &str) -> Result<Value, Cli
 }
 
 pub fn template_detail(client: BuilderClient, context: ScreenContext) -> Element {
-    rsx! { TemplateDetail { client, context } }
+    let slug = context
+        .template_slug
+        .clone()
+        .or_else(|| context.id.clone())
+        .unwrap_or_default();
+    let run_id = context.first("runId").unwrap_or_default().to_owned();
+    let key = format!("{slug}/{run_id}");
+    rsx! {
+        for key in [key] {
+            TemplateDetail { key: "{key}", client, context }
+        }
+    }
 }
 
 #[component]
@@ -538,15 +549,13 @@ fn TemplateDetail(client: BuilderClient, context: ScreenContext) -> Element {
     });
 
     let env_client = client.clone();
-    let env_template = template
-        .read()
-        .as_ref()
-        .and_then(|result| result.as_ref().ok().cloned());
-    let env_retry = retry();
     let environment = use_resource(move || {
         let client = env_client.clone();
-        let template = env_template.clone();
-        let _ = env_retry;
+        let template = template
+            .read()
+            .as_ref()
+            .and_then(|result| result.as_ref().ok().cloned());
+        retry();
         async move {
             let template =
                 template.ok_or_else(|| ClientError::new(None, "Template is not loaded."))?;
@@ -557,10 +566,9 @@ fn TemplateDetail(client: BuilderClient, context: ScreenContext) -> Element {
     });
 
     let model_client = client.clone();
-    let model_retry = retry();
     let models = use_resource(move || {
         let client = model_client.clone();
-        let _ = model_retry;
+        retry();
         async move { load_models(&client).await }
     });
 
@@ -726,7 +734,7 @@ fn TemplateDetail(client: BuilderClient, context: ScreenContext) -> Element {
                         }
                     }
                     if let Some(message) = action_error() {
-                        ErrorRetry { message, on_retry: move |_| action_error.set(None) }
+                        div { class: "builder-error", role: "alert", p { "{message}" } }
                     }
                     if !current_install.busy && !current_install.success && !current_install.attempted && current_install.failure.is_none() && action_error.peek().is_none() {
                         if let Some(template) = &current_template {
@@ -867,9 +875,9 @@ fn TemplateForm(
             h2 { "Install Template" }
             label { r#for: "template-provider", "Template AI Model Provider" }
             select { id: "template-provider", value: "{selected_provider}", onchange: move |event| selected_provider.set(event.value()),
-                option { value: "", "Select" }
+                option { value: "", selected: selected_provider().is_empty(), "Select" }
                 for (value, label) in PROVIDERS {
-                    option { key: "{value}", value: "{value}", "{label}" }
+                    option { key: "{value}", value: "{value}", selected: selected_provider() == value, "{label}" }
                 }
             }
             if !selected_provider().is_empty() {
@@ -910,17 +918,17 @@ fn TemplateForm(
                         selected_model_provider.set(provider);
                         selected_model_id.set(String::new());
                     },
-                        option { value: "", "Select" }
+                        option { value: "", selected: selected_model_provider().is_empty(), "Select" }
                         for provider in providers.iter() {
-                            option { key: "{provider.id}", value: "{provider.id}", "{provider.name}" }
+                            option { key: "{provider.id}", value: "{provider.id}", selected: selected_model_provider() == provider.id, "{provider.name}" }
                         }
                     }
                     label { r#for: "template-model", "Model" }
                     select { id: "template-model", value: "{selected_model_id}", onchange: move |event| selected_model_id.set(event.value()),
-                        option { value: "", "Select" }
+                        option { value: "", selected: selected_model_id().is_empty(), "Select" }
                         for provider in providers.iter().filter(|provider| provider.id == selected_model_provider()) {
                             for model in provider.models.iter() {
-                                option { key: "{model}", value: "{model}", "{model}" }
+                                option { key: "{model}", value: "{model}", selected: selected_model_id() == *model, "{model}" }
                             }
                         }
                     }
