@@ -1069,35 +1069,8 @@ async fn execute(
             ),
             AgentProvider::Chat(_) => Vec::new(),
         };
-<<<<<<< HEAD
-        let scoring = scoring::Selection::new(
-            &input,
-            &judge,
-            Some(scope.project_id().to_string()),
-            thread_scope,
-        );
-=======
-        let mut scoring = scoring::Selection::new(&input, &judge, thread_scope);
-        if scoring
-            .as_ref()
-            .is_some_and(|selection| selection.requires_project_scope())
-        {
-            match super::parity::mastra::stored_scope::StoredScope::require(
-                &parts.extensions,
-                &headers,
-            ) {
-                Ok(scope) => {
-                    scoring = scoring
-                        .map(|selection| selection.with_project_id(scope.project_key().to_owned()));
-                }
-                Err(response) => {
-                    journal.settle("failed").await;
-                    thread_guard.finish("failed");
-                    return *response;
-                }
-            }
-        }
->>>>>>> train/ma11-exec
+        let scoring = scoring::Selection::new(&input, &judge, thread_scope)
+            .map(|selection| selection.with_project_id(scope.project_id().to_string()));
         let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {
             wire.body = state.wire.take();
             (HeaderMap::new(), state.response.take())
