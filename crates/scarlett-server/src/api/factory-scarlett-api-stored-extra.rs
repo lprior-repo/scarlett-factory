@@ -318,7 +318,7 @@ fn response_version(version: Value, optional: &[&str]) -> Value {
 
 #[path = "factory-stored-skills.rs"]
 mod skill_store;
-pub(super) use skill_store::import_registry_skill;
+pub(super) use skill_store::{import_registry_skill, import_skills_sh};
 #[path = "factory-stored-workspaces.rs"]
 mod spaces;
 
