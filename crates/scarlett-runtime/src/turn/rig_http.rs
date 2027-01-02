@@ -352,6 +352,7 @@ impl RigHttp {
             return self.send_raw_unfunded(request).await;
         };
         let call_id = funding.admit(request).await?;
+        let settlement = super::funded_http::Settlement::new(funding, call_id);
         let reply = self.send_raw_unfunded(request).await;
         let (status, parsed) = match reply.as_ref() {
             Ok(reply) => (
@@ -360,8 +361,7 @@ impl RigHttp {
             ),
             Err(_) => (0, None),
         };
-        let actual = funding.buffered_actual(status, parsed.as_ref());
-        funding.settle(call_id, actual).await;
+        settlement.settle_buffered(status, parsed.as_ref());
         reply
     }
 
@@ -379,27 +379,23 @@ impl RigHttp {
 
     pub async fn send_stream(&self, request: &WireRequest) -> Result<StreamReply, FactoryError> {
         let funding = self.funding.clone();
-        let call_id = match &funding {
-            Some(funding) => Some(funding.admit(request).await?),
+        let settlement = match &funding {
+            Some(funding) => {
+                let call_id = funding.admit(request).await?;
+                Some(super::funded_http::Settlement::new(funding.clone(), call_id))
+            }
             None => None,
         };
         let reply = self.send_stream_unfunded(request).await;
         let (status, headers, body) = match reply {
             Ok(reply) => (reply.status, reply.headers, reply.body),
-            Err(error) => {
-                if let (Some(funding), Some(call_id)) = (funding, call_id) {
-                    funding.settle(call_id, None).await;
-                }
-                return Err(error);
-            }
+            Err(error) => return Err(error),
         };
-        let body = match (funding, call_id) {
-            (Some(funding), Some(call_id)) => {
-                Box::pin(super::funded_http::FundedBody::new(
-                    funding, call_id, status, body,
-                )) as BodyStream
-            }
-            _ => body,
+        let body = match settlement {
+            Some(settlement) => Box::pin(super::funded_http::FundedBody::from_settlement(
+                settlement, status, body,
+            )) as BodyStream,
+            None => body,
         };
         Ok(StreamReply {
             status,

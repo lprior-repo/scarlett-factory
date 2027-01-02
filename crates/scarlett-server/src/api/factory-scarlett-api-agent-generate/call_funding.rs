@@ -38,3 +38,27 @@ pub(super) fn for_call(
     )
     .ok()
 }
+
+/// Budget identity for a provider send outside the agent generate route, where
+/// the caller already resolved the provider and model separately.
+pub(in crate::units) fn for_provider(
+    pool: &sqlx::PgPool,
+    scope: Option<&ProjectScope>,
+    provider: &str,
+    model: &str,
+    agent_id: &str,
+    run_id: &str,
+) -> Option<CallFunding> {
+    let scope = scope?;
+    CallFunding::new(
+        pool.clone(),
+        scope.org_id(),
+        scope.project_id(),
+        agent_id,
+        run_id,
+        DIRECT_TIER,
+        provider,
+        model,
+    )
+    .ok()
+}

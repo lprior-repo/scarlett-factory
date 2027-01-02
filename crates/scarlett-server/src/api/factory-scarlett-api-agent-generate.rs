@@ -130,7 +130,7 @@ use scarlett_runtime::turn::turn_wire::WireKind;
 use usage::js_numbers;
 
 #[path = "factory-scarlett-api-agent-generate/call_funding.rs"]
-mod call_funding;
+pub(in crate::units) mod call_funding;
 #[path = "factory-scarlett-api-agent-generate/response_text.rs"]
 mod response_text;
 pub(super) use response_text::{TextFormat, execute as execute_response_text};

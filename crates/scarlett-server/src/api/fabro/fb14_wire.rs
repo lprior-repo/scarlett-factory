@@ -724,6 +724,10 @@ mod tests {
                 org_id: "org".to_owned(),
                 user_id: "user".to_owned(),
                 project_id: "project".to_owned(),
+                scope: super::super::super::parity::ProjectScope::new(
+                    "org",
+                    uuid::Uuid::nil(),
+                ),
             },
             provider: "acme".to_owned(),
             model: "acme-large".to_owned(),

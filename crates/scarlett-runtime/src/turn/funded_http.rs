@@ -250,7 +250,7 @@ impl CallFunding {
     /// itself (4xx) did no generation and is charged nothing; a transport
     /// failure, a 5xx, or a successful reply without usage stays unknown, so
     /// it expires instead of being billed a fabricated zero.
-    pub(crate) fn buffered_actual(&self, status: u16, body: Option<&Value>) -> Option<i64> {
+    pub fn buffered_actual(&self, status: u16, body: Option<&Value>) -> Option<i64> {
         let priced = if (200..300).contains(&status) {
             body.and_then(ReplyUsage::from_reply)
                 .and_then(|usage| self.actual(usage))
@@ -261,7 +261,7 @@ impl CallFunding {
     }
 
     /// What a streamed body settles at once it ends, fails, or is dropped.
-    pub(crate) fn stream_actual(&self, status: u16, usage: Option<ReplyUsage>) -> Option<i64> {
+    pub fn stream_actual(&self, status: u16, usage: Option<ReplyUsage>) -> Option<i64> {
         status_adjustment(status, usage.and_then(|usage| self.actual(usage)))
     }
 
@@ -371,14 +371,14 @@ fn settlement_runtime() -> Option<&'static tokio::runtime::Handle> {
 }
 
 /// One admission spent by one streamed reply.
-pub(crate) struct Settlement {
+pub struct Settlement {
     funding: CallFunding,
     call_id: Uuid,
     done: AtomicBool,
 }
 
 impl Settlement {
-    pub(crate) fn new(funding: CallFunding, call_id: Uuid) -> Self {
+    pub fn new(funding: CallFunding, call_id: Uuid) -> Self {
         Self {
             funding,
             call_id,
@@ -388,10 +388,19 @@ impl Settlement {
 
     /// Settles once. `actual_microusd` is priced from the usage the stream
     /// reported; `None` records the charge as unknown.
-    pub(crate) fn settle(&self, actual_microusd: Option<i64>) {
+    pub fn settle_buffered(&self, status: u16, body: Option<&Value>) {
+        let actual = self.funding.buffered_actual(status, body);
+        self.settle(actual);
+    }
+
+    pub fn settle(&self, actual_microusd: Option<i64>) {
         if self.done.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.spawn_settlement(actual_microusd);
+    }
+
+    fn spawn_settlement(&self, actual_microusd: Option<i64>) {
         let funding = self.funding.clone();
         let call_id = self.call_id;
         let Some(runtime) = settlement_runtime() else {
@@ -404,10 +413,18 @@ impl Settlement {
     }
 }
 
+impl Drop for Settlement {
+    fn drop(&mut self) {
+        if !self.done.swap(true, Ordering::AcqRel) {
+            self.spawn_settlement(None);
+        }
+    }
+}
+
 /// Wraps a streamed body so its reservation settles exactly once: from the
 /// usage the terminal frame carried, or as unknown when the body fails or is
 /// dropped before reporting any.
-pub(crate) struct FundedBody {
+pub struct FundedBody {
     settlement: Settlement,
     tail: UsageTail,
     body: BodyStream,
@@ -415,14 +432,18 @@ pub(crate) struct FundedBody {
 }
 
 impl FundedBody {
-    pub(crate) fn new(
+    pub fn new(
         funding: CallFunding,
         call_id: Uuid,
         status: u16,
         body: BodyStream,
     ) -> Self {
+        Self::from_settlement(Settlement::new(funding, call_id), status, body)
+    }
+
+    pub fn from_settlement(settlement: Settlement, status: u16, body: BodyStream) -> Self {
         Self {
-            settlement: Settlement::new(funding, call_id),
+            settlement,
             tail: UsageTail::default(),
             body,
             status,

@@ -1031,6 +1031,19 @@ pub(super) async fn enhance_instructions(
     };
     let tenant = format!("org:{}:user:{}", auth.org_id, auth.user_id);
     let policy = format!("agent-enhance:{}", model);
+    let scope = request.extensions().get::<super::parity::ProjectScope>();
+    let funding = scope.and_then(|scope| {
+        model.split_once('/').and_then(|(provider, model_id)| {
+            super::factory_scarlett_api_agent_generate::call_funding::for_provider(
+                &storage.pool,
+                Some(scope),
+                provider,
+                model_id,
+                &agent_id,
+                &format!("enhance:{agent_id}"),
+            )
+        })
+    });
     match enhance::execute(
         &storage,
         &auth.user_id,
@@ -1040,6 +1053,7 @@ pub(super) async fn enhance_instructions(
         request.headers(),
         &tenant,
         &policy,
+        funding,
     )
     .await
     {

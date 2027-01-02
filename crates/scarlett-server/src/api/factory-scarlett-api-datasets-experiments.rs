@@ -74,6 +74,7 @@ pub(super) async fn create_experiment(
 ) -> Response {
     let pool = &storage.pool;
     let headers = request.headers().clone();
+    let scope = request.extensions().get::<super::parity::ProjectScope>().cloned();
     let selections = request.extensions().get::<Arc<Selections>>().cloned();
     let scoring_auth = request
         .extensions()
@@ -414,6 +415,7 @@ pub(super) async fn create_experiment(
                     id,
                     &value,
                     &headers,
+                    scope.as_ref(),
                 )
                 .await
                 {

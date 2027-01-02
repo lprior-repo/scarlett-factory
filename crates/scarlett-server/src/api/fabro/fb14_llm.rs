@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use rig_reqwest::reqwest::{self, StatusCode, header};
+use scarlett_runtime::turn::funded_http::{CallFunding, FundedBody, Settlement};
+use scarlett_runtime::turn::provider::{BodyStream, WireRequest};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::super::{ProjectReads, factory_model_credential_reads};
 use super::fb14_catalog::stored_provider_for_catalog;
@@ -100,11 +103,32 @@ impl HttpLlm {
         body: &Value,
         timeout: Duration,
         accept: &str,
-    ) -> Result<reqwest::Response, LlmFailure> {
+        funding: Option<&CallFunding>,
+    ) -> Result<PendingResponse, LlmFailure> {
         let base = safe_base(&provider.base_url)?;
         let url = format!("{base}{path}");
         let auth = provider_auth_header(provider, api_key)?;
-        self.storage
+        let wire = WireRequest {
+            path: url.clone(),
+            headers: BTreeMap::from([
+                (auth.0.to_string(), auth.1.clone()),
+                (header::CONTENT_TYPE.to_string(), "application/json".to_owned()),
+                (header::ACCEPT.to_string(), accept.to_owned()),
+            ]),
+            body: body.clone(),
+        };
+        let settlement = match funding {
+            Some(funding) => {
+                let call_id = funding.admit(&wire).await.map_err(|error| LlmFailure {
+                    kind: "cost_refused".to_owned(),
+                    message: error.to_string(),
+                })?;
+                Some(Settlement::new(funding.clone(), call_id))
+            }
+            None => None,
+        };
+        let response = self
+            .storage
             .provider_check_client
             .post(url)
             .header(auth.0, auth.1)
@@ -113,16 +137,24 @@ impl HttpLlm {
             .timeout(timeout)
             .json(body)
             .send()
-            .await
-            .map_err(|error| LlmFailure {
-                kind: if error.is_timeout() {
-                    "timeout"
-                } else {
-                    "network"
-                }
-                .to_owned(),
-                message: format!("provider request failed: {error}"),
-            })
+            .await;
+        match response {
+            Ok(response) => Ok(PendingResponse {
+                response,
+                settlement,
+            }),
+            Err(error) => {
+                Err(LlmFailure {
+                    kind: if error.is_timeout() {
+                        "timeout"
+                    } else {
+                        "network"
+                    }
+                    .to_owned(),
+                    message: format!("provider request failed: {error}"),
+                })
+            }
+        }
     }
 
     async fn json_reply(
@@ -132,15 +164,21 @@ impl HttpLlm {
         path: &str,
         body: &Value,
         timeout: Duration,
+        funding: Option<&CallFunding>,
     ) -> Result<Value, LlmFailure> {
-        let response = self
-            .send(provider, api_key, path, body, timeout, "application/json")
+        let pending = self
+            .send(provider, api_key, path, body, timeout, "application/json", funding)
             .await?;
-        let status = response.status();
-        let reply: Value = response.json().await.map_err(|error| LlmFailure {
+        let status = pending.response.status().as_u16();
+        let reply = pending.response.json::<Value>().await;
+        if let Some(settlement) = pending.settlement {
+            settlement.settle_buffered(status, reply.as_ref().ok());
+        }
+        let reply = reply.map_err(|error| LlmFailure {
             kind: "provider".to_owned(),
             message: format!("provider reply was not JSON: {error}"),
         })?;
+        let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         if !status.is_success() {
             return Err(http_failure(provider, status, &reply));
         }
@@ -231,6 +269,17 @@ fn http_failure(provider: &ProviderEntry, status: StatusCode, body: &Value) -> L
     }
 }
 
+struct PendingResponse {
+    response: reqwest::Response,
+    settlement: Option<Settlement>,
+}
+
+impl PendingResponse {
+    fn into_stream(self) -> (reqwest::Response, Option<Settlement>) {
+        (self.response, self.settlement)
+    }
+}
+
 impl LlmPort for HttpLlm {
     fn probe(
         &self,
@@ -263,8 +312,16 @@ impl LlmPort for HttpLlm {
             let provider = self.chat_provider(&request.provider)?;
             let api_key = self.api_key(&request.caller, &provider.id).await?;
             let (path, body) = fb14_wire::chat_request(&request, false)?;
+            let funding = funding_for(&self.storage, &request);
             let reply = self
-                .json_reply(&provider, &api_key, &path, &body, Duration::from_secs(120))
+                .json_reply(
+                    &provider,
+                    &api_key,
+                    &path,
+                    &body,
+                    Duration::from_secs(120),
+                    funding.as_ref(),
+                )
                 .await?;
             fb14_wire::chat_completion(
                 &provider.id,
@@ -280,7 +337,8 @@ impl LlmPort for HttpLlm {
             let provider = self.chat_provider(&request.provider)?;
             let api_key = self.api_key(&request.caller, &provider.id).await?;
             let (path, body) = fb14_wire::chat_request(&request, true)?;
-            let response = self
+            let funding = funding_for(&self.storage, &request);
+            let pending = self
                 .send(
                     &provider,
                     &api_key,
@@ -288,16 +346,33 @@ impl LlmPort for HttpLlm {
                     &body,
                     Duration::from_secs(300),
                     "text/event-stream",
+                    funding.as_ref(),
                 )
                 .await?;
+            let (response, settlement) = pending.into_stream();
             let status = response.status();
             if !status.is_success() {
                 let reply: Value = response.json().await.unwrap_or(Value::Null);
+                if let Some(settlement) = settlement {
+                    settlement.settle_buffered(status.as_u16(), Some(&reply));
+                }
                 return Err(http_failure(&provider, status, &reply));
             }
             let provider_id = provider.id.clone();
             let model = request.model.clone();
-            let chunks = response.bytes_stream();
+            let chunks: BodyStream = Box::pin(
+                response
+                    .bytes_stream()
+                    .map_err(|error| scarlett_runtime::turn::FactoryError::new(error.to_string())),
+            );
+            let chunks: BodyStream = match settlement {
+                Some(settlement) => Box::pin(FundedBody::from_settlement(
+                    settlement,
+                    status.as_u16(),
+                    chunks,
+                )),
+                None => chunks,
+            };
             let events = futures_util::stream::unfold(
                 (
                     chunks,
@@ -361,8 +436,16 @@ impl HttpLlm {
             structured_schema: None,
         };
         let (path, body) = fb14_wire::chat_request(&completion, false)?;
+        let funding = funding_for(&self.storage, &completion);
         let reply = self
-            .json_reply(&provider, &api_key, &path, &body, request.timeout)
+            .json_reply(
+                &provider,
+                &api_key,
+                &path,
+                &body,
+                request.timeout,
+                funding.as_ref(),
+            )
             .await?;
         let completion = fb14_wire::chat_completion(&provider.id, &request.model, &reply, false)?;
         let usage = completion
@@ -385,6 +468,20 @@ impl HttpLlm {
                 .unwrap_or(0),
         })
     }
+}
+
+fn funding_for(
+    storage: &ProjectReads,
+    request: &CompletionRequest,
+) -> Option<CallFunding> {
+    super::super::factory_scarlett_api_agent_generate::call_funding::for_provider(
+        &storage.pool,
+        Some(&request.caller.scope),
+        &request.provider,
+        &request.model,
+        "fabro-completion",
+        &uuid::Uuid::new_v4().to_string(),
+    )
 }
 
 fn llm_error(provider: &str, failure: LlmFailure) -> LlmError {

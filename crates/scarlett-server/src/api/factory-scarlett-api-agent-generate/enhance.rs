@@ -145,6 +145,7 @@ pub(in crate::units) async fn execute(
     headers: &HeaderMap,
     tenant: &str,
     policy: &str,
+    funding: Option<scarlett_runtime::turn::funded_http::CallFunding>,
 ) -> Result<Value, Response> {
     let (provider_id, model_id) = model
         .split_once('/')
@@ -158,7 +159,7 @@ pub(in crate::units) async fn execute(
         .map_err(|error| provider_transport_error(&error, headers))?;
 
     let http = route
-        .http(&mut wire, tenant, policy)
+        .http(&mut wire, tenant, policy, funding)
         .ok_or_else(|| missing_provider(headers))?
         .map_err(|error| provider_transport_error(&error, headers))?;
     let (_, response) = response_text::send(&http, &wire, headers).await?;
