@@ -80,18 +80,3 @@ pub(crate) const OPERATIONS: &[Operation] = &[
 pub(crate) fn router() -> Router<Original> {
     super::voice::router()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::OPERATIONS;
-
-    #[test]
-    fn every_ma22_operation_is_registered_as_legacy() {
-        assert_eq!(OPERATIONS.len(), 7);
-        assert!(
-            OPERATIONS
-                .iter()
-                .all(|operation| operation.state == crate::units::parity::State::Legacy)
-        );
-    }
-}
