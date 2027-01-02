@@ -40,7 +40,11 @@ pub fn LogsScreen(context: ScreenContext) -> Element {
                 }),
                 (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => Err(error),
             };
-            let running = result.as_ref().is_ok_and(|data| data.running);
+            let running = result.as_ref().is_ok_and(|data| data.running)
+                || data
+                    .peek()
+                    .as_ref()
+                    .is_some_and(|current| current.as_ref().is_ok_and(|data| data.running));
             match result {
                 Ok(next) => {
                     refresh_error.set(None);

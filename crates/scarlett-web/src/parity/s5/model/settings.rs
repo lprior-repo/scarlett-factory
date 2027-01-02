@@ -15,7 +15,7 @@ pub enum RowValue {
     Goal(Option<Goal>),
     Author(Option<Author>),
     Scm(Option<Scm>),
-    PullRequest(PullRequest),
+    PullRequest(Option<PullRequest>),
     Globs(Vec<String>),
 }
 
@@ -82,13 +82,15 @@ impl SettingsModel {
             (Some(owner), None) => Some(owner),
             (None, repository) => repository,
         };
-        let pr = object(run, "pull_request");
-        let pull_request = PullRequest {
-            enabled: boolean(pr, "enabled").unwrap_or(false),
-            draft: boolean(pr, "draft").unwrap_or(false),
-            auto_merge: boolean(pr, "auto_merge").unwrap_or(false),
-            merge_strategy: string(pr, "merge_strategy"),
-        };
+        let pull_request = run
+            .get("pull_request")
+            .filter(|value| value.is_object())
+            .map(|pr| PullRequest {
+                enabled: boolean(pr, "enabled").unwrap_or(false),
+                draft: boolean(pr, "draft").unwrap_or(false),
+                auto_merge: boolean(pr, "auto_merge").unwrap_or(false),
+                merge_strategy: string(pr, "merge_strategy"),
+            });
         let goal = object(run, "goal");
         Self {
             workflow: vec![
@@ -345,12 +347,12 @@ mod tests {
         );
         assert_eq!(
             model.git[2].value,
-            RowValue::PullRequest(PullRequest {
+            RowValue::PullRequest(Some(PullRequest {
                 enabled: true,
                 draft: true,
                 auto_merge: false,
                 merge_strategy: Some("squash".into())
-            })
+            }))
         );
         assert_eq!(
             model.artifacts[0].value,
@@ -370,10 +372,7 @@ mod tests {
         assert_eq!(model.environment[1].value, RowValue::Text("Unknown".into()));
         assert_eq!(model.git[0].value, RowValue::Author(None));
         assert_eq!(model.git[1].value, RowValue::Scm(None));
-        assert_eq!(
-            model.git[2].value,
-            RowValue::PullRequest(PullRequest::default())
-        );
+        assert_eq!(model.git[2].value, RowValue::PullRequest(None));
         assert_eq!(model.artifacts[0].value, RowValue::Globs(vec![]));
         assert_eq!(author_text(None), "Default");
         assert_eq!(error_copy(Some(404)).1, "Run settings are unavailable.");

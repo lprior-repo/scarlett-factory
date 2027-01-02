@@ -80,7 +80,7 @@ pub fn ArtifactsScreen(context: ScreenContext) -> Element {
                                 h2 { "{file_count}" }
                                 if versioned { span { " · {capture_count}" } }
                                 span { "{byte_count}" }
-                                DownloadAll { run: context.run() }
+                                DownloadAll { run: context.run(), files: summary.files, captures: summary.captures }
                             }
                             section { class: "s5-artifacts",
                                 for file in files {
@@ -113,7 +113,8 @@ mod tests {
             stages: Vec::new(),
         }));
         let error = ApiError::transport("offline");
-        let (next, refresh_error) = shell::apply_generation(2, 2, &current, Err(error.clone())).unwrap();
+        let (next, refresh_error) =
+            shell::apply_generation(2, 2, &current, Err(error.clone())).unwrap();
         let retained = next.unwrap().unwrap();
         assert_eq!(retained.entries.len(), 1);
         assert_eq!(retained.entries[0].relative_path, "out/result.txt");
@@ -152,6 +153,9 @@ fn ArtifactFile(run: super::client::ProjectRun, file: artifacts::ArtifactFile) -
                 span { class: "s5-artifact-path", title: "{path}", "{dir}{name}" }
                 span { "{label}" }
                 span { "{size}" }
+                if let Some(latest) = latest.as_ref() {
+                    span { "{artifacts::size_delta(latest.delta)}" }
+                }
                 if let Some(latest) = latest {
                     ArtifactDownload { run: run.clone(), file: file.clone(), version: latest }
                 }
@@ -209,7 +213,7 @@ fn ArtifactDownload(
                     }
                 });
             },
-            "Download"
+            if failure().is_some() { "Retry" } else { "Download" }
         }
         if busy() {
             span { role: "status", "Downloading" }
@@ -221,8 +225,9 @@ fn ArtifactDownload(
 }
 
 #[component]
-fn DownloadAll(run: super::client::ProjectRun) -> Element {
+fn DownloadAll(run: super::client::ProjectRun, files: usize, captures: usize) -> Element {
     let url = run.artifact_download();
+    let label = artifacts::download_all_aria_label(files, captures);
     let mut busy = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
     let download_url = url.clone();
@@ -230,7 +235,7 @@ fn DownloadAll(run: super::client::ProjectRun) -> Element {
     rsx! {
         button {
             r#type: "button",
-            aria_label: "Download all artifacts",
+            aria_label: "{label}",
             disabled: busy(),
             onclick: move |_| {
                 let url = download_url.clone();
@@ -248,7 +253,7 @@ fn DownloadAll(run: super::client::ProjectRun) -> Element {
                     }
                 });
             },
-            "Download all"
+            if failure().is_some() { "Retry" } else { "Download all" }
         }
         if busy() {
             span { role: "status", "Downloading" }

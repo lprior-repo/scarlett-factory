@@ -106,7 +106,9 @@ fn SettingsSection(title: &'static str, rows: Vec<Row>) -> Element {
 fn RowText(value: RowValue) -> Element {
     match value {
         RowValue::Text(text) => rsx! { code { "{text}" } },
-        RowValue::OptionalText(text) => rsx! { if let Some(text) = text { code { "{text}" } } },
+        RowValue::OptionalText(text) => rsx! {
+            if let Some(text) = text { code { "{text}" } } else { "None" }
+        },
         RowValue::Count(count, singular, plural) => {
             rsx! { "{settings::count_text(count, singular, plural)}" }
         }
@@ -127,10 +129,12 @@ fn RowText(value: RowValue) -> Element {
             } else { "None" }
         },
         RowValue::PullRequest(pr) => rsx! {
-            span { if pr.enabled { "On" } else { "Off" } }
-            if pr.draft { span { "draft" } }
-            if pr.auto_merge { span { "auto-merge" } }
-            if let Some(strategy) = pr.merge_strategy { code { "{strategy}" } }
+            if let Some(pr) = pr {
+                span { if pr.enabled { "On" } else { "Off" } }
+                if pr.draft { span { "draft" } }
+                if pr.auto_merge { span { "auto-merge" } }
+                if let Some(strategy) = pr.merge_strategy { code { "{strategy}" } }
+            } else { "None" }
         },
         RowValue::Globs(globs) => rsx! {
             if globs.is_empty() { "None" } else { for glob in globs { code { key: "{glob}", "{glob}" } } }

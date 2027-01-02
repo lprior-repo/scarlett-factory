@@ -12,6 +12,41 @@ struct FilesData {
     fetched_at: f64,
 }
 
+async fn load_files(
+    run: super::client::ProjectRun,
+    scope: Scope,
+    commit: Option<String>,
+) -> Result<FilesData, ApiError> {
+    let initial = super::client::Selection::Scope(scope);
+    let (commits, page, run_info) =
+        futures::future::join3(run.commits(), run.files(&initial), run.run()).await;
+    let run_info = run_info?;
+    let mut page = page?;
+    let commits = match (commit.is_some(), commits) {
+        (false, Ok(commits)) => commits,
+        (false, Err(_)) => Vec::new(),
+        (true, Ok(commits)) => commits,
+        (true, Err(error)) => return Err(error),
+    };
+    if commit.is_some() && files::commit_picker_visible(&page.meta) {
+        let option = commit.as_deref().and_then(|sha| {
+            files::commit_options(&commits)
+                .into_iter()
+                .find(|option| option.sha == sha)
+        });
+        let selection = files::selection_for(scope, option.as_ref(), &page.meta.source);
+        if selection != initial {
+            page = run.files(&selection).await?;
+        }
+    }
+    Ok(FilesData {
+        page,
+        run_status: Some(run_info.status().to_owned()),
+        commits,
+        fetched_at: shell::now_millis(),
+    })
+}
+
 #[component]
 pub fn FilesScreen(context: ScreenContext) -> Element {
     let mut revision = use_signal(|| 0u64);
@@ -25,6 +60,8 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
     let mut data = use_signal(|| None::<Result<FilesData, ApiError>>);
     let mut loading = use_signal(|| true);
     let mut refresh_error = use_signal(|| None::<ApiError>);
+    let mut transition_toast = use_signal(|| None::<String>);
+    let mut up_to_date = use_signal(|| false);
     let mut selected = use_signal(|| shell::deep_link());
     let mut split = use_signal(|| true);
     let run = context.run();
@@ -37,66 +74,33 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
         let request_generation = generation.peek().wrapping_add(1);
         *generation.write() = request_generation;
         loading.set(true);
+        up_to_date.set(false);
+        transition_toast.set(None);
         spawn(async move {
-            let commits = match run.commits().await {
-                Ok(commits) => commits,
-                Err(error) => {
-                    if *generation.peek() == request_generation {
-                        data.set(Some(Err(error)));
-                        loading.set(false);
-                    }
-                    return;
-                }
-            };
-            let selection = files::selection_for(
-                current_scope,
-                current_commit
-                    .as_deref()
-                    .and_then(|sha| {
-                        files::commit_options(&commits)
-                            .into_iter()
-                            .find(|option| option.sha == sha)
-                    })
-                    .as_ref(),
-            );
-            let (page, run_info) = futures::future::join(run.files(&selection), run.run()).await;
+            let result = load_files(run, current_scope, current_commit).await;
             if *generation.peek() != request_generation {
                 return;
             }
-            let result = match (page, run_info) {
-                (Ok(Some(page)), Ok(run_info)) => Ok(FilesData {
-                    page,
-                    run_status: Some(run_info.status().to_owned()),
-                    commits,
-                    fetched_at: shell::now_millis(),
-                }),
-                (Ok(None), Ok(run_info)) => Ok(FilesData {
-                    page: FilesPage {
-                        data: Vec::new(),
-                        meta: super::client::FilesMeta {
-                            source: String::new(),
-                            scope: current_scope.as_str().to_owned(),
-                            truncated: false,
-                            total_changed: 0,
-                            stats: super::client::DiffStats {
-                                additions: 0,
-                                deletions: 0,
-                            },
-                            to_sha: None,
-                            to_sha_committed_at: None,
-                            degraded: false,
-                            degraded_reason: None,
-                            files_omitted_by_budget: 0,
-                        },
-                    },
-                    run_status: Some(run_info.status().to_owned()),
-                    commits,
-                    fetched_at: shell::now_millis(),
-                }),
-                (Err(error), _) | (_, Err(error)) => Err(error),
-            };
             match result {
                 Ok(next) => {
+                    let (unchanged, transition) = {
+                        let previous = data.peek();
+                        let previous = previous.as_ref().and_then(|result| result.as_ref().ok());
+                        let unchanged = previous.is_some_and(|current| {
+                            current.page.meta.to_sha.is_some()
+                                && current.page.meta.to_sha == next.page.meta.to_sha
+                        });
+                        let transition = previous.and_then(|current| {
+                            files::empty_transition_toast(
+                                current.page.meta.total_changed,
+                                next.page.meta.total_changed,
+                            )
+                            .map(str::to_owned)
+                        });
+                        (unchanged, transition)
+                    };
+                    transition_toast.set(transition);
+                    up_to_date.set(unchanged);
                     refresh_error.set(None);
                     data.set(Some(Ok(next)));
                 }
@@ -110,13 +114,7 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
     });
     let current = data();
     let refreshing = loading();
-    let up_to_date = commit().is_none()
-        && scope() == Scope::Committed
-        && current
-            .as_ref()
-            .and_then(|result| result.as_ref().ok())
-            .is_some_and(|data| data.page.meta.to_sha.is_some());
-    let refresh = files::refresh_control(refreshing, up_to_date);
+    let refresh = files::refresh_control(refreshing, up_to_date());
     let commits_visible = current
         .as_ref()
         .and_then(|result| result.as_ref().ok())
@@ -203,6 +201,9 @@ pub fn FilesScreen(context: ScreenContext) -> Element {
                     onclick: move |_| shell::retry(&mut revision),
                     "Refresh"
                 }
+            }
+            if let Some(message) = transition_toast() {
+                output { class: "s5-empty-transition", role: "status", "{message}" }
             }
             if let Some(error) = refresh_error() {
                 shell::Notice { message: format!("Couldn't refresh files. {}", files::file_error(error.status, error.request_id.as_deref())), error: true, on_retry: Some(EventHandler::new(move |_| shell::retry(&mut revision))) }

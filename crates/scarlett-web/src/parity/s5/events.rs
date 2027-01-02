@@ -23,7 +23,10 @@ struct EventsData {
     status: StreamStatus,
 }
 
-fn update_data(data: &mut Signal<Option<Result<EventsData, ApiError>>>, update: impl FnOnce(&EventsData) -> EventsData) {
+fn update_data(
+    data: &mut Signal<Option<Result<EventsData, ApiError>>>,
+    update: impl FnOnce(&EventsData) -> EventsData,
+) {
     let mut current = data.write();
     if let Some(Ok(existing)) = current.as_ref() {
         let next = update(existing);
@@ -91,12 +94,15 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
             match replayed {
                 Ok(_) => {
                     error.set(None);
-                    set_data(&mut data, EventsData {
-                        buffer: buffer.borrow().clone(),
-                        run: run_info.clone(),
-                        stages: stages.clone(),
-                        status: StreamStatus::Live,
-                    });
+                    set_data(
+                        &mut data,
+                        EventsData {
+                            buffer: buffer.borrow().clone(),
+                            run: run_info.clone(),
+                            stages: stages.clone(),
+                            status: StreamStatus::Live,
+                        },
+                    );
                 }
                 Err(next_error) => {
                     error.set(Some(next_error.clone()));
@@ -134,12 +140,15 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                         Ok(_) => {
                             replay_required = false;
                             error.set(None);
-                            set_data(&mut data, EventsData {
-                                buffer: buffer.borrow().clone(),
-                                run: run_info.clone(),
-                                stages: stages.clone(),
-                                status: StreamStatus::Reconnecting,
-                            });
+                            set_data(
+                                &mut data,
+                                EventsData {
+                                    buffer: buffer.borrow().clone(),
+                                    run: run_info.clone(),
+                                    stages: stages.clone(),
+                                    status: StreamStatus::Reconnecting,
+                                },
+                            );
                         }
                         Err(replay_error) => {
                             error.set(Some(replay_error));
@@ -158,11 +167,13 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                 let cursor = buffer.borrow().cursor();
                 let result = stream::attach(&run, cursor, |item| {
                     if *generation.peek() != request_generation {
-                        return stream::Append::Duplicate;
+                        return stream::Append::Gap;
                     }
                     let append = buffer.borrow_mut().append(item);
-                    if matches!(&append, stream::Append::Added(_) | stream::Append::Duplicate)
-                        && *generation.peek() == request_generation
+                    if matches!(
+                        &append,
+                        stream::Append::Added(_) | stream::Append::Duplicate
+                    ) && *generation.peek() == request_generation
                     {
                         let snapshot = buffer.borrow().clone();
                         update_data(&mut data, |current| EventsData {
@@ -179,11 +190,22 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                 }
                 match result {
                     Ok(()) => {
+                        let latest = run.run().await;
+                        if *generation.peek() != request_generation {
+                            return;
+                        }
+                        if latest.as_ref().is_ok_and(Run::running) {
+                            update_data(&mut data, |current| EventsData {
+                                status: StreamStatus::Reconnecting,
+                                ..current.clone()
+                            });
+                            gloo_timers::future::TimeoutFuture::new(1_000).await;
+                            continue;
+                        }
                         update_data(&mut data, |current| EventsData {
                             status: StreamStatus::Stale,
                             ..current.clone()
                         });
-                        shell::retry(&mut revision);
                         return;
                     }
                     Err(next_error) => {
@@ -230,7 +252,8 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
         .iter()
         .map(|category| (*category).to_owned())
         .collect::<std::collections::HashSet<_>>();
-    let category_summary = stream::category_summary(Some(&selected_categories), &available_categories);
+    let category_summary =
+        stream::category_summary(Some(&selected_categories), &available_categories);
     let views = events::filtered(
         &items,
         &search(),
@@ -241,9 +264,8 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
     let origin_ms = timestamp_millis(&current.run.timestamps.created_at);
     let rows = events::waterfall(&items);
     let phases = stream::phases(&items, origin_ms);
-    let filtering = !search().is_empty()
-        || selected_categories != available_categories
-        || stage().is_some();
+    let filtering =
+        !search().is_empty() || selected_categories != available_categories || stage().is_some();
     let stream_status = current.status;
     rsx! {
         EvidenceShell { context: context.clone(), active: Some(EvidenceTab::Events), stages: Some(Ok(current.stages.clone())),
@@ -309,6 +331,7 @@ pub fn EventsScreen(context: ScreenContext) -> Element {
                         for view in views {
                             EventRow {
                                 key: "{view.id}",
+                                origin_ms,
                                 open: open().as_deref() == Some(&view.id),
                                 on_open: move |id: String| open.set(Some(id)),
                                 on_close: move |_| { open.set(None); },
@@ -335,6 +358,7 @@ fn ViewToggle(waterfall: bool, on_change: EventHandler<bool>) -> Element {
 #[component]
 fn EventRow(
     view: EventView,
+    origin_ms: i64,
     open: bool,
     on_open: EventHandler<String>,
     on_close: EventHandler<()>,
@@ -350,7 +374,8 @@ fn EventRow(
     let category = view.category.clone();
     let event_name = view.event_name.clone();
     let stage = view.stage.clone().unwrap_or_else(|| "run".to_owned());
-    let recorded_at = view.recorded_at.to_string();
+    let recorded_at =
+        stream::format_duration((view.recorded_at as i64).saturating_sub(origin_ms).max(0));
     let detail_id = view.id.clone();
     let detail_cursor = view.cursor.to_string();
     let detail_kind = view.kind.clone();

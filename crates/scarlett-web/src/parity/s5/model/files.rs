@@ -162,7 +162,10 @@ pub fn markdown_blocks(source: &str) -> Vec<MarkdownBlock> {
             continue;
         }
         flush_list(&mut blocks, &mut list);
-        let heading = line.chars().take_while(|character| *character == '#').count();
+        let heading = line
+            .chars()
+            .take_while(|character| *character == '#')
+            .count();
         if (1..=6).contains(&heading) && line.as_bytes().get(heading) == Some(&b' ') {
             flush_paragraph(&mut blocks, &mut paragraph);
             blocks.push(MarkdownBlock::Heading(
@@ -181,8 +184,8 @@ pub fn markdown_blocks(source: &str) -> Vec<MarkdownBlock> {
     blocks
 }
 
-pub fn selection_for(scope: Scope, commit: Option<&CommitOption>) -> Selection {
-    match commit {
+pub fn selection_for(scope: Scope, commit: Option<&CommitOption>, source: &str) -> Selection {
+    match commit.filter(|_| source == "sandbox") {
         Some(commit) => Selection::Range(
             commit.from_sha.clone().unwrap_or_default(),
             commit.sha.clone(),
@@ -397,12 +400,16 @@ mod tests {
         assert_eq!(generated_stage("fabro(verify): message ()"), None);
         assert_eq!(options[0].from_sha.as_deref(), Some("parent-aaaaaaaa1"));
         assert_eq!(
-            selection_for(Scope::Committed, Some(&options[0])),
+            selection_for(Scope::Committed, Some(&options[0]), "sandbox"),
             Selection::Range("parent-aaaaaaaa1".into(), "aaaaaaaa1".into())
         );
         assert_eq!(
-            selection_for(Scope::All, None),
+            selection_for(Scope::All, None, "sandbox"),
             Selection::Scope(Scope::All)
+        );
+        assert_eq!(
+            selection_for(Scope::Committed, Some(&options[0]), "checkpoint"),
+            Selection::Scope(Scope::Committed)
         );
     }
 
@@ -504,7 +511,10 @@ mod tests {
             scope: "committed".to_owned(),
             truncated: false,
             total_changed: 0,
-            stats: DiffStats { additions: 0, deletions: 0 },
+            stats: DiffStats {
+                additions: 0,
+                deletions: 0,
+            },
             to_sha: None,
             to_sha_committed_at: None,
             degraded: false,
@@ -512,13 +522,18 @@ mod tests {
             files_omitted_by_budget: 0,
         };
         assert!(commit_picker_visible(&meta));
-        assert!(!commit_picker_visible(&FilesMeta { source: "checkpoint".to_owned(), ..meta }));
+        assert!(!commit_picker_visible(&FilesMeta {
+            source: "checkpoint".to_owned(),
+            ..meta
+        }));
     }
 
     #[test]
     fn markdown_renders_blocks_and_inline_code_as_text_nodes() {
         assert_eq!(
-            markdown_blocks("# Title\n\nHello `world`.\n\n- one\n- two\n\n```rust\nfn main() {}\n```"),
+            markdown_blocks(
+                "# Title\n\nHello `world`.\n\n- one\n- two\n\n```rust\nfn main() {}\n```"
+            ),
             vec![
                 MarkdownBlock::Heading(1, "Title".to_owned()),
                 MarkdownBlock::Paragraph("Hello `world`.".to_owned()),

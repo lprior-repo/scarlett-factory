@@ -4,6 +4,7 @@ use super::client::{ApiError, ProjectRun, StreamItem};
 
 pub const MAX_EVENTS: usize = 5_000;
 pub const MAX_PAGES: usize = 50;
+pub const MAX_PENDING_BYTES: usize = 1_048_576;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamStatus {
@@ -60,7 +61,7 @@ impl EventBuffer {
         if item.stream_seq <= self.cursor {
             return Append::Duplicate;
         }
-        if item.stream_seq != self.cursor + 1 {
+        if self.cursor != 0 && item.stream_seq != self.cursor + 1 {
             return Append::Gap;
         }
         self.ids.insert(item.id.clone());
@@ -167,12 +168,42 @@ pub fn parse_frame(frame: &str) -> Result<Vec<StreamItem>, ApiError> {
     Ok(items)
 }
 
-pub fn split_frames(pending: &mut String) -> Vec<String> {
-    let normalized = pending.replace("\r\n", "\n");
-    *pending = normalized;
-    let mut frames = pending.split("\n\n").map(str::to_owned).collect::<Vec<_>>();
-    *pending = frames.pop().unwrap_or_default();
-    frames
+pub fn split_frames(pending: &mut String) -> Result<Vec<String>, ApiError> {
+    let mut frames = Vec::new();
+    loop {
+        let bytes = pending.as_bytes();
+        let mut cursor = 0;
+        let mut delimiter = None;
+        while cursor < bytes.len() {
+            if bytes[cursor] == b'\n' {
+                if bytes.get(cursor + 1) == Some(&b'\n') {
+                    delimiter = Some((cursor, cursor + 2));
+                    break;
+                }
+                if bytes.get(cursor + 1) == Some(&b'\r') && bytes.get(cursor + 2) == Some(&b'\n') {
+                    delimiter = Some((cursor, cursor + 3));
+                    break;
+                }
+            }
+            cursor += 1;
+        }
+        let Some((end, next)) = delimiter else {
+            break;
+        };
+        frames.push(pending[..end].replace("\r\n", "\n"));
+        pending.drain(..next);
+        if pending.len() > MAX_PENDING_BYTES {
+            return Err(ApiError::transport(
+                "Event stream frame exceeded the pending buffer limit.",
+            ));
+        }
+    }
+    if pending.len() > MAX_PENDING_BYTES {
+        return Err(ApiError::transport(
+            "Event stream frame exceeded the pending buffer limit.",
+        ));
+    }
+    Ok(frames)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -232,12 +263,17 @@ pub async fn attach(
         let bytes = js_sys::Uint8Array::new(&value).to_vec();
         let options = web_sys::TextDecodeOptions::new();
         options.set_stream(true);
-        pending.push_str(
-            &decoder
-                .decode_with_u8_array_and_options(&bytes, &options)
-                .map_err(js_error)?,
-        );
-        for frame in split_frames(&mut pending) {
+        let decoded = decoder
+            .decode_with_u8_array_and_options(&bytes, &options)
+            .map_err(js_error)?;
+        if pending.len().saturating_add(decoded.len()) > MAX_PENDING_BYTES {
+            reader.release_lock();
+            return Err(ApiError::transport(
+                "Event stream frame exceeded the pending buffer limit.",
+            ));
+        }
+        pending.push_str(&decoded);
+        for frame in split_frames(&mut pending)? {
             for item in parse_frame(&frame)? {
                 if on_item(item) == Append::Gap {
                     reader.release_lock();
@@ -498,10 +534,11 @@ mod tests {
     fn gap_recovery_resets_cursor_instead_of_repeating_the_failed_attachment() {
         let error = ApiError::transport("Event stream has a sequence gap; reload the snapshot.");
         let mut buffer = EventBuffer::default();
-        assert_eq!(
+        assert!(matches!(
             buffer.append(item(8, "old", "petri", serde_json::json!({}))),
-            Append::Gap
-        );
+            Append::Added(_)
+        ));
+        buffer.clear();
         buffer.append(item(1, "old", "petri", serde_json::json!({})));
         for sequence in 2..=8 {
             let id = format!("old-{sequence}");
@@ -513,11 +550,12 @@ mod tests {
         assert_eq!(recovery(&mut buffer, &error), Recovery::ResetAndReplay);
         assert_eq!(buffer.cursor(), 0);
         assert!(buffer.items().is_empty());
-        assert_eq!(
-            buffer.append(item(2, "stale", "petri", serde_json::json!({}))),
-            Append::Gap
-        );
-        assert_eq!(buffer.cursor(), 0);
+        assert!(matches!(
+            buffer.append(item(2, "new", "petri", serde_json::json!({}))),
+            Append::Added(_)
+        ));
+        assert_eq!(buffer.cursor(), 2);
+        buffer.clear();
         buffer.append(item(1, "new", "petri", serde_json::json!({})));
         assert_eq!(
             recovery(&mut buffer, &ApiError::transport("offline")),
@@ -592,9 +630,9 @@ mod tests {
     #[test]
     fn parses_multiline_sse_and_preserves_partial_frames() {
         let mut pending = "data: {\"stream_seq\":1,".to_owned();
-        assert!(split_frames(&mut pending).is_empty());
+        assert!(split_frames(&mut pending).unwrap().is_empty());
         pending.push_str("\"kind\":\"petri\",\"id\":\"a\"}\n\ndata: ignored\n\nrest");
-        let frames = split_frames(&mut pending);
+        let frames = split_frames(&mut pending).unwrap();
         assert_eq!(frames.len(), 2);
         assert_eq!(pending, "rest");
         assert_eq!(parse_frame(&frames[0]).unwrap().len(), 1);

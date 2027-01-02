@@ -167,6 +167,20 @@ pub fn version_label(version: &ArtifactVersion) -> String {
     }
 }
 
+pub fn download_all_aria_label(files: usize, captures: usize) -> String {
+    let file_noun = if files == 1 { "file" } else { "files" };
+    let capture_noun = if captures == 1 {
+        "artifact"
+    } else {
+        "artifacts"
+    };
+    if files == captures {
+        format!("Download all {files} {capture_noun} as a ZIP file")
+    } else {
+        format!("Download all {captures} {capture_noun} across {files} {file_noun} as a ZIP file")
+    }
+}
+
 pub fn download_aria_label(file: &ArtifactFile, version: &ArtifactVersion) -> String {
     match attempt_label(version) {
         Some(attempt) => format!(

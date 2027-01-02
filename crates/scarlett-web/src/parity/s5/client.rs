@@ -175,20 +175,19 @@ impl ProjectRun {
             .data)
     }
 
-    pub async fn files(&self, selection: &Selection) -> Result<Option<FilesPage>, ApiError> {
+    pub async fn files(&self, selection: &Selection) -> Result<FilesPage, ApiError> {
         let query = match selection {
             Selection::Scope(scope) => vec![("scope", scope.as_str().to_owned())],
             Selection::Range(from, to) => vec![("from_sha", from.clone()), ("to_sha", to.clone())],
         };
-        nullable(self.json(self.with_query("files", &query)).await)
+        self.json(self.with_query("files", &query)).await
     }
 
     pub async fn artifacts(&self) -> Result<Vec<Artifact>, ApiError> {
-        let page = nullable(
-            self.json::<ArtifactList>(self.with_query("artifacts", &[]))
-                .await,
-        )?;
-        Ok(page.map(|page| page.data).unwrap_or_default())
+        Ok(self
+            .json::<ArtifactList>(self.with_query("artifacts", &[]))
+            .await?
+            .data)
     }
 
     pub async fn bytes(&self, url: String) -> Result<Vec<u8>, ApiError> {
@@ -260,7 +259,7 @@ async fn error(response: gloo_net::http::Response) -> ApiError {
                     body.get("errors")
                         .and_then(serde_json::Value::as_array)
                         .and_then(|errors| errors.first())
-                        .and_then(|error| error.get("message"))
+                        .and_then(|error| error.get("detail").or_else(|| error.get("message")))
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_owned)
                 })
@@ -277,6 +276,13 @@ async fn error(response: gloo_net::http::Response) -> ApiError {
             body.get("request_id")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned)
+                .or_else(|| {
+                    body.get("error")
+                        .and_then(serde_json::Value::as_object)
+                        .and_then(|error| error.get("request_id"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
                 .or_else(|| {
                     body.get("errors")
                         .and_then(serde_json::Value::as_array)
@@ -527,7 +533,10 @@ mod tests {
         let run = Api::new("factory / one".to_owned()).run("run/1".to_owned());
         assert_eq!(run.with_query("logs", &[]), "/api/v1/runs/run%2F1/logs");
         assert_eq!(run.attach_url(42), "/api/v1/runs/run%2F1/attach?after=42");
-        assert_eq!(run.with_query("graph/source", &[]), "/api/v1/runs/run%2F1/graph/source");
+        assert_eq!(
+            run.with_query("graph/source", &[]),
+            "/api/v1/runs/run%2F1/graph/source"
+        );
         assert_eq!(
             run.stage_artifact_download("stage/1", "a b.txt", 2),
             "/api/v1/runs/run%2F1/stages/stage%2F1/artifacts/download?filename=a%20b.txt&retry=2"
