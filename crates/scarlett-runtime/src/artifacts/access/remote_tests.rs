@@ -186,15 +186,32 @@ async fn remote_mirror_survives_local_restart_and_keeps_scope_isolation() -> io:
     let other = AuthorizedAccess::for_verified_project("org-b", "project-1", None)?;
     let digest = store.put_scoped(&mine, b"mirrored bytes")?;
     let key = object_key(&mine, &digest);
-    assert_eq!(
-        state
-            .objects
-            .lock()
-            .map_err(io::Error::other)?
-            .get(&key)
-            .map(Vec::as_slice),
-        Some(b"mirrored bytes".as_slice())
-    );
+    let mirrored = state
+        .objects
+        .lock()
+        .expect("object mutex")
+        .get(&key)
+        .cloned();
+    assert_eq!(mirrored.as_deref(), Some(b"mirrored bytes".as_slice()));
+    state
+        .objects
+        .lock()
+        .expect("object mutex")
+        .insert(key.clone(), b"tampered remote bytes".to_vec());
+
+    let rejected_root = tempfile::tempdir()?;
+    let rejected = ArtifactStore::open_with_remote(rejected_root.path(), remote(&endpoint)?)?;
+    grant_at(rejected_root.path(), &mine, &digest)?;
+    let error = rejected
+        .get_scoped(&digest, &mine)
+        .err()
+        .ok_or_else(|| io::Error::other("tampered remote object was accepted"))?;
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    state
+        .objects
+        .lock()
+        .expect("object mutex")
+        .insert(key, b"mirrored bytes".to_vec());
 
     let restarted_root = tempfile::tempdir()?;
     let restarted = ArtifactStore::open_with_remote(restarted_root.path(), remote(&endpoint)?)?;
@@ -216,17 +233,6 @@ async fn remote_mirror_survives_local_restart_and_keeps_scope_isolation() -> io:
             .map(|error| error.kind()),
         Some(io::ErrorKind::PermissionDenied)
     );
-
-    state
-        .objects
-        .lock()
-        .map_err(io::Error::other)?
-        .insert(key, b"tampered remote bytes".to_vec());
-    let error = restarted
-        .get_scoped(&digest, &mine)
-        .err()
-        .ok_or_else(|| io::Error::other("tampered remote object was accepted"))?;
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     Ok(())
 }
 
@@ -235,6 +241,6 @@ async fn remote_probe_round_trip_verifies_and_cleans_up() -> io::Result<()> {
     let (endpoint, state, _server) = server().await?;
     let store = remote(&endpoint)?;
     store.verify().await.map_err(io::Error::other)?;
-    assert!(state.objects.lock().map_err(io::Error::other)?.is_empty());
+    assert!(state.objects.lock().expect("object mutex").is_empty());
     Ok(())
 }
