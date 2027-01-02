@@ -4,6 +4,8 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
+
+use crate::Route;
 use web_sys::KeyboardEvent;
 
 pub const SEQUENCE_TIMEOUT_MS: f64 = 500.0;
@@ -160,21 +162,70 @@ impl Drop for Shortcut {
     }
 }
 
-pub fn reload_to_sign_in() {
-    if let Some(window) = web_sys::window() {
-        let _ = window.location().reload();
-    }
+thread_local! {
+    static SIGN_IN_REDIRECTED: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn use_polling<T: 'static>(mut resource: Resource<T>) {
+/// Record a sign-in redirect. Returns false when one was already requested, so a
+/// failing page cannot redirect again while the router is still on this screen.
+pub fn claim_sign_in_redirect() -> bool {
+    SIGN_IN_REDIRECTED.with(|redirected| {
+        if redirected.get() {
+            false
+        } else {
+            redirected.set(true);
+            true
+        }
+    })
+}
+
+#[cfg(test)]
+pub fn reset_sign_in_redirect() {
+    SIGN_IN_REDIRECTED.with(|redirected| redirected.set(false));
+}
+
+/// Navigate to the sign-in route instead of reloading: reloading re-runs the same
+/// unauthorized request and loops forever.
+pub fn redirect_to_sign_in() -> bool {
+    if !claim_sign_in_redirect() {
+        return false;
+    }
+    if try_consume_context::<dioxus::router::RouterContext>().is_none() {
+        return false;
+    }
+    let return_to = dioxus::router::router().full_route_string();
+    let target = Route::Signin {
+        returnTo: Some(return_to),
+    };
+    dioxus::router::navigator().replace(target);
+    true
+}
+
+/// Poll the driving resources together on one cancellable loop. `restart` should
+/// restart every resource the screen depends on; the loop is dropped with the
+/// component so leaving the page stops the requests.
+pub fn use_polling(mut restart: impl FnMut() + 'static) {
     use_hook(move || {
-        spawn(async move {
+        let task = spawn(async move {
             loop {
                 sleep(POLL_INTERVAL_MS).await;
-                resource.restart();
+                restart();
             }
-        })
+        });
+        Rc::new(Polling { task: Some(task) })
     });
+}
+
+struct Polling {
+    task: Option<dioxus::dioxus_core::Task>,
+}
+
+impl Drop for Polling {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.cancel();
+        }
+    }
 }
 
 async fn sleep(milliseconds: u32) {
@@ -201,8 +252,12 @@ pub fn Retry(message: String, on_retry: EventHandler<()>) -> Element {
 
 #[component]
 pub fn ReadFailure(error: super::client::RequestError, on_retry: EventHandler<()>) -> Element {
+    use_effect(use_reactive((&error,), |(error,)| {
+        if error.is_unauthorized() {
+            redirect_to_sign_in();
+        }
+    }));
     if error.is_unauthorized() {
-        use_effect(reload_to_sign_in);
         return rsx! {
             p { role: "status", "Your session expired. Returning to sign in." }
         };
@@ -229,6 +284,7 @@ pub struct TabItem {
     pub href: String,
     pub selected: bool,
     pub disabled: bool,
+    pub loading: bool,
     pub tooltip: Option<&'static str>,
     pub on_select: Option<EventHandler<()>>,
 }
@@ -241,6 +297,7 @@ impl TabItem {
             href,
             selected,
             disabled: false,
+            loading: false,
             tooltip: None,
             on_select: None,
         }
@@ -258,7 +315,21 @@ impl TabItem {
             href: String::new(),
             selected: false,
             disabled: true,
+            loading: false,
             tooltip: Some(tooltip),
+            on_select: None,
+        }
+    }
+
+    pub fn loading(id: &'static str, label: String) -> Self {
+        Self {
+            id,
+            label,
+            href: String::new(),
+            selected: false,
+            disabled: false,
+            loading: true,
+            tooltip: None,
             on_select: None,
         }
     }
@@ -269,7 +340,19 @@ pub fn Tabs(items: Vec<TabItem>) -> Element {
     rsx! {
         div { class: "s7-tabs", role: "tablist", aria_label: "Workflow views",
             for item in items {
-                if item.disabled {
+                if item.loading {
+                    button {
+                        key: "{item.id}",
+                        id: "s7-tab-{item.id}",
+                        r#type: "button",
+                        role: "tab",
+                        aria_selected: "false",
+                        aria_busy: "true",
+                        tabindex: "-1",
+                        "{item.label}"
+                        span { class: "s7-sr-only", " (loading)" }
+                    }
+                } else if item.disabled {
                     button {
                         key: "{item.id}",
                         id: "s7-tab-{item.id}",
@@ -504,5 +587,33 @@ mod tests {
     fn polling_interval_matches_upstream() {
         assert_eq!(POLL_INTERVAL_MS, 5000);
         assert_eq!(SEQUENCE_TIMEOUT_MS, 500.0);
+    }
+
+    #[test]
+    fn sign_in_redirect_is_claimed_once() {
+        reset_sign_in_redirect();
+        assert!(claim_sign_in_redirect());
+        assert!(!claim_sign_in_redirect());
+        reset_sign_in_redirect();
+        assert!(claim_sign_in_redirect());
+        reset_sign_in_redirect();
+    }
+
+    #[test]
+    fn only_unauthorized_errors_redirect_to_sign_in() {
+        let forbidden = super::super::client::RequestError {
+            method: "GET".to_owned(),
+            path: "/api/workflows".to_owned(),
+            status: Some(403),
+            detail: None,
+        };
+        assert!(!forbidden.is_unauthorized());
+        let unauthorized = super::super::client::RequestError {
+            method: "GET".to_owned(),
+            path: "/api/workflows".to_owned(),
+            status: Some(401),
+            detail: None,
+        };
+        assert!(unauthorized.is_unauthorized());
     }
 }

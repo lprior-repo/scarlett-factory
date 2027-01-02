@@ -88,9 +88,14 @@ impl FilterState {
 }
 
 #[component]
-pub fn ObservabilityTraces() -> Element {
-    let mut filters = use_signal(FilterState::default);
-    let mut applied = use_signal(FilterState::default);
+pub fn ObservabilityTraces(initial_page: u64) -> Element {
+    let initial = FilterState {
+        page: initial_page,
+        ..FilterState::default()
+    };
+    let applied_initial = initial.clone();
+    let mut filters = use_signal(move || initial.clone());
+    let mut applied = use_signal(move || applied_initial.clone());
     rsx! {
         main { class: "s7-observability",
             h1 { "Observability" }
@@ -112,8 +117,9 @@ pub fn ObservabilityTraces() -> Element {
                 input { id: "s7-environment", value: "{filters.read().environment}", oninput: move |event| filters.write().environment = event.value() }
                 button { r#type: "submit", "Filter" }
             }
-            TraceResults { filters: applied.read().clone(), on_page: EventHandler::new(move |page| {
-                applied.set(applied.peek().at_page(page));
+            TraceResults { filters: applied, on_page: EventHandler::new(move |page| {
+                let next = applied.peek().at_page(page);
+                applied.set(next);
                 go(&format!("/observability/traces?page={page}"));
             }) }
         }
@@ -121,9 +127,9 @@ pub fn ObservabilityTraces() -> Element {
 }
 
 #[component]
-fn TraceResults(filters: FilterState, on_page: EventHandler<u64>) -> Element {
+fn TraceResults(filters: ReadSignal<FilterState>, on_page: EventHandler<u64>) -> Element {
     let mut traces = use_resource(move || {
-        let query = filters.query();
+        let query = filters.read().query();
         async move { list_traces(&query).await }
     });
     rsx! {
@@ -145,7 +151,11 @@ fn TraceResults(filters: FilterState, on_page: EventHandler<u64>) -> Element {
                                 }
                             }
                         }
-                        TracePagination { page: page.pagination.clone().unwrap_or_default(), on_page }
+                        TracePagination {
+                            page: page.pagination.clone().unwrap_or_default(),
+                            current: filters.peek().page,
+                            on_page,
+                        }
                     }
                 },
             }
@@ -189,25 +199,30 @@ fn entity_href(entity_type: &str, entity_id: &str) -> String {
 }
 
 #[component]
-fn TracePagination(page: Pagination, on_page: EventHandler<u64>) -> Element {
-    let page_label = format!(
-        "Page {} of {}",
-        page.page + 1,
-        page.total.div_ceil(page.per_page.max(1))
-    );
-    let previous = page.page.saturating_sub(1);
-    let next = page.page + 1;
+fn TracePagination(page: Pagination, current: u64, on_page: EventHandler<u64>) -> Element {
+    // Page turns are derived from the requested FilterState page, not the page the
+    // server happened to return, so a stale or clamped response cannot skip pages.
+    let total_pages = page.total.div_ceil(page.per_page.max(1));
+    let page_label = format!("Page {} of {}", current + 1, total_pages);
+    let (previous, next) = pagination_targets(current, page.has_more);
     rsx! {
         nav { class: "s7-pagination", aria_label: "Trace pages",
-            if page.page > 0 {
+            if let Some(previous) = previous {
                 button { r#type: "button", onclick: move |_| on_page.call(previous), "Previous" }
             }
             span { "{page_label}" }
-            if page.has_more {
+            if let Some(next) = next {
                 button { r#type: "button", onclick: move |_| on_page.call(next), "Next" }
             }
         }
     }
+}
+
+fn pagination_targets(current: u64, has_more: bool) -> (Option<u64>, Option<u64>) {
+    (
+        (current > 0).then(|| current.saturating_sub(1)),
+        has_more.then_some(current + 1),
+    )
 }
 
 #[component]
@@ -303,6 +318,14 @@ mod tests {
                 .path(50)
                 .starts_with("/api/observability/traces?page=0&")
         );
+    }
+
+    #[test]
+    fn page_turns_come_from_the_requested_page() {
+        assert_eq!(pagination_targets(0, true), (None, Some(1)));
+        assert_eq!(pagination_targets(3, true), (Some(2), Some(4)));
+        assert_eq!(pagination_targets(3, false), (Some(2), None));
+        assert_eq!(pagination_targets(0, false), (None, None));
     }
 
     #[test]

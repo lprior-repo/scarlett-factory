@@ -494,10 +494,17 @@ pub async fn resume_run(
             encode(id),
             encode(&created.run_id)
         ),
-        &serde_json::json!({"step":step,"resumeData":data}),
+        &resume_body(step, data),
     )
     .await?;
     Ok(created.run_id)
+}
+
+fn resume_body(step: &str, input: Value) -> Value {
+    // The server resolves `step` with step_index (factory-scarlett-api-workflow-resume.rs),
+    // which accepts a string id or a single-element array; a dotted id split into several
+    // segments is rejected as InvalidStep. Send the id exactly as the run reported it.
+    serde_json::json!({"step":step,"resumeData":input})
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -656,6 +663,18 @@ mod tests {
         let finished: RunDetail =
             serde_json::from_value(json!({"runId": "run-2", "status": "success"})).unwrap();
         assert!(finished.suspended_steps().is_empty());
+    }
+
+    #[test]
+    fn resume_step_keeps_the_server_step_id_string() {
+        assert_eq!(
+            resume_body("nested.transform", json!({"answer":42})),
+            json!({"step":"nested.transform","resumeData":{"answer":42}})
+        );
+        assert_eq!(
+            resume_body("review", Value::Null),
+            json!({"step":"review","resumeData":null})
+        );
     }
 
     #[test]

@@ -31,6 +31,7 @@ mod models;
 mod new_session;
 mod operations;
 mod overview;
+mod parity;
 mod rule_decisions;
 mod schedules;
 mod sessions;
@@ -269,6 +270,17 @@ enum Route {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
     },
+    #[route("/workflows/:workflow_id/graph?:run_id")]
+    S7WorkflowGraph {
+        workflow_id: String,
+        run_id: Option<String>,
+    },
+    #[route("/workflows/:workflow_id/traces")]
+    S7WorkflowTraces { workflow_id: String },
+    #[route("/observability/traces?:page")]
+    S7ObservabilityTraces { page: Option<u64> },
+    #[route("/observability/traces/:trace_id")]
+    S7ObservabilityTrace { trace_id: String },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
 }
@@ -313,6 +325,35 @@ fn AppShell() -> Element {
 #[component]
 fn StoredAgents() -> Element {
     rsx! { stored_agents::StoredAgents {} }
+}
+
+#[component]
+fn S7WorkflowGraph(workflow_id: String, run_id: Option<String>) -> Element {
+    parity_screen(parity::s7::Screen::MastraWorkflow, Some(workflow_id), run_id, None)
+}
+
+#[component]
+fn S7WorkflowTraces(workflow_id: String) -> Element {
+    parity_screen(parity::s7::Screen::MastraWorkflowTraces, Some(workflow_id), None, None)
+}
+
+#[component]
+fn S7ObservabilityTraces(page: Option<u64>) -> Element {
+    rsx! { parity::s7::ObservabilityTraces { initial_page: page.unwrap_or(0) } }
+}
+
+#[component]
+fn S7ObservabilityTrace(trace_id: String) -> Element {
+    parity_screen(parity::s7::Screen::ObservabilityTrace, None, None, Some(trace_id))
+}
+
+fn parity_screen(
+    screen: parity::s7::Screen,
+    workflow_id: Option<String>,
+    run_id: Option<String>,
+    trace_id: Option<String>,
+) -> Element {
+    screen.render(workflow_id, run_id, trace_id)
 }
 
 #[component]

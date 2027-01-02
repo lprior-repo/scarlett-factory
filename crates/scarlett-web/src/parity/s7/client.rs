@@ -28,7 +28,6 @@ pub struct RequestError {
     pub path: String,
     pub status: Option<u16>,
     pub detail: Option<String>,
-    pub unauthorized: bool,
 }
 
 impl RequestError {
@@ -38,7 +37,6 @@ impl RequestError {
             path,
             status: None,
             detail: Some(detail),
-            unauthorized: false,
         }
     }
 
@@ -46,8 +44,10 @@ impl RequestError {
         self.status
     }
 
+    /// Only a 401 means the session expired; 403 and other failures are shown
+    /// with a Retry action instead of redirecting to sign in.
     pub fn is_unauthorized(&self) -> bool {
-        self.unauthorized
+        self.status == Some(401)
     }
 }
 
@@ -92,7 +92,6 @@ pub async fn request<T: DeserializeOwned>(
         path: path.to_owned(),
         status,
         detail,
-        unauthorized: status == Some(401),
     };
     let builder = match method {
         Method::GET => Request::get(path),
@@ -165,10 +164,6 @@ pub async fn delete<T: DeserializeOwned>(path: &str) -> Result<T, RequestError> 
     request(Method::DELETE, path, None).await
 }
 
-pub fn fabro_path(path: &str) -> String {
-    format!("/api/v1{path}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +178,16 @@ mod tests {
         assert!(!error.is_unauthorized());
         assert_eq!(error.status(), None);
         assert_eq!(error.to_string(), "missing target");
+    }
+
+    #[test]
+    fn only_a_401_status_is_unauthorized() {
+        let mut error = RequestError::new("GET", "/runs".to_owned(), "no".to_owned());
+        assert!(!error.is_unauthorized());
+        error.status = Some(403);
+        assert!(!error.is_unauthorized());
+        error.status = Some(401);
+        assert!(error.is_unauthorized());
     }
 
     #[test]
@@ -201,8 +206,4 @@ mod tests {
         assert_eq!(encode("wf-1_~"), "wf-1_~");
     }
 
-    #[test]
-    fn fabro_paths_are_prefixed() {
-        assert_eq!(fabro_path("/runs"), "/api/v1/runs");
-    }
 }
