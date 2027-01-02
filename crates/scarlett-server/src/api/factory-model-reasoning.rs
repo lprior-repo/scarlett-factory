@@ -85,12 +85,16 @@ fn parse_model_string(model: &str) -> Option<(&str, &str)> {
 }
 
 fn strip_bedrock_region(model_id: &str) -> &str {
-    [
+    let prefixes = [
         "global.", "us-gov.", "us.", "eu.", "apac.", "jp.", "au.", "in.",
-    ]
-    .into_iter()
-    .find_map(|prefix| model_id.strip_prefix(prefix))
-    .unwrap_or(model_id)
+    ];
+    let stripped = prefixes
+        .into_iter()
+        .find_map(|prefix| model_id.strip_prefix(prefix));
+    match stripped {
+        Some(stripped) => stripped,
+        None => model_id,
+    }
 }
 
 fn bedrock_vendor_model(model_id: &str) -> (Option<&str>, &str) {

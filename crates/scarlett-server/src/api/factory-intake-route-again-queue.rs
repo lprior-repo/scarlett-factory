@@ -64,10 +64,10 @@ pub(super) struct Cursor {
     id: String,
 }
 
-pub(super) fn cursor(receipt: &Receipt) -> Cursor {
+pub(super) fn cursor(receipt: Receipt) -> Cursor {
     Cursor {
         created: receipt.created,
-        id: receipt.id.clone(),
+        id: receipt.id,
     }
 }
 
@@ -213,7 +213,7 @@ pub(super) async fn history(
     )
     .bind(org)
     .bind(project)
-    .bind(arrival["idempotencyKey"].as_str())
+    .bind(arrival.get("idempotencyKey").and_then(Value::as_str))
     .bind(kind)
     .bind(board)
     .bind(route)
