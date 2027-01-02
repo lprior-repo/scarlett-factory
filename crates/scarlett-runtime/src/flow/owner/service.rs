@@ -168,7 +168,7 @@ impl<P: Policy> Owner<P> {
         self.release_entries(&entries).await
     }
 
-    async fn release_entries(&self, entries: &[(i16, i64)]) -> Result<(), sqlx::Error> {
+    pub(super) async fn release_entries(&self, entries: &[(i16, i64)]) -> Result<(), sqlx::Error> {
         if entries.is_empty() {
             return Ok(());
         }

@@ -201,6 +201,7 @@ fn zero_capacity_is_bounded() {
     let mut queue = TimerQueue::with_capacity(0);
     assert!(queue.is_full());
     assert!(!queue.try_sleep_until(SystemTime::UNIX_EPOCH, 1));
+    assert!(!queue.sleep_until(SystemTime::UNIX_EPOCH, 2));
     assert!(queue.is_empty());
 }
 

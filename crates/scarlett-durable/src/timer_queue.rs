@@ -84,9 +84,8 @@ impl<T> TimerQueue<T> {
         self.entries.len() >= self.capacity
     }
 
-    pub fn sleep_until(&mut self, sleep_until: SystemTime, payload: T) {
-        let inserted = self.try_sleep_until(sleep_until, payload);
-        assert!(inserted);
+    pub fn sleep_until(&mut self, sleep_until: SystemTime, payload: T) -> bool {
+        self.try_sleep_until(sleep_until, payload)
     }
 
     pub fn try_sleep_until(&mut self, sleep_until: SystemTime, payload: T) -> bool {
@@ -108,10 +107,7 @@ impl<T> TimerQueue<T> {
         if earliest > now {
             return None;
         }
-        let Some(Reverse(entry)) = self.entries.pop() else {
-            unreachable!("peeked timer entry vanished before pop");
-        };
-        Some(entry)
+        self.entries.pop().map(|Reverse(entry)| entry)
     }
 
     pub fn clear(&mut self) {

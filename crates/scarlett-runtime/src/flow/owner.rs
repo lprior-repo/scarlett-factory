@@ -186,11 +186,14 @@ impl<P: Policy> Owner<P> {
             return Ok(false);
         };
         self.shards.remove(&id);
-        let cold = shard::live(&self.pool, &lease)
-            .await?
-            .into_iter()
-            .map(|run| (run.run_id, run))
-            .collect();
+        let cold = match shard::live(&self.pool, &lease).await {
+            Ok(runs) => runs.into_iter().map(|run| (run.run_id, run)).collect(),
+            Err(error) => {
+                self.release_entries(&[(lease.shard, lease.lease_no)])
+                    .await?;
+                return Err(error);
+            }
+        };
         let mut part = Partition {
             lease,
             renewed,
@@ -201,8 +204,14 @@ impl<P: Policy> Owner<P> {
             active: BTreeMap::new(),
             local: BTreeMap::new(),
         };
-        if !self.refill_timers(&mut part).await? {
-            return Ok(false);
+        match self.refill_timers(&mut part).await {
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(error) => {
+                self.release_entries(&[(part.lease.shard, part.lease.lease_no)])
+                    .await?;
+                return Err(error);
+            }
         }
         self.shards.insert(id, part);
         assert!(self.shards.contains_key(&id));
