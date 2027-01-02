@@ -62,13 +62,15 @@ pub fn McpEvents(
                 None
             } else {
                 items.iter().find(|event| text(event, "name") == selected).map(|event| rsx! {
-                McpEventDrawer {
-                    key: "{selected}",
-                    context: drawer_context.clone(), server_id: drawer_server.clone(), event: event.clone(),
-                    test_emit: data.get("testEmit").and_then(Value::as_bool).unwrap_or(false),
-                    onclose: onselected.clone(),
-                }
-            })
+                    for key in [selected.clone()] {
+                        McpEventDrawer {
+                            key: "{key}",
+                            context: drawer_context.clone(), server_id: drawer_server.clone(), event: event.clone(),
+                            test_emit: data.get("testEmit").and_then(Value::as_bool).unwrap_or(false),
+                            onclose: onselected.clone(),
+                        }
+                    }
+                })
             };
             rsx! {
                 if items.is_empty() { p { "This server declares no events." } } else { table {
@@ -560,9 +562,11 @@ pub fn McpTasks(
                 }, if loading_more() { "Loading…" } else { "Load more" } } }
                 if let Some(error) = more_error() { ResourceError { error, resource: "more tasks", onretry: retry_more } }
                 if !selected.is_empty() {
+                    for key in [selected.clone()] {
                         McpTaskDrawer {
-                        key: "{selected}", context: drawer_context.clone(), server_id: drawer_server.clone(), task_key: selected.clone(),
-                        onclose: onselected.clone(), onchanged: move |_| list_retry += 1,
+                            key: "{key}", context: drawer_context.clone(), server_id: drawer_server.clone(), task_key: key.clone(),
+                            onclose: onselected.clone(), onchanged: move |_| list_retry += 1,
+                        }
                     }
                 }
             }

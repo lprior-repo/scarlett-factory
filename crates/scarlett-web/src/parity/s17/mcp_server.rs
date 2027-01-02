@@ -133,16 +133,18 @@ pub fn McpServerScreen(
                     section { h2 { "Events" } p { class: "muted", "This Scarlett server does not advertise event capability metadata, so the event feed is unavailable." } }
                 }
                 if tasks_capability {
-                    McpTasks {
-                        key: "{id}:{query.status:?}:{query.surface:?}:{query.client:?}",
-                        context: context.clone(), server_id: id.clone(), selected: query.task.clone().unwrap_or_default(),
-                        status: query.status.clone(), surface: query.surface.clone(), client: query.client.clone(),
-                        onselected: move |key: String| task_navigation.push(&task_query.url(&task_server, &[("task", Some(&key)), ("event", None)])),
-                        onfilters: move |(status, surface, client): (Option<String>, Option<String>, Option<String>)| {
-                            filter_navigation.push(&filter_query.url(&filter_server, &[
-                                ("status", status.as_deref()), ("surface", surface.as_deref()), ("client", client.as_deref()), ("task", None),
-                            ]));
-                        },
+                    for key in [format!("{id}:{query.status:?}:{query.surface:?}:{query.client:?}")] {
+                        McpTasks {
+                            key: "{key}",
+                            context: context.clone(), server_id: id.clone(), selected: query.task.clone().unwrap_or_default(),
+                            status: query.status.clone(), surface: query.surface.clone(), client: query.client.clone(),
+                            onselected: move |key: String| task_navigation.push(&task_query.url(&task_server, &[("task", Some(&key)), ("event", None)])),
+                            onfilters: move |(status, surface, client): (Option<String>, Option<String>, Option<String>)| {
+                                filter_navigation.push(&filter_query.url(&filter_server, &[
+                                    ("status", status.as_deref()), ("surface", surface.as_deref()), ("client", client.as_deref()), ("task", None),
+                                ]));
+                            },
+                        }
                     }
                 } else {
                     section { h2 { "Tasks" } p { class: "muted", "This Scarlett server does not advertise task capability metadata, so task management is unavailable." } }
@@ -246,15 +248,17 @@ fn McpTools(
                         } }
                     } }
                     if !selected.is_empty() && position.is_some() {
-                        McpToolDrawer {
-                            key: "{selected}", context: context.clone(), server_id: server_id.clone(), id: selected.clone(),
-                            onclose: move |_| close_selected.call(String::new()),
-                            onpage: move |direction: i32| {
-                                let Some(position) = position else { return; };
-                                if page_items.is_empty() { return; }
-                                let next = (position as i32 + direction * 10).clamp(0, page_items.len() as i32 - 1) as usize;
-                                page_selected.call(text(&page_items[next], "name").to_owned());
-                            },
+                        for key in [selected.clone()] {
+                            McpToolDrawer {
+                                key: "{key}", context: context.clone(), server_id: server_id.clone(), id: key.clone(),
+                                onclose: move |_| close_selected.call(String::new()),
+                                onpage: move |direction: i32| {
+                                    let Some(position) = position else { return; };
+                                    if page_items.is_empty() { return; }
+                                    let next = (position as i32 + direction * 10).clamp(0, page_items.len() as i32 - 1) as usize;
+                                    page_selected.call(text(&page_items[next], "name").to_owned());
+                                },
+                            }
                         }
                     }
                     if tasks_capability {
