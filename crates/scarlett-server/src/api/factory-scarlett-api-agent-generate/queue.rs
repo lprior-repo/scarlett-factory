@@ -14,6 +14,7 @@ use super::super::{
     factory_stored_judge_runtime::StoredJudgeConfig,
 };
 use super::{ProjectReads, ToolPolicy, memory, native_json};
+use scarlett_runtime::pg::memory_api::MemoryScope;
 
 #[path = "signal_route.rs"]
 mod signal_route;
@@ -26,6 +27,7 @@ pub(super) struct Generation {
     pub storage: ProjectReads,
     pub browser: Option<std::sync::Arc<crate::units::browser::Runtime>>,
     pub auth: RequestAuth,
+    pub scope: MemoryScope,
     pub judge: StoredJudgeConfig,
     #[cfg(test)]
     pub endpoint_override: Option<axum::extract::Extension<super::ProviderEndpointOverride>>,
@@ -109,8 +111,9 @@ fn rejected(error: ThreadRunError, headers: &HeaderMap) -> Response {
     native_json(status, json!({"error":message}), headers)
 }
 
-pub(super) fn direct(
+pub(super) async fn direct(
     storage: &ProjectReads,
+    scope: &MemoryScope,
     agent: &str,
     input: &Value,
     run_id: &str,
@@ -121,7 +124,26 @@ pub(super) fn direct(
     let instance = runs::storage_instance_id(storage);
     match (memory["resource"].as_str(), memory["thread"].as_str()) {
         (Some(resource), Some(thread)) if !resource.is_empty() && !thread.is_empty() => {
-            runs::begin_thread_run(instance, agent, Some(resource), thread, run_id, model)
+            match scarlett_runtime::pg::memory_api::get_thread_resource(
+                &storage.pool,
+                scope,
+                thread,
+                resource,
+            )
+            .await
+            {
+                Ok(Some(_)) => {
+                    runs::begin_thread_run(instance, agent, Some(resource), thread, run_id, model)
+                }
+                Ok(None) => {
+                    return Err(native_json(
+                        StatusCode::NOT_FOUND,
+                        json!({"error":"Session not found"}),
+                        headers,
+                    ));
+                }
+                Err(_) => return Err(memory::storage_failure(headers)),
+            }
         }
         _ => runs::begin_standalone_run(instance, agent, run_id, model),
     }
@@ -212,7 +234,8 @@ impl Scheduled {
 
 async fn check_owner(
     storage: &ProjectReads,
-    resource: Option<&str>,
+    scope: &MemoryScope,
+    resource: &str,
     thread: &str,
     headers: &HeaderMap,
 ) -> Result<Option<String>, Response> {
@@ -223,14 +246,20 @@ async fn check_owner(
             headers,
         ));
     }
-    match scarlett_runtime::pg::memory_threads::get_thread_by_id(&storage.pool, thread, None).await
+    match scarlett_runtime::pg::memory_api::get_thread_resource(
+        &storage.pool,
+        scope,
+        thread,
+        resource,
+    )
+    .await
     {
-        Ok(Some(row)) if resource.is_some_and(|id| id != row.resource_id) => Err(native_json(
-            StatusCode::FORBIDDEN,
-            json!({"error":"Access denied: thread belongs to a different resource"}),
+        Ok(Some(row)) => Ok(row["resourceId"].as_str().map(str::to_owned)),
+        Ok(None) => Err(native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
             headers,
         )),
-        Ok(row) => Ok(row.map(|row| row.resource_id)),
         Err(error) => {
             tracing::warn!(%error, "Queued agent thread lookup failed");
             Err(memory::storage_failure(headers))
@@ -246,7 +275,8 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
     };
     if let Err(response) = check_owner(
         &job.storage,
-        Some(&target.resource),
+        &job.scope,
+        &target.resource,
         &target.thread,
         headers,
     )

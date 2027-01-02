@@ -119,8 +119,9 @@ pub(super) async fn route(
             );
         };
         let pool = &job.storage.pool;
-        match scarlett_runtime::pg::scarlett_memory::ensure_thread(
+        match scarlett_runtime::pg::memory_api::ensure_thread(
             pool,
+            &job.scope,
             &target.thread,
             &target.resource,
         )
@@ -151,7 +152,7 @@ pub(super) async fn route(
             created_at: signal["acceptedAt"].as_str(),
         };
         if let Err(error) =
-            scarlett_runtime::pg::scarlett_memory::append_turn(pool, &[message], None).await
+            scarlett_runtime::pg::memory_api::append_turn(pool, &job.scope, &[message], None).await
         {
             tracing::warn!(%error,"Agent signal persistence failed");
             return memory::storage_failure(headers);
