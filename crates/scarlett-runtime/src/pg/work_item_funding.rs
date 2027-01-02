@@ -753,16 +753,16 @@ async fn reserve_call_number_in(
         .await?
         .ok_or(FundingError::AttemptAllowanceExceeded)?
     };
+    let ticket_id = Uuid::new_v4().to_string();
     crate::pg::cost_control::reserve_provider_call_in(
         tx,
+        &ticket_id,
         identity,
         call_number,
         max_microusd,
-        provider,
-        model,
+        jiff::Timestamp::now(),
     )
     .await?;
-    let ticket_id = Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO factory_work_item_funding_tickets \
          (ticket_id, pending_start_id, org_id, factory_project_id, work_item_id, \
@@ -783,11 +783,10 @@ async fn reserve_call_number_in(
     .bind(call_number)
     .bind(provider)
     .bind(model)
-    .bind(scope)
+        .bind(scope)
         .bind(max_microusd)
         .execute(&mut **tx)
         .await?;
-    crate::pg::cost_control::attach_provider_call_in(tx, &ticket_id, identity, call_number).await?;
     read_ticket(tx, &ticket_id, true)
         .await?
         .ok_or(FundingError::TicketConflict)
@@ -997,6 +996,7 @@ pub async fn mark_unknown_in(
     .bind(reason)
     .execute(&mut **tx)
     .await?;
+    crate::pg::cost_control::mark_provider_call_unknown_in(tx, ticket_id).await?;
     read_ticket(tx, ticket_id, false)
         .await?
         .ok_or(FundingError::TicketConflict)
