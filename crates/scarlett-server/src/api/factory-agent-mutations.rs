@@ -7,7 +7,23 @@ use super::{
     ProjectReads, factory_scarlett_api_agent_subscribe as runs, factory_scarlett_api_agents,
     factory_scarlett_api_stored_agents, native_json,
 };
+use scarlett_runtime::pg::memory_api::MemoryScope;
 use scarlett_runtime::pg::workflow_history_import::NATIVE_AGENT_STREAM;
+
+fn request_scope(request: &Request, headers: &HeaderMap) -> Result<MemoryScope, Response> {
+    request
+        .extensions()
+        .get::<super::parity::ProjectScope>()
+        .cloned()
+        .map(|scope| MemoryScope::new(scope.org_id(), scope.project_id()))
+        .ok_or_else(|| {
+            native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Session not found"}),
+                headers,
+            )
+        })
+}
 
 pub(super) async fn abort_run(
     Extension(storage): Extension<ProjectReads>,
@@ -18,9 +34,13 @@ pub(super) async fn abort_run(
     if let Some(response) = authorize(&agent_id, &run_id, &request, &headers) {
         return response;
     }
+    let scope = match request_scope(&request, &headers) {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     let resource = super::agent_reads::query_value(&request, "resourceId");
     let instance = runs::storage_instance_id(&storage);
-    let record = match run_record(&storage, &agent_id, &run_id).await {
+    let record = match run_record(&storage, &scope, &agent_id, &run_id).await {
         Ok(record) => record,
         Err(_) => return abort_error(&headers),
     };
@@ -31,7 +51,15 @@ pub(super) async fn abort_run(
     }) {
         return forbidden(&headers);
     }
-    let aborted = match runs::abort_run(instance, &agent_id, &run_id).await {
+    let aborted = match runs::abort_run(
+        instance,
+        &agent_id,
+        &run_id,
+        scope.org_id(),
+        scope.project_id(),
+    )
+    .await
+    {
         Ok(aborted) => aborted,
         Err(_) => return abort_error(&headers),
     };
@@ -52,7 +80,7 @@ pub(super) async fn abort_run(
     }
     match aborted {
         Some(true) => native_json(StatusCode::OK, json!({"aborted":true}), &headers),
-        Some(false) => match run_record(&storage, &agent_id, &run_id).await {
+        Some(false) => match run_record(&storage, &scope, &agent_id, &run_id).await {
             Ok(Some(record)) if finished(&record) => native_json(
                 StatusCode::OK,
                 json!({"aborted":false,"reason":"finished"}),
@@ -76,6 +104,10 @@ pub(super) async fn abort_thread(
     if !factory_scarlett_api_agents::agent_is_registered(&agent_id) {
         return agent_not_found(&headers);
     }
+    let scope = match request_scope(&request, &headers) {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     let body = match factory_scarlett_api_stored_agents::read_body(request, &headers).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -103,8 +135,9 @@ pub(super) async fn abort_thread(
         Some(Value::Bool(value)) => *value,
         Some(_) => return invalid(&headers, "clearPendingSignals"),
     };
-    let owner = match thread_owner(&storage, thread_id).await {
-        Ok(owner) => owner,
+    let owner = match thread_owner(&storage, &scope, thread_id).await {
+        Ok(Some(owner)) => owner,
+        Ok(None) => return not_found(&headers),
         Err(_) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -113,21 +146,21 @@ pub(super) async fn abort_thread(
             );
         }
     };
-    if owner.as_deref().is_some_and(|owner| {
-        resource_id
-            .as_deref()
-            .is_some_and(|resource| resource != owner)
-    }) {
-        return forbidden(&headers);
+    if resource_id
+        .as_deref()
+        .is_some_and(|resource| resource != owner)
+    {
+        return not_found(&headers);
     }
-    let resource = resource_id.as_deref().or(owner.as_deref());
-    let aborted = runs::abort_thread(
+    let resource = resource_id.as_deref().or(Some(&owner));
+    let aborted = runs::abort_scoped_thread(
         runs::storage_instance_id(&storage),
         &agent_id,
         resource,
         thread_id,
         expected_run_id.as_deref(),
         clear_pending,
+        &scope,
     )
     .await;
     let stale = matches!(
@@ -146,7 +179,7 @@ pub(super) async fn abort_thread(
         }
     };
     if clear_pending && !stale {
-        if let Err(error) = delete_persisted(&storage, thread_id, resource, &[]).await {
+        if let Err(error) = delete_persisted(&storage, &scope, thread_id, resource, &[]).await {
             tracing::warn!(%error, "Could not clear persisted agent signals");
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -157,7 +190,7 @@ pub(super) async fn abort_thread(
     }
     if !aborted
         && let Some(expected) = expected_run_id.as_deref()
-        && let Ok(Some(record)) = run_record(&storage, &agent_id, expected).await
+        && let Ok(Some(record)) = run_record(&storage, &scope, &agent_id, expected).await
         && finished(&record)
         && record.get("threadId").and_then(Value::as_str) == Some(thread_id)
         && record
@@ -186,6 +219,10 @@ pub(super) async fn cancel_signals(
     if !factory_scarlett_api_agents::agent_is_registered(&agent_id) {
         return agent_not_found(&headers);
     }
+    let scope = match request_scope(&request, &headers) {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     let body = match factory_scarlett_api_stored_agents::read_body(request, &headers).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -217,26 +254,27 @@ pub(super) async fn cancel_signals(
         .iter()
         .map(|id| id.as_str().unwrap_or_default().to_owned())
         .collect::<Vec<_>>();
-    let owner = match thread_owner(&storage, thread_id).await {
-        Ok(owner) => owner,
+    let owner = match thread_owner(&storage, &scope, thread_id).await {
+        Ok(Some(owner)) => owner,
+        Ok(None) => return not_found(&headers),
         Err(_) => return cancel_error(&headers),
     };
-    if owner.as_deref().is_some_and(|owner| {
-        resource_id
-            .as_deref()
-            .is_some_and(|resource| resource != owner)
-    }) {
-        return forbidden(&headers);
+    if resource_id
+        .as_deref()
+        .is_some_and(|resource| resource != owner)
+    {
+        return not_found(&headers);
     }
-    let resource = resource_id.as_deref().or(owner.as_deref());
-    let mut cancelled = runs::cancel_queued(
+    let resource = resource_id.as_deref().or(Some(&owner));
+    let mut cancelled = runs::cancel_scoped_queued(
         runs::storage_instance_id(&storage),
         &agent_id,
         resource,
         thread_id,
         &ids,
+        &scope,
     );
-    match delete_persisted(&storage, thread_id, resource, &ids).await {
+    match delete_persisted(&storage, &scope, thread_id, resource, &ids).await {
         Ok(mut stored) => cancelled.append(&mut stored),
         Err(error) => {
             tracing::warn!(%error, "Could not cancel persisted agent signals");
@@ -273,18 +311,32 @@ fn authorize(
 
 async fn run_record(
     storage: &ProjectReads,
+    scope: &MemoryScope,
     agent_id: &str,
     run_id: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
     let auth = "local";
     sqlx::query_scalar::<_, Value>(
         r#"SELECT snapshot FROM public.scarlett_workflow_snapshot
-        WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'agentId'=$3 AND snapshot->>'owner'=$4"#,
+        WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'agentId'=$3 AND snapshot->>'owner'=$4
+        AND (
+            EXISTS (
+                SELECT 1 FROM public.scarlett_threads thread
+                WHERE thread.id=snapshot->>'threadId' AND thread.org_id=$5 AND thread.project_id=$6
+            )
+            OR (
+                snapshot->>'threadId' IS NULL
+                AND snapshot->>'orgId'=$5
+                AND snapshot->>'projectId'=$6::text
+            )
+        )"#,
     )
     .bind(NATIVE_AGENT_STREAM)
     .bind(run_id)
     .bind(agent_id)
     .bind(auth)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
     .fetch_optional(&storage.pool)
     .await
 }
@@ -298,16 +350,22 @@ fn finished(record: &Value) -> bool {
 
 async fn thread_owner(
     storage: &ProjectReads,
+    scope: &MemoryScope,
     thread_id: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, String>(r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1"#)
-        .bind(thread_id)
-        .fetch_optional(&storage.pool)
-        .await
+    sqlx::query_scalar::<_, String>(
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3"#,
+    )
+    .bind(thread_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_optional(&storage.pool)
+    .await
 }
 
 async fn delete_persisted(
     storage: &ProjectReads,
+    scope: &MemoryScope,
     thread_id: &str,
     resource: Option<&str>,
     ids: &[String],
@@ -315,15 +373,18 @@ async fn delete_persisted(
     let mut sql = String::from(
         r#"DELETE FROM public.scarlett_messages WHERE thread_id=$1
         AND "resourceId" IS NOT DISTINCT FROM $2 AND role='signal'
+        AND org_id=$3 AND project_id=$4
         AND content::jsonb #>> '{metadata,signal,status}'='pending'"#,
     );
     if !ids.is_empty() {
-        sql.push_str(" AND content::jsonb #>> '{metadata,signal,id}'=ANY($3)");
+        sql.push_str(" AND content::jsonb #>> '{metadata,signal,id}'=ANY($5)");
     }
     sql.push_str(" RETURNING content::jsonb #>> '{metadata,signal,id}'");
     let mut query = sqlx::query_scalar::<_, Option<String>>(&sql)
         .bind(thread_id)
-        .bind(resource);
+        .bind(resource)
+        .bind(scope.org_id())
+        .bind(scope.project_id());
     if !ids.is_empty() {
         query = query.bind(ids);
     }

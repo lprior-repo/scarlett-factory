@@ -332,6 +332,20 @@ pub(super) async fn dispatch(
         return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
+    let Some(scope) = parts
+        .extensions
+        .get::<super::ProjectScope>()
+        .cloned()
+        .map(|scope| {
+            scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
+        })
+    else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            &headers,
+        );
+    };
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -401,7 +415,8 @@ pub(super) async fn dispatch(
     }
     let until_idle =
         path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false);
-    let (input, pending) = match queue::decode(&storage, agent_id, action, input, &headers) {
+    let (input, pending) = match queue::decode(&storage, &scope, agent_id, action, input, &headers)
+    {
         Ok(result) => result,
         Err(response) => return response,
     };
@@ -482,6 +497,7 @@ pub(super) async fn dispatch(
         browser_scope: super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions)
             .cloned(),
         auth,
+        scope,
         judge,
         #[cfg(test)]
         endpoint_override,
@@ -514,6 +530,7 @@ async fn execute(
         browser,
         browser_scope,
         auth,
+        scope,
         judge,
         #[cfg(test)]
         endpoint_override,
@@ -774,10 +791,13 @@ async fn execute(
             Ok((guard, signal)) => (guard, Some(signal)),
             Err(response) => return response,
         },
-        (None, None) => match queue::direct(&storage, agent_id, &input, &run_id, model, &headers) {
-            Ok(guard) => (guard, None),
-            Err(response) => return response,
-        },
+        (None, None) => {
+            match queue::direct(&storage, &scope, agent_id, &input, &run_id, model, &headers).await
+            {
+                Ok(guard) => (guard, None),
+                Err(response) => return response,
+            }
+        }
     };
     let cancelled = thread_guard.cancelled();
     let work: Pin<Box<dyn Future<Output = Response> + Send + '_>> = Box::pin(async {
@@ -796,6 +816,7 @@ async fn execute(
             match memory::prepare(
                 &storage.pool,
                 &auth,
+                &scope,
                 &input,
                 thread_target,
                 &call,
@@ -913,6 +934,7 @@ async fn execute(
             run_id: &run_id,
             owner: &auth.user_id,
             scope: thread_guard.scope(),
+            tenant: Some(&scope),
             headers: &headers,
             journal: None,
         };

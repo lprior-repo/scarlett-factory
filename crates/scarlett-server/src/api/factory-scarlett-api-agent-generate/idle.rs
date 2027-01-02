@@ -117,6 +117,7 @@ type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes, axum::Error>> + Send>>
 struct Relay {
     upstream: ByteStream,
     pool: PgPool,
+    scope: scarlett_runtime::pg::memory_api::MemoryScope,
     agent_id: String,
     task_run_id: String,
     continuation: Option<Generation>,
@@ -141,6 +142,7 @@ pub(super) async fn handle(mut job: Generation) -> Response {
         Err(response) => return response,
     };
     let run_id = job.run_id.clone();
+    let scope = job.scope.clone();
     let continuation = job.input.get("memory").map(|_| clone_generation(&job));
     let agent_id = job.agent_id.clone();
     let pool = job.storage.pool.clone();
@@ -167,6 +169,7 @@ pub(super) async fn handle(mut job: Generation) -> Response {
     let state = Relay {
         upstream: Box::pin(body.into_data_stream()),
         pool,
+        scope,
         agent_id,
         task_run_id: run_id,
         continuation,
@@ -358,8 +361,9 @@ impl Relay {
         let resource = self.resource_id.as_deref()?;
         let messages = match timeout(
             QUERY_WAIT,
-            scarlett_runtime::pg::scarlett_memory::list_messages(
+            scarlett_runtime::pg::memory_api::list_messages(
                 &self.pool,
+                &self.scope,
                 thread,
                 resource,
                 0,
@@ -636,6 +640,7 @@ fn clone_generation(job: &Generation) -> Generation {
         browser: job.browser.clone(),
         browser_scope: job.browser_scope.clone(),
         auth: job.auth.clone(),
+        scope: job.scope.clone(),
         judge: job.judge.clone(),
         #[cfg(test)]
         endpoint_override: job.endpoint_override.clone(),

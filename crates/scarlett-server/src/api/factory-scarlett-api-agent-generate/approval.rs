@@ -502,6 +502,20 @@ pub(in crate::units) async fn decide_native(
         _ => return super::plain_not_found(request.headers()),
     };
     let (parts, body) = request.into_parts();
+    let Some(scope) = parts
+        .extensions
+        .get::<super::super::ProjectScope>()
+        .cloned()
+        .map(|scope| {
+            scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
+        })
+    else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            &parts.headers,
+        );
+    };
     let Ok(bytes) = axum::body::to_bytes(body, 4_718_592).await else {
         return native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -564,7 +578,7 @@ pub(in crate::units) async fn decide_native(
             &agent,
             &input,
             approved,
-            Some((stream, &storage, &parts.headers)),
+            Some((stream, &storage, &scope, &parts.headers)),
         )
         .await
         {

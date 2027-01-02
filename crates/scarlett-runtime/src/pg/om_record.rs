@@ -1,3 +1,4 @@
+use super::memory_api::MemoryScope;
 use crate::memory::om::record::ObservationalMemoryRecord;
 use serde_json::Value;
 use sqlx::{PgExecutor, PgPool, Row, postgres::PgRow};
@@ -74,6 +75,63 @@ pub async fn get_observational_memory(
     row.as_ref().map(record_from_row).transpose()
 }
 
+pub async fn get_observational_memory_tenant_scoped(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: Option<&str>,
+    resource_id: &str,
+) -> Result<Option<ObservationalMemoryRecord>, OmRecordError> {
+    let key = lookup_key(thread_id, resource_id);
+    let row = sqlx::query(&format!(
+        "{SELECT_RECORD} WHERE \"lookupKey\" = $1 AND org_id = $2 AND project_id = $3 ORDER BY {GENERATION_ORDER} LIMIT 1"
+    ))
+    .bind(key)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_optional(pool)
+    .await?;
+    row.as_ref().map(record_from_row).transpose()
+}
+
+pub async fn initialize_observational_memory_tenant_scoped(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    input: InitializeInput<'_>,
+) -> Result<ObservationalMemoryRecord, OmRecordError> {
+    let key = lookup_key(input.thread_id, input.resource_id);
+    let mut tx = pool.begin().await?;
+    lock_lookup_key(
+        &mut *tx,
+        &format!("{}:{}:{}", scope.org_id(), scope.project_id(), key),
+    )
+    .await?;
+    let existing = sqlx::query(&format!(
+        "{SELECT_RECORD} WHERE \"lookupKey\" = $1 AND org_id = $2 AND project_id = $3 ORDER BY {GENERATION_ORDER} LIMIT 1"
+    ))
+    .bind(&key)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(row) = existing {
+        let record = record_from_row(&row)?;
+        tx.commit().await?;
+        return Ok(record);
+    }
+    let record = new_record(input);
+    insert_observational_memory_record_tenant_scoped(&mut *tx, scope, &record).await?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+pub async fn insert_observational_memory_record_tenant_scoped<'e, E: PgExecutor<'e>>(
+    executor: E,
+    scope: &MemoryScope,
+    record: &ObservationalMemoryRecord,
+) -> Result<(), OmRecordError> {
+    insert_record(executor, Some(scope), record).await
+}
+
 pub async fn initialize_observational_memory(
     pool: &PgPool,
     input: InitializeInput<'_>,
@@ -92,7 +150,14 @@ pub async fn initialize_observational_memory(
         tx.commit().await?;
         return Ok(record);
     }
-    let record = ObservationalMemoryRecord {
+    let record = new_record(input);
+    insert_observational_memory_record(&mut *tx, &record).await?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+fn new_record(input: InitializeInput<'_>) -> ObservationalMemoryRecord {
+    ObservationalMemoryRecord {
         id: input.id.to_owned(),
         scope: input.scope.to_owned(),
         thread_id: input.thread_id.map(str::to_owned),
@@ -124,14 +189,19 @@ pub async fn initialize_observational_memory(
         observed_message_ids: None,
         observed_timezone: input.observed_timezone.map(str::to_owned),
         superseded_by: None,
-    };
-    insert_observational_memory_record(&mut *tx, &record).await?;
-    tx.commit().await?;
-    Ok(record)
+    }
 }
 
 pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
     executor: E,
+    record: &ObservationalMemoryRecord,
+) -> Result<(), OmRecordError> {
+    insert_record(executor, None, record).await
+}
+
+async fn insert_record<'e, E: PgExecutor<'e>>(
+    executor: E,
+    scope: Option<&MemoryScope>,
     record: &ObservationalMemoryRecord,
 ) -> Result<(), OmRecordError> {
     let key = lookup_key(record.thread_id.as_deref(), &record.resource_id);
@@ -149,7 +219,7 @@ pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
           \"isObserving\", \"isReflecting\", \"isBufferingObservation\", \"isBufferingReflection\",
           \"lastBufferedAtTokens\", \"lastBufferedAtTime\",
           \"observedTimezone\", metadata, \"createdAt\", \"createdAtZ\", \"updatedAt\", \"updatedAtZ\",
-          \"supersededBy\"
+          \"supersededBy\", org_id, project_id
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
           (to_timestamp($12::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($13::float8 / 1000.0),
@@ -161,7 +231,7 @@ pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
           $29, $30,
           (to_timestamp($31::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($32::float8 / 1000.0),
           (to_timestamp($33::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($34::float8 / 1000.0),
-          $35
+          $35, $36, $37
         )"
     );
     sqlx::query(&sql)
@@ -205,6 +275,8 @@ pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
         .bind(record.updated_at_ms)
         .bind(record.updated_at_ms)
         .bind(&record.superseded_by)
+        .bind(scope.map(MemoryScope::org_id))
+        .bind(scope.map(MemoryScope::project_id))
         .execute(executor)
         .await?;
     Ok(())

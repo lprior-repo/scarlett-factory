@@ -168,6 +168,7 @@ async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
         "overflow",
         OWNER,
         None,
+        None,
         &Default::default(),
     )
     .await

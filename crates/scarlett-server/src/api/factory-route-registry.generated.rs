@@ -2371,4 +2371,38 @@ const ROUTES: &[Route] = &[
         method: "PUT",
         path: "/web/voice/settings",
     },
+    Route {
+        method: "PUT",
+        path: "/api/v1/runs/:id/sandbox/file",
+    },
+];
+const GITLAB_ROUTES: &[Route] = &[
+    Route {
+        method: "GET",
+        path: "/web/gitlab/issues/:issueId",
+    },
+    Route {
+        method: "GET",
+        path: "/web/gitlab/projects",
+    },
+    Route {
+        method: "GET",
+        path: "/web/gitlab/projects/:id/prs/:number",
+    },
+    Route {
+        method: "GET",
+        path: "/web/gitlab/status",
+    },
+    Route {
+        method: "GET",
+        path: "/web/gitlab/subscriptions",
+    },
+    Route {
+        method: "POST",
+        path: "/web/gitlab/projects/registration",
+    },
+    Route {
+        method: "POST",
+        path: "/web/gitlab/webhook",
+    },
 ];
