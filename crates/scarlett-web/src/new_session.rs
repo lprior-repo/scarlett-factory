@@ -4,7 +4,9 @@ use dioxus::prelude::*;
 use gloo_net::http::Request;
 use serde::Deserialize;
 
-use crate::{ErrorNotice, FactoryShell, Redirect, Route, api, settings};
+use crate::{
+    api, routes::Route, settings, shell::ErrorNotice, shell::FactoryShell, shell::Redirect,
+};
 
 #[derive(Deserialize)]
 struct WorkItemsResponse {

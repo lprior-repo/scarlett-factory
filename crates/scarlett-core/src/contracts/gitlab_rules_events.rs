@@ -1,19 +1,14 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-
 use crate::board_engine::board_events::{UpdateEvent, list_change, update_event_facts};
-
-/// What a GitLab delivery says was edited.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Delivery {
     pub edited: bool,
     pub note_edited: bool,
 }
-
 #[derive(Deserialize)]
 struct ActivityContext<'a> {
     event: &'a str,
-    /// Required: a delivery with no card is not activity on one.
     #[serde(rename = "item")]
     _item: Map<String, Value>,
     #[serde(borrow)]
@@ -27,7 +22,6 @@ struct ActivityContext<'a> {
     #[serde(borrow, default)]
     note: Option<Note<'a>>,
 }
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Actor<'a> {
@@ -40,30 +34,25 @@ struct Actor<'a> {
     #[serde(default)]
     trusted: Option<bool>,
 }
-
 #[derive(Deserialize)]
 struct Ingress<'a> {
     id: &'a str,
 }
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Repository<'a> {
     full_name: &'a str,
 }
-
 #[derive(Deserialize)]
 struct Issue<'a> {
     number: u64,
     url: &'a str,
 }
-
 #[derive(Deserialize)]
 struct Note<'a> {
     #[serde(default)]
     url: Option<&'a str>,
 }
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ActivitySignal<'a> {
@@ -78,8 +67,6 @@ struct ActivitySignal<'a> {
     author_trusted: Option<bool>,
     idle_behavior: &'static str,
 }
-
-/// The decision that keeps a card's session informed of a comment or an edit.
 pub fn activity_signal_for(context: &Value, delivery: Delivery) -> Option<Value> {
     let context = ActivityContext::deserialize(context).ok()?;
     let event = match context.event {
@@ -107,14 +94,11 @@ pub fn activity_signal_for(context: &Value, delivery: Delivery) -> Option<Value>
     })
     .ok()
 }
-
-/// One side-by-side list from a GitLab `changes` block.
 #[derive(Deserialize)]
 struct ListDelta<T> {
     previous: Option<Vec<T>>,
     current: Option<Vec<T>>,
 }
-
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Label {
@@ -124,7 +108,6 @@ enum Label {
         name: Option<String>,
     },
 }
-
 impl Label {
     fn into_name(self) -> Option<String> {
         match self {
@@ -134,27 +117,21 @@ impl Label {
         .filter(|name| !name.is_empty())
     }
 }
-
 #[derive(Deserialize)]
 struct Assignee {
     username: Option<String>,
 }
-
 impl Assignee {
     fn into_name(self) -> Option<String> {
         self.username.filter(|username| !username.is_empty())
     }
 }
-
 fn delta<'a, T: Deserialize<'a>>(changes: Option<&'a Value>, key: &str) -> Option<ListDelta<T>> {
     ListDelta::deserialize(changes?.get(key)?).ok()
 }
-
 fn names<T>(entries: Option<Vec<T>>, name: fn(T) -> Option<String>) -> Vec<String> {
     entries.into_iter().flatten().filter_map(name).collect()
 }
-
-/// The board event for an issue or merge request whose labels or assignees changed.
 pub fn update_event_for(event: &str, changes: Option<&Value>) -> Option<UpdateEvent> {
     let kind = match event {
         "issueUpdated" => "work_item.updated",
@@ -175,13 +152,11 @@ pub fn update_event_for(event: &str, changes: Option<&Value>) -> Option<UpdateEv
     });
     update_event_facts(kind, labels, assignees)
 }
-
 #[cfg(test)]
 mod tests {
     use super::{Delivery, activity_signal_for, update_event_for};
     use crate::board_engine::board_events::{Change, UpdateEvent};
     use serde_json::json;
-
     fn activity_context(event: &str) -> serde_json::Value {
         json!({
             "event": event,
@@ -193,7 +168,6 @@ mod tests {
             "note": {"url": "https://gitlab.example/team/project/-/issues/12#note_8"}
         })
     }
-
     const COMMENT: Delivery = Delivery {
         edited: false,
         note_edited: false,
@@ -206,14 +180,12 @@ mod tests {
         edited: false,
         note_edited: true,
     };
-
     fn change(added: &[&str]) -> Change {
         Change {
             added: added.iter().map(|name| (*name).to_owned()).collect(),
             removed: Vec::new(),
         }
     }
-
     #[test]
     fn activity_signal_selects_comment_url_and_keeps_persistent_signal_fields() {
         let signal = activity_signal_for(&activity_context("issueCommented"), COMMENT);
@@ -231,7 +203,6 @@ mod tests {
             }))
         );
     }
-
     #[test]
     fn activity_signal_obeys_edit_and_eligibility_ordering() {
         assert_eq!(
@@ -257,7 +228,6 @@ mod tests {
         factory_actor["actor"]["factoryAuthored"] = json!(true);
         assert_eq!(activity_signal_for(&factory_actor, COMMENT), None);
     }
-
     #[test]
     fn update_events_ignore_unchanged_and_managed_labels_but_keep_real_changes() {
         let changes = json!({
@@ -282,7 +252,6 @@ mod tests {
         let unchanged = json!({"labels": {"previous": ["status: needs approval"], "current": ["STATUS: NEEDS APPROVAL"]}});
         assert_eq!(update_event_for("issueUpdated", Some(&unchanged)), None);
     }
-
     #[test]
     fn update_event_type_depends_on_hook_and_absent_change_suppresses_it() {
         let changes = json!({"assignees": {"previous": [], "current": [{"username": "new"}]}});

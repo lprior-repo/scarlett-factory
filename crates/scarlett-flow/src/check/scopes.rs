@@ -6,22 +6,15 @@ use crate::ids::{NodeId, ScopeId};
 use super::Issue;
 
 fn checked_usize_from_u32(value: u32) -> usize {
-    assert!(value < u32::MAX);
     usize::try_from(value).unwrap_or(0)
 }
 
-fn checked_u32_from_usize(value: usize) -> u32 {
-    assert!(value < u32::MAX as usize);
-    u32::try_from(value).unwrap_or(0)
+fn checked_u32_from_usize(value: usize) -> Option<u32> {
+    u32::try_from(value).ok()
 }
 
-fn checked_next_index(index: usize) -> usize {
-    assert!(index < usize::MAX);
-    index + 1
-}
-
-fn node_id_from_index(index: usize) -> NodeId {
-    NodeId::new(checked_u32_from_usize(index))
+fn node_id_from_index(index: usize) -> Option<NodeId> {
+    checked_u32_from_usize(index).map(NodeId::new)
 }
 
 fn push_invalid_scope(errors: &mut Vec<Issue>) {
@@ -29,10 +22,7 @@ fn push_invalid_scope(errors: &mut Vec<Issue>) {
 }
 
 fn push_unknown_scope(errors: &mut Vec<Issue>, node_index: usize) {
-    errors.push(Issue::new(
-        "UnknownScope",
-        Some(node_id_from_index(node_index)),
-    ));
+    errors.push(Issue::new("UnknownScope", node_id_from_index(node_index)));
 }
 
 fn push_scope_reentry(
@@ -41,7 +31,7 @@ fn push_scope_reentry(
     target_index: usize,
     fresh_workspace: bool,
 ) {
-    let node = Some(node_id_from_index(target_index));
+    let node = node_id_from_index(target_index);
     if fresh_workspace {
         warnings.push(Issue::new("ScopeReentry", node));
     } else {
@@ -49,12 +39,11 @@ fn push_scope_reentry(
     }
 }
 
-fn scope_name_is_unique(names: &mut BTreeSet<String>, name: &str) -> bool {
-    names.insert(name.to_owned())
+fn scope_name_is_unique<'a>(names: &mut BTreeSet<&'a str>, name: &'a str) -> bool {
+    names.insert(name)
 }
 
 fn parent_is_valid(graph: &Graph, index: usize, parent: Option<ScopeId>) -> bool {
-    assert!(index < graph.scopes.len());
     match parent {
         Some(parent_id) => {
             let parent_index = checked_usize_from_u32(parent_id.get());
@@ -65,7 +54,7 @@ fn parent_is_valid(graph: &Graph, index: usize, parent: Option<ScopeId>) -> bool
 }
 
 fn inspect_scope_names(graph: &Graph, errors: &mut Vec<Issue>) {
-    let mut names = BTreeSet::new();
+    let mut names: BTreeSet<&str> = BTreeSet::new();
     for scope in &graph.scopes {
         let name_is_valid = !scope.name.trim().is_empty();
         if !name_is_valid || !scope_name_is_unique(&mut names, &scope.name) {
@@ -82,64 +71,58 @@ fn inspect_scope_parents(graph: &Graph, errors: &mut Vec<Issue>) {
     }
 }
 
-fn mark_scope_path_done(state: &mut [u8], path: &[usize]) {
-    for &path_index in path {
-        assert!(path_index < state.len());
-        state[path_index] = 2;
-    }
+fn mark_scope_path_done(done: &mut BTreeSet<usize>, path: &[usize]) {
+    done.extend(path.iter().copied());
 }
 
 fn scope_parent_index(graph: &Graph, index: usize) -> Option<usize> {
-    assert!(index < graph.scopes.len());
-    let parent_id = graph.scopes[index].parent?;
+    let Some(scope) = graph.scopes.get(index) else {
+        return None;
+    };
+    let parent_id = scope.parent?;
     let next_index = checked_usize_from_u32(parent_id.get());
     (next_index < graph.scopes.len()).then_some(next_index)
 }
 
-fn scan_scope_path(graph: &Graph, state: &mut [u8], start_index: usize) -> (bool, Vec<usize>) {
+fn scan_scope_path(
+    graph: &Graph,
+    in_path: &mut BTreeSet<usize>,
+    done: &BTreeSet<usize>,
+    start_index: usize,
+) -> (bool, Vec<usize>) {
     let mut path = Vec::new();
     let mut current_index = start_index;
     let mut found_cycle = false;
-    while current_index < graph.scopes.len() {
-        match state[current_index] {
-            0 => {
-                state[current_index] = 1;
-                path.push(current_index);
-                let Some(next_index) = scope_parent_index(graph, current_index) else {
-                    break;
-                };
-                match state[next_index] {
-                    1 => {
-                        found_cycle = true;
-                        break;
-                    }
-                    0 => current_index = next_index,
-                    2 => break,
-                    _ => unreachable!("invalid scope state"),
-                }
-            }
-            1 => {
-                found_cycle = true;
-                break;
-            }
-            2 => break,
-            _ => unreachable!("invalid scope state"),
+    for _ in 0..=graph.scopes.len() {
+        if done.contains(&current_index) {
+            break;
         }
+        if in_path.contains(&current_index) {
+            found_cycle = true;
+            break;
+        }
+        in_path.insert(current_index);
+        path.push(current_index);
+        let Some(next_index) = scope_parent_index(graph, current_index) else {
+            break;
+        };
+        current_index = next_index;
     }
     (found_cycle, path)
 }
 
 fn inspect_scope_cycles(graph: &Graph, errors: &mut Vec<Issue>) {
-    let mut state = vec![0u8; graph.scopes.len()];
+    let mut done: BTreeSet<usize> = BTreeSet::new();
     for start_index in 0..graph.scopes.len() {
-        if state[start_index] != 0 {
+        if done.contains(&start_index) {
             continue;
         }
-        let (found_cycle, path) = scan_scope_path(graph, &mut state, start_index);
+        let mut in_path: BTreeSet<usize> = BTreeSet::new();
+        let (found_cycle, path) = scan_scope_path(graph, &mut in_path, &done, start_index);
         if found_cycle {
             push_invalid_scope(errors);
         }
-        mark_scope_path_done(&mut state, &path);
+        mark_scope_path_done(&mut done, &path);
     }
 }
 
@@ -176,33 +159,37 @@ fn has_scope_reentry(
     incoming: &BTreeMap<usize, BTreeSet<usize>>,
     target_index: usize,
 ) -> bool {
-    assert!(target_index < graph.nodes.len());
-    let target_scope = graph.nodes[target_index].scope;
+    let Some(target_node) = graph.nodes.get(target_index) else {
+        return false;
+    };
+    let target_scope = target_node.scope;
     let mut seen = vec![false; graph.nodes.len()];
-    let mut stack = vec![target_index];
-    let mut steps = 0usize;
-    while steps < graph.nodes.len() && !stack.is_empty() {
-        steps = checked_next_index(steps);
+    let mut stack: Vec<usize> = Vec::new();
+    stack.push(target_index);
+    for _ in 0..graph.nodes.len() {
         let Some(current_index) = stack.pop() else {
             break;
         };
-        assert!(current_index < graph.nodes.len());
         let Some(previous_set) = incoming.get(&current_index) else {
             continue;
         };
         for &previous_index in previous_set {
-            assert!(previous_index < graph.nodes.len());
-            let previous_node = &graph.nodes[previous_index];
+            let Some(previous_node) = graph.nodes.get(previous_index) else {
+                continue;
+            };
             if previous_node.scope == target_scope {
                 if current_index != target_index {
                     return true;
                 }
                 continue;
             }
-            if seen[previous_index] {
+            let Some(flag) = seen.get_mut(previous_index) else {
+                continue;
+            };
+            if *flag {
                 continue;
             }
-            seen[previous_index] = true;
+            *flag = true;
             stack.push(previous_index);
         }
     }
