@@ -457,10 +457,10 @@ async fn instructions_enhance_validates_required_strings_before_no_model_respons
         Some(json!({"instructions":"Be precise.","comment":"Make it clearer."})),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         valid["error"],
-        "No model available: this run started without a controller session context, so no model selection could be resolved."
+        "No model with a configured API key found. Please set the required environment variable for your model provider."
     );
     Ok(())
 }

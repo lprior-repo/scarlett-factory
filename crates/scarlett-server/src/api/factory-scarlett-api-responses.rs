@@ -105,6 +105,7 @@ async fn create(request: Request) -> Response {
     let stream = input.stream;
     let result = execute(
         storage,
+        super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions),
         selections,
         input,
         caller,
@@ -121,6 +122,7 @@ async fn create(request: Request) -> Response {
 
 async fn execute(
     project: &ProjectReads,
+    scope: Option<&super::parity::mastra::stored_scope::StoredScope>,
     selections: Option<&Selections>,
     mut input: Create<'_>,
     caller: &str,
@@ -141,7 +143,10 @@ async fn execute(
         .map(|row| row.agent_id.as_str())
         .or(input.agent_id)
         .ok_or_else(|| body_issue(headers, "root", "agent_id is required"))?;
-    let agent = agent::resolve(pool, selections, agent_id, &input, caller, headers, query).await?;
+    let agent = agent::resolve(
+        pool, scope, selections, agent_id, &input, caller, headers, query,
+    )
+    .await?;
     storage::check_agent(pool, agent_id, &agent.version, caller)
         .await
         .map_err(|source| storage_error(headers, &source))?;
@@ -193,11 +198,12 @@ pub(super) fn input_messages(input: &Value) -> Option<Vec<Value>> {
 pub(super) async fn turn_model(
     pool: &sqlx::PgPool,
     selections: Option<&Selections>,
+    scope: Option<&super::parity::mastra::stored_scope::StoredScope>,
     agent_id: &str,
     requested: Option<&str>,
     headers: &HeaderMap,
 ) -> Result<String, Response> {
-    agent::registered(pool, selections, agent_id, requested, headers)
+    agent::registered(pool, selections, scope, agent_id, requested, headers)
         .await
         .map(|agent| agent.model)
 }
@@ -210,7 +216,8 @@ pub(super) async fn text_turn(
     messages: &[Value],
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
-    let agent = agent::registered(&project.pool, None, agent_id, Some(model), headers).await?;
+    let agent =
+        agent::registered(&project.pool, None, None, agent_id, Some(model), headers).await?;
     let result = execute_response_text(
         project,
         compose::LOCAL_SCOPE,

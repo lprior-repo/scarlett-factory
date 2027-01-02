@@ -8,6 +8,7 @@ use tokio::time::{sleep, timeout};
 use super::super::super::{
     factory_scarlett_api_responses::{input_messages, text_turn, turn_model},
     factory_scarlett_api_stored_agents::models::Selections,
+    parity::mastra::stored_scope::StoredScope,
 };
 use super::output_processor::ProcessorError;
 use super::*;
@@ -34,6 +35,7 @@ impl AgentRun {
     pub(in super::super) async fn admit(
         pool: &PgPool,
         selections: Option<&Selections>,
+        scope: Option<&StoredScope>,
         id: &str,
         request: &Value,
         headers: &HeaderMap,
@@ -63,7 +65,7 @@ impl AgentRun {
             whole_number(request, "maxConcurrency", 1..=i64::MAX as u64, headers)?;
         Ok(Self {
             id: id.to_owned(),
-            model: turn_model(pool, selections, id, requested.as_deref(), headers).await?,
+            model: turn_model(pool, selections, scope, id, requested.as_deref(), headers).await?,
             item_timeout_ms,
             max_retries,
             max_concurrency,
