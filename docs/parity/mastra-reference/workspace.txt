@@ -1,9 +1,9 @@
-mastra-reference:https://mastra.ai/reference/workspace/factory-sandbox | pending | workspace | parity/source/mastra-reference.md:442 | FactorySandbox | - | -
-mastra-reference:https://mastra.ai/reference/workspace/filesystem | pending | workspace | parity/source/mastra-reference.md:449 | WorkspaceFilesystem | - | -
-mastra-reference:https://mastra.ai/reference/workspace/local-filesystem | pending | workspace | parity/source/mastra-reference.md:443 | LocalFilesystem | - | -
-mastra-reference:https://mastra.ai/reference/workspace/local-sandbox | pending | workspace | parity/source/mastra-reference.md:444 | LocalSandbox | - | -
-mastra-reference:https://mastra.ai/reference/workspace/platform-filesystem | pending | workspace | parity/source/mastra-reference.md:445 | PlatformFilesystem | - | -
-mastra-reference:https://mastra.ai/reference/workspace/platform-sandbox | pending | workspace | parity/source/mastra-reference.md:446 | PlatformSandbox | - | -
-mastra-reference:https://mastra.ai/reference/workspace/process-manager | pending | workspace | parity/source/mastra-reference.md:447 | SandboxProcessManager | - | -
-mastra-reference:https://mastra.ai/reference/workspace/sandbox | pending | workspace | parity/source/mastra-reference.md:450 | WorkspaceSandbox | - | -
-mastra-reference:https://mastra.ai/reference/workspace/workspace-class | pending | workspace | parity/source/mastra-reference.md:448 | Workspace Class | - | -
+mastra-reference:https://mastra.ai/reference/workspace/factory-sandbox | pending | workspace | docs/src/content/en/reference/sidebars.js:918 | FactorySandbox | - | -
+mastra-reference:https://mastra.ai/reference/workspace/filesystem | pending | workspace | docs/src/content/en/reference/sidebars.js:925 | WorkspaceFilesystem | - | -
+mastra-reference:https://mastra.ai/reference/workspace/local-filesystem | pending | workspace | docs/src/content/en/reference/sidebars.js:919 | LocalFilesystem | - | -
+mastra-reference:https://mastra.ai/reference/workspace/local-sandbox | pending | workspace | docs/src/content/en/reference/sidebars.js:920 | LocalSandbox | - | -
+mastra-reference:https://mastra.ai/reference/workspace/platform-filesystem | pending | workspace | docs/src/content/en/reference/sidebars.js:921 | PlatformFilesystem | - | -
+mastra-reference:https://mastra.ai/reference/workspace/platform-sandbox | pending | workspace | docs/src/content/en/reference/sidebars.js:922 | PlatformSandbox | - | -
+mastra-reference:https://mastra.ai/reference/workspace/process-manager | pending | workspace | docs/src/content/en/reference/sidebars.js:923 | SandboxProcessManager | - | -
+mastra-reference:https://mastra.ai/reference/workspace/sandbox | pending | workspace | docs/src/content/en/reference/sidebars.js:926 | WorkspaceSandbox | - | -
+mastra-reference:https://mastra.ai/reference/workspace/workspace-class | pending | workspace | docs/src/content/en/reference/sidebars.js:924 | Workspace Class | - | -

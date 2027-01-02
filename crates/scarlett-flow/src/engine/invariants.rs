@@ -53,6 +53,7 @@ pub(super) fn event_firing(event: &Event) -> Option<FiringId> {
         | Event::Elapsed { firing, .. }
         | Event::Deliver { firing, .. } => Some(*firing),
         Event::Started { .. }
+        | Event::StartedUnder { .. }
         | Event::StartedWithCounts { .. }
         | Event::Cancel(_)
         | Event::Kill(_)
