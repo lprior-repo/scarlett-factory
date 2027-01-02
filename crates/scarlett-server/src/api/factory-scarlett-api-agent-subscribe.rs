@@ -6,6 +6,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 #[path = "factory-agent-thread-handoff.rs"]
 mod handoff;
+#[path = "factory-agent-thread-lease.rs"]
+pub(crate) mod lease;
 pub(super) use handoff::{RunTarget, ThreadRunError, ThreadWorkAdmission};
 #[path = "factory-agent-thread-inbox.rs"]
 mod inbox;
@@ -159,7 +161,9 @@ impl Drop for ThreadRunGuard {
 }
 
 pub(super) fn storage_instance_id(storage: &ProjectReads) -> usize {
-    std::sync::Arc::as_ptr(&storage.sessions) as usize
+    let instance = std::sync::Arc::as_ptr(&storage.sessions) as usize;
+    lease::register_pool(instance, &storage.pool);
+    instance
 }
 
 pub(super) fn thread_is_deleting(storage: &ProjectReads, resource: &str, thread: &str) -> bool {
@@ -221,7 +225,7 @@ pub(super) async fn abort_thread(
     expected_run_id: Option<&str>,
     clear_pending: bool,
 ) -> Result<bool, ThreadRunError> {
-    handoff::abort_thread(
+    let local = handoff::abort_thread(
         storage_instance,
         agent_id,
         resource_id,
@@ -229,7 +233,20 @@ pub(super) async fn abort_thread(
         expected_run_id,
         clear_pending,
     )
-    .await
+    .await;
+    if let Some(pool) = lease::pool_for(storage_instance)
+        && let Err(error) = lease::request_abort(
+            &pool,
+            agent_id,
+            resource_id,
+            thread_id,
+            expected_run_id,
+        )
+        .await
+    {
+        tracing::warn!(%error, "Could not flag remote thread lease for abort");
+    }
+    local
 }
 pub(super) fn begin_standalone_run(
     storage_instance: usize,
@@ -316,7 +333,13 @@ pub(super) async fn abort_run(
     agent_id: &str,
     run_id: &str,
 ) -> Result<Option<bool>, ThreadRunError> {
-    handoff::abort_run(storage_instance, agent_id, run_id).await
+    let local = handoff::abort_run(storage_instance, agent_id, run_id).await;
+    if let Some(pool) = lease::pool_for(storage_instance)
+        && let Err(error) = lease::request_abort_run(&pool, agent_id, run_id).await
+    {
+        tracing::warn!(%error, "Could not flag remote run lease for abort");
+    }
+    local
 }
 
 pub(super) fn resolve_active_thread_run(
