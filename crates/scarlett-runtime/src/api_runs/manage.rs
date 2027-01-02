@@ -239,7 +239,7 @@ pub async fn delete(
     let mut attempt = 0;
     loop {
         let mut tx = pool.begin().await?;
-        let status = sqlx::query_scalar(
+        let status: Option<String> = sqlx::query_scalar(
             "SELECT status FROM flow.run WHERE project_id = $1 AND run_id = $2 FOR UPDATE",
         )
         .bind(scope.project())
@@ -252,7 +252,7 @@ pub async fn delete(
                 .fetch_all(&mut *tx)
                 .await?;
         }
-        let metadata = sqlx::query_scalar(
+        let metadata: Option<Uuid> = sqlx::query_scalar(
             "SELECT run_id FROM public.scarlett_api_runs
              WHERE org = $1 AND project_id = $2 AND run_id = $3
              FOR UPDATE",
