@@ -321,7 +321,7 @@ mod tests {
                 .iter()
                 .filter(|operation| operation.state == State::Legacy)
                 .count(),
-            380
+            381
         );
         assert_eq!(
             OPERATIONS
@@ -338,7 +338,7 @@ mod tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-            387
+            388
         );
         assert_eq!(
             OPERATIONS
@@ -346,7 +346,7 @@ mod tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Mastra)
                 .count(),
-            78
+            76
         );
         assert_eq!(
             OPERATIONS
@@ -361,7 +361,7 @@ mod tests {
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            2
+            3
         );
         let keys = OPERATIONS
             .iter()
