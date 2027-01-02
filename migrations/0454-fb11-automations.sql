@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_automations (
     PRIMARY KEY (org, project, id),
     CONSTRAINT scarlett_api_automations_environment_fk
         FOREIGN KEY (org, project, environment_id)
-        REFERENCES scarlett_api_environments (org_id, project_id, id),
+        REFERENCES public.scarlett_api_environments (org_id, project_id, id),
     CHECK (octet_length(org) BETWEEN 1 AND 256),
     CHECK (octet_length(project) BETWEEN 1 AND 256),
     CHECK (octet_length(id) BETWEEN 1 AND 63)
@@ -38,7 +38,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_automation_triggers (
     kind text NOT NULL CHECK (kind IN ('api', 'schedule')),
     enabled boolean NOT NULL,
     expression text,
+    position integer NOT NULL,
     PRIMARY KEY (org, project, automation_id, id),
+    UNIQUE (org, project, automation_id, position),
     CONSTRAINT scarlett_api_automation_triggers_parent_fk
         FOREIGN KEY (org, project, automation_id)
         REFERENCES public.scarlett_api_automations (org, project, id) ON DELETE CASCADE,

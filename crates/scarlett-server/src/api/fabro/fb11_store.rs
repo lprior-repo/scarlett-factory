@@ -22,6 +22,7 @@ pub struct AutomationStore {
 pub enum StoreError {
     Validation(String),
     NotFound(String),
+    EnvironmentNotFound(String),
     AlreadyExists(String),
     StaleRevision(String),
     InvalidStored(String),
@@ -40,7 +41,7 @@ pub struct AutomationRun {
     pub status: String,
     pub archived_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
-    pub started_at: DateTime<Utc>,
+    pub started_at: Option<DateTime<Utc>>,
     pub completed_at: Option<DateTime<Utc>>,
     pub children: u64,
     pub automation_id: String,
@@ -62,7 +63,7 @@ impl AutomationStore {
 
     pub async fn list(&self, scope: &ProjectScope) -> Result<Vec<Automation>, StoreError> {
         let rows = sqlx::query(&format!(
-            "{} WHERE a.org = $1 AND a.project = $2 ORDER BY a.id, t.id",
+            "{} WHERE a.org = $1 AND a.project = $2 ORDER BY a.id, t.position",
             select_sql()
         ))
         .bind(scope.org_id())
@@ -73,13 +74,9 @@ impl AutomationStore {
         decode_automations(&rows)
     }
 
-    pub async fn get(
-        &self,
-        scope: &ProjectScope,
-        id: &str,
-    ) -> Result<Automation, StoreError> {
+    pub async fn get(&self, scope: &ProjectScope, id: &str) -> Result<Automation, StoreError> {
         let rows = sqlx::query(&format!(
-            "{} WHERE a.org = $1 AND a.project = $2 AND a.id = $3 ORDER BY t.id",
+            "{} WHERE a.org = $1 AND a.project = $2 AND a.id = $3 ORDER BY t.position",
             select_sql()
         ))
         .bind(scope.org_id())
@@ -101,11 +98,15 @@ impl AutomationStore {
         replacement: AutomationReplace,
     ) -> Result<Automation, StoreError> {
         let replacement = normalize_replacement(replacement).map_err(StoreError::Validation)?;
-        let automation = Automation::new(id.to_owned(), replacement).map_err(StoreError::Validation)?;
+        let automation =
+            Automation::new(id.to_owned(), replacement).map_err(StoreError::Validation)?;
         let mut transaction = self.pool.begin().await.map_err(|_| StoreError::Database)?;
         lock_environment(&mut transaction, scope, &automation).await?;
         insert_automation(&mut transaction, scope, &automation).await?;
-        transaction.commit().await.map_err(|_| StoreError::Database)?;
+        transaction
+            .commit()
+            .await
+            .map_err(|_| StoreError::Database)?;
         Ok(automation)
     }
 
@@ -117,7 +118,8 @@ impl AutomationStore {
         replacement: AutomationReplace,
     ) -> Result<Automation, StoreError> {
         let replacement = normalize_replacement(replacement).map_err(StoreError::Validation)?;
-        let automation = Automation::new(id.to_owned(), replacement).map_err(StoreError::Validation)?;
+        let automation =
+            Automation::new(id.to_owned(), replacement).map_err(StoreError::Validation)?;
         let mut transaction = self.pool.begin().await.map_err(|_| StoreError::Database)?;
         lock_automation(&mut transaction, scope, id, expected).await?;
         lock_environment(&mut transaction, scope, &automation).await?;
@@ -147,7 +149,10 @@ impl AutomationStore {
         .await
         .map_err(|_| StoreError::Database)?;
         replace_triggers(&mut transaction, scope, id, &automation.triggers).await?;
-        transaction.commit().await.map_err(|_| StoreError::Database)?;
+        transaction
+            .commit()
+            .await
+            .map_err(|_| StoreError::Database)?;
         Ok(automation)
     }
 
@@ -256,7 +261,8 @@ async fn insert_triggers(
     id: &str,
     triggers: &[Trigger],
 ) -> Result<(), StoreError> {
-    for trigger in triggers {
+    for (position, trigger) in triggers.iter().enumerate() {
+        let position = i32::try_from(position).map_err(|_| StoreError::Database)?;
         let (trigger_id, kind, enabled, expression) = match trigger {
             Trigger::Api(trigger) => (&trigger.id, "api", trigger.enabled, None),
             Trigger::Schedule(ScheduleTrigger {
@@ -266,7 +272,7 @@ async fn insert_triggers(
             }) => (id, "schedule", *enabled, Some(expression)),
         };
         sqlx::query(
-            "INSERT INTO public.scarlett_api_automation_triggers (org, project, automation_id, id, kind, enabled, expression) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO public.scarlett_api_automation_triggers (org, project, automation_id, id, kind, enabled, expression, position) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(scope.org_id())
         .bind(scope.project_id().to_string())
@@ -275,6 +281,7 @@ async fn insert_triggers(
         .bind(kind)
         .bind(enabled)
         .bind(expression)
+        .bind(position)
         .execute(&mut **transaction)
         .await
         .map_err(|_| StoreError::Database)?;
@@ -305,9 +312,10 @@ async fn lock_environment(
     scope: &ProjectScope,
     automation: &Automation,
 ) -> Result<(), StoreError> {
-    let environment = automation.environment_id.as_deref().ok_or_else(|| {
-        StoreError::Validation("automation environment is required".to_owned())
-    })?;
+    let environment = automation
+        .environment_id
+        .as_deref()
+        .ok_or_else(|| StoreError::Validation("automation environment is required".to_owned()))?;
     let id = ConfigurationId::new(ConfigurationKind::Environment, environment)
         .map_err(|_| StoreError::Validation("automation environment id is invalid".to_owned()))?;
     let locked = lock_environment_for_automation_reference_check(transaction, scope, &id)
@@ -319,7 +327,7 @@ async fn lock_environment(
     if locked.is_some() {
         Ok(())
     } else {
-        Err(StoreError::NotFound(environment.to_owned()))
+        Err(StoreError::EnvironmentNotFound(environment.to_owned()))
     }
 }
 
@@ -350,7 +358,10 @@ fn decode_automations(rows: &[sqlx::postgres::PgRow]) -> Result<Vec<Automation>,
     let mut pending: Vec<(Automation, AutomationReplace)> = Vec::new();
     for row in rows {
         let id: String = row.try_get("id").map_err(|_| StoreError::Database)?;
-        if pending.last().is_none_or(|(automation, _)| automation.id != id) {
+        if pending
+            .last()
+            .is_none_or(|(automation, _)| automation.id != id)
+        {
             pending.push(decode_automation(row)?);
         }
         let trigger_id: Option<String> = row
@@ -385,9 +396,10 @@ fn decode_automations(rows: &[sqlx::postgres::PgRow]) -> Result<Vec<Automation>,
     pending
         .into_iter()
         .map(|(stored, replacement)| {
-            AutomationId::new(stored.id.clone()).map_err(|_| StoreError::InvalidStored(stored.id.clone()))?;
-            let replacement = normalize_stored(replacement)
-                .map_err(|error| StoreError::InvalidStored(error))?;
+            AutomationId::new(stored.id.clone())
+                .map_err(|_| StoreError::InvalidStored(stored.id.clone()))?;
+            let replacement =
+                normalize_stored(replacement).map_err(|error| StoreError::InvalidStored(error))?;
             let expected = stored.revision.clone();
             let mut automation = Automation::new(stored.id.clone(), replacement)
                 .map_err(StoreError::InvalidStored)?;
@@ -410,8 +422,12 @@ fn decode_automation(
         branch: row
             .try_get("target_branch")
             .map_err(|_| StoreError::Database)?,
-        tag: row.try_get("target_tag").map_err(|_| StoreError::Database)?,
-        sha: row.try_get("target_sha").map_err(|_| StoreError::Database)?,
+        tag: row
+            .try_get("target_tag")
+            .map_err(|_| StoreError::Database)?,
+        sha: row
+            .try_get("target_sha")
+            .map_err(|_| StoreError::Database)?,
     };
     let source = optional_git(row, "workflow_source")?;
     let replacement = AutomationReplace {
@@ -431,13 +447,13 @@ fn decode_automation(
     };
     let stored = Automation {
         id: row.try_get("id").map_err(|_| StoreError::Database)?,
-        revision: row
-            .try_get("revision")
-            .map_err(|_| StoreError::Database)?,
+        revision: row.try_get("revision").map_err(|_| StoreError::Database)?,
         name: replacement.name.clone(),
         description: replacement.description.clone(),
         environment_id: replacement.environment_id.clone(),
-        last_error: row.try_get("last_error").map_err(|_| StoreError::Database)?,
+        last_error: row
+            .try_get("last_error")
+            .map_err(|_| StoreError::Database)?,
         target: replacement.target.clone(),
         workflow: replacement.workflow.clone(),
         workflow_source: replacement.workflow_source.clone(),
@@ -486,17 +502,18 @@ fn decode_run(row: &sqlx::postgres::PgRow) -> Result<AutomationRun, StoreError> 
         .and_then(|context| context.get("goal"))
         .and_then(|goal| match goal {
             Value::String(goal) => Some(goal.clone()),
-            Value::Object(goal) => goal
-                .get("value")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            Value::Object(goal) => goal.get("value").and_then(Value::as_str).map(str::to_owned),
             _ => None,
         })
         .unwrap_or_default();
-    let children = row.try_get::<i64, _>("children").map_err(|_| StoreError::Database)?;
+    let children = row
+        .try_get::<i64, _>("children")
+        .map_err(|_| StoreError::Database)?;
     Ok(AutomationRun {
         id: row.try_get("run_id").map_err(|_| StoreError::Database)?,
-        parent_id: row.try_get("parent_run").map_err(|_| StoreError::Database)?,
+        parent_id: row
+            .try_get("parent_run")
+            .map_err(|_| StoreError::Database)?,
         title: row.try_get("title").map_err(|_| StoreError::Database)?,
         goal,
         workflow: row.try_get("workflow").map_err(|_| StoreError::Database)?,
@@ -542,21 +559,39 @@ fn repository_origin_url(context: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn repository_name(origin: &str) -> Option<&str> {
-    let path = origin
+#[cfg(test)]
+pub(super) fn repository_name_for_test(origin: &str) -> Option<String> {
+    repository_name(origin)
+}
+
+fn repository_name(origin: &str) -> Option<String> {
+    let owned;
+    let path = if let Some(path) = origin
         .strip_prefix("git@")
-        .and_then(|remote| remote.split_once(':'))
-        .map_or(origin, |(_, path)| path);
-    let path = path
-        .split_once("://")
-        .and_then(|(_, remote)| remote.split_once('/'))
-        .map_or(path, |(_, path)| path);
-    let path = path.trim_matches('/').trim_end_matches(".git");
-    path.rsplit('/').next().filter(|name| !name.is_empty())
+        .and_then(|remote| remote.split_once(':').map(|(_, path)| path))
+    {
+        path
+    } else {
+        owned = url::Url::parse(origin).ok()?;
+        owned.path()
+    };
+    repository_name_from_path(path.trim_matches('/')).map(str::to_owned)
+}
+
+fn repository_name_from_path(path: &str) -> Option<&str> {
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let mut segments = path.rsplit('/').filter(|segment| !segment.is_empty());
+    let repository = segments.next()?;
+    let Some(owner) = segments.next() else {
+        return Some(repository);
+    };
+    let start = path.len().checked_sub(owner.len() + repository.len() + 1)?;
+    path.get(start..)
 }
 
 fn repository(context: Option<&Value>) -> Value {
-    let Some(origin) = repository_origin_url(context).filter(|origin| !origin.trim().is_empty()) else {
+    let Some(origin) = repository_origin_url(context).filter(|origin| !origin.trim().is_empty())
+    else {
         return Value::Null;
     };
     let github = [
@@ -568,7 +603,7 @@ fn repository(context: Option<&Value>) -> Value {
     .iter()
     .any(|prefix| origin.starts_with(prefix));
     json!({
-        "name": repository_name(&origin).unwrap_or("unknown"),
+        "name": repository_name(&origin).unwrap_or_else(|| "unknown".to_owned()),
         "origin_url": origin,
         "provider": if github { "github" } else { "git" },
     })
@@ -587,13 +622,22 @@ fn lifecycle_status(value: &str) -> Result<Value, StoreError> {
 
 pub fn run_json(run: &AutomationRun) -> Result<Value, StoreError> {
     let id = scarlett_runtime::api_runs::uuid_to_ulid(run.id).to_string();
-    let elapsed = run
-        .completed_at
-        .unwrap_or_else(Utc::now)
-        .signed_duration_since(run.started_at)
-        .num_milliseconds()
-        .max(0);
+    let elapsed = run.started_at.map(|started_at| {
+        run.completed_at
+            .unwrap_or_else(Utc::now)
+            .signed_duration_since(started_at)
+            .num_milliseconds()
+            .max(0) as u64
+    });
     let status = lifecycle_status(&run.status)?;
+    let timing = elapsed.map(|wall_time_ms| {
+        json!({
+            "wall_time_ms": wall_time_ms,
+            "inference_time_ms": 0,
+            "tool_time_ms": 0,
+            "active_time_ms": 0,
+        })
+    });
     let mut body = json!({
         "id": id,
         "children_count": run.children,
@@ -634,12 +678,7 @@ pub fn run_json(run: &AutomationRun) -> Result<Value, StoreError> {
             "last_event_at": Value::Null,
             "completed_at": run.completed_at,
         },
-        "timing": {
-            "wall_time_ms": elapsed,
-            "inference_time_ms": 0,
-            "tool_time_ms": 0,
-            "active_time_ms": 0,
-        },
+        "timing": timing,
         "usage": {"tokens": {}},
         "size": "XS",
         "ask_fabro": {

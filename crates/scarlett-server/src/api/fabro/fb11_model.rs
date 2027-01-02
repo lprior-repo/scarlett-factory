@@ -1,5 +1,15 @@
+use std::sync::LazyLock;
+
+use croner::parser::{CronParser, Seconds, Year};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+static SCHEDULE_CRON_PARSER: LazyLock<CronParser> = LazyLock::new(|| {
+    CronParser::builder()
+        .seconds(Seconds::Disallowed)
+        .year(Year::Disallowed)
+        .build()
+});
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,7 +125,9 @@ impl AutomationId {
         if valid_id(&value, false) {
             Ok(Self(value))
         } else {
-            Err(format!("invalid automation id: {value:?}"))
+            Err(format!(
+                "automation id {value:?} must match [a-z0-9][a-z0-9-]{{0,62}}"
+            ))
         }
     }
 
@@ -134,13 +146,17 @@ pub fn validate_trigger_id(value: &str) -> Result<(), String> {
     if valid_id(value, true) {
         Ok(())
     } else {
-        Err(format!("invalid automation trigger id: {value:?}"))
+        Err(format!(
+            "automation trigger id {value:?} must match [a-z0-9][a-z0-9_-]{{0,62}}"
+        ))
     }
 }
 
 fn valid_id(value: &str, trigger: bool) -> bool {
     let mut bytes = value.bytes();
-    bytes.next().is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    bytes
+        .next()
+        .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
         && value.len() <= 63
         && bytes.all(|byte| {
             byte.is_ascii_lowercase()
@@ -158,19 +174,15 @@ pub fn validate_revision(value: &str) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("invalid automation revision: expected 64 lowercase hexadecimal characters".to_owned())
+        Err(format!("invalid automation revision: {value:?}"))
     }
 }
 
-pub fn normalize_replacement(
-    value: AutomationReplace,
-) -> Result<AutomationReplace, String> {
+pub fn normalize_replacement(value: AutomationReplace) -> Result<AutomationReplace, String> {
     normalize_replacement_with_environment(value, true)
 }
 
-pub fn normalize_stored(
-    value: AutomationReplace,
-) -> Result<AutomationReplace, String> {
+pub fn normalize_stored(value: AutomationReplace) -> Result<AutomationReplace, String> {
     normalize_replacement_with_environment(value, false)
 }
 
@@ -193,7 +205,7 @@ fn normalize_replacement_with_environment(
         .workflow_source
         .map(normalize_git)
         .transpose()
-        .map_err(|error| format!("invalid workflow source: {error}"))?;
+        .map_err(|_| "automation workflow source is invalid".to_owned())?;
     validate_workflow(&value.workflow)?;
     validate_nul(&value)?;
     normalize_triggers(&mut value.triggers)?;
@@ -209,12 +221,12 @@ fn normalize_triggers(triggers: &mut Vec<Trigger>) -> Result<(), String> {
         let id = trigger_id(&trigger);
         validate_trigger_id(id)?;
         if !seen.insert(id.to_owned()) {
-            return Err(format!("duplicate automation trigger id: {id}"));
+            return Err(format!("duplicate automation trigger id {id:?}"));
         }
         match trigger {
             Trigger::Api(trigger) => {
                 if api_seen {
-                    return Err("automation must have at most one API trigger".to_owned());
+                    return Err("automation can have at most one API trigger".to_owned());
                 }
                 api_seen = true;
                 api_enabled |= trigger.enabled;
@@ -222,19 +234,22 @@ fn normalize_triggers(triggers: &mut Vec<Trigger>) -> Result<(), String> {
             Trigger::Schedule(trigger) => {
                 if trigger.expression.split_whitespace().count() != 5 {
                     return Err(format!(
-                        "schedule trigger {} must have exactly five cron fields",
-                        trigger.id
+                        "schedule trigger {:?} cron expression {:?} must have five fields",
+                        trigger.id, trigger.expression
                     ));
                 }
-                validate_cron(&trigger.expression)
-                    .map_err(|error| format!("schedule trigger {}: {error}", trigger.id))?;
+                validate_cron(&trigger.expression).map_err(|_| {
+                    format!(
+                        "schedule trigger {:?} cron expression {:?} is invalid",
+                        trigger.id, trigger.expression
+                    )
+                })?;
                 schedules.push(trigger);
             }
         }
     }
-    schedules.sort_by(|left, right| left.id.cmp(&right.id));
     if api_enabled && schedules.iter().any(|trigger| trigger.id == "manual") {
-        return Err("duplicate automation trigger id: manual".to_owned());
+        return Err("duplicate automation trigger id \"manual\"".to_owned());
     }
     if api_enabled {
         triggers.push(Trigger::Api(ApiTrigger {
@@ -255,11 +270,19 @@ pub fn trigger_id(trigger: &Trigger) -> &str {
 
 fn normalize_target(target: RunTarget) -> Result<RunTarget, String> {
     match target {
-        RunTarget::Git(target) => Ok(RunTarget::Git(normalize_git(target)?)),
-        RunTarget::None {} => Err("automation target kind none is unsupported".to_owned()),
-        RunTarget::Folder { .. } => {
-            Err("automation target kind folder is unsupported".to_owned())
+        RunTarget::Git(target) => {
+            Ok(RunTarget::Git(normalize_git(target).map_err(|_| {
+                "automation Git target is invalid".to_owned()
+            })?))
         }
+        RunTarget::None {} => Err(
+            "automation target kind \"none\" is not supported; only Git targets are accepted"
+                .to_owned(),
+        ),
+        RunTarget::Folder { .. } => Err(
+            "automation target kind \"folder\" is not supported; only Git targets are accepted"
+                .to_owned(),
+        ),
     }
 }
 
@@ -309,9 +332,9 @@ fn validate_repository(value: &str) -> Result<(), String> {
         && repo != "."
         && repo != ".."
         && !repo.contains('/')
-        && repo.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
-        });
+        && repo
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
     if owner_valid && repo_valid {
         Ok(())
     } else {
@@ -334,9 +357,9 @@ fn valid_ref(value: &str, branch: bool) -> bool {
         && !value.contains("..")
         && !value.contains("//")
         && !value.contains("@{")
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-')
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'))
         && value.split('/').all(|part| {
             !part.is_empty()
                 && !part.starts_with('.')
@@ -353,37 +376,68 @@ fn validate_workflow(value: &str) -> Result<(), String> {
         && !value.starts_with(['/', '~'])
         && !value.ends_with('/')
         && !value.contains("//")
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-')
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'))
         && value
             .split('/')
             .all(|part| !part.is_empty() && part != "." && part != "..");
     if valid {
         Ok(())
     } else {
-        Err(format!("invalid workflow selector: {value:?}"))
+        Err(format!("workflow selector {value:?} is not safe"))
     }
 }
 
 fn validate_cron(expression: &str) -> Result<(), String> {
-    crate::units::factory_scarlett_api_schedules::schedule_pattern::Pattern::parse(expression)
+    SCHEDULE_CRON_PARSER
+        .parse(expression)
         .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 fn validate_nul(value: &AutomationReplace) -> Result<(), String> {
-    let mut strings = vec![("name", value.name.as_str()), ("workflow", value.workflow.as_str())];
-    strings.extend(value.description.as_deref().map(|value| ("description", value)));
-    strings.extend(value.environment_id.as_deref().map(|value| ("environment_id", value)));
+    let mut strings = vec![
+        ("name", value.name.as_str()),
+        ("workflow", value.workflow.as_str()),
+    ];
+    strings.extend(
+        value
+            .description
+            .as_deref()
+            .map(|value| ("description", value)),
+    );
+    strings.extend(
+        value
+            .environment_id
+            .as_deref()
+            .map(|value| ("environment_id", value)),
+    );
     if let RunTarget::Git(target) = &value.target {
-        strings.extend([("target.repo", target.repo.as_str()), ("target.branch", target.branch.as_str())]);
+        strings.extend([
+            ("target.repo", target.repo.as_str()),
+            ("target.branch", target.branch.as_str()),
+        ]);
         strings.extend(target.tag.as_deref().map(|value| ("target.tag", value)));
         strings.extend(target.sha.as_deref().map(|value| ("target.sha", value)));
     }
     if let Some(source) = &value.workflow_source {
-        strings.extend([("workflow_source.repo", source.repo.as_str()), ("workflow_source.branch", source.branch.as_str())]);
-        strings.extend(source.tag.as_deref().map(|value| ("workflow_source.tag", value)));
-        strings.extend(source.sha.as_deref().map(|value| ("workflow_source.sha", value)));
+        strings.extend([
+            ("workflow_source.repo", source.repo.as_str()),
+            ("workflow_source.branch", source.branch.as_str()),
+        ]);
+        strings.extend(
+            source
+                .tag
+                .as_deref()
+                .map(|value| ("workflow_source.tag", value)),
+        );
+        strings.extend(
+            source
+                .sha
+                .as_deref()
+                .map(|value| ("workflow_source.sha", value)),
+        );
     }
     for trigger in &value.triggers {
         strings.push(("trigger.id", trigger_id(trigger)));
@@ -427,7 +481,10 @@ pub fn canonical_bytes(replacement: &AutomationReplace) -> Result<Vec<u8>, Strin
 }
 
 pub fn revision(replacement: &AutomationReplace) -> Result<String, String> {
-    Ok(format!("{:x}", Sha256::digest(canonical_bytes(replacement)?)))
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(canonical_bytes(replacement)?)
+    ))
 }
 
 #[cfg(test)]
@@ -473,17 +530,29 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_and_sorts_triggers() {
+    fn normalizes_api_trigger_and_preserves_schedule_order() {
         let mut value = replacement();
-        value.triggers.push(Trigger::Schedule(ScheduleTrigger {
-            id: "nightly".to_owned(),
-            enabled: true,
-            expression: "0 3 * * *".to_owned(),
-        }));
-        let value = normalize_replacement(value)
-            .unwrap_or_else(|error| panic!("normalize: {error}"));
+        value.triggers.extend([
+            Trigger::Schedule(ScheduleTrigger {
+                id: "z-last".to_owned(),
+                enabled: false,
+                expression: "0 3 * * *".to_owned(),
+            }),
+            Trigger::Schedule(ScheduleTrigger {
+                id: "a-first".to_owned(),
+                enabled: true,
+                expression: "0 4 * * *".to_owned(),
+            }),
+        ]);
+        let value =
+            normalize_replacement(value).unwrap_or_else(|error| panic!("normalize: {error}"));
         assert_eq!(trigger_id(&value.triggers[0]), "manual");
-        assert_eq!(trigger_id(&value.triggers[1]), "nightly");
+        assert_eq!(trigger_id(&value.triggers[1]), "z-last");
+        assert_eq!(trigger_id(&value.triggers[2]), "a-first");
+        assert!(matches!(
+            &value.triggers[1],
+            Trigger::Schedule(ScheduleTrigger { enabled: false, .. })
+        ));
     }
 
     #[test]
@@ -493,8 +562,8 @@ mod tests {
             id: "custom".to_owned(),
             enabled: false,
         });
-        let value = normalize_replacement(value)
-            .unwrap_or_else(|error| panic!("normalize: {error}"));
+        let value =
+            normalize_replacement(value).unwrap_or_else(|error| panic!("normalize: {error}"));
         assert!(value.triggers.is_empty());
     }
 
@@ -549,8 +618,8 @@ mod tests {
             tag: None,
             sha: Some("ABCDEF0123456789ABCDEF0123456789ABCDEF01".to_owned()),
         });
-        let value = normalize_replacement(value)
-            .unwrap_or_else(|error| panic!("normalize: {error}"));
+        let value =
+            normalize_replacement(value).unwrap_or_else(|error| panic!("normalize: {error}"));
         let RunTarget::Git(target) = value.target else {
             panic!("Git target expected");
         };
