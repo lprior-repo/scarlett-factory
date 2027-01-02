@@ -56,7 +56,7 @@ pub async fn create_run(
                 "automation_environment_required",
             )
         })?;
-    let environment = load_environment(state, scope, &environment_id).await?;
+    load_environment(state, scope, &environment_id).await?;
     let target = match &automation.target {
         AutomationTarget::Git(target) => target.clone(),
         _ => {
