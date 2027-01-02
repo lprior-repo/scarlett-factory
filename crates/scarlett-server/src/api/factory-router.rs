@@ -33,8 +33,6 @@ mod api_background_task_routes;
 mod api_builder_routes;
 #[path = "factory-api-data-routes.rs"]
 mod api_data_routes;
-#[path = "factory-api-discovery-routes.rs"]
-mod api_discovery_routes;
 #[path = "factory-api-mcp-routes.rs"]
 mod api_mcp_routes;
 #[path = "factory-api-memory-routes.rs"]
@@ -991,11 +989,15 @@ pub(super) fn router_with_provider_registry(
     let github_raw = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_RAW_BASE");
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
+    let fabro_pool = projects.pool.clone();
     let routes = Router::new()
+        .merge(super::fabro_definitions::router(
+            super::fabro_definitions::production_state(fabro_pool),
+        ))
         .merge(verification::routes())
         .merge(super::fabro::terminal::router())
         .merge(api_root_routes::router())
-        .merge(api_discovery_routes::router())
+        .merge(super::parity::mastra::ma01::router())
         .merge(agent_api_routes::router())
         .merge(super::parity::mastra::ma22::router())
         .merge(api_auth_routes::router())

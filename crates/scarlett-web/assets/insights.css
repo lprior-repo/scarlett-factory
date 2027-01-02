@@ -1,0 +1,176 @@
+/* S11: Insights editor/new/placeholder and Observe Metrics. */
+
+.insights-editor,
+.insights-layout,
+.metrics-dashboard,
+.new-insight,
+.insights-placeholder {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Editor: sidebar left, heading across the top, all other content right. */
+.insights-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+  gap: var(--lg) var(--xl);
+  align-content: start;
+}
+.insights-editor > * { grid-column: 2; min-width: 0; }
+.insights-editor > h1 { grid-column: 1 / -1; margin-block-end: 0; }
+.insights-editor > nav { grid-column: 1; grid-row: 2 / span 64; }
+
+/* New query: sidebar first, then the template column. */
+.insights-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+  gap: var(--xl);
+  align-items: start;
+}
+
+.insights-editor > nav,
+.insights-layout > nav {
+  display: grid;
+  gap: var(--sm);
+  align-content: start;
+  min-width: 0;
+  padding: var(--lg);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+}
+.insights-editor > nav h2,
+.insights-layout > nav h2 { margin-block: var(--md) 0; font-size: var(--body); }
+.insights-saved-queries,
+.insights-history { display: grid; gap: var(--sm); margin: 0; padding: 0; list-style: none; }
+.insights-saved-queries li,
+.insights-history li { min-width: 0; }
+.insights-saved-queries a,
+.insights-history a { display: grid; gap: 2px; padding: var(--sm); border-radius: var(--radius); color: inherit; text-decoration: none; }
+.insights-saved-queries a:hover,
+.insights-history a:hover { background: var(--soft); }
+.insights-saved-queries strong { font-weight: 600; }
+.insights-saved-queries code,
+.insights-history code { color: var(--muted); font-size: var(--caption); overflow-wrap: anywhere; }
+.insights-history span { color: var(--muted); font-size: var(--caption); }
+.insights-sidebar-skeleton { color: var(--muted); }
+
+.insights-sql-editor {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sm);
+  align-items: stretch;
+  margin-block: var(--sm);
+}
+.insights-sql-gutter {
+  display: grid;
+  gap: 0;
+  padding: var(--sm) var(--xs);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--soft);
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--caption);
+  line-height: 1.5;
+  text-align: end;
+  user-select: none;
+}
+.insights-sql-editor textarea {
+  min-width: 0;
+  min-height: 12rem;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  line-height: 1.5;
+  tab-size: 2;
+}
+.insights-toolbar { display: flex; flex-wrap: wrap; gap: var(--sm); margin-block: var(--sm); }
+.insights-error { color: var(--error); }
+.insights-editor form { display: grid; gap: var(--xs); min-width: 0; }
+.insights-editor form > input { max-width: 100%; }
+
+.query-result { min-width: 0; margin-block-start: var(--lg); }
+.query-result-scroll { max-width: 100%; overflow-x: auto; }
+.query-result table { border-collapse: collapse; min-width: 100%; }
+.query-result th,
+.query-result td { padding: var(--xs) var(--sm); border-block-end: 1px solid var(--rule); text-align: start; }
+.query-result th { color: var(--muted); font-size: var(--caption); text-transform: uppercase; letter-spacing: .04em; }
+.insights-chart { display: block; width: 100%; max-width: 40rem; height: auto; }
+.insights-chart rect { fill: var(--primary); }
+
+.insights-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: var(--lg);
+  background: #07062299;
+}
+.insights-dialog {
+  display: grid;
+  gap: var(--sm);
+  width: min(100%, 32rem);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: var(--xl);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.insights-dialog h2 { margin: 0; }
+.insights-dialog textarea { width: 100%; min-width: 0; }
+.insights-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sm); }
+
+.insight-templates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--lg); }
+.insight-template {
+  display: grid;
+  gap: var(--xs);
+  padding: var(--lg);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  color: inherit;
+  text-decoration: none;
+}
+.insight-template:hover { border-color: var(--accent); }
+.insight-template p { margin: 0; color: var(--muted); }
+
+/* Metrics dashboard. */
+.metrics-dashboard form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--sm) var(--lg); min-width: 0; }
+.metrics-dashboard form label { display: grid; gap: var(--xs); min-width: 0; color: var(--muted); font-size: var(--caption); }
+.metrics-dashboard form input,
+.metrics-dashboard form select { min-width: 0; max-width: 100%; }
+.metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: var(--lg); margin-block-start: var(--lg); }
+.metric-card { min-width: 0; padding: var(--lg); border: 1px solid var(--rule); border-radius: var(--radius-panel); background: var(--panel); }
+.metric-card h2 { margin: 0 0 var(--sm); font-size: var(--body); }
+.metric-card p { margin-block: var(--xs); font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.metric-card ul { margin: 0; padding-inline-start: 1.2rem; font-size: var(--body); }
+.metric-skeleton { color: var(--muted); }
+.metrics-unsupported,
+.metrics-warning,
+.metrics-empty,
+.metrics-error { margin-block-start: var(--lg); padding: var(--lg); border: 1px solid var(--rule); border-radius: var(--radius-panel); background: var(--panel); }
+.metrics-unsupported h2,
+.metrics-warning h2,
+.metrics-error h2 { margin-block-start: 0; }
+.metrics-warning { border-color: var(--warning); }
+.metrics-error { color: var(--error); }
+
+@media (max-width: 50rem) {
+  .insights-editor,
+  .insights-layout { grid-template-columns: minmax(0, 1fr); }
+  .insights-editor > *,
+  .insights-editor > h1,
+  .insights-editor > nav { grid-column: 1; }
+  .insights-editor > nav { grid-row: auto; }
+  .metrics-dashboard form { align-items: stretch; }
+  .metrics-dashboard form label { flex: 1 1 10rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .insight-template,
+  .insights-saved-queries a,
+  .insights-history a { transition: none; }
+}

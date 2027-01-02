@@ -800,7 +800,15 @@ async fn handle_mutation(
             {
                 return response;
             }
-            return transfer_thread(pool, scope, thread_id, &body, headers).await;
+            return transfer_thread(
+                pool,
+                scope,
+                thread_id,
+                value(query, "resourceId"),
+                &body,
+                headers,
+            )
+            .await;
         }
         if suffix.contains('/') {
             return native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers);

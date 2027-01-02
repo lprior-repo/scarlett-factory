@@ -1,7 +1,14 @@
+pub mod definitions;
+#[path = "definitions-pg.rs"]
+mod definitions_pg;
+pub use definitions_pg::PgRunDefinitions;
+pub mod versions;
 pub mod blobs;
 mod alias;
+mod follow;
 mod legacy;
 mod manage;
+mod pg_source;
 mod status;
 mod store;
 mod timing;
@@ -13,10 +20,16 @@ use ulid::Ulid;
 use uuid::Uuid;
 
 pub use alias::{resolve, resolve_optional};
+pub use follow::{
+    DEFAULT_BATCH, DEFAULT_BUFFER, DEFAULT_POLL, DEFAULT_STALL, EventSource, EventSubscription,
+    FollowConfig, FollowEnd, FollowFrom, Following, ItemBody, STREAM_PAGE_MAX, SourceError,
+    StreamItem, StreamPage, StreamPageRequest, follow, read_page,
+};
 pub use legacy::{Action, apply};
 pub use manage::{
     Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,
 };
+pub use pg_source::PgEventSource;
 pub use status::{FailureReason, RunStatus};
 pub use store::{
     GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL,

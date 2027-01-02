@@ -201,6 +201,11 @@ async fn initialize(
     .execute(&mut *transaction)
     .await?;
     sqlx::raw_sql(include_str!(
+        "../../../../migrations/0120-api-workflow-versions.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
         "../../../../migrations/0200-memory-branches.sql"
     ))
     .execute(&mut *transaction)
@@ -237,17 +242,6 @@ async fn initialize(
                 REFERENCES public.scarlett_tool_provider_connections ("authorId", "providerId", "connectionId")
                 ON DELETE CASCADE
         )"#,
-    )
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS public.scarlett_agent_model_selections (
-            agent_id text PRIMARY KEY,
-            version_id text,
-            model text,
-            model_list jsonb,
-            updated_at timestamp with time zone NOT NULL
-        )",
     )
     .execute(&mut *transaction)
     .await?;
@@ -574,7 +568,7 @@ mod stored_values;
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;
 
-pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 273;
+pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 275;
 
 #[cfg(test)]
 #[path = "factory-fresh-schema/tests.rs"]

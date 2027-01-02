@@ -17,6 +17,10 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "DELETE",
+        path: "/api/agent-controller/:controllerId/sessions/:sessionId/permissions/grants/categories/:category",
+    },
+    Route {
+        method: "DELETE",
         path: "/api/agent-controller/:controllerId/sessions/:sessionId/threads/:threadId",
     },
     Route {
@@ -437,15 +441,15 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
-        path: "/api/factory/fleet/status",
-    },
-    Route {
-        method: "GET",
         path: "/api/experiments/:experimentId",
     },
     Route {
         method: "GET",
         path: "/api/experiments/review-summary",
+    },
+    Route {
+        method: "GET",
+        path: "/api/factory/fleet/status",
     },
     Route {
         method: "GET",
@@ -1189,6 +1193,26 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/web/gitlab/issues/:issueId",
+    },
+    Route {
+        method: "GET",
+        path: "/web/gitlab/projects",
+    },
+    Route {
+        method: "GET",
+        path: "/web/gitlab/projects/:id/prs/:number",
+    },
+    Route {
+        method: "GET",
+        path: "/web/gitlab/status",
+    },
+    Route {
+        method: "GET",
+        path: "/web/gitlab/subscriptions",
+    },
+    Route {
+        method: "GET",
         path: "/web/intake/bindings",
     },
     Route {
@@ -1353,7 +1377,23 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/agent-builder/:actionId/observe-stream-legacy",
+    },
+    Route {
+        method: "POST",
         path: "/api/agent-builder/:actionId/resume",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-async",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-no-wait",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/resume-stream",
     },
     Route {
         method: "POST",
@@ -1365,7 +1405,15 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/agent-builder/:actionId/start-async",
+    },
+    Route {
+        method: "POST",
         path: "/api/agent-builder/:actionId/stream",
+    },
+    Route {
+        method: "POST",
+        path: "/api/agent-builder/:actionId/stream-legacy",
     },
     Route {
         method: "POST",
@@ -1501,15 +1549,15 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/agents/:agentId/stream",
+    },
+    Route {
+        method: "POST",
         path: "/api/agents/:agentId/threads/abort",
     },
     Route {
         method: "POST",
         path: "/api/agents/:agentId/threads/signals/cancel",
-    },
-    Route {
-        method: "POST",
-        path: "/api/agents/:agentId/stream",
     },
     Route {
         method: "POST",
@@ -2105,6 +2153,14 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/web/gitlab/projects/registration",
+    },
+    Route {
+        method: "POST",
+        path: "/web/gitlab/webhook",
+    },
+    Route {
+        method: "POST",
         path: "/web/source-control/projects/:id/sessions",
     },
     Route {
@@ -2174,6 +2230,10 @@ const ROUTES: &[Route] = &[
     Route {
         method: "PUT",
         path: "/api/stored/skills/:storedSkillId/favorite",
+    },
+    Route {
+        method: "PUT",
+        path: "/api/v1/runs/:id/sandbox/file",
     },
     Route {
         method: "PUT",

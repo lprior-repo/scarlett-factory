@@ -638,6 +638,7 @@ fn clone_generation(job: &Generation) -> Generation {
     Generation {
         storage: job.storage.clone(),
         browser: job.browser.clone(),
+        browser_scope: job.browser_scope.clone(),
         auth: job.auth.clone(),
         scope: job.scope.clone(),
         judge: job.judge.clone(),

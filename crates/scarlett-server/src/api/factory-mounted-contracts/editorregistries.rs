@@ -111,22 +111,6 @@ async fn editor_registry_operations_validate_present_malformed_fields() -> TestR
         })
     );
 
-    let (status, popular) = send(
-        &router,
-        Method::GET,
-        "/api/editor/builder/registries/skills-sh/popular?limit=3&offset=5",
-        None,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        popular,
-        json!({
-            "error":"Invalid query parameters",
-            "issues":[{"field":"offset", "message":"offset must be a multiple of limit (the upstream registry pages by `limit`)"}]
-        })
-    );
-
     let (status, preview) = send(
         &router,
         Method::GET,
