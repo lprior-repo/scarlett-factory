@@ -464,10 +464,7 @@ fn sensitive_part_allowed(part: &str) -> bool {
     let stem = lower
         .split_once('.')
         .map_or(lower.as_str(), |(stem, _)| stem);
-    if stem
-        .split(['-', '_'])
-        .any(|part| matches!(part, "credential" | "credentials"))
-    {
+    if stem.ends_with("-credential") || stem.ends_with("-credentials") {
         return false;
     }
     if matches!(
