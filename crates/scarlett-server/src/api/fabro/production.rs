@@ -4,22 +4,21 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::Request;
 use axum::http::StatusCode;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::PgPool;
 
 use super::fb14_catalog::registry_catalog;
 use super::fb14_credentials::StorageCredentials;
-use super::fb14_llm::HttpLlm;
 use super::model::{ModelCatalog, ModelOffering};
-use super::models::{Caller, CompletionRequest, CredentialStore, LlmPort};
+use super::models::{Caller, CredentialStore};
 use super::router as session_router;
 use super::sessions::{
     AccessControl, AccessKind, ApiError, ModelDirectory, PgSessionStore, RunDirectory, Scope,
     SessionService, StoreError, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest,
     TurnRunFuture, TurnRuntimes, Ulid,
 };
-use crate::api::parity::principal::ApiPrincipal;
-use crate::api::{ProjectReads, factory_projects, factory_request_auth};
+use crate::units::parity::principal::ApiPrincipal;
+use crate::units::{ProjectReads, SandboxEnvKey, factory_catalog_custom_reads, factory_projects};
 
 pub(super) fn router(projects: ProjectReads) -> Router {
     let pool = projects.pool.clone();
@@ -29,9 +28,10 @@ pub(super) fn router(projects: ProjectReads) -> Router {
         Arc::clone(&shared),
         Arc::clone(&catalog),
     ));
-    let llm = Arc::new(HttpLlm::new(Arc::clone(&shared), Arc::clone(&catalog)));
     let models = Arc::new(SqlCatalog {
         pool: pool.clone(),
+        key: shared.sandbox_env_key.clone(),
+        hosted: crate::units::factory_custom_providers::hosted_on_platform(),
         catalog: Arc::clone(&catalog),
         credentials: Arc::clone(&credentials),
     });
@@ -40,7 +40,7 @@ pub(super) fn router(projects: ProjectReads) -> Router {
         runs: Arc::new(SqlRuns { pool: pool.clone() }),
         models,
         runtimes: Arc::new(TurnRuntimes::new()),
-        engine: Arc::new(CompletionTurnEngine { llm }),
+        engine: Arc::new(UnavailableTurnEngine),
     };
     session_router(service, Arc::new(SqlAccess { pool }))
 }
@@ -52,8 +52,12 @@ struct SqlAccess {
 #[async_trait::async_trait]
 impl AccessControl for SqlAccess {
     async fn authorize(&self, request: &Request, kind: AccessKind) -> Result<Scope, ApiError> {
-        let auth = factory_request_auth::resolve_request_auth(request)
-            .map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "Authentication required."))?;
+        let principal = match request.extensions().get::<ApiPrincipal>() {
+            Some(principal) => principal.clone(),
+            None => ApiPrincipal::resolve(&self.pool, request, jiff::Timestamp::now())
+                .await
+                .map_err(principal_error)?,
+        };
         let project = request
             .headers()
             .get("x-scarlett-project")
@@ -63,33 +67,36 @@ impl AccessControl for SqlAccess {
             .ok_or_else(|| ApiError::bad_request("x-scarlett-project header is required"))?;
         let project_id = uuid::Uuid::parse_str(project)
             .map_err(|_| ApiError::not_found("Project not found."))?;
-        if let Some(principal) = request.extensions().get::<ApiPrincipal>() {
-            authorize_principal(principal, project_id, kind)
-                .map_err(|error| ApiError::new(error.status(), error.to_string()))?;
-        }
-        let found = factory_projects::get(&self.pool, &auth.org_id, project)
+        authorize_principal(&principal, project_id, kind)?;
+        let found = factory_projects::get(&self.pool, principal.org_id(), project)
             .await
             .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
             .is_some();
         if !found {
             return Err(ApiError::not_found("Project not found."));
         }
-        Ok(Scope::for_user(auth.org_id, project, auth.user_id))
+        Ok(Scope::for_user(
+            principal.org_id(),
+            project,
+            principal.user_id(),
+        ))
     }
+}
+
+fn principal_error(error: crate::units::parity::ApiError) -> ApiError {
+    ApiError::new(error.status(), error.to_string())
 }
 
 fn authorize_principal(
     principal: &ApiPrincipal,
     project_id: uuid::Uuid,
     kind: AccessKind,
-) -> Result<(), crate::api::parity::error::ApiError> {
+) -> Result<(), ApiError> {
     if !principal.allows_project(project_id) {
-        return Err(crate::api::parity::error::ApiError::not_found(
-            "Project not found.",
-        ));
+        return Err(ApiError::not_found("Project not found."));
     }
     if kind == AccessKind::RunManagement {
-        principal.require_user()?;
+        principal.require_user().map_err(principal_error)?;
     }
     Ok(())
 }
@@ -110,18 +117,24 @@ impl RunDirectory for SqlRuns {
             scope.project_id.as_ref(),
         )
         .map_err(|error| StoreError::Persistence(error.to_string()))?;
-        scarlett_runtime::api_runs::run_exists(
+        match scarlett_runtime::api_runs::run_exists(
             &self.pool,
             &run_scope,
             scarlett_runtime::api_runs::ulid_to_uuid(run),
         )
         .await
-        .map_err(|error| StoreError::Persistence(error.to_string()))
+        {
+            Ok(exists) => Ok(exists),
+            Err(scarlett_runtime::api_runs::ApiRunError::NotFound) => Ok(false),
+            Err(error) => Err(StoreError::Persistence(error.to_string())),
+        }
     }
 }
 
 struct SqlCatalog {
     pool: PgPool,
+    key: SandboxEnvKey,
+    hosted: bool,
     catalog: Arc<super::models::Catalog>,
     credentials: Arc<StorageCredentials>,
 }
@@ -139,11 +152,22 @@ impl ModelDirectory for SqlCatalog {
             .configured(&caller)
             .await
             .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error))?;
-        let eligible = configured
+        let mut eligible = configured
             .iter()
             .filter(|credential| credential.issue.is_none())
             .map(|credential| credential.provider.clone())
             .collect::<HashSet<_>>();
+        let custom = factory_catalog_custom_reads::list_initialized(
+            &self.pool,
+            factory_catalog_custom_reads::ReadScope::Both {
+                org_id: scope.org_id.as_ref(),
+                user_id: scope.user_id.as_ref(),
+            },
+            self.hosted,
+            &self.key,
+        )
+        .await
+        .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.message()))?;
         let mut offerings = Vec::new();
         for provider in &self.catalog.providers {
             if !provider.enabled || !provider.listed {
@@ -159,6 +183,25 @@ impl ModelDirectory for SqlCatalog {
                         .priority
                         .saturating_add(i32::try_from(index).unwrap_or(i32::MAX)),
                     default: provider.default_model.as_deref() == Some(model.id.as_str()),
+                    enabled: true,
+                });
+            }
+        }
+        for provider in custom {
+            if provider.has_api_key() && provider.is_callable() {
+                eligible.insert(provider.id.clone());
+            }
+            for (index, model) in provider.models.iter().enumerate() {
+                let Some(model) = model.as_str() else {
+                    continue;
+                };
+                offerings.push(ModelOffering {
+                    provider: provider.id.clone(),
+                    model: model.to_owned(),
+                    aliases: Vec::new(),
+                    api_model: None,
+                    priority: i32::try_from(offerings.len()).unwrap_or(i32::MAX),
+                    default: index == 0,
                     enabled: true,
                 });
             }
@@ -198,98 +241,77 @@ impl ModelDirectory for SqlCatalog {
     }
 }
 
-struct CompletionTurnEngine {
-    llm: Arc<HttpLlm>,
-}
+struct UnavailableTurnEngine;
 
-impl TurnEngine for CompletionTurnEngine {
+impl TurnEngine for UnavailableTurnEngine {
     fn run(
         &self,
-        request: TurnRequest,
-        events: TurnEventSink,
+        _request: TurnRequest,
+        _events: TurnEventSink,
         cancel: tokio_util::sync::CancellationToken,
     ) -> TurnRunFuture {
-        let llm = Arc::clone(&self.llm);
         Box::pin(async move {
-            tokio::select! {
-                () = cancel.cancelled() => return TurnOutcome::Interrupted,
-                outcome = execute(&llm, &request, &events) => outcome,
+            if cancel.is_cancelled() {
+                return TurnOutcome::Interrupted;
             }
+            TurnOutcome::Failed(TurnFailure {
+                error: "Native Fabro coding-agent runtime is unavailable: no sandbox-backed agent adapter is configured.".to_owned(),
+                output: None,
+                code: "agent_error",
+                retryable: false,
+            })
         })
     }
 }
 
-async fn execute(llm: &Arc<HttpLlm>, request: &TurnRequest, events: &TurnEventSink) -> TurnOutcome {
-    let provider = request.provider.clone().unwrap_or_default();
-    let model = request.model.clone().unwrap_or_default();
-    let document = json!({
-        "messages": [{"role": "user", "content": [{"type": "text", "text": request.input}]}],
-        "model": model,
-        "provider": provider,
-        "stream": false,
-        "tools": [],
-        "stop_sequences": [],
-        "metadata": {},
-        "provider_options": {}
-    });
-    let completion = llm
-        .complete(CompletionRequest {
-            caller: Caller {
-                org_id: request.scope.org_id.to_string(),
-                user_id: request.scope.user_id.to_string(),
-                project_id: request.scope.project_id.to_string(),
-            },
-            provider,
-            model,
-            document,
-            structured_schema: None,
-        })
-        .await;
-    match completion {
-        Ok(completion) => {
-            let content = completion
-                .response
-                .get("content")
-                .cloned()
-                .unwrap_or(Value::Null);
-            if let Err(error) = events(
-                "run.session.assistant_message",
-                json!({"turn_id": request.turn_id, "content": content}),
-            )
-            .await
-            {
-                return failed("agent_error", error, false);
-            }
-            let output = completion
-                .response
-                .get("content")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("");
-            TurnOutcome::Succeeded {
-                output: (!output.is_empty()).then_some(output),
-            }
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::UnavailableTurnEngine;
+    use crate::units::fabro::sessions::{
+        Scope, TurnEngine, TurnEventSink, TurnOutcome, TurnRequest, Ulid,
+    };
+
+    fn sink() -> TurnEventSink {
+        Arc::new(|_, _| Box::pin(async { Err("unavailable engine emitted an event".to_owned()) }))
+    }
+
+    fn request() -> TurnRequest {
+        TurnRequest {
+            scope: Scope::new("org", "project"),
+            run_id: Ulid::new(),
+            session_id: Ulid::new(),
+            turn_id: Ulid::new(),
+            input: "implement a feature".to_owned(),
+            model: None,
+            provider: None,
         }
-        Err(error) => failed(
-            if error.kind == "model_selection" || error.kind == "credentials" {
-                "model_unavailable"
-            } else {
-                "provider_error"
-            },
-            error.message,
-            error.kind == "timeout" || error.kind == "network",
-        ),
     }
-}
 
-fn failed(code: &'static str, error: String, retryable: bool) -> TurnOutcome {
-    TurnOutcome::Failed(TurnFailure {
-        error,
-        output: None,
-        code,
-        retryable,
-    })
+    #[tokio::test]
+    async fn unavailable_agent_fails_without_fabricating_output() {
+        let outcome = UnavailableTurnEngine
+            .run(
+                request(),
+                sink(),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await;
+        let TurnOutcome::Failed(failure) = outcome else {
+            panic!("missing agent runtime must fail the turn");
+        };
+        assert_eq!(failure.code, "agent_error");
+        assert!(!failure.retryable);
+        assert_eq!(failure.output, None);
+        assert!(failure.error.contains("coding-agent runtime"));
+    }
+
+    #[tokio::test]
+    async fn cancelled_unavailable_agent_turn_is_interrupted() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        cancel.cancel();
+        let outcome = UnavailableTurnEngine.run(request(), sink(), cancel).await;
+        assert!(matches!(outcome, TurnOutcome::Interrupted));
+    }
 }
