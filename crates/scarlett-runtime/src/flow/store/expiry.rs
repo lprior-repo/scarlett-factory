@@ -129,11 +129,12 @@ async fn enqueue_failures(
         } else {
             None
         };
-        let body = recorded.unwrap_or_else(|| {
-            format!(
+        let body = match recorded {
+            Some(body) => body,
+            None => format!(
                 "{{\"class\":\"{class}\",\"execution\":{execution},\"firing\":{firing},\"attempt\":{attempt}}}"
-            )
-        });
+            ),
+        };
         if !enqueue_locked(tx, run_id, &key, &body).await? {
             return Err(sqlx::Error::Protocol("expiry inbox conflict".into()));
         }
