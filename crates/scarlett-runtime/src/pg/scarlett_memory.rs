@@ -12,6 +12,8 @@ pub enum MemoryError {
     ThreadNotFound(String),
     #[error("Message ID is outside the permitted write scope")]
     MessageScope,
+    #[error("The mutation would rewrite shared branch history")]
+    BranchConflict,
     #[error("transcript body is not the queued v2 representation: {0}")]
     TranscriptFormat(&'static str),
     #[error("memory storage query failed: {0}")]

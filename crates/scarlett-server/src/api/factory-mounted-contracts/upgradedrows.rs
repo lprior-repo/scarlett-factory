@@ -4,6 +4,9 @@
 use super::*;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use sqlx::PgPool;
+use std::time::Duration;
+use tokio::time::timeout;
+use tower::ServiceExt as _;
 
 const PROJECT: &str = "00000000-0000-4000-8000-000000000093";
 
@@ -40,6 +43,12 @@ async fn upgraded() -> TestResult<Upgraded> {
     .execute(&pool)
     .await?;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query(
+        "UPDATE public.scarlett_threads SET project_id = $1::uuid WHERE project_id IS NULL",
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
     crate::units::observability_store::install(&pool).await?;
     let (shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown_rx);
@@ -66,8 +75,17 @@ async fn upgraded() -> TestResult<Upgraded> {
 #[tokio::test]
 async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
     let old = upgraded().await?;
-    let (status, response) =
-        send(&old.router, Method::GET, "/api/v1/responses/answer", None).await?;
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/responses/answer")
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", PROJECT)
+        .body(Body::empty())?;
+    let response = timeout(Duration::from_secs(30), old.router.clone().oneshot(request)).await??;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    let response: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response["output"][0]["content"][0]["text"], "hi there");
     assert_eq!(response["usage"]["total_tokens"], 5);

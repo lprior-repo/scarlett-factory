@@ -5,6 +5,7 @@ use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNe
 use crate::pages::*;
 use crate::parity::s14::agents::{CreateAgent, EditAgent};
 use crate::parity::s14::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWithoutProject};
+use crate::parity::{RunSandbox, RunTerminal, RunTerminalFull, RunWorkspace, RunWorkspaces};
 use crate::shell::AppShell;
 use crate::workflow_runs::{
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
@@ -147,6 +148,19 @@ pub(crate) enum Route {
         item: Option<String>,
         view: Option<String>,
     },
+    #[route("/factories/:project_id/insights?:sql&:name&:query")]
+    Insights {
+        project_id: String,
+        sql: Option<String>,
+        name: Option<String>,
+        query: Option<String>,
+    },
+    #[route("/factories/:project_id/insights/new")]
+    InsightsNew { project_id: String },
+    #[route("/factories/:project_id/observe/metrics?:..query")]
+    ObserveMetrics { project_id: String, query: String },
+    #[route("/v2/factories/:project_id/insights")]
+    V2Insights { project_id: String },
     #[route("/factories/:project_id/metrics")]
     Metrics { project_id: String },
     #[route("/factories/:project_id/new")]
@@ -159,6 +173,61 @@ pub(crate) enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
+    #[route("/factories/:project_id/fabro/runs?:query")]
+    ParityRuns { project_id: String, query: String },
+    #[route("/factories/:project_id/fabro/runs/:run_id?:query")]
+    ParityRun {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/runs/:run_id/stages?:query")]
+    ParityRunStages {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/runs/:run_id/stages/:stage_id?:query")]
+    ParityRunStage {
+        project_id: String,
+        run_id: String,
+        stage_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/runs/:run_id/children?:query")]
+    ParityRunChildren {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/runs/:run_id/usage?:query")]
+    ParityRunUsage {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/preview/runs?:query")]
+    ParityPreviewRuns { project_id: String, query: String },
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/:tab?:query")]
+    ParityPreviewRun {
+        project_id: String,
+        run_id: String,
+        tab: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/steps/:step_id?:query")]
+    ParityPreviewStep {
+        project_id: String,
+        run_id: String,
+        step_id: String,
+        query: String,
+    },
+    #[route("/factories/:project_id/fabro/preview/runs/:run_id/pair?:query")]
+    ParityRunPair {
+        project_id: String,
+        run_id: String,
+        query: String,
+    },
     #[route("/factories/:project_id/runs/:run_id/files?:scope&:commit")]
     RunFiles {
         project_id: String,
@@ -192,6 +261,43 @@ pub(crate) enum Route {
     },
     #[route("/factories/:project_id/schedules")]
     Schedules { project_id: String },
+    #[route("/factories/:project_id/automations")]
+    Automations { project_id: String },
+    #[route("/factories/:project_id/automations/new")]
+    AutomationNew { project_id: String },
+    #[route("/factories/:project_id/automations/:id/edit")]
+    AutomationEdit { project_id: String, id: String },
+    #[route("/factories/:project_id/automations/:id")]
+    AutomationDetail { project_id: String, id: String },
+    #[route("/factories/:project_id/schedules/:schedule_id")]
+    ScheduleDetail { project_id: String, schedule_id: String },
+    #[route("/factories/:project_id/workflows/:workflow_id/schedules")]
+    WorkflowSchedules { project_id: String, workflow_id: String },
+    #[route("/factories/:project_id/scorers?:q&:source&:sort&:dir")]
+    ScorersList {
+        project_id: String,
+        q: Option<String>,
+        source: Option<String>,
+        sort: Option<String>,
+        dir: Option<String>,
+    },
+    #[route("/factories/:project_id/scorers/new")]
+    ScorerCreate { project_id: String },
+    #[route("/factories/:project_id/scorers/:scorer_id/edit?:versionId")]
+    ScorerEdit {
+        project_id: String,
+        scorer_id: String,
+        versionId: Option<String>,
+    },
+    #[route("/factories/:project_id/scorers/:scorer_id?:scoreId&:entity&:sort&:dir")]
+    ScorerDetail {
+        project_id: String,
+        scorer_id: String,
+        scoreId: Option<String>,
+        entity: Option<String>,
+        sort: Option<String>,
+        dir: Option<String>,
+    },
     #[route("/factories/:project_id/settings")]
     SettingsIndex { project_id: String },
     #[route("/factories/:project_id/settings/board?:new&:board")]
@@ -377,6 +483,33 @@ pub(crate) enum Route {
         section: Vec<String>,
         project: Option<String>,
         versionId: Option<String>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/sandbox?:mode")]
+    RunSandbox {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+        mode: Option<String>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal")]
+    RunTerminal {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal/full")]
+    RunTerminalFull {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route("/factories/:project_id/workspaces?:file")]
+    RunWorkspaces {
+        project_id: String,
+        file: Option<String>,
+    },
+    #[route("/factories/:project_id/workspaces/:workspace_id?:file")]
+    RunWorkspace {
+        project_id: String,
+        workspace_id: String,
+        file: Option<String>,
     },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
@@ -629,6 +762,34 @@ mod tests {
             Route::WorkspaceSession { sessionId, .. } if sessionId.as_deref() == Some("session-1")
         ));
         assert_eq!(route("/stored-agents"), Route::StoredAgents {});
+        assert!(matches!(
+            route("/factories/f1/scorers?q=tone&source=stored&sort=name&dir=asc"),
+            Route::ScorersList { project_id, q, source, sort, dir }
+                if project_id == "f1"
+                    && q.as_deref() == Some("tone")
+                    && source.as_deref() == Some("stored")
+                    && sort.as_deref() == Some("name")
+                    && dir.as_deref() == Some("asc")
+        ));
+        assert!(matches!(
+            route("/factories/f1/scorers/new"),
+            Route::ScorerCreate { project_id } if project_id == "f1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/scorers/quality/edit?versionId=v1"),
+            Route::ScorerEdit { project_id, scorer_id, versionId }
+                if project_id == "f1" && scorer_id == "quality" && versionId.as_deref() == Some("v1")
+        ));
+        assert!(matches!(
+            route("/factories/f1/scorers/quality?scoreId=s1&entity=all&sort=score&dir=desc"),
+            Route::ScorerDetail { project_id, scorer_id, scoreId, entity, sort, dir }
+                if project_id == "f1"
+                    && scorer_id == "quality"
+                    && scoreId.as_deref() == Some("s1")
+                    && entity.as_deref() == Some("all")
+                    && sort.as_deref() == Some("score")
+                    && dir.as_deref() == Some("desc")
+        ));
         for page in ["activity", "metrics", "audit"] {
             assert!(
                 !matches!(
@@ -655,6 +816,41 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn s4_routes_are_registered_before_not_found() {
+        for path in [
+            "/factories/f1/fabro/runs",
+            "/factories/f1/fabro/runs/run1",
+            "/factories/f1/fabro/runs/run1/stages",
+            "/factories/f1/fabro/runs/run1/stages/build%401",
+            "/factories/f1/fabro/runs/run1/children",
+            "/factories/f1/fabro/runs/run1/usage",
+            "/factories/f1/fabro/preview/runs",
+            "/factories/f1/fabro/preview/runs/run1/graph",
+            "/factories/f1/fabro/preview/runs/run1/steps/build%401",
+            "/factories/f1/fabro/preview/runs/run1/pair",
+        ] {
+            assert!(!matches!(route(path), Route::NotFound { .. }), "{path}");
+        }
+    }
+
+    #[test]
+    fn fabro_and_existing_run_pages_round_trip_to_different_urls() {
+        let existing = Route::RunDetail {
+            project_id: "f1".to_owned(),
+            run_id: "run1".to_owned(),
+        };
+        let fabro = Route::ParityRun {
+            project_id: "f1".to_owned(),
+            run_id: "run1".to_owned(),
+            query: String::new(),
+        };
+        assert_eq!(existing.to_string(), "/factories/f1/runs/run1");
+        assert_eq!(fabro.to_string(), "/factories/f1/fabro/runs/run1");
+        assert_eq!(route(&existing.to_string()), existing);
+        assert_eq!(route(&fabro.to_string()), fabro);
     }
 
     #[test]
@@ -768,6 +964,19 @@ mod tests {
             route("/factories/f1/workspaces/ws1/new/draft1"),
             Route::WorkspaceNewSession { project_id, workspace_id, draft_session_id }
                 if project_id == "f1" && workspace_id == "ws1" && draft_session_id == "draft1"
+        ));
+    }
+
+    #[test]
+    fn full_terminal_route_parses_without_becoming_the_normal_terminal() {
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal/full"),
+            Route::RunTerminalFull { workflow_id, run_id }
+                if workflow_id.as_str() == "wf" && run_id.as_str() == "run"
+        ));
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal"),
+            Route::RunTerminal { .. }
         ));
     }
 

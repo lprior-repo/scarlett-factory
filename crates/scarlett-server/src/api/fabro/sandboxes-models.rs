@@ -1,89 +1,3 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RunId([u8; 16]);
-
-impl RunId {
-    pub fn parse(text: &str) -> Result<Self, ()> {
-        if text.len() != 26 {
-            return Err(());
-        }
-        let mut chars = text.chars();
-        let first = chars.next().ok_or(())?;
-        let first_digit = decode_crockford(first).ok_or(())?;
-        if first_digit > 7 {
-            return Err(());
-        }
-        let mut value: u128 = u128::from(first_digit);
-        for ch in chars {
-            let digit = decode_crockford(ch).ok_or(())?;
-            value = (value << 5) | u128::from(digit);
-        }
-        Ok(Self(value.to_be_bytes()))
-    }
-}
-
-fn decode_crockford(ch: char) -> Option<u8> {
-    match ch {
-        '0'..='9' => Some(ch as u8 - b'0'),
-        'A'..='H' => Some(ch as u8 - b'A' + 10),
-        'J'..='K' => Some(ch as u8 - b'J' + 18),
-        'M'..='N' => Some(ch as u8 - b'M' + 20),
-        'P'..='T' => Some(ch as u8 - b'P' + 22),
-        'V'..='Z' => Some(ch as u8 - b'V' + 27),
-        'a'..='h' => Some(ch as u8 - b'a' + 10),
-        'j'..='k' => Some(ch as u8 - b'j' + 18),
-        'm'..='n' => Some(ch as u8 - b'm' + 20),
-        'p'..='t' => Some(ch as u8 - b'p' + 22),
-        'v'..='z' => Some(ch as u8 - b'v' + 27),
-        _ => None,
-    }
-}
-
-impl fmt::Display for RunId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-        let value = u128::from_be_bytes(self.0);
-        let mut buf = [b'0'; 26];
-        let mut remaining = value;
-        for i in (0..26).rev() {
-            buf[i] = ALPHABET[(remaining & 0x1F) as usize];
-            remaining >>= 5;
-        }
-        f.write_str(std::str::from_utf8(&buf).map_err(|_| fmt::Error)?)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Principal {
-    User {
-        org: String,
-        project_ids: Vec<String>,
-    },
-    Worker {
-        org: String,
-        project_ids: Vec<String>,
-        run_id: RunId,
-        has_agent_run_tools: bool,
-    },
-}
-
-impl Principal {
-    fn allows_scope(&self, scope: &ProjectScope) -> bool {
-        let (org, project_ids) = match self {
-            Self::User { org, project_ids }
-            | Self::Worker {
-                org, project_ids, ..
-            } => (org, project_ids),
-        };
-        org == &scope.org && project_ids.contains(&scope.project)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectScope {
-    pub org: String,
-    pub project: String,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SandboxRuntime {
     pub id: String,
@@ -368,7 +282,7 @@ pub enum PortError {
     #[error("path escapes the sandbox working directory")]
     PathEscape,
     #[error("{0}")]
-    NotConnected(&'static str),
+    NotConnected(String),
 }
 
 #[async_trait]

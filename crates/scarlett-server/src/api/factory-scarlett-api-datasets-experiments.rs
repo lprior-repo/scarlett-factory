@@ -76,7 +76,7 @@ pub(super) async fn create_experiment(
     storage: &ProjectReads,
     request: Request,
     dataset_id: &str,
-    scope: &EvalScope,
+    scope: &StoredScope,
 ) -> Response {
     let pool = &storage.pool;
     let headers = request.headers().clone();
@@ -256,8 +256,8 @@ pub(super) async fn create_experiment(
             "SELECT \"datasetId\",\"targetType\",\"targetId\",status,\"totalItems\",\"datasetVersion\",\"succeededCount\",\"failedCount\",CASE WHEN \"startedAt\" IS NULL THEN NULL ELSE to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,CASE WHEN \"completedAt\" IS NULL THEN NULL ELSE to_char(\"completedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END FROM scarlett_experiments WHERE id=$1 AND \"organizationId\"=$2 AND \"projectId\"=$3",
         )
         .bind(id)
-        .bind(&scope.org_id)
-        .bind(&scope.project_id)
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
         .fetch_optional(&mut *transaction)
         .await;
         if transaction.commit().await.is_err() {
@@ -418,6 +418,7 @@ pub(super) async fn create_experiment(
                 match super::managed::AgentRun::admit(
                     pool,
                     selections.as_deref(),
+                    Some(scope),
                     id,
                     &value,
                     &headers,
@@ -564,8 +565,8 @@ pub(super) async fn create_experiment(
     .bind(value.get("targetId").and_then(Value::as_str))
     .bind(value.get("scorerIds").filter(|scorers| scorers.as_array().is_some_and(|items| !items.is_empty())).map(Json))
     .bind(experiment_item_count)
-    .bind(&scope.org_id)
-    .bind(&scope.project_id)
+    .bind(&scope.org_id())
+    .bind(&scope.project_key())
     .bind((!pins.is_empty()).then_some(Json(pins)))
     .fetch_one(&mut *transaction)
     .await;

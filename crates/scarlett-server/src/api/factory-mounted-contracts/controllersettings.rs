@@ -26,7 +26,10 @@ async fn controller_catalogs_and_workspace_report_the_mounted_controller() -> Te
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{modes}");
-    assert_eq!(modes, json!({"modes":[{"id":"build","name":"Build"}]}));
+    assert_eq!(
+        modes,
+        json!({"modes":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan"}]})
+    );
 
     let (status, workspace) = send(
         &router,
@@ -180,7 +183,7 @@ async fn session_mode_switch_reads_back_and_rejected_mode_preserves_state() -> T
         &router,
         Method::POST,
         &format!("/api/agent-controller/code/sessions/{SESSION_ID}/mode"),
-        Some(json!({"modeId":"build"})),
+        Some(json!({"modeId":"plan"})),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{switched}");
@@ -194,7 +197,7 @@ async fn session_mode_switch_reads_back_and_rejected_mode_preserves_state() -> T
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{after_switch}");
-    assert_eq!(after_switch["modeId"], "build");
+    assert_eq!(after_switch["modeId"], "plan");
     let persisted_after_switch: Value = sqlx::query_scalar(
         "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
     )
@@ -202,7 +205,7 @@ async fn session_mode_switch_reads_back_and_rejected_mode_preserves_state() -> T
     .bind("local")
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(persisted_after_switch["currentModeId"], "build");
+    assert_eq!(persisted_after_switch["currentModeId"], "plan");
 
     let (status, rejected) = send(
         &router,
@@ -222,7 +225,7 @@ async fn session_mode_switch_reads_back_and_rejected_mode_preserves_state() -> T
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{after_rejection}");
-    assert_eq!(after_rejection["modeId"], "build");
+    assert_eq!(after_rejection["modeId"], "plan");
     let persisted_after_rejection: Value = sqlx::query_scalar(
         "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
     )

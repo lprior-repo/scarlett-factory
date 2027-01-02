@@ -9,11 +9,10 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
 use super::factory_hono_query;
-use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
 use super::factory_scarlett_api_agents;
-use super::factory_scarlett_api_stored_agents::get_resolved;
+use super::factory_scarlett_api_stored_agents::get_resolved_in;
 use super::factory_scarlett_api_workflows::workflow_is_registered;
-use super::factory_scarlett_eval_scope::EvalScope;
+use super::parity::mastra::stored_scope::StoredScope;
 use super::{Original, ProjectReads, hono_decode_component, native_json};
 
 #[path = "factory-scarlett-api-scores-registry.rs"]
@@ -90,9 +89,9 @@ pub(super) async fn handle(
     let query = request.uri().query().map(str::to_owned);
     let method = request.method().clone();
     let headers = request.headers().clone();
-    let scope = match EvalScope::resolve(&storage.pool, &request).await {
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
         Ok(scope) => scope,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     if path == "/api/scores/scorers" {
         return registry::list(&storage.pool, &scope, &headers, None).await;
@@ -164,14 +163,6 @@ pub(super) async fn handle(
         .await;
     }
     not_found()
-}
-
-fn auth_failure(headers: &HeaderMap, error: RequestAuthError) -> Response {
-    let (status, message) = match error {
-        RequestAuthError::AuthRequired => (StatusCode::UNAUTHORIZED, "unauthorized"),
-        RequestAuthError::OrgRequired => (StatusCode::FORBIDDEN, "organization_required"),
-    };
-    native_json(status, json!({"error": message}), headers)
 }
 
 fn not_found() -> Response {
@@ -397,9 +388,9 @@ pub(super) async fn list_span(
     trace: &str,
     span: &str,
 ) -> Response {
-    let scope = match EvalScope::resolve(pool, &request).await {
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
         Ok(scope) => scope,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     list_scoped(
         pool,
@@ -434,12 +425,12 @@ struct Owner<'a> {
     project_id: Option<&'a str>,
 }
 
-impl<'a> From<&'a EvalScope> for Owner<'a> {
-    fn from(scope: &'a EvalScope) -> Self {
+impl<'a> From<&'a StoredScope> for Owner<'a> {
+    fn from(scope: &'a StoredScope) -> Self {
         Self {
-            user_id: &scope.user_id,
-            org_id: &scope.org_id,
-            project_id: Some(&scope.project_id),
+            user_id: scope.user_id(),
+            org_id: scope.org_id(),
+            project_id: Some(scope.project_key()),
         }
     }
 }
@@ -596,7 +587,7 @@ async fn list_scoped(
 
 async fn list_entity(
     pool: &PgPool,
-    scope: &EvalScope,
+    scope: &StoredScope,
     headers: &HeaderMap,
     pagination: Result<(i64, i64), Vec<Value>>,
     query: Option<&str>,
@@ -610,7 +601,20 @@ async fn list_entity(
             headers,
         );
     }
-    match entity_error(pool, entity_type, entity_id).await {
+    if !ENTITY_TYPES.contains(&entity_type) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "Invalid query parameters",
+                "issues": [{
+                    "field": "entityType",
+                    "message": format!("Invalid option: expected one of {}", ENTITY_TYPES.join("|"))
+                }]
+            }),
+            headers,
+        );
+    }
+    match entity_error(pool, scope, entity_type, entity_id).await {
         Ok(None) => {}
         Ok(Some((status, message))) => {
             return native_json(status, json!({"error": message}), headers);
@@ -636,6 +640,7 @@ async fn list_entity(
 
 async fn entity_error(
     pool: &PgPool,
+    scope: &StoredScope,
     entity_type: &str,
     entity_id: &str,
 ) -> Result<Option<(StatusCode, String)>, String> {
@@ -644,7 +649,7 @@ async fn entity_error(
             if code_agent_exists(entity_id) {
                 return Ok(None);
             }
-            match get_resolved(pool, entity_id, "published")
+            match get_resolved_in(pool, Some(scope), entity_id, "published")
                 .await
                 .map_err(|error| error.to_string())?
             {
@@ -664,9 +669,11 @@ async fn entity_error(
                 return Ok(None);
             }
             let stored: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_definitions WHERE id=$1 AND status='active')",
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_definitions WHERE id=$1 AND status='active' AND \"organizationId\"=$2 AND \"projectId\"=$3)",
             )
             .bind(entity_id)
+            .bind(scope.org_id())
+            .bind(scope.project_key())
             .fetch_one(pool)
             .await
             .map_err(|error| error.to_string())?;
