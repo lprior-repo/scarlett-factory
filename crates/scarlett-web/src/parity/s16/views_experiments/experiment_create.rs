@@ -30,12 +30,19 @@ pub(super) fn NewExperimentForm(
         initial
             .as_ref()
             .and_then(|experiment| experiment.target_type.clone())
+            .or_else(|| {
+                context
+                    .first("targetType")
+                    .filter(|value| TARGET_TYPES.iter().any(|(target, _)| target == value))
+                    .map(str::to_owned)
+            })
             .unwrap_or_else(|| "agent".to_owned())
     });
     let mut target_id = use_signal(|| {
         initial
             .as_ref()
             .and_then(|experiment| experiment.target_id.clone())
+            .or_else(|| context.first("targetId").map(str::to_owned))
             .unwrap_or_default()
     });
     let mut version = use_signal(|| {
