@@ -610,6 +610,153 @@ async fn mounted_configured_provider_status_and_updates_require_native_authoriza
 }
 
 #[tokio::test]
+async fn mounted_authorize_rejects_unknown_top_level_keys_before_dispatch() {
+    let mut fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/provider-registry-test-fixture.json"
+    )))
+    .expect("parse provider fixture");
+    fixture["toolProviders"]["sample-tools"]["enabled"] = json!(true);
+    fixture["toolProviders"]["sample-tools"]["toolkits"]["data"] = json!([
+        {"slug":"sample","name":"Sample"}
+    ]);
+    let directory = tempfile::tempdir().expect("create provider fixture directory");
+    let registry_path = directory.path().join("provider-registry.json");
+    tokio::fs::write(
+        &registry_path,
+        serde_json::to_vec(&fixture).expect("serialize provider fixture"),
+    )
+    .await
+    .expect("write configured provider fixture");
+
+    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
+        .await
+        .expect("start isolated PostgreSQL");
+    let router = mounted(
+        &db.url(),
+        ProviderRegistryConfig::new(Some(registry_path)),
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/authorize",
+        json!({"toolkit":"sample","ignored":"value"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "error":"Invalid request body",
+            "issues":[{"field":"ignored","message":"Unrecognized key"}]
+        })
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/authorize",
+        json!({"toolkit":"sample"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
+    assert_eq!(
+        body,
+        json!({"error":"Tool provider sample-tools has no native authorization adapter configured"})
+    );
+}
+
+#[tokio::test]
+async fn mounted_connection_status_rejects_unknown_top_level_and_nested_item_keys() {
+    let mut fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/provider-registry-test-fixture.json"
+    )))
+    .expect("parse provider fixture");
+    fixture["toolProviders"]["sample-tools"]["enabled"] = json!(true);
+    fixture["toolProviders"]["sample-tools"]["capabilities"] = json!({
+        "multipleConnectionsPerToolkit": true,
+        "batchConnectionStatus": true,
+        "reauthorizeReusesConnectionId": true,
+        "supportsRevoke": false
+    });
+    let directory = tempfile::tempdir().expect("create provider fixture directory");
+    let registry_path = directory.path().join("provider-registry.json");
+    tokio::fs::write(
+        &registry_path,
+        serde_json::to_vec(&fixture).expect("serialize provider fixture"),
+    )
+    .await
+    .expect("write configured provider fixture");
+
+    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
+        .await
+        .expect("start isolated PostgreSQL");
+    let url = db.url();
+    let storage = storage_at(&url);
+    crate::fresh_schema::ensure_public_schema(
+        &mut *storage
+            .pool
+            .acquire()
+            .await
+            .expect("acquire schema connection"),
+    )
+    .await
+    .expect("create native public schema");
+    let router = mounted(&url, ProviderRegistryConfig::new(Some(registry_path)));
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/connection-status",
+        json!({"items":[],"extra":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "error":"Invalid request body",
+            "issues":[{"field":"extra","message":"Unrecognized key"}]
+        })
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/connection-status",
+        json!({"items":[{
+            "connectionId":"status-local",
+            "toolkit":"sample",
+            "note":"ignored"
+        }]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "error":"Invalid request body",
+            "issues":[{"field":"items.0.note","message":"Unrecognized key"}]
+        })
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/connection-status",
+        json!({"items":[{"connectionId":"status-local","toolkit":"sample"}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"items":{"status-local":{"connected":false}}})
+    );
+}
+
+#[tokio::test]
 async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
     let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
         .await
