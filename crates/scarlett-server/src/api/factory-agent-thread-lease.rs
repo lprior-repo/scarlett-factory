@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 pub(crate) const LEASE_TTL: Duration = Duration::from_secs(30);
@@ -214,6 +214,28 @@ pub(crate) async fn acquire_scoped(
     .await
 }
 
+pub(crate) async fn acquire_scoped_in(
+    pool: &PgPool,
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: (&str, Uuid),
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+    run_id: &str,
+) -> Result<ThreadLease, LeaseError> {
+    acquire_scoped_on(
+        &mut **transaction,
+        pool,
+        process_owner(),
+        OwnedScope::new(Some(scope.0), Some(scope.1)),
+        agent_id,
+        resource_id,
+        thread_id,
+        run_id,
+    )
+    .await
+}
+
 async fn acquire_as(
     pool: &PgPool,
     process: Uuid,
@@ -223,13 +245,37 @@ async fn acquire_as(
     thread_id: &str,
     run_id: &str,
 ) -> Result<ThreadLease, LeaseError> {
-    let resource_id = resource_id.unwrap_or_default();
     let scope = match scope {
         Some((org_id, project_id)) => OwnedScope::new(Some(org_id), Some(project_id)),
         None => thread_scope(pool, thread_id)
             .await
             .map_err(|_| LeaseError::Database)?,
     };
+    let mut connection = pool.acquire().await.map_err(|_| LeaseError::Database)?;
+    acquire_scoped_on(
+        &mut connection,
+        pool,
+        process,
+        scope,
+        agent_id,
+        resource_id,
+        thread_id,
+        run_id,
+    )
+    .await
+}
+
+async fn acquire_scoped_on(
+    connection: &mut PgConnection,
+    pool: &PgPool,
+    process: Uuid,
+    scope: OwnedScope,
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+    run_id: &str,
+) -> Result<ThreadLease, LeaseError> {
+    let resource_id = resource_id.unwrap_or_default();
     let pool_id = pool_identity(pool);
     let refreshed = sqlx::query_scalar::<_, i64>(
         r#"UPDATE public.scarlett_agent_thread_leases
@@ -248,7 +294,7 @@ async fn acquire_as(
     .bind(&scope.org_id)
     .bind(scope.project_id)
     .bind(LEASE_TTL.as_millis() as i64)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *connection)
     .await
     .map_err(|_| LeaseError::Database)?;
     if let Some(fence) = refreshed {
@@ -284,7 +330,7 @@ async fn acquire_as(
     .bind(process)
     .bind(run_id)
     .bind(LEASE_TTL.as_millis() as i64)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *connection)
     .await
     .map_err(|_| LeaseError::Database)?;
     match row {
@@ -708,8 +754,8 @@ pub(crate) fn tracked_fence(lease: &ThreadLease) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::{
-        LeaseError, acquire, acquire_scoped, request_abort, request_abort_run_scoped,
-        request_abort_scoped,
+        HeldLease, LeaseError, acquire, acquire_scoped, acquire_scoped_in, request_abort,
+        request_abort_run_scoped, request_abort_scoped, tracked_fence,
     };
     use replay_db_rs::{ReplayDb, ToolPaths};
     use sqlx::PgPool;
@@ -756,10 +802,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn transactional_scoped_acquire_rolls_back_with_its_snapshot() -> TestResult {
+        let (_db, pool) = fixture().await?;
+        let project_id = Uuid::new_v4();
+        let mut transaction = pool.begin().await?;
+        let lease = acquire_scoped_in(
+            &pool,
+            &mut transaction,
+            (ORG, project_id),
+            AGENT,
+            Some("local"),
+            "transactional-thread",
+            "transactional-run",
+        )
+        .await
+        .map_err(|_| "transactional lease acquisition failed")?;
+        let held = HeldLease::track(lease, None);
+        assert!(tracked_fence(&held.lease).is_some());
+        transaction.rollback().await?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM public.scarlett_agent_thread_leases WHERE thread_id=$1",
+        )
+        .bind("transactional-thread")
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(count, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn scoped_acquire_stamps_run_org_and_project_on_lease_row() -> TestResult {
         let (_db, pool) = fixture().await?;
         let project_id = Uuid::new_v4();
         seed_thread(&pool, "scoped-thread", ORG, project_id).await?;
+        let mut transaction = pool.begin().await?;
+        let transactional = acquire_scoped_in(
+            &pool,
+            &mut transaction,
+            (ORG, project_id),
+            AGENT,
+            Some("local"),
+            "scoped-thread",
+            "transactional-committed-run",
+        )
+        .await
+        .map_err(|_| "transactional lease acquisition failed")?;
+        transaction.commit().await?;
+        assert_eq!(transactional.run_id, "transactional-committed-run");
         let _lease = acquire_scoped(
             &pool,
             Some((ORG, project_id)),
