@@ -200,13 +200,13 @@ impl InventoryPort for DatabasePorts {
             }));
         }
         let references = sqlx::query_scalar::<_, String>(
-            "SELECT s.sandbox_ref FROM public.scarlett_api_runs m
+            "SELECT DISTINCT ON (s.sandbox_ref) s.sandbox_ref FROM public.scarlett_api_runs m
              JOIN flow.run r ON r.run_id=m.run_id AND r.project_id=m.project_id
              JOIN flow.scope s ON s.run_id=r.run_id AND s.execution=r.execution
              WHERE m.org=$1 AND m.project_id=$2
                AND substring(s.sandbox_ref from '[^/]+$')=$3
                AND m.archived_at IS NULL AND s.state='held'
-             ORDER BY s.scope, s.instance DESC LIMIT 2",
+             ORDER BY s.sandbox_ref, s.scope, s.instance DESC LIMIT 2",
         )
         .bind(scope.org_id())
         .bind(scope.project_id().to_string())
