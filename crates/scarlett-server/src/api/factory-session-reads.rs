@@ -61,8 +61,14 @@ const SESSION_CREATE_SQL: &str = "SELECT s.org_id, s.user_id, s.visibility \
 
 const THREAD_SQL: &str = "SELECT \"resourceId\" AS resource_id FROM scarlett_threads WHERE id = $1";
 
-const THREAD_SCOPED_SQL: &str = "SELECT \"resourceId\" AS resource_id FROM scarlett_threads \
-    WHERE id = $1 AND org_id = $2 AND project_id = $3";
+const THREAD_SCOPED_SQL: &str = "SELECT t.\"resourceId\" AS resource_id FROM scarlett_threads t \
+    WHERE t.id = $1 AND ((t.org_id = $2 AND t.project_id = $3) OR (t.org_id IS NULL AND EXISTS (\
+        SELECT 1 FROM source_control_sessions s \
+        LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid \
+        LEFT JOIN factory_project_source_control_connections c \
+            ON c.id = pr.connection_id::uuid \
+        WHERE s.session_id = t.id AND s.org_id = $2 \
+            AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $3)))";
 
 const PROJECT_SQL: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $2::uuid AND org_id = $1)";
@@ -104,15 +110,29 @@ async fn thread_row_on_in(
 const OWN_THREAD_SQL: &str =
     r#"SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#;
 
-const OWN_THREAD_SCOPED_SQL: &str = r#"SELECT id FROM scarlett_threads
-    WHERE id = $1 AND "resourceId" = $2 AND org_id = $3 AND project_id = $4"#;
+const OWN_THREAD_SCOPED_SQL: &str = "SELECT t.id FROM scarlett_threads t \
+    WHERE t.id = $1 AND t.\"resourceId\" = $2 AND ((\
+        t.org_id = $3 AND t.project_id = $4) OR (t.org_id IS NULL AND EXISTS (\
+        SELECT 1 FROM source_control_sessions s \
+        LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid \
+        LEFT JOIN factory_project_source_control_connections c \
+            ON c.id = pr.connection_id::uuid \
+        WHERE s.session_id = t.id AND s.org_id = $3 \
+            AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $4)))";
+
+const LATEST_THREAD_SCOPED_SQL: &str = "SELECT t.id FROM scarlett_threads t \
+    WHERE t.\"resourceId\" = $1 AND ((\
+        t.org_id = $2 AND t.project_id = $3) OR (t.org_id IS NULL AND EXISTS (\
+        SELECT 1 FROM source_control_sessions s \
+        LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid \
+        LEFT JOIN factory_project_source_control_connections c \
+            ON c.id = pr.connection_id::uuid \
+        WHERE s.session_id = t.id AND s.org_id = $2 \
+            AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $3))) \
+    AND NOT COALESCE(t.metadata @> '{\"forkedSubagent\":true}'::jsonb, false) \
+    ORDER BY t.\"updatedAt\" DESC, t.id DESC LIMIT 1";
 
 const LATEST_THREAD_SQL: &str = r#"SELECT id FROM scarlett_threads WHERE "resourceId" = $1
-    AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
-    ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
-
-const LATEST_THREAD_SCOPED_SQL: &str = r#"SELECT id FROM scarlett_threads
-    WHERE "resourceId" = $1 AND org_id = $2 AND project_id = $3
     AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
     ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
 
@@ -449,6 +469,40 @@ async fn reaches_resource_for_create_on_in(
         }
     }
     reaches_resource_on_in(connection, resource, integrations, scope).await
+}
+
+const SESSION_SCOPE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions s \
+    LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid \
+    LEFT JOIN factory_project_source_control_connections c ON c.id = pr.connection_id::uuid \
+    WHERE s.session_id = $1)";
+
+const SESSION_SCOPE_MATCH_SQL: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions s \
+    LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid \
+    LEFT JOIN factory_project_source_control_connections c ON c.id = pr.connection_id::uuid \
+    WHERE s.session_id = $1 AND s.org_id = $2 \
+        AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $3)";
+
+pub(super) async fn session_scope_allows(
+    pool: &PgPool,
+    session_id: &str,
+    scope: &ProjectScope,
+) -> Result<bool, sqlx::Error> {
+    if thread_row(pool, session_id).await?.is_some() {
+        return Ok(thread_row_in(pool, session_id, scope).await?.is_some());
+    }
+    let known = sqlx::query_scalar::<_, bool>(SESSION_SCOPE_SQL)
+        .bind(session_id)
+        .fetch_one(pool)
+        .await?;
+    if !known {
+        return Ok(true);
+    }
+    sqlx::query_scalar::<_, bool>(SESSION_SCOPE_MATCH_SQL)
+        .bind(session_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_one(pool)
+        .await
 }
 
 pub(super) async fn guarded_session_resource_for_request(

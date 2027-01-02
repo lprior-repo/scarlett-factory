@@ -308,6 +308,7 @@ fn thread_conflict(headers: &HeaderMap) -> Response {
 async fn active_runs_body(
     storage: &ProjectReads,
     live_runs: &LiveRunRegistry,
+    scope: Option<&super::parity::ProjectScope>,
 ) -> Result<Value, sqlx::Error> {
     let ActiveRunsSnapshot {
         runs: snapshots,
@@ -320,11 +321,24 @@ async fn active_runs_body(
         .iter()
         .map(|run| run.thread_id.as_str())
         .collect::<Vec<_>>();
+    let org_id = scope.map(super::parity::ProjectScope::org_id);
+    let project_id = scope.map(super::parity::ProjectScope::project_id);
     let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
-        r#"SELECT id, "resourceId", metadata->>'factorySessionId' FROM scarlett_threads
-           WHERE id = ANY($1) AND metadata->>'ownerId' IN ('local', 'scarlett-code')"#,
+        r#"SELECT t.id, t."resourceId", t.metadata->>'factorySessionId'
+           FROM scarlett_threads t
+           WHERE t.id = ANY($1) AND t.metadata->>'ownerId' IN ('local', 'scarlett-code')
+             AND ($2::text IS NULL OR (t.org_id = $2 AND t.project_id = $3) OR (t.org_id IS NULL AND EXISTS (
+                 SELECT 1 FROM source_control_sessions s
+                 LEFT JOIN factory_project_repositories pr
+                    ON pr.id = s.project_repository_id::uuid
+                 LEFT JOIN factory_project_source_control_connections c
+                    ON c.id = pr.connection_id::uuid
+                 WHERE s.session_id = t.id AND s.org_id = $2
+                   AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $3)))"#,
     )
     .bind(thread_ids)
+    .bind(org_id)
+    .bind(project_id)
     .fetch_all(&storage.pool)
     .await?;
     let resources = rows
@@ -337,11 +351,12 @@ async fn active_runs_body(
             continue;
         };
         let session_id = session_id.as_deref().unwrap_or(&thread_id);
-        let visible = super::factory_session_reads::guarded_session_resource_with_live(
+        let visible = super::factory_session_reads::guarded_session_resource_for_request(
             &storage.pool,
             session_id,
             storage.integrations,
             Some(resource_id),
+            scope,
         )
         .await?;
         if visible.as_deref() == Some(resource_id.as_str()) {
@@ -445,6 +460,26 @@ pub(super) async fn handle(
 ) -> Response {
     let path = request.uri().path().to_owned();
     let segments = path.split('/').collect::<Vec<_>>();
+    let scope = request
+        .extensions()
+        .get::<super::parity::ProjectScope>()
+        .cloned();
+    if let Some(scope) = scope.as_ref()
+        && let Some(session_id) = segments.get(5).copied().filter(|_| {
+            segments.get(1) == Some(&"api")
+                && segments.get(2) == Some(&"agent-controller")
+                && segments.get(4) == Some(&"sessions")
+        })
+        && !super::factory_session_reads::session_scope_allows(&storage.pool, session_id, scope)
+            .await
+            .unwrap_or(false)
+    {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            request.headers(),
+        );
+    }
     if request.method() == Method::DELETE
         && let [
             "",
@@ -650,7 +685,7 @@ pub(super) async fn handle(
     }
     if static_route {
         if path == "/api/agent-controller/code/active-runs" {
-            return match active_runs_body(&storage, &live_runs).await {
+            return match active_runs_body(&storage, &live_runs, scope.as_ref()).await {
                 Ok(body) => native_json(StatusCode::OK, body, request.headers()),
                 Err(error) => {
                     tracing::error!(%error, "active controller runs snapshot failed");
