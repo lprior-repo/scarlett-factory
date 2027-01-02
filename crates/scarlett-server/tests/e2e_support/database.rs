@@ -26,7 +26,10 @@ impl Database {
             "refusing to run against PostgreSQL port {port}"
         );
         anyhow::ensure!(
-            matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1" | "[::1]")),
+            matches!(
+                parsed.host_str(),
+                Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+            ),
             "refusing to run against a non-loopback database"
         );
         let name = format!("e2e_{}", uuid::Uuid::new_v4().simple());

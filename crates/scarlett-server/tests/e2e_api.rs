@@ -1,4 +1,5 @@
 mod cases;
+#[allow(dead_code)]
 mod e2e_support;
 mod journeys;
 
@@ -86,7 +87,11 @@ pub fn registered_operations() -> BTreeMap<(String, String), String> {
 #[test]
 fn every_registered_operation_has_a_case() {
     let registered = registered_operations();
-    assert!(registered.len() > 700, "registry parsed: {}", registered.len());
+    assert!(
+        registered.len() > 700,
+        "registry parsed: {}",
+        registered.len()
+    );
     let covered: BTreeSet<(String, String)> = cases::CASES
         .iter()
         .map(|(method, path, _)| ((*method).to_owned(), normalize(path)))
@@ -110,7 +115,11 @@ fn every_registered_operation_has_a_case() {
         .filter(|key| !registered.contains_key(*key))
         .map(|(method, path)| format!("{method} {path}"))
         .collect();
-    assert!(stale.is_empty(), "cases for unregistered operations:\n{}", stale.join("\n"));
+    assert!(
+        stale.is_empty(),
+        "cases for unregistered operations:\n{}",
+        stale.join("\n")
+    );
 }
 
 pub fn fill(path: &str, value: &str) -> String {
@@ -140,7 +149,10 @@ async fn attempt(
     let body = write_body(method);
     let call = stack.call(caller, method, path, body.as_ref());
     if kind == Kind::Stream {
-        return Ok(tokio::time::timeout(STREAM_WINDOW, call).await.ok().transpose()?);
+        return Ok(tokio::time::timeout(STREAM_WINDOW, call)
+            .await
+            .ok()
+            .transpose()?);
     }
     Ok(Some(call.await?))
 }
@@ -166,7 +178,9 @@ async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()
         match (kind, call.status) {
             (Kind::Upstream501(_), 501) => {}
             (Kind::Upstream501(line), 400..=499) if line.starts_with("sandbox") => {}
-            (Kind::Upstream501(line), status) => wrong_501.push(format!("{label} -> {status} ({line})")),
+            (Kind::Upstream501(line), status) => {
+                wrong_501.push(format!("{label} -> {status} ({line})"))
+            }
             (_, 501) => unjustified_501.push(label.clone()),
             (Kind::External, 502 | 503) => {}
             (_, 500..) => server_errors.push(format!("{label} -> {}", call.status)),
@@ -178,7 +192,8 @@ async fn every_operation_answers_signed_in_and_signed_out() -> anyhow::Result<()
             _ => {}
         }
         if matches!(kind, Kind::Read | Kind::Write | Kind::Stream) {
-            if let Some(anonymous) = attempt(&stack, &Caller::Anonymous, method, &path, *kind).await?
+            if let Some(anonymous) =
+                attempt(&stack, &Caller::Anonymous, method, &path, *kind).await?
                 && !matches!(anonymous.status, 401 | 403)
             {
                 open_anonymous.push(format!("{label} -> {}", anonymous.status));

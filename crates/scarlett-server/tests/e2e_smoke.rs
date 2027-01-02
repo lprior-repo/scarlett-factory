@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 mod e2e_support;
 
 use e2e_support::{Caller, Stack};

@@ -16,9 +16,14 @@ const ENCRYPTION_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 const FOREIGN_ORIGIN: &str = "https://example.invalid";
 
 pub enum Caller {
-    Local { project: Option<Uuid> },
+    Local {
+        project: Option<Uuid>,
+    },
     Anonymous,
-    Token { token: String, project: Option<Uuid> },
+    Token {
+        token: String,
+        project: Option<Uuid>,
+    },
 }
 
 impl Caller {
@@ -269,7 +274,8 @@ impl Stack {
         body: Option<&Value>,
     ) -> anyhow::Result<Call> {
         let bytes = body.map(|body| body.to_string().into_bytes());
-        self.send(caller, method, path, bytes, "application/json", &[]).await
+        self.send(caller, method, path, bytes, "application/json", &[])
+            .await
     }
 
     pub async fn send(
@@ -345,5 +351,3 @@ impl Stack {
         self.call(caller, "DELETE", path, None).await
     }
 }
-
-
