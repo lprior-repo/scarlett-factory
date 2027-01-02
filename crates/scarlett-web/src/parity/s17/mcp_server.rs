@@ -160,16 +160,9 @@ fn ConnectCard(context: ScreenContext, server: Value) -> Element {
     let supports_http = super::common::has_http(&server);
     let http = super::common::endpoint(&context.origin, id, "mcp");
     let sse = super::common::endpoint(&context.origin, id, "sse");
-    let (config_url, config_transport) = if supports_http {
-        (&http, "mcp")
-    } else {
-        (&sse, "sse")
-    };
-    let config = super::common::remote_config(display_name(&server), config_url, config_transport);
-    let mut tabs = Vec::new();
-    if supports_http {
-        tabs.push("HTTP");
-    }
+    let config_url = if supports_sse { &sse } else { &http };
+    let config = super::common::remote_config(config_url);
+    let mut tabs = vec!["HTTP"];
     if supports_sse {
         tabs.push("SSE");
     }

@@ -330,20 +330,8 @@ pub fn snippets(url: &str, protected: bool) -> Vec<(&'static str, String)> {
     ]
 }
 
-pub fn remote_config(server_name: &str, url: &str, transport: &str) -> String {
-    let strategy = match transport {
-        "sse" => "sse-only",
-        _ => "http-only",
-    };
-    let config = serde_json::json!({
-        "mcpServers": {
-            server_name: {
-                "command": "npx",
-                "args": ["-y", "mcp-remote", url, "--transport", strategy]
-            }
-        }
-    });
-    serde_json::to_string_pretty(&config).unwrap_or_default()
+pub fn remote_config(url: &str) -> String {
+    format!("npx -y mcp-remote {url}")
 }
 
 pub fn builtin_badge(value: &Value) -> String {
@@ -712,25 +700,11 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn connection_config_escapes_names_and_tracks_supported_transports() {
-        let config = remote_config(
-            "server \"quoted\"",
-            "https://example.test/mcp?a=1&b=2",
-            "mcp",
-        );
-        let value: Value = serde_json::from_str(&config).unwrap_or(Value::Null);
+    fn connection_config_is_a_direct_mcp_remote_command() {
         assert_eq!(
-            value["mcpServers"]["server \"quoted\""]["args"][2],
-            "https://example.test/mcp?a=1&b=2"
+            remote_config("https://example.test/sse?a=1&b=2"),
+            "npx -y mcp-remote https://example.test/sse?a=1&b=2"
         );
-        assert_eq!(
-            value["mcpServers"]["server \"quoted\""]["args"][4],
-            "http-only"
-        );
-        let sse: Value =
-            serde_json::from_str(&remote_config("legacy", "https://example.test/sse", "sse"))
-                .unwrap_or(Value::Null);
-        assert_eq!(sse["mcpServers"]["legacy"]["args"][4], "sse-only");
         assert!(has_http(&json!({"transports": ["streamable-http"]})));
         assert!(!has_http(&json!({"transports": ["sse"]})));
         assert!(has_sse(&json!({"transports": ["sse"]})));

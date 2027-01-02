@@ -4,7 +4,7 @@ use serde_json::Value;
 use super::api::{array, display_name, text};
 use super::common::{
     CopyButton, Loading, ResourceError, RowKeyboard, ScreenContext, SearchInput, Tabs,
-    builtin_badge, endpoint, has_http, matches, snippets, truncated,
+    builtin_badge, endpoint, matches, snippets, truncated,
 };
 
 #[component]
@@ -111,10 +111,10 @@ fn ServerRow(
     project_id: String,
 ) -> Element {
     let id = text(&server, "id").to_owned();
-    let transport = if has_http(&server) {
-        "mcp"
-    } else {
+    let transport = if super::common::has_sse(&server) {
         "sse"
+    } else {
+        "mcp"
     };
     let url = endpoint(&origin, &id, transport);
     let (agents, default_total, workflows) = tool_counts(&server);
