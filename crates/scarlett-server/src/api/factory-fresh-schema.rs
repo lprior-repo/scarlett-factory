@@ -4,6 +4,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use thiserror::Error;
 
 const STARTUP_SCHEMA_LOCK: i64 = 7_214_013_107;
+const PERFORMANCE_INDEX_LOCK: i64 = 7_214_013_108;
 /// How long one startup statement waits for a lock another session holds.
 const LOCK_TIMEOUT: &str = "30s";
 const EXPECTED_TABLES: &str = include_str!("../../assets/original-tables.txt");
@@ -514,7 +515,30 @@ async fn ensure_workspace_operation_timeout_numeric(
     Ok(())
 }
 
-pub async fn ensure_performance_indexes(pool: &sqlx::PgPool) {
+pub async fn performance_index_pool(pool: &sqlx::PgPool) -> Result<sqlx::PgPool, sqlx::Error> {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query(
+                    "SELECT set_config('lock_timeout', '0', false), \
+                     set_config('statement_timeout', '0', false)",
+                )
+                .execute(connection)
+                .await?;
+                Ok(())
+            })
+        })
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+}
+
+pub async fn ensure_performance_indexes(pool: sqlx::PgPool) {
+    install_performance_indexes(&pool).await;
+    pool.close().await;
+}
+
+async fn install_performance_indexes(pool: &sqlx::PgPool) {
     let mut connection = match pool.acquire().await {
         Ok(connection) => connection,
         Err(error) => {
@@ -522,39 +546,89 @@ pub async fn ensure_performance_indexes(pool: &sqlx::PgPool) {
             return;
         }
     };
-    for (name, definition) in PERFORMANCE_INDEXES {
-        let valid: Option<bool> = match sqlx::query_scalar(
-            "SELECT i.indisvalid FROM pg_index i \
-             JOIN pg_class c ON c.oid = i.indexrelid \
-             JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = 'public' AND c.relname = $1",
-        )
-        .bind(name)
-        .fetch_optional(&mut *connection)
+    let owned: bool = match sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
+        .fetch_one(&mut *connection)
         .await
-        {
-            Ok(valid) => valid,
-            Err(error) => {
-                eprintln!("could not inspect performance index {name}: {error}");
-                continue;
-            }
-        };
-        if valid == Some(true) {
-            continue;
+    {
+        Ok(owned) => owned,
+        Err(error) => {
+            eprintln!("could not claim performance index maintenance: {error}");
+            return;
         }
-        if valid == Some(false) && !drop_index_concurrently(&mut *connection, name).await {
-            continue;
-        }
-        if let Err(error) = sqlx::query(&format!(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {definition}"
-        ))
+    };
+    if !owned {
+        eprintln!("another server is building the performance indexes");
+        return;
+    }
+    for (name, definition) in PERFORMANCE_INDEXES {
+        install_performance_index(&mut connection, name, definition).await;
+    }
+    if index_is_valid(&mut connection, "scarlett_api_run_alias_run_alias").await {
+        drop_index_concurrently(&mut connection, "scarlett_api_run_alias_run").await;
+    }
+    if let Err(error) = sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
         .execute(&mut *connection)
         .await
-        {
-            eprintln!("performance index {name} was not installed: {error}");
+    {
+        eprintln!("could not release performance index maintenance: {error}");
+    }
+}
+
+async fn install_performance_index(
+    connection: &mut PgConnection,
+    name: &str,
+    definition: &str,
+) {
+    let valid: Option<bool> = match index_validity(connection, name).await {
+        Ok(valid) => valid,
+        Err(error) => {
+            eprintln!("could not inspect performance index {name}: {error}");
+            return;
+        }
+    };
+    if valid == Some(true) {
+        return;
+    }
+    if valid == Some(false)
+        && !drop_index_concurrently(connection, name).await
+    {
+        return;
+    }
+    if let Err(error) = sqlx::query(&format!(
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {definition}"
+    ))
+    .execute(connection)
+    .await
+    {
+        eprintln!("performance index {name} was not installed: {error}");
+    }
+}
+
+async fn index_validity(
+    connection: &mut PgConnection,
+    name: &str,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT i.indisvalid FROM pg_index i \
+         JOIN pg_class c ON c.oid = i.indexrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = 'public' AND c.relname = $1",
+    )
+    .bind(name)
+    .fetch_optional(connection)
+    .await
+}
+
+async fn index_is_valid(connection: &mut PgConnection, name: &str) -> bool {
+    match index_validity(connection, name).await {
+        Ok(valid) => valid == Some(true),
+        Err(error) => {
+            eprintln!("could not inspect performance index {name}: {error}");
+            false
         }
     }
-    drop_index_concurrently(&mut *connection, "scarlett_api_run_alias_run").await;
 }
 
 async fn drop_index_concurrently(connection: &mut PgConnection, name: &str) -> bool {

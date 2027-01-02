@@ -637,10 +637,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
-    let performance_indexes = ddl.clone();
-    tokio::spawn(async move {
-        fresh_schema::ensure_performance_indexes(&performance_indexes).await;
-    });
+    let performance_indexes = match fresh_schema::performance_index_pool(&pool).await {
+        Ok(indexes) => Some(tokio::spawn(fresh_schema::ensure_performance_indexes(indexes))),
+        Err(error) => {
+            eprintln!("could not open a connection for performance indexes: {error}");
+            None
+        }
+    };
     let mcp_configuration = units::mcp_metadata::discover();
     let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
     units::observability_store::ensure_schema(&ddl).await?;
@@ -1058,6 +1061,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
         terminals.drain(),
     );
+    if let Some(mut indexes) = performance_indexes
+        && tokio::time::timeout(Duration::from_secs(5), &mut indexes)
+            .await
+            .is_err()
+    {
+        indexes.abort();
+        let _ = indexes.await;
+        eprintln!(
+            "performance index builds stopped at shutdown; the next start resumes them and clears any invalid index"
+        );
+    }
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {
         Some(router) => router.shutdown().await,
