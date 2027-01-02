@@ -1,6 +1,9 @@
 use axum::{Router, extract::Request, http::StatusCode, response::Response, routing::get};
 use serde_json::{Value, json};
 
+#[derive(Clone, Copy)]
+pub(super) struct CmsEnabled(pub(super) bool);
+
 use super::super::{
     factory_scarlett_api_observability::{capabilities_snapshot, local_enabled},
     local_mutation_request, native_json, native_raw_json,
@@ -36,11 +39,11 @@ fn system_observability(request: &Request) -> SystemObservability {
     }
 }
 
-fn packages_response(observability: SystemObservability) -> Value {
+fn packages_response(observability: SystemObservability, cms_enabled: bool) -> Value {
     let version = env!("CARGO_PKG_VERSION");
     let mut body = json!({
         "isDev": launch_flag("SCARLETT_DEV"),
-        "cmsEnabled": false,
+        "cmsEnabled": cms_enabled,
         "liveKitConnectionRouteEnabled": false,
         "observabilityEnabled": observability.enabled,
         "runtime": {
@@ -70,7 +73,10 @@ fn launch_flag(name: &str) -> bool {
         .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
 }
 
-async fn packages(request: Request) -> Response {
+async fn packages(
+    axum::extract::Extension(cms_enabled): axum::extract::Extension<CmsEnabled>,
+    request: Request,
+) -> Response {
     if !local_mutation_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -80,7 +86,7 @@ async fn packages(request: Request) -> Response {
     }
     native_json(
         StatusCode::OK,
-        packages_response(system_observability(&request)),
+        packages_response(system_observability(&request), cms_enabled.0),
         request.headers(),
     )
 }
@@ -144,7 +150,13 @@ mod tests {
     }
 
     fn inner(observability: bool) -> Router {
-        let router = router().with_state(Original::Disabled);
+        inner_with_cms(observability, true)
+    }
+
+    fn inner_with_cms(observability: bool, cms_enabled: bool) -> Router {
+        let router = router()
+            .with_state(Original::Disabled)
+            .layer(Extension(CmsEnabled(cms_enabled)));
         if observability {
             router.layer(Extension(LocalObservabilityForTest))
         } else {
@@ -170,6 +182,16 @@ mod tests {
         assert!(body.get("observabilityStorageType").is_none());
         assert!(body.get("observabilityStorageCapabilities").is_none());
         assert_eq!(body["storageType"], json!("PostgreSQL"));
+        assert_eq!(body["cmsEnabled"], json!(true));
+        let request = request(
+            Method::GET,
+            "/api/system/packages",
+            "localhost",
+            Some("http://localhost"),
+        )?;
+        let (status, body) = answer(inner_with_cms(false, false), request).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["cmsEnabled"], json!(false));
         Ok(())
     }
 
@@ -231,11 +253,14 @@ mod tests {
 
     #[test]
     fn disabled_observability_omits_optional_storage_fields() {
-        let body = packages_response(SystemObservability {
-            enabled: false,
-            storage_type: None,
-            capabilities: None,
-        });
+        let body = packages_response(
+            SystemObservability {
+                enabled: false,
+                storage_type: None,
+                capabilities: None,
+            },
+            true,
+        );
         assert_eq!(body["observabilityEnabled"], json!(false));
         assert_eq!(body["storageType"], json!("PostgreSQL"));
         assert!(body.get("observabilityStorageType").is_none());
@@ -246,11 +271,14 @@ mod tests {
     #[test]
     fn enabled_observability_uses_injected_snapshot() {
         let capabilities = json!({"logs": true, "feedback": true});
-        let body = packages_response(SystemObservability {
-            enabled: true,
-            storage_type: Some("pg".to_owned()),
-            capabilities: Some(capabilities.clone()),
-        });
+        let body = packages_response(
+            SystemObservability {
+                enabled: true,
+                storage_type: Some("pg".to_owned()),
+                capabilities: Some(capabilities.clone()),
+            },
+            true,
+        );
         assert_eq!(body["observabilityEnabled"], json!(true));
         assert_eq!(body["observabilityStorageType"], json!("pg"));
         assert_eq!(body["observabilityStorageCapabilities"], capabilities);
@@ -261,11 +289,14 @@ mod tests {
 
     #[test]
     fn enabled_observability_without_snapshot_keeps_keys_absent() {
-        let body = packages_response(SystemObservability {
-            enabled: true,
-            storage_type: None,
-            capabilities: None,
-        });
+        let body = packages_response(
+            SystemObservability {
+                enabled: true,
+                storage_type: None,
+                capabilities: None,
+            },
+            true,
+        );
         assert_eq!(body["observabilityEnabled"], json!(true));
         assert!(body.get("observabilityStorageType").is_none());
         assert!(body.get("observabilityStorageCapabilities").is_none());
@@ -305,7 +336,7 @@ mod tests {
             body,
             json!({
                 "isDev": false,
-                "cmsEnabled": false,
+                "cmsEnabled": true,
                 "liveKitConnectionRouteEnabled": false,
                 "observabilityEnabled": false,
                 "runtime": {

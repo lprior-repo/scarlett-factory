@@ -210,12 +210,12 @@ fn segments_match<'a>(template: &str, actual: impl Iterator<Item = &'a str>) -> 
 
 pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) -> Response {
     let dependency = match operation.operation {
-        "AGENT_EXECUTION_ROUTE" => Some("F3 api_runs; F4 follow"),
+        "AGENT_EXECUTION_ROUTE" => Some("scarlett_runtime::api_runs::{PgEventSource, follow}"),
         "LIST_CHANNEL_PLATFORMS_ROUTE"
         | "LIST_CHANNEL_INSTALLATIONS_ROUTE"
         | "CONNECT_CHANNEL_ROUTE"
         | "RECONCILE_CHANNEL_ROUTE"
-        | "DISCONNECT_CHANNEL_ROUTE" => Some("channel provider registry"),
+        | "DISCONNECT_CHANNEL_ROUTE" => Some("scarlett_server::api::channels::ChannelProvider"),
         _ => None,
     };
     let body = match operation.family {
