@@ -127,15 +127,15 @@ pub(super) async fn direct(
     let instance = runs::storage_instance_id(storage);
     match (memory["resource"].as_str(), memory["thread"].as_str()) {
         (Some(resource), Some(thread)) if !resource.is_empty() && !thread.is_empty() => {
-            match scarlett_runtime::pg::memory_api::get_thread_resource(
-                &storage.pool,
-                scope,
-                thread,
-                resource,
-            )
-            .await
-            {
-                Ok(Some(_)) => runs::begin_scoped_thread_run(
+            match scarlett_runtime::pg::memory_api::get_thread(&storage.pool, scope, thread).await {
+                Ok(Some(existing)) if existing["resourceId"].as_str() != Some(resource) => {
+                    return Err(native_json(
+                        StatusCode::NOT_FOUND,
+                        json!({"error":"Session not found"}),
+                        headers,
+                    ));
+                }
+                Ok(Some(_)) | Ok(None) => runs::begin_scoped_thread_run(
                     instance,
                     agent,
                     Some(resource),
@@ -144,13 +144,6 @@ pub(super) async fn direct(
                     model,
                     scope,
                 ),
-                Ok(None) => {
-                    return Err(native_json(
-                        StatusCode::NOT_FOUND,
-                        json!({"error":"Session not found"}),
-                        headers,
-                    ));
-                }
                 Err(_) => return Err(memory::storage_failure(headers)),
             }
         }

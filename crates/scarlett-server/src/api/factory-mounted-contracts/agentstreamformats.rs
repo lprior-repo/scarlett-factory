@@ -472,6 +472,35 @@ async fn instructions_enhance_validates_required_strings_before_no_model_respons
     Ok(())
 }
 
+#[tokio::test]
+async fn direct_generation_creates_a_new_memory_thread() -> TestResult {
+    let fx = fixture().await?;
+    let (base, requests, server) = provider().await?;
+    let router = routed(router_for(&fx).await?, base);
+    let mut body = execution_body();
+    body["runId"] = json!("direct-new-memory-thread");
+    body["memory"] = json!({"thread":"brand-new-thread","resource":"local"});
+    let (status, reply) = send(
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/generate",
+        Some(body),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(requests.lock().expect("request capture lock").len(), 1);
+    assert!(
+        scarlett_runtime::pg::scarlett_memory::thread_exists(
+            &fx.pool,
+            "brand-new-thread",
+            "local",
+        )
+        .await?
+    );
+    server.abort();
+    Ok(())
+}
+
 async fn journal_status(pool: &sqlx::PgPool, run_id: &str) -> TestResult<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot
