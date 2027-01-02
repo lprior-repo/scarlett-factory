@@ -140,6 +140,8 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_api_run_records".to_owned(),
         "scarlett_trace_score_jobs".to_owned(),
         "scarlett_api_credentials".to_owned(),
+        "scarlett_environment_revisions".to_owned(),
+        "scarlett_mcp_server_revisions".to_owned(),
         "scarlett_api_secrets".to_owned(),
         "scarlett_api_variables".to_owned(),
         "scarlett_api_environments".to_owned(),

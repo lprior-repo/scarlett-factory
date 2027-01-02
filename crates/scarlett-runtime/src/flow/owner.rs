@@ -291,6 +291,22 @@ impl<P: Policy> Owner<P> {
                 part.local.remove(&run);
                 continue;
             };
+            if active.context.get("manifest_settings").is_some()
+                && let Err(error) =
+                    crate::api_runs::run_settings::resolve(&self.pool, active.lease.run_id).await
+            {
+                match error {
+                    crate::api_runs::run_settings::RunSettingsError::Database(error) => {
+                        return Err(error);
+                    }
+                    error => {
+                        group::halt(&self.pool, &active.lease, &error.to_string()).await?;
+                        self.counters.refused(1);
+                        part.local.remove(&run);
+                        continue;
+                    }
+                }
+            }
             let mut ready = match input
                 .translate(
                     &self.pool,

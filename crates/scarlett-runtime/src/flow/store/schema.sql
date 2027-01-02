@@ -208,6 +208,8 @@ CREATE TABLE IF NOT EXISTS flow.timer (
 
 CREATE INDEX IF NOT EXISTS timer_shard_due
     ON flow.timer (shard, due_at, run_id, execution, firing, attempt, kind);
+CREATE INDEX IF NOT EXISTS timer_step_due
+    ON flow.timer (run_id, execution, firing, attempt, kind, due_at);
 
 CREATE OR REPLACE FUNCTION flow.notify_timer() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

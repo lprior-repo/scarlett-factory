@@ -33,10 +33,11 @@ const REAUTHORIZE_EVERY: Duration = Duration::from_secs(15);
 type Sink = SplitSink<WebSocket, Message>;
 
 #[derive(Debug)]
-enum End {
+pub(super) enum End {
     Closed,
     Exited,
     Gone,
+    Unauthorized,
     Failed(String),
 }
 
@@ -103,15 +104,19 @@ pub(super) async fn serve(
     if matches!(end, End::Exited) && !flush_output(&mut sink, &mut output).await {
         end = End::Gone;
     }
-    let last = match &end {
-        End::Closed | End::Exited => Some(event("closed", None)),
-        End::Failed(message) => Some(event("error", Some(message))),
-        End::Gone => None,
-    };
-    farewell(sink, stream, last).await;
+    farewell(sink, stream, last_event(&end)).await;
 }
 
-async fn reauthorize(
+pub(super) fn last_event(end: &End) -> Option<Message> {
+    match end {
+        End::Closed | End::Exited => Some(event("closed", None)),
+        End::Unauthorized => Some(event("unauthorized", None)),
+        End::Failed(message) => Some(event("error", Some(message))),
+        End::Gone => None,
+    }
+}
+
+pub(super) async fn reauthorize(
     access: Arc<dyn TerminalAccess>,
     project: TerminalProject,
     run: Uuid,
@@ -122,7 +127,7 @@ async fn reauthorize(
     loop {
         tick.tick().await;
         if access.still_authorized(&project, run).await.is_err() {
-            return End::Closed;
+            return End::Unauthorized;
         }
     }
 }

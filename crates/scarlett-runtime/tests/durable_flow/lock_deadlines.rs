@@ -131,6 +131,63 @@ async fn saved_state(pool: &PgPool, lease: &Lease) -> Result<String, sqlx::Error
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn worker_complete_locks_run_before_step() -> Result<(), sqlx::Error> {
+    let db = super::fixture().await?;
+    let pool = &db.pool;
+    let (_owner, lease) = dispatch(pool, 1).await?;
+    let claim = steps::claim(pool, "local_lease", "machine", "worker", 30_000)
+        .await?
+        .expect("claimed step");
+    assert_eq!(claim.key.run_id, lease.run_id);
+    let mut run_lock = pool.begin().await?;
+    let holder: i32 = sqlx::query_scalar(
+        "SELECT pg_backend_pid() FROM flow.run WHERE run_id = $1 FOR UPDATE",
+    )
+    .bind(lease.run_id)
+    .fetch_one(&mut *run_lock)
+    .await?;
+    let operation = steps::complete(pool, &claim, r#"{"done":true}"#);
+    tokio::pin!(operation);
+    let blocked = async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1 FROM pg_stat_activity
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'
+                       AND $1 = ANY(pg_blocking_pids(pid))
+                 )",
+            )
+            .bind(holder)
+            .fetch_one(pool)
+            .await?;
+            if waiting {
+                return Ok::<_, sqlx::Error>(());
+            }
+        }
+    };
+    tokio::select! {
+        _ = &mut operation => panic!("complete finished while the run row was locked"),
+        probe = tokio::time::timeout(Duration::from_secs(2), blocked) => {
+            probe.expect("complete did not block on the run row")?;
+        }
+    }
+    run_lock.commit().await?;
+    let completed = tokio::time::timeout(Duration::from_secs(5), operation)
+        .await
+        .expect("complete did not finish after the run lock was released")?;
+    assert!(completed);
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM flow.step WHERE run_id = $1 AND firing = 1",
+    )
+    .bind(lease.run_id)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(state, "done");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn local_completion_rechecks_timeout_after_step_lock() -> Result<(), sqlx::Error> {
     let db = super::fixture().await?;
     let pool = &db.pool;

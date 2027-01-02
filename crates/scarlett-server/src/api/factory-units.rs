@@ -833,9 +833,24 @@ pub(crate) mod mcp_metadata;
 pub(crate) mod fabro_sandboxes;
 #[path = "fabro/sandboxes-production.rs"]
 pub(crate) mod fabro_sandboxes_production;
+#[path = "fabro/sandboxes-cleanup.rs"]
+pub(crate) mod fabro_sandboxes_cleanup;
+#[path = "fabro/sandboxes-driver.rs"]
+pub(crate) mod fabro_sandboxes_driver;
+#[path = "fabro/sandboxes-launch.rs"]
+pub(crate) mod fabro_sandboxes_launch;
+#[path = "fabro/sandboxes-trusted-worker.rs"]
+pub(crate) mod fabro_sandboxes_trusted_worker;
+#[path = "fabro/sandboxes-provision.rs"]
+pub(crate) mod fabro_sandboxes_provision;
+#[path = "fabro/sandboxes-remote.rs"]
+pub(crate) mod fabro_sandboxes_remote;
 #[cfg(test)]
 #[path = "fabro/sandboxes-tests.rs"]
 mod fabro_sandboxes_tests;
+#[cfg(test)]
+#[path = "fabro/sandboxes-provision-migration-tests.rs"]
+mod fabro_sandboxes_provision_migration_tests;
 
 #[derive(Clone)]
 pub struct ProjectReads {

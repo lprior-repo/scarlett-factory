@@ -22,6 +22,10 @@ pub(super) fn get(request: &HeaderMap) -> Response {
         "success": true,
         "status": "ok",
         "mode": crate::install_runtime::mode(),
+        "run_engine": {
+            "status": crate::run_engine::status().as_str(),
+            "error": crate::run_engine::failure(),
+        },
     })
     .to_string();
     let mut response = ([(header::CONTENT_TYPE, "application/json")], body).into_response();

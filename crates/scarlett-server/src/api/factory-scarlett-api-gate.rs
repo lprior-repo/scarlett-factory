@@ -183,7 +183,9 @@ pub(crate) fn authenticate_with_pool<'a>(
             return Ok(());
         }
         if !public && !host_global {
-            let (principal, scope) = if super::fabro::terminal::registered(&method, &path) {
+            let (principal, scope) = if super::fabro::terminal::registered(&method, &path)
+                && !super::fabro::terminal::preflight(request)
+            {
                 super::parity::authorize_websocket_request(&pool, request).await?
             } else {
                 super::parity::authorize_request(&pool, request).await?

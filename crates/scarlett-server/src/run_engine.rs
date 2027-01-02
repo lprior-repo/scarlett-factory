@@ -1,26 +1,111 @@
 use std::num::NonZeroU8;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use scarlett_flow::engine::{Admission, Event};
 use scarlett_runtime::flow::owner::{
     self, AdmitRequest, Owner, Policy, PolicyView, Reply, RouteRequest, StandardPolicy,
 };
+use scarlett_runtime::flow::steps::Worker;
 use scarlett_runtime::flow::steps::model::Model;
 use scarlett_runtime::flow::steps::workspace::{Capabilities, Workspaces};
-use scarlett_runtime::flow::steps::Worker;
 use sqlx::PgPool;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::units::fabro::configuration::{PgConfigurationStore, SettingsHostProcessPolicy};
+use crate::units::fabro::run_environment::RunEnvironmentResolver;
+use crate::units::fabro_sandboxes_launch::RunSandboxLauncher;
 use crate::{launch_environment, run_identity::RunIdentity};
 
 const HEARTBEAT: Duration = Duration::from_secs(5);
 const IDLE: Duration = Duration::from_millis(250);
 const DRAIN: Duration = Duration::from_secs(15);
 const DEFAULT_MODEL_COST_MICROUSD: i64 = 1_000;
+const MAX_RESTARTS: u8 = 5;
+const RESTART_BASE: Duration = Duration::from_millis(250);
+const RESTART_MAX: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    Disabled,
+    Starting,
+    Running,
+    Stopped,
+}
+
+impl Status {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+struct StateInner {
+    status: Status,
+    failure: Option<String>,
+}
+
+static ENGINE_STATE: Mutex<StateInner> = Mutex::new(StateInner {
+    status: if cfg!(test) {
+        Status::Running
+    } else {
+        Status::Disabled
+    },
+    failure: None,
+});
+
+fn shared() -> &'static Mutex<StateInner> {
+    &ENGINE_STATE
+}
+
+pub(crate) fn status() -> Status {
+    shared()
+        .lock()
+        .map(|state| state.status)
+        .unwrap_or(Status::Stopped)
+}
+
+pub(crate) fn failure() -> Option<String> {
+    shared().lock().ok()?.failure.clone()
+}
+
+fn refusal_for(status: Status) -> Option<&'static str> {
+    match status {
+        Status::Running => None,
+        Status::Disabled => Some("durable run engine is disabled"),
+        Status::Starting => Some("durable run engine is starting"),
+        Status::Stopped => Some("durable run engine is stopped"),
+    }
+}
+
+pub(crate) fn refusal() -> Option<&'static str> {
+    refusal_for(status())
+}
+
+fn set_shared(status: Status, failure: Option<String>) {
+    if let Ok(mut state) = shared().lock() {
+        state.status = status;
+        state.failure = failure;
+    }
+}
+
+fn restart_delay(restarts: u8, error: String) -> Result<Duration, String> {
+    if restarts > MAX_RESTARTS {
+        return Err(error);
+    }
+    let mut delay = RESTART_BASE;
+    for _ in 1..restarts {
+        delay = (delay * 2).min(RESTART_MAX);
+    }
+    Ok(delay)
+}
 
 #[derive(Clone, Debug)]
 struct Settings {
@@ -58,7 +143,9 @@ pub(crate) fn workspace_root() -> Result<PathBuf, std::io::Error> {
         Some(path) => Ok(PathBuf::from(path)),
         None => crate::catalog_environment::app_data_dir()
             .map(|path| path.join("flow-workspaces"))
-            .ok_or_else(|| std::io::Error::other("SCARLETT_RUN_WORKSPACE_ROOT needs a home directory")),
+            .ok_or_else(|| {
+                std::io::Error::other("SCARLETT_RUN_WORKSPACE_ROOT needs a home directory")
+            }),
     }
 }
 
@@ -164,11 +251,47 @@ fn supervise(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
         .build()
         .map_err(|error| format!("run engine runtime: {error}"))?;
     runtime.block_on(async move {
-        tokio::task::LocalSet::new()
-            .run_until(run(settings, pool, stop))
-            .await
+        let mut restarts = 0;
+        loop {
+            set_shared(Status::Starting, None);
+            let attempt_stop = stop.child_token();
+            let result = tokio::task::LocalSet::new()
+                .run_until(run(settings.clone(), pool.clone(), attempt_stop.clone()))
+                .await;
+            if stop.is_cancelled() {
+                set_shared(Status::Stopped, None);
+                return Ok(());
+            }
+            let error = match result {
+                Ok(()) => "run engine stopped".to_owned(),
+                Err(error) => error,
+            };
+            restarts += 1;
+            let backoff = match restart_delay(restarts, error.clone()) {
+                Ok(delay) => delay,
+                Err(error) => {
+                    set_shared(Status::Stopped, Some(error.clone()));
+                    eprintln!("run engine stopped after {restarts} attempts: {error}");
+                    stop.cancel();
+                    return Err(error);
+                }
+            };
+            set_shared(Status::Starting, Some(error.clone()));
+            eprintln!("run engine restart {restarts}/{MAX_RESTARTS} after: {error}");
+            tokio::select! {
+                () = stop.cancelled() => {
+                    set_shared(Status::Stopped, None);
+                    return Ok(());
+                }
+                () = tokio::time::sleep(backoff) => {}
+            }
+        }
     })
 }
+
+#[cfg(test)]
+#[path = "run_engine-tests.rs"]
+mod tests;
 
 async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Result<(), String> {
     let policy = ServerPolicy {
@@ -204,6 +327,10 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
         ),
         None => None,
     };
+    let resolver: Arc<dyn RunEnvironmentResolver> = Arc::new(PgConfigurationStore::new(
+        pool.clone(),
+        SettingsHostProcessPolicy::from_environment().local_provider_enabled(),
+    ));
     let worker = Rc::new(Worker {
         pool: pool.clone(),
         machine: settings.identity.machine.clone(),
@@ -211,6 +338,7 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
         model,
         judge: None,
         publish: None,
+        remote: Some(Arc::new(RunSandboxLauncher::new(pool.clone(), resolver))),
     });
     let owner = Owner::new(
         pool.clone(),
@@ -224,6 +352,7 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
     children.spawn_local(heartbeat_child(Rc::clone(&spaces), stop.child_token()));
     children.spawn_local(space_child(Rc::clone(&spaces), stop.child_token()));
     children.spawn_local(worker_child(Rc::clone(&worker), stop.child_token(), jobs));
+    set_shared(Status::Running, None);
     let result = run_children(&mut children, &stop).await;
     stop.cancel();
     let drained = tokio::time::timeout(DRAIN, drain_children(&mut children)).await;
@@ -324,9 +453,14 @@ pub(crate) async fn start(
     model: Option<(String, String)>,
 ) -> Result<Option<Engine>, std::io::Error> {
     if !enabled(read) {
+        set_shared(
+            Status::Disabled,
+            Some("durable run engine is disabled".into()),
+        );
         eprintln!("durable run engine disabled; run creation is refused");
         return Ok(None);
     }
+    set_shared(Status::Starting, None);
     let settings = settings(identity, model).map_err(std::io::Error::other)?;
     owner::install(pool)
         .await
@@ -339,6 +473,7 @@ pub(crate) async fn start(
         .name("scarlett-run-engine".into())
         .spawn(move || {
             if let Err(error) = supervise(settings, thread_pool, child.clone()) {
+                set_shared(Status::Stopped, Some(error.clone()));
                 eprintln!("run engine stopped: {error}");
             }
             child.cancel();

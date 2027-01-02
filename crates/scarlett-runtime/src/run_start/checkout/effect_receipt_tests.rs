@@ -499,6 +499,7 @@ async fn publish(root: &Path, pool: PgPool, run: Uuid) -> TestResult {
         model: None,
         judge: None,
         publish: Some(publish),
+        remote: None,
     };
     let done = worker.tick("publish").await?;
     std::future::pending::<()>().await;

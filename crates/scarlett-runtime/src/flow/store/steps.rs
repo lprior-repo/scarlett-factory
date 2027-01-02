@@ -416,6 +416,18 @@ async fn renew_update(
     Ok(row)
 }
 
+async fn lock_run_before_step(
+    tx: &mut Transaction<'_, Postgres>,
+    run: Uuid,
+) -> Result<(), sqlx::Error> {
+    assert!(run != Uuid::nil());
+    sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1 FOR NO KEY UPDATE")
+        .bind(run)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bool, sqlx::Error> {
     validate_json(body, super::types::MAX_PAYLOAD)?;
     assert!(body.len() > 0);
@@ -424,6 +436,7 @@ pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bo
     }
     assert!(claim.claim_no >= 1);
     let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
+    lock_run_before_step(&mut tx, claim.key.run_id).await?;
     let locked = lock_complete(&mut tx, claim).await?;
     let Some(locked) = locked else {
         tx.rollback().await?;
@@ -639,6 +652,7 @@ async fn acknowledge_signal(
     }
     assert!(claim.claim_no >= 1);
     let mut tx = pool.begin().await?;
+    lock_run_before_step(&mut tx, claim.key.run_id).await?;
     let locked = lock_signal(&mut tx, claim).await?;
     let Some(locked) = locked else {
         tx.rollback().await?;

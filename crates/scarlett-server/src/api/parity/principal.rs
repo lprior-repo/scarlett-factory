@@ -346,10 +346,32 @@ impl From<PgCredentialRecord> for CredentialRecord {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct IssuedCredential {
+    pub id: Uuid,
+    pub token: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct IssueCredential<'a> {
+    pub kind: CredentialKind,
+    pub org_id: &'a str,
+    pub user_id: &'a str,
+    pub project_ids: &'a [Uuid],
+    pub default_project_id: Option<Uuid>,
+    pub run_id: Option<Uuid>,
+    pub sandbox_inventory: bool,
+    pub run_tools: bool,
+    pub expires_at: Timestamp,
+    pub now: Timestamp,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CredentialError {
     #[error("credential store failed")]
     Store(#[from] sqlx::Error),
+    #[error("credential generation failed")]
+    Generation,
     #[error("invalid credential")]
     Invalid,
     #[error("credential expired")]
@@ -361,6 +383,30 @@ pub enum CredentialError {
 impl CredentialStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    pub async fn issue(
+        &self,
+        request: IssueCredential<'_>,
+    ) -> Result<IssuedCredential, CredentialError> {
+        let id = Uuid::new_v4();
+        let token = generate_token().map_err(|_| CredentialError::Generation)?;
+        self.insert(NewCredential {
+            id,
+            token: &token,
+            kind: request.kind,
+            org_id: request.org_id,
+            user_id: request.user_id,
+            project_ids: request.project_ids,
+            default_project_id: request.default_project_id,
+            run_id: request.run_id,
+            sandbox_inventory: request.sandbox_inventory,
+            run_tools: request.run_tools,
+            expires_at: request.expires_at,
+            created_at: request.now,
+        })
+        .await?;
+        Ok(IssuedCredential { id, token })
     }
 
     pub async fn insert(&self, credential: NewCredential<'_>) -> Result<(), CredentialError> {
@@ -413,6 +459,31 @@ impl CredentialStore {
     ) -> Result<ApiPrincipal, ApiError> {
         let record = self.lookup(token).await?;
         self.principal(record, now, true)
+    }
+
+    pub async fn reauthorize(
+        &self,
+        credential_id: Uuid,
+        now: Timestamp,
+    ) -> Result<ApiPrincipal, ApiError> {
+        let record = sqlx::query_as::<_, PgCredentialRecord>(
+            "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, revoked_at, created_at \
+             FROM scarlett_api_credentials WHERE id = $1",
+        )
+        .bind(credential_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "Credential lookup failed",
+            )
+        })?
+        .map(CredentialRecord::from)
+        .ok_or_else(|| ApiError::unauthorized_with_code("access_token_invalid"))?;
+        let kind = CredentialKind::from_str(&record.kind)
+            .ok_or_else(|| ApiError::unauthorized_with_code("access_token_invalid"))?;
+        self.principal_for(record, kind, now)
     }
 
     pub async fn list_sessions(
@@ -470,6 +541,24 @@ impl CredentialStore {
         Ok(result.rows_affected() == 1)
     }
 
+    pub async fn revoke(
+        &self,
+        credential_id: Uuid,
+        org_id: &str,
+        now: Timestamp,
+    ) -> Result<bool, CredentialError> {
+        let result = sqlx::query(
+            "UPDATE scarlett_api_credentials SET revoked_at = $3 \
+             WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(credential_id)
+        .bind(org_id)
+        .bind(PgTimestamp(now))
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
     async fn lookup(&self, token: &str) -> Result<CredentialRecord, ApiError> {
         sqlx::query_as::<_, PgCredentialRecord>(
             "SELECT id, kind, org_id, user_id, project_ids, default_project_id, run_id, sandbox_inventory, run_tools, expires_at, revoked_at, created_at \
@@ -489,18 +578,27 @@ impl CredentialStore {
         now: Timestamp,
         session_only: bool,
     ) -> Result<ApiPrincipal, ApiError> {
-        if record.revoked_at.is_some() {
-            return Err(ApiError::unauthorized_with_code("access_token_invalid"));
-        }
-        if record.expires_at <= now {
-            return Err(ApiError::unauthorized_with_code("access_token_expired"));
-        }
         let kind = CredentialKind::from_str(&record.kind)
             .ok_or_else(|| ApiError::unauthorized_with_code("access_token_invalid"))?;
         if (session_only && kind != CredentialKind::Session)
             || (!session_only && kind == CredentialKind::Session)
         {
             return Err(ApiError::unauthorized_with_code("access_token_invalid"));
+        }
+        self.principal_for(record, kind, now)
+    }
+
+    fn principal_for(
+        &self,
+        record: CredentialRecord,
+        kind: CredentialKind,
+        now: Timestamp,
+    ) -> Result<ApiPrincipal, ApiError> {
+        if record.revoked_at.is_some() {
+            return Err(ApiError::unauthorized_with_code("access_token_invalid"));
+        }
+        if record.expires_at <= now {
+            return Err(ApiError::unauthorized_with_code("access_token_expired"));
         }
         let principal_kind = match kind {
             CredentialKind::Session => PrincipalKind::Session {

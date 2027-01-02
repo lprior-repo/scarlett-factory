@@ -94,6 +94,12 @@ fn reject_nul_mcp(replacement: &McpServerReplace) -> Result<(), ConfigurationErr
 pub fn validate_environment(settings: &EnvironmentSettings) -> Result<(), ConfigurationError> {
     let provider =
         normalize_provider(&settings.provider).map_err(ConfigurationError::Validation)?;
+    if settings.allow_local && provider != "local" {
+        return Err(environment_invalid(
+            "environment.allow_local",
+            "only local environments may run on the host",
+        ));
+    }
     if let Some(cwd) = settings.cwd.as_deref() {
         reject_nul("cwd", cwd)?;
         if cwd.trim().is_empty() {
@@ -212,6 +218,9 @@ pub(super) fn environment_canonical_bytes(
 
     let mut document = DocumentMut::new();
     document["provider"] = value(&settings.provider);
+    if settings.allow_local {
+        document["allow_local"] = value(true);
+    }
     if let Some(cwd) = &settings.cwd {
         document["cwd"] = value(cwd);
     }

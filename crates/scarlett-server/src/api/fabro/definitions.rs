@@ -26,6 +26,7 @@ use super::configuration::{
     ConfigurationError, Environment, McpServer, PgConfigurationStore, RunDefaults, Scope,
     SettingsHostProcessPolicy,
 };
+use crate::run_engine;
 use uuid::Uuid;
 
 #[path = "definitions-graph.rs"]
@@ -33,7 +34,7 @@ mod graph;
 #[path = "definitions-manifest.rs"]
 mod manifest;
 
-pub use graph::{graph_svg, svg_response};
+pub use graph::{dot_response, graph_dot, graph_svg, svg_response};
 pub use manifest::{
     ManifestGoal, ManifestTarget, ManifestWorkflow, PreflightCheck, PreflightCheckReport,
     PreflightDetail, PreflightResponse, PreflightSection, PreflightWorkflowSummary, RunManifest,
@@ -435,9 +436,9 @@ fn version_error(error: VersionError) -> ApiError {
 fn configuration_error(error: ConfigurationError) -> ApiError {
     match error {
         ConfigurationError::RunEnvironment(_) => ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "run_compile_invalid",
-            "run intent could not be compiled: failed to resolve manifest settings",
+            StatusCode::NOT_FOUND,
+            "environment_not_found",
+            "Environment not found.",
         ),
         ConfigurationError::Store(_) => ApiError::without_code(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -452,40 +453,43 @@ fn configuration_error(error: ConfigurationError) -> ApiError {
 }
 
 #[derive(Serialize)]
-struct ManifestMcpServer<'a> {
+struct ManifestConfigurationRef<'a> {
     id: &'a super::configuration::ConfigurationId,
     revision: &'a super::configuration::ConfigurationRevision,
-    #[serde(flatten)]
-    replacement: &'a super::configuration::McpServerReplace,
 }
 
 #[derive(Serialize)]
 struct ManifestSettings<'a> {
-    environment: &'a Environment,
-    mcp_servers: Vec<ManifestMcpServer<'a>>,
+    environment: ManifestConfigurationRef<'a>,
+    mcp_servers: Vec<ManifestConfigurationRef<'a>>,
 }
 
-fn manifest_snapshot(
-    defaults: &RunDefaults,
+fn selected_environment<'a>(
+    defaults: &'a RunDefaults,
     requested_id: Option<&str>,
-) -> Result<Value, ApiError> {
+) -> Result<&'a Environment, ApiError> {
     let requested_id = requested_id.unwrap_or("default");
-    let environment = defaults
+    defaults
         .environments
         .iter()
         .find(|environment| environment.id.as_str() == requested_id)
         .ok_or_else(|| {
             configuration_error(ConfigurationError::RunEnvironment(requested_id.to_owned()))
-        })?;
+        })
+}
+
+fn manifest_snapshot(defaults: &RunDefaults, environment: &Environment) -> Result<Value, ApiError> {
     let snapshot = ManifestSettings {
-        environment,
+        environment: ManifestConfigurationRef {
+            id: &environment.id,
+            revision: &environment.revision,
+        },
         mcp_servers: defaults
             .mcp_servers
             .iter()
-            .map(|server: &McpServer| ManifestMcpServer {
+            .map(|server: &McpServer| ManifestConfigurationRef {
                 id: &server.id,
                 revision: &server.revision,
-                replacement: &server.replacement,
             })
             .collect(),
     };
@@ -566,6 +570,11 @@ fn definition_error(error: DefinitionError) -> ApiError {
             "run_persistence_failed",
             detail,
         ),
+        DefinitionError::IntegrationUnavailable(detail) => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "integration_unavailable",
+            detail,
+        ),
         DefinitionError::Database(_) => {
             ApiError::without_code(StatusCode::INTERNAL_SERVER_ERROR, "run persistence failed")
         }
@@ -623,6 +632,13 @@ async fn create_run(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
+    if let Some(reason) = run_engine::refusal() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "run_engine_unavailable",
+            reason,
+        ));
+    }
     let actor = state.authority.authorize(&headers).await?;
     if !actor.can_manage_runs {
         return Err(ApiError::without_code(
@@ -670,10 +686,18 @@ async fn create_run(
         )
         .await
         .map_err(configuration_error)?;
-    intent.manifest_settings = Some(manifest_snapshot(
-        &defaults,
-        intent.environment_id.as_deref(),
-    )?);
+    let environment = selected_environment(&defaults, intent.environment_id.as_deref())?;
+    intent.manifest_settings = Some(manifest_snapshot(&defaults, environment)?);
+    state
+        .configuration
+        .record_run_revisions(
+            Scope::new(scope.org().to_owned(), scope.project()),
+            &mut transaction,
+            environment,
+            &defaults.mcp_servers,
+        )
+        .await
+        .map_err(configuration_error)?;
     intent.environment_id = Some(
         intent
             .environment_id
@@ -974,7 +998,7 @@ async fn run_graph_source(
     state: &AppState,
     headers: &HeaderMap,
     id: &str,
-) -> Result<String, ApiError> {
+) -> Result<(String, scarlett_flow::CheckedGraph), ApiError> {
     let actor = state.authority.authorize(headers).await?;
     let run_id = parse_run_id(id)?;
     let definition = definitions::get(&state.pool, &actor.scope(), run_id)
@@ -985,7 +1009,10 @@ async fn run_graph_source(
             }
             other => definition_error(other),
         })?;
-    Ok(definition.source)
+    let graph = scarlett_flow::yaml::load(&definition.source)
+        .map_err(|_| ApiError::without_code(StatusCode::NOT_FOUND, "Graph not found."))?;
+    let name = versions::workflow_name("workflow.yaml", &definition.source);
+    Ok((name, graph))
 }
 
 async fn retrieve_run_graph(
@@ -994,10 +1021,7 @@ async fn retrieve_run_graph(
     Path(id): Path<String>,
     Query(params): Query<GraphParams>,
 ) -> Result<Response, ApiError> {
-    let source = run_graph_source(&state, &headers, &id).await?;
-    let graph = scarlett_flow::yaml::load(&source)
-        .map_err(|_| ApiError::without_code(StatusCode::NOT_FOUND, "Graph not found."))?;
-    let name = versions::workflow_name("workflow.yaml", &source);
+    let (name, graph) = run_graph_source(&state, &headers, &id).await?;
     let direction = params.direction.as_deref().unwrap_or("LR");
     Ok(svg_response(graph_svg(graph.graph(), &name, direction)))
 }
@@ -1007,13 +1031,8 @@ async fn retrieve_run_graph_source(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let source = run_graph_source(&state, &headers, &id).await?;
-    Ok((
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/yaml; charset=utf-8")],
-        Body::from(source),
-    )
-        .into_response())
+    let (name, graph) = run_graph_source(&state, &headers, &id).await?;
+    Ok(dot_response(graph_dot(graph.graph(), &name, "LR")))
 }
 
 pub fn router(state: AppState) -> Router {
