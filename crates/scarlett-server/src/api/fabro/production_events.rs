@@ -7,7 +7,6 @@ use crate::units::fabro::sessions::{TurnEventSink, TurnFailure};
 struct AssistantMessage {
     text: String,
     model: Option<String>,
-    usage: Value,
 }
 
 struct ToolCall {
@@ -19,8 +18,6 @@ pub(super) struct EventTranslator {
     turn_id: String,
     messages: HashMap<String, AssistantMessage>,
     tools: HashMap<String, ToolCall>,
-    current_message: Option<String>,
-    pending_usage: Option<Value>,
     pub(super) output: Option<String>,
 }
 
@@ -30,8 +27,6 @@ impl EventTranslator {
             turn_id,
             messages: HashMap::new(),
             tools: HashMap::new(),
-            current_message: None,
-            pending_usage: None,
             output: None,
         }
     }
@@ -55,7 +50,6 @@ impl EventTranslator {
                     )
                 })?;
                 message.text.push_str(delta);
-                self.current_message = Some(id.to_owned());
                 self.emit(
                     sink,
                     "run.session.assistant_delta",
@@ -70,22 +64,9 @@ impl EventTranslator {
                     self.emit(
                         sink,
                         "run.session.assistant_message",
-                        json!({"turn_id":self.turn_id,"text":message.text,"model":message.model,"usage":message.usage}),
+                        json!({"turn_id":self.turn_id,"text":message.text,"model":message.model,"usage":event["usage"]}),
                     )
                     .await?;
-                    if self.current_message.as_deref() == Some(id) {
-                        self.current_message = None;
-                    }
-                }
-            }
-            Some("usage") => {
-                let usage = event["usage"].clone();
-                if let Some(id) = self.current_message.as_deref()
-                    && let Some(message) = self.messages.get_mut(id)
-                {
-                    message.usage = usage;
-                } else {
-                    self.pending_usage = Some(usage);
                 }
             }
             Some("tool_input_start") => {
@@ -177,10 +158,8 @@ impl EventTranslator {
                 model: message["content"]["metadata"]["modelId"]
                     .as_str()
                     .map(str::to_owned),
-                usage: self.pending_usage.take().unwrap_or(Value::Null),
             },
         );
-        self.current_message = Some(id);
         Ok(())
     }
 
@@ -273,7 +252,11 @@ mod tests {
     }
 
     fn message_start() -> Value {
-        json!({"type":"message_start","message":{"id":"message-1","role":"assistant","content":{"parts":[],"metadata":{"modelId":"model-1","provider":"provider-1"}}}})
+        message_start_for("message-1")
+    }
+
+    fn message_start_for(id: &str) -> Value {
+        json!({"type":"message_start","message":{"id":id,"role":"assistant","content":{"parts":[],"metadata":{"modelId":"model-1","provider":"provider-1"}}}})
     }
 
     #[tokio::test]
@@ -283,8 +266,8 @@ mod tests {
         for event in [
             message_start(),
             json!({"type":"message_update","id":"message-1","event":{"type":"text-delta","delta":"Hello"}}),
-            json!({"type":"usage","usage":{"input":3,"output":2}}),
-            json!({"type":"message_end","id":"message-1"}),
+            json!({"type":"usage","usage":{"input":99,"output":99}}),
+            json!({"type":"message_end","id":"message-1","usage":{"input":3,"output":2}}),
             json!({"type":"tool_input_start","toolCallId":"call-1","toolName":"view"}),
             json!({"type":"tool_input_delta","toolCallId":"call-1","argsTextDelta":"{\"path\":"}),
             json!({"type":"tool_input_delta","toolCallId":"call-1","argsTextDelta":"\"a.rs\"}"}),
@@ -311,6 +294,33 @@ mod tests {
         assert_eq!(events[2].1["arguments"], json!({"path":"a.rs"}));
         assert_eq!(events[3].1["output"], json!({"content":"ok"}));
         assert_eq!(translator.output.as_deref(), Some("Hello"));
+    }
+
+    #[tokio::test]
+    async fn each_completion_message_carries_only_its_own_usage() {
+        let (sink, recorded) = recording_sink();
+        let mut translator = EventTranslator::new("turn-1".to_owned());
+        for event in [
+            message_start_for("message-1"),
+            json!({"type":"message_end","id":"message-1","usage":{"input":3,"output":0}}),
+            message_start_for("message-2"),
+            json!({"type":"message_update","id":"message-2","event":{"type":"text-delta","delta":"done"}}),
+            json!({"type":"message_end","id":"message-2","usage":{"input":5,"output":2}}),
+            message_start_for("message-3"),
+            json!({"type":"message_end","id":"message-3"}),
+        ] {
+            translator.apply(event, &sink).await.unwrap();
+        }
+        let events = recorded.lock().unwrap();
+        let messages: Vec<_> = events
+            .iter()
+            .filter(|(name, _)| name == "run.session.assistant_message")
+            .map(|(_, properties)| properties)
+            .collect();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0]["usage"], json!({"input":3,"output":0}));
+        assert_eq!(messages[1]["usage"], json!({"input":5,"output":2}));
+        assert_eq!(messages[2]["usage"], Value::Null);
     }
 
     #[tokio::test]
