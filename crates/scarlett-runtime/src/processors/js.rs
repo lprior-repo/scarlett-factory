@@ -29,12 +29,19 @@ pub fn js_length(value: Option<&Value>) -> Result<String, TypeError> {
     })
 }
 
+fn number_value(number: &serde_json::Number) -> f64 {
+    match number.as_f64() {
+        Some(value) => value,
+        None => f64::NAN,
+    }
+}
+
 pub fn to_js_string(value: Option<&Value>) -> String {
     match value {
         None => "undefined".to_owned(),
         Some(Value::Null) => "null".to_owned(),
         Some(Value::Bool(flag)) => flag.to_string(),
-        Some(Value::Number(number)) => number_to_string(number.as_f64().unwrap_or(f64::NAN)),
+        Some(Value::Number(number)) => number_to_string(number_value(number)),
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(items)) => items
             .iter()
@@ -75,32 +82,69 @@ pub fn number_to_string(value: f64) -> String {
     }
     let sign = if value < 0.0 { "-" } else { "" };
     let sci = format!("{:e}", value.abs());
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
+    let (mantissa, exp) = match sci.split_once('e') {
+        Some(parts) => parts,
+        None => (sci.as_str(), "0"),
+    };
+    let exp: i32 = match exp.parse() {
+        Ok(exp) => exp,
+        Err(_) => 0,
+    };
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
     let point = exp + 1;
-    let k = digits.len() as i32;
-    let body = if k <= point && point <= 21 {
-        format!("{digits}{}", "0".repeat((point - k) as usize))
-    } else if 0 < point && point <= 21 {
-        format!(
-            "{}.{}",
-            &digits[..point as usize],
-            &digits[point as usize..]
-        )
-    } else if -6 < point && point <= 0 {
-        format!("0.{}{digits}", "0".repeat((-point) as usize))
-    } else {
-        let e = point - 1;
-        let sign_e = if e < 0 { "-" } else { "+" };
-        let frac = if k > 1 {
-            format!(".{}", &digits[1..])
-        } else {
-            String::new()
-        };
-        format!("{}{frac}e{sign_e}{}", &digits[..1], e.abs())
+    let k = match i32::try_from(digits.len()) {
+        Ok(k) => k,
+        Err(_) => i32::MAX,
     };
+    let body = decimal_body(&digits, k, point);
     format!("{sign}{body}")
+}
+
+fn zeros(count: i32) -> String {
+    match usize::try_from(count) {
+        Ok(count) => "0".repeat(count),
+        Err(_) => String::new(),
+    }
+}
+
+fn split_digits(digits: &str, at: usize) -> (&str, &str) {
+    let mut boundary = digits.len();
+    for (count, (index, _)) in digits.char_indices().enumerate() {
+        if count == at {
+            boundary = index;
+            break;
+        }
+    }
+    match (digits.get(..boundary), digits.get(boundary..)) {
+        (Some(head), Some(tail)) => (head, tail),
+        _ => (digits, ""),
+    }
+}
+
+fn decimal_body(digits: &str, k: i32, point: i32) -> String {
+    if k <= point && point <= 21 {
+        return format!("{digits}{}", zeros(point - k));
+    }
+    if 0 < point && point <= 21 {
+        let at = match usize::try_from(point) {
+            Ok(at) => at,
+            Err(_) => digits.len(),
+        };
+        let (whole, fraction) = split_digits(digits, at);
+        return format!("{whole}.{fraction}");
+    }
+    if -6 < point && point <= 0 {
+        return format!("0.{}{digits}", zeros(-point));
+    }
+    let e = point - 1;
+    let sign_e = if e < 0 { "-" } else { "+" };
+    let (first, rest) = split_digits(digits, 1);
+    let frac = if k > 1 {
+        format!(".{rest}")
+    } else {
+        String::new()
+    };
+    format!("{first}{frac}e{sign_e}{}", e.abs())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,7 +155,7 @@ pub fn to_string(value: Option<&Value>) -> Result<String, Thrown> {
         None => "undefined".to_owned(),
         Some(Value::Null) => "null".to_owned(),
         Some(Value::Bool(flag)) => flag.to_string(),
-        Some(Value::Number(number)) => number_to_string(number.as_f64().unwrap_or(f64::NAN)),
+        Some(Value::Number(number)) => number_to_string(number_value(number)),
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(items)) => {
             let mut parts = Vec::with_capacity(items.len());
@@ -149,7 +193,7 @@ fn write_json(value: &Value, out: &mut String) {
         Value::Null => out.push_str("null"),
         Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
         Value::Number(number) => {
-            out.push_str(&number_to_string(number.as_f64().unwrap_or(f64::NAN)));
+            out.push_str(&number_to_string(number_value(number)));
         }
         Value::String(text) => write_json_string(text, out),
         Value::Array(items) => {
@@ -192,7 +236,10 @@ fn write_json_object(map: &Map<String, Value>, out: &mut String) {
 }
 
 fn array_index(key: &str) -> Option<u32> {
-    let index: u32 = key.parse().ok()?;
+    let index: u32 = match key.parse() {
+        Ok(index) => index,
+        Err(_) => return None,
+    };
     (index != u32::MAX && index.to_string() == key).then_some(index)
 }
 

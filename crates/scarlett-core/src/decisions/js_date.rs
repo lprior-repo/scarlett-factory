@@ -14,7 +14,7 @@ pub const MAX_TIME_CLIP: i64 = 8_640_000_000_000_000;
 
 pub fn parse_js_date(value: &str, local_to_utc: impl FnOnce(i64) -> Option<i64>) -> Option<i64> {
     let mut scanner = Scanner::new(value);
-    let mut fields = Fields::default();
+    let mut fields = Fields::new();
     let first = match parse_es5(&mut scanner, &mut fields) {
         Es5Exit::Done => Token::End,
         Es5Exit::Unhandled(token) => token,

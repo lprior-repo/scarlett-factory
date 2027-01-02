@@ -363,10 +363,18 @@ mod tests {
     #[test]
     fn body_links_skip_code_and_split_labels() {
         assert_eq!(
-            body_links("See [[Pricing|costs]] and [[site:mastra#run]] in `[[Run log]]` code\n```\n[[hidden]]\n```"),
+            body_links(
+                "See [[Pricing|costs]] and [[site:mastra#run]] in `[[Run log]]` code\n```\n[[hidden]]\n```"
+            ),
             vec![
-                KnowledgeRefLink { ref_: "Pricing".into(), label: Some("costs".into()) },
-                KnowledgeRefLink { ref_: "site:mastra#run".into(), label: None },
+                KnowledgeRefLink {
+                    ref_: "Pricing".into(),
+                    label: Some("costs".into())
+                },
+                KnowledgeRefLink {
+                    ref_: "site:mastra#run".into(),
+                    label: None
+                },
             ]
         );
     }

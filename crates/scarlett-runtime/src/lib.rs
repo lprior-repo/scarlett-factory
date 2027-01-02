@@ -36,6 +36,7 @@ pub mod goals;
 pub mod health;
 pub mod integration_core;
 pub mod js_date;
+pub mod knowledge;
 pub mod linear;
 pub mod live_sessions;
 pub mod mcp;

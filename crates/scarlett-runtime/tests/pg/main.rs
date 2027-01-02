@@ -1,6 +1,9 @@
 mod agent_turn_admission;
 mod controller_turn_budget;
 mod controller_turn_messages;
+mod cost_agent_calls;
+mod cost_control;
+mod cost_recovery;
 mod dataset_items;
 mod dispatch_latency;
 mod factory_dispatch_cycle_atomic;
@@ -12,6 +15,7 @@ mod factory_dispatch_loop;
 mod factory_schema;
 mod formal_invariants;
 mod funded_controller_spend;
+mod memory_api_batching;
 mod memory_settings;
 mod notification_receipt;
 mod om_lifecycle;

@@ -24,6 +24,28 @@ pub(super) enum Phase {
     Finished,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageSnapshot {
+    Admitting,
+    Running,
+    Waiting,
+    Routing,
+    Done,
+}
+
+#[derive(Clone, Debug)]
+pub struct FiringSnapshot {
+    pub id: FiringId,
+    pub node: NodeId,
+    pub generation: u32,
+    pub attempt: u32,
+    pub stage: StageSnapshot,
+    pub cancelled: bool,
+    pub killed: bool,
+    pub started: bool,
+    pub outcome: Option<super::protocol::Outcome>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Stage {
     Admitting,
@@ -406,6 +428,27 @@ impl State {
     #[must_use]
     pub fn kv(&self) -> &BTreeMap<String, Value> {
         &self.kv
+    }
+
+    #[must_use]
+    pub fn firing_snapshots(&self) -> impl Iterator<Item = FiringSnapshot> + '_ {
+        self.firings.iter().map(|firing| FiringSnapshot {
+            id: firing.id,
+            node: firing.node,
+            generation: firing.generation,
+            attempt: firing.attempt,
+            stage: match firing.stage {
+                Stage::Admitting => StageSnapshot::Admitting,
+                Stage::Running => StageSnapshot::Running,
+                Stage::Waiting => StageSnapshot::Waiting,
+                Stage::Routing => StageSnapshot::Routing,
+                Stage::Done => StageSnapshot::Done,
+            },
+            cancelled: firing.cancelled,
+            killed: firing.killed,
+            started: firing.started,
+            outcome: firing.outcome.clone(),
+        })
     }
 
     pub(super) fn firing(&self, id: FiringId) -> Option<&Firing> {

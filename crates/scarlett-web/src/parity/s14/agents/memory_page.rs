@@ -1,4 +1,5 @@
 use dioxus::prelude::*;
+use serde_json::Value;
 
 use super::{
     entities::listed,
@@ -114,22 +115,33 @@ fn RecallFields() -> Element {
     let embedders = use_listing(|| Some("/api/embedders".to_owned()));
     let for_vector = memory.clone();
     let providers = |id: &str| {
-        embedders
-            .read()
-            .as_ref()
-            .and_then(|loaded| loaded.as_ref().ok())
-            .and_then(|raw| {
-                raw["embedders"]
-                    .as_array()?
+        let loaded = embedders.read();
+        let Some(Ok(raw)) = loaded.as_ref() else {
+            return String::new();
+        };
+        let provider = raw
+            .get("embedders")
+            .and_then(Value::as_array)
+            .and_then(|entries| {
+                entries
                     .iter()
-                    .find(|entry| entry["id"] == id)?["provider"]
-                    .as_str()
-                    .map(str::to_owned)
+                    .find(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
             })
-            .unwrap_or_default()
+            .and_then(|entry| entry.get("provider"))
+            .and_then(Value::as_str);
+        match provider {
+            Some(provider) => provider.to_owned(),
+            None => String::new(),
+        }
     };
-    let vector = memory.vector.clone().unwrap_or_default();
-    let embedder = memory.embedder.clone().unwrap_or_default();
+    let vector = match &memory.vector {
+        Some(vector) => vector.clone(),
+        None => String::new(),
+    };
+    let embedder = match &memory.embedder {
+        Some(embedder) => embedder.clone(),
+        None => String::new(),
+    };
     let stores = listed(vectors, "vectors");
     let models = listed(embedders, "embedders");
     let unlisted_vector = !vector.is_empty() && !stores.iter().any(|store| store.id == vector);
@@ -229,20 +241,19 @@ fn Amount(
 
 #[component]
 fn ObservationalFields() -> Element {
+    rsx! {
+        ObservationalSettings {}
+        ObserverFields {}
+        ReflectorFields {}
+    }
+}
+
+#[component]
+fn ObservationalSettings() -> Element {
     let (memory, set) = use_memory();
     let config = &memory.observational;
-    let (for_model, for_scope, for_share, for_observer, for_reflector) = (
-        memory.clone(),
-        memory.clone(),
-        memory.clone(),
-        memory.clone(),
-        memory.clone(),
-    );
+    let (for_model, for_scope, for_share) = (memory.clone(), memory.clone(), memory.clone());
     let resource = config.scope.as_deref() == Some("resource");
-    let buffer = config.observer.buffer_tokens.map(|limit| match limit {
-        Limit::Off => 0.0,
-        Limit::On(count) => count,
-    });
     rsx! {
         MemoryModel { id: "om-model", title: "Model", text: "Model for the observer and reflector agents", model: config.model.clone(),
             on_change: move |model| { let mut next = for_model.clone(); next.observational.model = model; set.call(next); },
@@ -261,6 +272,19 @@ fn ObservationalFields() -> Element {
                 on_change: move |on| { let mut next = for_share.clone(); next.observational.share_token_budget = Some(on); set.call(next); },
             }
         }
+    }
+}
+
+#[component]
+fn ObserverFields() -> Element {
+    let (memory, set) = use_memory();
+    let config = &memory.observational;
+    let for_observer = memory.clone();
+    let buffer = config.observer.buffer_tokens.map(|limit| match limit {
+        Limit::Off => 0.0,
+        Limit::On(count) => count,
+    });
+    rsx! {
         h3 { "Observer" }
         MemoryModel { id: "om-observer", title: "Model override", text: "Override the default model for the observer", model: config.observer.model.clone(),
             on_change: move |model| { let mut next = for_observer.clone(); next.observational.observer.model = model; set.call(next); },
@@ -282,6 +306,15 @@ fn ObservationalFields() -> Element {
                 value: config.observer.block_after, min: 0.0, step: 0.1, placeholder: "1.2",
                 store: |memory, value| memory.observational.observer.block_after = value }
         }
+    }
+}
+
+#[component]
+fn ReflectorFields() -> Element {
+    let (memory, set) = use_memory();
+    let config = &memory.observational;
+    let for_reflector = memory.clone();
+    rsx! {
         h3 { "Reflector" }
         MemoryModel { id: "om-reflector", title: "Model override", text: "Override the default model for the reflector", model: config.reflector.model.clone(),
             on_change: move |model| { let mut next = for_reflector.clone(); next.observational.reflector.model = model; set.call(next); },

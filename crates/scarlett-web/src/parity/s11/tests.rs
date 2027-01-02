@@ -15,7 +15,7 @@ use super::metrics_state::{
     token_total,
 };
 use super::ports::*;
-use super::templates::{InsightsPlaceholder, NewInsight};
+use super::templates::NewInsight;
 
 struct TestInsightsApi;
 
@@ -83,9 +83,9 @@ fn port() -> InsightsPort {
 }
 
 #[test]
-fn registration_exposes_four_distinct_destinations() {
+fn registration_exposes_three_distinct_destinations() {
     let registration = super::registration();
-    assert_eq!(registration.screens.len(), 4);
+    assert_eq!(registration.screens.len(), 3);
     assert!(
         registration
             .screens
@@ -98,11 +98,6 @@ fn registration_exposes_four_distinct_destinations() {
             .iter()
             .any(|screen| screen.path == "/factories/:project_id/observe/metrics?:..query")
     );
-    assert!(registration.screens.iter().any(|screen| {
-        screen
-            .path
-            .starts_with("/v2/factories/:project_id/insights")
-    }));
 }
 
 #[test]
@@ -418,6 +413,26 @@ fn PlaceholderFixture(props: PlaceholderFixtureProps) -> Element {
 }
 
 #[test]
+fn placeholder_vdom_links_to_local_insights() {
+    let mut dom = VirtualDom::new_with_props(
+        PlaceholderFixture,
+        PlaceholderFixtureProps {
+            project_id: "project-a".to_owned(),
+        },
+    );
+    dom.rebuild(&mut NoOpMutations);
+    let (text, elements) = observe_dom(&dom);
+    let text = text.join(" ");
+    assert!(text.contains("Not available yet"));
+    assert!(text.contains("Insights is on the map but not built yet."));
+    assert!(elements.iter().any(|element| {
+        element
+            .get("href")
+            .is_some_and(|href| href == "/dioxus/factories/project-a/insights")
+    }));
+}
+
+#[test]
 fn editor_vdom_renders_accessible_controls() {
     let mut dom = VirtualDom::new_with_props(EditorFixture, EditorFixtureProps { api: port() });
     dom.rebuild(&mut NoOpMutations);
@@ -476,26 +491,6 @@ fn new_query_vdom_links_every_template_to_real_editor() {
             ))
         )
     );
-}
-
-#[test]
-fn placeholder_vdom_links_to_local_insights() {
-    let mut dom = VirtualDom::new_with_props(
-        PlaceholderFixture,
-        PlaceholderFixtureProps {
-            project_id: "project-a".to_owned(),
-        },
-    );
-    dom.rebuild(&mut NoOpMutations);
-    let (text, elements) = observe_dom(&dom);
-    let text = text.join(" ");
-    assert!(text.contains("Not available yet"));
-    assert!(text.contains("Insights is on the map but not built yet."));
-    assert!(elements.iter().any(|element| {
-        element
-            .get("href")
-            .is_some_and(|href| href == "/dioxus/factories/project-a/insights")
-    }));
 }
 
 #[test]
@@ -613,6 +608,10 @@ fn insights_urls_use_fabro_paths_scoping_and_pagination() {
         "/api/v1/insights/queries?projectId=project%2Fa&page%5Blimit%5D=25&page%5Boffset%5D=50"
     );
     assert_eq!(
+        super::http::insights_url("", "/history", "project-a", Some((10, 20))),
+        "/api/v1/insights/history?projectId=project-a&page%5Blimit%5D=10&page%5Boffset%5D=20"
+    );
+    assert_eq!(
         super::http::insights_url("https://example.test/", "/history", "project-a", None),
         "https://example.test/api/v1/insights/history?projectId=project-a"
     );
@@ -665,7 +664,7 @@ fn selecting_while_delete_is_pending_invalidates_the_original_dialog_target() {
         created_at: None,
         updated_at: None,
     });
-    let stale_target = model.delete_target().unwrap();
+    let stale_target = model.delete_target();
     assert_eq!(model.request_delete(), Ok("query-a".to_owned()));
     model.select_query(SavedQuery {
         id: "query-b".to_owned(),
@@ -674,19 +673,19 @@ fn selecting_while_delete_is_pending_invalidates_the_original_dialog_target() {
         created_at: None,
         updated_at: None,
     });
-    assert!(!model.owns_delete_target(&stale_target));
-    assert_ne!(model.delete_target(), Some(stale_target));
+    assert!(!model.owns_delete_target(stale_target.as_ref().unwrap()));
+    assert_ne!(model.delete_target(), stale_target.clone());
     assert!(!model.deleting);
     assert_eq!(model.failed_delete, None);
     assert!(model.retry().is_none());
     assert_eq!(
-        model.finish_delete_for("project-a", &stale_target, Ok(())),
+        model.finish_delete_for("project-a", stale_target.as_ref().unwrap(), Ok(())),
         None
     );
     assert_eq!(model.query_id.as_deref(), Some("query-b"));
     assert_eq!(model.draft.name, "Query B");
-    let current_target = model.delete_target().unwrap();
-    assert_eq!(current_target.query_id, "query-b");
+    let current_target = model.delete_target();
+    assert_eq!(current_target.as_ref().unwrap().query_id, "query-b");
     assert_eq!(model.request_delete(), Ok("query-b".to_owned()));
 }
 

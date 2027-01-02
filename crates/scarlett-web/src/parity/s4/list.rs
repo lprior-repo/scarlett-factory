@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use dioxus::prelude::*;
 
 use super::client::Api;
-use super::common::{Empty, Failure, Loading, Notice, action_message, copy_text, run_path, runs_path};
+use super::common::{
+    Empty, Failure, Loading, Notice, action_message, copy_text, run_path, runs_path,
+};
 use super::model::{ActionResult, ListQuery, Page, Phase, Run, filter_runs};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -91,9 +93,9 @@ pub fn RunsListScreen(
                         }));
                         phase.set(next);
                     },
-                        option { value: "", "All statuses" }
+                        option { value: "", selected: phase().is_none(), "All statuses" }
                         for item in Phase::ALL {
-                            option { key: "{item:?}", value: format!("{item:?}"), "{item.label()}" }
+                            option { key: "{item:?}", value: format!("{item:?}"), selected: phase() == Some(item), "{item.label()}" }
                         }
                     }
                     button { r#type: "button", aria_pressed: grouped(), onclick: move |_| {
@@ -169,11 +171,16 @@ pub struct RunListViewProps {
 
 #[component]
 pub fn RunListView(props: RunListViewProps) -> Element {
-    let runs: Vec<Run> = filter_runs(&props.page.data, &props.search, props.phase)
+    let phase = if props.mode == ListMode::Preview {
+        props.phase
+    } else {
+        None
+    };
+    let runs: Vec<Run> = filter_runs(&props.page.data, &props.search, phase)
         .into_iter()
         .cloned()
         .collect();
-    let filtering = !props.search.trim().is_empty() || props.phase.is_some();
+    let filtering = !props.search.trim().is_empty() || phase.is_some();
     let page_number = props.query.page_number();
     let total_pages = props
         .page
@@ -269,7 +276,13 @@ pub fn RunListView(props: RunListViewProps) -> Element {
 }
 
 #[component]
-fn RunCards(project: String, api: Api, runs: Vec<Run>, on_notice: EventHandler<ActionResult>, on_refresh: EventHandler<()>) -> Element {
+fn RunCards(
+    project: String,
+    api: Api,
+    runs: Vec<Run>,
+    on_notice: EventHandler<ActionResult>,
+    on_refresh: EventHandler<()>,
+) -> Element {
     rsx! {
         ul { class: "s4-run-cards",
             for run in runs {
@@ -387,8 +400,11 @@ fn ListActionButton(
     on_notice: EventHandler<ActionResult>,
     on_refresh: EventHandler<()>,
 ) -> Element {
+    let mut busy = use_signal(|| false);
     rsx! {
-        button { r#type: "button", onclick: move |_| {
+        button { r#type: "button", disabled: busy(), onclick: move |_| {
+            if busy() { return; }
+            busy.set(true);
             on_notice.call(ActionResult::pending(action));
             let api = api.clone();
             let project = project.clone();
@@ -400,18 +416,39 @@ fn ListActionButton(
                     Err(error) => ActionResult::failure(action, action_message(&error, action)),
                 });
                 on_refresh.call(());
+                busy.set(false);
             });
         }, "{label}" }
     }
 }
 
-async fn perform_list_action(api: &Api, project: &str, id: &str, action: &str) -> Result<String, super::client::ApiError> {
+async fn perform_list_action(
+    api: &Api,
+    project: &str,
+    id: &str,
+    action: &str,
+) -> Result<String, super::client::ApiError> {
     match action {
-        "retry" => api.retry(project, id).await.map(|_| "Run retried.".to_owned()),
-        "archive" => api.archive(project, id).await.map(|_| "Run archived.".to_owned()),
-        "unarchive" => api.unarchive(project, id).await.map(|_| "Run restored.".to_owned()),
-        "approve" => api.approve(project, id).await.map(|_| "Run approved.".to_owned()),
-        "cancel" => api.cancel(project, id).await.map(|_| "Cancellation requested.".to_owned()),
+        "retry" => api
+            .retry(project, id)
+            .await
+            .map(|_| "Run retried.".to_owned()),
+        "archive" => api
+            .archive(project, id)
+            .await
+            .map(|_| "Run archived.".to_owned()),
+        "unarchive" => api
+            .unarchive(project, id)
+            .await
+            .map(|_| "Run restored.".to_owned()),
+        "approve" => api
+            .approve(project, id)
+            .await
+            .map(|_| "Run approved.".to_owned()),
+        "cancel" => api
+            .cancel(project, id)
+            .await
+            .map(|_| "Cancellation requested.".to_owned()),
         _ => Err(super::client::ApiError::transport("Unknown run action.")),
     }
 }
@@ -441,12 +478,18 @@ fn initial_view(context: &BTreeMap<String, Vec<String>>, mode: ListMode) -> Init
         "Merged" => Some(Phase::Merged),
         _ => None,
     });
+    let phase = if mode == ListMode::Preview {
+        phase
+    } else {
+        None
+    };
     let grouped = first("grouped").map_or_else(
         || stored_bool("s4.grouped", mode == ListMode::Preview),
         |value| value == "true",
     );
     let mut query = ListQuery::default();
-    query.include_archived = mode == ListMode::Preview || first("archived").is_some_and(|value| value == "true");
+    query.include_archived =
+        mode == ListMode::Preview || first("archived").is_some_and(|value| value == "true");
     query.limit = first("limit")
         .and_then(|value| value.parse().ok())
         .unwrap_or(25)
@@ -471,6 +514,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn project_view_ignores_the_preview_phase_filter() {
+        let context = BTreeMap::from([("phase".to_owned(), vec!["Blocked".to_owned()])]);
+        assert_eq!(initial_view(&context, ListMode::Project).phase, None);
+        assert_eq!(initial_view(&context, ListMode::Children).phase, None);
+        assert_eq!(
+            initial_view(&context, ListMode::Preview).phase,
+            Some(Phase::Blocked)
+        );
+    }
+
+    #[test]
     fn initial_view_uses_decoded_url_before_storage_and_bounds_paging() {
         let context = BTreeMap::from([
             ("search".to_owned(), vec!["repo branch".to_owned()]),
@@ -481,7 +535,7 @@ mod tests {
             ("offset".to_owned(), vec!["50".to_owned()]),
             ("direction".to_owned(), vec!["asc".to_owned()]),
         ]);
-        let initial = initial_view(&context, ListMode::Project);
+        let initial = initial_view(&context, ListMode::Preview);
         assert_eq!(initial.search, "repo branch");
         assert_eq!(initial.phase, Some(Phase::Blocked));
         assert!(initial.grouped);

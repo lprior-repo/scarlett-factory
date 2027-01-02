@@ -3,6 +3,7 @@
 //! The server asks; `dev verify serve` answers. Nothing in this directory
 //! grants publication: `Checkout::require_receipt` still checks the signature.
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::future::Future;
 use std::io::{self, Read, Write};
@@ -90,7 +91,10 @@ impl VerificationRequest {
         {
             return Err(RejectionCode::InvalidManifest);
         }
-        let latest = now.saturating_add(i64::try_from(MAX_WAIT_SECONDS).unwrap_or(0) + 60);
+        let latest = now.saturating_add(match i64::try_from(MAX_WAIT_SECONDS) {
+            Ok(seconds) => seconds + 60,
+            Err(_) => 60,
+        });
         if self.expires <= now || self.expires > latest {
             return Err(RejectionCode::Expiry);
         }
@@ -260,13 +264,120 @@ fn wait_limit(configured: Option<&str>) -> Result<u64, String> {
     let Some(value) = configured else {
         return Ok(DEFAULT_WAIT_SECONDS);
     };
-    value
-        .parse()
-        .ok()
-        .filter(|seconds| (1..=MAX_WAIT_SECONDS).contains(seconds))
-        .ok_or_else(|| {
-            format!("{WAIT_ENV} must be a whole number of seconds from 1 to {MAX_WAIT_SECONDS}")
-        })
+    match value.parse() {
+        Ok(seconds) if (1..=MAX_WAIT_SECONDS).contains(&seconds) => Ok(seconds),
+        _ => Err(format!(
+            "{WAIT_ENV} must be a whole number of seconds from 1 to {MAX_WAIT_SECONDS}"
+        )),
+    }
+}
+
+fn verification_request(
+    checkout: &Checkout,
+    tree: &str,
+    branch: &str,
+    package: &str,
+    passed: u64,
+    seconds: u64,
+) -> Result<VerificationRequest, String> {
+    let lease = checkout
+        .publication_lease
+        .as_ref()
+        .ok_or("Automated publication requires a durable worker lease")?;
+    let now = chrono::Utc::now().timestamp();
+    let request = VerificationRequest {
+        request_id: Uuid::new_v4().simple().to_string(),
+        tree: tree.to_owned(),
+        base: checkout.mapping.revision.clone(),
+        package: package.to_owned(),
+        passed,
+        artifact_id: checkout
+            .applied_artifact
+            .clone()
+            .ok_or("Applied patch artifact is unavailable")?,
+        task_id: lease.task_id.clone(),
+        generation: lease.generation,
+        worker_id: lease.worker_id.clone(),
+        repository: checkout
+            .remote_url()
+            .ok_or("Missing configured repository URL")?
+            .to_owned(),
+        branch: branch.to_owned(),
+        expires: now.saturating_add(match i64::try_from(seconds) {
+            Ok(seconds) => seconds,
+            Err(_) => 0,
+        }),
+    };
+    request
+        .validate(now)
+        .map_err(|_| "This candidate cannot be described to the independent verifier")?;
+    Ok(request)
+}
+
+fn wait_expired(seconds: u64, limit: u64) -> String {
+    let advice = if seconds < limit {
+        "This turn has no time left to wait longer".to_owned()
+    } else {
+        format!("Check that scarlett-native-verifier.service is running, or raise {WAIT_ENV}")
+    };
+    format!("No answer from the independent verifier within {seconds} seconds. {advice}")
+}
+
+fn answer_result(answer: io::Result<Option<VerificationAnswer>>) -> Result<bool, String> {
+    match answer {
+        Ok(None) => Ok(false),
+        Ok(Some(VerificationAnswer::Issued)) => Ok(true),
+        Ok(Some(VerificationAnswer::Rejected { code, detail })) => {
+            let detail: String = detail
+                .chars()
+                .filter(|character| !character.is_control())
+                .take(MAX_DETAIL_CHARS)
+                .collect();
+            Err(format!(
+                "{}: {}. The independent verifier rejected this candidate: {detail}",
+                code.as_str(),
+                code.safe_message()
+            ))
+        }
+        Err(_) => Err("The independent verifier returned an unreadable answer".into()),
+    }
+}
+
+fn verification_wait(
+    checkout: &Checkout,
+    requests: &OsStr,
+    turn_ends: tokio::time::Instant,
+) -> Result<(u64, u64, PathBuf), String> {
+    let configured_wait = match std::env::var(WAIT_ENV) {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => Some(String::new()),
+    };
+    let limit = wait_limit(configured_wait.as_deref())?;
+    let remaining = turn_ends
+        .saturating_duration_since(tokio::time::Instant::now())
+        .saturating_sub(PUBLISH_RESERVE)
+        .as_secs();
+    if remaining == 0 {
+        return Err("Too little time is left in this turn for independent verification".into());
+    }
+    let root = private_directory(Path::new(requests), REQUESTS_ENV)?;
+    let receipts = checkout.receipt_directory()?;
+    if paths_overlap(&root, &checkout.roots.worktree)
+        || paths_overlap(&root, checkout.workspace.path())
+        || paths_overlap(&root, &checkout.roots.temp)
+        || paths_overlap(&root, &receipts)
+    {
+        return Err(
+            "Verification requests must live outside checkout, temporary roots, and receipts"
+                .into(),
+        );
+    }
+    checkout.verifier_public_key(&receipts)?;
+    checkout
+        .toolchain_version()
+        .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
+    Ok((limit, limit.min(remaining), root))
 }
 
 impl Checkout {
@@ -294,67 +405,11 @@ impl Checkout {
         else {
             return Ok(());
         };
-        let configured_wait = match std::env::var(WAIT_ENV) {
-            Ok(value) => Some(value),
-            Err(std::env::VarError::NotPresent) => None,
-            Err(std::env::VarError::NotUnicode(_)) => Some(String::new()),
-        };
-        let limit = wait_limit(configured_wait.as_deref())?;
-        let remaining = turn_ends
-            .saturating_duration_since(tokio::time::Instant::now())
-            .saturating_sub(PUBLISH_RESERVE)
-            .as_secs();
-        if remaining == 0 {
-            return Err("Too little time is left in this turn for independent verification".into());
-        }
-        let seconds = limit.min(remaining);
-        let root = private_directory(Path::new(&requests), REQUESTS_ENV)?;
-        let receipts = self.receipt_directory()?;
-        if paths_overlap(&root, &self.roots.worktree)
-            || paths_overlap(&root, self.workspace.path())
-            || paths_overlap(&root, &self.roots.temp)
-            || paths_overlap(&root, &receipts)
-        {
-            return Err(
-                "Verification requests must live outside checkout, temporary roots, and receipts"
-                    .into(),
-            );
-        }
-        // A receipt that could never be accepted is not worth waiting for.
-        self.verifier_public_key(&receipts)?;
-        self.toolchain_version()
-            .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
-        let lease = self
-            .publication_lease
-            .as_ref()
-            .ok_or("Automated publication requires a durable worker lease")?;
-        let now = chrono::Utc::now().timestamp();
-        let request = VerificationRequest {
-            request_id: Uuid::new_v4().simple().to_string(),
-            tree: tree.to_owned(),
-            base: self.mapping.revision.clone(),
-            package: package.to_owned(),
-            passed,
-            artifact_id: self
-                .applied_artifact
-                .clone()
-                .ok_or("Applied patch artifact is unavailable")?,
-            task_id: lease.task_id.clone(),
-            generation: lease.generation,
-            worker_id: lease.worker_id.clone(),
-            repository: self
-                .remote_url()
-                .ok_or("Missing configured repository URL")?
-                .to_owned(),
-            branch: branch.to_owned(),
-            expires: now.saturating_add(i64::try_from(seconds).unwrap_or(0)),
-        };
-        request
-            .validate(now)
-            .map_err(|_| "This candidate cannot be described to the independent verifier")?;
+        let (limit, seconds, root) = verification_wait(self, &requests, turn_ends)?;
+        let request = verification_request(self, tree, branch, package, passed, seconds)?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
         let mut submission = None;
-        loop {
+        for _ in 0..=seconds {
             if matches!(
                 self.inspect_receipt(tree, branch, package, passed),
                 Ok(Ok(()))
@@ -369,24 +424,8 @@ impl Checkout {
                 write_request(&root, &request)
                     .map_err(|_| "Could not submit the independent verification request")?;
             }
-            match read_answer(&root, &request.request_id) {
-                Ok(None) => {}
-                Ok(Some(VerificationAnswer::Issued)) => return Ok(()),
-                Ok(Some(VerificationAnswer::Rejected { code, detail })) => {
-                    let detail: String = detail
-                        .chars()
-                        .filter(|character| !character.is_control())
-                        .take(MAX_DETAIL_CHARS)
-                        .collect();
-                    return Err(format!(
-                        "{}: {}. The independent verifier rejected this candidate: {detail}",
-                        code.as_str(),
-                        code.safe_message()
-                    ));
-                }
-                Err(_) => {
-                    return Err("The independent verifier returned an unreadable answer".into());
-                }
+            if answer_result(read_answer(&root, &request.request_id))? {
+                return Ok(());
             }
             if !active().await {
                 return Err(
@@ -394,19 +433,11 @@ impl Checkout {
                 );
             }
             if tokio::time::Instant::now() >= deadline {
-                let advice = if seconds < limit {
-                    "This turn has no time left to wait longer".to_owned()
-                } else {
-                    format!(
-                        "Check that scarlett-native-verifier.service is running, or raise {WAIT_ENV}"
-                    )
-                };
-                return Err(format!(
-                    "No answer from the independent verifier within {seconds} seconds. {advice}"
-                ));
+                return Err(wait_expired(seconds, limit));
             }
             tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + POLL)).await;
         }
+        Err(wait_expired(seconds, limit))
     }
 }
 
@@ -509,7 +540,10 @@ impl VerifiedPackage {
 
     /// Empty means the default.
     pub fn editable(&self) -> &[String] {
-        self.editable.as_deref().unwrap_or_default()
+        match self.editable.as_deref() {
+            Some(editable) => editable,
+            None => &[],
+        }
     }
 }
 

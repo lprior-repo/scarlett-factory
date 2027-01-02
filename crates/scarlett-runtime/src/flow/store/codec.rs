@@ -52,7 +52,7 @@ fn envelope(payload: &[u8], limit: usize) -> Result<Vec<u8>, sqlx::Error> {
     }
     let mut out = header(payload.len())?;
     out.extend_from_slice(payload);
-    Ok(seal(out, payload.len()))
+    seal(out, payload.len())
 }
 
 fn header(length: usize) -> Result<Vec<u8>, sqlx::Error> {
@@ -68,13 +68,27 @@ fn header(length: usize) -> Result<Vec<u8>, sqlx::Error> {
     Ok(out)
 }
 
-fn seal(mut out: Vec<u8>, length: usize) -> Vec<u8> {
+fn seal(mut out: Vec<u8>, length: usize) -> Result<Vec<u8>, sqlx::Error> {
     assert_eq!(out.len().checked_sub(HEADER_LEN), Some(length));
-    let digest = blake3::hash(&out[HEADER_LEN..]);
-    out[16..48].copy_from_slice(digest.as_bytes());
-    let checksum = blake3::hash(&out[..48]);
-    out[48..60].copy_from_slice(&checksum.as_bytes()[..12]);
-    out
+    let digest = blake3::hash(
+        out.get(HEADER_LEN..)
+            .ok_or_else(|| protocol("codec truncated payload"))?,
+    );
+    out.get_mut(16..48)
+        .ok_or_else(|| protocol("codec truncated payload digest"))?
+        .copy_from_slice(digest.as_bytes());
+    let checksum = blake3::hash(
+        out.get(..48)
+            .ok_or_else(|| protocol("codec truncated header"))?,
+    );
+    let checksum_bytes = checksum
+        .as_bytes()
+        .get(..12)
+        .ok_or_else(|| protocol("codec truncated checksum"))?;
+    out.get_mut(48..60)
+        .ok_or_else(|| protocol("codec truncated checksum"))?
+        .copy_from_slice(checksum_bytes);
+    Ok(out)
 }
 
 fn payload_fits(physical: usize, declared: usize, limit: usize) -> bool {
@@ -121,11 +135,25 @@ fn open_with_limit(bytes: &[u8], limit: usize) -> Result<&[u8], sqlx::Error> {
     }
     let declared = get_u32(bytes, 12)?;
     let payload = checked_payload(bytes, declared, limit)?;
-    let checksum = blake3::hash(&bytes[..48]);
-    if bytes[48..60] != checksum.as_bytes()[..12] {
+    let checksum = blake3::hash(
+        bytes
+            .get(..48)
+            .ok_or_else(|| protocol("codec truncated header"))?,
+    );
+    let stored_checksum = bytes
+        .get(48..60)
+        .ok_or_else(|| protocol("codec truncated header"))?;
+    let expected_checksum = checksum
+        .as_bytes()
+        .get(..12)
+        .ok_or_else(|| protocol("codec truncated header"))?;
+    if stored_checksum != expected_checksum {
         return Err(protocol("codec header integrity failure"));
     }
-    if bytes[16..48] != *blake3::hash(payload).as_bytes() {
+    let stored_digest = bytes
+        .get(16..48)
+        .ok_or_else(|| protocol("codec truncated header"))?;
+    if stored_digest != blake3::hash(payload).as_bytes().as_slice() {
         return Err(protocol("codec payload integrity failure"));
     }
     Ok(payload)
@@ -200,7 +228,7 @@ pub fn encode(records: &[Record]) -> Result<Vec<u8>, sqlx::Error> {
         out.extend_from_slice(record.origin.as_bytes());
         out.extend_from_slice(record.body.as_bytes());
     }
-    Ok(seal(out, payload_len))
+    seal(out, payload_len)
 }
 
 fn decode_one(
@@ -284,13 +312,10 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Record>, sqlx::Error> {
 fn kani_codec_lengths() {
     let declared: u32 = kani::any();
     let physical: u8 = kani::any();
-    let physical_usize = match usize::try_from(physical) {
-        Ok(v) => v,
-        Err(_) => panic!("checked"),
-    };
-    let declared_usize = match usize::try_from(declared) {
-        Ok(v) => v,
-        Err(_) => panic!("checked"),
+    let physical_usize = usize::from(physical);
+    let Ok(declared_usize) = usize::try_from(declared) else {
+        kani::assert(false, "u32 always fits usize");
+        return;
     };
     let valid = payload_fits(HEADER_LEN + physical_usize, declared_usize, MAX_PAYLOAD);
     kani::assert(

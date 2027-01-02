@@ -42,7 +42,7 @@ pub async fn read_v2_workflow_run_detail(
     workflow: &str,
     run: &str,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
-    read_v2_workflow_run_detail_with_scope(pool, workflow, run, None, None).await
+    read_v2_workflow_run_detail_with_scope(pool, workflow, run, None, None, None).await
 }
 
 pub async fn read_v2_workflow_run_detail_scoped(
@@ -51,7 +51,43 @@ pub async fn read_v2_workflow_run_detail_scoped(
     run: &str,
     resource_id: Option<&str>,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
-    read_v2_workflow_run_detail_with_scope(pool, workflow, run, Some(resource_id), None).await
+    read_v2_workflow_run_detail_with_scope(pool, workflow, run, Some(resource_id), None, None).await
+}
+
+pub async fn read_v2_workflow_run_detail_project(
+    pool: &PgPool,
+    workflow: &str,
+    run: &str,
+    project_id: &str,
+    resource_id: Option<&str>,
+) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
+    read_v2_workflow_run_detail_with_scope(
+        pool,
+        workflow,
+        run,
+        resource_id.map(Some),
+        None,
+        Some(project_id),
+    )
+    .await
+}
+
+pub async fn read_v2_workflow_run_detail_project_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    workflow: &str,
+    run: &str,
+    project_id: &str,
+    resource_id: Option<&str>,
+) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
+    read_v2_workflow_run_detail_in_tx_with_scope(
+        tx,
+        workflow,
+        run,
+        resource_id.map(Some),
+        None,
+        Some(project_id),
+    )
+    .await
 }
 pub async fn read_v2_workflow_run_detail_with_header_owner(
     pool: &PgPool,
@@ -60,8 +96,35 @@ pub async fn read_v2_workflow_run_detail_with_header_owner(
     owner_key: &str,
     owner: &str,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
-    read_v2_workflow_run_detail_with_scope(pool, workflow, run, None, Some((owner_key, owner)))
-        .await
+    read_v2_workflow_run_detail_with_scope(
+        pool,
+        workflow,
+        run,
+        None,
+        Some((owner_key, owner)),
+        None,
+    )
+    .await
+}
+
+pub async fn read_v2_workflow_run_detail_with_header_owner_and_resource(
+    pool: &PgPool,
+    workflow: &str,
+    run: &str,
+    project_id: &str,
+    resource_id: Option<&str>,
+    owner_key: &str,
+    owner: &str,
+) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
+    read_v2_workflow_run_detail_with_scope(
+        pool,
+        workflow,
+        run,
+        resource_id.map(Some),
+        Some((owner_key, owner)),
+        Some(project_id),
+    )
+    .await
 }
 
 async fn read_v2_workflow_run_detail_with_scope(
@@ -70,6 +133,7 @@ async fn read_v2_workflow_run_detail_with_scope(
     run: &str,
     resource_scope: Option<Option<&str>>,
     header_owner: Option<(&str, &str)>,
+    project_id: Option<&str>,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
     if workflow.is_empty() || run.is_empty() {
         return Ok(None);
@@ -79,7 +143,8 @@ async fn read_v2_workflow_run_detail_with_scope(
         sqlx::query(SET_STATEMENT_TIMEOUT_SQL)
             .execute(&mut *tx)
             .await?;
-        let row = select_v2_run(&mut tx, workflow, run, resource_scope, header_owner).await?;
+        let row =
+            select_v2_run(&mut tx, workflow, run, resource_scope, header_owner, project_id).await?;
         tx.commit().await?;
         Ok::<_, WorkflowRunDetailError>(row)
     })
@@ -100,7 +165,7 @@ pub async fn read_v2_workflow_run_detail_in_tx(
     workflow: &str,
     run: &str,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
-    read_v2_workflow_run_detail_in_tx_with_scope(tx, workflow, run, None, None).await
+    read_v2_workflow_run_detail_in_tx_with_scope(tx, workflow, run, None, None, None).await
 }
 
 pub async fn read_v2_workflow_run_detail_scoped_in_tx(
@@ -109,7 +174,15 @@ pub async fn read_v2_workflow_run_detail_scoped_in_tx(
     run: &str,
     resource_id: Option<&str>,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
-    read_v2_workflow_run_detail_in_tx_with_scope(tx, workflow, run, Some(resource_id), None).await
+    read_v2_workflow_run_detail_in_tx_with_scope(
+        tx,
+        workflow,
+        run,
+        Some(resource_id),
+        None,
+        None,
+    )
+    .await
 }
 
 async fn read_v2_workflow_run_detail_in_tx_with_scope(
@@ -118,6 +191,7 @@ async fn read_v2_workflow_run_detail_in_tx_with_scope(
     run: &str,
     resource_scope: Option<Option<&str>>,
     header_owner: Option<(&str, &str)>,
+    project_id: Option<&str>,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
     if workflow.is_empty() || run.is_empty() {
         return Ok(None);
@@ -125,7 +199,7 @@ async fn read_v2_workflow_run_detail_in_tx_with_scope(
     sqlx::query(SET_STATEMENT_TIMEOUT_SQL)
         .execute(&mut **tx)
         .await?;
-    select_v2_run(tx, workflow, run, resource_scope, header_owner).await
+    select_v2_run(tx, workflow, run, resource_scope, header_owner, project_id).await
 }
 
 async fn select_v2_run(
@@ -134,6 +208,7 @@ async fn select_v2_run(
     run: &str,
     resource_scope: Option<Option<&str>>,
     header_owner: Option<(&str, &str)>,
+    project_id: Option<&str>,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
     let created = time_sql("\"createdAtZ\"", "\"createdAt\"");
     let updated = time_sql("\"updatedAtZ\"", "\"updatedAt\"");
@@ -150,6 +225,7 @@ async fn select_v2_run(
         WHERE workflow_name = $1 AND run_id = $2
           AND ($3::boolean OR "resourceId" IS NOT DISTINCT FROM $4::text)
           AND ($6::boolean OR COALESCE(header ->> $7, 'local') = $8::text)
+          AND ($9::text IS NULL OR project_id = $9::text)
         "#
     );
     let (unscoped, resource_id) =
@@ -163,6 +239,7 @@ async fn select_v2_run(
         .bind(header_owner.is_none())
         .bind(header_owner.map(|(key, _)| key))
         .bind(header_owner.map(|(_, owner)| owner))
+        .bind(project_id)
         .fetch_optional(&mut **tx)
         .await?
     else {

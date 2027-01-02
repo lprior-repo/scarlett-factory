@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use chrono::{DateTime, SecondsFormat};
 use scarlett_core::flow::{BoardFlow, FlowReport, PhaseKind, RunFlow, percent};
 use serde::Serialize;
@@ -22,14 +24,17 @@ fn duration(ms: i64) -> String {
     out
 }
 
-fn opt_duration(ms: Option<i64>) -> String {
-    ms.map_or_else(|| "n/a".to_owned(), duration)
+fn opt_duration(ms: Option<i64>) -> Cow<'static, str> {
+    match ms {
+        Some(ms) => Cow::Owned(duration(ms)),
+        None => Cow::Borrowed("n/a"),
+    }
 }
 
-fn instant(ms: i64) -> String {
+fn instant(ms: i64) -> Cow<'static, str> {
     let out = match DateTime::from_timestamp_millis(ms) {
-        Some(t) => t.to_rfc3339_opts(SecondsFormat::Secs, true),
-        None => "n/a".to_owned(),
+        Some(t) => Cow::Owned(t.to_rfc3339_opts(SecondsFormat::Secs, true)),
+        None => Cow::Borrowed("n/a"),
     };
     assert!(!out.is_empty());
     out
@@ -46,17 +51,15 @@ fn kind_name(kind: PhaseKind) -> &'static str {
 }
 
 fn runs_block(runs: &RunFlow) -> String {
-    let success = runs.success_rate.map_or_else(
-        || "n/a".to_owned(),
-        |rate| {
-            format!(
-                "{} ({} of {} finished)",
-                percent(rate),
-                runs.complete,
-                runs.started.saturating_sub(runs.running)
-            )
-        },
-    );
+    let success = match runs.success_rate {
+        Some(rate) => Cow::Owned(format!(
+            "{} ({} of {} finished)",
+            percent(rate),
+            runs.complete,
+            runs.started.saturating_sub(runs.running)
+        )),
+        None => Cow::Borrowed("n/a"),
+    };
     let out = format!(
         "{:<13}{} started: {} complete, {} error, {} interrupted, {} unknown, {} running\n{:<13}{}\n",
         "runs",
@@ -98,21 +101,19 @@ fn board_block(board: &BoardFlow) -> String {
         opt_duration(board.flow_time_p85_ms),
         board.flow_time_count
     ));
-    let efficiency = board.efficiency.map_or_else(
-        || "n/a".to_owned(),
-        |e| {
-            format!(
-                "{} of flow time in runs  (n={})",
-                percent(e),
-                board.efficiency_count
-            )
-        },
-    );
+    let efficiency = match board.efficiency {
+        Some(efficiency) => Cow::Owned(format!(
+            "{} of flow time in runs  (n={})",
+            percent(efficiency),
+            board.efficiency_count
+        )),
+        None => Cow::Borrowed("n/a"),
+    };
     out.push_str(&format!("{:<13}{}\n", "efficiency", efficiency));
-    let constraint = board
-        .constraint
-        .as_deref()
-        .map_or_else(|| "n/a".to_owned(), |c| format!("{c} (most time in flow)"));
+    let constraint = match board.constraint.as_deref() {
+        Some(constraint) => Cow::Owned(format!("{constraint} (most time in flow)")),
+        None => Cow::Borrowed("n/a"),
+    };
     out.push_str(&format!("{:<13}{}\n", "constraint", constraint));
     out.push('\n');
     let width = match board

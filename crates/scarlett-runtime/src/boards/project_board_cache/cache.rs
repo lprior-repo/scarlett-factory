@@ -122,11 +122,17 @@ impl Inner {
                 .map(|code| Rc::clone(&code.board))
                 .collect(),
         )?;
-        let console: Rc<dyn Console> = options.console.unwrap_or_else(|| Rc::new(StderrConsole));
-        let warn: Warn = options.warn.unwrap_or_else(|| {
-            let console = Rc::clone(&console);
-            Rc::new(move |message: &str| console.warn(&format!("[factory] {message}")))
-        });
+        let console: Rc<dyn Console> = match options.console {
+            Some(console) => console,
+            None => Rc::new(StderrConsole),
+        };
+        let warn: Warn = match options.warn {
+            Some(warn) => warn,
+            None => {
+                let console = Rc::clone(&console);
+                Rc::new(move |message: &str| console.warn(&format!("[factory] {message}")))
+            }
+        };
         let code_details = details_of(
             &options.code_boards,
             &options.code_skills,
@@ -147,8 +153,14 @@ impl Inner {
                 occupied_phases: options.occupied_phases,
                 code_skills: options.code_skills,
                 local_skills_root: options.local_skills_root,
-                recheck_ms: options.recheck_ms.unwrap_or(DEFAULT_RECHECK_MS),
-                now: options.now.unwrap_or_else(|| Rc::new(system_now_ms)),
+                recheck_ms: match options.recheck_ms {
+                    Some(recheck_ms) => recheck_ms,
+                    None => DEFAULT_RECHECK_MS,
+                },
+                now: match options.now {
+                    Some(now) => now,
+                    None => Rc::new(system_now_ms),
+                },
                 warn,
                 console,
             },
@@ -163,12 +175,10 @@ impl Inner {
     }
 
     pub(super) fn generation(&self, key: &str) -> u64 {
-        self.state
-            .borrow()
-            .generations
-            .get(key)
-            .copied()
-            .unwrap_or(0)
+        match self.state.borrow().generations.get(key) {
+            Some(generation) => *generation,
+            None => 0,
+        }
     }
 
     pub(super) fn warn_once(&self, key: String, message: &str, debug: bool) {
@@ -257,7 +267,10 @@ impl Inner {
             state.next_flight += 1;
             (
                 state.next_flight,
-                state.generations.get(&key).copied().unwrap_or(0),
+                match state.generations.get(&key) {
+                    Some(generation) => *generation,
+                    None => 0,
+                },
             )
         };
         let inner = Rc::clone(self);
@@ -321,12 +334,12 @@ impl Inner {
             skills_revision = UNREAD_SKILLS_REVISION;
         }
         let none = HashSet::new();
-        let boards = Rc::new(self.compile(
-            scope,
-            &snapshot.boards,
-            review_in_use,
-            project_skills.as_ref().unwrap_or(&none),
-        )?);
+        let project_skills = match project_skills.as_ref() {
+            Some(skills) => skills,
+            None => &none,
+        };
+        let boards =
+            Rc::new(self.compile(scope, &snapshot.boards, review_in_use, project_skills)?);
         if self.generation(key) == generation {
             let entry = Entry {
                 boards: Rc::clone(&boards),
@@ -357,10 +370,10 @@ impl Inner {
     async fn project_skills_revision(&self, scope: &Scope) -> i64 {
         let revision = match &self.cfg.project_skills {
             None => 0,
-            Some(skills) => skills
-                .revision(scope.clone())
-                .await
-                .unwrap_or(UNREAD_SKILLS_REVISION),
+            Some(skills) => match skills.revision(scope.clone()).await {
+                Ok(revision) => revision,
+                Err(_) => UNREAD_SKILLS_REVISION,
+            },
         };
         YieldNow::default().await;
         revision
@@ -580,7 +593,10 @@ impl ProjectBoardCache {
     pub fn invalidate(&self, scope: &Scope) {
         let key = scope.key();
         let mut state = self.inner.state.borrow_mut();
-        let next = state.generations.get(&key).copied().unwrap_or(0) + 1;
+        let next = match state.generations.get(&key) {
+            Some(generation) => *generation + 1,
+            None => 1,
+        };
         state.generations.insert(key.clone(), next);
         state.loading.remove(&key);
         state.entries.remove(&key);

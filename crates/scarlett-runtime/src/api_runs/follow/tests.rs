@@ -9,10 +9,41 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::super::{FailureReason, RunStatus};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
 use super::{
-    EventSource, EventSubscription, FollowConfig, FollowEnd, FollowFrom, ItemBody, SourceError,
-    StreamItem, StreamPage, StreamPageRequest, follow, read_page,
+    EventSource, EventSubscription, FollowConfig, FollowEnd, FollowFrom, GuardError, ItemBody,
+    SourceError, StreamGuard, StreamItem, StreamPage, StreamPageRequest, follow, follow_guarded,
+    read_page,
 };
+
+struct Guard {
+    allowed: Arc<AtomicBool>,
+    checks: Arc<AtomicUsize>,
+}
+
+impl StreamGuard for Guard {
+    fn check(&self) -> Pin<Box<dyn Future<Output = Result<(), GuardError>> + Send + '_>> {
+        Box::pin(async move {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            if self.allowed.load(Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err(GuardError::Revoked)
+            }
+        })
+    }
+}
+
+fn guard(allowed: bool) -> (Arc<AtomicBool>, Arc<AtomicUsize>, Box<dyn StreamGuard>) {
+    let flag = Arc::new(AtomicBool::new(allowed));
+    let checks = Arc::new(AtomicUsize::new(0));
+    let guard = Guard {
+        allowed: Arc::clone(&flag),
+        checks: Arc::clone(&checks),
+    };
+    (flag, checks, Box::new(guard))
+}
 
 #[derive(Clone)]
 struct Memory {
@@ -376,6 +407,72 @@ async fn head_starts_after_committed_history_without_duplicates() {
         .map(|item| item.seq)
         .collect::<Vec<_>>();
     assert_eq!(seqs, vec![5, 6]);
+}
+
+#[tokio::test]
+async fn revoked_access_stops_the_stream_with_a_non_retryable_end() {
+    let source = Memory::new(run());
+    source.running();
+    source.records(2);
+    let (allowed, checks, guard) = guard(true);
+    let mut following = follow_guarded(
+        source.clone(),
+        run(),
+        FollowFrom::After(0),
+        config(),
+        Some(guard),
+    )
+    .await
+    .unwrap();
+    assert_eq!(next(&mut following).await.unwrap().seq, 1);
+    allowed.store(false, Ordering::SeqCst);
+    source.inner.wake.notify_waiters();
+    assert_eq!(
+        following.next().await,
+        Err(FollowEnd::Access(GuardError::Revoked))
+    );
+    assert!(!FollowEnd::Access(GuardError::Revoked).retryable());
+    assert!(FollowEnd::Access(GuardError::Unavailable).retryable());
+    assert!(checks.load(Ordering::SeqCst) >= 2);
+}
+
+#[tokio::test]
+async fn authorized_access_keeps_delivering_while_the_guard_allows_it() {
+    let source = Memory::new(run());
+    source.running();
+    let (_, _, guard) = guard(true);
+    let mut following = follow_guarded(
+        source.clone(),
+        run(),
+        FollowFrom::After(0),
+        config(),
+        Some(guard),
+    )
+    .await
+    .unwrap();
+    assert_eq!(next(&mut following).await.unwrap().seq, 1);
+    source.records(2);
+    let seqs = collect(&mut following, 2)
+        .await
+        .unwrap()
+        .iter()
+        .map(|item| item.seq)
+        .collect::<Vec<_>>();
+    assert_eq!(seqs, vec![2, 3]);
+}
+
+#[tokio::test]
+async fn finished_run_attached_from_the_head_closes_without_an_error() {
+    let source = Memory::new(run());
+    source.running();
+    source.records(2);
+    source.push(ItemBody::Lifecycle {
+        status: RunStatus::Succeeded,
+    });
+    let mut following = follow(source, run(), FollowFrom::Head, config())
+        .await
+        .unwrap();
+    assert_eq!(following.next().await.unwrap(), None);
 }
 
 #[allow(dead_code)]

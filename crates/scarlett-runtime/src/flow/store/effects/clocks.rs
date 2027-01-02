@@ -192,7 +192,10 @@ async fn delete_due(
             && fired.runs.len() == fired.attempts.len()
             && fired.runs.len() == fired.kinds.len()
     );
-    let bound = i64::try_from(fired.runs.len()).unwrap_or(i64::MAX);
+    let bound = match i64::try_from(fired.runs.len()) {
+        Ok(bound) => bound,
+        Err(_) => i64::MAX,
+    };
     let row = sqlx::query(
         "WITH expected AS (
              SELECT * FROM unnest($1::uuid[],$2::int[],$3::bigint[],$4::int[],$5::text[])
@@ -249,8 +252,14 @@ async fn delete_opposite(
     .bind(&fired.kinds)
     .execute(&mut **tx)
     .await?;
-    let affected = i64::try_from(outcome.rows_affected()).unwrap_or(i64::MAX);
-    let limit = i64::try_from(control_len).unwrap_or(i64::MAX);
+    let affected = match i64::try_from(outcome.rows_affected()) {
+        Ok(affected) => affected,
+        Err(_) => i64::MAX,
+    };
+    let limit = match i64::try_from(control_len) {
+        Ok(limit) => limit,
+        Err(_) => i64::MAX,
+    };
     assert!(affected <= limit);
     Ok(())
 }
@@ -282,8 +291,14 @@ async fn drop_controlled(
     .bind(&fired.control_attempts)
     .execute(&mut **tx)
     .await?;
-    let affected = i64::try_from(outcome.rows_affected()).unwrap_or(i64::MAX);
-    let limit = i64::try_from(control_len).unwrap_or(i64::MAX);
+    let affected = match i64::try_from(outcome.rows_affected()) {
+        Ok(affected) => affected,
+        Err(_) => i64::MAX,
+    };
+    let limit = match i64::try_from(control_len) {
+        Ok(limit) => limit,
+        Err(_) => i64::MAX,
+    };
     assert!(affected <= limit);
     Ok(())
 }
@@ -301,7 +316,10 @@ async fn check_control(
     );
     assert!(steps.runs.len() == steps.executions.len());
     let control_len = timers.control_runs.len();
-    let bound = i64::try_from(control_len).unwrap_or(i64::MAX);
+    let bound = match i64::try_from(control_len) {
+        Ok(bound) => bound,
+        Err(_) => i64::MAX,
+    };
     let rows = sqlx::query(
         "SELECT s.state
          FROM flow.step s

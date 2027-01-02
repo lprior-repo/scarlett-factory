@@ -719,8 +719,8 @@ pub fn now_millis() -> i64 {
 
 pub fn run_duration_at(run: &Run, now_ms: i64) -> Option<u64> {
     if run.terminal() {
-        if let Some(timing) = &run.timing {
-            return timing.wall_time_ms;
+        if let Some(wall_time_ms) = run.timing.as_ref().and_then(|timing| timing.wall_time_ms) {
+            return Some(wall_time_ms);
         }
         let start = run
             .timestamps
@@ -776,6 +776,10 @@ pub fn optional_number(value: Option<u64>) -> String {
 
 pub fn optional_duration(value: Option<u64>) -> String {
     value.map_or_else(|| "unknown".to_owned(), duration)
+}
+
+pub fn timing_duration(milliseconds: Option<u64>) -> String {
+    milliseconds.map_or_else(|| "—".to_owned(), duration)
 }
 
 pub fn tokens(usage: &Usage) -> String {
@@ -915,8 +919,15 @@ mod tests {
             run_duration_at(&run("failed", true), 9_000_000),
             Some(60_000)
         );
+        let running = run("running", false);
+        let started_at = running
+            .timestamps
+            .started_at
+            .as_deref()
+            .and_then(timestamp_millis)
+            .unwrap_or_default();
         assert_eq!(
-            run_duration_at(&run("running", false), 90_000),
+            run_duration_at(&running, started_at + 90_000),
             Some(90_000)
         );
         let mut timed = run("dead", true);
@@ -960,6 +971,38 @@ mod tests {
         assert_eq!(timing.tool_time_ms, None);
         assert_eq!(timing.active_time_ms, None);
         assert_eq!(optional_duration(timing.wall_time_ms), "unknown");
+    }
+
+    #[test]
+    fn null_timing_fields_decode_as_unavailable() {
+        let usage: RunUsage = serde_json::from_value(json!({
+            "stages": [{
+                "stage": {"id": "queued", "name": "Queued"},
+                "timing": {
+                    "wall_time_ms": null,
+                    "inference_time_ms": null,
+                    "tool_time_ms": null,
+                    "active_time_ms": null
+                }
+            }],
+            "totals": {"timing": {"wall_time_ms": null}},
+            "by_model": []
+        }))
+        .unwrap();
+        assert_eq!(usage.totals.timing.wall_time_ms, None);
+        assert_eq!(usage.stages[0].timing.inference_time_ms, None);
+        assert_eq!(usage.stages[0].timing.tool_time_ms, None);
+        assert_eq!(usage.stages[0].timing.active_time_ms, None);
+        assert_eq!(timing_duration(usage.totals.timing.wall_time_ms), "—");
+        assert_eq!(timing_duration(Some(1_500)), "1s");
+
+        let queued: Run = serde_json::from_value(json!({
+            "id": "run",
+            "lifecycle": {"status": {"kind": "queued"}},
+            "timing": {"wall_time_ms": null, "inference_time_ms": null}
+        }))
+        .unwrap();
+        assert_eq!(queued.timing.unwrap().wall_time_ms, None);
     }
 
     #[test]

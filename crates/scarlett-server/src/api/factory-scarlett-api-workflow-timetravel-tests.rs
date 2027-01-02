@@ -17,6 +17,7 @@ const TASK: &str = "processor:task-state";
 const GOAL: &str = "processor:goal-state";
 const CYBER: &str = "processor:cyber-refusal-handler";
 const REPLY: &str = "processor:factory-reply-credential";
+const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
 
 async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
@@ -24,6 +25,12 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
     Ok((db, pool, crate::units::test_app(storage)))
 }
 
@@ -38,6 +45,7 @@ async fn request(
         .uri(path)
         .header("host", "localhost")
         .header("origin", "http://localhost")
+        .header("x-scarlett-project", PROJECT)
         .header("content-type", "application/json")
         .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))?;
     let response = router.clone().oneshot(request).await?;

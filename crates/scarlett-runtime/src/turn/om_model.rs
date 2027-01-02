@@ -5,7 +5,10 @@ pub const FALLBACK_OM_MODEL_ID: &str = "google/gemini-3.5-flash";
 const CUSTOM_PROVIDER_PREFIX: &str = "scarlettcode/";
 
 pub fn default_om_model_id(env_value: Option<&str>) -> String {
-    env_value.unwrap_or(FALLBACK_OM_MODEL_ID).to_owned()
+    match env_value {
+        Some(value) => value.to_owned(),
+        None => FALLBACK_OM_MODEL_ID.to_owned(),
+    }
 }
 
 fn auto_model_for_provider<'a>(provider: &str, google_model: &'a str) -> Option<&'a str> {
@@ -27,7 +30,10 @@ pub fn resolve_auto_model_id(
         return Some(google_model.to_owned());
     }
     let main = main_model_id.filter(|id| !id.is_empty())?;
-    let provider = main.split('/').next().unwrap_or("");
+    let provider = match main.split('/').next() {
+        Some(provider) => provider,
+        None => "",
+    };
     match auto_model_for_provider(provider, google_model) {
         Some(pick) => Some(pick.to_owned()),
         None => Some(main.to_owned()),
@@ -35,9 +41,10 @@ pub fn resolve_auto_model_id(
 }
 
 pub fn to_memory_model_id(model_id: &str) -> &str {
-    model_id
-        .strip_prefix(CUSTOM_PROVIDER_PREFIX)
-        .unwrap_or(model_id)
+    match model_id.strip_prefix(CUSTOM_PROVIDER_PREFIX) {
+        Some(stripped) => stripped,
+        None => model_id,
+    }
 }
 
 pub fn resolve_auto_om_model_id(
@@ -47,8 +54,10 @@ pub fn resolve_auto_om_model_id(
 ) -> String {
     let current = current_model_id.filter(|id| !id.is_empty());
     let Some(current) = current else {
-        return resolve_auto_model_id(None, default_om, can_use_provider)
-            .unwrap_or_else(|| default_om.to_owned());
+        return match resolve_auto_model_id(None, default_om, can_use_provider) {
+            Some(model_id) => model_id,
+            None => default_om.to_owned(),
+        };
     };
     let memory_id = to_memory_model_id(current);
     match resolve_auto_model_id(Some(memory_id), default_om, can_use_provider) {
@@ -214,16 +223,14 @@ fn route_memory_outcome(input: &OmRoleInput<'_>) -> RouteMemoryOutcome {
 const OPENAI_PREFIX: &str = "openai/";
 
 pub fn remap_openai_model_for_codex_oauth(model_id: &str) -> String {
-    let Some(openai_id) = model_id.strip_prefix(OPENAI_PREFIX) else {
-        return model_id.to_owned();
-    };
-    if openai_id.contains("-codex") {
-        return model_id.to_owned();
+    let remapped = model_id
+        .strip_prefix(OPENAI_PREFIX)
+        .filter(|openai_id| !openai_id.contains("-codex"))
+        .and_then(codex_model_remap);
+    match remapped {
+        Some(codex_id) => format!("{OPENAI_PREFIX}{codex_id}"),
+        None => model_id.to_owned(),
     }
-    let Some(codex_id) = codex_model_remap(openai_id) else {
-        return model_id.to_owned();
-    };
-    format!("{OPENAI_PREFIX}{codex_id}")
 }
 
 fn codex_model_remap(openai_model_id: &str) -> Option<&'static str> {

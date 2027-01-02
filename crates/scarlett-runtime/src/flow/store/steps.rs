@@ -9,6 +9,146 @@ use super::types::{Repeat, StepClaim, StepKey, validate_json};
 
 const MAX_TTL_MS: i64 = 30_000;
 
+/// Maximum steer commands drained from `flow.run_signal` per maintain tick.
+pub const MAX_PENDING_STEER: i64 = 64;
+const MAX_DEDUPE_KEY: usize = 128;
+
+/// One unacknowledged steer command addressed at the exact claimed attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSteer {
+    pub command_id: Uuid,
+    pub dedupe_key: String,
+    pub node: String,
+    pub text: String,
+}
+
+fn steer_claim_valid(claim: &StepClaim) -> bool {
+    claim.claim_no >= 1
+        && !claim.owner.is_empty()
+        && claim.key.execution >= 0
+        && claim.key.attempt >= 0
+}
+
+fn steer_dedupe_valid(dedupe_key: &str) -> bool {
+    !dedupe_key.is_empty()
+        && dedupe_key.len() <= MAX_DEDUPE_KEY
+        && dedupe_key.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+fn steer_text_valid(text: &str) -> bool {
+    !text.is_empty() && text.len() <= super::types::MAX_PAYLOAD
+}
+
+fn steer_params(claim: &StepClaim) -> Result<(), sqlx::Error> {
+    if !steer_claim_valid(claim) {
+        return Err(sqlx::Error::Protocol(
+            "invalid steer claim identity".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pending steer commands for exactly `(key, claim_no)` of this claim.
+///
+/// The claim identity fence is part of the query, so a worker holding a stale
+/// claim never observes a steer addressed at a newer attempt.
+pub async fn pending_steer(
+    pool: &PgPool,
+    claim: &StepClaim,
+    limit: i64,
+) -> Result<Vec<PendingSteer>, sqlx::Error> {
+    steer_params(claim)?;
+    let bounded = limit.clamp(1, MAX_PENDING_STEER);
+    let rows = sqlx::query(
+        "SELECT command_id,dedupe_key,stage,text FROM flow.run_signal
+         WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND claim_no=$5
+           AND kind='steer' AND acked_at IS NULL AND outcome IS NULL
+         ORDER BY requested_at,command_id LIMIT $6",
+    )
+    .bind(claim.key.run_id)
+    .bind(claim.key.execution)
+    .bind(claim.key.firing)
+    .bind(claim.key.attempt)
+    .bind(claim.claim_no)
+    .bind(bounded)
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(PendingSteer {
+                command_id: row.try_get("command_id")?,
+                dedupe_key: row.try_get("dedupe_key")?,
+                node: row.try_get::<Option<String>, _>("stage")?.unwrap_or_default(),
+                text: row.try_get::<Option<String>, _>("text")?.unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// Locks one pending steer row inside the caller's transaction.
+///
+/// Re-checks the full claim identity so a row can never be applied or
+/// acknowledged by a claimant other than the one it was addressed to.
+pub async fn lock_pending_steer(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StepClaim,
+    pending: &PendingSteer,
+) -> Result<bool, sqlx::Error> {
+    steer_params(claim)?;
+    if !steer_dedupe_valid(&pending.dedupe_key)
+        || pending.node.is_empty()
+        || pending.node.len() > 64
+        || !pending.node.is_ascii()
+        || !steer_text_valid(&pending.text)
+    {
+        return Err(sqlx::Error::Protocol(
+            "invalid steer delivery parameters".into(),
+        ));
+    }
+    let row = sqlx::query(
+        "SELECT 1 FROM flow.run_signal
+         WHERE command_id=$1 AND run_id=$2 AND execution=$3 AND firing=$4 AND attempt=$5
+           AND claim_no=$6 AND kind='steer' AND acked_at IS NULL AND outcome IS NULL
+         FOR UPDATE",
+    )
+    .bind(pending.command_id)
+    .bind(claim.key.run_id)
+    .bind(claim.key.execution)
+    .bind(claim.key.firing)
+    .bind(claim.key.attempt)
+    .bind(claim.claim_no)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row.is_some())
+}
+
+/// Acknowledges a steer row inside the caller's transaction.
+///
+/// Must be called in the same transaction as the session delivery so the
+/// applied effect and the acknowledgement commit or roll back together.
+pub async fn ack_steer(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StepClaim,
+    command_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    steer_params(claim)?;
+    let result = sqlx::query(
+        "UPDATE flow.run_signal
+         SET acked_at=clock_timestamp()
+         WHERE command_id=$1 AND run_id=$2 AND execution=$3 AND firing=$4 AND attempt=$5
+           AND claim_no=$6 AND kind='steer' AND acked_at IS NULL",
+    )
+    .bind(command_id)
+    .bind(claim.key.run_id)
+    .bind(claim.key.execution)
+    .bind(claim.key.firing)
+    .bind(claim.key.attempt)
+    .bind(claim.claim_no)
+    .execute(&mut **tx)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
 fn claim_params_valid(machine: &str, owner: &str, ttl_ms: i64) -> bool {
     assert!(MAX_TTL_MS > 0);
     assert!(MAX_TTL_MS < i64::MAX);
@@ -59,6 +199,9 @@ pub(crate) async fn claim_for(
             }
             continue;
         };
+        // A claimant that died after the producer accepted a steer would
+        // otherwise strand it: every drain is fenced on one exact claim_no.
+        adopt_unresolved_steer(&mut tx, &row, claim_no).await?;
         let result = build_claim(row, claim_no, owner)?;
         tx.commit().await?;
         return Ok(Some((result, left)));
@@ -88,6 +231,7 @@ async fn fetch_candidate(
            AND ($3::integer IS NULL OR r.engine_version=$3)
            AND (s.queue <> 'local_lease' OR s.local_lease IS NULL)
            AND s.state='queued' AND s.machine=$2
+           AND NOT EXISTS (SELECT 1 FROM flow.hold p WHERE p.run_id=s.run_id)
            AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=s.run_id AND t.execution=s.execution AND t.firing=s.firing AND t.attempt=s.attempt AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= statement_timestamp())
          ORDER BY s.created_at,s.run_id,s.execution,s.firing,s.attempt
          LIMIT 1 FOR UPDATE OF s SKIP LOCKED",
@@ -134,6 +278,39 @@ async fn update_claimed(
         .fetch_optional(&mut **tx)
         .await?;
     Ok(left.map(|ms| ms.map(|ms| Duration::from_millis(u64::try_from(ms).unwrap_or(0)))))
+}
+
+/// Re-addresses steers a previous claimant left unresolved to this claim.
+///
+/// The producer only records a row for a claim generation it observed running,
+/// and `claim_no` increases monotonically, so an unresolved row naming a lower
+/// generation can never still be drained by its original claimant: that
+/// claimant lost the fence and every read, lock and acknowledgement below is
+/// fenced on the exact `(key, claim_no)`. Adopting it here is what keeps an
+/// accepted steer from being lost when a worker dies between recording and
+/// delivery. Rows naming a higher generation are left untouched.
+///
+/// This runs inside the claim transaction while the step row is locked, so the
+/// new claim generation and the re-addressing commit or roll back together.
+async fn adopt_unresolved_steer(
+    tx: &mut Transaction<'_, Postgres>,
+    row: &sqlx::postgres::PgRow,
+    claim_no: i64,
+) -> Result<bool, sqlx::Error> {
+    assert!(claim_no >= 1);
+    let result = sqlx::query(
+        "UPDATE flow.run_signal SET claim_no=$5
+         WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4
+           AND claim_no<$5 AND kind='steer' AND outcome IS NULL AND acked_at IS NULL",
+    )
+    .bind(row.try_get::<Uuid, _>("run_id")?)
+    .bind(row.try_get::<i32, _>("execution")?)
+    .bind(row.try_get::<i64, _>("firing")?)
+    .bind(row.try_get::<i32, _>("attempt")?)
+    .bind(claim_no)
+    .execute(&mut **tx)
+    .await?;
+    Ok(result.rows_affected() > 0)
 }
 
 fn build_claim(
@@ -239,6 +416,18 @@ async fn renew_update(
     Ok(row)
 }
 
+async fn lock_run_before_step(
+    tx: &mut Transaction<'_, Postgres>,
+    run: Uuid,
+) -> Result<(), sqlx::Error> {
+    assert!(run != Uuid::nil());
+    sqlx::query("SELECT 1 FROM flow.run WHERE run_id = $1 FOR NO KEY UPDATE")
+        .bind(run)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bool, sqlx::Error> {
     validate_json(body, super::types::MAX_PAYLOAD)?;
     assert!(body.len() > 0);
@@ -247,6 +436,7 @@ pub async fn complete(pool: &PgPool, claim: &StepClaim, body: &str) -> Result<bo
     }
     assert!(claim.claim_no >= 1);
     let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
+    lock_run_before_step(&mut tx, claim.key.run_id).await?;
     let locked = lock_complete(&mut tx, claim).await?;
     let Some(locked) = locked else {
         tx.rollback().await?;
@@ -385,6 +575,62 @@ async fn delete_timers(
     Ok(())
 }
 
+/// Resolves steers still pending for an attempt that is no longer running.
+///
+/// Cancellation and completion close the attempt without delivering every
+/// accepted steer, so each leftover row is recorded as `stale` with its
+/// acknowledgement. The row keeps its original claim fence: this records that
+/// the command was never delivered, it does not deliver it late. A steer that
+/// was already applied to a session turn is untouched.
+///
+/// The run lock serializes this sweep with `request_signal_in`: a producer
+/// cannot observe a running attempt, lose the terminal transition, then insert
+/// an unresolved row after this sweep has passed.
+pub async fn ack_finished_steer(pool: &PgPool, key: StepKey) -> Result<(), sqlx::Error> {
+    if key.run_id.is_nil() || key.execution < 0 || key.firing < 1 || key.attempt < 0 {
+        return Err(sqlx::Error::Protocol(
+            "invalid finished steer identity".into(),
+        ));
+    }
+    let mut tx = pool.begin().await?;
+    // request_signal_in takes this lock before checking the live attempt and
+    // inserting. Taking it here too prevents a producer from committing a new
+    // pending row immediately after this sweep has observed the terminal step.
+    let locked = sqlx::query_scalar::<_, i32>(
+        "SELECT execution FROM flow.run
+         WHERE run_id=$1 AND engine_version=$2 FOR NO KEY UPDATE",
+    )
+    .bind(key.run_id)
+    .bind(crate::flow::owner::ENGINE_VERSION)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if locked != Some(key.execution) {
+        tx.rollback().await?;
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE flow.run_signal r
+         SET outcome='stale', applied_at=clock_timestamp(), acked_at=clock_timestamp()
+         WHERE r.run_id=$1 AND r.execution=$2 AND r.firing=$3 AND r.attempt=$4
+           AND r.kind='steer' AND r.outcome IS NULL AND r.acked_at IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM flow.step s
+               WHERE s.run_id=r.run_id AND s.execution=r.execution
+                 AND s.firing=r.firing AND s.attempt=r.attempt AND s.state='running'
+           )",
+    )
+    .bind(key.run_id)
+    .bind(key.execution)
+    .bind(key.firing)
+    .bind(key.attempt)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Steer never enters the cancel/kill `signal` column; it is drained through
+/// [`pending_steer`] instead, so `renew` keeps its existing contract.
 pub async fn acknowledge_cancel(pool: &PgPool, claim: &StepClaim) -> Result<bool, sqlx::Error> {
     acknowledge_signal(pool, claim, "cancel", "cancelled").await
 }
@@ -406,6 +652,7 @@ async fn acknowledge_signal(
     }
     assert!(claim.claim_no >= 1);
     let mut tx = pool.begin().await?;
+    lock_run_before_step(&mut tx, claim.key.run_id).await?;
     let locked = lock_signal(&mut tx, claim).await?;
     let Some(locked) = locked else {
         tx.rollback().await?;

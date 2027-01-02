@@ -112,7 +112,7 @@ impl ProjectRun {
             format!("/{}", encode(suffix))
         };
         format!(
-            "/factories/{}/runs/{}{suffix}",
+            "/dioxus/factories/{}/runs/{}{suffix}",
             encode(project_id),
             encode(&self.run_id)
         )
@@ -543,7 +543,7 @@ mod tests {
         );
         assert_eq!(
             run.web_path("factory / one", "logs"),
-            "/factories/factory%20%2F%20one/runs/run%2F1/logs"
+            "/dioxus/factories/factory%20%2F%20one/runs/run%2F1/logs"
         );
     }
 

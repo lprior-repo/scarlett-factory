@@ -3,7 +3,8 @@ use super::super::{
     Request, body_json, error_parts, invalid_body, invalid_query_parts, missing_query_issue,
     ok_parts,
 };
-use super::{HeaderMap, ProjectReads, RequestAuth, StatusCode, native_json, not_configured};
+use super::{ProjectReads, RequestAuth, StatusCode, native_json};
+use axum::http::HeaderMap;
 use base64::Engine as _;
 use rustix::io::Errno;
 use scarlett_runtime::session_runtime::workspace_fs::{
@@ -288,10 +289,13 @@ async fn mutation(
     parts: &axum::http::request::Parts,
     operation: impl FnOnce(WorkspaceWriter<'_>) -> Result<Value, FsError> + Send + 'static,
 ) -> axum::response::Response {
-    let Some(entry) = storage.sessions.registered_workspace(id) else {
+    let Some(scope) = auth.workspace_scope() else {
         return missing_workspace(parts, false);
     };
-    match registrations::read_entry(storage, auth, entry.clone(), |_| ()).await {
+    let Some(entry) = storage.sessions.registered_workspace(id, &scope) else {
+        return missing_workspace(parts, false);
+    };
+    match registrations::read_entry(storage, &scope, entry.clone(), |_| ()).await {
         Ok(Some(())) => {}
         Ok(None) => return missing_workspace(parts, false),
         Err(cause) => return registrations::unavailable(&parts.headers, cause),
@@ -304,13 +308,7 @@ async fn mutation(
         );
     }
     match entry
-        .run_mutation(
-            &storage.pool,
-            storage.integrations,
-            &auth.org_id,
-            &auth.user_id,
-            operation,
-        )
+        .run_mutation(&storage.pool, storage.integrations, &scope, operation)
         .await
     {
         Ok(Some(Ok(body))) => ok_parts(body, parts),
@@ -491,18 +489,11 @@ async fn index(
             "Workspace does not have search configured",
         );
     }
-    let outcome = registrations::read(storage, auth, id, move |checkout| {
-        checkout
-            .index_document(raw.clone(), content)
-            .map(|()| raw.clone())
+    mutation(storage, auth, id, &parts, move |writer| {
+        writer.checkout().index_document(raw.clone(), content)?;
+        Ok(json!({"success":true,"path":raw}))
     })
-    .await;
-    match outcome {
-        Ok(Some(Ok(raw))) => ok_parts(json!({"success":true,"path":raw}), &parts),
-        Ok(Some(Err(cause))) => failure(cause, "", &parts.headers),
-        Ok(None) => missing_workspace(&parts, true),
-        Err(cause) => registrations::unavailable(&parts.headers, cause),
-    }
+    .await
 }
 
 pub(in super::super) async fn detail(
@@ -511,13 +502,24 @@ pub(in super::super) async fn detail(
     id: &str,
     headers: &HeaderMap,
 ) -> axum::response::Response {
-    let Some(entry) = storage.sessions.registered_workspace(id) else {
-        return not_configured(headers);
+    let Some(scope) = auth.workspace_scope() else {
+        return native_json(
+            StatusCode::OK,
+            json!({"isWorkspaceConfigured": false}),
+            headers,
+        );
+    };
+    let Some(entry) = storage.sessions.registered_workspace(id, &scope) else {
+        return native_json(
+            StatusCode::OK,
+            json!({"isWorkspaceConfigured": false}),
+            headers,
+        );
     };
     let read_only = !entry.can_write(&auth.user_id);
     match registrations::read_entry(
         storage,
-        auth,
+        &scope,
         entry,
         super::super::workspace_skills::configured,
     )
@@ -528,7 +530,11 @@ pub(in super::super) async fn detail(
             registrations::info(id, true, storage.bm25_search, skills, read_only),
             headers,
         ),
-        Ok(None) => not_configured(headers),
+        Ok(None) => native_json(
+            StatusCode::OK,
+            json!({"isWorkspaceConfigured": false}),
+            headers,
+        ),
         Err(cause) => registrations::unavailable(headers, cause),
     }
 }

@@ -216,7 +216,8 @@ async fn status(
     axum::Extension(storage): axum::Extension<super::ProjectReads>,
     request: Request,
 ) -> Response {
-    if let Err((status, error)) = super::observability_scope::resolve(&storage.pool, &request).await {
+    if let Err((status, error)) = super::observability_scope::resolve(&storage.pool, &request).await
+    {
         return native_json(status, error, request.headers());
     }
     native_json(StatusCode::OK, board.snapshot(), request.headers())

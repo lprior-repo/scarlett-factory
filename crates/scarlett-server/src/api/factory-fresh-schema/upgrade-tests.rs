@@ -306,6 +306,288 @@ async fn step_attempt_times_survive_the_production_upgrade_and_restart() -> Test
 }
 
 #[tokio::test]
+async fn knowledge_timeline_key_preserves_stored_timestamps() -> TestResult {
+    let mut server = Server::start().await?;
+    let mut db = server.database("knowledge_milliseconds").await?;
+    ensure_public_schema(&mut db).await?;
+    run(
+        &mut db,
+        "ALTER TABLE scarlett_knowledge_sequence_items DROP COLUMN occurred_at_ms;
+         ALTER TABLE scarlett_knowledge_sequence_items ADD COLUMN occurred_at_ms BIGINT GENERATED ALWAYS AS (
+             trunc(extract(epoch FROM (occurred_at AT TIME ZONE 'UTC')) * 1000)::bigint
+         ) STORED;
+         INSERT INTO scarlett_knowledge_pages
+             (org_id,project_id,instance_key,id,scope_id,is_scope,name)
+         VALUES ('org','project','main','channel','channel',FALSE,'Channel');
+         INSERT INTO scarlett_knowledge_sequences
+             (org_id,project_id,instance_key,page_id,order_by)
+         VALUES ('org','project','main','channel','timeline');
+         INSERT INTO scarlett_knowledge_sequence_items
+             (org_id,project_id,instance_key,id,sequence_id,external_id,occurred_at)
+         VALUES ('org','project','main','before','channel','before','1969-12-31T23:59:59.999600Z'),
+                ('org','project','main','after','channel','after','2026-01-01T00:00:00.000200Z');",
+    )
+    .await?;
+    let old_key: i64 = sqlx::query_scalar(
+        "SELECT occurred_at_ms FROM scarlett_knowledge_sequence_items
+         WHERE org_id='org' AND id='before'",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert_eq!(old_key, 0);
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    let expression: String = sqlx::query_scalar(
+        "SELECT pg_get_expr(d.adbin, d.adrelid)
+         FROM pg_attrdef d
+         JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+         WHERE d.adrelid = 'scarlett_knowledge_sequence_items'::regclass
+           AND a.attname = 'occurred_at_ms'",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert!(expression.contains("floor("), "{expression}");
+    let indexed: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.scarlett_knowledge_sequence_items_ms_idx') IS NOT NULL",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert!(indexed);
+    let rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT id, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US'), occurred_at_ms
+         FROM scarlett_knowledge_sequence_items WHERE org_id='org' ORDER BY id",
+    )
+    .fetch_all(&mut db)
+    .await?;
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "after".to_owned(),
+                "2026-01-01 00:00:00.000200".to_owned(),
+                1_767_225_600_000
+            ),
+            (
+                "before".to_owned(),
+                "1969-12-31 23:59:59.999600".to_owned(),
+                -1
+            ),
+        ]
+    );
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_project_backfill_uses_only_unambiguous_stored_bindings() -> TestResult {
+    let mut server = Server::start().await?;
+    let mut db = server.database("workflow_projects").await?;
+    run(&mut db, OLD_SCHEMA).await?;
+    run(
+        &mut db,
+        r#"ALTER TABLE factory_run_bindings ALTER COLUMN org_id DROP NOT NULL;
+           INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES
+           ('00000000-0000-4000-8000-000000000401', 'org-a', 'test', 'A', now(), now()),
+           ('00000000-0000-4000-8000-000000000402', 'org-a', 'test', 'B', now(), now()),
+           ('00000000-0000-4000-8000-000000000403', 'org-b', 'test', 'C', now(), now());
+           INSERT INTO factory_run_bindings
+               (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
+                session_id, branch, status, created_at)
+           VALUES
+               ('00000000-0000-4000-8000-000000000411', 'org-a', '00000000-0000-4000-8000-000000000401',
+                'work', 'work', 'proven-thread', 'proven-resource', 'session', 'main', 'active', now()),
+               ('00000000-0000-4000-8000-000000000412', 'org-a', '00000000-0000-4000-8000-000000000401',
+                'work', 'work', 'conflict-thread', 'conflict-resource', 'session', 'main', 'active', now()),
+               ('00000000-0000-4000-8000-000000000413', 'org-b', '00000000-0000-4000-8000-000000000403',
+                'work', 'work', 'conflict-thread', 'conflict-resource', 'session', 'main', 'active', now()),
+               ('00000000-0000-4000-8000-000000000414', 'org-a', '00000000-0000-4000-8000-000000000401',
+                'work', 'work', 'partial-thread', 'other-resource', 'session', 'main', 'active', now()),
+               ('00000000-0000-4000-8000-000000000415', NULL, '00000000-0000-4000-8000-000000000401',
+                'work', 'work', 'null-org-thread', 'null-org-resource', 'session', 'main', 'active', now());
+           INSERT INTO mastra_workflow_runs
+               (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
+                "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
+                "runToken", "createdAt", "updatedAt")
+           VALUES
+               ('flow', 'proven', 'proven-resource', 'proven-thread', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now()),
+               ('flow', 'conflict', 'conflict-resource', 'conflict-thread', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now()),
+               ('flow', 'partial', 'partial-resource', 'partial-thread', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now()),
+               ('flow', 'missing-resource', NULL, 'proven-thread', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now()),
+               ('flow', 'null-org', 'null-org-resource', 'null-org-thread', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now());
+           INSERT INTO mastra_workflow_snapshot
+               (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
+           VALUES ('flow', 'proven', 'proven-resource', '{}', now(), now());
+           INSERT INTO mastra_schedules
+               (id, target, cron, status, next_fire_at, created_at, updated_at)
+           VALUES
+               ('proven-schedule', '{\"type\":\"workflow\",\"workflowId\":\"processor\",\"threadId\":\"proven-thread\"}', '* * * * *', 'active', 1000, 0, 0),
+               ('orphan-schedule', '{\"type\":\"workflow\",\"workflowId\":\"processor\"}', '* * * * *', 'active', 2000, 0, 0)"#,
+    )
+    .await?;
+    ensure_public_schema(&mut db).await?;
+    let projects: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT run_id, project_id FROM scarlett_workflow_runs ORDER BY run_id")
+            .fetch_all(&mut db)
+            .await?;
+    assert_eq!(
+        projects,
+        [
+            ("conflict".to_owned(), None),
+            (
+                "missing-resource".to_owned(),
+                Some("00000000-0000-4000-8000-000000000401".to_owned())
+            ),
+            ("null-org".to_owned(), None),
+            ("partial".to_owned(), None),
+            (
+                "proven".to_owned(),
+                Some("00000000-0000-4000-8000-000000000401".to_owned())
+            ),
+        ]
+    );
+    let snapshot: Option<String> = sqlx::query_scalar(
+        "SELECT project_id FROM scarlett_workflow_snapshot WHERE run_id = 'proven'",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    assert_eq!(
+        snapshot.as_deref(),
+        Some("00000000-0000-4000-8000-000000000401")
+    );
+    let schedules: Vec<(String, Option<String>, String, i64, bool)> = sqlx::query_as(
+        "SELECT id, target ->> 'projectId', status, next_fire_at, \
+                metadata ->> 'scarlettLegacyProjectError' IS NOT NULL \
+         FROM scarlett_schedules ORDER BY id",
+    )
+    .fetch_all(&mut db)
+    .await?;
+    assert_eq!(
+        schedules,
+        [
+            (
+                "orphan-schedule".to_owned(),
+                None,
+                "paused".to_owned(),
+                62000,
+                true
+            ),
+            (
+                "proven-schedule".to_owned(),
+                Some("00000000-0000-4000-8000-000000000401".to_owned()),
+                "active".to_owned(),
+                1000,
+                false
+            ),
+        ]
+    );
+    run(
+        &mut db,
+        "UPDATE scarlett_workflow_runs SET project_id = 'preserved' WHERE run_id = 'partial'",
+    )
+    .await?;
+    let before: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT run_id, project_id FROM scarlett_workflow_runs ORDER BY run_id")
+            .fetch_all(&mut db)
+            .await?;
+    ensure_public_schema(&mut db).await?;
+    let after: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT run_id, project_id FROM scarlett_workflow_runs ORDER BY run_id")
+            .fetch_all(&mut db)
+            .await?;
+    assert_eq!(after, before);
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_project_backfill_uses_the_only_database_project() -> TestResult {
+    let mut server = Server::start().await?;
+    let mut db = server.database("single_workflow_project").await?;
+    run(&mut db, OLD_SCHEMA).await?;
+    run(
+        &mut db,
+        r#"INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+           VALUES ('00000000-0000-4000-8000-000000000421', 'one-org', 'test', 'Only', now(), now());
+           INSERT INTO mastra_workflow_runs
+               (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
+                "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
+           VALUES ('flow', 'orphan', 'success', '{"requestContext":{"organizationId":"forged"}}',
+                   0, 0, false, 0, 0, 0, 'token', now(), now())"#,
+    )
+    .await?;
+    ensure_public_schema(&mut db).await?;
+    let project: Option<String> =
+        sqlx::query_scalar("SELECT project_id FROM scarlett_workflow_runs WHERE run_id = 'orphan'")
+            .fetch_one(&mut db)
+            .await?;
+    assert_eq!(
+        project.as_deref(),
+        Some("00000000-0000-4000-8000-000000000421")
+    );
+    run(
+        &mut db,
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ('00000000-0000-4000-8000-000000000422', 'other-org', 'test', 'Second')",
+    )
+    .await?;
+    run(
+        &mut db,
+        "UPDATE scarlett_workflow_runs SET project_id = NULL WHERE run_id = 'orphan'",
+    )
+    .await?;
+    ensure_public_schema(&mut db).await?;
+    let project: Option<String> =
+        sqlx::query_scalar("SELECT project_id FROM scarlett_workflow_runs WHERE run_id = 'orphan'")
+            .fetch_one(&mut db)
+            .await?;
+    assert_eq!(project, None);
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_project_backfill_tolerates_a_missing_bindings_table() -> TestResult {
+    let mut server = Server::start().await?;
+    let mut db = server.database("missing_workflow_bindings").await?;
+    run(&mut db, OLD_SCHEMA).await?;
+    run(
+        &mut db,
+        r#"INSERT INTO factory_projects (id, org_id, created_by, name) VALUES
+           ('00000000-0000-4000-8000-000000000431', 'org-a', 'test', 'A'),
+           ('00000000-0000-4000-8000-000000000432', 'org-b', 'test', 'B');
+           INSERT INTO mastra_workflow_runs
+               (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
+                "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
+           VALUES ('flow', 'orphan', 'success', '{}', 0, 0, false, 0, 0, 0, 'token', now(), now())"#,
+    )
+    .await?;
+    ensure_public_schema(&mut db).await?;
+    run(&mut db, "DROP TABLE factory_run_bindings").await?;
+    run(
+        &mut db,
+        "UPDATE scarlett_workflow_runs SET project_id = NULL WHERE run_id = 'orphan'",
+    )
+    .await?;
+    ensure_public_schema(&mut db).await?;
+    let project: Option<String> =
+        sqlx::query_scalar("SELECT project_id FROM scarlett_workflow_runs WHERE run_id = 'orphan'")
+            .fetch_one(&mut db)
+            .await?;
+    assert_eq!(project, None);
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn existing_credentials_gain_and_keep_agent_run_tool_capability() -> TestResult {
     let mut server = Server::start().await?;
     let mut db = server.database("agent_run_tools").await?;

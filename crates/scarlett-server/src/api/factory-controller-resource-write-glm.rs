@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 
 use super::{ProjectReads, Registry, controller_not_found, native_json};
 use crate::units::{
-    factory_session_reads::{guarded_session_resource_with_live, reaches_resource},
+    factory_session_reads::{
+        ProjectScope, guarded_session_resource_for_request, reaches_resource_for_request,
+    },
     hono_decode_component,
 };
 
@@ -58,6 +60,7 @@ pub(super) async fn set_resource(
     body: Option<&Value>,
     multipart_target: Option<&str>,
     headers: &HeaderMap,
+    scope: Option<&ProjectScope>,
 ) -> Response {
     let session_id = hono_decode_component(session_id);
     let _transition = registry.transition_guard(&session_id).await;
@@ -66,11 +69,12 @@ pub(super) async fn set_resource(
         .and_then(|body| body.get("newResourceId"))
         .and_then(Value::as_str);
     let live_resource = registry.resource_for(&session_id).await;
-    match guarded_session_resource_with_live(
+    match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         storage.integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -82,7 +86,8 @@ pub(super) async fn set_resource(
         .or(multipart_target)
         .filter(|resource| !resource.is_empty())
     {
-        match reaches_resource(&storage.pool, target, storage.integrations).await {
+        match reaches_resource_for_request(&storage.pool, target, storage.integrations, scope).await
+        {
             Ok(true) => {}
             Ok(false) => return session_not_found(headers),
             Err(error) => return storage_error(error, headers),

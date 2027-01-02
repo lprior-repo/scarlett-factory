@@ -75,14 +75,9 @@ async fn sweep_inner(pool: &PgPool, limit: i64, version: Option<i32>) -> Result<
     .fetch_all(&mut *tx)
     .await?;
     let swept = rows.len();
-    assert!(
-        swept
-            <= match usize::try_from(limit) {
-                Ok(v) => v,
-                Err(_) => panic!("limit exceeds usize range"),
-            },
-        "swept machines must not exceed the limit"
-    );
+    let limit = usize::try_from(limit)
+        .map_err(|_| sqlx::Error::Protocol("sweep limit exceeds usize range".into()))?;
+    assert!(swept <= limit, "swept machines must not exceed the limit");
     if !rows.is_empty() {
         let machines = rows
             .iter()
@@ -92,10 +87,8 @@ async fn sweep_inner(pool: &PgPool, limit: i64, version: Option<i32>) -> Result<
         recover(&mut tx, &machines, None, version).await?;
     }
     tx.commit().await?;
-    Ok(match u64::try_from(swept) {
-        Ok(v) => v,
-        Err(_) => panic!("swept exceeds u64 range"),
-    })
+    u64::try_from(swept)
+        .map_err(|_| sqlx::Error::Protocol("swept machine count exceeds u64 range".into()))
 }
 
 pub async fn lost(pool: &PgPool, machine: &str, limit: i64) -> Result<usize, sqlx::Error> {
@@ -114,14 +107,9 @@ pub async fn lost(pool: &PgPool, machine: &str, limit: i64) -> Result<usize, sql
     } else {
         recover(&mut tx, &[machine], Some(limit), None).await?
     };
-    assert!(
-        settled
-            <= match usize::try_from(limit) {
-                Ok(v) => v,
-                Err(_) => panic!("limit exceeds usize range"),
-            },
-        "settled count exceeds the limit"
-    );
+    let limit = usize::try_from(limit)
+        .map_err(|_| sqlx::Error::Protocol("recovery limit exceeds usize range".into()))?;
+    assert!(settled <= limit, "settled count exceeds the limit");
     tx.commit().await?;
     Ok(settled)
 }
@@ -266,12 +254,13 @@ async fn enqueue_step_loss(
         }
         None => None,
     };
-    let body = recorded.unwrap_or_else(|| {
-        format!(
+    let body = match recorded {
+        Some(body) => body,
+        None => format!(
             "{{\"class\":\"{}\",\"execution\":{},\"firing\":{},\"attempt\":{}}}",
             loss.class, loss.execution, loss.firing, loss.attempt
-        )
-    });
+        ),
+    };
     if !enqueue_locked(tx, loss.run_id, &key, &body).await? {
         return Err(sqlx::Error::Protocol(
             "workspace_lost step inbox conflict".into(),

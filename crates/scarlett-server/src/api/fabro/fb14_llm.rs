@@ -1,26 +1,35 @@
 #![forbid(unsafe_code)]
 
-//! HTTP [`LlmPort`] for registry providers that speak OpenAI-compatible chat
-//! completions. Other wire families fail explicitly rather than sending a body
-//! the provider cannot parse.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt;
-use rig_reqwest::reqwest::{self, StatusCode, header};
+use futures_util::{Stream, StreamExt};
+use rig_core::driver::DynModel;
+use rig_core::http_client::middleware::HttpMiddleware;
+use rig_core::http_client::{DynHttpClient, Exchange, HeaderMap, HeaderValue};
+use rig_core::operation;
+use rig_core::providers::{anthropic, gemini, openai};
+use rig_core::wasm_compat::WasmBoxedFuture;
+use rig_reqwest::ReqwestClient;
+use rig_reqwest::reqwest::{self, header};
 use serde_json::Value;
 
 use super::super::{ProjectReads, factory_model_credential_reads};
 use super::fb14_catalog::stored_provider_for_catalog;
-use super::fb14_wire::{self, CHAT_COMPLETIONS, SseDecoder};
+use super::fb14_charge::Charge;
+use super::fb14_wire::{
+    self, ANTHROPIC_MESSAGES, CHAT_COMPLETIONS, GOOGLE_GENERATE_CONTENT, OPENAI_RESPONSES,
+};
 use super::models::{
     Caller, Catalog, Completion, CompletionEventStream, CompletionRequest, CompletionStreamFuture,
     LlmError, LlmFailure, LlmPort, ProbeOutcome, ProbeReport, ProbeRequest, ProviderEntry,
     TokenCounts,
 };
+
+const COMPLETION_TIMEOUT: Duration = Duration::from_secs(120);
+const STREAM_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone)]
 pub struct HttpLlm {
@@ -43,20 +52,6 @@ impl HttpLlm {
             })
     }
 
-    fn chat_provider(&self, id: &str) -> Result<ProviderEntry, LlmFailure> {
-        let provider = self.provider(id)?;
-        if provider.adapter != CHAT_COMPLETIONS {
-            return Err(fb14_wire::unsupported_adapter(
-                &provider.id,
-                &provider.adapter,
-            ));
-        }
-        Ok(provider)
-    }
-
-    /// Personal key first, then the organization key, matching the server's
-    /// existing credential precedence. Projects with `modelScope: "user"` never
-    /// fall back to the organization key.
     async fn api_key(&self, caller: &Caller, provider: &str) -> Result<String, LlmFailure> {
         let stored = stored_provider_for_catalog(provider);
         let personal_only = super::fb14_credentials::project_model_scope(&self.storage, caller)
@@ -92,65 +87,93 @@ impl HttpLlm {
         })
     }
 
-    async fn send(
+    fn model(
         &self,
         provider: &ProviderEntry,
-        api_key: &str,
-        path: &str,
-        body: &Value,
-        timeout: Duration,
-        accept: &str,
-    ) -> Result<reqwest::Response, LlmFailure> {
+        api_key: String,
+        model: &str,
+    ) -> Result<DynModel<operation::Completion>, LlmFailure> {
         let base = safe_base(&provider.base_url)?;
-        let url = format!("{base}{path}");
-        let auth = provider_auth_header(provider, api_key)?;
-        self.storage
-            .provider_check_client
-            .post(url)
-            .header(auth.0, auth.1)
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, accept)
-            .timeout(timeout)
-            .json(body)
-            .send()
-            .await
-            .map_err(|error| LlmFailure {
-                kind: if error.is_timeout() {
-                    "timeout"
-                } else {
-                    "network"
-                }
-                .to_owned(),
-                message: format!("provider request failed: {error}"),
-            })
+        let (name, value) = provider_auth_header(provider, &api_key)?;
+        let auth = ProviderAuth { name, value };
+        let transport = DynHttpClient::new(ReqwestClient::from(
+            self.storage.provider_check_client.clone(),
+        ))
+        .with_middleware(auth);
+        match provider.adapter.as_str() {
+            OPENAI_RESPONSES => Ok(openai::OpenAIConfig::new(api_key)
+                .with_base_url(base)
+                .connect(transport)
+                .responses(model)
+                .erase()),
+            CHAT_COMPLETIONS => Ok(openai::OpenAIConfig::new(api_key)
+                .with_base_url(base)
+                .connect(transport)
+                .chat(model)
+                .erase()),
+            ANTHROPIC_MESSAGES => Ok(anthropic::AnthropicConfig::new(api_key)
+                .with_base_url(base)
+                .connect(transport)
+                .completion(model)
+                .erase()),
+            GOOGLE_GENERATE_CONTENT => Ok(gemini::GeminiConfig::new(api_key)
+                .with_base_url(base)
+                .connect(transport)
+                .completion(model)
+                .erase()),
+            _ => Ok(openai::OpenAIConfig::new(api_key)
+                .with_base_url(base)
+                .connect(transport)
+                .chat(model)
+                .erase()),
+        }
     }
 
-    async fn json_reply(
+    async fn configured_model(
         &self,
-        provider: &ProviderEntry,
-        api_key: &str,
-        path: &str,
-        body: &Value,
-        timeout: Duration,
-    ) -> Result<Value, LlmFailure> {
-        let response = self
-            .send(provider, api_key, path, body, timeout, "application/json")
-            .await?;
-        let status = response.status();
-        let reply: Value = response.json().await.map_err(|error| LlmFailure {
-            kind: "provider".to_owned(),
-            message: format!("provider reply was not JSON: {error}"),
-        })?;
-        if !status.is_success() {
-            return Err(http_failure(provider, status, &reply));
-        }
-        Ok(reply)
+        provider_id: &str,
+        caller: &Caller,
+        model: &str,
+        api_key: Option<String>,
+    ) -> Result<(ProviderEntry, DynModel<operation::Completion>), LlmFailure> {
+        let provider = self.provider(provider_id)?;
+        let api_key = match api_key {
+            Some(key) => key,
+            None => self.api_key(caller, &provider.id).await?,
+        };
+        let native = self.model(&provider, api_key, model)?;
+        Ok((provider, native))
     }
 }
 
-/// Header name/value pair for the provider's registry `apiKeyHeader`. The
-/// registry uses `Authorization` (Bearer) by default; `x-api-key` style headers
-/// carry the raw key.
+#[derive(Clone)]
+struct ProviderAuth {
+    name: header::HeaderName,
+    value: String,
+}
+
+impl HttpMiddleware for ProviderAuth {
+    fn before_request_headers<'a>(
+        &'a self,
+        _exchange: Exchange<'a>,
+        headers: &'a mut HeaderMap,
+    ) -> WasmBoxedFuture<'a, rig_core::http_client::Result<()>> {
+        Box::pin(async move {
+            for name in [
+                header::AUTHORIZATION.as_str(),
+                "x-api-key",
+                "x-goog-api-key",
+            ] {
+                headers.remove(name);
+            }
+            let value = HeaderValue::from_str(&self.value)
+                .map_err(|error| rig_core::http_client::Error::permanent(error))?;
+            headers.insert(self.name.clone(), value);
+            Ok(())
+        })
+    }
+}
+
 fn provider_auth_header(
     provider: &ProviderEntry,
     api_key: &str,
@@ -170,10 +193,7 @@ fn provider_auth_header(
     };
     let name = header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| LlmFailure {
         kind: "provider_config".to_owned(),
-        message: format!(
-            "provider '{provider}' has an invalid apiKeyHeader",
-            provider = provider.id
-        ),
+        message: format!("provider '{}' has an invalid apiKeyHeader", provider.id),
     })?;
     Ok((name, value))
 }
@@ -200,34 +220,10 @@ fn safe_base(base: &str) -> Result<String, LlmFailure> {
     }
 }
 
-fn http_failure(provider: &ProviderEntry, status: StatusCode, body: &Value) -> LlmFailure {
-    let message = body
-        .get("error")
-        .and_then(|error| {
-            error
-                .get("message")
-                .and_then(Value::as_str)
-                .or_else(|| error.as_str())
-        })
-        .or_else(|| body.get("message").and_then(Value::as_str))
-        .unwrap_or_else(|| {
-            status
-                .canonical_reason()
-                .unwrap_or("provider request failed")
-        })
-        .to_owned();
+fn timeout_failure(provider: &str) -> LlmFailure {
     LlmFailure {
-        kind: if status.is_client_error() {
-            "provider_rejected"
-        } else {
-            "provider"
-        }
-        .to_owned(),
-        message: format!(
-            "model provider '{}' returned {}: {message}",
-            provider.id,
-            status.as_u16()
-        ),
+        kind: "timeout".to_owned(),
+        message: format!("model provider '{provider}' timed out"),
     }
 }
 
@@ -260,94 +256,116 @@ impl LlmPort for HttpLlm {
         request: CompletionRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Completion, LlmFailure>> + Send + '_>> {
         Box::pin(async move {
-            let provider = self.chat_provider(&request.provider)?;
-            let api_key = self.api_key(&request.caller, &provider.id).await?;
-            let (path, body) = fb14_wire::chat_request(&request, false)?;
-            let reply = self
-                .json_reply(&provider, &api_key, &path, &body, Duration::from_secs(120))
+            let provider_id = request.provider.clone();
+            let model = request.model.clone();
+            let structured = request.structured_schema.is_some();
+            let native_request = fb14_wire::rig_request(&request)?;
+            let (provider, native) = self
+                .configured_model(&provider_id, &request.caller, &model, None)
                 .await?;
-            fb14_wire::chat_completion(
-                &provider.id,
-                &request.model,
-                &reply,
-                request.structured_schema.is_some(),
-            )
+            let mut charge = Charge::admit(&self.storage, &request).await?;
+            let reply = tokio::time::timeout(COMPLETION_TIMEOUT, native.call(native_request))
+                .await
+                .map_err(|_| timeout_failure(&provider.id))?
+                .map_err(|error| {
+                    charge.reject(error.report().http_status);
+                    fb14_wire::provider_failure(&provider.id, &error)
+                })?;
+            charge.record(&reply.usage);
+            fb14_wire::completion(&provider.id, &model, &reply, structured)
         })
     }
 
     fn stream(&self, request: CompletionRequest) -> CompletionStreamFuture<'_> {
         Box::pin(async move {
-            let provider = self.chat_provider(&request.provider)?;
-            let api_key = self.api_key(&request.caller, &provider.id).await?;
-            let (path, body) = fb14_wire::chat_request(&request, true)?;
-            let response = self
-                .send(
-                    &provider,
-                    &api_key,
-                    &path,
-                    &body,
-                    Duration::from_secs(300),
-                    "text/event-stream",
-                )
-                .await?;
-            let status = response.status();
-            if !status.is_success() {
-                let reply: Value = response.json().await.unwrap_or(Value::Null);
-                return Err(http_failure(&provider, status, &reply));
-            }
-            let provider_id = provider.id.clone();
+            let provider_id = request.provider.clone();
             let model = request.model.clone();
-            let chunks = response.bytes_stream();
-            let events = futures_util::stream::unfold(
-                (
-                    chunks,
-                    SseDecoder::default(),
-                    std::collections::VecDeque::new(),
-                    false,
-                    provider_id,
-                    model,
-                ),
-                |(mut chunks, mut decoder, mut pending, mut done, provider, model)| async move {
-                    loop {
-                        if let Some(event) = pending.pop_front() {
-                            return Some((
-                                event,
-                                (chunks, decoder, pending, done, provider, model),
-                            ));
+            let native_request = fb14_wire::rig_request(&request)?;
+            let (provider, native) = self
+                .configured_model(&provider_id, &request.caller, &model, None)
+                .await?;
+            let mut charge = Charge::admit(&self.storage, &request).await?;
+            let streamed = native.stream(native_request).map_err(|error| {
+                charge.reject(error.report().http_status);
+                fb14_wire::provider_failure(&provider.id, &error)
+            })?;
+            let provider_id = provider.id.clone();
+            let relay = streamed.into_relay();
+            let events = timed_stream(relay, STREAM_TIMEOUT, provider_id.clone()).map(
+                move |item| match item {
+                    Ok(Ok(relayed)) => {
+                        if let rig_core::streaming::Relayed::Usage(usage) = &relayed {
+                            charge.record(usage);
                         }
-                        if done {
-                            return None;
-                        }
-                        match chunks.next().await {
-                            Some(Ok(bytes)) => {
-                                pending.extend(decoder.push(&provider, &model, &bytes));
-                            }
-                            Some(Err(error)) => {
-                                pending.push_back(Err(LlmFailure {
-                                    kind: "network".to_owned(),
-                                    message: format!("provider stream failed: {error}"),
-                                }));
-                            }
-                            None => {
-                                pending.extend(decoder.finish(&provider, &model));
-                                done = true;
-                            }
-                        }
+                        Ok(relayed)
                     }
+                    Ok(Err(error)) => {
+                        charge.reject(error.http_status);
+                        Err(fb14_wire::stream_failure(&provider_id, &error))
+                    }
+                    Err(failure) => Err(failure),
                 },
             );
-            Ok(Box::pin(events) as CompletionEventStream)
+            Ok(project_stream(events, provider.id, model))
         })
     }
 }
 
+fn timed_stream(
+    stream: rig_core::streaming::StreamEvents,
+    timeout: Duration,
+    provider: String,
+) -> impl Stream<Item = Result<Result<rig_core::streaming::Relayed, rig_core::ErrorReport>, LlmFailure>>
++ Send {
+    futures_util::stream::unfold((stream, false), move |(mut stream, done)| {
+        let provider = provider.clone();
+        async move {
+            if done {
+                return None;
+            }
+            match tokio::time::timeout(timeout, stream.next()).await {
+                Ok(Some(item)) => Some((Ok(item), (stream, false))),
+                Ok(None) => None,
+                Err(_) => Some((Err(timeout_failure(&provider)), (stream, true))),
+            }
+        }
+    })
+}
+
+fn project_stream<S>(stream: S, provider: String, model: String) -> CompletionEventStream
+where
+    S: Stream<Item = Result<rig_core::streaming::Relayed, LlmFailure>> + Send + 'static,
+{
+    let projection = fb14_wire::StreamProjection::new(provider, model);
+    let pending = std::collections::VecDeque::new();
+    Box::pin(futures_util::stream::unfold(
+        (stream, projection, pending, false),
+        |(mut stream, mut projection, mut pending, mut done)| async move {
+            loop {
+                if let Some(event) = pending.pop_front() {
+                    return Some((event, (stream, projection, pending, done)));
+                }
+                if done {
+                    return None;
+                }
+                match stream.next().await {
+                    Some(Ok(relayed)) => pending.extend(projection.push(relayed)),
+                    Some(Err(error)) => {
+                        pending.push_back(Err(error));
+                        done = true;
+                    }
+                    None => {
+                        pending.extend(projection.finish());
+                        done = true;
+                    }
+                }
+            }
+        },
+    ))
+}
+
 impl HttpLlm {
     async fn probe_inner(&self, request: &ProbeRequest) -> Result<TokenCounts, LlmFailure> {
-        let provider = self.chat_provider(&request.provider)?;
-        let api_key = match &request.api_key {
-            Some(key) => key.clone(),
-            None => self.api_key(&request.caller, &provider.id).await?,
-        };
         let document = serde_json::json!({
             "messages": [{"role": "user", "content": [{"type": "text", "text": "Reply with OK"}]}],
             "max_output_tokens": if request.deep { 64 } else { 8 },
@@ -360,30 +378,25 @@ impl HttpLlm {
             document,
             structured_schema: None,
         };
-        let (path, body) = fb14_wire::chat_request(&completion, false)?;
-        let reply = self
-            .json_reply(&provider, &api_key, &path, &body, request.timeout)
+        let native_request = fb14_wire::rig_request(&completion)?;
+        let (provider, native) = self
+            .configured_model(
+                &request.provider,
+                &request.caller,
+                &request.model,
+                request.api_key.clone(),
+            )
             .await?;
-        let completion = fb14_wire::chat_completion(&provider.id, &request.model, &reply, false)?;
-        let usage = completion
-            .response
-            .get("usage")
-            .cloned()
-            .unwrap_or(Value::Null);
-        Ok(TokenCounts {
-            input: usage.get("input").and_then(Value::as_u64).unwrap_or(0),
-            output: usage.get("output").and_then(Value::as_u64).unwrap_or(0),
-            reasoning: usage.get("reasoning").and_then(Value::as_u64).unwrap_or(0),
-            cache_read: usage.get("cache_read").and_then(Value::as_u64).unwrap_or(0),
-            cache_write: usage
-                .get("cache_write")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
-            long_cache_write: usage
-                .get("long_cache_write")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
-        })
+        let mut charge = Charge::admit(&self.storage, &completion).await?;
+        let reply = tokio::time::timeout(request.timeout, native.call(native_request))
+            .await
+            .map_err(|_| timeout_failure(&provider.id))?
+            .map_err(|error| {
+                charge.reject(error.report().http_status);
+                fb14_wire::provider_failure(&provider.id, &error)
+            })?;
+        charge.record(&reply.usage);
+        Ok(fb14_wire::token_counts(&reply.usage))
     }
 }
 
@@ -456,5 +469,29 @@ mod tests {
         let (name, value) = provider_auth_header(&entry, "sk-3").expect("header");
         assert_eq!(name.as_str(), "x-api-key");
         assert_eq!(value, "sk-3");
+    }
+
+    #[test]
+    fn non_json_provider_error_preserves_status_and_body() {
+        let error = rig_core::ProviderError::from_http_response(
+            reqwest::StatusCode::BAD_GATEWAY,
+            "<html>upstream unavailable</html>",
+        );
+        let failure = fb14_wire::provider_failure("acme", &error);
+        assert_eq!(failure.kind, "provider");
+        assert!(failure.message.contains("returned 502"));
+        assert!(failure.message.contains("upstream unavailable"));
+    }
+
+    #[test]
+    fn json_provider_error_keeps_the_provider_message() {
+        let error = rig_core::ProviderError::from_http_response(
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            r#"{"error":{"message":"slow down"}}"#,
+        );
+        let failure = fb14_wire::provider_failure("acme", &error);
+        assert_eq!(failure.kind, "provider_rejected");
+        assert!(failure.message.contains("returned 429"));
+        assert!(failure.message.contains("slow down"));
     }
 }

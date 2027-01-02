@@ -47,10 +47,14 @@ impl<N: Copy + AsRef<str>> TaskFrames<N> {
         frame: &'a Value,
         active: &[N],
     ) -> Result<Option<TaskFrame<'a, N>>, FactoryError> {
-        match frame["type"].as_str() {
-            Some("response.output_item.added") if frame["item"]["type"] == "function_call" => {
-                self.start(&frame["item"], active).map(Some)
-            }
+        let item = frame
+            .get("item")
+            .filter(|item| item.get("type").and_then(Value::as_str) == Some("function_call"));
+        match frame.get("type").and_then(Value::as_str) {
+            Some("response.output_item.added") => match item {
+                Some(item) => self.start(item, active).map(Some),
+                None => Ok(None),
+            },
             Some("response.function_call_arguments.delta") => {
                 let input = self.input(frame)?;
                 if input.ended {
@@ -73,9 +77,10 @@ impl<N: Copy + AsRef<str>> TaskFrames<N> {
                     call_id: &input.call_id,
                 }))
             }
-            Some("response.output_item.done") if frame["item"]["type"] == "function_call" => {
-                self.complete(&frame["item"]).map(TaskFrame::Call).map(Some)
-            }
+            Some("response.output_item.done") => match item {
+                Some(item) => self.complete(item).map(TaskFrame::Call).map(Some),
+                None => Ok(None),
+            },
             Some("response.completed" | "response.incomplete")
                 if self.items.values().any(Option::is_some) =>
             {
@@ -157,8 +162,9 @@ impl<N: Copy + AsRef<str>> TaskFrames<N> {
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, FactoryError> {
-    value[key]
-        .as_str()
+    value
+        .get(key)
+        .and_then(Value::as_str)
         .ok_or_else(|| FactoryError::new(format!("missing tool frame field {key}")))
 }
 

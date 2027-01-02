@@ -74,7 +74,9 @@ impl Section {
 
     pub(crate) fn previous(self) -> Option<Self> {
         let index = Self::ALL.iter().position(|section| *section == self)?;
-        index.checked_sub(1).map(|index| Self::ALL[index])
+        index
+            .checked_sub(1)
+            .and_then(|index| Self::ALL.get(index).copied())
     }
 
     pub(crate) fn next(self) -> Option<Self> {

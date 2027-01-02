@@ -4,9 +4,15 @@ use serde_json::{Value, json};
 use super::api::{ProcessorExecution, display_name, text};
 use super::common::{
     CopyButton, ErrorNotice, JsonView, Loading, PHASES, ResourceError, RowKeyboard, ScreenContext,
-    SearchInput, duration, matches, message_role, phase_description, phase_label, phase_warning,
+    SearchInput, matches, message_role, phase_description, phase_label, phase_warning,
     processor_phases, request_id, truncated,
 };
+
+#[derive(Clone, Debug, PartialEq)]
+struct ProcessorRunRequest {
+    processor_id: String,
+    execution: ProcessorExecution,
+}
 
 pub fn processor_href(project_id: Option<&str>, processor_id: &str, workflow: bool) -> String {
     if workflow {
@@ -89,11 +95,9 @@ fn ProcessorRow(
         .map_or(agents, Vec::len);
     let navigator = use_navigator();
     let key_href = href.clone();
-    let click_href = href.clone();
-    let click_navigator = navigator.clone();
     rsx! { tr { key: "{id}", id: "parity-row-{index}", "data-row-index": "{index}", tabindex: "0", class: if selected() == index { "selected" } else { "" }, onfocus: move |_| selected.set(index),
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Enter { event.prevent_default(); let _ = navigator.push(key_href.clone()); },
-        td { a { href, onclick: move |event| { event.prevent_default(); event.stop_propagation(); let _ = click_navigator.push(click_href.clone()); }, onkeydown: move |event: Event<KeyboardData>| event.stop_propagation(), "{truncated(display_name(&processor), 50)}" } }
+        td { Link { to: href, "{truncated(display_name(&processor), 50)}" } }
         td { "{truncated(text(&processor, \"description\"), 200)}" }
         td { if phases.iter().any(|phase| phase == "input") { "✓" } }
         td { if phases.iter().any(|phase| phase == "inputStep") { "✓" } }
@@ -111,8 +115,10 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
     let mut message = use_signal(|| "Hello, this is a test message.".to_string());
     let mut request_context = use_signal(String::new);
     let mut result = use_signal(|| None::<Result<Value, String>>);
+    let mut validation_error = use_signal(|| None::<String>);
     let mut running = use_signal(|| false);
     let mut execution_generation = use_signal(|| 0u64);
+    let mut last_execution = use_signal(|| None::<ProcessorRunRequest>);
     use_drop(move || execution_generation += 1);
     let mut retry = use_signal(|| 0usize);
     let resource_client = context.client.clone();
@@ -125,6 +131,34 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
     });
     let loaded = processor.read().clone();
     let action_client = context.client.clone();
+    let run_processor = use_callback(move |request: ProcessorRunRequest| {
+        running.set(true);
+        result.set(None);
+        validation_error.set(None);
+        last_execution.set(Some(request.clone()));
+        execution_generation += 1;
+        let current = execution_generation();
+        let client = action_client.clone();
+        spawn(async move {
+            let response = client
+                .execute_processor(&request.processor_id, request.execution)
+                .await
+                .map_err(|error| error.to_string());
+            if execution_generation() == current {
+                running.set(false);
+                result.set(Some(response));
+            }
+        });
+    });
+    let run_processor_retry = run_processor.clone();
+    let retry_execution = move |_: ()| {
+        let request = last_execution.peek().clone();
+        if let Some(request) = request {
+            run_processor_retry.call(request);
+        } else {
+            result.set(None);
+        }
+    };
     let content = match loaded {
         None => rsx! { Loading { label: "processor" } },
         Some(Err(error)) => {
@@ -170,13 +204,13 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
                 p { "{text(&processor, \"description\")}" }
                 p { class: "parity-phase-description", "{phase_description(&selected_phase)}" }
                 label { r#for: "processor-phase", "Phase" }
-                select { id: "processor-phase", value: "{selected_phase}", onchange: move |event| { phase.set(event.value()); result.set(None); running.set(false); execution_generation += 1; },
-                    for item in PHASES { option { key: "{item}", value: "{item}", disabled: !phases.iter().any(|phase| phase == item), "{phase_label(item)}" } }
+                select { id: "processor-phase", value: "{selected_phase}", onchange: move |event| { phase.set(event.value()); result.set(None); last_execution.set(None); running.set(false); execution_generation += 1; },
+                    for item in PHASES { option { key: "{item}", value: "{item}", selected: selected_phase == item, disabled: !phases.iter().any(|phase| phase == item), "{phase_label(item)}" } }
                 }
                 if configurations.len() > 1 {
                     label { r#for: "processor-agent", "Agent Configuration" }
-                    select { id: "processor-agent", value: "{selected_configuration}", onchange: move |event| { configuration.set(event.value()); result.set(None); running.set(false); execution_generation += 1; },
-                        for item in &configurations { option { key: "{text(item, \"agentId\")}", value: "{text(item, \"agentId\")}", "{text(item, \"agentName\")}" } }
+                    select { id: "processor-agent", value: "{selected_configuration}", onchange: move |event| { configuration.set(event.value()); result.set(None); last_execution.set(None); running.set(false); execution_generation += 1; },
+                        for item in &configurations { option { key: "{text(item, \"agentId\")}", value: "{text(item, \"agentId\")}", selected: selected_configuration == text(item, "agentId"), "{text(item, \"agentName\")}" } }
                     }
                 }
                 if let Some(warning) = warning { p { role: "alert", "{warning}" } }
@@ -186,21 +220,14 @@ pub fn ProcessorScreen(context: ScreenContext, processor_id: String) -> Element 
                 textarea { id: "processor-context", value: "{request_context()}", oninput: move |event| request_context.set(event.value()) }
                 button { r#type: "button", disabled: running() || warning.is_some() || unsupported, onclick: move |_| {
                     let context_value = if request_context().trim().is_empty() { Ok(Value::Null) } else { super::common::parse_object(&request_context()) };
-                    let context_value = match context_value { Ok(value) => value, Err(error) => { result.set(Some(Err(error))); return; } };
-                    running.set(true); result.set(None);
-                    let client = action_client.clone(); let id = text(&processor, "id").to_owned(); let started = js_sys::Date::now();
+                    let context_value = match context_value { Ok(value) => value, Err(error) => { last_execution.set(None); validation_error.set(Some(error)); return; } };
                     let execution = ProcessorExecution { phase: selected_phase.clone(), messages: vec![json!({"id": request_id(), "role": message_role(&selected_phase), "content": message()})], agent_id: (!selected_configuration.is_empty()).then_some(selected_configuration.clone()), request_context: (!context_value.is_null()).then_some(context_value) };
-                    execution_generation += 1;
-                    let current = execution_generation();
-                    spawn(async move {
-                        let response = client.execute_processor(&id, execution).await.map_err(|error| error.to_string());
-                        let _ = duration(js_sys::Date::now() - started);
-                        if execution_generation() == current { running.set(false); result.set(Some(response)); }
-                    });
+                    run_processor.call(ProcessorRunRequest { processor_id: text(&processor, "id").to_owned(), execution });
                 }, if running() { "Running…" } else { "Run processor" } }
+                if let Some(error) = validation_error() { p { role: "alert", "{error}" } }
                 if let Some(response) = result() {
                     match response {
-                        Err(error) => rsx! { ErrorNotice { message: error, onretry: move |_| result.set(None) } },
+                        Err(error) => rsx! { ErrorNotice { message: error, onretry: retry_execution } },
                         Ok(value) => {
                             let success = value.get("success").and_then(Value::as_bool).unwrap_or(false);
                             let tripwire = value.get("tripwire").and_then(|tripwire| tripwire.get("triggered")).and_then(Value::as_bool).unwrap_or(false);

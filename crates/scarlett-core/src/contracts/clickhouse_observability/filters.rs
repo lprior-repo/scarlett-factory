@@ -112,10 +112,25 @@ impl fmt::Display for DeprecatedSource {
 
 impl std::error::Error for DeprecatedSource {}
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct FilterResult {
     pub conditions: Vec<String>,
     pub params: Map<String, Value>,
+}
+
+impl FilterResult {
+    fn empty() -> Self {
+        Self {
+            conditions: Vec::new(),
+            params: Map::new(),
+        }
+    }
+}
+
+impl Default for FilterResult {
+    fn default() -> Self {
+        Self::empty()
+    }
 }
 
 struct Column<'a>(Option<Identifier<'a>>, &'static str);
@@ -138,7 +153,7 @@ impl<'a> Builder<'a> {
     fn new(alias: Option<Identifier<'a>>) -> Self {
         Self {
             alias,
-            result: FilterResult::default(),
+            result: FilterResult::empty(),
         }
     }
 

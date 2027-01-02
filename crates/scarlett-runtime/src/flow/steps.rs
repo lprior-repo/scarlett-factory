@@ -9,6 +9,7 @@ use super::store::types::StepKey;
 pub mod model;
 pub mod publish;
 pub(crate) mod published;
+pub mod remote;
 pub mod results;
 pub mod sandbox;
 pub mod worker;
@@ -187,6 +188,13 @@ mod tests {
             },
             claim_no: 0,
         }
+    }
+
+    #[test]
+    fn process_steps_never_replay_after_uncertain_effect() {
+        assert_eq!(repeat("process").unwrap(), Repeat::Never);
+        assert_eq!(repeat("judge").unwrap(), Repeat::Safe);
+        assert_eq!(repeat("noop").unwrap(), Repeat::Safe);
     }
 
     #[test]

@@ -519,8 +519,10 @@ pub fn InsightsEditor(
     let requested_id = initial_query.clone().filter(|id| !id.trim().is_empty());
     let route_key = (requested_id.clone(), route_draft.clone());
     let load_api = api.clone();
-    let loaded = use_resource(use_reactive!(|requested_id, project_id| {
+    let load_project_id = project_id.clone();
+    let loaded = use_resource(use_reactive!(|requested_id| {
         let api = load_api.clone();
+        let project_id = load_project_id.clone();
         async move {
             match requested_id {
                 Some(id) => {
@@ -531,17 +533,26 @@ pub fn InsightsEditor(
             }
         }
     }));
-    let loaded_state = loaded.read().clone();
     let current_request_id = requested_id.clone();
+    let reactive_requested_id = requested_id.clone();
+    let reactive_route_key = route_key.clone();
+    let reactive_route_draft = route_draft.clone();
     let mut applied_id = use_signal(|| None::<String>);
-    use_effect(use_reactive!(|project_id, route_draft| {
-        if model.peek().project_id != project_id {
-            model.write().reset(&project_id, route_draft);
-            applied_id.set(None);
-            delete_target.set(None);
-        }
-    }));
-    use_effect(use_reactive!(|route_key| {
+    let effect_project_id = project_id.clone();
+    use_effect(use_reactive(
+        &reactive_route_draft,
+        move |route_draft| {
+            let project_id = effect_project_id.clone();
+            if model.peek().project_id != project_id {
+                model.write().reset(&project_id, route_draft);
+                applied_id.set(None);
+                delete_target.set(None);
+            }
+        },
+    ));
+    use_effect(use_reactive(
+        &reactive_route_key,
+        move |route_key| {
         let (requested_id, draft) = route_key;
         if requested_id.is_some() {
             return;
@@ -568,27 +579,32 @@ pub fn InsightsEditor(
         state.failed_run = None;
         state.failed_save = None;
         state.failed_delete = None;
-    }));
-    use_effect(use_reactive!(|(
-        loaded_state,
-        current_request_id,
-        project_id,
-    )| {
-        let Some(Some((loaded_project, requested_id, Ok(query)))) = loaded_state.as_ref() else {
-            return;
-        };
-        if loaded_project != &project_id
-            || Some(requested_id) != current_request_id.as_ref()
-            || requested_id != &query.id
-            || applied_id.peek().as_deref() == Some(query.id.as_str())
-        {
-            return;
-        }
-        applied_id.set(Some(query.id.clone()));
-        model.write().select_query(query.clone());
-        delete_target.set(None);
-    }));
-    let missing_query = matches!(loaded_state.as_ref(), Some(Some((loaded_project, id, Err(error)))) if loaded_project == &project_id && Some(id) == requested_id.as_ref() && error.status == Some(404));
+        },
+    ));
+    let effect_state = loaded();
+    let effect_request_id = current_request_id.clone();
+    let effect_project_id = project_id.clone();
+    use_effect(use_reactive(
+        (&effect_state, &reactive_requested_id),
+        move |(loaded_state, current_request_id)| {
+            let project_id = effect_project_id.clone();
+            let Some(Some((loaded_project, requested_id, Ok(query)))) = loaded_state.as_ref()
+            else {
+                return;
+            };
+            if loaded_project != &project_id
+                || Some(requested_id) != current_request_id.as_ref()
+                || requested_id != &query.id
+                || applied_id.peek().as_deref() == Some(query.id.as_str())
+            {
+                return;
+            }
+            applied_id.set(Some(query.id.clone()));
+            model.write().select_query(query.clone());
+            delete_target.set(None);
+        },
+    ));
+    let missing_query = matches!(effect_state.as_ref(), Some(Some((loaded_project, id, Err(error)))) if loaded_project == &project_id && Some(id) == requested_id.as_ref() && error.status == Some(404));
 
     use_effect(move || {
         let Some(position) = caret() else {
@@ -899,7 +915,7 @@ pub fn history_path(project_id: &str, entry: &HistoryEntry) -> String {
 fn run_query(
     api: &InsightsPort,
     project_id: &str,
-    model: Signal<EditorModel>,
+    mut model: Signal<EditorModel>,
     sidebar_revision: Signal<u64>,
 ) {
     let request = { model.write().begin_run() };
@@ -964,7 +980,7 @@ fn save_request(
 fn retry_operation(
     api: &InsightsPort,
     project_id: &str,
-    model: Signal<EditorModel>,
+    mut model: Signal<EditorModel>,
     sidebar_revision: Signal<u64>,
     mut delete_target: Signal<Option<DeleteTarget>>,
     save_notice: Signal<Option<String>>,

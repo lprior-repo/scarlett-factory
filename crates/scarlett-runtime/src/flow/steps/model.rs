@@ -1,4 +1,6 @@
 use super::{Repeat, Signals, StepInput, StepKind, failure, results};
+pub mod session;
+use session::Provider;
 use crate::flow::store::types::StepKey;
 use reqwest::{Client, Response, header, redirect, retry};
 use scarlett_flow::engine::{Outcome, Status};
@@ -6,6 +8,7 @@ use scarlett_flow::limits::MAX_PAYLOAD_BYTES;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Error, PgPool, Postgres, Transaction};
+use std::borrow::Cow;
 use std::time::Duration;
 use url::{Host, Url};
 
@@ -36,6 +39,7 @@ pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), Error>
     )
     .execute(&mut **tx)
     .await?;
+    session::install(pool).await?;
     for column in [
         "provider text",
         "model text",
@@ -102,33 +106,62 @@ struct Config<'a> {
     system: Option<&'a str>,
     prompt: Option<&'a str>,
     input: Option<&'a str>,
+    session: Option<bool>,
+    stream: Option<bool>,
+    live_edit: Option<bool>,
+    background_turns: Option<bool>,
 }
 
-#[derive(Serialize)]
-struct Message<'a> {
-    role: &'static str,
-    content: &'a str,
-}
-
-#[derive(Serialize)]
-struct Chat<'a> {
+/// Validated model configuration. Session turns carry an owned input because
+/// queued steers may be folded into it before the request is serialized.
+struct Prepared<'a> {
     model: &'a str,
-    messages: Vec<Message<'a>>,
-    stream: bool,
+    system: Option<&'a str>,
+    input: String,
+    messages: Option<Vec<Message<'a>>>,
 }
 
-fn request(config: &Value) -> Result<(Vec<u8>, String), &'static str> {
+fn prepare(config: &Value) -> Result<Prepared<'_>, &'static str> {
     assert!(config.is_object(), "model config must be a JSON object");
     let config = Config::deserialize(config).map_err(|_| "model_config")?;
     let model = config.model.unwrap_or("auto");
-    if model.trim().is_empty() || (config.prompt.is_none() && config.input.is_none()) {
+    if model.trim().is_empty() {
+        return Err("model_config");
+    }
+    let requested = [
+        (config.stream, session::Capability::Streaming),
+        (config.live_edit, session::Capability::LiveEdit),
+        (config.background_turns, session::Capability::BackgroundTurns),
+    ]
+    .into_iter()
+    .filter_map(|(requested, capability)| requested.unwrap_or(false).then_some(capability));
+    Provider::EMBEDDED_ROUTER
+        .require(requested)
+        .map_err(|_| "model_capability")?;
+    if config.session.unwrap_or(false) {
+        let input = [config.prompt, config.input]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if input.trim().is_empty() {
+            return Err("model_config");
+        }
+        return Ok(Prepared {
+            model,
+            system: config.system,
+            input,
+            messages: None,
+        });
+    }
+    if config.prompt.is_none() && config.input.is_none() {
         return Err("model_config");
     }
     let mut messages = Vec::with_capacity(3);
     if let Some(content) = config.system {
         messages.push(Message {
             role: "system",
-            content,
+            content: Cow::Borrowed(content),
         });
     }
     for content in [config.prompt, config.input].into_iter().flatten() {
@@ -137,23 +170,40 @@ fn request(config: &Value) -> Result<(Vec<u8>, String), &'static str> {
         }
         messages.push(Message {
             role: "user",
-            content,
+            content: Cow::Borrowed(content),
         });
     }
+    Ok(Prepared {
+        model,
+        system: None,
+        input: String::new(),
+        messages: Some(messages),
+    })
+}
+
+fn chat_body(model: &str, messages: Vec<session::ReplayMessage>) -> Result<Vec<u8>, &'static str> {
+    let messages = messages
+        .into_iter()
+        .map(|message| Message {
+            role: message.role,
+            content: Cow::Owned(message.content),
+        })
+        .collect();
+    body_for(model, messages)
+}
+
+fn body_for(model: &str, messages: Vec<Message<'_>>) -> Result<Vec<u8>, &'static str> {
     let body = serde_json::to_vec(&Chat {
         model,
         messages,
         stream: false,
     })
     .map_err(|_| "model_config")?;
-    assert!(
-        !body.is_empty(),
-        "serialized chat request must not be empty"
-    );
-    Ok((body, model.to_owned()))
+    assert!(!body.is_empty());
+    Ok(body)
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Usage {
     model: Option<String>,
     input_tokens: Option<i64>,
@@ -188,6 +238,19 @@ fn response_usage(response: &Value) -> Usage {
         reasoning_tokens: nonnegative(counts.reasoning),
         cost_microusd: nonnegative(usage.get("buyer_cost_micro").and_then(Value::as_u64)),
     }
+}
+
+#[derive(Serialize)]
+struct Message<'a> {
+    role: &'static str,
+    content: Cow<'a, str>,
+}
+
+#[derive(Serialize)]
+struct Chat<'a> {
+    model: &'a str,
+    messages: Vec<Message<'a>>,
+    stream: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -521,6 +584,45 @@ impl Model {
         }
     }
 
+    /// Close a session turn whose result was recovered from its receipt. The
+    /// saved outcome carries no provider usage, so recovery never invents a
+    /// cost; the turn's output and terminal state are still restored so later
+    /// turns replay it exactly once.
+    async fn settle_recovered(&self, input: &StepInput, bytes: &[u8]) -> Result<(), &'static str> {
+        if !session::session_enabled(&input.job.config)? {
+            return Ok(());
+        }
+        // Extract owned, Send data and drop the decoded outcome in a lexical
+        // block: `Outcome` holds Rc<JsonValue> and must not live across the
+        // turn-close await.
+        let (end, output) = {
+            let outcome: Outcome = serde_json::from_slice(bytes).map_err(|_| UNCERTAIN)?;
+            if outcome.status == Status::Success {
+                let text = outcome.output.as_str().ok_or(UNCERTAIN)?.to_owned();
+                (session::TurnEnd::Succeeded, Some(text))
+            } else {
+                (session::TurnEnd::Failed, None)
+            }
+        };
+        if !session::finish_turn(&self.pool, input.key, input.claim_no, end, output.as_deref(), None)
+            .await
+            .map_err(|_| UNCERTAIN)?
+        {
+            return Err(UNCERTAIN);
+        }
+        Ok(())
+    }
+
+    async fn recover_and_settle(
+        &self,
+        input: &StepInput,
+        receipt: Receipt,
+    ) -> Result<Vec<u8>, &'static str> {
+        let bytes = self.recover(input, receipt).await?;
+        self.settle_recovered(input, &bytes).await?;
+        Ok(bytes)
+    }
+
     async fn dispatch(
         &self,
         input: &StepInput,
@@ -568,25 +670,121 @@ impl Model {
         completion(body, None).map_err(|error| (error, usage))
     }
 
+    /// Execute one durable session turn. The turn row freezes the request
+    /// input before dispatch; an uncertain outcome leaves it open so a retry
+    /// resumes the same turn, while a deterministic failure closes it.
+    async fn execute_session(
+        &self,
+        input: &StepInput,
+        prepared: Prepared<'_>,
+    ) -> Result<Vec<u8>, &'static str> {
+        let turn = session::open_turn(
+            &self.pool,
+            input.key,
+            input.claim_no,
+            &input.job.node,
+            &prepared.input,
+        )
+        .await
+        .map_err(|_| UNCERTAIN)?;
+        let messages = session::replay_messages(prepared.system, &turn.history, &turn.input)
+            .map_err(|_| "model_config")?;
+        let body = chat_body(prepared.model, messages)?;
+        let started_at = chrono::Utc::now();
+        if !self
+            .update(
+                input,
+                None,
+                None,
+                Some(prepared.model),
+                None,
+                Some(started_at),
+                None,
+            )
+            .await?
+        {
+            let receipt = self.receipt(input.key).await?.ok_or(UNCERTAIN)?;
+            return self.recover_and_settle(input, receipt).await;
+        }
+        let result = self
+            .dispatch(input, body, prepared.model, started_at)
+            .await;
+        let (encoded, end, output, usage) = match result {
+            Ok((text, usage)) => {
+                let encoded = encode(Ok(text.clone()), self.loopback_credential())?;
+                // Decode in a lexical block and keep only owned Send data for
+                // the subsequent awaits; `Outcome` holds Rc<JsonValue>.
+                let succeeded = {
+                    let outcome: Outcome =
+                        serde_json::from_slice(&encoded).map_err(|_| UNCERTAIN)?;
+                    outcome.status == Status::Success
+                };
+                if succeeded {
+                    (encoded, session::TurnEnd::Succeeded, Some(text), usage)
+                } else {
+                    // Secret screening can turn a completion into a failure
+                    // outcome; its text must never enter replayed history.
+                    (encoded, session::TurnEnd::Failed, None, usage)
+                }
+            }
+            Err((UNCERTAIN, _)) => return Err(UNCERTAIN),
+            Err((class, usage)) => (
+                encode(Err(class), self.loopback_credential())?,
+                session::TurnEnd::Failed,
+                None,
+                usage,
+            ),
+        };
+        let saved = self
+            .save(
+                input,
+                encoded,
+                Some(usage.model.as_deref().unwrap_or(prepared.model)),
+                Some(&usage),
+                Some(started_at),
+                Some(chrono::Utc::now()),
+            )
+            .await?;
+        if !session::finish_turn(
+            &self.pool,
+            input.key,
+            input.claim_no,
+            end,
+            output.as_deref(),
+            usage.cost_microusd,
+        )
+        .await
+        .map_err(|_| UNCERTAIN)?
+        {
+            return Err(UNCERTAIN);
+        }
+        Ok(saved)
+    }
+
     async fn execute(&self, input: StepInput) -> Result<Vec<u8>, &'static str> {
         assert!(input.claim_no >= 0, "claim counters are non-negative");
         let key = input.key;
         if input.claim_no > 1
             && let Some(receipt) = self.receipt(key).await?
         {
-            return self.recover(&input, receipt).await;
+            return self.recover_and_settle(&input, receipt).await;
         }
         if !results::safe(&input.job.config) {
             return Err("model_config");
         }
-        let (body, model) = request(&input.job.config)?;
+        let prepared = prepare(&input.job.config)?;
+        if prepared.messages.is_none() {
+            return self.execute_session(&input, prepared).await;
+        }
+        let model = prepared.model;
+        let body = body_for(model, prepared.messages.ok_or("model_config")?)?;
         let started_at = chrono::Utc::now();
         if !self
             .update(
                 &input,
                 None,
                 None,
-                Some(&model),
+                Some(model),
                 None,
                 Some(started_at),
                 None,
@@ -594,15 +792,18 @@ impl Model {
             .await?
         {
             let receipt = self.receipt(key).await?.ok_or(UNCERTAIN)?;
-            return self.recover(&input, receipt).await;
+            return self.recover_and_settle(&input, receipt).await;
         }
-        let (result, usage) = match self.dispatch(&input, body, &model, started_at).await {
+        // One-shot steps keep their original contract: deterministic provider
+        // failures are encoded as failure outcomes and saved, never returned
+        // as execution errors. Only uncertainty aborts the attempt.
+        let (result, usage) = match self.dispatch(&input, body, model, started_at).await {
             Ok((text, usage)) => (Ok(text), usage),
             Err((error, usage)) => (Err(error), usage),
         };
         let finished_at = chrono::Utc::now();
         let usage = Usage {
-            model: usage.model.or(Some(model)),
+            model: usage.model.or_else(|| Some(model.to_owned())),
             ..usage
         };
         let encoded = encode(result, self.loopback_credential())?;
@@ -626,17 +827,37 @@ impl StepKind for Model {
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
         let key = input.key;
         let claim_no = input.claim_no;
-        let result = tokio::select! {
+        let session_turn = session::session_enabled(&input.job.config).unwrap_or(false);
+        enum Run {
+            Done(Result<Vec<u8>, &'static str>),
+            Interrupted,
+        }
+        let run = tokio::select! {
             biased;
-            () = signals.kill.cancelled() => {
+            () = signals.kill.cancelled() => Run::Interrupted,
+            () = signals.cancel.cancelled() => Run::Interrupted,
+            result = self.execute(input) => Run::Done(result),
+        };
+        let result = match run {
+            Run::Done(result) => result,
+            Run::Interrupted => {
                 let _ = self.cancel(key, claim_no).await;
+                if session_turn
+                    && !session::finish_turn(
+                        &self.pool,
+                        key,
+                        claim_no,
+                        session::TurnEnd::Interrupted,
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap_or(false)
+                {
+                    tracing::debug!(?key, "session turn already closed on cancellation");
+                }
                 return Outcome::new(Status::Cancelled, Value::Null);
             }
-            () = signals.cancel.cancelled() => {
-                let _ = self.cancel(key, claim_no).await;
-                return Outcome::new(Status::Cancelled, Value::Null);
-            }
-            result = self.execute(input) => result,
         };
         match result {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
@@ -720,6 +941,50 @@ mod tests {
         let settled =
             json!({"request_id":"req-1","settlement_group":"settled","buyer_cost_micro":7});
         assert_eq!(completion(settled, Some("req-1")), Err(UNCERTAIN));
+    }
+
+    #[test]
+    fn unsupported_capabilities_are_rejected_before_dispatch() {
+        for field in ["stream", "live_edit", "background_turns"] {
+            let config = json!({"prompt": "question", field: true});
+            assert!(matches!(prepare(&config), Err("model_capability")));
+        }
+        let config = json!({
+            "session": true,
+            "system": "rules",
+            "prompt": "first",
+            "input": "second"
+        });
+        let session = prepare(&config);
+        let Ok(session) = session else {
+            panic!("session config must be accepted");
+        };
+        assert!(session.messages.is_none());
+        assert_eq!(session.input, "first\n\nsecond");
+        assert!(prepare(&json!({"session": true})).is_err());
+    }
+
+    #[test]
+    fn one_shot_body_owns_no_leaked_or_session_messages() {
+        let body = body_for(
+            "auto",
+            vec![Message {
+                role: "user",
+                content: Cow::Borrowed("question"),
+            }],
+        )
+        .unwrap();
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["messages"][0]["content"], "question");
+        assert_eq!(value["stream"], false);
+        assert!(chat_body(
+            "auto",
+            vec![session::ReplayMessage {
+                role: "user",
+                content: "owned".into(),
+            }]
+        )
+        .is_ok());
     }
 
     #[test]

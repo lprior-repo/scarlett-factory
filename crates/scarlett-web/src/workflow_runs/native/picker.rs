@@ -26,10 +26,10 @@ pub(crate) fn ProjectPicker(project: Signal<String>, onproject: EventHandler<Str
         label { r#for: "native-project-picker", "Browse Factory project" }
         select { id: "native-project-picker", value: "{project}",
             onchange: move |event| onproject.call(event.value()),
-            option { value: "", "Choose a project" }
+            option { value: "", selected: project().is_empty(), "Choose a project" }
             if let Some(Ok(entries)) = &*projects.read() {
                 for entry in entries {
-                    option { key: "{entry.id}", value: "{entry.id}", "{entry.name}" }
+                    option { key: "{entry.id}", value: "{entry.id}", selected: project() == entry.id, "{entry.name}" }
                 }
             }
         }
@@ -58,9 +58,9 @@ pub(super) fn RunPicker(project: String, onselect: EventHandler<RunTarget>) -> E
         select { id: "native-run-status", value: "{status}", onchange: move |event| {
             status.set(event.value()); before.set(None);
         },
-            option { value: "", "All statuses" }
+            option { value: "", selected: status().is_empty(), "All statuses" }
             for value in ["running", "success", "failed", "halted", "cancelled"] {
-                option { key: "{value}", value, "{value}" }
+                option { key: "{value}", value, selected: status() == value, "{value}" }
             }
         }
         button { r#type: "button", onclick: move |_| {

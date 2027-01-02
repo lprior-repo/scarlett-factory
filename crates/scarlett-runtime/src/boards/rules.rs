@@ -50,7 +50,10 @@ fn is_tool_name_shape(name: &str) -> bool {
 }
 
 pub(crate) fn validate_tool_rules(tools: Option<&[ToolRuleDecl]>) -> BoardResult<()> {
-    for rule in tools.unwrap_or_default() {
+    let Some(tools) = tools else {
+        return Ok(());
+    };
+    for rule in tools {
         let name = rule.name.as_str();
         if name.is_empty() || name.len() > 128 || !is_tool_name_shape(name) {
             return refuse(format!("Tool rule \"{name}\" has an invalid tool name."));
@@ -70,7 +73,10 @@ pub(crate) fn validate_tool_rules(tools: Option<&[ToolRuleDecl]>) -> BoardResult
 }
 
 pub(crate) fn validate_event_rules(events: Option<&[EventRulesDecl]>) -> BoardResult<()> {
-    for rules in events.unwrap_or_default() {
+    let Some(events) = events else {
+        return Ok(());
+    };
+    for rules in events {
         let integration = rules.integration.as_str();
         let Some(known) = known_events(integration) else {
             return refuse(format!(

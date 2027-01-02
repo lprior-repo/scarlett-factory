@@ -96,6 +96,15 @@ pub enum ReviewVerdictError {
     SelfReviewRevisionConflict,
 }
 
+struct ReviewContext<'a> {
+    request: ReviewVerdictRequest<'a>,
+    card: &'a CardRow,
+    board: &'a Board,
+    flow: &'a crate::boards::BoardFlow,
+    stage: &'a str,
+    head_sha: &'a str,
+}
+
 struct CardRow {
     id: String,
     project: String,
@@ -120,6 +129,41 @@ pub async fn record_review_verdict(
         return Err(ReviewVerdictError::InvalidFindings);
     }
     let mut transaction = pool.begin().await?;
+    let role = lock_active_binding(&mut transaction, request).await?;
+    let card = load_card(&mut transaction, request).await?;
+    let board = load_board(&mut transaction, request.org_id, &card.project, &card.board).await?;
+    let stage = granted_review_phase(&board, &card.stages, &role)?;
+    let flow = board_flow(&board);
+    let item = contract_work_item(&card);
+    let has_pull_request = has_pull_request(&item);
+    let self_review = is_self_review(&card, &flow, stage, &item);
+    let self_findings = if self_review {
+        normalize_findings(request.findings)?
+    } else {
+        None
+    };
+    let context = ReviewContext {
+        request,
+        card: &card,
+        board: &board,
+        flow: &flow,
+        stage,
+        head_sha: &head_sha,
+    };
+    let recorded = if self_review {
+        record_self_review(&mut transaction, &context, self_findings.as_deref()).await?
+    } else {
+        record_pull_request_review(&mut transaction, &context, has_pull_request).await?
+    };
+    bump_board_version(&mut transaction, request.org_id, &card.project).await?;
+    transaction.commit().await?;
+    Ok(recorded)
+}
+
+async fn lock_active_binding(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    request: ReviewVerdictRequest<'_>,
+) -> Result<String, ReviewVerdictError> {
     let binding = sqlx::query(
         "SELECT work_item_id, role FROM factory_run_bindings \
          WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3 \
@@ -132,7 +176,7 @@ pub async fn record_review_verdict(
     .bind(request.thread_id)
     .bind(request.resource_id)
     .bind(request.session_id)
-    .fetch_optional(&mut *transaction)
+    .fetch_optional(&mut **transaction)
     .await?
     .ok_or(ReviewVerdictError::BindingUnavailable)?;
     let bound_work_item: String = binding.try_get("work_item_id")?;
@@ -140,51 +184,22 @@ pub async fn record_review_verdict(
     if bound_work_item != request.work_item_id {
         return Err(ReviewVerdictError::BindingUnavailable);
     }
-    let card = load_card(&mut transaction, request).await?;
-    let board = load_board(&mut transaction, request.org_id, &card.project, &card.board).await?;
-    let stage = granted_review_phase(&board, &card.stages, &role)?;
-    let flow = board_flow(&board);
-    let item = contract_work_item(&card);
+    Ok(role)
+}
+
+fn is_self_review(
+    card: &CardRow,
+    flow: &crate::boards::BoardFlow,
+    stage: &str,
+    item: &Value,
+) -> bool {
     let source_is_pr_card =
-        scarlett_core::board_engine::factory_contract::is_pull_request_card(&item);
-    let has_pull_request = has_pull_request(&item);
-    let open_pr_number = card.metadata["openPullRequestNumber"].as_f64();
-    let self_review = flow.self_review.as_deref() == Some(stage)
-        && !source_is_pr_card
-        && open_pr_number.is_none();
-    let self_findings = if self_review {
-        normalize_findings(request.findings)?
-    } else {
-        None
+        scarlett_core::board_engine::factory_contract::is_pull_request_card(item);
+    let open_pr_number = match card.metadata.get("openPullRequestNumber") {
+        Some(value) => value.as_f64(),
+        None => None,
     };
-    let recorded = if self_review {
-        record_self_review(
-            &mut transaction,
-            request,
-            &card,
-            &board,
-            &flow,
-            stage,
-            &head_sha,
-            self_findings.as_deref(),
-        )
-        .await?
-    } else {
-        record_pull_request_review(
-            &mut transaction,
-            request,
-            &card,
-            &board,
-            &flow,
-            stage,
-            has_pull_request,
-            &head_sha,
-        )
-        .await?
-    };
-    bump_board_version(&mut transaction, request.org_id, &card.project).await?;
-    transaction.commit().await?;
-    Ok(recorded)
+    flow.self_review.as_deref() == Some(stage) && !source_is_pr_card && open_pr_number.is_none()
 }
 
 async fn load_card(
@@ -226,11 +241,13 @@ async fn load_card(
     .fetch_one(&mut **connection)
     .await?;
     let primary = primary_source(&sources);
-    let source_metadata = primary
+    let source_metadata = match primary
         .and_then(|source| source.get("metadata"))
         .filter(|value| value.is_object())
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    {
+        Some(value) => value.clone(),
+        None => json!({}),
+    };
     Ok(CardRow {
         id,
         project,
@@ -249,9 +266,10 @@ async fn load_card(
 }
 
 fn primary_source(sources: &[Value]) -> Option<&Value> {
-    sources
-        .iter()
-        .find(|source| source["role"].as_str() != Some("attached"))
+    sources.iter().find(|source| match source.get("role") {
+        Some(role) => role.as_str() != Some("attached"),
+        None => true,
+    })
 }
 
 async fn load_board(
@@ -306,57 +324,24 @@ fn granted_review_phase<'a>(
     Ok(stage)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn record_pull_request_review(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    request: ReviewVerdictRequest<'_>,
-    card: &CardRow,
-    board: &Board,
-    flow: &crate::boards::BoardFlow,
-    stage: &str,
+    context: &ReviewContext<'_>,
     has_pull_request: bool,
-    head_sha: &str,
 ) -> Result<RecordedReviewVerdict, ReviewVerdictError> {
-    let Some(review_phase) = flow.pull_request_review.as_deref() else {
-        return Err(ReviewVerdictError::NoPullRequestReviewPhase(
-            board.name().to_owned(),
-            card.stages.join(", "),
-        ));
-    };
-    if stage != review_phase || !has_pull_request {
-        let where_name = board
-            .phase(review_phase)
-            .map(|phase| phase.name.as_str())
-            .unwrap_or(review_phase);
-        return Err(ReviewVerdictError::NotPullRequestReview(
-            where_name.to_owned(),
-            card.stages.join(", "),
-        ));
-    }
-    let current_head = known_head_sha(
-        card.metadata
-            .get("pullRequestHeadSha")
-            .and_then(Value::as_str),
-    );
-    if let Some(current_head) = current_head.filter(|current| *current != head_sha) {
-        return Err(ReviewVerdictError::StalePullRequestHead {
-            provided: request.reviewed_head_sha.to_owned(),
-            current: current_head,
-        });
-    }
+    let ReviewContext {
+        request,
+        card,
+        head_sha,
+        ..
+    } = *context;
+    require_pull_request_review_phase(context, has_pull_request)?;
+    ensure_head_is_current(context)?;
     let reviewed_number = reviewed_pull_request_number(card);
     let findings = normalize_findings(request.findings)?;
     let recorded_at = db_timestamp(transaction).await?;
-    let mut metadata = card.metadata.as_object().cloned().unwrap_or_default();
-    metadata.insert("reviewVerdict".into(), request.verdict.as_str().into());
-    metadata.insert("reviewedHeadSha".into(), head_sha.into());
-    metadata.insert("reviewedAt".into(), recorded_at.as_str().into());
-    metadata.insert("reviewFindings".into(), findings.into());
-    metadata.remove("reviewCommentPosted");
-    if let Some(number) = reviewed_number {
-        metadata.insert("reviewedPullRequestNumber".into(), json!(number));
-    }
-    write_card_metadata(transaction, request, card, Value::Object(metadata), false).await?;
+    let metadata = pull_request_review_metadata(context, &recorded_at, findings, reviewed_number);
+    write_card_metadata(transaction, request, card, metadata, false).await?;
     update_parent_verdict(
         transaction,
         request,
@@ -377,66 +362,93 @@ async fn record_pull_request_review(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+fn require_pull_request_review_phase<'a>(
+    context: &ReviewContext<'a>,
+    has_pull_request: bool,
+) -> Result<&'a str, ReviewVerdictError> {
+    let Some(review_phase) = context.flow.pull_request_review.as_deref() else {
+        return Err(ReviewVerdictError::NoPullRequestReviewPhase(
+            context.board.name().to_owned(),
+            context.card.stages.join(", "),
+        ));
+    };
+    if context.stage != review_phase || !has_pull_request {
+        let where_name = match context.board.phase(review_phase) {
+            Some(phase) => phase.name.as_str(),
+            None => review_phase,
+        };
+        return Err(ReviewVerdictError::NotPullRequestReview(
+            where_name.to_owned(),
+            context.card.stages.join(", "),
+        ));
+    }
+    Ok(review_phase)
+}
+
+fn ensure_head_is_current(context: &ReviewContext<'_>) -> Result<(), ReviewVerdictError> {
+    let current_head = known_head_sha(
+        context
+            .card
+            .metadata
+            .get("pullRequestHeadSha")
+            .and_then(Value::as_str),
+    );
+    if let Some(current_head) = current_head.filter(|current| *current != context.head_sha) {
+        return Err(ReviewVerdictError::StalePullRequestHead {
+            provided: context.request.reviewed_head_sha.to_owned(),
+            current: current_head,
+        });
+    }
+    Ok(())
+}
+
+fn pull_request_review_metadata(
+    context: &ReviewContext<'_>,
+    recorded_at: &str,
+    findings: Option<String>,
+    reviewed_number: Option<i64>,
+) -> Value {
+    let mut metadata = match context.card.metadata.as_object() {
+        Some(metadata) => metadata.clone(),
+        None => Map::new(),
+    };
+    metadata.insert(
+        "reviewVerdict".into(),
+        context.request.verdict.as_str().into(),
+    );
+    metadata.insert("reviewedHeadSha".into(), context.head_sha.into());
+    metadata.insert("reviewedAt".into(), recorded_at.into());
+    metadata.insert("reviewFindings".into(), findings.into());
+    metadata.remove("reviewCommentPosted");
+    if let Some(number) = reviewed_number {
+        metadata.insert("reviewedPullRequestNumber".into(), json!(number));
+    }
+    Value::Object(metadata)
+}
+
 async fn record_self_review(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    request: ReviewVerdictRequest<'_>,
-    card: &CardRow,
-    board: &Board,
-    flow: &crate::boards::BoardFlow,
-    stage: &str,
-    head_sha: &str,
+    context: &ReviewContext<'_>,
     findings: Option<&str>,
 ) -> Result<RecordedReviewVerdict, ReviewVerdictError> {
+    let ReviewContext {
+        request,
+        card,
+        head_sha,
+        ..
+    } = *context;
     if request.tool_call_id.is_none_or(str::is_empty) {
         return Err(ReviewVerdictError::MissingToolCall);
     }
     let recorded_at = db_timestamp(transaction).await?;
-    let previous = card.metadata["selfReviewRounds"].as_f64().unwrap_or(0.0);
-    let rounds = if request.verdict == ReviewVerdict::RequestChanges {
-        previous + 1.0
-    } else {
-        previous
-    };
+    let rounds = self_review_rounds(context);
     let parked = request.verdict == ReviewVerdict::RequestChanges && rounds % 3.0 == 0.0;
-    let initial = board.initial_phase();
-    let to = if parked {
-        initial
-    } else {
-        flow.build.as_deref().unwrap_or(initial)
+    let to = self_review_target(context, parked);
+    let metadata = self_review_metadata(context, &recorded_at, findings, rounds, parked, to);
+    let mut merged = match card.metadata.as_object() {
+        Some(metadata) => metadata.clone(),
+        None => Map::new(),
     };
-    let mut metadata = Map::new();
-    metadata.insert("selfReviewVerdict".into(), request.verdict.as_str().into());
-    metadata.insert("selfReviewedHeadSha".into(), head_sha.into());
-    metadata.insert("selfReviewedAt".into(), recorded_at.as_str().into());
-    metadata.insert(
-        "selfReviewFindings".into(),
-        findings.map_or(Value::Null, Value::from),
-    );
-    metadata.insert("selfReviewRounds".into(), json!(rounds));
-    metadata.insert("selfReviewNeedsHuman".into(), json!(parked));
-    if request.verdict == ReviewVerdict::RequestChanges {
-        let reason = if parked {
-            format!(
-                "Self-review requested changes {rounds} times; parked for a person to decide how to proceed."
-            )
-        } else {
-            format!("Self-review requested changes on {head_sha} (round {rounds}).")
-        };
-        metadata.insert(
-            "phaseOutcome".into(),
-            json!({
-                "phase": stage,
-                "outcome": if parked { "park" } else { "request-changes" },
-                "to": to,
-                "reason": reason,
-                "source": "verdict",
-                "at": recorded_at,
-                "bindingId": request.binding_id
-            }),
-        );
-    }
-    let mut merged = card.metadata.as_object().cloned().unwrap_or_default();
     merged.extend(metadata);
     write_card_metadata(transaction, request, card, Value::Object(merged), true).await?;
     Ok(RecordedReviewVerdict {
@@ -451,6 +463,81 @@ async fn record_self_review(
     })
 }
 
+fn self_review_rounds(context: &ReviewContext<'_>) -> f64 {
+    let previous = match context
+        .card
+        .metadata
+        .get("selfReviewRounds")
+        .and_then(Value::as_f64)
+    {
+        Some(previous) => previous,
+        None => 0.0,
+    };
+    if context.request.verdict == ReviewVerdict::RequestChanges {
+        previous + 1.0
+    } else {
+        previous
+    }
+}
+
+fn self_review_target<'a>(context: &ReviewContext<'a>, parked: bool) -> &'a str {
+    let initial = context.board.initial_phase();
+    if parked {
+        return initial;
+    }
+    match context.flow.build.as_deref() {
+        Some(build) => build,
+        None => initial,
+    }
+}
+
+fn self_review_metadata(
+    context: &ReviewContext<'_>,
+    recorded_at: &str,
+    findings: Option<&str>,
+    rounds: f64,
+    parked: bool,
+    to: &str,
+) -> Map<String, Value> {
+    let request = context.request;
+    let mut metadata = Map::new();
+    metadata.insert("selfReviewVerdict".into(), request.verdict.as_str().into());
+    metadata.insert("selfReviewedHeadSha".into(), context.head_sha.into());
+    metadata.insert("selfReviewedAt".into(), recorded_at.into());
+    metadata.insert(
+        "selfReviewFindings".into(),
+        findings.map_or(Value::Null, Value::from),
+    );
+    metadata.insert("selfReviewRounds".into(), json!(rounds));
+    metadata.insert("selfReviewNeedsHuman".into(), json!(parked));
+    if request.verdict == ReviewVerdict::RequestChanges {
+        let reason = self_review_reason(context.head_sha, rounds, parked);
+        metadata.insert(
+            "phaseOutcome".into(),
+            json!({
+                "phase": context.stage,
+                "outcome": if parked { "park" } else { "request-changes" },
+                "to": to,
+                "reason": reason,
+                "source": "verdict",
+                "at": recorded_at,
+                "bindingId": request.binding_id
+            }),
+        );
+    }
+    metadata
+}
+
+fn self_review_reason(head_sha: &str, rounds: f64, parked: bool) -> String {
+    if parked {
+        format!(
+            "Self-review requested changes {rounds} times; parked for a person to decide how to proceed."
+        )
+    } else {
+        format!("Self-review requested changes on {head_sha} (round {rounds}).")
+    }
+}
+
 async fn update_parent_verdict(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     request: ReviewVerdictRequest<'_>,
@@ -462,30 +549,11 @@ async fn update_parent_verdict(
     let Some(parent_id) = card.parent_work_item_id.as_deref() else {
         return Ok(());
     };
-    let Some(parent) = sqlx::query(
-        "SELECT p.id::text AS id, COALESCE(p.board, 'work') AS board \
-         FROM factory_board_items p WHERE p.id::text = $1 AND p.org_id = $2 \
-           AND p.factory_project_id = $3 FOR UPDATE",
-    )
-    .bind(parent_id)
-    .bind(request.org_id)
-    .bind(&card.project)
-    .fetch_optional(&mut **transaction)
-    .await?
-    else {
+    let Some(parent) = lock_parent_card(transaction, request, card, parent_id).await? else {
         return Ok(());
     };
     let parent_board: String = parent.try_get("board")?;
-    let has_parent_board: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM factory_boards \
-         WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3)",
-    )
-    .bind(request.org_id)
-    .bind(&card.project)
-    .bind(&parent_board)
-    .fetch_one(&mut **transaction)
-    .await?;
-    if !has_parent_board {
+    if !parent_board_exists(transaction, request, card, &parent_board).await? {
         return Ok(());
     }
     let parent_board =
@@ -493,14 +561,7 @@ async fn update_parent_verdict(
     if board_flow(&parent_board).build.is_none() {
         return Ok(());
     }
-    let mut metadata = json!({
-        "reviewVerdict": request.verdict.as_str(),
-        "reviewedHeadSha": head_sha,
-        "reviewedAt": recorded_at
-    });
-    if let Some(number) = reviewed_number {
-        metadata["reviewedPullRequestNumber"] = json!(number);
-    }
+    let metadata = parent_verdict_metadata(request, recorded_at, head_sha, reviewed_number);
     let parent_id: String = parent.try_get("id")?;
     sqlx::query(
         "UPDATE factory_board_items SET metadata = \
@@ -517,6 +578,60 @@ async fn update_parent_verdict(
     .execute(&mut **transaction)
     .await?;
     Ok(())
+}
+
+async fn lock_parent_card(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    request: ReviewVerdictRequest<'_>,
+    card: &CardRow,
+    parent_id: &str,
+) -> Result<Option<sqlx::postgres::PgRow>, ReviewVerdictError> {
+    let parent = sqlx::query(
+        "SELECT p.id::text AS id, COALESCE(p.board, 'work') AS board \
+         FROM factory_board_items p WHERE p.id::text = $1 AND p.org_id = $2 \
+           AND p.factory_project_id = $3 FOR UPDATE",
+    )
+    .bind(parent_id)
+    .bind(request.org_id)
+    .bind(&card.project)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    Ok(parent)
+}
+
+async fn parent_board_exists(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    request: ReviewVerdictRequest<'_>,
+    card: &CardRow,
+    parent_board: &str,
+) -> Result<bool, ReviewVerdictError> {
+    let has_parent_board: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_boards \
+         WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3)",
+    )
+    .bind(request.org_id)
+    .bind(&card.project)
+    .bind(parent_board)
+    .fetch_one(&mut **transaction)
+    .await?;
+    Ok(has_parent_board)
+}
+
+fn parent_verdict_metadata(
+    request: ReviewVerdictRequest<'_>,
+    recorded_at: &str,
+    head_sha: &str,
+    reviewed_number: Option<i64>,
+) -> Value {
+    let mut metadata = json!({
+        "reviewVerdict": request.verdict.as_str(),
+        "reviewedHeadSha": head_sha,
+        "reviewedAt": recorded_at
+    });
+    if let (Some(number), Some(metadata)) = (reviewed_number, metadata.as_object_mut()) {
+        metadata.insert("reviewedPullRequestNumber".into(), json!(number));
+    }
+    metadata
 }
 
 async fn write_card_metadata(
@@ -630,7 +745,10 @@ fn reviewed_pull_request_number(card: &CardRow) -> Option<i64> {
             .get("number")
             .and_then(Value::as_i64);
     }
-    let pull_request: PullRequestItem = serde_json::from_value(item).ok()?;
+    let pull_request: PullRequestItem = match serde_json::from_value(item) {
+        Ok(pull_request) => pull_request,
+        Err(_) => return None,
+    };
     let index = working_pull_request(&pull_request, None)?;
     let sources = pull_request.work_item?.sources?;
     let source = sources.get(index)?;
@@ -679,7 +797,10 @@ fn normalize_findings(value: Option<&str>) -> Result<Option<String>, ReviewVerdi
         end = index + character.len_utf8();
     }
     let mut truncated = String::with_capacity(end + 4);
-    truncated.push_str(&trimmed[..end]);
+    match trimmed.get(..end) {
+        Some(prefix) => truncated.push_str(prefix),
+        None => return Ok(Some(trimmed.to_owned())),
+    }
     if partial_surrogate {
         truncated.push('�');
     }
@@ -696,10 +817,11 @@ mod tests {
     use serde_json::{Value, json};
 
     fn card(metadata: Value, sources: Vec<Value>) -> CardRow {
-        let source_metadata = primary_source(&sources)
-            .and_then(|source| source.get("metadata"))
-            .cloned()
-            .unwrap_or_else(|| json!({}));
+        let source_metadata =
+            match primary_source(&sources).and_then(|source| source.get("metadata")) {
+                Some(value) => value.clone(),
+                None => json!({}),
+            };
         CardRow {
             id: "card".into(),
             project: "project".into(),
