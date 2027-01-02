@@ -6,7 +6,10 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{Original, native_json, observability_numeric_aggregate::Signal};
+use super::{
+    Original, native_json,
+    observability_scope::{self, ObservabilityScope},
+};
 
 fn admission_retry_after(response: &mut Response) {
     response.headers_mut().insert(
@@ -23,14 +26,8 @@ fn observability_json(
     native_json(status, body, headers)
 }
 
-fn observability_response(
-    status: StatusCode,
-    body: String,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    super::native_raw_json(status, body, headers)
-}
-
+#[path = "factory-observability-analytics-routes.rs"]
+mod analytics;
 #[path = "factory-observability-media.rs"]
 pub(super) mod media;
 #[path = "factory-observability-mutations.rs"]
@@ -60,6 +57,14 @@ pub(super) async fn handle(
         let span_auth = (path == "/api/observability/spans/query")
             .then(|| super::factory_request_auth::resolve_request_auth(&request).ok())
             .flatten();
+        let scope = if analytics::is_route(&path) {
+            match observability_scope::resolve(&storage.pool, &request).await {
+                Ok(scope) => Some(scope),
+                Err((status, error)) => return native_json(status, error, &headers),
+            }
+        } else {
+            None
+        };
         let (parts, body) = request.into_parts();
         let body = match to_bytes(body, QUERY_BODY_LIMIT).await {
             Ok(body) => body,
@@ -98,201 +103,13 @@ pub(super) async fn handle(
             )
             .await;
         }
-        let numeric = match path.as_str() {
-            "/api/observability/metrics/aggregate" => Some(Signal::Metric),
-            "/api/observability/feedback/aggregate" => Some(Signal::Feedback),
-            _ => None,
-        };
-        if let Some(signal) = numeric {
+        if analytics::is_route(&path) {
+            let scope = scope.map(|scope| local.then_some(scope)).flatten();
             let parsed = match media::parse(&headers, body).await {
                 Ok(parsed) => parsed,
                 Err(error) => return media::bad_request(&headers, error),
             };
-            return match super::observability_numeric_aggregate_query::handle(
-                &storage.pool,
-                signal,
-                parsed,
-                parts.uri.query(),
-                local,
-            )
-            .await
-            {
-                Ok(outcome) => {
-                    let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => {
-                            (false, response)
-                        }
-                        super::observability_analytics::AdmissionReply::Busy(response) => {
-                            (true, response)
-                        }
-                    };
-                    let mut body = String::new();
-                    scarlett_core::contracts::js_json::write_js_value(&payload, &mut body);
-                    let mut response = observability_response(status, body, &headers);
-                    if busy {
-                        admission_retry_after(&mut response);
-                    }
-                    response
-                }
-                Err(error) => {
-                    tracing::warn!(%error, kind = signal.kind(), "Numeric observability aggregate failed");
-                    native_json(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":error.public_message()}),
-                        &headers,
-                    )
-                }
-            };
-        }
-        if path == "/api/observability/scores/aggregate" {
-            let parsed = match media::parse(&headers, body).await {
-                Ok(parsed) => parsed,
-                Err(error) => return media::bad_request(&headers, error),
-            };
-            return match super::observability_score_aggregate::handle(
-                &storage.pool,
-                parts.uri.query(),
-                parsed,
-                local,
-            )
-            .await
-            {
-                Ok(outcome) => {
-                    let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => {
-                            (false, response)
-                        }
-                        super::observability_analytics::AdmissionReply::Busy(response) => {
-                            (true, response)
-                        }
-                    };
-                    let mut body = String::new();
-                    scarlett_core::contracts::js_json::write_js_value(&payload, &mut body);
-                    let mut response = observability_response(status, body, &headers);
-                    if busy {
-                        admission_retry_after(&mut response);
-                    }
-                    response
-                }
-                Err(error) => aggregate_failure(&headers, error, "Score aggregate failed"),
-            };
-        }
-        if path == "/api/observability/scores/percentiles" {
-            let parsed = match media::parse(&headers, body).await {
-                Ok(parsed) => parsed,
-                Err(error) => return media::bad_request(&headers, error),
-            };
-            return match super::observability_score_percentiles::handle(
-                &storage.pool,
-                parts.uri.query(),
-                parsed,
-                local,
-            )
-            .await
-            {
-                Ok(outcome) => {
-                    let (busy, (status, body)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => {
-                            (false, response)
-                        }
-                        super::observability_analytics::AdmissionReply::Busy(response) => {
-                            (true, response)
-                        }
-                    };
-                    let mut response = observability_response(status, body, &headers);
-                    if busy {
-                        admission_retry_after(&mut response);
-                    }
-                    response
-                }
-                Err(error) => aggregate_failure(&headers, error, "Score percentiles failed"),
-            };
-        }
-        if path == "/api/observability/metrics/percentiles" {
-            let parsed = match media::parse(&headers, body).await {
-                Ok(parsed) => parsed,
-                Err(error) => return media::bad_request(&headers, error),
-            };
-            return match super::observability_metric_percentiles::handle(
-                &storage.pool,
-                parsed,
-                local,
-            )
-            .await
-            {
-                Ok(outcome) => {
-                    let (busy, (status, body)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => {
-                            (false, response)
-                        }
-                        super::observability_analytics::AdmissionReply::Busy(response) => {
-                            (true, response)
-                        }
-                    };
-                    let mut response = observability_response(status, body, &headers);
-                    if busy {
-                        admission_retry_after(&mut response);
-                    }
-                    response
-                }
-                Err(error) => aggregate_failure(&headers, error, "Metric percentiles failed"),
-            };
-        }
-        if path == "/api/observability/feedback/timeseries" {
-            let parsed = match media::parse(&headers, body).await {
-                Ok(parsed) => parsed,
-                Err(error) => return media::bad_request(&headers, error),
-            };
-            let process_time_zone = std::env::var_os("TZ");
-            let process_time_zone = process_time_zone
-                .as_ref()
-                .map(|zone| zone.to_str().unwrap_or(""));
-            #[cfg(test)]
-            let process_time_zone = parts
-                .extensions
-                .get::<super::observability_feedback_timeseries::FeedbackTimeSeriesZone>()
-                .map(|zone| zone.0)
-                .or(process_time_zone);
-            return match super::observability_feedback_timeseries::handle(
-                &storage.pool,
-                parts.uri.query(),
-                parsed,
-                local,
-                process_time_zone,
-            )
-            .await
-            {
-                Ok((status, body)) => observability_response(status, body, &headers),
-                Err(error) => timeseries_failure(&headers, error, "Feedback time series failed"),
-            };
-        }
-        if path == "/api/observability/scores/timeseries" {
-            let parsed = match media::parse(&headers, body).await {
-                Ok(parsed) => parsed,
-                Err(error) => return media::bad_request(&headers, error),
-            };
-            let process_time_zone = std::env::var_os("TZ");
-            let process_time_zone = process_time_zone
-                .as_ref()
-                .map(|zone| zone.to_str().unwrap_or(""));
-            #[cfg(test)]
-            let process_time_zone = parts
-                .extensions
-                .get::<super::observability_score_timeseries::ScoreTimeSeriesZone>()
-                .map(|zone| zone.0)
-                .or(process_time_zone);
-            return match super::observability_score_timeseries::handle(
-                &storage.pool,
-                parts.uri.query(),
-                parsed,
-                local,
-                process_time_zone,
-            )
-            .await
-            {
-                Ok((status, body)) => observability_response(status, body, &headers),
-                Err(error) => timeseries_failure(&headers, error, "Score time series failed"),
-            };
+            return analytics::dispatch(&storage.pool, &path, &parts, parsed, scope.as_ref()).await;
         }
         if path == "/api/observability/traces/aggregate" {
             let parsed = match media::parse(&headers, body).await {
@@ -375,172 +192,6 @@ pub(super) async fn handle(
                 }
             };
         }
-        if path == "/api/observability/scores/breakdown" {
-            let parsed = match media::parse(&headers, body).await {
-                Ok(parsed) => parsed,
-                Err(error) => return media::bad_request(&headers, error),
-            };
-            return match super::observability_score_breakdown::handle(
-                &storage.pool,
-                parts.uri.query(),
-                parsed,
-                local,
-            )
-            .await
-            {
-                Ok(outcome) => {
-                    let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => {
-                            (false, response)
-                        }
-                        super::observability_analytics::AdmissionReply::Busy(response) => {
-                            (true, response)
-                        }
-                    };
-                    let mut response = super::native_raw_json(status, payload, &headers);
-                    if busy {
-                        admission_retry_after(&mut response);
-                    }
-                    response
-                }
-                Err(error) => aggregate_failure(&headers, error, "Score breakdown failed"),
-            };
-        }
-        if path == "/api/observability/feedback/breakdown" {
-            let parsed = match media::parse(&headers, body).await {
-                Ok(parsed) => parsed,
-                Err(error) => return media::bad_request(&headers, error),
-            };
-            return match super::observability_feedback_breakdown::handle(
-                &storage.pool,
-                parsed,
-                local,
-            )
-            .await
-            {
-                Ok(outcome) => {
-                    let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => {
-                            (false, response)
-                        }
-                        super::observability_analytics::AdmissionReply::Busy(response) => {
-                            (true, response)
-                        }
-                    };
-                    let mut response = super::native_raw_json(status, payload, &headers);
-                    if busy {
-                        admission_retry_after(&mut response);
-                    }
-                    response
-                }
-                Err(error) => aggregate_failure(&headers, error, "Feedback breakdown failed"),
-            };
-        }
-        if path == "/api/observability/feedback/percentiles" {
-            let parsed = match media::parse(&headers, body).await {
-                Ok(parsed) => parsed,
-                Err(error) => return media::bad_request(&headers, error),
-            };
-            return match super::observability_feedback_percentiles::handle(
-                &storage.pool,
-                parsed,
-                local,
-            )
-            .await
-            {
-                Ok(outcome) => {
-                    let (busy, (status, body)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => {
-                            (false, response)
-                        }
-                        super::observability_analytics::AdmissionReply::Busy(response) => {
-                            (true, response)
-                        }
-                    };
-                    let mut response = observability_response(status, body, &headers);
-                    if busy {
-                        admission_retry_after(&mut response);
-                    }
-                    response
-                }
-                Err(error) => aggregate_failure(&headers, error, "Feedback percentiles failed"),
-            };
-        }
-        if path == "/api/observability/metrics/breakdown" {
-            let parsed = match media::parse(&headers, body).await {
-                Ok(parsed) => parsed,
-                Err(error) => return media::bad_request(&headers, error),
-            };
-            let zone = std::env::var_os("TZ");
-            let zone = zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
-            return match super::observability_metric_breakdown::handle(
-                &storage.pool,
-                parsed,
-                local,
-                zone,
-            )
-            .await
-            {
-                Ok(outcome) => {
-                    let (busy, (status, payload)) = match outcome {
-                        super::observability_analytics::AdmissionReply::Complete(response) => {
-                            (false, response)
-                        }
-                        super::observability_analytics::AdmissionReply::Busy(response) => {
-                            (true, response)
-                        }
-                    };
-                    let mut response = super::native_raw_json(status, payload, &headers);
-                    if busy {
-                        admission_retry_after(&mut response);
-                    }
-                    response
-                }
-                Err(error) => timeseries_failure(&headers, error, "Metric breakdown failed"),
-            };
-        }
-        if path == "/api/observability/metrics/timeseries" {
-            let parsed = match media::parse(&headers, body).await {
-                Ok(parsed) => parsed,
-                Err(error) => return media::bad_request(&headers, error),
-            };
-            let zone = std::env::var_os("TZ");
-            let zone = zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
-            let outcome = {
-                let query = super::observability_metric_timeseries::handle(
-                    &storage.pool,
-                    parts.uri.query(),
-                    parsed,
-                    local,
-                    zone,
-                );
-                #[cfg(test)]
-                if parts
-                    .extensions
-                    .get::<MetricTimeSeriesDeadlineForTest>()
-                    .is_some()
-                {
-                    match tokio::time::timeout(std::time::Duration::ZERO, query).await {
-                        Ok(result) => result,
-                        Err(_) => Err(
-                            super::observability_numeric_aggregate::AggregateError::Deadline(
-                                "timeseries",
-                            ),
-                        ),
-                    }
-                } else {
-                    query.await
-                }
-                #[cfg(not(test))]
-                {
-                    query.await
-                }
-            };
-            return match outcome {
-                Ok((status, body)) => observability_response(status, body, &headers),
-                Err(error) => timeseries_failure(&headers, error, "Metric time series failed"),
-            };
-        }
         let parsed = match media::parse(&headers, body).await {
             Ok(parsed) => parsed,
             Err(error) => return media::bad_request(&headers, error),
@@ -597,34 +248,25 @@ pub(super) async fn handle(
             .await;
     }
     if path == "/api/observability/capabilities" {
-        let mut info = capabilities();
-        if local {
-            info["observabilityStorageType"] = json!("pg");
-            let flags = &mut info["capabilities"];
-            flags["logs"] = json!(true);
-            flags["feedback"] = json!(true);
-            flags["feedbackReplacement"] = json!(true);
-            flags["threadQuery"] = json!(true);
-            flags["threadQueryRows"] = json!(true);
-            flags["spanAggregate"] = json!(true);
-            flags["deltaPolling"] = json!(true);
-            flags["traceAggregate"] = json!(true);
-            flags["aggregateTimeToFirstMeasures"] = json!(true);
-            flags["traceQueryDiscovery"] = json!(true);
-            if let Some(discovery) = flags["discovery"].as_object_mut() {
-                for value in discovery.values_mut() {
-                    *value = json!(true);
-                }
-            }
-        }
-        return native_json(StatusCode::OK, info, headers);
+        return native_json(StatusCode::OK, capabilities_snapshot(&request), headers);
     }
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && super::observability_discovery::is_metric_discovery(&path)
     {
-        let pool = local.then_some(&storage.pool);
-        return match super::observability_discovery::read_metric(pool, &path, request.uri().query())
-            .await
+        let scope = match observability_scope::resolve(&storage.pool, &request).await {
+            Ok(scope) => scope,
+            Err((status, error)) => return native_json(status, error, headers),
+        };
+        let client = local.then_some((&storage.pool, &scope));
+        let Some(client) = client else {
+            return observability_unavailable(request.uri().query(), headers);
+        };
+        return match super::observability_discovery::read_metric(
+            Some(client),
+            &path,
+            request.uri().query(),
+        )
+        .await
         {
             Ok(outcome) => {
                 let (busy, (status, body)) = match outcome {
@@ -656,6 +298,18 @@ pub(super) async fn handle(
         if let Some(validation_error) = validate_pagination_and_filters(query, headers) {
             return validation_error;
         }
+        let trace_read = path.starts_with("/api/observability/traces")
+            || path == "/api/observability/branches";
+        let scope = if !trace_read
+            && matches!(*request.method(), Method::GET | Method::HEAD)
+        {
+            match observability_scope::resolve(&storage.pool, &request).await {
+                Ok(scope) => Some(scope),
+                Err((status, error)) => return native_json(status, error, headers),
+            }
+        } else {
+            None
+        };
         if local && (request.method() == Method::GET || request.method() == Method::HEAD) {
             let pool = &storage.pool;
             let delta = query.is_some_and(is_delta_query);
@@ -687,16 +341,14 @@ pub(super) async fn handle(
             let query = query.unwrap_or_default();
             let result = if trace_delta {
                 super::observability_traces::read_delta(pool, query, path.ends_with("/light")).await
-            } else if signal_delta {
-                super::observability_signal_delta::read_delta(pool, &path, query).await
-            } else if path.starts_with("/api/observability/discovery/") {
-                super::observability_discovery::read(pool, &path, query).await
             } else if path.starts_with("/api/observability/traces")
                 || path == "/api/observability/branches"
             {
                 super::observability_traces::read(pool, &path, query).await
+            } else if let Some(scope) = scope {
+                read_signals(pool, &scope, &path, query, signal_delta).await
             } else {
-                super::observability_events::read(pool, &path, query).await
+                return observability_unavailable(Some(query), headers);
             };
             return match result {
                 Ok((status, body)) => native_json(status, body, headers),
@@ -714,6 +366,32 @@ pub(super) async fn handle(
     }
     not_found()
 }
+pub(crate) fn capabilities_snapshot(request: &Request) -> Value {
+    let mut info = capabilities();
+    if local_enabled(request) {
+        info["observabilityStorageType"] = json!("pg");
+        let flags = &mut info["capabilities"];
+        flags["logs"] = json!(true);
+        flags["metrics"] = json!(true);
+        flags["scores"] = json!({"list": true, "aggregate": true, "breakdown": true, "timeseries": true, "percentiles": true});
+        flags["feedback"] = json!(true);
+        flags["feedbackReplacement"] = json!(true);
+        flags["threadQuery"] = json!(true);
+        flags["threadQueryRows"] = json!(true);
+        flags["spanAggregate"] = json!(true);
+        flags["deltaPolling"] = json!(true);
+        flags["traceAggregate"] = json!(true);
+        flags["aggregateTimeToFirstMeasures"] = json!(true);
+        flags["traceQueryDiscovery"] = json!(true);
+        if let Some(discovery) = flags["discovery"].as_object_mut() {
+            for value in discovery.values_mut() {
+                *value = json!(true);
+            }
+        }
+    }
+    info
+}
+
 pub(super) fn local_enabled(_request: &Request) -> bool {
     let local = super::observability_store::enabled();
     #[cfg(test)]
@@ -806,6 +484,22 @@ fn feedback_review_id(path: &str) -> Option<&str> {
         .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
+async fn read_signals(
+    pool: &sqlx::PgPool,
+    scope: &ObservabilityScope,
+    path: &str,
+    query: &str,
+    delta: bool,
+) -> Result<(StatusCode, Value), String> {
+    if delta {
+        super::observability_signal_delta::read_delta_scoped(pool, scope, path, query).await
+    } else if path.starts_with("/api/observability/discovery/") {
+        super::observability_discovery::read(pool, scope, path, query).await
+    } else {
+        super::observability_events::read_scoped(pool, scope, path, query).await
+    }
+}
+
 async fn update_feedback_review(
     pool: &sqlx::PgPool,
     request: Request,
@@ -814,15 +508,20 @@ async fn update_feedback_review(
 ) -> Response {
     use super::observability_feedback_review as feedback;
 
+    let scope_lookup = local.then(|| observability_scope::resolve(pool, &request));
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
-    if !local {
+    let Some(scope_lookup) = scope_lookup else {
         return native_json(
             StatusCode::NOT_IMPLEMENTED,
             json!({"error":DOMAIN_UNAVAILABLE}),
             headers,
         );
-    }
+    };
+    let scope = match scope_lookup.await {
+        Ok(scope) => scope,
+        Err((status, error)) => return native_json(status, error, headers),
+    };
     let Ok(body) = to_bytes(body, feedback::BODY_LIMIT).await else {
         return native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -831,7 +530,7 @@ async fn update_feedback_review(
         );
     };
     let id = super::hono_decode_component(id);
-    match feedback::handle(pool, &id, &body).await {
+    match feedback::handle_scoped(pool, &scope, &id, &body).await {
         Ok((status, body)) => native_json(status, body, headers),
         Err(error) => {
             tracing::warn!(%error, "Feedback review update failed");
@@ -915,6 +614,70 @@ fn single_id_path(path: &str, prefix: &str) -> bool {
         .is_some_and(|suffix| !suffix.is_empty() && !suffix.contains('/'))
 }
 
+#[cfg(test)]
+mod capabilities_snapshot_tests {
+    use std::error::Error;
+
+    use axum::{
+        body::{Body, to_bytes},
+        extract::State,
+    };
+
+    use super::*;
+
+    async fn route_and_snapshot(local: bool) -> Result<(Value, Value), Box<dyn Error>> {
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+            "postgres://localhost/observability_capabilities_snapshot_test",
+        );
+        let mut request = Request::builder()
+            .method(Method::GET)
+            .uri("/api/observability/capabilities")
+            .body(Body::empty())?;
+        if local {
+            request
+                .extensions_mut()
+                .insert(crate::units::observability_store::LocalObservabilityForTest);
+        }
+        let snapshot = capabilities_snapshot(&request);
+        let response = handle(
+            State(crate::units::Original::Disabled),
+            axum::Extension(storage),
+            request,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
+        let routed = serde_json::from_slice(&bytes)?;
+        Ok((routed, snapshot))
+    }
+
+    #[tokio::test]
+    async fn route_and_snapshot_agree_in_both_storage_states() -> Result<(), Box<dyn Error>> {
+        let (disabled_route, disabled_snapshot) = route_and_snapshot(false).await?;
+        assert_eq!(disabled_route, disabled_snapshot);
+        assert_eq!(disabled_snapshot, capabilities());
+
+        let (enabled_route, enabled_snapshot) = route_and_snapshot(true).await?;
+        assert_eq!(enabled_route, enabled_snapshot);
+        assert_eq!(enabled_snapshot["observabilityStorageType"], json!("pg"));
+        assert_eq!(enabled_snapshot["capabilities"]["logs"], json!(true));
+        assert_eq!(enabled_snapshot["capabilities"]["metrics"], json!(true));
+        assert_eq!(
+            enabled_snapshot["capabilities"]["scores"],
+            json!({"list":true,"aggregate":true,"breakdown":true,"timeseries":true,"percentiles":true})
+        );
+        assert_eq!(
+            enabled_snapshot["capabilities"]["traceScores"],
+            json!(false)
+        );
+        assert_eq!(
+            enabled_snapshot["capabilities"]["traceScoreById"],
+            json!(false)
+        );
+        Ok(())
+    }
+}
+
 fn capabilities() -> Value {
     json!({
         "capabilities": {
@@ -938,7 +701,8 @@ fn capabilities() -> Value {
             "traceQueryRootSpanFields": false, "traceQueryTenantScope": false,
             "traceQueryTimeToFirstChunk": false, "traceQueryTimeToFirstChunkSort": false,
             "traceQueryTimeToFirstToken": false, "traceQueryTimeToFirstTokenSort": false,
-            "traceQueryTokenSearch": false
+            "traceQueryTokenSearch": false,
+            "traceScoreById": false, "traceScores": false
         },
         "observabilityStorageType": null
     })

@@ -542,7 +542,10 @@ impl Header<'_> {
             "map": advance
         });
         if self.body.get("tolerates_failure") != Some(&Value::Bool(true)) {
-            self.body.insert("next".to_owned(), arm);
+            self.body.insert(
+                "select".into(),
+                json!({"fallthrough": "error", "arms": [arm]}),
+            );
             return;
         }
         let failed = advance.replacen(
@@ -556,7 +559,7 @@ impl Header<'_> {
                 "fallthrough": "error",
                 "arms": [
                     arm,
-                    {"when": "failure() || timed_out()", "to": self.plan.head, "back": true, "map": failed}
+                    {"when": "always()", "to": self.plan.head, "back": true, "map": failed}
                 ]
             }),
         );

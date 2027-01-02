@@ -32,6 +32,10 @@ enum Section {
     Account,
     Preferences,
     Repositories,
+    Environments,
+    Mcps,
+    Variables,
+    Secrets,
     Models,
     Memory,
     Connections,
@@ -41,10 +45,14 @@ enum Section {
     Verification,
 }
 
-const SECTIONS: [Section; 9] = [
+const SECTIONS: [Section; 13] = [
     Section::Account,
     Section::Preferences,
     Section::Repositories,
+    Section::Environments,
+    Section::Mcps,
+    Section::Variables,
+    Section::Secrets,
     Section::Models,
     Section::Memory,
     Section::Connections,
@@ -66,6 +74,10 @@ impl Section {
             Self::Account => "account",
             Self::Preferences => "preferences",
             Self::Repositories => "repositories",
+            Self::Environments => "environments",
+            Self::Mcps => "mcps",
+            Self::Variables => "variables",
+            Self::Secrets => "secrets",
             Self::Models => "models",
             Self::Memory => "memory",
             Self::Connections => "connections",
@@ -81,6 +93,10 @@ impl Section {
             Self::Account => "Account",
             Self::Preferences => "Preferences",
             Self::Repositories => "Repositories",
+            Self::Environments => "Environments",
+            Self::Mcps => "MCP servers",
+            Self::Variables => "Variables",
+            Self::Secrets => "Secrets",
             Self::Models => "Models",
             Self::Memory => "Memory",
             Self::Connections => "Connections",
@@ -388,13 +404,41 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
                 Some(Section::Account) => rsx! { AccountSettings {} },
                 Some(Section::Preferences) => rsx! { PreferenceSettings {} },
                 Some(Section::Repositories) => rsx! { RepositorySettings { key: "{project_id}", project_id: project_id.clone() } },
+                Some(Section::Environments) => rsx! {
+                    crate::parity::s10::EnvironmentsScreen {
+                        key: "{project_id}/environments",
+                        project_id: project_id.clone(),
+                        client: crate::parity::s10::Client::http(project_id.clone()),
+                    }
+                },
+                Some(Section::Mcps) => rsx! {
+                    crate::parity::s10::McpsScreen {
+                        key: "{project_id}/mcps",
+                        project_id: project_id.clone(),
+                        client: crate::parity::s10::Client::http(project_id.clone()),
+                    }
+                },
+                Some(Section::Variables) => rsx! {
+                    crate::parity::s10::VariablesScreen {
+                        key: "{project_id}/variables",
+                        project_id: project_id.clone(),
+                        client: crate::parity::s10::Client::http(project_id.clone()),
+                    }
+                },
+                Some(Section::Secrets) => rsx! {
+                    crate::parity::s10::SecretsScreen {
+                        key: "{project_id}/secrets",
+                        project_id: project_id.clone(),
+                        client: crate::parity::s10::Client::http(project_id.clone()),
+                    }
+                },
                 Some(Section::Models) => rsx! { crate::models::ModelSettings { project_id: project_id.clone() } },
                 Some(Section::Memory) => rsx! { memory::MemorySettings { project_id: project_id.clone() } },
                 Some(Section::Connections) => rsx! { connections::Connections {} },
                 Some(Section::Skills) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: false } },
                 Some(Section::NewSkill) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: true } },
                 Some(Section::FactoryDetails) => rsx! { FactoryDetails { project_id: project_id.clone() } },
-                Some(Section::Verification) => rsx! { verification::Verification {} },
+                Some(Section::Verification) => rsx! { verification::Verification { project_id: project_id.clone() } },
                 None => rsx! {
                     h1 { "Settings section not found" }
                     p { "No settings section named “{section}”." }

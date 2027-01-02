@@ -78,22 +78,6 @@ pub(super) fn router() -> Router<Original> {
             any(factory_scarlett_api_agents::execute_agent_tool),
         )
         .route(
-            "/api/agents/{agent_id}/voice/listener",
-            any(factory_scarlett_api_agent_voice::get_listener),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/speakers",
-            any(factory_scarlett_api_agent_voice::get_speakers),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/speak",
-            any(factory_scarlett_api_agent_voice::speak),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/listen",
-            any(factory_scarlett_api_agent_voice::listen),
-        )
-        .route(
             "/api/agents/{agent_id}/generate",
             any(factory_scarlett_api_agent_generate::handle),
         )
@@ -139,6 +123,14 @@ pub(super) fn router() -> Router<Original> {
         )
         .route(
             "/api/agents/{agent_id}/network/approval",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-network-tool-call",
+            post(factory_scarlett_api_agent_generate::network::decide),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-network-tool-call",
             post(factory_scarlett_api_agent_generate::network::decide),
         )
 }
