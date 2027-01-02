@@ -1,11 +1,13 @@
 use crate::support::{SOURCE, TestResult, pool, request, scope};
 use scarlett_runtime::api_runs::{
     ApiRunError, Deletion, FailureReason, Identity, Run, RunStatus, Scope, archive, delete, get,
-    link_parent, list, set_title, settings, start, unarchive, unlink_parent,
+    link_parent, list, set_title, settings, start, ulid_to_uuid, unarchive, unlink_parent,
 };
 use scarlett_runtime::flow::owner;
+use scarlett_runtime::flow::store::runs::Requested;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::time::Duration;
 use ulid::Ulid;
 use uuid::Uuid;
 
@@ -29,6 +31,30 @@ async fn records(pool: &PgPool, run: Uuid) -> Result<Vec<(i64, String, Value)>, 
     .bind(run)
     .fetch_all(pool)
     .await
+}
+
+async fn wait_until_blocked(pool: &PgPool, blocker: i32) -> TestResult {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1 FROM pg_stat_activity
+                     WHERE datname = current_database() AND pid <> $1
+                       AND pg_blocking_pids(pid) && $2::integer[]
+                 )",
+            )
+            .bind(blocker)
+            .bind(vec![blocker])
+            .fetch_one(pool)
+            .await?;
+            if blocked {
+                return Ok::<(), sqlx::Error>(());
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await??;
+    Ok(())
 }
 
 async fn millis(pool: &PgPool, table: &str, run: Uuid) -> Result<i64, sqlx::Error> {
@@ -269,6 +295,30 @@ async fn delete_refuses_engine_children_and_active_runs() -> TestResult {
         Deletion::AlreadyAbsent
     );
     assert_eq!(get(&pool, &scope, solo.id).await?.id, solo.id);
+    let native = owner::start_yaml_with_id(
+        &pool,
+        "demo",
+        "native-delete",
+        SOURCE,
+        json!({}),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(
+        delete(&pool, &scope, native, true).await?,
+        Deletion::Deleted
+    );
+    assert_eq!(
+        delete(&pool, &other, native, true).await?,
+        Deletion::AlreadyAbsent
+    );
+    let native_flow_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE run_id = $1")
+            .bind(native)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(native_flow_rows, 0);
     set_title(&pool, &scope, solo.id, "renamed").await?;
     assert_eq!(
         delete(&pool, &scope, solo.id, true).await?,
@@ -288,6 +338,155 @@ async fn delete_refuses_engine_children_and_active_runs() -> TestResult {
         .fetch_one(&pool)
         .await?;
     assert_eq!(flow_rows, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_preserves_run_owned_by_another_org() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let ulid = Ulid::new();
+    let native = owner::start_yaml_with_id(
+        &pool,
+        "demo",
+        "native-cross-org",
+        SOURCE,
+        json!({}),
+        None,
+        Some(Requested {
+            run_id: ulid_to_uuid(ulid),
+            created_at: chrono::DateTime::<chrono::Utc>::from(ulid.datetime()),
+        }),
+    )
+    .await?;
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_runs
+             (org, project_id, run_id, request_digest, title)
+         VALUES ('other', 'demo', $1, $2, 'foreign metadata')",
+    )
+    .bind(native)
+    .bind(vec![0_u8; 32])
+    .execute(&pool)
+    .await?;
+
+    assert_eq!(
+        delete(&pool, &scope, native, true).await?,
+        Deletion::AlreadyAbsent
+    );
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM flow.run WHERE run_id = $1)
+               + (SELECT count(*) FROM public.scarlett_api_runs
+                  WHERE org = 'other' AND project_id = 'demo' AND run_id = $1)",
+    )
+    .bind(native)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(remaining, 2, "the other org's run and metadata must survive");
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_locks_flow_before_api_metadata() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let run = make(&pool, &scope, "delete-lock-order").await?;
+    let mut gate = pool.begin().await?;
+    let gate_pid: i32 = sqlx::query_scalar(
+        "SELECT pg_backend_pid() FROM flow.run
+         WHERE project_id = $1 AND run_id = $2 FOR UPDATE",
+    )
+    .bind(scope.project())
+    .bind(run.id)
+    .fetch_one(&mut *gate)
+    .await?;
+    let delete_pool = pool.clone();
+    let delete_scope = scope.clone();
+    let deleting = tokio::spawn(async move {
+        delete(&delete_pool, &delete_scope, run.id, true).await
+    });
+    let blocked = wait_until_blocked(&pool, gate_pid).await;
+    let api_row = if blocked.is_ok() {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT run_id FROM public.scarlett_api_runs
+             WHERE org = $1 AND project_id = $2 AND run_id = $3
+             FOR UPDATE NOWAIT",
+        )
+        .bind(scope.org())
+        .bind(scope.project())
+        .bind(run.id)
+        .fetch_optional(&pool)
+        .await
+    } else {
+        Ok(None)
+    };
+    gate.rollback().await?;
+    let deletion = tokio::time::timeout(Duration::from_secs(5), deleting).await???;
+    blocked?;
+    assert_eq!(
+        api_row?,
+        Some(run.id),
+        "delete acquired the API row lock before the flow row lock"
+    );
+    assert_eq!(deletion, Deletion::Deleted);
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_reclaims_metadata_left_behind_by_an_absent_flow_row() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let run = make(&pool, &scope, "absent-flow").await?;
+    // Add alias and record rows so the assertion below proves the cascades fired, not merely
+    // that the parent row disappeared.
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_run_alias (org, project_id, alias, run_id)
+         VALUES ('acme', 'demo', 'absent-flow-alias', $1)",
+    )
+    .bind(run.id)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_run_records (org, project_id, run_id, seq, kind, body)
+         VALUES ('acme', 'demo', $1, 1, 'run.started', '{}'::jsonb)",
+    )
+    .bind(run.id)
+    .execute(&pool)
+    .await?;
+    set_title(&pool, &scope, run.id, "orphaned").await?;
+    // The foreign key makes this state unreachable through the facade itself, so the test drops
+    // it deliberately to prove delete cannot report success while metadata survives.
+    sqlx::query(
+        "ALTER TABLE public.scarlett_api_runs
+         DROP CONSTRAINT scarlett_api_runs_flow_run_fk",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("DELETE FROM flow.run WHERE run_id = $1")
+        .bind(run.id)
+        .execute(&pool)
+        .await?;
+
+    assert_eq!(
+        delete(&pool, &scope, run.id, true).await?,
+        Deletion::Deleted
+    );
+    assert_eq!(
+        delete(&pool, &scope, run.id, true).await?,
+        Deletion::AlreadyAbsent
+    );
+    for table in [
+        "public.scarlett_api_runs",
+        "public.scarlett_api_run_alias",
+        "public.scarlett_api_run_records",
+    ] {
+        let remaining: i64 = sqlx::query_scalar(&format!(
+            "SELECT count(*) FROM {table} WHERE org = 'acme' AND project_id = 'demo' AND run_id = $1"
+        ))
+        .bind(run.id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(remaining, 0, "{table} still holds metadata for a deleted run");
+    }
     Ok(())
 }
 

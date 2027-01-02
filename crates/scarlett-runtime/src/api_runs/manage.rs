@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::status::from_flow;
 use super::{ApiRunError, MAX_TITLE_BYTES, Run, Scope, check_identity, store};
-use crate::flow::store::delete::{RemovalError, is_deadlock, remove_in_tx};
+use crate::flow::store::delete::{RemovalError, lock_run, remove_locked};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Deletion {
@@ -230,42 +230,55 @@ pub async fn unarchive(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Run, A
     store::get(pool, scope, run).await
 }
 
+fn deletion_result(error: RemovalError) -> Result<Deletion, ApiRunError> {
+    match error {
+        RemovalError::Releasing => Ok(Deletion::Releasing),
+        RemovalError::HasChildren => Err(ApiRunError::HasChildren),
+        RemovalError::Active | RemovalError::Budget | RemovalError::Contended => {
+            Err(ApiRunError::Active)
+        }
+        RemovalError::Database(error) => Err(error.into()),
+    }
+}
+
+/// Deletes every row this scope owns for `run`, native and API metadata alike.
+///
+/// The lock order is `flow.run` -> `flow.step` -> `public.scarlett_api_runs`, shared with
+/// `flow::store::delete::lock_run`. Because the run row is locked before anything is classified,
+/// concurrent deletes serialize and the loser observes the committed absence. A deadlock retry
+/// would only hide a violation of that order, so database errors are returned unchanged.
+///
+/// `flow.run` carries no organization, so the metadata row is what ties a run to a scope. That row
+/// is locked and read before anything is deleted: a run whose metadata belongs to another
+/// organization is reported absent rather than deleted, because removing the native row would
+/// cascade into that organization's metadata. With no metadata row the native row is deletable by
+/// any caller that can name its project, exactly as `flow::store::delete::remove_run` allows.
+///
+/// A native-only run and a metadata row orphaned by a missing native row are both reclaimed, so
+/// `Deleted` never leaves metadata behind and `AlreadyAbsent` means neither row exists here. The
+/// metadata delete comes first and alias/record rows follow through their cascading foreign keys;
+/// if the native removal is refused the transaction rolls back and the metadata survives with it.
 pub async fn delete(
     pool: &PgPool,
     scope: &Scope,
     run: Uuid,
     force: bool,
 ) -> Result<Deletion, ApiRunError> {
-    let mut attempt = 0;
-    loop {
-        let mut tx = pool.begin().await?;
-        let exists = sqlx::query(
-            "SELECT run_id FROM public.scarlett_api_runs
-             WHERE org = $1 AND project_id = $2 AND run_id = $3
-             FOR UPDATE",
-        )
-        .bind(scope.org())
-        .bind(scope.project())
-        .bind(run)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if exists.is_none() {
-            return Ok(Deletion::AlreadyAbsent);
-        }
-        if let Err(error) = remove_in_tx(&mut tx, scope.project(), run, force).await {
-            match error {
-                RemovalError::Database(error) if is_deadlock(&error) && attempt < 3 => {
-                    attempt += 1;
-                    continue;
-                }
-                RemovalError::HasChildren => return Err(ApiRunError::HasChildren),
-                RemovalError::Active | RemovalError::Budget | RemovalError::Contended => {
-                    return Err(ApiRunError::Active);
-                }
-                RemovalError::Releasing => return Ok(Deletion::Releasing),
-                RemovalError::Database(error) => return Err(error.into()),
-            }
-        }
+    let mut tx = pool.begin().await?;
+    let status = lock_run(&mut tx, scope.project(), run).await?;
+    let owner: Option<(String, String)> = sqlx::query_as(
+        "SELECT org, project_id FROM public.scarlett_api_runs WHERE run_id = $1 FOR UPDATE",
+    )
+    .bind(run)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if owner.as_ref().is_some_and(|(org, project)| {
+        org != scope.org() || project != scope.project()
+    }) {
+        tx.rollback().await?;
+        return Ok(Deletion::AlreadyAbsent);
+    }
+    if owner.is_some() {
         sqlx::query(
             "DELETE FROM public.scarlett_api_runs
              WHERE org = $1 AND project_id = $2 AND run_id = $3",
@@ -275,8 +288,26 @@ pub async fn delete(
         .bind(run)
         .execute(&mut *tx)
         .await?;
-        tx.commit().await?;
-        return Ok(Deletion::Deleted);
+    }
+    match status {
+        None => {
+            tx.commit().await?;
+            Ok(if owner.is_some() {
+                Deletion::Deleted
+            } else {
+                Deletion::AlreadyAbsent
+            })
+        }
+        Some(status) => {
+            if let Err(error) = remove_locked(&mut tx, scope.project(), run, &status, force).await {
+                // Roll back explicitly: a refusal must leave the metadata row in place, and a
+                // releasing run is still owned by its worker.
+                tx.rollback().await?;
+                return deletion_result(error);
+            }
+            tx.commit().await?;
+            Ok(Deletion::Deleted)
+        }
     }
 }
 

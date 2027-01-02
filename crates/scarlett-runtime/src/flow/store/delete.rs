@@ -26,20 +26,18 @@ pub enum RemovalError {
     Database(#[from] sqlx::Error),
 }
 
-pub(crate) fn is_deadlock(error: &sqlx::Error) -> bool {
-    matches!(error, sqlx::Error::Database(db) if db.code().as_deref() == Some("40P01"))
-}
-
-pub(crate) async fn remove_in_tx(
+/// Locks a native run for removal and returns its status, or `None` when the project has no such
+/// run.
+///
+/// Lock order for every removal path, including `api_runs::manage::delete`: `flow.run` first,
+/// then `flow.step`, then dependent metadata such as `public.scarlett_api_runs`. This is also the
+/// order the engine's answer, resume and restart paths already use, so a removal cannot deadlock
+/// with an owner tick. No path may take a step lock before the run lock.
+pub(crate) async fn lock_run(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
     run: Uuid,
-    force: bool,
-) -> Result<Removal, RemovalError> {
-    sqlx::query("SELECT run_id FROM flow.step WHERE run_id = $1 FOR UPDATE")
-        .bind(run)
-        .fetch_all(&mut **tx)
-        .await?;
+) -> Result<Option<String>, sqlx::Error> {
     let status: Option<String> = sqlx::query_scalar(
         "SELECT status FROM flow.run WHERE project_id = $1 AND run_id = $2 FOR UPDATE",
     )
@@ -47,9 +45,23 @@ pub(crate) async fn remove_in_tx(
     .bind(run)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some(status) = status else {
-        return Ok(Removal::Absent);
-    };
+    if status.is_some() {
+        sqlx::query("SELECT run_id FROM flow.step WHERE run_id = $1 FOR UPDATE")
+            .bind(run)
+            .fetch_all(&mut **tx)
+            .await?;
+    }
+    Ok(status)
+}
+
+/// Removes a run whose row and steps are already locked by `lock_run` in this transaction.
+pub(crate) async fn remove_locked(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+    status: &str,
+    force: bool,
+) -> Result<(), RemovalError> {
     let children: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM flow.run WHERE parent_run = $1)")
             .bind(run)
@@ -90,7 +102,7 @@ pub(crate) async fn remove_in_tx(
         .bind(run)
         .execute(&mut **tx)
         .await?;
-    Ok(Removal::Removed)
+    Ok(())
 }
 
 pub async fn remove_run(
@@ -99,18 +111,11 @@ pub async fn remove_run(
     run: Uuid,
     force: bool,
 ) -> Result<Removal, RemovalError> {
-    let mut attempt = 0;
-    loop {
-        let mut tx = pool.begin().await?;
-        match remove_in_tx(&mut tx, project, run, force).await {
-            Ok(removal) => {
-                tx.commit().await?;
-                return Ok(removal);
-            }
-            Err(RemovalError::Database(error)) if is_deadlock(&error) && attempt < 3 => {
-                attempt += 1;
-            }
-            Err(error) => return Err(error),
-        }
-    }
+    let mut tx = pool.begin().await?;
+    let Some(status) = lock_run(&mut tx, project, run).await? else {
+        return Ok(Removal::Absent);
+    };
+    remove_locked(&mut tx, project, run, &status, force).await?;
+    tx.commit().await?;
+    Ok(Removal::Removed)
 }
