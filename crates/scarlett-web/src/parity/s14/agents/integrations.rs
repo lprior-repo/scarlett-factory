@@ -24,11 +24,12 @@ fn selection_label(count: usize) -> Cow<'static, str> {
 
 #[component]
 fn ProviderRow(provider: Choice, selected: usize, on_open: EventHandler<Choice>) -> Element {
+    let chosen = provider.clone();
     rsx! {
         li { key: "{provider.id}", class: "cms-entity",
             div { class: "cms-entity-text", strong { "{provider.name}" } span { class: "muted", "{provider.description}" } }
             span { class: "cms-badge", {selection_label(selected)} }
-            Button { onclick: move |_| on_open.call(provider.clone()), "Choose tools from {provider.name}" }
+            Button { onclick: move |_| on_open.call(chosen), "Choose tools from {provider.name}" }
         }
     }
 }
@@ -134,6 +135,10 @@ fn read_choices(listing: Listing) -> Vec<Choice> {
     }
 }
 
+fn keyed(prefix: &str, choice: &Choice) -> String {
+    format!("{prefix}{}", choice.id)
+}
+
 fn chosen_tools(session: &super::session::Session, prefix: &str) -> BTreeMap<String, EntityConfig> {
     session
         .draft
@@ -216,10 +221,9 @@ fn ProviderTools(provider: Choice, on_close: EventHandler<()>) -> Element {
         Some(tools_url(&base, &toolkit, &search))
     });
     let kits = read_choices(toolkits);
-    let keyed = |choice: &Choice| format!("{prefix}{}", choice.id);
     let mut shown = read_choices(tools);
     if only_selected() {
-        shown.retain(|tool| picked.read().contains_key(&keyed(tool)));
+        shown.retain(|tool| picked.read().contains_key(&keyed(&prefix, tool)));
     }
     let count = picked.read().len();
     rsx! {
@@ -241,7 +245,7 @@ fn ProviderTools(provider: Choice, on_close: EventHandler<()>) -> Element {
                 if shown.is_empty() { p { class: "muted", role: "status", "No tools found" } }
                 ul { class: "cms-options",
                     for tool in shown {
-                        ToolOption { key: "{tool.id}", tool_key: keyed(&tool), tool, picked }
+                        ToolOption { key: "{tool.id}", tool_key: keyed(&prefix, &tool), tool, picked }
                     }
                 }
             }
