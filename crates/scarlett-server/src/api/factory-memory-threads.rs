@@ -123,6 +123,7 @@ pub(super) async fn update_thread(
 enum ThreadMutationError {
     Storage,
     Conflict,
+    Forbidden,
 }
 
 fn branch_conflict(headers: &axum::http::HeaderMap) -> Response {
@@ -240,6 +241,7 @@ pub(super) async fn transfer_thread(
     pool: &PgPool,
     scope: &MemoryScope,
     thread_id: &str,
+    query_resource: Option<&str>,
     body: &Value,
     headers: &axum::http::HeaderMap,
 ) -> Response {
@@ -267,6 +269,9 @@ pub(super) async fn transfer_thread(
         let Some((source_resource, parent, current)) = source else {
             return Ok::<Option<Value>, ThreadMutationError>(None);
         };
+        if query_resource.is_some_and(|resource| resource != source_resource) {
+            return Err(ThreadMutationError::Forbidden);
+        }
         if source_resource == resource_id {
             transaction.commit().await.map_err(|_| ThreadMutationError::Storage)?;
             return Ok(Some(current));
@@ -313,6 +318,13 @@ pub(super) async fn transfer_thread(
         .execute(&mut *transaction)
         .await
         .map_err(|_| ThreadMutationError::Storage)?;
+        crate::units::factory_scarlett_api_agent_controller::tool_grants::delete_for_transfer(
+            &mut transaction,
+            &source_resource,
+            thread_id,
+        )
+        .await
+        .map_err(|_| ThreadMutationError::Storage)?;
         transaction.commit().await.map_err(|_| ThreadMutationError::Storage)?;
         Ok(Some(thread))
     }
@@ -323,6 +335,7 @@ pub(super) async fn transfer_thread(
             native_json(StatusCode::OK, thread, headers)
         }
         Ok(None) => thread_not_found(headers),
+        Err(ThreadMutationError::Forbidden) => resource_forbidden(headers),
         Err(ThreadMutationError::Conflict) => branch_conflict(headers),
         Err(ThreadMutationError::Storage) => storage_failure(headers),
     }
