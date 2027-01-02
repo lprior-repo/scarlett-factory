@@ -3,9 +3,10 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, SystemTime};
 
+use futures::StreamExt;
 use rig_core::catalog::ModelFacts;
 use rig_core::completion::message::ToolChoice;
 use rig_core::completion::{
@@ -13,7 +14,8 @@ use rig_core::completion::{
     GenerationOptions, OnUnsupported, Reasoning,
 };
 use rig_core::http_client::{
-    self, Bytes, HttpClientExt, LazyBody, MultipartForm, Request, Response, StreamingResponse,
+    self, BoxedStream, Bytes, HttpClientExt, LazyBody, MultipartForm, Request, Response,
+    StreamingResponse,
 };
 use rig_core::prelude::{Message, ProviderError, Tool};
 use rig_core::providers::anthropic::{
@@ -26,6 +28,8 @@ use rig_reqwest::ReqwestClient;
 use rig_reqwest::reqwest::{self, header::HeaderMap};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
 
 use crate::sandbox::AllowedRoots;
 use crate::turn::FactoryError;
@@ -37,10 +41,112 @@ type ErrorRedactor = Arc<dyn Fn(&str) -> String + Send + Sync>;
 type StreamRedactorFactory = Arc<dyn Fn() -> Box<dyn StreamingTextRedactor> + Send + Sync>;
 type CapturedUsage = Arc<Mutex<serde_json::Map<String, Value>>>;
 
+const MAX_IN_FLIGHT_REQUESTS: usize = 16;
+const REQUEST_RESPONSE_TIMEOUT: Duration = Duration::from_secs(180);
+const MAX_BUFFERED_BODY_BYTES: usize = 1024 * 1024;
+
 const ROUTER_SESSION_HEADER: &str = "x-ai-deals-session";
 const PROMPT_CACHE_KEY_PREFIX: &str = "scarlett:";
 const PROMPT_CACHE_KEY_HASH_PREFIX: &str = "scarlett:sha256:";
 const PROMPT_CACHE_KEY_MAX_LEN: usize = 64;
+
+#[derive(Debug, thiserror::Error)]
+enum RequestLimitError {
+    #[error("transport: request/response timed out")]
+    Timeout,
+    #[error("response body exceeds {max} bytes")]
+    BodyTooLarge { max: usize },
+}
+
+fn request_timeout() -> http_client::Error {
+    http_client::Error::transient(RequestLimitError::Timeout)
+}
+
+async fn within<T, F>(deadline: Instant, future: F) -> http_client::Result<T>
+where
+    F: Future<Output = http_client::Result<T>>,
+{
+    match tokio::time::timeout_at(deadline, future).await {
+        Ok(result) => result,
+        Err(_) => Err(request_timeout()),
+    }
+}
+
+#[derive(Clone)]
+struct RequestLimits {
+    in_flight: Arc<Semaphore>,
+    timeout: Duration,
+    max_buffered_body_bytes: usize,
+}
+
+impl RequestLimits {
+    fn new(in_flight: usize, timeout: Duration, max_buffered_body_bytes: usize) -> Self {
+        Self {
+            in_flight: Arc::new(Semaphore::new(in_flight)),
+            timeout,
+            max_buffered_body_bytes,
+        }
+    }
+
+    fn live() -> Arc<Self> {
+        static LIMITS: LazyLock<Arc<RequestLimits>> = LazyLock::new(|| {
+            Arc::new(RequestLimits::new(
+                MAX_IN_FLIGHT_REQUESTS,
+                REQUEST_RESPONSE_TIMEOUT,
+                MAX_BUFFERED_BODY_BYTES,
+            ))
+        });
+        Arc::clone(&LIMITS)
+    }
+
+    async fn acquire(&self, deadline: Instant) -> http_client::Result<OwnedSemaphorePermit> {
+        match tokio::time::timeout_at(deadline, Arc::clone(&self.in_flight).acquire_owned()).await {
+            Ok(Ok(permit)) => Ok(permit),
+            Ok(Err(error)) => Err(http_client::Error::transient(error)),
+            Err(_) => Err(request_timeout()),
+        }
+    }
+}
+
+fn bounded_body(
+    body: LazyBody,
+    limits: Arc<RequestLimits>,
+    deadline: Instant,
+    permit: OwnedSemaphorePermit,
+) -> LazyBody {
+    Box::pin(async move {
+        let _permit = permit;
+        let bytes = within(deadline, body).await?;
+        if bytes.len() > limits.max_buffered_body_bytes {
+            return Err(http_client::Error::transient(
+                RequestLimitError::BodyTooLarge {
+                    max: limits.max_buffered_body_bytes,
+                },
+            ));
+        }
+        Ok(bytes)
+    })
+}
+
+fn bounded_stream(
+    body: BoxedStream,
+    deadline: Instant,
+    permit: OwnedSemaphorePermit,
+) -> BoxedStream {
+    Box::pin(futures::stream::unfold(
+        (body, permit, deadline, false),
+        |(mut body, permit, deadline, failed)| async move {
+            if failed {
+                return None;
+            }
+            match tokio::time::timeout_at(deadline, body.next()).await {
+                Ok(Some(item)) => Some((item, (body, permit, deadline, false))),
+                Ok(None) => None,
+                Err(_) => Some((Err(request_timeout()), (body, permit, deadline, true))),
+            }
+        },
+    ))
+}
 
 /// A transport wrapper that injects the unique `x-ai-deals-session` header
 /// on chat-route requests. Anthropic requests can also retain numeric usage
@@ -48,6 +154,7 @@ const PROMPT_CACHE_KEY_MAX_LEN: usize = 64;
 #[derive(Clone)]
 struct SessionHeaderClient<C> {
     inner: C,
+    limits: Arc<RequestLimits>,
     router_session_id: Option<String>,
     captured_usage: Option<CapturedUsage>,
     receipt: CapturedReceipt,
@@ -57,6 +164,32 @@ impl<C> SessionHeaderClient<C> {
     fn new(inner: C) -> Self {
         Self {
             inner,
+            limits: Arc::new(RequestLimits::new(
+                MAX_IN_FLIGHT_REQUESTS,
+                REQUEST_RESPONSE_TIMEOUT,
+                MAX_BUFFERED_BODY_BYTES,
+            )),
+            router_session_id: None,
+            captured_usage: None,
+            receipt: CapturedReceipt::default(),
+        }
+    }
+
+    fn live(inner: C) -> Self {
+        Self {
+            inner,
+            limits: RequestLimits::live(),
+            router_session_id: None,
+            captured_usage: None,
+            receipt: CapturedReceipt::default(),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_limits(inner: C, limits: RequestLimits) -> Self {
+        Self {
+            inner,
+            limits: Arc::new(limits),
             router_session_id: None,
             captured_usage: None,
             receipt: CapturedReceipt::default(),
@@ -110,41 +243,64 @@ where
         &self,
         request: Request<Bytes>,
     ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
-        self.inner.send(self.apply_router_session_header(request))
+        let this = self.clone();
+        let request = self.apply_router_session_header(request);
+        async move {
+            let deadline = Instant::now() + this.limits.timeout;
+            let permit = this.limits.acquire(deadline).await?;
+            let response = within(deadline, this.inner.send(request)).await?;
+            let (parts, body) = response.into_parts();
+            let body = bounded_body(body, Arc::clone(&this.limits), deadline, permit);
+            Ok(Response::from_parts(parts, body))
+        }
     }
 
     fn send_multipart(
         &self,
         request: Request<MultipartForm>,
     ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
-        self.inner
-            .send_multipart(self.apply_router_session_header(request))
+        let this = self.clone();
+        let request = self.apply_router_session_header(request);
+        async move {
+            let deadline = Instant::now() + this.limits.timeout;
+            let permit = this.limits.acquire(deadline).await?;
+            let response = within(deadline, this.inner.send_multipart(request)).await?;
+            let (parts, body) = response.into_parts();
+            let body = bounded_body(body, Arc::clone(&this.limits), deadline, permit);
+            Ok(Response::from_parts(parts, body))
+        }
     }
 
     async fn send_streaming(
         &self,
         request: Request<Bytes>,
     ) -> http_client::Result<StreamingResponse> {
+        let deadline = Instant::now() + self.limits.timeout;
+        let permit = self.limits.acquire(deadline).await?;
         let request = self.apply_router_session_header(request);
         let anthropic = request.headers().contains_key("anthropic-version");
-        let response = self.inner.send_streaming(request).await;
+        let response = within(deadline, self.inner.send_streaming(request)).await;
         if let Some(headers) = match &response {
             Ok(response) => Some(response.headers()),
             Err(error) => error.non_success_headers(),
         } {
             self.receipt.capture(headers);
         }
-        let Some(captured_usage) = self.captured_usage.clone().filter(|_| anthropic) else {
-            return response;
-        };
         let response = response?;
-        let parser = Arc::new(Mutex::new(SseUsageParser::new(captured_usage)));
-        let (parts, mut body) = response.into_parts();
-        let mut prefetched = Vec::new();
-        let Some(first) = futures::StreamExt::next(&mut body).await else {
+        let (parts, body) = response.into_parts();
+        let Some(captured_usage) = self.captured_usage.clone().filter(|_| anthropic) else {
             return Ok(Response::from_parts(
                 parts,
-                Box::pin(futures::stream::empty()),
+                bounded_stream(body, deadline, permit),
+            ));
+        };
+        let parser = Arc::new(Mutex::new(SseUsageParser::new(captured_usage)));
+        let mut body = body;
+        let first = within(deadline, async { Ok(body.next().await) }).await?;
+        let Some(first) = first else {
+            return Ok(Response::from_parts(
+                parts,
+                bounded_stream(Box::pin(futures::stream::empty()), deadline, permit),
             ));
         };
         if let Ok(bytes) = &first {
@@ -153,9 +309,8 @@ where
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(bytes);
         }
-        prefetched.push(first);
         let parser_for_stream = Arc::clone(&parser);
-        let rest = futures::StreamExt::map(body, move |item| {
+        let rest = body.map(move |item| {
             if let Ok(bytes) = &item {
                 parser_for_stream
                     .lock()
@@ -164,8 +319,11 @@ where
             }
             item
         });
-        let prefetched = futures::StreamExt::chain(futures::stream::iter(prefetched), rest);
-        Ok(Response::from_parts(parts, Box::pin(prefetched)))
+        let parsed: BoxedStream = Box::pin(futures::stream::iter([first]).chain(rest));
+        Ok(Response::from_parts(
+            parts,
+            bounded_stream(parsed, deadline, permit),
+        ))
     }
 }
 
@@ -770,7 +928,7 @@ impl RigChatProvider {
         let captured_usage = CapturedUsage::default();
         let receipt = CapturedReceipt::default();
         let model_client = || {
-            SessionHeaderClient::new(ReqwestClient::from(self.client.clone()))
+            SessionHeaderClient::live(ReqwestClient::from(self.client.clone()))
                 .with_router_session_id(router_session_id.clone())
                 .with_receipt_capture(receipt.clone())
         };
@@ -1953,6 +2111,8 @@ fn rig_tools(
 mod caching_tests;
 #[cfg(test)]
 mod completion_tests;
+#[cfg(test)]
+mod limit_tests;
 
 #[cfg(test)]
 mod tests {
