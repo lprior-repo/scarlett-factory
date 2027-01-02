@@ -1,10 +1,11 @@
+mod approvals;
+
 use std::{error::Error, sync::Arc};
 
 use jiff::Timestamp;
 use scarlett_runtime::pg::{
     cost_approvals::{
-        CostApproval, DispatchAuthorization, approve_approval,
-        authorize_or_request_dispatch_in, list_approvals, requeue_approved_start, request_increase,
+        CostApproval, approve_approval, requeue_approved_start, request_increase,
     },
     cost_control::{
         BudgetInput, CostBudget, CostError, DispatchCostContext, authorize_dispatch_in,
@@ -12,8 +13,8 @@ use scarlett_runtime::pg::{
     },
     cost_provider_calls::release_attempt_grant_in,
     work_item_funding::{
-        AttemptIdentity, CallStatus, FundingError, end_attempts_in, fund_attempt_with_cost_in,
-        hold_dead_lease_tickets, mark_unknown_in, release_ended_attempts, reserve_next_call_in,
+        AttemptIdentity, CallStatus, FundingError, end_attempts_in, hold_dead_lease_tickets,
+        mark_unknown_in, release_ended_attempts, reserve_next_call_in,
         reserve_retry_in, settle_call_in, set_work_item_limit,
     },
 };
@@ -57,13 +58,10 @@ async fn schema(pool: &PgPool) -> TestResult {
     )
     .execute(pool)
     .await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/0451-cost-controls.sql"))
+    sqlx::raw_sql(include_str!("../../../../../migrations/0451-cost-controls.sql"))
         .execute(pool)
         .await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/0461-cost-approval-consumption.sql"))
-        .execute(pool)
-        .await?;
-    sqlx::raw_sql(include_str!("../../../../migrations/0462-cost-dispatch-approval.sql"))
+    sqlx::raw_sql(include_str!("../../../../../migrations/0462-cost-dispatch-approval.sql"))
         .execute(pool)
         .await?;
     Ok(())
@@ -526,226 +524,63 @@ async fn crash_recovery_preserves_the_call_and_never_double_charges_it() -> Test
     .await
 }
 
-async fn approved_start(
-    pool: &PgPool,
-    n: u64,
-    project: Uuid,
-    budget: Uuid,
-) -> Result<(AttemptIdentity, CostApproval), Box<dyn Error>> {
-    let identity = start(pool, n, project, &format!("approval-{n}"), 500).await?;
-    funded(pool, &identity, project, Uuid::nil()).await?;
-    let pending = approval(pool, &identity, project, 200, Timestamp::now()).await?;
-    assert_eq!(pending.budget_id, budget);
-    assert_eq!(pending.status, "pending");
-    fail_for_approval(pool, &identity).await?;
-    approve(pool, project, &pending, &format!("approve-{n}")).await?;
-    let requeued: (String, i64) = sqlx::query_as(
-        "SELECT status,attempts::bigint FROM factory_pending_starts WHERE id=$1::uuid",
-    )
-    .bind(&identity.pending_start_id)
-    .fetch_one(pool)
-    .await?;
-    assert_eq!(requeued, ("retry".into(), 0));
-    lease_again(pool, &identity).await?;
-    let mut identity = identity;
-    identity.claim_generation += 1;
-    Ok((identity, pending))
-}
 
 #[tokio::test]
 #[ignore = "requires a disposable local PostgreSQL database"]
-async fn an_approval_is_consumed_once_and_cannot_be_reused() -> TestResult {
-    factory_schema::with_factory_pool("costreuse", |pool, _| async move {
+async fn a_new_period_grant_still_checks_the_budget_wide_limit() -> TestResult {
+    factory_schema::with_factory_pool("costnewperiod", |pool, _| async move {
         schema(&pool).await?;
         let project = id(1);
         seed_project(&pool, 1).await?;
-        let budget = create_test_budget(&pool, 2, project, GRANT).await?;
-        let (identity, pending) = approved_start(&pool, 10, project, budget.id).await?;
-        let at = Timestamp::now();
-        let consumed = {
+        let budget = create_test_budget(&pool, 2, project, 100).await?;
+        let identity = start(&pool, 10, project, "new-period", 500).await?;
+        funded(&pool, &identity, project, Uuid::nil()).await?;
+        sqlx::query(
+            "UPDATE factory_cost_attempt_grants SET period_from=period_from-interval '1 day',\
+             period_to=period_to-interval '1 day' WHERE budget_id=$1",
+        )
+        .bind(budget.id)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_cost_calls \
+             (id,budget_id,pending_start_id,work_item_generation,attempt_ordinal,call_number,org_id,project_id,role,tier,requested_at,expires_at,cap,state,actual,actual_at,external_reference,settled_at) \
+             VALUES ($1,$2,$3::uuid,$4,$5,1,$6,$7,'worker','mid',now(),now()+interval '7 days',90,'settled',90,now(),'prior-call',now())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(budget.id)
+        .bind(&identity.pending_start_id)
+        .bind(identity.work_item_generation)
+        .bind(identity.attempt_ordinal)
+        .bind(work_item_funding::ORG)
+        .bind(project)
+        .execute(&pool)
+        .await?;
+        let refused = {
             let mut tx = pool.begin().await?;
-            let consumed = fund_attempt_with_cost_in(
+            let refused = reserve_next_call_in(
                 &mut tx,
                 &identity,
-                2,
-                3,
-                GRANT,
-                None,
-                Some(context(project, pending.approval_id, at)),
+                50,
+                "provider",
+                "model",
+                "scope",
             )
-            .await?;
-            tx.commit().await?;
-            consumed
+            .await;
+            tx.rollback().await?;
+            refused
         };
-        assert_eq!(consumed.attempt_ordinal, 2);
-        let snapshot = budget_snapshot(&pool, project, budget.id).await?;
-        assert_eq!(snapshot.reserved, GRANT);
-        let mut tx = pool.begin().await?;
-        let reused = fund_attempt_with_cost_in(
-            &mut tx,
-            &consumed,
-            3,
-            3,
-            GRANT,
-            None,
-            Some(context(project, pending.approval_id, at)),
-        )
-        .await;
         assert!(matches!(
-            reused,
-            Err(FundingError::CostControl(CostError::AlreadyDecided))
+            refused,
+            Err(FundingError::CostControl(CostError::LimitExceeded))
         ));
-        tx.rollback().await?;
-        let consumptions: i64 = sqlx::query_scalar(
-            "SELECT count(*)::bigint FROM factory_cost_approval_consumptions WHERE approval_id=$1",
+        let grants: i64 = sqlx::query_scalar(
+            "SELECT count(*)::bigint FROM factory_cost_attempt_grants WHERE budget_id=$1",
         )
-        .bind(pending.approval_id)
+        .bind(budget.id)
         .fetch_one(&pool)
         .await?;
-        assert_eq!(consumptions, 1);
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-#[ignore = "requires a disposable local PostgreSQL database"]
-async fn an_expired_approval_cannot_authorize_a_start() -> TestResult {
-    factory_schema::with_factory_pool("costexpired", |pool, _| async move {
-        schema(&pool).await?;
-        let project = id(1);
-        seed_project(&pool, 1).await?;
-        let budget = create_test_budget(&pool, 2, project, GRANT).await?;
-        let (identity, pending) = approved_start(&pool, 10, project, budget.id).await?;
-        let expired = pending.expires_at;
-        let mut tx = pool.begin().await?;
-        let rejected = fund_attempt_with_cost_in(
-            &mut tx,
-            &identity,
-            2,
-            3,
-            GRANT,
-            None,
-            Some(context(project, pending.approval_id, expired)),
-        )
-        .await;
-        assert!(matches!(
-            rejected,
-            Err(FundingError::CostControl(CostError::Expired))
-        ));
-        tx.rollback().await?;
-        let consumptions: i64 = sqlx::query_scalar(
-            "SELECT count(*)::bigint FROM factory_cost_approval_consumptions WHERE approval_id=$1",
-        )
-        .bind(pending.approval_id)
-        .fetch_one(&pool)
-        .await?;
-        assert_eq!(consumptions, 0);
-        assert_eq!(budget_snapshot(&pool, project, budget.id).await?.reserved, GRANT);
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-#[ignore = "requires a disposable local PostgreSQL database"]
-async fn another_projects_budget_and_approval_are_not_found() -> TestResult {
-    factory_schema::with_factory_pool("costscope", |pool, _| async move {
-        schema(&pool).await?;
-        let own = id(1);
-        let other = id(2);
-        seed_project(&pool, 1).await?;
-        seed_project(&pool, 2).await?;
-        let other_budget = create_test_budget(&pool, 3, other, GRANT).await?;
-        create_test_budget(&pool, 4, own, 500).await?;
-        let (_, pending) = approved_start(&pool, 10, other, other_budget.id).await?;
-        let at = Timestamp::now();
-        let local = start(&pool, 20, own, "local-start", 500).await?;
-        {
-            let mut tx = pool.begin().await?;
-            reserve_retry_in(
-                &mut tx,
-                &local,
-                GRANT,
-                None,
-            )
-            .await?;
-            tx.commit().await?;
-        }
-        assert!(matches!(
-            authorize(&pool, &local, own, pending.approval_id, at).await,
-            Err(FundingError::CostControl(CostError::NotFound))
-        ));
-        let mut tx = pool.begin().await?;
-        let wrong_project = approve_approval(
-            &mut tx,
-            work_item_funding::ORG,
-            own,
-            pending.approval_id,
-            OWNER,
-            pending.revision + 1,
-            "wrong-project",
-            "request-hash",
-        )
-        .await;
-        assert!(matches!(wrong_project, Err(CostError::NotFound)));
-        tx.rollback().await?;
-        let mut tx = pool.begin().await?;
-        let foreign_budget = get_budget(
-            &mut tx,
-            work_item_funding::ORG,
-            own,
-            other_budget.id,
-            at,
-        )
-        .await;
-        assert!(matches!(foreign_budget, Err(CostError::NotFound)));
-        tx.rollback().await?;
-        let consumptions: i64 = sqlx::query_scalar(
-            "SELECT count(*)::bigint FROM factory_cost_approval_consumptions WHERE approval_id=$1",
-        )
-        .bind(pending.approval_id)
-        .fetch_one(&pool)
-        .await?;
-        assert_eq!(consumptions, 0);
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-#[ignore = "requires a disposable local PostgreSQL database"]
-async fn concurrent_approval_requests_share_one_pending_start() -> TestResult {
-    factory_schema::with_factory_pool("costapprovalrace", |pool, _| async move {
-        schema(&pool).await?;
-        let project = id(1);
-        seed_project(&pool, 1).await?;
-        create_test_budget(&pool, 2, project, GRANT).await?;
-        let identity = start(&pool, 10, project, "approval-race", 500).await?;
-        funded(&pool, &identity, project, Uuid::nil()).await?;
-        let barrier = Arc::new(Barrier::new(3));
-        let mut tasks = Vec::new();
-        for _ in 0..2 {
-            let pool = pool.clone();
-            let identity = identity.clone();
-            let barrier = barrier.clone();
-            tasks.push(tokio::spawn(async move {
-                barrier.wait().await;
-                approval(&pool, &identity, project, 200, Timestamp::now()).await
-            }));
-        }
-        barrier.wait().await;
-        let first = tasks.remove(0).await??;
-        let second = tasks.remove(0).await??;
-        assert_eq!(first.approval_id, second.approval_id);
-        let pending: i64 = sqlx::query_scalar(
-            "SELECT count(*)::bigint FROM factory_cost_approvals \
-             WHERE pending_start_id=$1::uuid",
-        )
-        .bind(&identity.pending_start_id)
-        .fetch_one(&pool)
-        .await?;
-        assert_eq!(pending, 1);
+        assert_eq!(grants, 1);
         Ok(())
     })
     .await

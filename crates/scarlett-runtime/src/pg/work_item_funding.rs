@@ -1121,7 +1121,10 @@ pub async fn end_attempts_in(
             row.try_get::<i64, _>("remaining_microusd")?,
         )
         .await
-        .map_err(FundingError::from)?;
+        .map_err(|error| match error {
+            crate::pg::cost_control::CostError::Database(error) => error,
+            error => sqlx::Error::Protocol(error.to_string().into()),
+        })?;
         let returned = sqlx::query(
             "UPDATE factory_work_item_funding SET reserved_microusd = reserved_microusd - $4, \
              updated_at = clock_timestamp() WHERE org_id = $1 AND factory_project_id = $2 \

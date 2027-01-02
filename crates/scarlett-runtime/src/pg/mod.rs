@@ -13,7 +13,7 @@ pub mod cost_control;
 pub mod cost_agent_calls;
 pub mod cost_approvals;
 pub mod cost_recovery;
-mod cost_dispatch_approval;
+pub mod cost_dispatch_approval;
 pub mod cost_provider_calls;
 pub mod cost_routing;
 pub mod factory_open_runs;

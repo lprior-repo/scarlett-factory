@@ -143,7 +143,6 @@ pub(super) async fn consume_approval(
         Uuid,
         i64,
         i64,
-        String,
         Option<DateTime<Utc>>,
         DateTime<Utc>,
         String,
@@ -497,7 +496,7 @@ pub async fn list_budgets(
         let unit = match row.unit.as_str() {
             "microUsd" => Unit::Money,
             "calls" => Unit::Calls,
-            _ => Unit::Calls,
+            _ => return Err(CostError::EnforcementUnavailable),
         };
         let limit = row.limit_amount;
         let current = usage(tx, MatchingBudget { id: row.id, unit, period_from, period_to, limit }).await?;
@@ -614,7 +613,11 @@ pub async fn get_budget(
     .await?
     .ok_or(CostError::NotFound)?;
     let (period_from, period_to) = period_bounds(&row.period, at)?;
-    let unit = if row.unit == "microUsd" { Unit::Money } else { Unit::Calls };
+    let unit = match row.unit.as_str() {
+        "microUsd" => Unit::Money,
+        "calls" => Unit::Calls,
+        _ => return Err(CostError::EnforcementUnavailable),
+    };
     let current = usage(tx, MatchingBudget { id, unit, period_from, period_to, limit: row.limit_amount }).await?;
     budget_dto(row, current, at)
 }
@@ -659,7 +662,11 @@ pub async fn update_budget(
     .fetch_one(&mut **tx)
     .await?;
     let (period_from, period_to) = period_bounds(&row.period, at)?;
-    let unit = if existing.1 == "microUsd" { Unit::Money } else { Unit::Calls };
+    let unit = match existing.1.as_str() {
+        "microUsd" => Unit::Money,
+        "calls" => Unit::Calls,
+        _ => return Err(CostError::EnforcementUnavailable),
+    };
     let current = usage(tx, MatchingBudget { id, unit, period_from, period_to, limit: limit_amount }).await?;
     if current.spent.saturating_add(current.reserved) > limit_amount {
         return Err(CostError::InvalidInput);
