@@ -22,14 +22,16 @@ const _: () = assert!(LIMIT_RECORD_BYTES <= 1024);
 const _: () = assert!(MAX_DRAIN_NODES >= 1);
 
 struct Counter {
-    bytes: usize,
+    bytes: u64,
 }
 
 impl Write for Counter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let added =
+            u64::try_from(bytes.len()).map_err(|_| io::Error::other("serialized size overflow"))?;
         self.bytes = self
             .bytes
-            .checked_add(bytes.len())
+            .checked_add(added)
             .ok_or_else(|| io::Error::other("serialized size overflow"))?;
         Ok(bytes.len())
     }
@@ -152,8 +154,13 @@ fn outcome_depth(outcome: &Outcome, depth: usize) -> bool {
 
 pub(super) fn size<T: Serialize>(value: &T) -> Option<usize> {
     let mut counter = Counter { bytes: 0 };
-    serde_json::to_writer(&mut counter, value).ok()?;
-    Some(counter.bytes)
+    match serde_json::to_writer(&mut counter, value) {
+        Ok(()) => match usize::try_from(counter.bytes) {
+            Ok(bytes) => Some(bytes),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    }
 }
 
 fn values_ok(event: &Event) -> bool {
@@ -264,13 +271,14 @@ pub(super) fn discard(event: Event) {
             decision: Admission::Skip(mut outcome),
             ..
         }
-        | Event::Finished { mut outcome, .. } => loop {
+        | Event::Finished { mut outcome, .. } => {
             discard_outcome(&mut outcome, &mut pending);
-            let Some(original) = outcome.original else {
-                break;
-            };
-            outcome = *original;
-        },
+            let mut rest = outcome.original.take();
+            while let Some(mut next) = rest {
+                discard_outcome(&mut next, &mut pending);
+                rest = next.original.take();
+            }
+        }
         _ => {}
     }
 }
@@ -286,12 +294,7 @@ fn record_size(record: &Record, accepted: Option<usize>) -> Option<usize> {
 fn measure_records(out: &Out, accepted: Option<usize>) -> (usize, usize, bool) {
     let mut bytes = 0usize;
     let mut valid = true;
-    let mut index = 0usize;
-    while index < out.records.len() {
-        let Some(record) = out.records.get(index) else {
-            valid = false;
-            break;
-        };
+    for (index, record) in out.records.iter().enumerate() {
         let record_bytes = match record_size(record, accepted.filter(|_| index == 0)) {
             Some(record_bytes) => record_bytes,
             None => {
@@ -304,7 +307,6 @@ fn measure_records(out: &Out, accepted: Option<usize>) -> (usize, usize, bool) {
             break;
         };
         bytes = next_bytes;
-        index += 1;
     }
     (out.records.len(), bytes, valid)
 }
@@ -367,11 +369,10 @@ fn kill_running_firings(
 ) -> Vec<crate::ids::FiringId> {
     let firing_count = state.firings.len();
     let mut killed = Vec::new();
-    let mut index = 0usize;
-    while index < firing_count {
-        let Some(id) = u32::try_from(index + 1).ok().map(crate::ids::FiringId::new) else {
-            index += 1;
-            continue;
+    for index in 0..firing_count {
+        let id = match u32::try_from(index + 1) {
+            Ok(raw) => crate::ids::FiringId::new(raw),
+            Err(_) => continue,
         };
         let running = state
             .firing(id)
@@ -384,7 +385,6 @@ fn kill_running_firings(
             killed.push(id);
         }
         super::state::close(state, id);
-        index += 1;
     }
     killed
 }
@@ -398,18 +398,18 @@ fn release_acquired_scopes(state: &mut State, acquired_scopes: &[crate::ids::Sco
 }
 
 fn release_held_scopes(state: &mut State, out: &mut Out) {
-    let mut index = 0usize;
-    while index < state.held.len() {
-        if state.held[index] {
-            state.held[index] = false;
-            let Ok(raw) = u32::try_from(index) else {
-                index += 1;
-                continue;
+    for index in 0..state.held.len() {
+        let Some(held) = state.held.get_mut(index) else {
+            continue;
+        };
+        if *held {
+            *held = false;
+            let scope = match u32::try_from(index) {
+                Ok(raw) => crate::ids::ScopeId::new(raw),
+                Err(_) => continue,
             };
-            let scope = crate::ids::ScopeId::new(raw);
             out.commands.push(Command::Release(scope));
         }
-        index += 1;
     }
 }
 
@@ -419,7 +419,10 @@ fn never_ran(state: &mut State) -> Vec<crate::ids::NodeId> {
         .iter()
         .enumerate()
         .filter_map(|(index, slot)| {
-            let node_id = u32::try_from(index).ok().map(crate::ids::NodeId::new)?;
+            let node_id = match u32::try_from(index) {
+                Ok(raw) => crate::ids::NodeId::new(raw),
+                Err(_) => return None,
+            };
             (slot.result.is_none() && state.live.active(node_id)).then_some(node_id)
         })
         .collect()
@@ -496,9 +499,10 @@ fn replace_terminal(state: &mut State, out: &mut Out, accepted: Option<usize>, h
     let Some(retained_bytes) = host_bytes.checked_add(LIMIT_RECORD_BYTES) else {
         return;
     };
-    if !super::guards::fits(state.log_count, 2, MAX_LOG_RECORDS)
-        || !super::guards::fits(state.log_bytes, retained_bytes, MAX_LOG_BYTES)
-    {
+    if !super::guards::fits(state.log_count, 2, MAX_LOG_RECORDS) {
+        return;
+    }
+    if !super::guards::fits(state.log_bytes, retained_bytes, MAX_LOG_BYTES) {
         return;
     }
     let turn_errors = out

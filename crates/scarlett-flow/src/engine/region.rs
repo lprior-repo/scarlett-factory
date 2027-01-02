@@ -548,6 +548,38 @@ pub(super) fn piece(state: &State, start: NodeId, count: usize) -> Result<Piece,
         .checked_mul(count)
         .ok_or(ErrorKind::Limit)?;
     check_capacity(graph, added_nodes, added_edges)?;
+    let input = PieceInput {
+        start,
+        region,
+        region_set,
+        active_edges,
+        region_edges,
+    };
+    expand_piece(graph, count, added_nodes, added_edges, input)
+}
+
+struct PieceInput<'a> {
+    start: NodeId,
+    region: Vec<NodeId>,
+    region_set: BTreeSet<NodeId>,
+    active_edges: Vec<&'a Edge>,
+    region_edges: Vec<&'a Edge>,
+}
+
+fn expand_piece(
+    graph: &Graph,
+    count: usize,
+    added_nodes: usize,
+    added_edges: usize,
+    input: PieceInput<'_>,
+) -> Result<Piece, ErrorKind> {
+    let PieceInput {
+        start,
+        region,
+        region_set,
+        active_edges,
+        region_edges,
+    } = input;
     if count == 0 {
         return Ok(empty_piece(
             &active_edges,
