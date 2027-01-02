@@ -105,6 +105,71 @@ fn build_storage(raw: Option<&Value>) -> Obj {
     storage
 }
 
+fn insert_feature_sections(doc: &mut Obj, raw: Option<&Value>, ea_value: Value) {
+    doc.insert(
+        "customProviders".into(),
+        Value::Array(providers::parse_custom_providers(js::field(
+            raw,
+            "customProviders",
+        ))),
+    );
+    doc.insert(
+        "modelUseCounts".into(),
+        object_or_empty(js::field(raw, "modelUseCounts")),
+    );
+    doc.insert(
+        "updateDismissedVersion".into(),
+        match js::field(raw, "updateDismissedVersion") {
+            Some(Value::String(s)) => Value::String(s.clone()),
+            _ => Value::Null,
+        },
+    );
+    match sections::parse_lsp_setting(js::field(raw, "lsp")) {
+        Some(v) => doc.insert("lsp".into(), v),
+        None => doc.shift_remove("lsp"),
+    };
+    doc.insert(
+        "browser".into(),
+        Value::Object(sections::parse_browser_settings(js::field(raw, "browser"))),
+    );
+    doc.insert(
+        "shellPassthrough".into(),
+        Value::Object(sections::parse_shell_passthrough_settings(js::field(
+            raw,
+            "shellPassthrough",
+        ))),
+    );
+    doc.insert(
+        "voice".into(),
+        Value::Object(sections::parse_voice_settings(js::field(raw, "voice"))),
+    );
+    doc.insert("experimentalAgent".into(), ea_value);
+    doc.shift_remove("_experimentalAgentSettingsPath");
+    doc.insert(
+        "backgroundTools".into(),
+        Value::Object(parse::parse_background_tool_settings(js::field(
+            raw,
+            "backgroundTools",
+        ))),
+    );
+    doc.insert(
+        "signals".into(),
+        Value::Object(parse::parse_signal_settings(js::field(raw, "signals"))),
+    );
+    doc.insert(
+        "mcp".into(),
+        Value::Object(parse::parse_mcp_discovery_settings(js::field(raw, "mcp"))),
+    );
+    doc.insert(
+        "observability".into(),
+        Value::Object(sections::parse_observability_settings(js::field(
+            raw,
+            "observability",
+        ))),
+    );
+    doc.insert("factory".into(), parse_factory(js::field(raw, "factory")));
+}
+
 pub(crate) fn build_doc(
     raw: &Value,
     settings_path: &str,
@@ -143,67 +208,6 @@ pub(crate) fn build_doc(
         Value::Object(build_storage(js::field(r, "storage"))),
     );
     doc.insert("customModelPacks".into(), Value::Array(custom_packs));
-    doc.insert(
-        "customProviders".into(),
-        Value::Array(providers::parse_custom_providers(js::field(
-            r,
-            "customProviders",
-        ))),
-    );
-    doc.insert(
-        "modelUseCounts".into(),
-        object_or_empty(js::field(r, "modelUseCounts")),
-    );
-    doc.insert(
-        "updateDismissedVersion".into(),
-        match js::field(r, "updateDismissedVersion") {
-            Some(Value::String(s)) => Value::String(s.clone()),
-            _ => Value::Null,
-        },
-    );
-    match sections::parse_lsp_setting(js::field(r, "lsp")) {
-        Some(v) => doc.insert("lsp".into(), v),
-        None => doc.shift_remove("lsp"),
-    };
-    doc.insert(
-        "browser".into(),
-        Value::Object(sections::parse_browser_settings(js::field(r, "browser"))),
-    );
-    doc.insert(
-        "shellPassthrough".into(),
-        Value::Object(sections::parse_shell_passthrough_settings(js::field(
-            r,
-            "shellPassthrough",
-        ))),
-    );
-    doc.insert(
-        "voice".into(),
-        Value::Object(sections::parse_voice_settings(js::field(r, "voice"))),
-    );
-    doc.insert("experimentalAgent".into(), ea_value);
-    doc.shift_remove("_experimentalAgentSettingsPath");
-    doc.insert(
-        "backgroundTools".into(),
-        Value::Object(parse::parse_background_tool_settings(js::field(
-            r,
-            "backgroundTools",
-        ))),
-    );
-    doc.insert(
-        "signals".into(),
-        Value::Object(parse::parse_signal_settings(js::field(r, "signals"))),
-    );
-    doc.insert(
-        "mcp".into(),
-        Value::Object(parse::parse_mcp_discovery_settings(js::field(r, "mcp"))),
-    );
-    doc.insert(
-        "observability".into(),
-        Value::Object(sections::parse_observability_settings(js::field(
-            r,
-            "observability",
-        ))),
-    );
-    doc.insert("factory".into(), parse_factory(js::field(r, "factory")));
+    insert_feature_sections(&mut doc, r, ea_value);
     Ok((doc, ea_path))
 }
