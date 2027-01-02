@@ -39,6 +39,8 @@ pub(super) struct WorkspaceIndex {
 
 impl WorkspaceIndex {
     pub(super) fn retain_indexed_documents(&mut self) {
+        self.indexed_documents
+            .retain(|path, _| workspace_path_allowed(path));
         self.documents = self.indexed_documents.clone();
         self.fingerprints.clear();
     }
@@ -109,6 +111,9 @@ struct BaseScore {
 impl Checkout {
     pub fn index_document(&self, path: String, content: String) -> Result<(), FsError> {
         let path = WorkspacePath::parse(&path)?.as_str().to_owned();
+        if !workspace_path_allowed(&path) {
+            return Err(FsError::System(Errno::PERM));
+        }
         if content.len() > MAX_DOCUMENT_BYTES {
             return Err(FsError::Limit);
         }
@@ -356,9 +361,30 @@ fn reconcile_workspace_index(
         fingerprints.insert(path.clone(), fingerprint);
         documents.insert(path, document);
     }
+    let (documents, indexed_documents) = retain_indexed_documents(documents, previous)?;
+    Ok(WorkspaceIndex {
+        documents,
+        fingerprints,
+        indexed_documents,
+    })
+}
+
+fn retain_indexed_documents(
+    mut documents: IndexMap<String, Arc<Document>>,
+    previous: Option<&WorkspaceIndex>,
+) -> Result<
+    (
+        IndexMap<String, Arc<Document>>,
+        IndexMap<String, Arc<Document>>,
+    ),
+    FsError,
+> {
     let mut indexed_documents = IndexMap::new();
     if let Some(previous) = previous {
         for (path, document) in &previous.indexed_documents {
+            if !workspace_path_allowed(path) {
+                continue;
+            }
             if documents.contains_key(path) {
                 indexed_documents.insert(path.clone(), Arc::clone(document));
                 continue;
@@ -368,11 +394,7 @@ fn reconcile_workspace_index(
             indexed_documents.insert(path.clone(), Arc::clone(document));
         }
     }
-    Ok(WorkspaceIndex {
-        documents,
-        fingerprints,
-        indexed_documents,
-    })
+    Ok((documents, indexed_documents))
 }
 
 fn fit_document(
@@ -497,6 +519,50 @@ fn rank<'a>(
         .collect();
     ranked.sort_by(|(_, left), (_, right)| right.total_cmp(left));
     ranked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document(path: &str) -> Arc<Document> {
+        Arc::new(Document::new(path.to_owned(), "sharedneedle".to_owned(), "", path).unwrap())
+    }
+
+    #[test]
+    fn reconciliation_drops_filtered_virtual_documents() -> Result<(), FsError> {
+        let mut indexed_documents = IndexMap::new();
+        indexed_documents.insert("virtual.txt".to_owned(), document("virtual.txt"));
+        indexed_documents.insert(
+            "private/.env.local".to_owned(),
+            document("private/.env.local"),
+        );
+        let previous = WorkspaceIndex {
+            documents: indexed_documents.clone(),
+            fingerprints: HashMap::new(),
+            indexed_documents,
+        };
+        let (documents, retained) = retain_indexed_documents(IndexMap::new(), Some(&previous))?;
+        assert!(documents.contains_key("virtual.txt"));
+        assert!(retained.contains_key("virtual.txt"));
+        assert!(!documents.contains_key("private/.env.local"));
+        assert!(!retained.contains_key("private/.env.local"));
+        let mut current = WorkspaceIndex {
+            documents: retained.clone(),
+            fingerprints: HashMap::new(),
+            indexed_documents: retained,
+        };
+        current.indexed_documents.insert(
+            "private/.env.local".to_owned(),
+            document("private/.env.local"),
+        );
+        current.documents = current.indexed_documents.clone();
+        current.retain_indexed_documents();
+        assert!(current.documents.contains_key("virtual.txt"));
+        assert!(!current.documents.contains_key("private/.env.local"));
+        assert!(!current.indexed_documents.contains_key("private/.env.local"));
+        Ok(())
+    }
 }
 
 fn line_range(content: &str, query: &HashSet<&str>) -> Option<(usize, usize)> {

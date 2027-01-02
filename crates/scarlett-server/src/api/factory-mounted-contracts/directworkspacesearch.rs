@@ -228,6 +228,56 @@ async fn mounted_workspace_index_preserves_search_after_rejected_overflow() -> T
 }
 
 #[tokio::test]
+async fn mounted_workspace_index_rejects_readonly_writes() -> TestResult {
+    let fixture = Fixture::for_owner_with_bm25("fixture-peer", true).await?;
+    sqlx::query("UPDATE source_control_sessions SET visibility = 'public' WHERE id = $1::uuid")
+        .bind(ROW)
+        .execute(&fixture.pool)
+        .await?;
+    initialize_search_checkout(&fixture.checkout)?;
+    fixture.publish().await?;
+    let key = fixture.binding.key();
+    let content = "readonlyindexmustnotchange";
+    let (status, body) = fixture
+        .send(
+            Method::POST,
+            &format!("/{key}/index"),
+            Some(json!({"path":"virtual.txt","content":content})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = fixture
+        .send(Method::GET, &format!("/{key}/search?query={content}"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_index_rejects_filtered_paths() -> TestResult {
+    let fixture = Fixture::for_owner_with_bm25("local", true).await?;
+    initialize_search_checkout(&fixture.checkout)?;
+    fixture.publish().await?;
+    let key = fixture.binding.key();
+    let content = "filteredindexmustnotpersist";
+    let (status, body) = fixture
+        .send(
+            Method::POST,
+            &format!("/{key}/index"),
+            Some(json!({"path":"private/.env.local","content":content})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = fixture
+        .send(Method::GET, &format!("/{key}/search?query={content}"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_workspace_list_preserves_unconfigured_success_shape() -> TestResult {
     let fixture = Fixture::new().await?;
     let (status, body) = fixture
