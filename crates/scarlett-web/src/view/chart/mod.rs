@@ -2,7 +2,7 @@ mod model;
 
 use dioxus::prelude::*;
 
-use model::{ChartData, HEIGHT, Mark, Plot, WIDTH, format_exact_u64, format_value, plot};
+use model::{ChartData, HEIGHT, Mark, Plot, WIDTH, cell_text, plot};
 pub(crate) use model::{ChartKind, ChartSeries};
 
 const LABEL_CHARS: usize = 12;
@@ -93,9 +93,7 @@ fn data_table(label: &str, category_header: &str, data: &ChartData<'_>) -> Eleme
                         tr { key: "{index}",
                             th { scope: "row", "{category}" }
                             for (position, series) in data.series.iter().enumerate() {
-                                td { key: "{position}",
-                                    {series.exact.as_ref().and_then(|e| e.get(index).copied().flatten()).map_or_else(|| series.values.get(index).copied().flatten().map_or_else(|| String::from("—"), format_value), format_exact_u64)}
-                                }
+                                td { key: "{position}", {cell_text(series, index)} }
                             }
                         }
                     }
@@ -108,7 +106,7 @@ fn data_table(label: &str, category_header: &str, data: &ChartData<'_>) -> Eleme
 fn notices(data: &ChartData<'_>) -> Element {
     rsx! {
         if data.plotted_values() == 0 {
-            p { class: "view-chart-notice error", role: "alert", "No data to chart." }
+            p { class: "view-chart-notice muted", role: "status", "No data to chart." }
         }
     }
 }
@@ -136,13 +134,12 @@ pub(crate) fn Chart(
     series: Vec<ChartSeries>,
     category_header: String,
 ) -> Element {
-    let Ok(data) = ChartData::new(&categories, &series) else {
-        let Err(error) = ChartData::new(&categories, &series) else {
-            unreachable!()
-        };
-        return rsx! { figure { class: "view-chart", p { class: "view-chart-notice error", role: "alert", "{error.message()}" } } };
+    let data = match ChartData::new(&categories, &series) {
+        Ok(data) => data,
+        Err(error) => {
+            return rsx! { figure { class: "view-chart", p { class: "view-chart-notice error", role: "alert", "{error.message()}" } } };
+        }
     };
-    let _ = &data;
     let drawing = plot(kind, &data);
     let drawn = data.plotted_values() > 0;
     rsx! {

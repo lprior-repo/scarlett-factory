@@ -18,27 +18,32 @@ pub(crate) enum ChartKind {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ChartSeries {
-    pub(crate) name: String,
-    pub(crate) values: Vec<f64>,
-    pub(crate) exact: Option<Vec<u64>>,
+pub(crate) enum SeriesKind {
+    Counts(Vec<u64>),
+    Numbers(Vec<f64>),
 }
 
-#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ChartSeries {
+    name: String,
+    kind: SeriesKind,
+}
+
 impl ChartSeries {
-    pub(crate) fn from_f64(name: String, values: Vec<f64>) -> Self {
+    pub(crate) fn from_u64(name: String, values: Vec<u64>) -> Self {
         Self {
             name,
-            values,
-            exact: None,
+            kind: SeriesKind::Counts(values),
         }
     }
-    pub(crate) fn from_u64(name: String, values: Vec<u64>) -> Self {
-        let exact = values.clone();
+}
+
+#[cfg(test)]
+impl ChartSeries {
+    fn from_f64(name: String, values: Vec<f64>) -> Self {
         Self {
             name,
-            values: values.iter().map(|v| *v as f64).collect(),
-            exact: Some(exact),
+            kind: SeriesKind::Numbers(values),
         }
     }
 }
@@ -54,8 +59,6 @@ pub(super) struct Series<'a> {
 pub(super) struct ChartData<'a> {
     pub(super) categories: &'a [String],
     pub(super) series: Vec<Series<'a>>,
-    pub(super) not_plotted: usize,
-    pub(super) beyond_categories: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,43 +98,53 @@ impl<'a> ChartData<'a> {
         categories: &'a [String],
         series: &'a [ChartSeries],
     ) -> Result<Self, ChartError> {
-        for (s, input) in series.iter().enumerate() {
-            if input.values.len() != categories.len() {
-                return Err(ChartError::LengthMismatch {
-                    series: s,
-                    expected: categories.len(),
-                    found: input.values.len(),
-                });
-            }
-            for (i, v) in input.values.iter().enumerate() {
-                if !v.is_finite() {
-                    return Err(ChartError::NonFinite {
-                        series: s,
-                        index: i,
-                    });
-                }
-            }
-        }
         let built = series
             .iter()
-            .map(|input| {
-                let values = input.values.iter().map(|v| plottable(*v)).collect();
-                let exact = input
-                    .exact
-                    .as_ref()
-                    .map(|e| e.iter().map(|v| Some(*v)).collect());
-                Series {
+            .enumerate()
+            .map(|(s, input)| {
+                let (values, exact) = match &input.kind {
+                    SeriesKind::Counts(counts) => {
+                        if counts.len() != categories.len() {
+                            return Err(ChartError::LengthMismatch {
+                                series: s,
+                                expected: categories.len(),
+                                found: counts.len(),
+                            });
+                        }
+                        (
+                            counts.iter().map(|v| plottable(*v as f64)).collect(),
+                            Some(counts.iter().map(|v| Some(*v)).collect()),
+                        )
+                    }
+                    SeriesKind::Numbers(numbers) => {
+                        if numbers.len() != categories.len() {
+                            return Err(ChartError::LengthMismatch {
+                                series: s,
+                                expected: categories.len(),
+                                found: numbers.len(),
+                            });
+                        }
+                        for (i, v) in numbers.iter().enumerate() {
+                            if !v.is_finite() {
+                                return Err(ChartError::NonFinite {
+                                    series: s,
+                                    index: i,
+                                });
+                            }
+                        }
+                        (numbers.iter().map(|v| plottable(*v)).collect(), None)
+                    }
+                };
+                Ok(Series {
                     name: input.name.as_str(),
                     values,
                     exact,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             categories,
             series: built,
-            not_plotted: 0,
-            beyond_categories: 0,
         })
     }
 
@@ -142,6 +155,24 @@ impl<'a> ChartData<'a> {
             .filter(|value| value.is_some())
             .count()
     }
+}
+
+pub(super) fn cell_text(series: &Series<'_>, index: usize) -> String {
+    series
+        .exact
+        .as_ref()
+        .and_then(|e| e.get(index).copied().flatten())
+        .map_or_else(
+            || {
+                series
+                    .values
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map_or_else(|| String::from("—"), format_value)
+            },
+            format_exact_u64,
+        )
 }
 
 pub(super) fn format_exact_u64(value: u64) -> String {
@@ -465,50 +496,47 @@ mod tests {
         ChartSeries::from_u64(String::from(name), values.to_vec())
     }
 
-    fn ok_data<R>(
+    fn ok_data(
         categories: &[&str],
         inputs: &[ChartSeries],
-        check: impl FnOnce(&ChartData<'_>) -> R,
-    ) -> R {
-        let names: Vec<String> = categories.iter().map(|item| String::from(*item)).collect();
-        let data = ChartData::new(&names, inputs).unwrap();
-        check(&data)
-    }
-
-    fn with_data<R>(
-        categories: &[&str],
-        inputs: &[ChartSeries],
-        check: impl FnOnce(&ChartData<'_>) -> R,
-    ) -> R {
-        ok_data(categories, inputs, check)
+    ) -> Result<ChartData<'static>, ChartError> {
+        let names: &'static [String] = Box::leak(
+            categories
+                .iter()
+                .map(|item| String::from(*item))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        );
+        let inputs: &'static [ChartSeries] = Box::leak(inputs.to_vec().into_boxed_slice());
+        let data = ChartData::new(names, inputs)?;
+        Ok(data)
     }
 
     #[test]
-    fn empty_data_has_no_plottable_values_and_no_marks() {
-        with_data(&[], &[], |data| {
-            assert_eq!(data.plotted_values(), 0);
-            let plot = plot(ChartKind::Line, data);
-            assert!(plot.marks.is_empty());
-            assert!(plot.y_ticks.len() >= 2);
-        });
-        with_data(&["a", "b"], &[], |data| {
-            assert_eq!(data.plotted_values(), 0)
-        });
+    fn empty_data_has_no_plottable_values_and_no_marks() -> Result<(), ChartError> {
+        let data = ok_data(&[], &[])?;
+        assert_eq!(data.plotted_values(), 0);
+        let plot = plot(ChartKind::Line, &data);
+        assert!(plot.marks.is_empty());
+        assert!(plot.y_ticks.len() >= 2);
+        let data = ok_data(&["a", "b"], &[])?;
+        assert_eq!(data.plotted_values(), 0);
+        Ok(())
     }
 
     #[test]
-    fn single_point_line_is_one_dot_centered_and_no_segment() {
-        with_data(&["only"], &[series("s", &[5.0])], |data| {
-            let plot = plot(ChartKind::Line, data);
-            assert_eq!(plot.marks.len(), 1);
-            match plot.marks.first() {
-                Some(Mark::Dot { x, y, .. }) => {
-                    assert!((*x - (LEFT + (WIDTH - LEFT - RIGHT) / 2.0)).abs() < 1e-9);
-                    assert!(y.is_finite());
-                }
-                other => panic!("expected one dot, got {other:?}"),
+    fn single_point_line_is_one_dot_centered_and_no_segment() -> Result<(), ChartError> {
+        let data = ok_data(&["only"], &[series("s", &[5.0])])?;
+        let plot = plot(ChartKind::Line, &data);
+        assert_eq!(plot.marks.len(), 1);
+        match plot.marks.first() {
+            Some(Mark::Dot { x, y, .. }) => {
+                assert!((*x - (LEFT + (WIDTH - LEFT - RIGHT) / 2.0)).abs() < 1e-9);
+                assert!(y.is_finite());
             }
-        });
+            other => panic!("expected one dot, got {other:?}"),
+        }
+        Ok(())
     }
 
     #[test]
@@ -536,59 +564,59 @@ mod tests {
     }
 
     #[test]
-    fn bars_sit_on_the_zero_line_and_negative_bars_hang_below() {
-        with_data(&["a", "b"], &[series("s", &[10.0, -5.0])], |data| {
-            let plot = plot(ChartKind::Bar, data);
-            let bars: Vec<(f64, f64)> = plot
-                .marks
-                .iter()
-                .filter_map(|mark| match mark {
-                    Mark::Bar { y, height, .. } => Some((*y, *height)),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(bars.len(), 2);
-            let (up_y, up_h) = bars[0];
-            let (down_y, down_h) = bars[1];
-            assert!((up_y + up_h - plot.zero_y).abs() < 1e-6);
-            assert!((down_y - plot.zero_y).abs() < 1e-6);
-            assert!(up_h > down_h);
-        });
+    fn bars_sit_on_the_zero_line_and_negative_bars_hang_below() -> Result<(), ChartError> {
+        let data = ok_data(&["a", "b"], &[series("s", &[10.0, -5.0])])?;
+        let plot = plot(ChartKind::Bar, &data);
+        let bars: Vec<(f64, f64)> = plot
+            .marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Bar { y, height, .. } => Some((*y, *height)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bars.len(), 2);
+        let (up_y, up_h) = bars[0];
+        let (down_y, down_h) = bars[1];
+        assert!((up_y + up_h - plot.zero_y).abs() < 1e-6);
+        assert!((down_y - plot.zero_y).abs() < 1e-6);
+        assert!(up_h > down_h);
+        Ok(())
     }
 
     #[test]
-    fn stacked_bars_accumulate_and_the_axis_covers_the_total() {
+    fn stacked_bars_accumulate_and_the_axis_covers_the_total() -> Result<(), ChartError> {
         let input = [
             series("x", &[3.0]),
             series("y", &[4.0]),
             series("z", &[-2.0]),
         ];
-        with_data(&["a"], &input, |data| {
-            let plot = plot(ChartKind::StackedBar, data);
-            let tops: Vec<f64> = plot
-                .marks
-                .iter()
-                .filter_map(|mark| match mark {
-                    Mark::Bar { y, .. } => Some(*y),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(tops.len(), 3);
-            assert!(tops[1] < tops[0]);
-            let top_tick = plot.y_ticks.last().map(|tick| tick.label.as_str());
-            assert!(matches!(top_tick, Some("7" | "8" | "10")));
-        });
+        let data = ok_data(&["a"], &input)?;
+        let plot = plot(ChartKind::StackedBar, &data);
+        let tops: Vec<f64> = plot
+            .marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Bar { y, .. } => Some(*y),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tops.len(), 3);
+        assert!(tops[1] < tops[0]);
+        let top_tick = plot.y_ticks.last().map(|tick| tick.label.as_str());
+        assert!(matches!(top_tick, Some("7" | "8" | "10")));
+        Ok(())
     }
 
     #[test]
-    fn all_zero_and_constant_data_still_get_a_usable_axis() {
+    fn all_zero_and_constant_data_still_get_a_usable_axis() -> Result<(), ChartError> {
         for values in [[0.0, 0.0], [5.0, 5.0]] {
-            with_data(&["a", "b"], &[series("s", &values)], |data| {
-                let plot = plot(ChartKind::Line, data);
-                assert!(plot.y_ticks.len() >= 2);
-                assert!(plot.y_ticks.iter().all(|tick| tick.position.is_finite()));
-            });
+            let data = ok_data(&["a", "b"], &[series("s", &values)])?;
+            let plot = plot(ChartKind::Line, &data);
+            assert!(plot.y_ticks.len() >= 2);
+            assert!(plot.y_ticks.iter().all(|tick| tick.position.is_finite()));
         }
+        Ok(())
     }
 
     #[test]
@@ -602,12 +630,13 @@ mod tests {
     }
 
     #[test]
-    fn many_categories_thin_the_axis_labels() {
+    fn many_categories_thin_the_axis_labels() -> Result<(), ChartError> {
         let names: Vec<String> = (0..100).map(|n: i32| n.to_string()).collect();
         let values: Vec<f64> = (0..100).map(f64::from).collect();
         let input = [series("s", &values)];
-        let data = ChartData::new(&names, &input).unwrap();
+        let data = ChartData::new(&names, &input)?;
         assert!(plot(ChartKind::Line, &data).x_ticks.len() <= MAX_X_LABELS + 1);
+        Ok(())
     }
 
     #[test]
@@ -641,26 +670,29 @@ mod tests {
     }
 
     #[test]
-    fn exact_u64_series_keeps_exact_values_for_table_and_title() {
-        ok_data(&["a"], &[exact_series("s", &[9007199254740993])], |data| {
-            assert_eq!(
-                data.series[0].exact.as_ref().unwrap()[0],
-                Some(9007199254740993)
-            );
-            assert_eq!(
-                mark_title_exact("a", "s", 9007199254740993),
-                "a, s: 9007199254740993"
-            );
-        });
+    fn exact_u64_plot_mark_title_and_table_cell_are_exact() -> Result<(), ChartError> {
+        let data = ok_data(&["a"], &[exact_series("s", &[9007199254740993])])?;
+        let plot = plot(ChartKind::Bar, &data);
+        match plot.marks.first() {
+            Some(Mark::Bar { title, .. }) => {
+                assert_eq!(title, "a, s: 9007199254740993");
+            }
+            other => panic!("expected one bar, got {other:?}"),
+        }
+        let series = &data.series[0];
+        assert_eq!(cell_text(series, 0), "9007199254740993");
+        Ok(())
     }
 
     #[test]
-    fn all_zero_data_has_visible_baseline_and_keeps_table_data() {
-        ok_data(&["a", "b"], &[series("s", &[0.0, 0.0])], |data| {
-            let plot = plot(ChartKind::Line, data);
-            assert!(plot.all_zero);
-            assert_eq!(data.plotted_values(), 2);
-        });
+    fn all_zero_data_has_visible_baseline_and_keeps_table_data() -> Result<(), ChartError> {
+        let data = ok_data(&["a", "b"], &[series("s", &[0.0, 0.0])])?;
+        let plot = plot(ChartKind::Line, &data);
+        assert!(plot.all_zero);
+        assert!(plot.zero_y.is_finite());
+        assert!(plot.zero_y > TOP);
+        assert_eq!(data.plotted_values(), 2);
+        Ok(())
     }
 
     #[test]
@@ -689,9 +721,9 @@ mod tests {
     }
 
     #[test]
-    fn negative_values_are_plottable() {
-        ok_data(&["a", "b"], &[series("s", &[-1.0, -2.0])], |data| {
-            assert_eq!(data.plotted_values(), 2);
-        });
+    fn negative_values_are_plottable() -> Result<(), ChartError> {
+        let data = ok_data(&["a", "b"], &[series("s", &[-1.0, -2.0])])?;
+        assert_eq!(data.plotted_values(), 2);
+        Ok(())
     }
 }
