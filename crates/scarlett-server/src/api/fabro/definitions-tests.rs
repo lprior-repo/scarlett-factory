@@ -237,6 +237,85 @@ fn manifest(source: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn manifest_accepts_pinned_git_args_configs_and_files() {
+    let mut request = manifest(valid_yaml());
+    request["git"] = json!({
+        "origin_url": "https://example.invalid/repository.git",
+        "branch": "feature/manifest",
+        "sha": null,
+        "dirty": "unknown"
+    });
+    request["args"] = json!({
+        "model": "model",
+        "provider": "provider",
+        "environment": "default",
+        "verbose": true,
+        "dry_run": false,
+        "auto_approve": true,
+        "preserve_sandbox": false,
+        "label": ["one", "two"],
+        "input": ["KEY=VALUE"]
+    });
+    request["configs"] = json!([
+        {"type": "project", "path": ".fabro/config.yaml", "source": "enabled: true"},
+        {"type": "user", "path": null, "source": null}
+    ]);
+    request["workflows"]["workflow.yaml"]["config"] = json!({
+        "path": "workflow.config.yaml",
+        "source": "enabled: true"
+    });
+    request["workflows"]["workflow.yaml"]["files"] = json!({
+        "Dockerfile": {
+            "content": "FROM scratch",
+            "ref": {"type": "dockerfile", "original": "Dockerfile", "from": null}
+        },
+        "imported.yaml": {
+            "content": "imported: true",
+            "ref": {"type": "import", "original": "imported.yaml"}
+        }
+    });
+    let (status, _, bytes) =
+        send(app(lazy_pool()), "POST", "/api/v1/validate", Some(request)).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["ok"], true);
+}
+
+#[tokio::test]
+async fn manifest_rejects_fields_outside_pinned_shapes() {
+    for (path, value) in [
+        (
+            "git",
+            json!({"origin_url": "url", "branch": "main", "dirty": "sometimes"}),
+        ),
+        ("args", json!({"unknown": true})),
+        ("configs", json!([{"type": "global"}])),
+    ] {
+        let mut request = manifest(valid_yaml());
+        request[path] = value;
+        let (status, _, _) =
+            send(app(lazy_pool()), "POST", "/api/v1/validate", Some(request)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "field {path}");
+    }
+    for files in [
+        json!({"Dockerfile": {"content": "FROM scratch"}}),
+        json!({"Dockerfile": {"ref": {"type": "file_inline", "original": "Dockerfile"}}}),
+        json!({"Dockerfile": {"content": "FROM scratch", "ref": {"type": "url", "original": "Dockerfile"}}}),
+    ] {
+        let mut request = manifest(valid_yaml());
+        request["workflows"]["workflow.yaml"]["files"] = files;
+        let (status, _, _) =
+            send(app(lazy_pool()), "POST", "/api/v1/validate", Some(request)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
 async fn malformed_json_is_bad_request() {
     let request = Request::builder()
         .method("POST")
