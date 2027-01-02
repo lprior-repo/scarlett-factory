@@ -139,11 +139,11 @@ pub fn steps() -> Vec<Step> {
         post("POST /api/agents/:agentId/browser/stream-ticket", &format!("/api/agents/{AGENT}/browser/stream-ticket"), json!({
             "sessionId": "flow-browser"
         }))
-        .status(&[200, 400, 404]),
+        .status(&[404]),
         post("POST /api/agents/:agentId/browser/close", &format!("/api/agents/{AGENT}/browser/close"), json!({
             "sessionId": "flow-browser"
         }))
-        .status(&[200, 404]),
+        .status(&[404]),
         post("POST /api/stored/agents/:agentId/versions", &format!("{agent}/versions"), json!({
             "changeMessage": "Initial version"
         }))
