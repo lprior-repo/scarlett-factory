@@ -99,7 +99,7 @@ pub(super) async fn switch(
         }
         Err(_) => return storage_failure(headers),
     };
-    match registry.open_stream(storage, &session_id).await {
+    match registry.open_stream_in(storage, &session_id, scope).await {
         Ok(Some(events)) => stream::publish_model_events(&events, [changed]),
         Ok(None) => {}
         Err(error) => tracing::debug!(%error, "controller mode event unavailable"),

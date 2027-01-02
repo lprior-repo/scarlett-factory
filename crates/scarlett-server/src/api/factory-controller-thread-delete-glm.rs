@@ -106,7 +106,8 @@ pub(super) async fn handle(
         let mut sessions = registry.shard(&session_id).lock().await;
         if headers.contains_key(super::THREAD_HEADER)
             && let Err(error) =
-                super::lifecycle::resume_session(&mut sessions, storage, &session_id).await
+                super::lifecycle::resume_session_in(&mut sessions, storage, &session_id, scope)
+                    .await
         {
             return match error {
                 super::lifecycle::CreateError::Denied

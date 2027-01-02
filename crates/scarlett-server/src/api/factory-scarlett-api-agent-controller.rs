@@ -50,7 +50,9 @@ mod thread_delete;
 
 #[path = "factory-controller-goal-view-glm.rs"]
 mod goal_view;
-pub(super) use goal_view::{delete_goal, set_goal, update_goal, validate_goal_body};
+pub(super) use goal_view::{
+    delete_goal, set_agent_goal, set_goal, update_agent_goal, update_goal, validate_goal_body,
+};
 #[path = "factory-controller-notifications.rs"]
 mod notifications;
 
@@ -137,9 +139,10 @@ impl Registry {
         &self,
         storage: &ProjectReads,
         session_id: &str,
+        scope: Option<&super::parity::ProjectScope>,
     ) -> Result<Option<String>, sqlx::Error> {
         let mut sessions = self.shard(session_id).lock().await;
-        match lifecycle::resume_session(&mut sessions, storage, session_id).await {
+        match lifecycle::resume_session_in(&mut sessions, storage, session_id, scope).await {
             Ok(session) => Ok(session
                 .filter(|s| !s.thread.is_empty())
                 .map(|s| s.thread.clone())),
@@ -666,6 +669,7 @@ pub(super) async fn handle(
             parsed.as_ref(),
             removed_session_scope,
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -745,7 +749,15 @@ pub(super) async fn handle(
         ] = segments.as_slice()
     {
         if *leaf == "stream" {
-            return stream::handle(&registry, &storage, controller, session, request).await;
+            return stream::handle(
+                &registry,
+                &storage,
+                controller,
+                session,
+                request,
+                scope.as_ref(),
+            )
+            .await;
         }
         if *leaf == "om" {
             let live_thread = registry.thread_for(session).await;
@@ -775,7 +787,15 @@ pub(super) async fn handle(
             return active_run::handle(request).await;
         }
         if *leaf == "goal" {
-            return goal_view::handle(storage, &registry, controller, session, request).await;
+            return goal_view::handle(
+                storage,
+                &registry,
+                controller,
+                session,
+                request,
+                scope.as_ref(),
+            )
+            .await;
         }
         if *leaf == "resources" {
             let live_thread = registry.thread_for(session).await;
@@ -838,6 +858,7 @@ pub(super) async fn handle(
                 follow_up: *action == "follow-up",
                 raw_body: raw_body.as_deref(),
                 headers: &parts.headers,
+                scope: scope.as_ref(),
             },
         )
         .await;
@@ -865,6 +886,7 @@ pub(super) async fn handle(
                 .extensions
                 .get::<Arc<turn::TurnRuntime>>()
                 .map(Arc::as_ref),
+            scope.as_ref(),
         )
         .await;
     }
@@ -979,6 +1001,7 @@ pub(super) async fn handle(
             thread,
             raw_body.as_deref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1001,6 +1024,7 @@ pub(super) async fn handle(
             session,
             raw_body.as_deref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1023,6 +1047,7 @@ pub(super) async fn handle(
             session,
             raw_body.as_deref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1078,6 +1103,7 @@ pub(super) async fn handle(
             route,
             raw_body.as_deref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1137,6 +1163,7 @@ pub(super) async fn handle(
             parts.method,
             parsed_body.as_ref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }
@@ -1296,6 +1323,7 @@ pub(super) async fn handle(
             session,
             parsed_body.as_ref(),
             &parts.headers,
+            scope.as_ref(),
         )
         .await;
     }

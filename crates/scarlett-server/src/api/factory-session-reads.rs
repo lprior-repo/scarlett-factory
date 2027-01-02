@@ -657,6 +657,33 @@ pub(super) async fn reaches_resource_for_create_for_request(
     reaches_resource_for_create_on_in(connection, resource, integrations, scope).await
 }
 
+pub(super) async fn reaches_resource_on_for_request(
+    connection: &mut PgConnection,
+    resource: &str,
+    integrations: &[&str],
+    scope: Option<&ProjectScope>,
+) -> Result<bool, sqlx::Error> {
+    reaches_resource_on_in(connection, resource, integrations, scope).await
+}
+
+pub(super) async fn guarded_session_resource_on_for_request(
+    connection: &mut PgConnection,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+    scope: Option<&ProjectScope>,
+) -> Result<Option<String>, sqlx::Error> {
+    guarded_session_resource_with_policy_on(
+        connection,
+        session_id,
+        integrations,
+        live_resource,
+        false,
+        scope,
+    )
+    .await
+}
+
 pub(super) fn canonical_content(raw: &str) -> Option<Value> {
     let Value::Object(map) = serde_json::from_str::<Value>(raw).ok()? else {
         return None;

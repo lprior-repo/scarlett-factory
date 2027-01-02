@@ -59,7 +59,7 @@ use sqlx::PgPool;
 use tokio::time::{Duration, timeout};
 
 use super::lifecycle::{
-    CreateError, Registry, SignalBinding, prepare_signal_binding, resume_session,
+    CreateError, Registry, SignalBinding, prepare_signal_binding_in, resume_session,
 };
 use super::stream::{self, Snapshot};
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
@@ -3253,6 +3253,7 @@ pub(super) async fn submit_signal(
     session_id: &str,
     mut message: runs::FollowUp,
     response: (&str, &HeaderMap),
+    scope: Option<&crate::units::parity::ProjectScope>,
 ) -> Response {
     let (operation, headers) = response;
     let run_id = uuid::Uuid::new_v4().to_string();
@@ -3273,7 +3274,7 @@ pub(super) async fn submit_signal(
             loop {
                 let changed = runtime.live_runs.admission_changed();
                 use super::lifecycle::SignalBindingState;
-                let binding = match prepare_signal_binding(registry, storage, session_id, pinned.as_ref()).await {
+                let binding = match prepare_signal_binding_in(registry, storage, session_id, pinned.as_ref(), scope).await {
                     Ok(SignalBindingState::Ready(binding)) => binding,
                     Ok(SignalBindingState::Changed) => return Err(TurnStartError::ThreadChanged),
                     Ok(SignalBindingState::Missing) | Err(CreateError::Denied | CreateError::Policy(_)) => return Err(TurnStartError::MissingSession),

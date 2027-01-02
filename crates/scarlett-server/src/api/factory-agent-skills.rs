@@ -152,7 +152,10 @@ async fn handle(
             }
         }
     };
-    let thread = match registry.active_thread(storage, session_id).await {
+    let thread = match registry
+        .active_thread(storage, session_id, scope.as_ref())
+        .await
+    {
         Ok(Some(thread)) => thread,
         Ok(None) => {
             return denied(

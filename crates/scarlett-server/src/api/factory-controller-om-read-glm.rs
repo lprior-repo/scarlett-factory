@@ -202,7 +202,7 @@ pub(super) async fn handle_overview(
             &headers,
         );
     }
-    let _ = registry.resume(storage, &session_id).await;
+    let _ = registry.resume_in(storage, &session_id, scope).await;
 
     let live_resource = registry.resource_for(&session_id).await;
     let integrations = storage.integrations;

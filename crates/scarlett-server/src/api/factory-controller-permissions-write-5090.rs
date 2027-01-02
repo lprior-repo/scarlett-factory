@@ -130,7 +130,7 @@ pub(super) async fn handle(
                 && let Some(category) = parsed.as_ref().and_then(|body| body["category"].as_str())
             {
                 let hub = registry
-                    .session_hub(storage, &session_id)
+                    .session_hub_in(storage, &session_id, scope)
                     .await
                     .ok()
                     .flatten();
@@ -350,7 +350,7 @@ pub(super) async fn revoke_grant(
         Ok(Err(denial)) => return policy_denied(denial, headers),
         Err(error) => return storage_error(error, "revoke", headers),
     }
-    let hub = match registry.session_hub(storage, &session_id).await {
+    let hub = match registry.session_hub_in(storage, &session_id, scope).await {
         Ok(hub) => hub,
         Err(error) => return storage_error(error, "revoke", headers),
     };

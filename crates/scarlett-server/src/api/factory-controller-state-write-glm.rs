@@ -176,7 +176,7 @@ pub(super) async fn handle(
     let persisted = persisted_state(updates);
     match persist_state(&storage.pool, &thread, &resource, &persisted, scope).await {
         Ok(Some(previous)) => {
-            publish_state(registry, storage, &session, &previous, &persisted).await;
+            publish_state(registry, storage, &session, &previous, &persisted, scope).await;
             native_json(StatusCode::OK, json!({"ok":true}), headers)
         }
         Ok(None) => native_json(
@@ -228,6 +228,7 @@ async fn publish_state(
     session: &str,
     previous: &Value,
     updates: &Map<String, Value>,
+    scope: Option<&ProjectScope>,
 ) {
     let changed = updates
         .iter()
@@ -245,7 +246,7 @@ async fn publish_state(
         }
         None => Value::Object(updates.clone()),
     };
-    match registry.open_stream(storage, session).await {
+    match registry.open_stream_in(storage, session, scope).await {
         Ok(Some(events)) => stream::publish_model_events(
             &events,
             [json!({"type":"state_changed","state":state,"changedKeys":changed})],

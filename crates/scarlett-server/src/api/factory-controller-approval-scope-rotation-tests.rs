@@ -188,6 +188,7 @@ async fn approved_write(change: ScopeChange) -> TestResult {
             "tool-approval",
             Some(&answer),
             &headers,
+            None,
         )
         .await;
         assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
