@@ -16,5 +16,5 @@ pub(crate) use sessions::ActiveThreads;
 pub(crate) use sessions::{active_threads, create_session, feed_path, stop_session};
 pub(crate) use transport::{
     ApiError, PROJECTS, board_path, board_read, decode, delete, encode, get, patch, post,
-    post_bare, project_path, put, thread_request,
+    post_bare, post_project, project_path, put, thread_request,
 };

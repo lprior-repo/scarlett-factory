@@ -57,8 +57,14 @@ pub(super) async fn handle(
         let span_auth = (path == "/api/observability/spans/query")
             .then(|| super::factory_request_auth::resolve_request_auth(&request).ok())
             .flatten();
-        let scope_lookup = (local && analytics::is_route(&path))
-            .then(|| observability_scope::resolve(&storage.pool, &request));
+        let scope = if analytics::is_route(&path) {
+            match observability_scope::resolve(&storage.pool, &request).await {
+                Ok(scope) => Some(scope),
+                Err((status, error)) => return native_json(status, error, &headers),
+            }
+        } else {
+            None
+        };
         let (parts, body) = request.into_parts();
         let body = match to_bytes(body, QUERY_BODY_LIMIT).await {
             Ok(body) => body,
@@ -98,13 +104,7 @@ pub(super) async fn handle(
             .await;
         }
         if analytics::is_route(&path) {
-            let scope = match scope_lookup {
-                Some(lookup) => match lookup.await {
-                    Ok(scope) => Some(scope),
-                    Err((status, error)) => return native_json(status, error, &headers),
-                },
-                None => None,
-            };
+            let scope = scope.map(|scope| local.then_some(scope)).flatten();
             let parsed = match media::parse(&headers, body).await {
                 Ok(parsed) => parsed,
                 Err(error) => return media::bad_request(&headers, error),
@@ -253,17 +253,16 @@ pub(super) async fn handle(
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && super::observability_discovery::is_metric_discovery(&path)
     {
-        let scope = if local {
-            match observability_scope::resolve(&storage.pool, &request).await {
-                Ok(scope) => Some(scope),
-                Err((status, error)) => return native_json(status, error, headers),
-            }
-        } else {
-            None
+        let scope = match observability_scope::resolve(&storage.pool, &request).await {
+            Ok(scope) => scope,
+            Err((status, error)) => return native_json(status, error, headers),
         };
-        let client = scope.as_ref().map(|scope| (&storage.pool, scope));
+        let client = local.then_some((&storage.pool, &scope));
+        let Some(client) = client else {
+            return observability_unavailable(request.uri().query(), headers);
+        };
         return match super::observability_discovery::read_metric(
-            client,
+            Some(client),
             &path,
             request.uri().query(),
         )
@@ -299,6 +298,18 @@ pub(super) async fn handle(
         if let Some(validation_error) = validate_pagination_and_filters(query, headers) {
             return validation_error;
         }
+        let trace_read = path.starts_with("/api/observability/traces")
+            || path == "/api/observability/branches";
+        let scope = if !trace_read
+            && matches!(*request.method(), Method::GET | Method::HEAD)
+        {
+            match observability_scope::resolve(&storage.pool, &request).await {
+                Ok(scope) => Some(scope),
+                Err((status, error)) => return native_json(status, error, headers),
+            }
+        } else {
+            None
+        };
         if local && (request.method() == Method::GET || request.method() == Method::HEAD) {
             let pool = &storage.pool;
             let delta = query.is_some_and(is_delta_query);
@@ -334,11 +345,10 @@ pub(super) async fn handle(
                 || path == "/api/observability/branches"
             {
                 super::observability_traces::read(pool, &path, query).await
+            } else if let Some(scope) = scope {
+                read_signals(pool, &scope, &path, query, signal_delta).await
             } else {
-                match observability_scope::resolve(pool, &request).await {
-                    Ok(scope) => read_signals(pool, &scope, &path, query, signal_delta).await,
-                    Err(denied) => Ok(denied),
-                }
+                return observability_unavailable(Some(query), headers);
             };
             return match result {
                 Ok((status, body)) => native_json(status, body, headers),

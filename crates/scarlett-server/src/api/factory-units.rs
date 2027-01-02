@@ -321,6 +321,9 @@ mod observability_metric_timeseries_tests;
 mod observability_numeric_aggregate;
 #[path = "factory-observability-numeric-aggregate-query.rs"]
 mod observability_numeric_aggregate_query;
+#[cfg(test)]
+#[path = "factory-observability-project-tests.rs"]
+mod observability_project_tests;
 #[path = "factory-observability-range.rs"]
 mod observability_range;
 #[path = "factory-observability-scope.rs"]

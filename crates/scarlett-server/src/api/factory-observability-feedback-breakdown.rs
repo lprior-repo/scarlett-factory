@@ -374,7 +374,7 @@ fn encode_groups(
     let zone = resolved
         .iter()
         .any(|key| key == "timestamp")
-        .then(|| js_date_zone(None));
+        .then(|| js_date_zone(Some("UTC")));
     let (status, body) = encode_breakdown_groups(
         &rows,
         resolved,

@@ -20,6 +20,7 @@ use super::super::{
 use super::{admission_retry_after, aggregate_failure, timeseries_failure};
 
 type Failure = fn(&axum::http::HeaderMap, AggregateError, &'static str) -> Response;
+const LABEL_ZONE: &str = "UTC";
 
 pub(super) fn is_route(path: &str) -> bool {
     path.strip_prefix("/api/observability/")
@@ -88,7 +89,7 @@ pub(super) async fn dispatch(
             "Feedback breakdown failed",
         ),
         "metrics/breakdown" => admitted(
-            observability_metric_breakdown::handle(pool, body, scope, None).await,
+            observability_metric_breakdown::handle(pool, body, scope, Some(LABEL_ZONE)).await,
             headers,
             timeseries_failure,
             "Metric breakdown failed",
@@ -147,7 +148,13 @@ async fn metric_timeseries(
     body: Option<Value>,
     scope: Option<&ObservabilityScope>,
 ) -> Result<(StatusCode, String), AggregateError> {
-    let query = observability_metric_timeseries::handle(pool, parts.uri.query(), body, scope, None);
+    let query = observability_metric_timeseries::handle(
+        pool,
+        parts.uri.query(),
+        body,
+        scope,
+        Some(LABEL_ZONE),
+    );
     #[cfg(test)]
     if parts
         .extensions
@@ -217,11 +224,12 @@ fn score_zone(parts: &Parts) -> Option<&'static str> {
         .extensions
         .get::<observability_score_timeseries::ScoreTimeSeriesZone>()
         .map(|zone| zone.0)
+        .or(Some(LABEL_ZONE))
 }
 
 #[cfg(not(test))]
 fn score_zone(_parts: &Parts) -> Option<&'static str> {
-    None
+    Some(LABEL_ZONE)
 }
 
 #[cfg(test)]
@@ -230,9 +238,10 @@ fn feedback_zone(parts: &Parts) -> Option<&'static str> {
         .extensions
         .get::<observability_feedback_timeseries::FeedbackTimeSeriesZone>()
         .map(|zone| zone.0)
+        .or(Some(LABEL_ZONE))
 }
 
 #[cfg(not(test))]
 fn feedback_zone(_parts: &Parts) -> Option<&'static str> {
-    None
+    Some(LABEL_ZONE)
 }

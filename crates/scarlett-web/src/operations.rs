@@ -279,7 +279,8 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
     });
     let verification = use_resource(move || {
         let _refresh = refresh();
-        async move { verification::summary().await }
+        let project_id = project_id.clone();
+        async move { verification::summary(&project_id).await }
     });
     let usage = use_resource(use_reactive!(|range| {
         let _refresh = refresh();

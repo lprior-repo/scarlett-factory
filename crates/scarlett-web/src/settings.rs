@@ -394,7 +394,7 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
                 Some(Section::Skills) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: false } },
                 Some(Section::NewSkill) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: true } },
                 Some(Section::FactoryDetails) => rsx! { FactoryDetails { project_id: project_id.clone() } },
-                Some(Section::Verification) => rsx! { verification::Verification {} },
+                Some(Section::Verification) => rsx! { verification::Verification { project_id: project_id.clone() } },
                 None => rsx! {
                     h1 { "Settings section not found" }
                     p { "No settings section named “{section}”." }

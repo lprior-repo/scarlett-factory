@@ -47,12 +47,10 @@ impl<'a> Mutation<'a> {
         let auth = matches!(self, Self::ScoreTraces)
             .then(|| resolve_request_auth(&request).ok())
             .flatten();
-        let scope_lookup = (local
-            && matches!(
-                self,
-                Self::Delete(_) | Self::Create(_) | Self::ReplaceFeedback(_)
-            ))
-        .then(|| observability_scope::resolve(pool, &request));
+        let scope = match observability_scope::resolve(pool, &request).await {
+            Ok(scope) => local.then_some(scope),
+            Err((status, error)) => return native_json(status, error, request.headers()),
+        };
         let limit = match self {
             Self::DeleteTraces => QUERY_BODY_LIMIT,
             Self::ScoreTraces => observability_trace_score::BODY_LIMIT,
@@ -60,13 +58,6 @@ impl<'a> Mutation<'a> {
         };
         let (parts, body) = request.into_parts();
         let headers = &parts.headers;
-        let scope = match scope_lookup {
-            Some(lookup) => match lookup.await {
-                Ok(scope) => Some(scope),
-                Err((status, error)) => return native_json(status, error, headers),
-            },
-            None => None,
-        };
         let Ok(bytes) = to_bytes(body, limit).await else {
             return native_json(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -112,8 +103,14 @@ impl<'a> Mutation<'a> {
                     .cloned()
                     .unwrap_or_default();
                 (
-                    observability_trace_score::handle(pool, parsed, local, auth.as_ref(), &config)
-                        .await,
+                    observability_trace_score::handle(
+                        pool,
+                        parsed,
+                        local,
+                        auth.as_ref(),
+                        &config,
+                    )
+                    .await,
                     "Error scoring traces",
                 )
             }
