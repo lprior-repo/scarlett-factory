@@ -9,7 +9,7 @@ use super::observability_numeric_aggregate::{
 use super::observability_numeric_aggregate_query::{
     normalized_labels_expression, push_eq, repair_labels_for_pg,
 };
-use super::observability_score_filters::BASELINE_CONDITION;
+use super::observability_scope::ObservabilityScope;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool};
@@ -39,7 +39,7 @@ fn metric_time_bound(
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, String)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, payload) = root_issue(super::factory_js_text::json_type(body.as_ref()));
@@ -57,12 +57,12 @@ pub(super) async fn handle(
             )));
         }
     };
-    if !local {
+    let Some(scope) = scope else {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             encode(&json!({"error": DOMAIN_UNAVAILABLE})),
         )));
-    }
+    };
     if request.percentiles.len() > MAX_PERCENTILES {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::SERVICE_UNAVAILABLE,
@@ -79,7 +79,7 @@ pub(super) async fn handle(
             encode(&json!({"error":"Metric percentiles is busy"})),
         )));
     };
-    let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, &request))
+    let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, scope, &request))
         .await
         .map_err(|_| AggregateError::Deadline("metric percentiles"))??;
     Ok(super::observability_analytics::AdmissionReply::Complete((
@@ -135,6 +135,7 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
 
 async fn percentiles(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     request: &Validated,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let mut connection = pool.acquire().await.map_err(db_error)?;
@@ -148,7 +149,7 @@ async fn percentiles(
             .execute(&mut *transaction)
             .await
             .map_err(db_error)?;
-        fetch(&mut transaction, request).await
+        fetch(&mut transaction, scope, request).await
     }
     .await;
     let finalized = transaction.rollback().await.map_err(db_error);
@@ -169,10 +170,11 @@ async fn percentiles(
 
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     request: &Validated,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let mut binds: Vec<Bind> = Vec::new();
-    let sql = percentile_select(request, &mut binds)?;
+    let sql = percentile_select(scope, request, &mut binds)?;
     let mut query = sqlx::query(&sql);
     for bind in binds {
         query = match bind {
@@ -192,9 +194,12 @@ async fn fetch(
     )
 }
 
-fn percentile_select(request: &Validated, binds: &mut Vec<Bind>) -> Result<String, AggregateError> {
-    let mut conditions: Vec<String> =
-        vec!["kind='metric'".to_owned(), BASELINE_CONDITION.to_owned()];
+fn percentile_select(
+    scope: &ObservabilityScope,
+    request: &Validated,
+    binds: &mut Vec<Bind>,
+) -> Result<String, AggregateError> {
+    let mut conditions: Vec<String> = vec!["kind='metric'".to_owned(), scope.event_predicate("")];
     binds.push(Bind::Text(request.name.clone()));
     conditions.push(format!("payload->>'name' = ${}::text", binds.len()));
     if let Some(filters) = &request.filters {

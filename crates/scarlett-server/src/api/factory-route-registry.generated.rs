@@ -152,6 +152,8 @@ const ROUTES: &[Route] = &[
     Route { method: "GET", path: "/api/observability/traces/:traceId/:spanId/scores" },
     Route { method: "GET", path: "/api/observability/traces/:traceId/branches/:spanId" },
     Route { method: "GET", path: "/api/observability/traces/:traceId/light" },
+    Route { method: "GET", path: "/api/observability/traces/:traceId/scores" },
+    Route { method: "GET", path: "/api/observability/traces/:traceId/scores/:scoreId" },
     Route { method: "GET", path: "/api/observability/traces/:traceId/spans/:spanId" },
     Route { method: "GET", path: "/api/observability/traces/:traceId/trajectory" },
     Route { method: "GET", path: "/api/observability/traces/light" },

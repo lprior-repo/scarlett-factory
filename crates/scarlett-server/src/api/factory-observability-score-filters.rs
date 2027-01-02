@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use super::observability_date_input::coerce;
 use super::observability_numeric_aggregate::{AggregateError, original_timestamp};
 
-pub(super) const BASELINE_CONDITION: &str = "COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'";
 pub(super) const MEASURE_GATE: &str = "jsonb_typeof(payload->'score')='number'";
 pub(super) const EXECUTION_SOURCE_PROJECTION: &str =
     "COALESCE(payload->>'executionSource', payload->>'source')";
