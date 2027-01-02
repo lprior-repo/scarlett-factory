@@ -39,6 +39,22 @@ impl ProjectScope {
         self.project_id
     }
 
+    pub async fn from_headers(
+        pool: &PgPool,
+        principal: &ApiPrincipal,
+        headers: &HeaderMap,
+    ) -> Result<Self, ApiError> {
+        let mut values = headers.get_all(Self::HEADER).iter();
+        let Some(value) = values.next() else {
+            return Self::resolve(pool, principal, None).await;
+        };
+        if values.next().is_some() {
+            return Err(project_required());
+        }
+        let value = std::str::from_utf8(value.as_bytes()).map_err(|_| project_not_found())?;
+        Self::resolve(pool, principal, Some(value.trim())).await
+    }
+
     pub async fn resolve(
         pool: &PgPool,
         principal: &ApiPrincipal,

@@ -2,10 +2,14 @@ use std::error::Error;
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::Response;
 use jiff::{Timestamp, ToSpan as _};
+use replay_db_rs::{ReplayDb, ToolPaths};
+use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tower::ServiceExt as _;
 use uuid::Uuid;
 
 use super::principal::{
@@ -46,6 +50,11 @@ impl Fixture {
         ))
         .execute(&pool)
         .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/0430-agent-run-tools.sql"
+        ))
+        .execute(&pool)
+        .await?;
         sqlx::query(
             "CREATE TABLE factory_projects (\
              id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
@@ -81,6 +90,19 @@ impl Fixture {
         run_id: Option<Uuid>,
         expires_at: Timestamp,
     ) -> Result<Uuid, Box<dyn Error>> {
+        self.insert_with_inventory(token, kind, projects, run_id, expires_at, false)
+            .await
+    }
+
+    async fn insert_with_inventory(
+        &self,
+        token: &str,
+        kind: CredentialKind,
+        projects: &[Uuid],
+        run_id: Option<Uuid>,
+        expires_at: Timestamp,
+        sandbox_inventory: bool,
+    ) -> Result<Uuid, Box<dyn Error>> {
         let id = Uuid::new_v4();
         CredentialStore::new(self.pool.clone())
             .insert(NewCredential {
@@ -92,6 +114,7 @@ impl Fixture {
                 project_ids: projects,
                 default_project_id: None,
                 run_id,
+                sandbox_inventory,
                 expires_at,
                 created_at: Timestamp::now(),
             })
@@ -106,6 +129,91 @@ impl Fixture {
         }
         Ok(builder.body(Body::empty())?)
     }
+}
+
+async fn mounted(
+    fixture: &Fixture,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    project: Option<Uuid>,
+    peer: IpAddr,
+) -> Result<Response, Box<dyn Error>> {
+    mounted_with_host(
+        fixture,
+        method,
+        path,
+        token,
+        project,
+        peer,
+        if peer.is_loopback() {
+            "localhost:4111"
+        } else {
+            "api.example.com"
+        },
+    )
+    .await
+}
+
+async fn mounted_with_host(
+    fixture: &Fixture,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    project: Option<Uuid>,
+    peer: IpAddr,
+    host: &str,
+) -> Result<Response, Box<dyn Error>> {
+    let origin = format!("http://{host}");
+    let mut builder = axum::extract::Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, host)
+        .header(header::ORIGIN, origin);
+    if let Some(token) = token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(project) = project {
+        builder = builder.header(ProjectScope::HEADER, project.to_string());
+    }
+    let mut request = builder.body(Body::empty())?;
+    request.extensions_mut().insert(ConnectionMetadata::new(
+        SocketAddr::new(peer, 12345),
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+    ));
+    let app = axum::Router::new()
+        .fallback(axum::routing::get(|| async {
+            (
+                StatusCode::OK,
+                axum::Json(serde_json::json!({"reached": true})),
+            )
+        }))
+        .layer(axum::middleware::from_fn(
+            crate::units::factory_scarlett_api_gate::handle,
+        ))
+        .layer(axum::Extension(fixture.pool.clone()));
+    Ok(app.oneshot(request).await?)
+}
+
+async fn mounted_json(response: Response) -> Result<Value, Box<dyn Error>> {
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn fabro_error(body: &Value, request_id: &str, status: u16, detail: &str, code: Option<&str>) {
+    assert_eq!(body["request_id"], request_id);
+    let error = &body["errors"][0];
+    assert_eq!(error["status"], status.to_string());
+    assert_eq!(
+        error["title"],
+        StatusCode::from_u16(status)
+            .unwrap()
+            .canonical_reason()
+            .unwrap()
+    );
+    assert_eq!(error["detail"], detail);
+    assert_eq!(error["request_id"], request_id);
+    assert_eq!(error.get("code").and_then(Value::as_str), code);
 }
 
 impl Drop for Fixture {
@@ -262,6 +370,21 @@ async fn credentials_enforce_expiry_revocation_projects_and_worker_runs()
         .await
         .unwrap_err();
     assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    let mut mixed = Request::builder()
+        .uri("/api/v1/user")
+        .header(header::AUTHORIZATION, "Basic malformed")
+        .header(header::COOKIE, "scarlett_session=live-session")
+        .body(Body::empty())?;
+    mixed.extensions_mut().insert(ConnectionMetadata::new(
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+    ));
+    let malformed = ApiPrincipal::resolve(&fixture.pool, &mixed, now)
+        .await
+        .unwrap_err();
+    assert_eq!(malformed.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(error_code(&malformed), Some("access_token_invalid"));
     Ok(())
 }
 
@@ -479,6 +602,881 @@ async fn websocket_project_selection_uses_the_same_scope_and_validation()
             .status(),
         StatusCode::NOT_FOUND
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_gate_rejects_credential_lifecycle_and_project_failures()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let remote = IpAddr::from([192, 0, 2, 1]);
+    let local = IpAddr::from([127, 0, 0, 1]);
+    let future = Timestamp::now().checked_add(1.hours())?;
+    let expired = Timestamp::now().checked_sub(1.hours())?;
+    fixture
+        .insert(
+            "expired",
+            CredentialKind::Token,
+            &[fixture.project],
+            None,
+            expired,
+        )
+        .await?;
+    let revoked = fixture
+        .insert(
+            "revoked",
+            CredentialKind::Token,
+            &[fixture.project],
+            None,
+            future,
+        )
+        .await?;
+    sqlx::query("UPDATE scarlett_api_credentials SET revoked_at = now() WHERE id = $1")
+        .bind(revoked)
+        .execute(&fixture.pool)
+        .await?;
+    fixture
+        .insert(
+            "valid",
+            CredentialKind::Token,
+            &[fixture.project],
+            None,
+            future,
+        )
+        .await?;
+
+    for (path, token, peer, code) in [
+        ("/api/v1/user", None, remote, None),
+        (
+            "/api/v1/user",
+            Some("expired"),
+            local,
+            Some("access_token_expired"),
+        ),
+        (
+            "/api/v1/user",
+            Some("revoked"),
+            local,
+            Some("access_token_invalid"),
+        ),
+        (
+            "/api/v1/user",
+            Some("unknown"),
+            local,
+            Some("access_token_invalid"),
+        ),
+        ("/api/workflows", None, remote, None),
+    ] {
+        let response = mounted_with_host(
+            &fixture,
+            "GET",
+            path,
+            token,
+            Some(fixture.project),
+            peer,
+            "localhost:4111",
+        )
+        .await?;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        let request_id = response
+            .headers()
+            .get(super::request_id::HEADER)
+            .ok_or("missing x-request-id")?
+            .to_str()?
+            .to_owned();
+        let body = mounted_json(response).await?;
+        if path.starts_with("/api/v1/") {
+            fabro_error(&body, &request_id, 401, "Authentication required.", code);
+        } else {
+            let mut expected = serde_json::json!({"error": "Authentication required."});
+            if let Some(code) = code {
+                expected["code"] = Value::String(code.to_owned());
+            }
+            assert_eq!(body, expected);
+        }
+    }
+
+    let response = mounted(&fixture, "GET", "/api/v1/user", Some("valid"), None, local).await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let request_id = response.headers()[super::request_id::HEADER]
+        .to_str()?
+        .to_owned();
+    fabro_error(
+        &mounted_json(response).await?,
+        &request_id,
+        400,
+        "Select a project with X-Scarlett-Project.",
+        Some("project_required"),
+    );
+
+    let response = mounted(
+        &fixture,
+        "GET",
+        "/api/v1/user",
+        Some("valid"),
+        Some(fixture.other_project),
+        local,
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let request_id = response.headers()[super::request_id::HEADER]
+        .to_str()?
+        .to_owned();
+    fabro_error(
+        &mounted_json(response).await?,
+        &request_id,
+        404,
+        "Project not found.",
+        Some("project_not_found"),
+    );
+
+    for (project, status, detail, code) in [
+        (
+            None,
+            StatusCode::BAD_REQUEST,
+            "Select a project with X-Scarlett-Project.",
+            "project_required",
+        ),
+        (
+            Some(fixture.other_project),
+            StatusCode::NOT_FOUND,
+            "Project not found.",
+            "project_not_found",
+        ),
+    ] {
+        let response = mounted(
+            &fixture,
+            "GET",
+            "/api/workflows",
+            Some("valid"),
+            project,
+            local,
+        )
+        .await?;
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            mounted_json(response).await?,
+            serde_json::json!({"error": detail, "code": code})
+        );
+    }
+
+    for token in ["expired", "revoked", "unknown"] {
+        let response = mounted_with_host(
+            &fixture,
+            "GET",
+            "/api/auth/me",
+            Some(token),
+            None,
+            remote,
+            "localhost:4111",
+        )
+        .await?;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{token}");
+    }
+    let mut malformed = axum::extract::Request::builder()
+        .uri("/api/auth/me")
+        .header(header::HOST, "localhost:4111")
+        .header(header::ORIGIN, "http://localhost:4111")
+        .header(header::AUTHORIZATION, "Basic not-a-bearer")
+        .body(Body::empty())?;
+    malformed.extensions_mut().insert(ConnectionMetadata::new(
+        SocketAddr::new(local, 12345),
+        SocketAddr::new(local, 4111),
+    ));
+    let app = axum::Router::new()
+        .fallback(axum::routing::get(|| async { StatusCode::OK }))
+        .layer(axum::middleware::from_fn(
+            crate::units::factory_scarlett_api_gate::handle,
+        ))
+        .layer(axum::Extension(fixture.pool.clone()));
+    assert_eq!(
+        app.oneshot(malformed).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let response = mounted(
+        &fixture,
+        "GET",
+        "/api/system/packages",
+        Some("valid"),
+        None,
+        remote,
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        mounted_json(response).await?,
+        serde_json::json!({"reached": true})
+    );
+    let response = mounted(
+        &fixture,
+        "GET",
+        "/api/v1/user",
+        Some("valid"),
+        Some(fixture.project),
+        remote,
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        mounted_json(response).await?,
+        serde_json::json!({"reached": true})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn full_router_enforces_credentials_projects_and_worker_confinement()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let url = db.url();
+    let options = url.parse::<PgConnectOptions>()?;
+    let schema = format!("f2_router_{}", Uuid::new_v4().simple());
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options.options([("search_path", schema.as_str())]))
+        .await?;
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&pool)
+        .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../../migrations/0310-api-credentials.sql"
+    ))
+    .execute(&pool)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../../migrations/0430-agent-run-tools.sql"
+    ))
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "CREATE TABLE factory_projects (\
+         id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
+         name text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)",
+    )
+    .execute(&pool)
+    .await?;
+    let project = Uuid::new_v4();
+    let other_project = Uuid::new_v4();
+    for id in [project, other_project] {
+        sqlx::query(
+            "INSERT INTO factory_projects \
+             (id, org_id, created_by, name, created_at, updated_at) \
+             VALUES ($1, 'org', 'user', 'fixture', now(), now())",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await?;
+    }
+
+    let future = Timestamp::now().checked_add(1.hours())?;
+    let store = CredentialStore::new(pool.clone());
+    for (token, kind, run_id, expires_at) in [
+        (
+            "expired",
+            CredentialKind::Token,
+            None,
+            Timestamp::now().checked_sub(1.hours())?,
+        ),
+        ("revoked", CredentialKind::Token, None, future),
+        ("valid", CredentialKind::Token, None, future),
+        ("session", CredentialKind::Session, None, future),
+        (
+            "worker-a",
+            CredentialKind::Worker,
+            Some(Uuid::new_v4()),
+            future,
+        ),
+        (
+            "worker-b",
+            CredentialKind::Worker,
+            Some(Uuid::new_v4()),
+            future,
+        ),
+    ] {
+        let id = Uuid::new_v4();
+        store
+            .insert(NewCredential {
+                id,
+                token,
+                kind,
+                org_id: "org",
+                user_id: "user",
+                project_ids: &[project],
+                default_project_id: None,
+                run_id,
+                sandbox_inventory: false,
+                expires_at,
+                created_at: Timestamp::now(),
+            })
+            .await?;
+        if token == "revoked" {
+            sqlx::query("UPDATE scarlett_api_credentials SET revoked_at = now() WHERE id = $1")
+                .bind(id)
+                .execute(&pool)
+                .await?;
+        }
+    }
+
+    let mut storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
+    storage.pool = pool.clone();
+    let runtime = crate::units::DispatchRuntime::new(
+        storage.pool.clone(),
+        tokio::sync::watch::channel(false).1,
+    );
+    let app = crate::units::factory_router::router_with_provider_registry(
+        storage,
+        std::sync::Arc::default(),
+        std::sync::Arc::new(tokio::sync::Notify::new()),
+        crate::units::Original::Disabled,
+        runtime,
+        crate::units::factory_scarlett_api_providers::ProviderRegistryConfig::default(),
+    );
+
+    async fn send(
+        app: &axum::Router,
+        path: &str,
+        authorization: Option<&str>,
+        cookie: Option<&str>,
+        project: Option<Uuid>,
+        peer: IpAddr,
+    ) -> Result<Response, Box<dyn Error>> {
+        let mut builder = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header(header::HOST, "localhost:4111")
+            .header(header::ORIGIN, "http://localhost:4111");
+        if let Some(value) = authorization {
+            builder = builder.header(header::AUTHORIZATION, value);
+        }
+        if let Some(value) = cookie {
+            builder = builder.header(header::COOKIE, value);
+        }
+        if let Some(value) = project {
+            builder = builder.header(ProjectScope::HEADER, value.to_string());
+        }
+        let mut request = builder.body(Body::empty())?;
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(peer, 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        Ok(app.clone().oneshot(request).await?)
+    }
+
+    let local = IpAddr::from([127, 0, 0, 1]);
+    let remote = IpAddr::from([192, 0, 2, 1]);
+    let run_a = Uuid::new_v4();
+    let path_a = format!("/api/logs/{run_a}?transportId=unconfigured");
+    for (path, authorization, cookie, project, peer, status) in [
+        (
+            path_a.as_str(),
+            None,
+            None,
+            Some(project),
+            remote,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            path_a.as_str(),
+            Some("Bearer unknown"),
+            None,
+            Some(project),
+            local,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            path_a.as_str(),
+            Some("Bearer expired"),
+            None,
+            Some(project),
+            local,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            path_a.as_str(),
+            Some("Bearer revoked"),
+            None,
+            Some(project),
+            local,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            path_a.as_str(),
+            Some("Basic malformed"),
+            Some("scarlett_session=session"),
+            Some(project),
+            local,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            path_a.as_str(),
+            Some("Bearer valid"),
+            None,
+            None,
+            local,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            path_a.as_str(),
+            Some("Bearer valid"),
+            None,
+            Some(other_project),
+            local,
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        assert_eq!(
+            send(&app, path, authorization, cookie, project, peer)
+                .await?
+                .status(),
+            status,
+            "{authorization:?} {path}"
+        );
+    }
+    let response = send(
+        &app,
+        &path_a,
+        Some("Bearer valid"),
+        None,
+        Some(project),
+        local,
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        mounted_json(response).await?,
+        serde_json::json!({"logs":[],"total":0,"hasMore":false,"page":1,"perPage":100})
+    );
+
+    let worker_a = sqlx::query_scalar::<_, Uuid>(
+        "SELECT run_id FROM scarlett_api_credentials WHERE token_hash = $1",
+    )
+    .bind(super::principal::hash_token("worker-a").as_slice())
+    .fetch_one(&pool)
+    .await?;
+    let worker_b = sqlx::query_scalar::<_, Uuid>(
+        "SELECT run_id FROM scarlett_api_credentials WHERE token_hash = $1",
+    )
+    .bind(super::principal::hash_token("worker-b").as_slice())
+    .fetch_one(&pool)
+    .await?;
+    let worker_path_a = format!("/api/logs/{worker_a}?transportId=unconfigured");
+    let worker_path_b = format!("/api/logs/{worker_b}?transportId=unconfigured");
+    for (token, path, status) in [
+        ("worker-a", worker_path_a.as_str(), StatusCode::OK),
+        ("worker-a", worker_path_b.as_str(), StatusCode::FORBIDDEN),
+        ("worker-b", worker_path_a.as_str(), StatusCode::FORBIDDEN),
+        ("worker-b", worker_path_b.as_str(), StatusCode::OK),
+    ] {
+        assert_eq!(
+            send(
+                &app,
+                path,
+                Some(&format!("Bearer {token}")),
+                None,
+                Some(project),
+                local,
+            )
+            .await?
+            .status(),
+            status,
+            "{token} {path}"
+        );
+    }
+
+    pool.close().await;
+    db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_gate_confines_workers_to_their_run_and_forbids_controls()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let run_a = Uuid::new_v4();
+    let run_b = Uuid::new_v4();
+    fixture
+        .insert(
+            "worker",
+            CredentialKind::Worker,
+            &[fixture.project],
+            Some(run_a),
+            Timestamp::now().checked_add(1.hours())?,
+        )
+        .await?;
+    let local = IpAddr::from([127, 0, 0, 1]);
+    let response = mounted(
+        &fixture,
+        "GET",
+        &format!("/api/v1/runs/{run_a}"),
+        Some("worker"),
+        Some(fixture.project),
+        local,
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    for (method, suffix) in [
+        ("GET", ""),
+        ("POST", "/approve"),
+        ("POST", "/deny"),
+        ("POST", "/pause"),
+        ("POST", "/unpause"),
+        ("GET", "/timeline"),
+    ] {
+        let run = if suffix.is_empty() { run_b } else { run_a };
+        let response = mounted(
+            &fixture,
+            method,
+            &format!("/api/v1/runs/{run}{suffix}"),
+            Some("worker"),
+            Some(fixture.project),
+            local,
+        )
+        .await?;
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "{method} {suffix}"
+        );
+        let request_id = response.headers()[super::request_id::HEADER]
+            .to_str()?
+            .to_owned();
+        fabro_error(
+            &mounted_json(response).await?,
+            &request_id,
+            403,
+            "Access denied.",
+            None,
+        );
+    }
+    Ok(())
+}
+
+async fn authenticate_inventory(
+    fixture: &Fixture,
+    method: axum::http::Method,
+    path: &str,
+    token: &str,
+    project: Uuid,
+) -> Result<Request, super::error::ApiError> {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(ProjectScope::HEADER, project.to_string())
+        .body(Body::empty())
+        .expect("valid authentication request");
+    let method = request.method().clone();
+    crate::units::factory_scarlett_api_gate::authenticate_with_pool(
+        &mut request,
+        &fixture.pool,
+        &method,
+        path,
+        false,
+        false,
+        false,
+    )
+    .await?;
+    Ok(request)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandbox_inventory_authenticates_users_and_only_capable_workers()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let run_id = Uuid::new_v4();
+    let expires_at = Timestamp::now().checked_add(1.hours())?;
+    for (token, kind) in [
+        ("session", CredentialKind::Session),
+        ("token", CredentialKind::Token),
+    ] {
+        fixture
+            .insert(token, kind, &[fixture.project], None, expires_at)
+            .await?;
+        for path in ["/api/v1/sandboxes", "/api/v1/sandboxes/provider-native-id"] {
+            let request = authenticate_inventory(
+                &fixture,
+                axum::http::Method::GET,
+                path,
+                token,
+                fixture.project,
+            )
+            .await?;
+            let principal = request.extensions().get::<ApiPrincipal>().unwrap();
+            match kind {
+                CredentialKind::Session => {
+                    assert!(matches!(principal.kind(), PrincipalKind::Session { .. }))
+                }
+                CredentialKind::Token => {
+                    assert!(matches!(principal.kind(), PrincipalKind::Token { .. }))
+                }
+                CredentialKind::Worker => unreachable!(),
+            }
+            principal.require_user()?;
+            assert_eq!(
+                request
+                    .extensions()
+                    .get::<ProjectScope>()
+                    .unwrap()
+                    .project_id(),
+                fixture.project
+            );
+        }
+    }
+    fixture
+        .insert(
+            "incapable",
+            CredentialKind::Worker,
+            &[fixture.project],
+            Some(run_id),
+            expires_at,
+        )
+        .await?;
+    fixture
+        .insert_with_inventory(
+            "capable",
+            CredentialKind::Worker,
+            &[fixture.project],
+            Some(run_id),
+            expires_at,
+            true,
+        )
+        .await?;
+    for path in ["/api/v1/sandboxes", "/api/v1/sandboxes/provider-native-id"] {
+        let error = authenticate_inventory(
+            &fixture,
+            axum::http::Method::GET,
+            path,
+            "incapable",
+            fixture.project,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.status(), StatusCode::FORBIDDEN);
+        let request = authenticate_inventory(
+            &fixture,
+            axum::http::Method::GET,
+            path,
+            "capable",
+            fixture.project,
+        )
+        .await?;
+        let principal = request.extensions().get::<ApiPrincipal>().unwrap();
+        assert!(
+            matches!(principal.kind(), PrincipalKind::Worker { run_id: actual, .. } if *actual == run_id)
+        );
+        principal.require_sandbox_inventory()?;
+        assert_eq!(
+            principal.require_user().unwrap_err().status(),
+            StatusCode::FORBIDDEN
+        );
+        for method in [axum::http::Method::HEAD, axum::http::Method::POST] {
+            let error = authenticate_inventory(&fixture, method, path, "capable", fixture.project)
+                .await
+                .unwrap_err();
+            assert_eq!(error.status(), StatusCode::FORBIDDEN);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandbox_inventory_authenticates_loopback_local_principals() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let local_project = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO factory_projects \
+         (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1, 'local', 'local', 'local inventory fixture', now(), now())",
+    )
+    .bind(local_project)
+    .execute(&fixture.pool)
+    .await?;
+    for path in ["/api/v1/sandboxes", "/api/v1/sandboxes/provider-native-id"] {
+        let mut request = Request::builder()
+            .uri(path)
+            .header(header::HOST, "localhost:4111")
+            .header(header::ORIGIN, "http://localhost:4111")
+            .header(ProjectScope::HEADER, local_project.to_string())
+            .body(Body::empty())?;
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        crate::units::factory_scarlett_api_gate::authenticate_with_pool(
+            &mut request,
+            &fixture.pool,
+            &axum::http::Method::GET,
+            path,
+            false,
+            false,
+            false,
+        )
+        .await?;
+        let principal = request.extensions().get::<ApiPrincipal>().unwrap();
+        assert!(matches!(principal.kind(), PrincipalKind::Local));
+        principal.require_user()?;
+        principal.require_sandbox_inventory()?;
+        assert_eq!(
+            request
+                .extensions()
+                .get::<ProjectScope>()
+                .unwrap()
+                .project_id(),
+            local_project
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandbox_inventory_rejects_malformed_paths_wrong_runs_and_other_projects()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let run_id = Uuid::new_v4();
+    let other_run = Uuid::new_v4();
+    let expires_at = Timestamp::now().checked_add(1.hours())?;
+    fixture
+        .insert_with_inventory(
+            "capable",
+            CredentialKind::Worker,
+            &[fixture.project],
+            Some(run_id),
+            expires_at,
+            true,
+        )
+        .await?;
+    for path in [
+        "/api/v1/sandboxes/".to_owned(),
+        "/api/v1/sandboxes/id/extra".to_owned(),
+        "/api/v1/sandboxes/%2F".to_owned(),
+        "/api/v1/sandboxes/%ZZ".to_owned(),
+        format!("/api/v1/sandboxes/id/runs/{run_id}"),
+        format!("/api/v1/runs/{other_run}"),
+        format!("/api/v1/runs/{run_id}/runs/{other_run}"),
+    ] {
+        let error = authenticate_inventory(
+            &fixture,
+            axum::http::Method::GET,
+            &path,
+            "capable",
+            fixture.project,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let error = authenticate_inventory(
+        &fixture,
+        axum::http::Method::GET,
+        "/api/v1/sandboxes",
+        "capable",
+        fixture.other_project,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_gate_refuses_workers_for_every_run_sandbox_operation()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let run_id = Uuid::new_v4();
+    fixture
+        .insert_with_inventory(
+            "capable",
+            CredentialKind::Worker,
+            &[fixture.project],
+            Some(run_id),
+            Timestamp::now().checked_add(1.hours())?,
+            true,
+        )
+        .await?;
+    for suffix in [
+        "preview",
+        "ssh",
+        "sandbox",
+        "sandbox/services",
+        "sandbox/files",
+        "sandbox/file",
+        "sandbox/vnc",
+    ] {
+        for method in ["GET", "POST", "PUT"] {
+            let path = format!("/api/v1/runs/{run_id}/{suffix}");
+            let response = mounted(
+                &fixture,
+                method,
+                &path,
+                Some("capable"),
+                Some(fixture.project),
+                IpAddr::from([127, 0, 0, 1]),
+            )
+            .await?;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_gate_distinguishes_loopback_from_remote_host_spoofing()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let local_project = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO factory_projects \
+         (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1, 'local', 'local', 'local mounted fixture', now(), now())",
+    )
+    .bind(local_project)
+    .execute(&fixture.pool)
+    .await?;
+    let local = IpAddr::from([127, 0, 0, 1]);
+    let remote = IpAddr::from([192, 0, 2, 1]);
+
+    let response = mounted(&fixture, "GET", "/api/auth/me", None, None, local).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = mounted_with_host(
+        &fixture,
+        "GET",
+        "/api/auth/me",
+        None,
+        None,
+        remote,
+        "localhost:4111",
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        mounted_json(response).await?,
+        serde_json::json!({"error": "Authentication required."})
+    );
+
+    let response = mounted(
+        &fixture,
+        "GET",
+        "/api/workflows",
+        None,
+        Some(local_project),
+        local,
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = mounted_with_host(
+        &fixture,
+        "GET",
+        "/api/workflows",
+        None,
+        Some(local_project),
+        remote,
+        "localhost:4111",
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     Ok(())
 }
 

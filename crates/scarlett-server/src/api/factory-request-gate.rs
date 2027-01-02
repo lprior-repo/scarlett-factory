@@ -81,7 +81,7 @@ pub(super) fn board_query(request: &mut Request) -> Option<Response> {
     if !browser_mutation_allowed(request) || request.body().size_hint().exact() != Some(0) {
         return Some(bad_request(request.headers()));
     }
-    if !local_request(&*request) {
+    if !production_local_request(&*request) {
         return Some(unauthorized(RouteAuth::Standard, request.headers()));
     }
     *request.method_mut() = Method::GET;
@@ -105,7 +105,7 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         return Some(bad_request(request.headers()));
     }
     let mode = auth_mode(allowed.unwrap_or(first).path, method);
-    if !matches!(mode, RouteAuth::PublicReadOnly) && !local_request(request) {
+    if !matches!(mode, RouteAuth::PublicReadOnly) && !production_local_request(request) {
         return Some(unauthorized(mode, request.headers()));
     }
     if allowed.is_some() {
@@ -183,7 +183,7 @@ fn unmatched(request: &Request) -> Option<Response> {
                     | "/favicon-session-awaiting.svg"
                     | "/favicon-session-error.svg"
             );
-    if exempt || local_request(request) {
+    if exempt || production_local_request(request) {
         return None;
     }
     let navigation = request
@@ -321,8 +321,32 @@ fn native_flow_path(path: &str) -> bool {
     }
 }
 
+fn production_local_request(request: &Request) -> bool {
+    request
+        .extensions()
+        .get::<super::parity::principal::ApiPrincipal>()
+        .is_some()
+        || crate::connection_metadata::local_operator(request) && local_request(request)
+}
+
+pub(super) fn rejects_remote_loopback_impersonation(request: &Request) -> bool {
+    request
+        .extensions()
+        .get::<super::parity::principal::ApiPrincipal>()
+        .is_none()
+        && local_host(request)
+        && !crate::connection_metadata::local_operator(request)
+}
+
 pub(super) fn local_request<'a>(view: impl Into<crate::request_view::RequestView<'a>>) -> bool {
     let view = view.into();
+    if view
+        .extensions
+        .get::<super::parity::principal::ApiPrincipal>()
+        .is_some()
+    {
+        return true;
+    }
     if !local_host(view) {
         return false;
     }
@@ -487,25 +511,27 @@ mod tests {
     use axum::body::Body;
     use axum::extract::Request;
     use axum::http::StatusCode;
+    use std::net::{IpAddr, SocketAddr};
+
+    use crate::connection_metadata::ConnectionMetadata;
 
     fn local(method: &str, path: &str) -> Request {
-        Request::builder()
-            .method(method)
-            .uri(path)
-            .header("host", "127.0.0.1:4111")
-            .header("origin", "http://127.0.0.1:4111")
-            .body(Body::empty())
-            .expect("valid request")
+        request(method, path, "127.0.0.1:4111", "http://127.0.0.1:4111")
     }
 
     fn request(method: &str, path: &str, host: &str, origin: &str) -> Request {
-        Request::builder()
+        let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header("host", host)
             .header("origin", origin)
             .body(Body::empty())
-            .expect("valid request")
+            .expect("valid request");
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        request
     }
 
     const PROJECT: &str = "/web/factory/projects/a1000000-0000-4000-8000-000000000001";
@@ -687,10 +713,44 @@ mod tests {
             .header("origin", "https://127.0.0.1:4111")
             .body(Body::empty())
             .expect("valid forwarded request");
-        assert!(
-            response(&forwarded_https).is_none(),
-            "a trusted forwarded HTTPS scheme must be compared to Origin"
+        assert_eq!(
+            response(&forwarded_https)
+                .expect("forwarded headers must not establish a local operator")
+                .status(),
+            StatusCode::UNAUTHORIZED
         );
+    }
+
+    #[test]
+    fn remote_peer_cannot_spoof_a_loopback_host_and_origin() {
+        let mut request = local("POST", "/web/config/custom-providers");
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([192, 0, 2, 1]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        assert_eq!(
+            response(&request)
+                .expect("remote peer must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[test]
+    fn remote_loopback_host_is_rejected_before_public_non_api_dispatch() {
+        let mut request = local("GET", "/");
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([192, 0, 2, 1]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        assert!(super::rejects_remote_loopback_impersonation(&request));
+        request
+            .extensions_mut()
+            .insert(super::super::parity::principal::ApiPrincipal::local(
+                Vec::new(),
+                None,
+            ));
+        assert!(!super::rejects_remote_loopback_impersonation(&request));
     }
 
     #[test]
