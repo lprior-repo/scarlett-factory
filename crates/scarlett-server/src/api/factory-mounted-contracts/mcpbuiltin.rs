@@ -40,13 +40,21 @@ async fn in_project(fx: &Fixture, router: Router, project: &str) -> TestResult<R
         move |mut request: Request<Body>| {
             let project = project.clone();
             async move {
-                request
-                    .headers_mut()
-                    .insert("x-scarlett-project", project);
+                request.headers_mut().insert("x-scarlett-project", project);
                 request
             }
         },
     )))
+}
+
+pub(super) async fn base_with_pool(fx: &Fixture) -> TestResult<(Router, sqlx::PgPool)> {
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    let pool = storage.pool.clone();
+    let router = crate::units::test_app(storage).layer(axum::Extension(
+        crate::units::observability_store::LocalObservabilityForTest,
+    ));
+    Ok((router, pool))
 }
 
 fn hosted(router: Router, host: HostOptions) -> Router {
@@ -109,13 +117,33 @@ async fn project_scoped_rest_requires_a_known_project_owned_by_the_caller() -> T
         (Method::GET, "/api/mcp/v0/servers/scarlett", None),
         (Method::GET, "/api/mcp/scarlett/events", None),
         (Method::GET, "/api/mcp/scarlett/tasks", None),
-        (Method::POST, "/api/mcp/scarlett/tasks/find", Some(json!({"taskId":"missing"}))),
+        (
+            Method::POST,
+            "/api/mcp/scarlett/tasks/find",
+            Some(json!({"taskId":"missing"})),
+        ),
     ] {
         for (project, expected, code) in [
             (None, StatusCode::BAD_REQUEST, Some("project_required")),
-            (Some(UNKNOWN_PROJECT), StatusCode::NOT_FOUND, Some("project_not_found")),
-            (Some(FOREIGN_PROJECT), StatusCode::NOT_FOUND, Some("project_not_found")),
-            (Some(PROJECT), if method == Method::POST { StatusCode::NOT_FOUND } else { StatusCode::OK }, None),
+            (
+                Some(UNKNOWN_PROJECT),
+                StatusCode::NOT_FOUND,
+                Some("project_not_found"),
+            ),
+            (
+                Some(FOREIGN_PROJECT),
+                StatusCode::NOT_FOUND,
+                Some("project_not_found"),
+            ),
+            (
+                Some(PROJECT),
+                if method == Method::POST {
+                    StatusCode::NOT_FOUND
+                } else {
+                    StatusCode::OK
+                },
+                None,
+            ),
         ] {
             let mut request = Request::builder()
                 .method(method.clone())

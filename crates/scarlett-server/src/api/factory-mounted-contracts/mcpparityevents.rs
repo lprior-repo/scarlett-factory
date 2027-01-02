@@ -184,7 +184,7 @@ async fn recorded_events_page_by_cursor_across_a_restart_within_one_project() ->
     let first = record(&fx.pool, PROJECT, "r1", "2026-01-01T00:00:00Z").await?;
     record(&fx.pool, OTHER_PROJECT, "hidden", "2026-01-01T00:00:01Z").await?;
     let second = record(&fx.pool, PROJECT, "r2", "2026-01-01T00:00:02.5Z").await?;
-    let base = router_for(&fx).await?;
+    let (base, router_pool) = base_with_pool(&fx).await?;
     let router = in_project(&fx, hosted(base.clone(), testing()), PROJECT).await?;
 
     let (status, page) = poll(&router, "scarlett.run", scoped(json!({"maxEvents":1}))).await?;
@@ -275,12 +275,16 @@ async fn recorded_events_page_by_cursor_across_a_restart_within_one_project() ->
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
         assert_eq!(refused["code"], "project_required", "{path}");
     }
-    fx.pool.close().await;
+    router_pool.close().await;
     for action in ["poll", "stream"] {
         let path = format!("{EVENTS}/scarlett.run/{action}");
         let (status, failed) = send(&router, Method::POST, &path, Some(scoped(json!({})))).await?;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
-        assert_eq!(failed, json!({"error":"Project data is unavailable"}), "{path}");
+        assert_eq!(
+            failed,
+            json!({"error":"Project data is unavailable"}),
+            "{path}"
+        );
     }
     Ok(())
 }

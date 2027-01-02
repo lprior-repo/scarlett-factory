@@ -252,7 +252,12 @@ async fn a_started_workflow_is_a_task_that_outlives_the_server() -> TestResult {
     let (status, refused) = post(&server, "find", json!({"taskId":id})).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(refused["code"], "project_required");
-    let read_only = in_project(&fx, mount(base, Settings::new(None, ORIGIN, None, true, false)), PROJECT).await?;
+    let read_only = in_project(
+        &fx,
+        mount(base, Settings::new(None, ORIGIN, None, true, false)),
+        PROJECT,
+    )
+    .await?;
     let (_, narrowed) = send(&read_only, Method::GET, TASKS, None).await?;
     assert_eq!(narrowed, json!({"surfaces":[],"tasks":[]}));
     Ok(())
@@ -261,7 +266,8 @@ async fn a_started_workflow_is_a_task_that_outlives_the_server() -> TestResult {
 #[tokio::test]
 async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
     let fx = fixture().await?;
-    let base = with_approval_workflow(router_for(&fx).await?, fx.pool.clone(), Calls::default());
+    let (base, router_pool) = base_with_pool(&fx).await?;
+    let base = with_approval_workflow(base, fx.pool.clone(), Calls::default());
     let router = in_project(&fx, hosted(base, HostOptions::default()), PROJECT).await?;
     for (project, key, status) in [
         (PROJECT, "oldest", "suspended"),
@@ -296,7 +302,7 @@ async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
     ] {
         assert_eq!(keys(&router, query).await?.0, expected, "{query}");
     }
-    fx.pool.close().await;
+    router_pool.close().await;
     let (status, failed) = send(&router, Method::GET, TASKS, None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(failed, json!({"error":"Project data is unavailable"}));
@@ -307,7 +313,11 @@ async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
     ] {
         let (status, failed) = post(&router, path, body).await?;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
-        assert_eq!(failed, json!({"error":"Project data is unavailable"}), "{path}");
+        assert_eq!(
+            failed,
+            json!({"error":"Project data is unavailable"}),
+            "{path}"
+        );
     }
     Ok(())
 }

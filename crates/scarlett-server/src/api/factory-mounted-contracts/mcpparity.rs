@@ -101,7 +101,12 @@ async fn the_server_card_is_public_cacheable_and_switchable() -> TestResult {
 #[tokio::test]
 async fn both_transport_paths_serve_the_same_handshake_catalogue_and_calls() -> TestResult {
     let fx = fixture().await?;
-    let router = in_project(&fx, hosted(router_for(&fx).await?, HostOptions::default()), PROJECT).await?;
+    let router = in_project(
+        &fx,
+        hosted(router_for(&fx).await?, HostOptions::default()),
+        PROJECT,
+    )
+    .await?;
     for path in ["/api/mcp", "/api/mcp/scarlett/mcp"] {
         for (asked, agreed) in [
             ("2025-11-25", "2025-11-25"),
@@ -181,7 +186,12 @@ async fn both_transport_paths_serve_the_same_handshake_catalogue_and_calls() -> 
 #[tokio::test]
 async fn claimless_modern_initialize_is_rejected_instead_of_using_legacy_fallback() -> TestResult {
     let fx = fixture().await?;
-    let router = in_project(&fx, hosted(router_for(&fx).await?, HostOptions::default()), PROJECT).await?;
+    let router = in_project(
+        &fx,
+        hosted(router_for(&fx).await?, HostOptions::default()),
+        PROJECT,
+    )
+    .await?;
     for path in ["/api/mcp", "/api/mcp/scarlett/mcp"] {
         let (status, reply) = send(
             &router,
@@ -209,7 +219,12 @@ async fn claimless_modern_initialize_is_rejected_instead_of_using_legacy_fallbac
 #[tokio::test]
 async fn served_legacy_initialize_still_negotiates_without_modern_headers() -> TestResult {
     let fx = fixture().await?;
-    let router = in_project(&fx, hosted(router_for(&fx).await?, HostOptions::default()), PROJECT).await?;
+    let router = in_project(
+        &fx,
+        hosted(router_for(&fx).await?, HostOptions::default()),
+        PROJECT,
+    )
+    .await?;
     for path in ["/api/mcp", "/api/mcp/scarlett/mcp"] {
         let (status, reply) = send(
             &router,
@@ -367,7 +382,7 @@ async fn resources_list_and_read_only_the_projects_own_artifacts() -> TestResult
     let elsewhere = store.put_scoped(&other, b"another project")?;
     let abroad = store.put_scoped(&foreign, b"another organization")?;
 
-    let base = router_for(&fx).await?;
+    let (base, router_pool) = base_with_pool(&fx).await?;
     let server = || {
         hosted(
             base.clone(),
@@ -474,7 +489,7 @@ async fn resources_list_and_read_only_the_projects_own_artifacts() -> TestResult
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
         assert_eq!(refused["code"], "project_required");
     }
-    fx.pool.close().await;
+    router_pool.close().await;
     for (method, path, body) in [
         (Method::GET, list, None),
         (Method::POST, read, Some(json!({"uri":uri(&text)}))),

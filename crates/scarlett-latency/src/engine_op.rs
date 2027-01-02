@@ -1,14 +1,14 @@
 use std::hint::black_box;
 use std::rc::Rc;
 
-use scarlett_flow::engine::{Admission, Command, Event, Outcome, Out, State, Status, apply, start};
+use scarlett_flow::engine::{Admission, Command, Event, Out, Outcome, State, Status, apply, start};
 use scarlett_flow::ids::FiringId;
 use scarlett_flow::{CheckedGraph, yaml};
 use serde_json::json;
 
 use crate::clock::{Stopwatch, nanos};
-use crate::sampler::Operation;
 use crate::error::{BenchError, Result};
+use crate::sampler::Operation;
 
 const ONE_STEP: &str = "nodes: {only: {step: noop}}\n";
 const MAX_DRIVE_TURNS: usize = 16;
@@ -28,9 +28,18 @@ fn engine(message: &str) -> BenchError {
 
 impl Engine {
     fn finish_one_step(&self, salt: u64) -> Result<u64> {
-        let Pending { state, out, firing, attempt } = until_step_started(salt)?;
+        let Pending {
+            state,
+            out,
+            firing,
+            attempt,
+        } = until_step_started(salt)?;
         let outcome = Outcome::new(Status::Success, json!(null));
-        let event = Event::Finished { firing, attempt, outcome };
+        let event = Event::Finished {
+            firing,
+            attempt,
+            outcome,
+        };
         let (state, out) = (black_box(state), black_box(out));
         let watch = Stopwatch::start();
         let (state, out) = apply(state, black_box(event), out);
@@ -53,7 +62,12 @@ fn until_step_started(salt: u64) -> Result<Pending> {
         if let Some((firing, attempt)) = started_step(&commands) {
             let event = Event::StepStarted { firing, attempt };
             (state, out) = apply(state, event, out);
-            return Ok(Pending { state, out, firing, attempt });
+            return Ok(Pending {
+                state,
+                out,
+                firing,
+                attempt,
+            });
         }
         let event = admission(&commands).ok_or_else(|| engine("no admission or start command"))?;
         (state, out) = apply(state, event, out);
@@ -67,7 +81,9 @@ fn checked_graph() -> Result<CheckedGraph> {
 
 fn started_step(commands: &[Command]) -> Option<(FiringId, u32)> {
     commands.iter().find_map(|command| match command {
-        Command::Start { firing, attempt, .. } => Some((*firing, *attempt)),
+        Command::Start {
+            firing, attempt, ..
+        } => Some((*firing, *attempt)),
         _ => None,
     })
 }
