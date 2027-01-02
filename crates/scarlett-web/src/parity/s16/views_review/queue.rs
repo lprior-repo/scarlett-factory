@@ -28,6 +28,7 @@ fn ReviewQueue(context: ScreenContext) -> Element {
     let mut new_tag = use_signal(String::new);
     let mut detail_tag = use_signal(String::new);
     let mut close_detail = use_signal(|| false);
+    let mut confirm_remove = use_signal(|| false);
     let effect_context = context.clone();
     let effect_navigator = navigator.clone();
     use_effect(move || {
@@ -332,20 +333,47 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                                 button {
                                     r#type: "button",
                                     disabled: !mutation_pending.read().is_empty(),
+                                    onclick: move |_| confirm_remove.set(true),
+                                    "Remove from queue"
+                                }
+                            }
+                        }
+                    }
+                    if *confirm_remove.read() {
+                        div { class: "parity-dialog", role: "alertdialog", aria_modal: "true", aria_labelledby: "remove-queue-title",
+                            h2 { id: "remove-queue-title", "Remove {selected_items.len()} items from queue" }
+                            p { "This clears the review status for every selected result. This cannot be undone." }
+                            if let Some(failure) = mutation_error.read().as_ref() {
+                                p { class: "parity-error", role: "alert", "{failure.message}" }
+                            }
+                            div { class: "form-actions",
+                                button {
+                                    r#type: "button",
+                                    disabled: !mutation_pending.read().is_empty(),
+                                    onclick: move |_| confirm_remove.set(false),
+                                    "Cancel"
+                                }
+                                button {
+                                    r#type: "button",
+                                    disabled: !mutation_pending.read().is_empty(),
                                     onclick: {
                                         let project_id = context.project_id.clone();
                                         let items = selected_items.clone();
                                         move |_| {
+                                            if items.is_empty() || !mutation_pending.read().is_empty() {
+                                                return;
+                                            }
                                             let requests = items.iter().map(|item| MutationRequest {
                                                 item: item.clone(),
                                                 patch: ResultPatch::clear_status(),
                                                 operation: "remove from queue",
                                                 close_detail: false,
                                             }).collect::<Vec<_>>();
+                                            confirm_remove.set(false);
                                             run_mutations(project_id.clone(), requests, mutation_pending, mutation_error, refresh, selected, close_detail);
                                         }
                                     },
-                                    "Remove from queue"
+                                    if mutation_pending.read().is_empty() { "Confirm remove" } else { "Removing…" }
                                 }
                             }
                         }

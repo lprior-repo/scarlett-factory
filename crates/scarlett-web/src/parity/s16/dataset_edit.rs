@@ -39,14 +39,7 @@ impl DatasetEdits {
         let description = self.description.trim();
         let previous_description = original.description.as_deref().unwrap_or_default();
         if description != previous_description {
-            body.insert(
-                "description".to_owned(),
-                if description.is_empty() {
-                    Value::Null
-                } else {
-                    json!(description)
-                },
-            );
+            body.insert("description".to_owned(), json!(description));
         }
         for (field, source, previous) in [
             (
@@ -127,7 +120,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dataset_patch_validates_schemas_and_preserves_explicit_clears() {
+    fn dataset_patch_clears_description_with_empty_string_and_nullable_fields_with_null() {
         let original = Dataset {
             name: "old".to_owned(),
             description: Some("old description".to_owned()),
@@ -150,7 +143,7 @@ mod tests {
         };
         assert_eq!(
             edits.patch(&original).unwrap(),
-            json!({"description":null,"inputSchema":null,"scorerIds":null})
+            json!({"description":"","inputSchema":null,"scorerIds":null})
         );
     }
 
