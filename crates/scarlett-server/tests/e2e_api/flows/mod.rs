@@ -197,7 +197,11 @@ pub async fn run(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn write_flows_return_real_bodies_and_read_back() -> anyhow::Result<()> {
-    let stack = Stack::start().await?;
+    let stack = Stack::start_with(vec![
+        ("SCARLETT_VECTOR_STORE_NAME".to_owned(), "flow-vectors".to_owned()),
+        ("SCARLETT_VECTOR_SCHEMA".to_owned(), "flow_vectors".to_owned()),
+    ])
+    .await?;
     let mine = stack.project("flows-owner").await?;
     let member = Caller::project(mine);
     let mut vars = HashMap::new();

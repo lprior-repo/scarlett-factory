@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::e2e_support::{Call, Caller, Reply, Stack};
 
-const PROVIDER: &str = "scripted";
+pub(crate) const PROVIDER: &str = "scripted";
 const WAIT: Duration = Duration::from_secs(45);
 
 fn expect(call: &Call, status: u16, what: &str) -> anyhow::Result<()> {
@@ -18,7 +18,7 @@ fn expect(call: &Call, status: u16, what: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn events(text: &str) -> Vec<Value> {
+pub(crate) fn events(text: &str) -> Vec<Value> {
     text.lines()
         .filter_map(|line| line.strip_prefix("data:"))
         .filter_map(|data| serde_json::from_str(data.trim()).ok())
@@ -36,7 +36,7 @@ fn find_text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     }
 }
 
-async fn register_provider(stack: &Stack) -> anyhow::Result<()> {
+pub(crate) async fn register_provider(stack: &Stack) -> anyhow::Result<()> {
     let call = stack
         .post(
             &Caller::local(),
@@ -53,7 +53,7 @@ async fn register_provider(stack: &Stack) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn publish_agent(
+pub(crate) async fn publish_agent(
     stack: &Stack,
     caller: &Caller,
     id: &str,
