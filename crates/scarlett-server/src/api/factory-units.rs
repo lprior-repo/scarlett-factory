@@ -232,6 +232,9 @@ pub(in crate::units) mod factory_knowledge_binding;
 #[cfg(test)]
 #[path = "factory-agent-knowledge-context-tests.rs"]
 mod factory_agent_knowledge_context_tests;
+#[cfg(test)]
+#[path = "factory-knowledge-binding-tests.rs"]
+mod factory_knowledge_binding_tests;
 #[path = "factory-agent-lifecycle-routes.rs"]
 mod factory_agent_lifecycle_routes;
 #[path = "factory-agent-lifecycle-runtime.rs"]

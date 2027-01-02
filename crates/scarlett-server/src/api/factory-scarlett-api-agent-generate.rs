@@ -1098,7 +1098,7 @@ async fn execute(
                 .iter()
                 .filter_map(|tool| tool.get("name").and_then(Value::as_str))
                 .collect();
-            let Some(knowledge_scope) = browser_scope.as_ref() else {
+            let Some(scope) = browser_scope.as_ref() else {
                 journal.settle("failed").await;
                 thread_guard.finish("failed");
                 return native_json(
@@ -1107,30 +1107,38 @@ async fn execute(
                     &headers,
                 );
             };
-            let knowledge_scope =
-                MemoryScope::new(knowledge_scope.org_id(), knowledge_scope.project_id());
+            let scope = MemoryScope::new(scope.org_id(), scope.project_id());
             let mut knowledge = factory_agent_knowledge_context::verified_run(
-                &knowledge_scope,
+                &scope,
                 agent_id,
-                &run_id,
                 stored.as_ref().map(memory::Run::thread_scope),
             );
             match factory_knowledge_binding::bind(
                 &storage.pool,
-                knowledge_scope.org_id(),
-                knowledge_scope.project_id(),
+                scope.org_id(),
+                scope.project_id(),
                 &agent,
                 knowledge,
             )
             .await
             {
                 Ok(bound) => knowledge = bound,
-                Err(error) => {
+                Err(factory_knowledge_binding::BindingError::Denied(error)) => {
                     journal.settle("failed").await;
                     thread_guard.finish("failed");
                     return native_json(
                         StatusCode::FORBIDDEN,
                         json!({"error":error.0}),
+                        &headers,
+                    );
+                }
+                Err(factory_knowledge_binding::BindingError::Unavailable(error)) => {
+                    tracing::error!(%error, "knowledge binding lookup failed");
+                    journal.settle("failed").await;
+                    thread_guard.finish("failed");
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Knowledge binding lookup failed."}),
                         &headers,
                     );
                 }

@@ -1397,7 +1397,7 @@ impl CompiledScopes {
         }
         if identity.run_scopes.is_empty() && memory.is_empty() {
             return Err(error(
-                "Knowledge tools need run scopes: give the agent or the call `scopes`, or run it with Memory.",
+                "Knowledge tools need run scopes: declare `scopes` in the agent configuration, or run it with Memory.",
             ));
         }
         for address in &memory {
@@ -2642,6 +2642,19 @@ pub fn knowledge_persona_scopes() -> Value {
         }
     }
     Value::Object(scopes)
+}
+
+pub fn override_declarations(base: &Value, extra: &Value) -> Result<Value, KnowledgeError> {
+    let mut merged = base.as_object().cloned().ok_or_else(|| {
+        error("Knowledge scopes must be an object mapping scope patterns to declarations.")
+    })?;
+    let extra = extra.as_object().ok_or_else(|| {
+        error("Knowledge scopes must be an object mapping scope patterns to declarations.")
+    })?;
+    for (key, declaration) in extra {
+        merged.insert(key.clone(), declaration.clone());
+    }
+    Ok(Value::Object(merged))
 }
 
 pub fn merge_declarations(base: &Value, extra: &Value) -> Result<Value, KnowledgeError> {
