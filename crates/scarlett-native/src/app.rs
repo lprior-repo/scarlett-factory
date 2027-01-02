@@ -1,4 +1,5 @@
 use crate::fence::{Selection, SelectionFence};
+use crate::cost_controls::{CostBudgets, RoutingRecommendations};
 use crate::model::{DailyCost, FlowRun, Goal, Project, RunFilter};
 use crate::remote::{ReadState, RemoteData, RunPages};
 use crate::transport::{LoopbackUrl, format_measure};
@@ -13,7 +14,7 @@ script_mod! {
     mod.widgets.CostRowsBase = #(CostRows::register_widget(vm))
     mod.widgets.CostRows = set_type_default() do mod.widgets.CostRowsBase {
         width: Fill
-        height: Fill
+        height: 380
         flow: Down
         list := PortalList {
             width: Fill
@@ -50,7 +51,7 @@ script_mod! {
                 window.inner_size: vec2(1100, 760)
                 window.title: "Scarlett project costs"
                 body +: {
-                    main := View {
+                    main := ScrollYView {
                         width: Fill
                         height: Fill
                         flow: Down
@@ -66,7 +67,7 @@ script_mod! {
                         controls := View {
                             width: Fill
                             height: Fit
-                            flow: Right
+                            flow: Flow.Right { wrap: true }
                             spacing: 10
                             align: { y: 0.5 }
                             project := DropDown {
@@ -87,6 +88,11 @@ script_mod! {
                                 labels: ["All runs", "Running", "Success", "Failed", "Halted", "Cancelled"]
                             }
                             more_runs := Button { text: "Load more runs" visible: false }
+                            recommendation_status := DropDown {
+                                width: 150
+                                height: Fit
+                                labels: ["Pending", "Applied", "Dismissed"]
+                            }
                         }
                         status := Label {
                             width: Fill
@@ -101,7 +107,7 @@ script_mod! {
                         }
                         tabs := View {
                             width: Fill
-                            height: Fill
+                            height: Fit
                             flow: Down
                             spacing: 8
                             section_label := Label {
@@ -111,11 +117,18 @@ script_mod! {
                             }
                             rows := mod.widgets.CostRows {}
                         }
-                        unavailable := Label {
+                        budget_panel := Label {
                             width: Fill
                             height: Fit
-                            text: "Budget remaining, tier/period spend, needs-owner state, and routing recommendations: unavailable; the server has no authoritative read API for these values."
-                            draw_text.color: #xe0b66a
+                            text: "Budgets have not loaded"
+                            draw_text.color: #xb7c3d9
+                            draw_text.text_style.font_size: 10
+                        }
+                        routing_panel := Label {
+                            width: Fill
+                            height: Fit
+                            text: "Routing recommendations have not loaded"
+                            draw_text.color: #xb7c3d9
                             draw_text.text_style.font_size: 10
                         }
                         run_detail := Label {
@@ -152,6 +165,12 @@ pub struct App {
     latest_detail_request: u64,
     #[rust]
     latest_run_page_request: u64,
+    #[rust]
+    latest_budget_request: u64,
+    #[rust]
+    latest_recommendation_request: u64,
+    #[rust]
+    recommendation_status: String,
     #[rust]
     run_pages: RunPages,
     #[rust]
@@ -292,6 +311,8 @@ impl App {
             self.state.goals = RemoteData::Idle;
             self.state.daily = RemoteData::Idle;
             self.state.run_detail = RemoteData::Idle;
+            self.state.budgets = RemoteData::Idle;
+            self.state.recommendations = RemoteData::Idle;
         }
         self.latest_request = self.fence.next_request();
         self.state.goals.begin_loading();
@@ -313,6 +334,52 @@ impl App {
         self.rebuild_rows();
         self.sync_labels(cx);
         self.request_run_page(cx, None);
+        self.request_budgets(cx);
+        self.request_recommendations(cx);
+    }
+
+    fn request_budgets(&mut self, cx: &mut Cx) {
+        let Some(project) = self.current_project_id(cx) else {
+            return;
+        };
+        self.latest_budget_request = self.fence.next_request();
+        self.state.budgets.begin_loading();
+        if let Some(worker) = &self.worker {
+            if let Err(error) = worker.send(Command::CostBudgets {
+                selection: self.selection.clone(),
+                request: self.latest_budget_request,
+                project,
+            }) {
+                self.state.budgets.failed(error);
+            }
+        }
+    }
+
+    fn request_recommendations(&mut self, cx: &mut Cx) {
+        let Some(project) = self.current_project_id(cx) else {
+            return;
+        };
+        self.latest_recommendation_request = self.fence.next_request();
+        self.recommendation_status = self.selected_recommendation_status(cx);
+        self.state.recommendations.begin_loading();
+        if let Some(worker) = &self.worker {
+            if let Err(error) = worker.send(Command::RoutingRecommendations {
+                selection: self.selection.clone(),
+                request: self.latest_recommendation_request,
+                project,
+                status: self.recommendation_status.clone(),
+            }) {
+                self.state.recommendations.failed(error);
+            }
+        }
+    }
+
+    fn selected_recommendation_status(&self, cx: &mut Cx) -> String {
+        match self.ui.drop_down(cx, ids!(recommendation_status)).selected_item() {
+            1 => "applied",
+            2 => "dismissed",
+            _ => "pending",
+        }.into()
     }
 
     fn selected_run_filter(&self, cx: &mut Cx) -> RunFilter {
@@ -385,8 +452,12 @@ impl App {
                                 self.state.goals = RemoteData::Idle;
                                 self.state.daily = RemoteData::Idle;
                                 self.state.run_detail = RemoteData::Idle;
+                                self.state.budgets = RemoteData::Idle;
+                                self.state.recommendations = RemoteData::Idle;
                                 self.run_pages = RunPages::default();
                                 self.latest_run_page_request = self.fence.next_request();
+                                self.latest_budget_request = self.fence.next_request();
+                                self.latest_recommendation_request = self.fence.next_request();
                                 self.rows = vec![RowData::Message("No projects are available".into())];
                             } else {
                                 self.request_project(cx);
@@ -424,6 +495,28 @@ impl App {
                         Err(error) => self.run_pages.fail_page(format!("{}: {}", error.code, error.message)),
                     }
                     self.rebuild_rows();
+                }
+                Message::CostBudgets {
+                    selection,
+                    request,
+                    result,
+                } => {
+                    if selection == self.selection && request == self.latest_budget_request {
+                        apply_result(&mut self.state.budgets, result);
+                    }
+                }
+                Message::RoutingRecommendations {
+                    selection,
+                    request,
+                    status,
+                    result,
+                } => {
+                    if selection == self.selection
+                        && request == self.latest_recommendation_request
+                        && status == self.recommendation_status
+                    {
+                        apply_result(&mut self.state.recommendations, result);
+                    }
                 }
                 Message::RunDetail {
                     selection,
@@ -517,6 +610,8 @@ impl App {
             .or_else(|| self.state.run_detail.value().cloned())
             .unwrap_or_else(|| "Select Inspect run to load its server report.".into());
         self.ui.label(cx, ids!(run_detail)).set_text(cx, &detail);
+        self.ui.label(cx, ids!(budget_panel)).set_text(cx, &format_budgets(&self.state.budgets));
+        self.ui.label(cx, ids!(routing_panel)).set_text(cx, &format_recommendations(&self.state.recommendations));
         let more = self.ui.button(cx, ids!(more_runs));
         more.set_visible(cx, self.run_pages.next_cursor.is_some());
         more.set_enabled(cx, !self.run_pages.loading);
@@ -557,10 +652,150 @@ impl App {
     }
 }
 
+fn format_budgets(remote: &RemoteData<CostBudgets>) -> String {
+    if let Some(error) = remote.error() {
+        return format!("Budgets: {error}");
+    }
+    if remote.is_loading() {
+        return "Budgets: loading".into();
+    }
+    let Some(report) = remote.value() else {
+        return "Budgets: not loaded".into();
+    };
+    if report.budgets.is_empty() {
+        return format!("Budgets: none (revision {}, as of {})", report.revision, report.as_of);
+    }
+    let rows = report.budgets.iter().map(|budget| {
+        let spent = budget.spent.as_deref().unwrap_or("coverage unavailable");
+        let remaining = budget.remaining.as_deref().unwrap_or("coverage unavailable");
+        format!(
+            "{} | {} | {} {} | limit {} {} | spent {} | remaining {} | {} | goal {} | updated {}",
+            budget.budget_id,
+            budget.tier,
+            budget.period,
+            budget.unit,
+            budget.limit,
+            budget.unit,
+            spent,
+            remaining,
+            budget.state,
+            budget.goal_id.as_deref().unwrap_or("none"),
+            budget.updated_at,
+        )
+    }).collect::<Vec<_>>().join("\n");
+    format!("Budgets revision {} as of {}:\n{}", report.revision, report.as_of, rows)
+}
+
+fn format_recommendations(remote: &RemoteData<RoutingRecommendations>) -> String {
+    if let Some(error) = remote.error() {
+        return format!("Routing recommendations: {error}");
+    }
+    if remote.is_loading() {
+        return "Routing recommendations: loading".into();
+    }
+    let Some(report) = remote.value() else {
+        return "Routing recommendations: not loaded".into();
+    };
+    if report.recommendations.is_empty() {
+        return "Routing recommendations: none for this status".into();
+    }
+    let rows = report.recommendations.iter().map(|recommendation| {
+        let evidence = &recommendation.evidence;
+        let spend = evidence.spend_micro_usd.as_deref().unwrap_or("unavailable");
+        let cost = evidence.cost_per_outcome_micro_usd.as_deref().unwrap_or("unavailable");
+        let points = evidence.outcome_points.as_deref().unwrap_or("unavailable");
+        let escalation = evidence.escalation_rate.map_or_else(|| "unavailable".into(), |value| value.to_string());
+        format!(
+            "{} rev {} {} | {} {} | {} {} -> {} {} | reasons {} | {}..{} samples {} escalation {} spend {} cost/outcome {} points {}\n{}",
+            recommendation.recommendation_id,
+            recommendation.revision,
+            recommendation.status,
+            recommendation.task_type,
+            recommendation.repo_area.as_deref().unwrap_or("all areas"),
+            recommendation.current.tier,
+            recommendation.current.model.as_deref().unwrap_or("model unavailable"),
+            recommendation.proposed.tier,
+            recommendation.proposed.model.as_deref().unwrap_or("model unavailable"),
+            recommendation.reason_codes.join(","),
+            evidence.from,
+            evidence.to,
+            evidence.samples,
+            escalation,
+            spend,
+            cost,
+            points,
+            recommendation.created_at,
+        )
+    }).collect::<Vec<_>>().join("\n");
+    let cursor = if report.next_cursor.is_some() {
+        "\nAdditional pages exist; recommendation cursor encoding is not yet settled."
+    } else {
+        ""
+    };
+    format!("Routing recommendations:\n{}{}", rows, cursor)
+}
+
 fn apply_result<T>(remote: &mut RemoteData<T>, result: Result<T, crate::model::ApiError>) {
     match result {
         Ok(value) => remote.loaded(value),
         Err(error) => remote.failed(format!("{}: {}", error.code, error.message)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cost_controls::{Budget, Recommendation};
+
+    #[test]
+    fn panels_distinguish_loading_empty_and_errors() {
+        let mut budgets = RemoteData::default();
+        assert_eq!(format_budgets(&budgets), "Budgets: not loaded");
+        budgets.begin_loading();
+        assert_eq!(format_budgets(&budgets), "Budgets: loading");
+        budgets.loaded(CostBudgets {
+            project_id: "p1".into(),
+            revision: 2,
+            budgets: vec![],
+            as_of: "now".into(),
+        });
+        assert_eq!(format_budgets(&budgets), "Budgets: none (revision 2, as of now)");
+        budgets.failed("offline".into());
+        assert_eq!(format_budgets(&budgets), "Budgets: offline");
+        let mut recommendations = RemoteData::default();
+        recommendations.loaded(RoutingRecommendations::default());
+        assert_eq!(format_recommendations(&recommendations), "Routing recommendations: none for this status");
+        recommendations.failed("offline".into());
+        assert_eq!(format_recommendations(&recommendations), "Routing recommendations: offline");
+    }
+
+    #[test]
+    fn panels_render_nullable_values_without_fabricating_measurements() {
+        let budgets = RemoteData::Ready(CostBudgets {
+            project_id: "p1".into(),
+            revision: 2,
+            budgets: vec![Budget {
+                budget_id: "b1".into(),
+                tier: "cheap".into(),
+                unit: "microUsd".into(),
+                period: "daily".into(),
+                limit: "1000".into(),
+                state: "active".into(),
+                updated_at: "now".into(),
+                ..Budget::default()
+            }],
+            as_of: "now".into(),
+        });
+        let text = format_budgets(&budgets);
+        assert!(text.contains("coverage unavailable"));
+        assert!(text.contains("goal none"));
+        let recommendations = RemoteData::Ready(RoutingRecommendations {
+            recommendations: vec![Recommendation::default()],
+            next_cursor: Some("pending-cursor".into()),
+        });
+        let text = format_recommendations(&recommendations);
+        assert!(text.contains("spend unavailable"));
+        assert!(text.contains("recommendation cursor encoding is not yet settled"));
     }
 }
 
@@ -583,6 +818,9 @@ impl MatchEvent for App {
         }
         if self.ui.drop_down(cx, ids!(run_status)).selected(actions).is_some() {
             self.request_run_page(cx, None);
+        }
+        if self.ui.drop_down(cx, ids!(recommendation_status)).selected(actions).is_some() {
+            self.request_recommendations(cx);
         }
         if self.ui.button(cx, ids!(more_runs)).clicked(actions) {
             let cursor = self.run_pages.next_cursor.clone();

@@ -1,3 +1,4 @@
+pub mod cost_controls;
 pub mod fence;
 pub mod model;
 pub mod remote;

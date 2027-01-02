@@ -1,3 +1,4 @@
+use crate::cost_controls::{CostBudgets, RoutingRecommendations, decode_cost_budgets, decode_recommendations};
 use crate::fence::Selection;
 use crate::model::{
     ApiError, DailyCost, FlowRun, Goal, Project, RunFilter, decode_daily, decode_goals,
@@ -30,6 +31,17 @@ pub enum Command {
         filter: RunFilter,
         before: Option<String>,
     },
+    CostBudgets {
+        selection: Selection,
+        request: u64,
+        project: String,
+    },
+    RoutingRecommendations {
+        selection: Selection,
+        request: u64,
+        project: String,
+        status: String,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +66,17 @@ pub enum Message {
         filter: RunFilter,
         before: Option<String>,
         result: Result<(Vec<FlowRun>, Option<String>), ApiError>,
+    },
+    CostBudgets {
+        selection: Selection,
+        request: u64,
+        result: Result<CostBudgets, ApiError>,
+    },
+    RoutingRecommendations {
+        selection: Selection,
+        request: u64,
+        status: String,
+        result: Result<RoutingRecommendations, ApiError>,
     },
 }
 
@@ -137,6 +160,25 @@ fn run(
                     before,
                     result,
                 }
+            }
+            Command::CostBudgets {
+                selection,
+                request,
+                project,
+            } => {
+                let result = cost_budgets_path(&project)
+                    .and_then(|path| get(&url, &path, false, decode_cost_budgets));
+                Message::CostBudgets { selection, request, result }
+            }
+            Command::RoutingRecommendations {
+                selection,
+                request,
+                project,
+                status,
+            } => {
+                let result = recommendations_path(&project, &status)
+                    .and_then(|path| get(&url, &path, false, decode_recommendations));
+                Message::RoutingRecommendations { selection, request, status, result }
             }
             Command::RunDetail {
                 selection,
@@ -258,6 +300,28 @@ fn encode_segment(value: &str) -> Result<String, ApiError> {
     Ok(value.to_owned())
 }
 
+fn cost_budgets_path(project: &str) -> Result<String, ApiError> {
+    let project = encode_segment(project)?;
+    Ok(format!("/web/factory/projects/{project}/cost-budgets"))
+}
+
+fn recommendations_path(project: &str, status: &str) -> Result<String, ApiError> {
+    let project = encode_segment(project)?;
+    encode_recommendation_status(status)?;
+    Ok(format!("/web/factory/projects/{project}/routing-recommendations?status={status}&limit=25"))
+}
+
+fn encode_recommendation_status(value: &str) -> Result<(), ApiError> {
+    if matches!(value, "pending" | "applied" | "dismissed") {
+        Ok(())
+    } else {
+        Err(ApiError {
+            code: "invalid_status".into(),
+            message: "Unsupported recommendation status".into(),
+        })
+    }
+}
+
 fn encode_status(value: &str) -> Result<(), ApiError> {
     if matches!(value, "running" | "success" | "failed" | "halted" | "cancelled") {
         Ok(())
@@ -303,6 +367,16 @@ mod tests {
     fn date_shape_is_checked_before_sending() {
         assert!(encode_date("2027-01-01").is_ok());
         assert!(encode_date("2027-01-01&x=1").is_err());
+    }
+
+    #[test]
+    fn cost_control_paths_match_settled_routes() {
+        assert_eq!(cost_budgets_path("p1").unwrap(), "/web/factory/projects/p1/cost-budgets");
+        assert_eq!(
+            recommendations_path("p1", "pending").unwrap(),
+            "/web/factory/projects/p1/routing-recommendations?status=pending&limit=25"
+        );
+        assert!(recommendations_path("p1", "unknown").is_err());
     }
 
     #[test]

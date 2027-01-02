@@ -1,3 +1,4 @@
+use crate::cost_controls::{CostBudgets, RoutingRecommendations};
 use crate::model::{DailyCost, FlowRun, Goal, Project, RunFilter};
 use std::collections::HashSet;
 
@@ -116,6 +117,8 @@ pub struct ReadState {
     pub goals: RemoteData<Vec<Goal>>,
     pub daily: RemoteData<DailyCost>,
     pub run_detail: RemoteData<String>,
+    pub budgets: RemoteData<CostBudgets>,
+    pub recommendations: RemoteData<RoutingRecommendations>,
 }
 
 #[cfg(test)]
