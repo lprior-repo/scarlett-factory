@@ -157,13 +157,7 @@ async fn one_unreadable_agent_does_not_hide_the_others() -> TestResult {
 #[tokio::test]
 async fn providers_return_catalog_metadata() -> TestResult {
     let fx = fixture().await?;
-    let (status, body) = send(
-        &unscoped_router(&fx),
-        Method::GET,
-        "/api/agents/providers",
-        None,
-    )
-    .await?;
+    let (status, body) = send(&router(&fx), Method::GET, "/api/agents/providers", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     if matches!(
         std::env::var("AUTO_BLOCK_EXTERNAL_PROVIDERS").as_deref(),
@@ -506,8 +500,9 @@ async fn every_project_operation_requires_a_selected_project() -> TestResult {
     for (method, path, body) in operations().into_iter().chain([
         (Method::GET, "/api/agents".to_owned(), None),
         (Method::GET, LIGHT_PATH.to_owned(), None),
+        (Method::GET, "/api/agents/providers".to_owned(), None),
     ]) {
-        let (status, answer) = send(&unscoped, method, &path, body).await?;
+        let (status, answer) = send_with_project(&unscoped, method, &path, body, None).await?;
         assert_eq!(
             (status, answer),
             (

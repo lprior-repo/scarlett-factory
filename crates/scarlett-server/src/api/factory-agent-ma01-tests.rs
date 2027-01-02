@@ -10,10 +10,69 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use tower::ServiceExt as _;
 
-use crate::units::parity::mastra::stored_scope::{StoredScope, test_support};
+use crate::units::parity::mastra::stored_scope::{PROJECT_REQUIRED, StoredScope, test_support};
 
 #[path = "factory-agent-ma01-operation-tests.rs"]
 mod operations;
+
+#[tokio::test]
+async fn production_router_resolves_only_an_existing_project_in_the_callers_org() -> TestResult {
+    let fx = fixture().await?;
+    let router = production_router(&fx);
+    let local_project = uuid::Uuid::from_u128(11);
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1, 'local', 'local', 'MA01 production fixture', now(), now())",
+    )
+    .bind(local_project)
+    .execute(&fx.pool)
+    .await?;
+    let (status, body) = send_with_project(
+        &router,
+        Method::GET,
+        "/api/agents",
+        None,
+        Some(local_project),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.get("code-agent").is_some());
+
+    let (status, body) = send_with_project(&router, Method::GET, "/api/agents", None, None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body, json!({"error":PROJECT_REQUIRED}));
+
+    for project in [uuid::Uuid::nil(), test_support::PROJECT] {
+        let (status, body) =
+            send_with_project(&router, Method::GET, "/api/agents", None, Some(project)).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body, json!({"error":"Project not found"}));
+    }
+
+    let mut request = Request::builder()
+        .method(Method::GET)
+        .uri("/api/agents")
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", "not-a-uuid")
+        .body(Body::empty())?;
+    let response = router.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let (status, body) = send_with_project(
+        &router,
+        Method::GET,
+        "/api/agents/providers",
+        None,
+        Some(local_project),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) =
+        send_with_project(&router, Method::GET, "/api/agents/providers", None, None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    Ok(())
+}
 
 const LIGHT_PATH: &str = "/api/agents/list/light";
 
@@ -38,6 +97,10 @@ async fn fixture() -> TestResult<Fixture> {
 
 fn router(fx: &Fixture) -> Router {
     unscoped_router(fx).layer(axum::Extension(test_support::scope()))
+}
+
+fn production_router(fx: &Fixture) -> Router {
+    unscoped_router(fx)
 }
 
 fn router_as(fx: &Fixture, scope: StoredScope) -> Router {
@@ -66,11 +129,24 @@ async fn send(
     path: &str,
     body: Option<Value>,
 ) -> TestResult<(StatusCode, Value)> {
+    send_with_project(router, method, path, body, None).await
+}
+
+async fn send_with_project(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    project: Option<uuid::Uuid>,
+) -> TestResult<(StatusCode, Value)> {
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost");
+    if let Some(project) = project {
+        builder = builder.header("x-scarlett-project", project.to_string());
+    }
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");
