@@ -3,10 +3,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub fn or_empty(value: Option<&str>) -> &str {
-    match value {
-        Some(text) => text,
-        None => "",
-    }
+    value.unwrap_or_default()
 }
 
 pub fn before<'a>(text: &'a str, separator: &str) -> &'a str {
@@ -33,7 +30,8 @@ pub fn first_segment(path: &str) -> &str {
 }
 
 pub fn line_number(text: &str, offset: usize) -> usize {
-    text.split_at_checked(offset).map_or(0, |(head, _)| head.matches('\n').count() + 1)
+    text.split_at_checked(offset)
+        .map_or(0, |(head, _)| head.matches('\n').count() + 1)
 }
 
 pub fn count_in<K: Ord>(map: &BTreeMap<K, usize>, key: &K) -> usize {
@@ -41,11 +39,13 @@ pub fn count_in<K: Ord>(map: &BTreeMap<K, usize>, key: &K) -> usize {
 }
 
 pub fn file_stem(path: &Path) -> String {
-    path.file_stem().map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    path.file_stem()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 pub fn file_name(path: &Path) -> String {
-    path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    path.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 pub fn list_dir(dir: &Path) -> Result<Vec<PathBuf>> {

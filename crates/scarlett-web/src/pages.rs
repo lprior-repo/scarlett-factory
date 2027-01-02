@@ -1,0 +1,668 @@
+use dioxus::prelude::*;
+
+use crate::{
+    api, attention, audit,
+    board::BoardScreen,
+    board_settings, card_page, create_board, datasets,
+    features::{self, Availability, Feature},
+    fleet, intake, knowledge, overview, parity,
+    routes::{Route, config_route, return_to_route, skills_route},
+    rule_decisions, schedules, sessions, settings,
+    shell::{ErrorNotice, FactoryShell, Redirect},
+    stored_agents, ui,
+};
+
+fn parity_context(
+    project_id: String,
+    run_id: Option<String>,
+    tab: Option<String>,
+    stage_id: Option<String>,
+    query: &str,
+) -> parity::s4::ScreenContext {
+    let mut values = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (key, value) in query.split('&').filter_map(|part| part.split_once('=')) {
+        values
+            .entry(key.to_owned())
+            .or_default()
+            .push(value.to_owned());
+    }
+    parity::s4::ScreenContext {
+        project_id,
+        run_id,
+        tab,
+        stage_id,
+        query: values,
+        api: parity::s4::client::Api::http(),
+        graph: None,
+    }
+}
+
+#[component]
+pub(crate) fn ParityRuns(project_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunsList,
+        parity_context(project_id, None, None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRun(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunOverview,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunStages(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunStages,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunStage(
+    project_id: String,
+    run_id: String,
+    stage_id: String,
+    query: String,
+) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunStages,
+        parity_context(project_id, Some(run_id), None, Some(stage_id), &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunChildren(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunChildren,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunUsage(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunUsage,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityPreviewRuns(project_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRunsList,
+        parity_context(project_id, None, None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityPreviewRun(
+    project_id: String,
+    run_id: String,
+    tab: String,
+    query: String,
+) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRun,
+        parity_context(project_id, Some(run_id), Some(tab), None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn ParityPreviewStep(
+    project_id: String,
+    run_id: String,
+    step_id: String,
+    query: String,
+) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::PreviewRun,
+        parity_context(
+            project_id,
+            Some(run_id),
+            Some("steps".to_owned()),
+            Some(step_id),
+            &query,
+        ),
+    )
+}
+
+#[component]
+pub(crate) fn ParityRunPair(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunPair,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
+}
+
+#[component]
+pub(crate) fn StoredAgents() -> Element {
+    rsx! { stored_agents::StoredAgents {} }
+}
+
+#[component]
+pub(crate) fn Home() -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => match list.first() {
+            Some(project) => {
+                rsx! { Redirect { to: Route::FactoryHome { project_id: project.id.clone() } } }
+            }
+            None => rsx! { Redirect { to: Route::Onboarding {} } },
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
+}
+
+#[component]
+pub(crate) fn GlobalSettings(section: String) -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) if list.is_empty() => rsx! {
+            Redirect { to: Route::Onboarding {} }
+        },
+        Some(Ok(list)) if list.len() == 1 => rsx! {
+            Redirect { to: Route::Settings {
+                project_id: list[0].id.clone(),
+                section: section.clone(),
+            } }
+        },
+        Some(Ok(list)) => rsx! {
+            main { class: "factory-picker", "data-testid": "factory-picker",
+                p { class: "picker-kicker", "Scarlett · Settings" }
+                h1 { "Choose a factory" }
+                p { class: "muted", "Select the workspace you want to configure." }
+                ul { class: "factory-picker-list",
+                    for project in list.iter() {
+                        li { key: "{project.id}", "data-project-id": "{project.id}",
+                            Link {
+                                to: Route::Settings {
+                                    project_id: project.id.clone(),
+                                    section: section.clone(),
+                                },
+                                class: "factory-picker-item",
+                                "{project.name}"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
+}
+
+#[component]
+pub(crate) fn Signin(#[allow(non_snake_case)] returnTo: Option<String>) -> Element {
+    let account = use_resource(settings::load_account);
+    match &*account.read() {
+        Some(Ok(settings::AccountState::SignedIn(_))) => rsx! {
+            Redirect { to: return_to_route(returnTo.as_deref()).unwrap_or(Route::Home {}) }
+        },
+        Some(Ok(settings::AccountState::AuthDisabled)) => rsx! {
+            Redirect { to: Route::Home {} }
+        },
+        Some(Ok(settings::AccountState::SignedOut)) => rsx! {
+            main { class: "signin", "data-testid": "signin",
+                h1 { "Sign in to Scarlett" }
+                p { "Use your GitHub account to sign in." }
+                a { href: "/auth/github/connect", rel: "noreferrer", "Sign in with GitHub" }
+            }
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading…" } },
+    }
+}
+
+#[component]
+pub(crate) fn Onboarding() -> Element {
+    rsx! { FactoryWizard { cancel_project_id: None } }
+}
+
+#[component]
+pub(crate) fn NewFactory(project_id: String) -> Element {
+    rsx! { FactoryWizard { key: "{project_id}", cancel_project_id: Some(project_id) } }
+}
+
+#[component]
+fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
+    let mut step = use_signal(|| 0_u8);
+    let mut name = use_signal(String::new);
+    let mut state = use_signal(|| None::<String>);
+    let mut busy = use_signal(|| false);
+    let cancel_route = cancel_project_id.map(|project_id| Route::FactoryHome { project_id });
+    let navigator = use_navigator();
+    rsx! {
+        main { class: "center", "data-testid": "onboarding",
+            h1 { "Create a factory" }
+            p { class: "muted", "Step {step() + 1} of 2" }
+            if step() == 0 {
+                form {
+                    onsubmit: move |event: FormEvent| {
+                        event.prevent_default();
+                        let Some(value) = ui::form_text(&event, "name").map(|value| value.trim().to_owned()) else { return; };
+                        if value.is_empty() {
+                            state.set(Some("Enter a factory name.".into()));
+                            return;
+                        }
+                        state.set(None);
+                        name.set(value);
+                        step.set(1);
+                    },
+                    label { r#for: "factory-name", "Factory name" }
+                    input { id: "factory-name", name: "name", required: true, maxlength: 120,
+                        value: "{name}", oninput: move |event| {
+                            name.set(event.value());
+                            state.set(None);
+                        }
+                    }
+                    ui::Button { primary: true, submit: true, "Continue" }
+                    if let Some(route) = cancel_route.clone() {
+                        button { r#type: "button", onclick: move |_| {
+                            if let Some(external) = navigator.replace(route.clone()) {
+                                tracing::warn!(?external, "Expected local route");
+                            }
+                        }, "Cancel" }
+                    }
+                }
+            } else {
+                div { class: "onboarding-confirm", "data-testid": "onboarding-confirm",
+                    p { "Factory name: {name()}" }
+                    form {
+                        onsubmit: move |event: FormEvent| {
+                            event.prevent_default();
+                            async move {
+                                if busy() { return; }
+                                busy.set(true);
+                                let project_name = name();
+                                let result = api::create_project(&project_name).await;
+                                state.set(result.as_ref().err().map(ToString::to_string));
+                                busy.set(false);
+                                if let Ok(project) = result
+                                    && let Some(external) = navigator.replace(Route::FactoryHome { project_id: project.id })
+                                {
+                                    tracing::warn!(?external, "Expected local route");
+                                }
+                            }
+                        },
+                        ui::Button { primary: true, submit: true, disabled: busy(), "Create factory" }
+                        button { r#type: "button", disabled: busy(), onclick: move |_| {
+                            state.set(None);
+                            step.set(0);
+                        }, "Back" }
+                        if let Some(route) = cancel_route.clone() {
+                            button { r#type: "button", disabled: busy(), onclick: move |_| {
+                                if let Some(external) = navigator.replace(route.clone()) {
+                                    tracing::warn!(?external, "Expected local route");
+                                }
+                            }, "Cancel" }
+                        }
+                    }
+                }
+            }
+            if let Some(message) = state() {
+                ErrorNotice { message }
+            }
+        }
+    }
+}
+
+#[component]
+pub(crate) fn FactoryHome(project_id: String) -> Element {
+    let child = rsx! {
+        main { class: "center",
+            ui::EmptyState {
+                title: "No boards installed.".to_string(),
+                description: None,
+                child: Some(rsx! { Link { to: Route::CreateBoard { project_id: project_id.clone() }, "Create a board" } }),
+            }
+        }
+    };
+    rsx! { FactoryShell { project_id, active: String::new(), child } }
+}
+
+#[component]
+pub(crate) fn Work(project_id: String, item: Option<String>) -> Element {
+    rsx! { FactoryBoard { project_id, board_id: "work".to_string(), item } }
+}
+
+#[component]
+pub(crate) fn CustomBoard(project_id: String, board_id: String, item: Option<String>) -> Element {
+    rsx! { FactoryBoard { project_id, board_id, item } }
+}
+
+#[component]
+fn FactoryBoard(project_id: String, board_id: String, item: Option<String>) -> Element {
+    let child = rsx! { BoardScreen { key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id: board_id.clone(), item } };
+    rsx! { FactoryShell { project_id, active: board_id, child } }
+}
+
+#[component]
+pub(crate) fn WorkIntake(
+    project_id: String,
+    test: Option<String>,
+    rule: Option<String>,
+    fragment: String,
+) -> Element {
+    rsx! { CustomIntake { project_id, board_id: "work".to_string(), test, rule, fragment } }
+}
+
+#[component]
+pub(crate) fn CustomIntake(
+    project_id: String,
+    board_id: String,
+    test: Option<String>,
+    rule: Option<String>,
+    fragment: String,
+) -> Element {
+    let child = rsx! {
+        intake::IntakePage {
+            project_id: project_id.clone(),
+            board_id: board_id.clone(),
+            test, rule, fragment,
+        }
+    };
+    rsx! { FactoryShell { project_id, active: board_id, child } }
+}
+
+#[component]
+pub(crate) fn BoardSettings(
+    project_id: String,
+    board_id: String,
+    phase_key: Option<String>,
+) -> Element {
+    let child = rsx! { board_settings::BoardSettingsPage { project_id: project_id.clone(), board_id: board_id.clone(), phase_key } };
+    rsx! { FactoryShell { project_id, active: board_id, child } }
+}
+
+#[component]
+pub(crate) fn CreateBoard(project_id: String) -> Element {
+    let child = rsx! { create_board::CreateBoardScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Overview(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Metrics { project_id } } }
+}
+
+#[component]
+pub(crate) fn Attention(project_id: String) -> Element {
+    let child = rsx! { attention::AttentionPage { project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
+    let child = rsx! { datasets::DatasetsPage { project_id: project_id.clone(), dataset_id } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Schedules(project_id: String) -> Element {
+    let child =
+        rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Knowledge(project_id: String) -> Element {
+    let flags = features::use_flags();
+    let child = match features::availability(&flags.read(), Feature::Knowledge) {
+        Availability::Enabled => {
+            rsx! { knowledge::KnowledgePage { key: "{project_id}", project_id: project_id.clone() } }
+        }
+        Availability::Disabled => {
+            rsx! { main { class: "knowledge", h1 { "Knowledge" } p { "Knowledge is not available in this version." } } }
+        }
+        Availability::Failed(error) => rsx! { ErrorNotice { message: error.to_string() } },
+        Availability::Loading => rsx! { p { role: "status", "Loading Factory features…" } },
+    };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn RuleDecisions(
+    project_id: String,
+    group: Option<String>,
+    fragment: String,
+) -> Element {
+    let child = rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group, fragment } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Activity(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::FactoryHome { project_id } } }
+}
+
+#[component]
+pub(crate) fn Fleet(project_id: String) -> Element {
+    let child = rsx! { fleet::FleetPage {} };
+    rsx! { FactoryShell { project_id, active: "fleet".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Metrics(project_id: String) -> Element {
+    let child =
+        rsx! { overview::OverviewScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Audit(project_id: String) -> Element {
+    let child = rsx! {
+        audit::AuditPage { key: "{project_id}", project_id: project_id.clone() }
+    };
+    rsx! { FactoryShell { project_id, active: "audit".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn WorkRules(project_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, "work", into) } }
+}
+
+#[component]
+pub(crate) fn WorkMoves(project_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, "work", into) } }
+}
+
+#[component]
+pub(crate) fn BoardRules(project_id: String, board_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, &board_id, into) } }
+}
+
+#[component]
+pub(crate) fn BoardMoves(project_id: String, board_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, &board_id, into) } }
+}
+
+#[component]
+pub(crate) fn WorkConfig(project_id: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id: "work".to_string(), phase_key: None } }
+}
+
+#[component]
+pub(crate) fn WorkConfigPhase(project_id: String, phase_key: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id: "work".to_string(), phase_key: Some(phase_key) } }
+}
+
+#[component]
+pub(crate) fn BoardConfig(project_id: String, board_id: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id, phase_key: None } }
+}
+
+#[component]
+pub(crate) fn BoardConfigPhase(project_id: String, board_id: String, phase_key: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id, phase_key: Some(phase_key) } }
+}
+
+#[component]
+pub(crate) fn SettingsSkill(project_id: String, name: String) -> Element {
+    rsx! { settings::SkillSettingsPage { project_id, name } }
+}
+
+#[component]
+pub(crate) fn WorkSkills(project_id: String) -> Element {
+    rsx! { Redirect { to: skills_route(project_id, None) } }
+}
+
+#[component]
+pub(crate) fn WorkSkill(project_id: String, name: String) -> Element {
+    rsx! { Redirect { to: skills_route(project_id, Some(name)) } }
+}
+
+#[component]
+pub(crate) fn BoardSkills(project_id: String, board_id: String) -> Element {
+    let _ = board_id;
+    rsx! { Redirect { to: skills_route(project_id, None) } }
+}
+
+#[component]
+pub(crate) fn BoardSkill(project_id: String, board_id: String, name: String) -> Element {
+    let _ = board_id;
+    rsx! { Redirect { to: skills_route(project_id, Some(name)) } }
+}
+
+#[component]
+pub(crate) fn WorkNewSkill(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "new-skill".into() } } }
+}
+
+#[component]
+pub(crate) fn BoardNewSkill(project_id: String, board_id: String) -> Element {
+    let _ = board_id;
+    rsx! { Redirect { to: Route::Settings { project_id, section: "new-skill".into() } } }
+}
+
+#[component]
+pub(crate) fn SettingsIndex(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "account".into() } } }
+}
+
+#[component]
+pub(crate) fn SettingsPersonalModels(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "models".into() } } }
+}
+
+#[component]
+pub(crate) fn SettingsFactoryMemory(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "memory".into() } } }
+}
+
+#[component]
+pub(crate) fn SettingsEnvironment(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "repositories".into() } } }
+}
+
+#[component]
+pub(crate) fn SettingsBoard(
+    project_id: String,
+    new: Option<String>,
+    board: Option<String>,
+) -> Element {
+    let to = if new.is_some() {
+        Route::CreateBoard { project_id }
+    } else {
+        config_route(project_id, board.as_deref().unwrap_or("work"), None)
+    };
+    rsx! { Redirect { to } }
+}
+
+#[component]
+pub(crate) fn FirstFactoryConnections() -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => match list.first() {
+            Some(project) => rsx! { Redirect { to: Route::Settings {
+                project_id: project.id.clone(),
+                section: "connections".into(),
+            } } },
+            None => rsx! { Redirect { to: Route::Onboarding {} } },
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
+}
+
+#[component]
+pub(crate) fn ChannelThread(thread_id: String, sessionId: Option<String>) -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => match list.first() {
+            Some(project) => rsx! { Redirect { to: Route::WorkspaceSession {
+                project_id: project.id.clone(),
+                workspace_id: "channel".into(),
+                thread_id,
+                sessionId,
+            } } },
+            None => rsx! { Redirect { to: Route::Onboarding {} } },
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
+}
+
+#[component]
+pub(crate) fn Settings(project_id: String, section: String) -> Element {
+    rsx! { settings::SettingsPage { project_id, section } }
+}
+
+#[component]
+pub(crate) fn WorkspaceSession(
+    project_id: String,
+    workspace_id: String,
+    thread_id: String,
+    sessionId: Option<String>,
+) -> Element {
+    let child = rsx! { sessions::SessionPage { key: "{project_id}/{workspace_id}/{thread_id}/{sessionId:?}", project_id: project_id.clone(), workspace_id: Some(workspace_id), session_id_override: sessionId, thread_id } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn UserSession(project_id: String, thread_id: String) -> Element {
+    let child = rsx! { sessions::SessionPage { key: "{project_id}/{thread_id}", project_id: project_id.clone(), thread_id } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn Card(project_id: String, work_item_id: String) -> Element {
+    let child = rsx! { card_page::CardPage { key: "{project_id}/{work_item_id}", project_id: project_id.clone(), work_item_id: work_item_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn NotFound(segments: Vec<String>) -> Element {
+    let path = segments.join("/");
+    rsx! {
+        ui::ErrorPage {
+            title: "Page not found".to_string(),
+            message: format!("/{path} does not match any Scarlett page."),
+            child: Some(rsx! { Link { to: Route::Home {}, "Back to Scarlett" } }),
+        }
+    }
+}
+
+#[component]
+pub(crate) fn Review(project_id: String) -> Element {
+    let catalog = use_resource({
+        let project_id = project_id.clone();
+        move || {
+            let project_id = project_id.clone();
+            async move { api::catalog(project_id).await }
+        }
+    });
+    match &*catalog.read_unchecked() {
+        None => rsx! { p { role: "status", "Opening Scarlett…" } },
+        Some(Ok(catalog)) if catalog.boards.iter().any(|board| board.id == "review") => rsx! {
+            Redirect { to: Route::CustomBoard { project_id, board_id: "review".to_string(), item: None } }
+        },
+        Some(Ok(_)) => rsx! { Redirect { to: Route::Work { project_id, item: None } } },
+        Some(Err(err)) => rsx! { ErrorNotice { message: err.to_string() } },
+    }
+}

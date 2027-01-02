@@ -77,7 +77,9 @@ impl LogView {
     }
 
     pub fn has_continuation(&self) -> bool {
-        !self.eof || self.next_offset < self.server_next_offset || self.next_offset < self.total_bytes
+        !self.eof
+            || self.next_offset < self.server_next_offset
+            || self.next_offset < self.total_bytes
     }
 }
 
@@ -132,15 +134,18 @@ pub async fn load_log_from(
 pub fn CommandLogs(project: String, api: Api, run_id: String, stage_id: String) -> Element {
     let mut revision = use_signal(|| 0u64);
     let mut start_offset = use_signal(|| 0u64);
-    let resource = use_resource(move || {
-        let api = api.clone();
-        let project = project.clone();
-        let run_id = run_id.clone();
-        let stage_id = stage_id.clone();
-        let _ = revision();
+    let refresh = revision();
+    let resource = use_resource(use_reactive!(|(
+        api,
+        project,
+        run_id,
+        stage_id,
+        refresh,
+    )| {
+        let _ = refresh;
         let start_offset = start_offset();
         async move { load_log_from(&api, &project, &run_id, &stage_id, start_offset).await }
-    });
+    }));
     let loaded = resource.read();
     rsx! {
         section { class: "s4-logs", aria_label: "Command output",
@@ -180,8 +185,7 @@ mod tests {
     #[test]
     fn truncation_continuation_starts_at_first_unrendered_byte() {
         let bytes = vec![b'x'; MAX_LOG_BYTES + 100];
-        let view = LogView::from_slice(&bytes, 50, 50 + bytes.len() as u64, 10_000, true)
-            .unwrap();
+        let view = LogView::from_slice(&bytes, 50, 50 + bytes.len() as u64, 10_000, true).unwrap();
         assert_eq!(view.next_offset, 50 + MAX_LOG_BYTES as u64);
         assert_eq!(view.server_next_offset, 50 + bytes.len() as u64);
         assert!(view.truncated);

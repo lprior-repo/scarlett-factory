@@ -1,3 +1,4 @@
+use dioxus::html::{Key, ModifiersInteraction};
 use dioxus::prelude::*;
 
 use super::client::{Api, ApiError, encode};
@@ -391,6 +392,39 @@ pub fn Steering(
     let mut text = use_signal(String::new);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    let send = std::rc::Rc::new(move || {
+        if !enabled || busy() {
+            return;
+        }
+        let message = text();
+        if let Err(problem) = super::model::valid_steering(&message) {
+            error.set(Some(problem.to_owned()));
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        let api = api.clone();
+        let project = project.clone();
+        let run_id = run_id.clone();
+        spawn(async move {
+            let result = api.steer(&project, &run_id, message.trim()).await;
+            busy.set(false);
+            match result {
+                Ok(reply) => {
+                    text.set(String::new());
+                    let message = if reply.outcome == "pending" {
+                        "Steer queued — will apply when an agent stage runs."
+                    } else {
+                        "Steer delivered."
+                    };
+                    on_sent.call(ActionResult::success("steer", message));
+                }
+                Err(failure) => error.set(Some(action_message(&failure, "steer"))),
+            }
+        });
+    });
+    let send_form = send.clone();
+    let send_key = send.clone();
     rsx! {
         section { class: "s4-steering", aria_label: "Steer running agent",
             button { r#type: "button", aria_expanded: expanded(), aria_label: if expanded() { "Collapse Steer running agent" } else { "Expand Steer running agent" }, onclick: move |_| expanded.toggle(), "Steer running agent" }
@@ -398,32 +432,27 @@ pub fn Steering(
                 form {
                     onsubmit: move |event| {
                         event.prevent_default();
-                        if !enabled { return; }
-                        let message = text();
-                        if let Err(problem) = super::model::valid_steering(&message) {
-                            error.set(Some(problem.to_owned()));
-                            return;
-                        }
-                        busy.set(true);
-                        error.set(None);
-                        let api = api.clone();
-                        let project = project.clone();
-                        let run_id = run_id.clone();
-                        spawn(async move {
-                            let result = api.steer(&project, &run_id, message.trim()).await;
-                            busy.set(false);
-                            match result {
-                                Ok(reply) => {
-                                    text.set(String::new());
-                                    let message = if reply.outcome == "pending" { "Steer queued — will apply when an agent stage runs." } else { "Steer delivered." };
-                                    on_sent.call(ActionResult::success("steer", message));
-                                }
-                                Err(failure) => error.set(Some(action_message(&failure, "steer"))),
-                            }
-                        });
+                        send_form();
                     },
                     label { r#for: "s4-steering-message", "Steering message" }
-                    textarea { id: "s4-steering-message", aria_label: "Steering message", placeholder: "Steer the agent…", maxlength: 8192, disabled: !enabled || busy(), value: "{text}", oninput: move |event| text.set(event.value()) }
+                    textarea {
+                        id: "s4-steering-message",
+                        aria_label: "Steering message",
+                        placeholder: "Steer the agent…",
+                        maxlength: 8192,
+                        disabled: !enabled || busy(),
+                        value: "{text}",
+                        oninput: move |event| text.set(event.value()),
+                        onkeydown: move |event| {
+                            if event.key() == Key::Enter
+                                && !event.modifiers().shift()
+                                && !event.is_composing()
+                            {
+                                event.prevent_default();
+                                send_key();
+                            }
+                        },
+                    }
                     button { r#type: "submit", disabled: !enabled || busy(), if busy() { "Sending…" } else { "Send" } }
                     p { "Press Enter to send. Press Shift+Enter for a new line." }
                 }

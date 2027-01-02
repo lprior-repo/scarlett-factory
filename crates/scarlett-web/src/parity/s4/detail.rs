@@ -26,13 +26,16 @@ pub fn RunDetailScreen(
     let request_api = api.clone();
     let request_project = project.clone();
     let request_run_id = run_id.clone();
-    let resource = use_resource(move || {
-        let api = request_api.clone();
-        let project = request_project.clone();
-        let run_id = request_run_id.clone();
-        let _ = revision();
-        async move { api.run(&project, &run_id).await }
-    });
+    let refresh = revision();
+    let resource = use_resource(use_reactive!(|(
+        request_api,
+        request_project,
+        request_run_id,
+        refresh,
+    )| {
+        let _ = refresh;
+        async move { request_api.run(&request_project, &request_run_id).await }
+    }));
     let mut notice = use_signal(|| None::<ActionResult>);
     let mut confirm_delete = use_signal(|| false);
     let loaded = resource.read();
@@ -64,7 +67,6 @@ pub fn RunDetailScreen(
                             let result = perform_action(&api, &project, &id, &action).await;
                             match result {
                                 Ok(ActionOutcome::Refresh(message)) => notice.set(Some(ActionResult::success(&action, message))),
-                                Ok(ActionOutcome::Replace(run)) => notice.set(Some(ActionResult::success(&action, format!("Run updated: {}", run.title)))),
                                 Ok(ActionOutcome::Navigate(path, message)) => {
                                     if navigate_local(&path) {
                                         notice.set(Some(ActionResult::success(&action, message)));
@@ -150,7 +152,9 @@ fn RunTabContent(
         }
         RunTab::Usage => rsx! { UsageScreen { project, api, run_id: run.id } },
         RunTab::PreviewChanges => rsx! { ChangesScreen { project, api, run_id: run.id } },
-        RunTab::PreviewTimeline => rsx! { TimelineScreen { project, api, run_id: run.id.clone(), run } },
+        RunTab::PreviewTimeline => {
+            rsx! { TimelineScreen { project, api, run_id: run.id.clone(), run } }
+        }
     }
 }
 
@@ -165,13 +169,16 @@ pub fn GraphScreen(
     let request_api = api.clone();
     let request_project = project.clone();
     let request_run_id = run_id.clone();
-    let resource = use_resource(move || {
-        let api = request_api.clone();
-        let project = request_project.clone();
-        let run_id = request_run_id.clone();
-        let _ = revision();
-        async move { api.stages(&project, &run_id).await }
-    });
+    let refresh = revision();
+    let resource = use_resource(use_reactive!(|(
+        request_api,
+        request_project,
+        request_run_id,
+        refresh,
+    )| {
+        let _ = refresh;
+        async move { request_api.stages(&request_project, &request_run_id).await }
+    }));
     let mut direction = use_signal(|| Direction::LeftRight);
     let mut scale = use_signal(|| 100u16);
     let loaded = resource.read();
@@ -280,17 +287,24 @@ pub fn StagesScreen(
     let request_api = api.clone();
     let request_project = project.clone();
     let request_run_id = run_id.clone();
-    let resource = use_resource(move || {
-        let api = request_api.clone();
-        let project = request_project.clone();
-        let run_id = request_run_id.clone();
-        let _ = revision();
+    let refresh = revision();
+    let resource = use_resource(use_reactive!(|(
+        request_api,
+        request_project,
+        request_run_id,
+        refresh,
+    )| {
+        let _ = refresh;
         async move {
-            let stages = api.stages(&project, &run_id).await?;
-            let questions = api.questions(&project, &run_id).await?;
+            let stages = request_api
+                .stages(&request_project, &request_run_id)
+                .await?;
+            let questions = request_api
+                .questions(&request_project, &request_run_id)
+                .await?;
             Ok::<_, ApiError>((stages, questions))
         }
-    });
+    }));
     let loaded = resource.read();
     rsx! {
         section { class: "s4-stages-screen",
@@ -331,33 +345,47 @@ pub fn StageActivity(
     let request_api = api.clone();
     let request_project = project.clone();
     let request_run_id = run_id.clone();
-    let events = use_resource(move || {
-        let api = request_api.clone();
-        let project = request_project.clone();
-        let run_id = request_run_id.clone();
-        let _ = revision();
+    let refresh = revision();
+    let events = use_resource(use_reactive!(|(
+        request_api,
+        request_project,
+        request_run_id,
+        refresh,
+    )| {
+        let _ = refresh;
         let _ = tab();
-        async move { api.events(&project, &run_id, None, 100).await }
-    });
+        async move {
+            request_api
+                .events(&request_project, &request_run_id, None, 100)
+                .await
+        }
+    }));
     let context_api = api.clone();
     let context_project = project.clone();
     let context_run_id = run_id.clone();
     let context_stage_id = stage.id.clone();
     let context_agent = stage.agent();
-    let context = use_resource(move || {
-        let api = context_api.clone();
-        let project = context_project.clone();
-        let run_id = context_run_id.clone();
-        let stage_id = context_stage_id.clone();
-        let _ = revision();
+    let context = use_resource(use_reactive!(|(
+        context_api,
+        context_project,
+        context_run_id,
+        context_stage_id,
+        context_agent,
+        refresh,
+    )| {
+        let _ = refresh;
         async move {
             if context_agent {
-                Some(api.context_window(&project, &run_id, &stage_id).await)
+                Some(
+                    context_api
+                        .context_window(&context_project, &context_run_id, &context_stage_id)
+                        .await,
+                )
             } else {
                 None
             }
         }
-    });
+    }));
     rsx! {
         article { class: "s4-stage-activity", aria_label: "Stage activity",
             h2 { "{stage.label()}" }
@@ -430,7 +458,10 @@ pub fn StageEvents(
 }
 
 #[component]
-fn StageEventSummary(events: Option<Result<EventPage, ApiError>>, on_retry: EventHandler<()>) -> Element {
+fn StageEventSummary(
+    events: Option<Result<EventPage, ApiError>>,
+    on_retry: EventHandler<()>,
+) -> Element {
     match events {
         Some(Ok(page)) if !page.data.is_empty() => rsx! {
             p { class: "s4-event-count", "{page.data.len()} recent run events" }
@@ -525,13 +556,11 @@ mod tests {
 #[component]
 pub fn UsageScreen(project: String, api: Api, run_id: String) -> Element {
     let mut revision = use_signal(|| 0u64);
-    let resource = use_resource(move || {
-        let api = api.clone();
-        let project = project.clone();
-        let run_id = run_id.clone();
-        let _ = revision();
+    let refresh = revision();
+    let resource = use_resource(use_reactive!(|(api, project, run_id, refresh)| {
+        let _ = refresh;
         async move { api.usage(&project, &run_id).await }
-    });
+    }));
     rsx! {
         match &*resource.read() {
             None => rsx! { Loading { label: "Loading usage…" } },
@@ -544,13 +573,11 @@ pub fn UsageScreen(project: String, api: Api, run_id: String) -> Element {
 #[component]
 pub fn ChangesScreen(project: String, api: Api, run_id: String) -> Element {
     let mut revision = use_signal(|| 0u64);
-    let resource = use_resource(move || {
-        let api = api.clone();
-        let project = project.clone();
-        let run_id = run_id.clone();
-        let _ = revision();
+    let refresh = revision();
+    let resource = use_resource(use_reactive!(|(api, project, run_id, refresh)| {
+        let _ = refresh;
         async move { api.files(&project, &run_id).await }
-    });
+    }));
     rsx! {
         section { class: "s4-changes",
             h2 { "Changes" }
@@ -589,13 +616,11 @@ pub fn ChangesScreen(project: String, api: Api, run_id: String) -> Element {
 #[component]
 pub fn TimelineScreen(project: String, api: Api, run_id: String, run: Run) -> Element {
     let mut revision = use_signal(|| 0u64);
-    let resource = use_resource(move || {
-        let api = api.clone();
-        let project = project.clone();
-        let run_id = run_id.clone();
-        let _ = revision();
+    let refresh = revision();
+    let resource = use_resource(use_reactive!(|(api, project, run_id, refresh)| {
+        let _ = refresh;
         async move { api.stages(&project, &run_id).await }
-    });
+    }));
     rsx! {
         section { class: "s4-timeline", aria_label: "Run timeline",
             h2 { "Timeline" }
@@ -634,7 +659,6 @@ fn data_url(value: &str) -> String {
 
 enum ActionOutcome {
     Refresh(String),
-    Replace(Run),
     Navigate(String, String),
     Deleted,
 }
@@ -686,6 +710,6 @@ async fn perform_action(
             let path = api.preview(project, id, 3000, 3600).await?;
             Ok(ActionOutcome::Navigate(path, "Preview opened.".to_owned()))
         }
-        _ => Ok(ActionOutcome::Refresh("Run updated.".to_owned())),
+        _ => Err(ApiError::http(400, "This run action is not supported.")),
     }
 }

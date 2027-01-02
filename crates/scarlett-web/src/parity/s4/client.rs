@@ -628,7 +628,11 @@ impl Transport for HttpTransport {
         &'a self,
         _request: RequestSpec,
     ) -> BoxFuture<'a, Result<ResponseSpec, ApiError>> {
-        Box::pin(async { Err(ApiError::transport("HTTP transport requires a browser target.")) })
+        Box::pin(async {
+            Err(ApiError::transport(
+                "HTTP transport requires a browser target.",
+            ))
+        })
     }
 }
 
@@ -697,8 +701,7 @@ mod tests {
             r#"{"data":[],"meta":{"has_more":false},"event_contract_version":6}"#,
         ))]);
         let api = Api::new_mounted_for_tests(transport.clone());
-        let page = futures::executor::block_on(api.events("project", "run", Some(41), 50))
-            .unwrap();
+        let page = futures::executor::block_on(api.events("project", "run", Some(41), 50)).unwrap();
         assert_eq!(page.event_contract_version, 6);
         let requests = transport.requests.borrow();
         assert_eq!(requests[0].url, "/api/v1/runs/run/events?limit=50&after=41");

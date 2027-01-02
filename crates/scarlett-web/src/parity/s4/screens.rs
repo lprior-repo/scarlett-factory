@@ -44,13 +44,16 @@ fn PairScreen(project: String, run_id: String, api: super::client::Api) -> Eleme
     let mut revision = use_signal(|| 0u64);
     let request_project = project.clone();
     let request_run_id = run_id.clone();
-    let resource = use_resource(move || {
-        let api = api.clone();
-        let project = request_project.clone();
-        let run_id = request_run_id.clone();
-        let _ = revision();
-        async move { api.run(&project, &run_id).await }
-    });
+    let refresh = revision();
+    let resource = use_resource(use_reactive!(|(
+        api,
+        request_project,
+        request_run_id,
+        refresh,
+    )| {
+        let _ = refresh;
+        async move { api.run(&request_project, &request_run_id).await }
+    }));
     rsx! {
         main { class: "s4-pair",
             a { href: "{runs_path(&project)}", "All runs" }

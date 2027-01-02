@@ -25,13 +25,12 @@ pub fn RunsListScreen(
     });
     let mut revision = use_signal(|| 0u64);
     let request_project = project.clone();
-    let resource = use_resource(move || {
-        let api = api.clone();
-        let project = request_project.clone();
+    let refresh = revision();
+    let resource = use_resource(use_reactive!(|(api, request_project, refresh)| {
+        let _ = refresh;
         let query = query();
-        let _ = revision();
-        async move { api.list_runs(&project, &query).await }
-    });
+        async move { api.list_runs(&request_project, &query).await }
+    }));
     let mut search = use_signal(String::new);
     let mut phase = use_signal(|| None::<Phase>);
     let mut grouped = use_signal(|| mode == ListMode::Preview);

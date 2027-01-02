@@ -161,23 +161,23 @@ fn native_svg_inner(
     }
     for (index, node) in graph.nodes.iter().enumerate() {
         let (x, y) = point(index)?;
-        let stage = stages
-            .iter()
-            .find(|stage| stage.node_id == node.name || stage.name == node.name);
+        let stage = stages.iter().find(|stage| {
+            (!stage.node_id.is_empty() && stage.node_id == node.name) || stage.name == node.name
+        });
         let label = stage.map_or_else(|| node.name.clone(), Stage::label);
         let status = stage.map_or("Pending", |stage| stage_status(&stage.status));
-        let stage_id = stage.map_or_else(|| node.name.clone(), |stage| stage.id.clone());
-        if let Some(base) = link_base {
-            write!(
-                svg,
-                "<a href=\"{}/{}\">",
-                xml(base),
-                super::client::encode(&stage_id)
+        let link = link_base.map(|base| {
+            stage.map_or_else(
+                || format!("{base}/{}", super::client::encode(&node.name)),
+                |stage| format!("{base}/{}", super::client::encode(&stage.id)),
             )
-            .map_err(|_| GraphError("Could not write SVG."))?;
+        });
+        if let Some(href) = &link {
+            write!(svg, "<a href=\"{}\">", xml(href))
+                .map_err(|_| GraphError("Could not write SVG."))?;
         }
-        write!(svg, "<g class=\"s4-node\" id=\"s4-node-{}\" data-stage=\"{}\" tabindex=\"0\" role=\"link\" aria-label=\"{} — {}\"><title>{}</title><rect x=\"{x}\" y=\"{y}\" width=\"{node_width}\" height=\"{node_height}\" rx=\"8\"/><text x=\"{}\" y=\"{}\">{}</text><text class=\"s4-status\" x=\"{}\" y=\"{}\">{}</text></g>", xml(&ids[index]), xml(&stage_id), xml(&label), status, xml(&label), x + 12, y + 26, xml(&label), x + 12, y + 48, status).map_err(|_| GraphError("Could not write SVG."))?;
-        if link_base.is_some() {
+        write!(svg, "<g class=\"s4-node\" id=\"s4-node-{}\" data-stage=\"{}\" tabindex=\"0\" role=\"link\" aria-label=\"{} — {}\"><title>{}</title><rect x=\"{x}\" y=\"{y}\" width=\"{node_width}\" height=\"{node_height}\" rx=\"8\"/><text x=\"{}\" y=\"{}\">{}</text><text class=\"s4-status\" x=\"{}\" y=\"{}\">{}</text></g>", xml(&ids[index]), xml(stage.map_or(node.name.as_str(), |stage| stage.id.as_str())), xml(&label), status, xml(&label), x + 12, y + 26, xml(&label), x + 12, y + 48, status).map_err(|_| GraphError("Could not write SVG."))?;
+        if link.is_some() {
             svg.push_str("</a>");
         }
     }

@@ -318,11 +318,7 @@ impl RunEvent {
     pub fn display_time(&self) -> String {
         chrono::DateTime::from_timestamp_millis(self.recorded_at).map_or_else(
             || self.recorded_at.to_string(),
-            |timestamp| {
-                timestamp
-                    .format("%Y-%m-%d %H:%M:%S%.3f UTC")
-                    .to_string()
-            },
+            |timestamp| timestamp.format("%Y-%m-%d %H:%M:%S%.3f UTC").to_string(),
         )
     }
 }
@@ -716,7 +712,9 @@ pub fn now_millis() -> i64 {
 pub fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis().min(i64::MAX as u128) as i64)
+        .map_or(0, |elapsed| {
+            elapsed.as_millis().min(i64::MAX as u128) as i64
+        })
 }
 
 pub fn run_duration_at(run: &Run, now_ms: i64) -> Option<u64> {
@@ -724,7 +722,11 @@ pub fn run_duration_at(run: &Run, now_ms: i64) -> Option<u64> {
         if let Some(timing) = &run.timing {
             return Some(timing.wall_time_ms);
         }
-        let start = run.timestamps.started_at.as_deref().and_then(timestamp_millis)?;
+        let start = run
+            .timestamps
+            .started_at
+            .as_deref()
+            .and_then(timestamp_millis)?;
         let end = run
             .timestamps
             .completed_at
@@ -733,7 +735,11 @@ pub fn run_duration_at(run: &Run, now_ms: i64) -> Option<u64> {
             .and_then(timestamp_millis)?;
         return Some(end.saturating_sub(start).max(0) as u64);
     }
-    let start = run.timestamps.started_at.as_deref().and_then(timestamp_millis)?;
+    let start = run
+        .timestamps
+        .started_at
+        .as_deref()
+        .and_then(timestamp_millis)?;
     Some(now_ms.saturating_sub(start).max(0) as u64)
 }
 
@@ -893,8 +899,14 @@ mod tests {
 
     #[test]
     fn duration_uses_completion_for_terminal_and_now_for_in_flight() {
-        assert_eq!(run_duration_at(&run("failed", true), 9_000_000), Some(60_000));
-        assert_eq!(run_duration_at(&run("running", false), 90_000), Some(90_000));
+        assert_eq!(
+            run_duration_at(&run("failed", true), 9_000_000),
+            Some(60_000)
+        );
+        assert_eq!(
+            run_duration_at(&run("running", false), 90_000),
+            Some(90_000)
+        );
         let mut timed = run("dead", true);
         timed.timing = Some(Timing {
             wall_time_ms: 1234,
