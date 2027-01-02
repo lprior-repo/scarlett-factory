@@ -378,8 +378,9 @@ mod registry_tests {
     use tower::ServiceExt;
 
     use super::{
-        DecodedPath, Family, OPERATIONS, Operation, State, dispatch, find, find_decoded, find_in,
-        matching, outside_api_dispatch, path_matches, sample_path, typed501_router_for,
+        DecodedPath, Family, MatchRules, OPERATIONS, Operation, RouteIndex, State,
+        compare_specificity, dispatch, find, find_decoded, find_in, matching,
+        outside_api_dispatch, path_matches, sample_path, typed501_router_for,
     };
 
     #[test]
@@ -704,6 +705,84 @@ mod registry_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn indexed_lookup_matches_the_linear_registry_on_conflicts_and_methods() {
+        let operations = [
+            operation("GET", "/api/items/:id", State::Legacy),
+            operation("GET", "/api/items/special", State::Legacy),
+            operation("GET", "/api/items/*", State::Legacy),
+            operation("GET", "/api/items/:id/detail", State::Legacy),
+            operation("GET", "/api/items/{identifier}", State::Typed501),
+            operation("POST", "/api/items/:id", State::Typed501),
+            operation("ALL", "/api/fallback", State::Typed501),
+            operation("ALL", "/api/items/:id", State::ExistingSurface),
+        ];
+        let index = RouteIndex::new(&operations, MatchRules::Parity, compare_specificity);
+        let paths = [
+            "/api/items/special",
+            "/api/items/value",
+            "/api/items/special/detail",
+            "/api/items/value/detail",
+            "/api/items/value/deeper",
+            "/api/items/special/deeper",
+            "/api/items/",
+            "/api/items",
+            "/api/items/value/",
+            "/api/items/a%2Fb",
+            "/api/items/a%20b",
+            "/api/items/special%2Fdetail",
+            "/api/items/a%2Fb/detail",
+            "/api/items/a%zz",
+            "/api/items/a%2",
+            "/api/items/a%",
+            "/api/fallback",
+            "/api/fallback/deeper",
+            "/api/absent",
+        ];
+        for method in [
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ] {
+            for path in paths {
+                let indexed = DecodedPath::new(path.to_owned())
+                    .segments()
+                    .and_then(|segments| index.find(&method, segments))
+                    .map(|operation| (operation.path, operation.state));
+                let linear = find_in(&method, path, &operations)
+                    .map(|operation| (operation.path, operation.state));
+                assert_eq!(indexed, linear, "{method} {path}");
+            }
+        }
+        let get = |path: &str| {
+            let operation = DecodedPath::new(path.to_owned())
+                .segments()
+                .and_then(|segments| index.find(&Method::GET, segments));
+            operation.map(|operation| operation.path)
+        };
+        assert_eq!(get("/api/items/special"), Some("/api/items/special"));
+        assert_eq!(get("/api/items/value"), Some("/api/items/:id"));
+        assert_eq!(get("/api/items/value/deeper"), Some("/api/items/*"));
+        assert_eq!(get("/api/items/a%2Fb"), Some("/api/items/:id"));
+        assert_eq!(get("/api/items/a%2Fb/detail"), Some("/api/items/:id/detail"));
+        assert_eq!(get("/api/items/a%zz"), None);
+        let head = DecodedPath::new("/api/items/special".to_owned())
+            .segments()
+            .and_then(|segments| index.find(&Method::HEAD, segments));
+        assert_eq!(head.map(|operation| operation.path), Some("/api/items/special"));
+        let post = DecodedPath::new("/api/items/special".to_owned())
+            .segments()
+            .and_then(|segments| index.find(&Method::POST, segments));
+        assert_eq!(post.map(|operation| operation.path), Some("/api/items/:id"));
+        let put = DecodedPath::new("/api/items/value".to_owned())
+            .segments()
+            .and_then(|segments| index.find(&Method::PUT, segments));
+        assert!(put.is_none());
     }
 
     #[test]
