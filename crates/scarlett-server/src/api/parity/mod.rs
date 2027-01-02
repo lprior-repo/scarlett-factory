@@ -41,6 +41,16 @@ pub async fn authorize_request(
     Ok((principal, scope))
 }
 
+pub async fn authorize_websocket_request(
+    pool: &sqlx::PgPool,
+    request: &Request,
+) -> Result<(ApiPrincipal, ProjectScope), ApiError> {
+    let principal = ApiPrincipal::resolve(pool, request, jiff::Timestamp::now()).await?;
+    let scope = ProjectScope::from_websocket_headers(pool, &principal, request.headers()).await?;
+    principal.confine_worker_dispatch(request.method(), request.uri().path())?;
+    Ok((principal, scope))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Family {
     Fabro,

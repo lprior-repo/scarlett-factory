@@ -49,7 +49,7 @@ fn failure(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
 fn require_project_scope(request: &Request, project: &str) -> Result<(), Response> {
     let Some(scope) = request
         .extensions()
-        .get::<crate::api::parity::ProjectScope>()
+        .get::<crate::units::parity::ProjectScope>()
     else {
         return Ok(());
     };
@@ -330,7 +330,7 @@ mod tests {
     #[test]
     fn scope_rejects_a_project_outside_the_authenticated_scope() -> Result<(), axum::http::Error> {
         let mut request = request(Some("http://localhost:4111"), "")?;
-        request.extensions_mut().insert(crate::api::parity::ProjectScope::new(
+        request.extensions_mut().insert(crate::units::parity::ProjectScope::new(
             "local",
             Uuid::from_u128(2),
         ));
@@ -340,7 +340,7 @@ mod tests {
             "00000000-0000-0000-0000-000000000001",
         );
         assert!(matches!(response, Err(response) if response.status() == StatusCode::NOT_FOUND));
-        request.extensions_mut().insert(crate::api::parity::ProjectScope::new(
+        request.extensions_mut().insert(crate::units::parity::ProjectScope::new(
             "local",
             Uuid::from_u128(1),
         ));
