@@ -126,9 +126,11 @@ pub(in super::super) async fn experiments(
         (Method::GET, []) => list_experiments(pool, scope, headers, query, None).await,
         (Method::GET, ["review-summary"]) => review_summary(pool, scope, headers).await,
         (Method::GET, [id]) => get_any_experiment(pool, scope, headers, id, query).await,
-        (Method::DELETE, [_]) if !query_in_scope(query, scope) => {
-            native_json(StatusCode::OK, json!({"success":true}), headers)
-        }
+        (Method::DELETE, [_]) if !query_in_scope(query, scope) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Experiment not found"}),
+            headers,
+        ),
         (Method::DELETE, [id]) => delete_experiment(pool, scope, headers, None, id).await,
         _ => native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers),
     }

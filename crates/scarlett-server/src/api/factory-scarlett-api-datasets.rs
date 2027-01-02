@@ -569,6 +569,24 @@ async fn lock_dataset(
     )
 }
 
+async fn lock_dataset_scoped(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    dataset_id: &str,
+    scope: &StoredScope,
+) -> sqlx::Result<bool> {
+    Ok(
+        sqlx::query_scalar::<_, i32>(
+            "SELECT 1 FROM scarlett_datasets WHERE id=$1 AND \"organizationId\"=$2 AND \"projectId\"=$3 FOR UPDATE",
+        )
+        .bind(dataset_id)
+        .bind(&scope.org_id())
+        .bind(&scope.project_key())
+        .fetch_optional(&mut **transaction)
+        .await?
+        .is_some(),
+    )
+}
+
 fn validation_issue(value: &Value, field: &str, expected: &str) -> Option<Value> {
     let item = value.get(field);
     let valid = match expected {

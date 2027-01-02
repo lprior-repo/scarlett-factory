@@ -1189,3 +1189,103 @@ async fn foreign_dataset_reads_and_patch_match_missing_and_preserve_data()
     assert_eq!(body["name"], json!("original"));
     Ok(())
 }
+
+#[tokio::test]
+async fn foreign_item_and_global_experiment_deletes_match_missing_and_preserve_data()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('foreign-ds','original',0,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_dataset_items(id,\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",input,\"createdAt\",\"updatedAt\") VALUES('foreign-item','foreign-ds',1,'local',$1,'{\"q\":1}',now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('foreign-exp','foreign-exp','completed',1,1,0,0,'foreign-ds',1,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    for (method, uri, body) in [
+        (Method::GET, "/api/datasets/foreign-ds/items", Value::Null),
+        (
+            Method::GET,
+            "/api/datasets/foreign-ds/items/foreign-item",
+            Value::Null,
+        ),
+        (
+            Method::DELETE,
+            "/api/datasets/foreign-ds/items/foreign-item",
+            Value::Null,
+        ),
+        (
+            Method::DELETE,
+            "/api/datasets/foreign-ds/items/foreign-item/purge",
+            Value::Null,
+        ),
+        (
+            Method::DELETE,
+            "/api/datasets/foreign-ds/items/batch",
+            json!({"itemIds":["foreign-item"]}),
+        ),
+        (
+            Method::GET,
+            "/api/datasets/foreign-ds/items/foreign-item/history",
+            Value::Null,
+        ),
+        (
+            Method::GET,
+            "/api/datasets/foreign-ds/versions",
+            Value::Null,
+        ),
+        (Method::GET, "/api/experiments/foreign-exp", Value::Null),
+        (Method::DELETE, "/api/experiments/foreign-exp", Value::Null),
+        (
+            Method::DELETE,
+            "/api/experiments/foreign-exp?organizationId=other",
+            Value::Null,
+        ),
+        (Method::DELETE, "/api/datasets/foreign-ds", Value::Null),
+    ] {
+        let foreign =
+            request_project(&router, method.clone(), uri, body.clone(), PROJECT_ID).await?;
+        let missing_uri = uri
+            .replace("foreign-ds", "missing-ds")
+            .replace("foreign-item", "missing-item")
+            .replace("foreign-exp", "missing-exp");
+        let missing =
+            request_project(&router, method.clone(), &missing_uri, body, PROJECT_ID).await?;
+        assert_eq!(foreign.0, StatusCode::NOT_FOUND, "{method} {uri}");
+        assert_eq!(missing.0, StatusCode::NOT_FOUND, "{method} {missing_uri}");
+        assert_eq!(
+            foreign.1["error"].as_str().map(str::to_owned),
+            missing.1["error"]
+                .as_str()
+                .map(|error| error.replace("missing", "foreign")),
+            "{method} {uri}"
+        );
+    }
+    let items: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_dataset_items WHERE id='foreign-item'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(items, 1);
+    let experiments: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_experiments WHERE id='foreign-exp'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(experiments, 1);
+    let datasets: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_datasets WHERE id='foreign-ds'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(datasets, 1);
+    let input: Value = sqlx::query_scalar(
+        "SELECT input FROM scarlett_dataset_items WHERE id='foreign-item' AND \"datasetVersion\"=1",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(input, json!({"q":1}));
+    Ok(())
+}

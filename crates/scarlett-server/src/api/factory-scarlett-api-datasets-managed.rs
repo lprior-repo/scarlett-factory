@@ -492,7 +492,7 @@ pub(super) async fn create_experiment(
         );
     };
     let started_at = Utc::now();
-    let inserted = sqlx::query_scalar::<_, String>(r#"INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,"experimentSetId","comparisonId","variantId","trialIndex","datasetId","datasetVersion","targetType","targetId","scorerIds",status,"totalItems","succeededCount","failedCount","skippedCount","startedAt","startedAtZ","organizationId","projectId","createdAt","createdAtZ","updatedAt","updatedAtZ") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$16,$17,NULL,'running',$12,0,0,0,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$13,$14,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC') RETURNING id"#)
+    let inserted = sqlx::query_scalar::<_, String>(r#"INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,"experimentSetId","comparisonId","variantId","trialIndex","datasetId","datasetVersion","targetType","targetId","scorerIds",status,"totalItems","succeededCount","failedCount","skippedCount","startedAt","startedAtZ","organizationId","projectId","createdAt","createdAtZ","updatedAt","updatedAtZ","requestContext") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$16,$17,NULL,'running',$12,0,0,0,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$13,$14,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$18::jsonb) RETURNING id"#)
         .bind(request_value.get("id").and_then(Value::as_str))
         .bind(request_value.get("name").and_then(Value::as_str))
         .bind(request_value.get("description").and_then(Value::as_str))
@@ -504,6 +504,7 @@ pub(super) async fn create_experiment(
         .bind(request_value.pointer("/grouping/trialIndex").and_then(Value::as_i64).and_then(|value| i32::try_from(value).ok()))
         .bind(dataset_id).bind(version).bind(total_items).bind(&scope.org_id()).bind(&scope.project_key()).bind(started_at)
         .bind(target_type).bind(target_id)
+        .bind(request_value.get("requestContext").filter(|value| value.is_object()).map(Json))
         .fetch_one(&mut *transaction).await;
     if inserted.is_err() {
         transaction.rollback().await.ok();

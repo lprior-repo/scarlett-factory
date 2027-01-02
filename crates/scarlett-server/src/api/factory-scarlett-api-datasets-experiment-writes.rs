@@ -57,7 +57,7 @@ pub(in super::super) async fn update_experiment(
     }
     let updated = async {
         let mut transaction = pool.begin().await?;
-        if !lock_dataset(&mut transaction, dataset_id).await? {
+        if !lock_dataset_scoped(&mut transaction, dataset_id, scope).await? {
             transaction.rollback().await?;
             return Ok::<_, sqlx::Error>(None);
         }
@@ -129,7 +129,7 @@ async fn lock_experiment_for_delete(
     let owner = sqlx::query_scalar::<_, Option<String>>(
         r#"SELECT "datasetId" FROM scarlett_experiments
            WHERE id=$1 AND "organizationId"=$2 AND "projectId"=$3
-             AND ($4::text IS NULL OR "datasetId"=$4)"#,
+             AND ($4::text IS NULL OR "datasetId"=$4) FOR UPDATE"#,
     )
     .bind(experiment_id)
     .bind(&scope.org_id())
@@ -141,16 +141,9 @@ async fn lock_experiment_for_delete(
         return Ok(DeleteTarget::Missing);
     };
     if let Some(owner) = owner.as_deref() {
-        lock_dataset(transaction, owner).await?;
-    }
-    let locked = sqlx::query_scalar::<_, String>(
-        "SELECT id FROM scarlett_experiments WHERE id=$1 FOR UPDATE",
-    )
-    .bind(experiment_id)
-    .fetch_optional(&mut **transaction)
-    .await?;
-    if locked.is_none() {
-        return Ok(DeleteTarget::Missing);
+        if !lock_dataset_scoped(transaction, owner, scope).await? {
+            return Ok(DeleteTarget::Missing);
+        }
     }
     let managed = sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS(SELECT 1 FROM scarlett_dataset_run_jobs WHERE "experimentId"=$1)"#,
@@ -261,7 +254,7 @@ pub(in super::super) async fn submit_result(
         .unwrap_or_default();
     let outcome = async {
         let mut transaction = pool.begin().await?;
-        if !lock_dataset(&mut transaction, dataset_id).await? {
+        if !lock_dataset_scoped(&mut transaction, dataset_id, scope).await? {
             return Ok::<Response, sqlx::Error>(native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":"Dataset not found"}),
@@ -487,7 +480,7 @@ pub(in super::super) async fn finalize_experiment(
 ) -> Response {
     let finalized = async {
         let mut transaction = pool.begin().await?;
-        if !lock_dataset(&mut transaction, dataset_id).await? {
+        if !lock_dataset_scoped(&mut transaction, dataset_id, scope).await? {
             transaction.rollback().await?;
             return Ok::<_, sqlx::Error>(Some(native_json(StatusCode::NOT_FOUND, json!({"error":"Dataset not found"}), headers)));
         }

@@ -19,7 +19,7 @@ use input::{create_experiment_version, missing_scorer_ids, target_exists};
 use targeted_scoring::ScoringRuntime;
 
 const SETTLED_RESULT_ECHO_ROW_LIMIT: i64 = 512;
-const EXPERIMENT_JSON_PROJECTION: &str = "jsonb_build_object('id',e.id,'datasetId',e.\"datasetId\",'datasetVersion',e.\"datasetVersion\",'agentVersion',e.\"agentVersion\",'targetType',e.\"targetType\",'targetId',e.\"targetId\",'scorerIds',e.\"scorerIds\",'scorerVersions',e.\"scorerVersions\",'provenance',e.provenance,'runnerAttestation',e.\"runnerAttestation\",'experimentSetId',e.\"experimentSetId\",'comparisonId',e.\"comparisonId\",'variantId',e.\"variantId\",'trialIndex',e.\"trialIndex\",'status',e.status,'totalItems',e.\"totalItems\",'succeededCount',e.\"succeededCount\",'failedCount',e.\"failedCount\",'skippedCount',e.\"skippedCount\",'startedAt',e.\"startedAt\",'completedAt',e.\"completedAt\",'createdAt',e.\"createdAt\",'updatedAt',e.\"updatedAt\") || CASE WHEN e.name IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('name',e.name) END || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END";
+const EXPERIMENT_JSON_PROJECTION: &str = "jsonb_build_object('id',e.id,'datasetId',e.\"datasetId\",'datasetVersion',e.\"datasetVersion\",'agentVersion',e.\"agentVersion\",'targetType',e.\"targetType\",'targetId',e.\"targetId\",'scorerIds',e.\"scorerIds\",'scorerVersions',e.\"scorerVersions\",'provenance',e.provenance,'runnerAttestation',e.\"runnerAttestation\",'experimentSetId',e.\"experimentSetId\",'comparisonId',e.\"comparisonId\",'variantId',e.\"variantId\",'trialIndex',e.\"trialIndex\",'status',e.status,'totalItems',e.\"totalItems\",'succeededCount',e.\"succeededCount\",'failedCount',e.\"failedCount\",'skippedCount',e.\"skippedCount\",'startedAt',e.\"startedAt\",'completedAt',e.\"completedAt\",'createdAt',e.\"createdAt\",'updatedAt',e.\"updatedAt\") || CASE WHEN e.name IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('name',e.name) END || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END || CASE WHEN e.\"requestContext\" IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('requestContext',e.\"requestContext\") END";
 
 async fn explicit_id_result_echo(
     pool: &PgPool,
@@ -548,7 +548,7 @@ pub(super) async fn create_experiment(
     let (locked_version, locked_organization_id, locked_project_id) = pin;
     let version = requested_version.map_or(locked_version, |version| version);
     let result = sqlx::query_as::<_, (String, Option<String>)>(
-        "INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,\"experimentSetId\",\"comparisonId\",\"variantId\",\"trialIndex\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"scorerIds\",status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"startedAt\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\",\"scorerVersions\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::integer,$10,$11::integer,$12,$13,$14::jsonb,'pending',$15::integer,0,0,0,NULL,$16,$17,now(),now(),$18) RETURNING id,to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
+        "INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,\"experimentSetId\",\"comparisonId\",\"variantId\",\"trialIndex\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"scorerIds\",status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"startedAt\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\",\"scorerVersions\",\"requestContext\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::integer,$10,$11::integer,$12,$13,$14::jsonb,'pending',$15::integer,0,0,0,NULL,$16,$17,now(),now(),$18,$19::jsonb) RETURNING id,to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
     .bind(id)
     .bind(value.get("name").and_then(Value::as_str))
@@ -568,6 +568,7 @@ pub(super) async fn create_experiment(
     .bind(&scope.org_id())
     .bind(&scope.project_key())
     .bind((!pins.is_empty()).then_some(Json(pins)))
+    .bind(value.get("requestContext").filter(|value| value.is_object()).map(Json))
     .fetch_one(&mut *transaction)
     .await;
     match result {
