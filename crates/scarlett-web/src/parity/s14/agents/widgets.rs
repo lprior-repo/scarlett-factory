@@ -148,10 +148,20 @@ pub(super) fn Switch(label: String, checked: bool, on_change: EventHandler<bool>
 }
 
 #[component]
-pub(super) fn Search(label: &'static str, value: Signal<String>) -> Element {
+pub(super) fn Search(
+    label: &'static str,
+    value: Signal<String>,
+    on_change: Option<EventHandler<String>>,
+) -> Element {
     rsx! {
         input { r#type: "search", class: "cms-search", aria_label: label, placeholder: label, value: "{value}",
-            oninput: move |event| value.set(event.value()),
+            oninput: move |event| {
+                let next = event.value();
+                value.set(next.clone());
+                if let Some(on_change) = on_change {
+                    on_change.call(next);
+                }
+            },
         }
     }
 }

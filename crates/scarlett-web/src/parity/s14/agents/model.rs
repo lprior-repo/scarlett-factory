@@ -485,6 +485,7 @@ impl Draft {
 
     pub(crate) fn create_body(&self) -> Value {
         let mut body = self.shared_body();
+        body.insert("autoPublish".into(), Value::Bool(false));
         if let Some(memory) = self.memory.write(true) {
             body.insert("memory".into(), memory);
         }
@@ -493,6 +494,7 @@ impl Draft {
 
     pub(crate) fn save_body(&self, before: &Self) -> Value {
         let mut body = self.shared_body();
+        body.insert("autoPublish".into(), Value::Bool(false));
         let memory = match &self.memory_ref {
             Some(id) => Some(json!({"type": "id", "memoryId": id})),
             None => self.memory.write(false),

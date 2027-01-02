@@ -25,6 +25,7 @@ struct Page {
     writing: Signal<bool>,
     block: Refresh,
     versions: Refresh,
+    saved: Signal<Option<(u64, Rc<PromptBlock>)>>,
 }
 
 impl Page {
@@ -59,6 +60,19 @@ fn hides_block(error: &Failure) -> bool {
     matches!(error.status(), Some(401 | 403 | 404))
 }
 
+pub(super) fn selected_block(
+    saved: Option<(u64, Rc<PromptBlock>)>,
+    fetched_revision: u64,
+    fetched: Option<Rc<PromptBlock>>,
+    hide_fetched: bool,
+) -> Option<Rc<PromptBlock>> {
+    match saved.filter(|(revision, _)| *revision == fetched_revision) {
+        Some((_, block)) => Some(block),
+        None if hide_fetched => None,
+        None => fetched,
+    }
+}
+
 #[component]
 pub(super) fn EditScreen(
     project_id: String,
@@ -67,6 +81,7 @@ pub(super) fn EditScreen(
 ) -> Element {
     let client = Client::browser(&project_id);
     let writing = use_signal(|| false);
+    let saved = use_signal(|| None::<(u64, Rc<PromptBlock>)>);
     let block = use_query(block_id.clone(), false, {
         let client = client.clone();
         move |id: String| {
@@ -96,11 +111,26 @@ pub(super) fn EditScreen(
         writing,
         block: block.refresher(),
         versions: versions.refresher(),
+        saved,
     };
     let error = block.error();
-    let data = block
-        .data()
-        .filter(|_| !error.as_ref().is_some_and(hides_block));
+    let fetched = block.data();
+    let fetched_revision = block.refresher().revision();
+    use_effect(use_reactive!(|fetched_revision| {
+        if saved
+            .peek()
+            .as_ref()
+            .is_some_and(|(revision, _)| *revision != fetched_revision)
+        {
+            saved.set(None);
+        }
+    }));
+    let data = selected_block(
+        saved.read().clone(),
+        fetched_revision,
+        fetched,
+        error.as_ref().is_some_and(hides_block),
+    );
     let name = data
         .as_ref()
         .map(|block| block.source.name.clone())
@@ -353,10 +383,14 @@ fn Editor(page: Page, source: Source, block: Rc<PromptBlock>, previous: Option<S
                 page.settle();
                 finish();
                 match result {
-                    Ok(()) => {
+                    Ok(saved) => {
                         if let Ok(mut draft) = draft.try_write() {
                             draft.mark_saved(form);
                         }
+                        page.saved.set(Some((
+                            page.block.revision(),
+                            Rc::new(saved),
+                        )));
                         toast_success("Draft saved");
                         page.reload();
                     }

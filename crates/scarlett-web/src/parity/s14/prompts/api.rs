@@ -239,10 +239,39 @@ impl<T: Transport> Client<T> {
         self.write(Verb::Post, BLOCKS.into(), params).await
     }
 
-    pub(super) async fn save(&self, id: &str, params: &Params) -> Result<(), Failure> {
-        self.write::<Value>(Verb::Patch, Self::block_url(id), params)
-            .await
-            .map(drop)
+    pub(super) async fn save(
+        &self,
+        id: &str,
+        params: &Params,
+    ) -> Result<PromptBlock, Failure> {
+        self.write(Verb::Patch, Self::block_url(id), params).await
+    }
+
+    pub(super) async fn all_blocks(
+        &self,
+        sort: Option<Direction>,
+    ) -> Result<PromptPage, Failure> {
+        let first = self.blocks(0, sort).await?;
+        let total = first.total;
+        let mut blocks = first.prompt_blocks;
+        if blocks.len() < PER_PAGE {
+            return Ok(PromptPage {
+                prompt_blocks: blocks,
+                total,
+            });
+        }
+        for page in 1.. {
+            let result = self.blocks(page, sort).await?;
+            let count = result.prompt_blocks.len();
+            blocks.extend(result.prompt_blocks);
+            if count < PER_PAGE {
+                break;
+            }
+        }
+        Ok(PromptPage {
+            prompt_blocks: blocks,
+            total,
+        })
     }
 
     pub(super) async fn versions(&self, id: &str) -> Result<Vec<Version>, Failure> {
@@ -278,18 +307,12 @@ impl<T: Transport> Client<T> {
     }
 
     pub(super) async fn publish(&self, id: &str, params: &Params) -> Result<(), Failure> {
-        self.save(id, params).await?;
-        let latest = self
-            .get::<VersionPage>(format!(
-                "{}/versions?perPage=1&orderBy%5Bdirection%5D=DESC",
-                Self::block_url(id)
-            ))
+        let version = self
+            .save(id, params)
             .await?
-            .versions
-            .into_iter()
-            .next()
+            .resolved_version_id
             .ok_or(Failure::NothingToPublish)?;
-        self.activate(id, &latest.id).await
+        self.activate(id, &version).await
     }
 
     pub(super) async fn delete(&self, id: &str) -> Result<(), Failure> {

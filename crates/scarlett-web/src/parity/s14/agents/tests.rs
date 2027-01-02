@@ -1,12 +1,18 @@
-use std::{cell::RefCell, str::FromStr};
+use std::{any::Any, cell::RefCell, rc::Rc, str::FromStr};
 
+use dioxus::{
+    core::{AttributeValue, DynamicNode, Event, ListenerCallback, TemplateNode, VirtualDom},
+    html::{FileData, FormData, FormValue, HasFileData, HasFormData},
+    prelude::*,
+};
 use futures::FutureExt;
 use serde_json::{Value, json};
 
 use super::{
+    PromptPickerView,
     client::{
-        self, Call, Failure, Outcome, SaveRequest, Transport, Verb, create, load, publish,
-        read_choices, restore, save,
+        self, Call, Failure, Outcome, SaveRequest, Transport, Verb, create, load, load_version,
+        publish, read_choices, restore, save,
     },
     memory::{Limit, ModelRef},
     model::{BlockBody, Draft, EntityConfig, McpClient, ScorerConfig, SkillConfig, Strategy},
@@ -127,6 +133,143 @@ fn opened() -> Session {
     Session::edit("one", "support", loaded)
 }
 
+#[test]
+fn loading_without_embedded_versions_reads_the_draft_then_the_endpoint() {
+    let server = agent_server("v2");
+    now(load(&server, "support")).expect("the agent loads");
+    let calls = server.calls.borrow();
+    let urls: Vec<_> = calls.iter().map(|call| call.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        [
+            "/api/stored/agents/support?status=draft",
+            "/api/stored/agents/support/versions?page=0&perPage=50&orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=DESC",
+        ]
+    );
+}
+
+#[test]
+fn loading_falls_back_when_embedded_versions_are_empty() {
+    let server = Server::new(|verb, url| match verb {
+        Verb::Get if url == "/api/stored/agents/support?status=draft" => {
+            let mut details = stored_agent();
+            details["versions"] = json!([]);
+            Ok(details)
+        }
+        Verb::Get if url.contains("/versions?") => Ok(versions(&[("v2", 2)])),
+        _ => missing(),
+    });
+    let loaded = now(load(&server, "support")).unwrap();
+    assert_eq!(loaded.versions.latest_id(), Some("v2"));
+    assert_eq!(server.calls.borrow().len(), 2);
+}
+
+#[test]
+fn loading_falls_back_when_embedded_versions_are_malformed() {
+    let server = Server::new(|verb, url| match verb {
+        Verb::Get if url == "/api/stored/agents/support?status=draft" => {
+            let mut details = stored_agent();
+            details["versions"] = json!([{"id": "broken"}]);
+            details["hasMore"] = json!(false);
+            Ok(details)
+        }
+        Verb::Get if url.contains("/versions?") => Ok(versions(&[("v2", 2)])),
+        _ => missing(),
+    });
+    let loaded = now(load(&server, "support")).unwrap();
+    assert_eq!(loaded.versions.latest_id(), Some("v2"));
+    assert_eq!(server.calls.borrow().len(), 2);
+}
+
+#[test]
+fn loading_falls_back_when_embedded_versions_omit_has_more() {
+    let server = Server::new(|verb, url| match verb {
+        Verb::Get if url == "/api/stored/agents/support?status=draft" => {
+            let mut details = stored_agent();
+            details["versions"] = json!([{"id": "v2", "versionNumber": 2}]);
+            Ok(details)
+        }
+        Verb::Get if url.contains("/versions?") => Ok(versions(&[("v2", 2), ("v1", 1)])),
+        _ => missing(),
+    });
+    let loaded = now(load(&server, "support")).unwrap();
+    assert_eq!(loaded.versions.latest_id(), Some("v2"));
+    assert_eq!(loaded.versions.number("v1"), Some(1));
+    assert_eq!(server.calls.borrow().len(), 2);
+}
+
+#[test]
+fn loading_falls_back_when_embedded_versions_are_truncated() {
+    let server = Server::new(|verb, url| match verb {
+        Verb::Get if url == "/api/stored/agents/support?status=draft" => {
+            let mut details = stored_agent();
+            details["versions"] = json!([{
+                "id": "v2",
+                "versionNumber": 2,
+                "createdAt": "2026-12-01T00:00:00Z"
+            }]);
+            details["hasMore"] = json!(true);
+            Ok(details)
+        }
+        Verb::Get if url.contains("/versions?") => Ok(versions(&[("v2", 2), ("v1", 1)])),
+        _ => missing(),
+    });
+    let loaded = now(load(&server, "support")).unwrap();
+    assert_eq!(loaded.versions.latest_id(), Some("v2"));
+    assert_eq!(loaded.versions.number("v1"), Some(1));
+    assert_eq!(server.calls.borrow().len(), 2);
+}
+
+#[test]
+fn loading_uses_a_valid_nonempty_embedded_versions_array() {
+    let server = Server::new(|verb, url| match verb {
+        Verb::Get if url == "/api/stored/agents/support?status=draft" => {
+            let mut details = stored_agent();
+            details["versions"] = versions(&[("embedded", 3)])["versions"].clone();
+            details["hasMore"] = json!(false);
+            Ok(details)
+        }
+        _ => missing(),
+    });
+    let loaded = now(load(&server, "support")).unwrap();
+    assert_eq!(loaded.versions.latest_id(), Some("embedded"));
+    assert_eq!(server.calls.borrow().len(), 1);
+}
+
+#[test]
+fn published_only_agent_loads_a_valid_version_without_a_draft_gate() {
+    let server = Server::new(|verb, url| match (verb, url) {
+        (Verb::Get, "/api/stored/agents/support/versions/published") => Ok(stored_agent()),
+        _ => missing(),
+    });
+    let draft = now(load_version(&server, "support", "published")).unwrap();
+    assert_eq!(draft.name, "Support");
+    assert_eq!(server.calls.borrow().len(), 1);
+}
+
+#[test]
+fn missing_agent_version_load_reports_not_found() {
+    let server = Server::new(|_, _| missing());
+    let error = now(load_version(&server, "gone", "v1")).unwrap_err();
+    assert_eq!(error.status, Some(404));
+    assert_eq!(error.message, "not found");
+}
+
+#[test]
+fn bogus_version_surfaces_its_own_failure_without_reading_a_draft() {
+    let server = Server::new(|verb, url| match (verb, url) {
+        (Verb::Get, "/api/stored/agents/support?status=draft") => Ok(stored_agent()),
+        (Verb::Get, "/api/stored/agents/support/versions/bogus") => missing(),
+        _ => missing(),
+    });
+    let error = now(load_version(&server, "support", "bogus")).unwrap_err();
+    assert_eq!(error.status, Some(404));
+    assert_eq!(error.message, "not found");
+    let calls = server.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].url.ends_with("/versions/bogus"));
+}
+
 fn send_save(
     server: &impl Transport,
     session: &Session,
@@ -231,6 +374,7 @@ fn creating_an_agent_sends_the_upstream_body() {
                 "/api/stored/agents".to_owned(),
                 Some(json!({
                     "name": "Support",
+                    "autoPublish": false,
                     "description": "Answers questions",
                     "instructions": [
                         {"type": "prompt_block", "content": "Be kind.", "rules": {
@@ -274,6 +418,7 @@ fn saving_a_draft_sends_the_upstream_body_and_never_publishes() {
             "/api/stored/agents/support".to_owned(),
             Some(json!({
                 "name": "Support desk",
+                "autoPublish": false,
                 "description": "Answers questions",
                 "instructions": [
                     {"type": "prompt_block", "content": "Be kind."},
@@ -304,6 +449,7 @@ fn clearing_a_section_is_sent_so_the_server_forgets_it() {
     assert_eq!(body["workflows"], json!({}));
     assert_eq!(body["description"], json!(""));
     assert_eq!(body.get("memory"), Some(&Value::Null));
+    assert_eq!(body["autoPublish"], json!(false));
 }
 
 #[test]
@@ -728,6 +874,207 @@ fn failures_explain_what_happened() {
             ..
         })
     ));
+}
+
+#[derive(Clone, PartialEq, Props)]
+struct PickerFixtureProps {
+    raw: Value,
+    initial_page: usize,
+}
+
+#[component]
+fn PickerFixture(props: PickerFixtureProps) -> Element {
+    let page = use_signal(|| props.initial_page);
+    let search = use_signal(String::new);
+    use_context_provider(|| page);
+    use_context_provider(|| search);
+    rsx! {
+        PromptPickerView {
+            raw: props.raw,
+            page,
+            search,
+            on_pick: move |_| {},
+            on_close: move |()| {},
+        }
+    }
+}
+
+struct TextInput(String);
+
+impl HasFileData for TextInput {
+    fn files(&self) -> Vec<FileData> {
+        Vec::new()
+    }
+}
+
+impl HasFormData for TextInput {
+    fn value(&self) -> String {
+        self.0.clone()
+    }
+
+    fn valid(&self) -> bool {
+        true
+    }
+
+    fn values(&self) -> Vec<(String, FormValue)> {
+        Vec::new()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+fn picker_search_listener(dom: &VirtualDom) -> ListenerCallback {
+    fn visit(dom: &VirtualDom, vnode: &VNode, node: &TemplateNode) -> Option<ListenerCallback> {
+        match node {
+            TemplateNode::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } => {
+                if *tag == "input"
+                    && attrs.iter().any(|attribute| {
+                        matches!(
+                            attribute,
+                            dioxus::core::TemplateAttribute::Static {
+                                name: "placeholder",
+                                value: "Search prompt blocks",
+                                ..
+                            }
+                        )
+                    })
+                {
+                    return vnode.dynamic_attrs.iter().flatten().find_map(|attribute| {
+                        (attribute.name == "oninput")
+                            .then(|| match &attribute.value {
+                                AttributeValue::Listener(listener) => Some(listener.clone()),
+                                _ => None,
+                            })
+                            .flatten()
+                    });
+                }
+                children.iter().find_map(|child| visit(dom, vnode, child))
+            }
+            TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                DynamicNode::Fragment(fragment) => fragment.iter().find_map(|child| {
+                    child
+                        .template
+                        .roots
+                        .iter()
+                        .find_map(|node| visit(dom, child, node))
+                }),
+                DynamicNode::Component(component) => {
+                    component.mounted_scope(*id, vnode, dom).and_then(|scope| {
+                        let child = scope.root_node();
+                        child
+                            .template
+                            .roots
+                            .iter()
+                            .find_map(|node| visit(dom, child, node))
+                    })
+                }
+                _ => None,
+            },
+            TemplateNode::Text { .. } => None,
+        }
+    }
+
+    let root = dom.base_scope().root_node();
+    root.template
+        .roots
+        .iter()
+        .find_map(|node| visit(dom, root, node))
+        .expect("the picker search input is rendered")
+}
+
+fn search_picker(dom: &VirtualDom, value: &str) {
+    let listener = picker_search_listener(dom);
+    dom.in_runtime(|| {
+        let data: Rc<dyn Any> = Rc::new(FormData::new(TextInput(value.to_owned())));
+        listener.call(Event::new(data, true));
+    });
+}
+
+fn picker_text(dom: &VirtualDom) -> String {
+    fn visit(dom: &VirtualDom, vnode: &VNode, node: &TemplateNode, text: &mut String) {
+        match node {
+            TemplateNode::Text { text: value } => text.push_str(value),
+            TemplateNode::Element { children, .. } => {
+                for child in children.iter() {
+                    visit(dom, vnode, child, text);
+                }
+            }
+            TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                DynamicNode::Text(value) => text.push_str(&value.value),
+                DynamicNode::Fragment(fragment) => {
+                    for child in fragment {
+                        for node in child.template.roots.iter() {
+                            visit(dom, child, node, text);
+                        }
+                    }
+                }
+                DynamicNode::Component(component) => {
+                    if let Some(scope) = component.mounted_scope(*id, vnode, dom) {
+                        let child = scope.root_node();
+                        for node in child.template.roots.iter() {
+                            visit(dom, child, node, text);
+                        }
+                    }
+                }
+                DynamicNode::Placeholder(_) => {}
+            },
+        }
+    }
+
+    let root = dom.base_scope().root_node();
+    let mut text = String::new();
+    for node in root.template.roots.iter() {
+        visit(dom, root, node, &mut text);
+    }
+    text
+}
+
+#[test]
+fn picker_search_distinguishes_no_matches_and_returns_to_the_first_page() {
+    let mut dom = VirtualDom::new_with_props(
+        PickerFixture,
+        PickerFixtureProps {
+            raw: json!({
+                "promptBlocks": [{"id": "tone", "name": "Tone", "description": "Be kind"}],
+                "hasMore": true
+            }),
+            initial_page: 1,
+        },
+    );
+    dom.rebuild_in_place();
+    let page = dom.in_scope(dom.base_scope().id(), || use_context::<Signal<usize>>());
+    assert_eq!(*page.peek(), 1);
+    search_picker(&dom, "nothing");
+    dom.render_immediate_to_vec();
+    assert_eq!(*page.peek(), 0);
+    let text = picker_text(&dom);
+    assert!(text.contains("No matching prompt blocks"));
+    assert!(!text.contains("No prompt blocks available"));
+}
+
+#[test]
+fn picker_empty_collection_changes_to_no_matches_when_searched() {
+    let mut dom = VirtualDom::new_with_props(
+        PickerFixture,
+        PickerFixtureProps {
+            raw: json!({"promptBlocks": [], "hasMore": false}),
+            initial_page: 0,
+        },
+    );
+    dom.rebuild_in_place();
+    assert!(picker_text(&dom).contains("No prompt blocks available"));
+    search_picker(&dom, "nothing");
+    dom.render_immediate_to_vec();
+    let text = picker_text(&dom);
+    assert!(text.contains("No matching prompt blocks"));
+    assert!(!text.contains("No prompt blocks available"));
 }
 
 #[test]

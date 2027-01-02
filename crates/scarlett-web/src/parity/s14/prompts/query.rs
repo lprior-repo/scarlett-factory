@@ -15,6 +15,7 @@ pub(super) struct Query<K: 'static, T: 'static> {
     keep_previous: bool,
     entry: Signal<Entry<K, T>>,
     round: Signal<u32>,
+    revision: Signal<u64>,
 }
 
 impl<K: PartialEq, T> Query<K, T> {
@@ -49,6 +50,7 @@ impl<K: PartialEq, T> Query<K, T> {
         Refresh {
             round: self.round,
             busy: self.entry.read().busy,
+            revision: self.revision,
         }
     }
 }
@@ -57,9 +59,14 @@ impl<K: PartialEq, T> Query<K, T> {
 pub(super) struct Refresh {
     round: Signal<u32>,
     pub(super) busy: bool,
+    revision: Signal<u64>,
 }
 
 impl Refresh {
+    pub(super) fn revision(&self) -> u64 {
+        (self.revision)()
+    }
+
     pub(super) fn run(mut self) {
         if let Ok(mut round) = self.round.try_write() {
             *round = round.wrapping_add(1);
@@ -83,6 +90,7 @@ where
         busy: true,
     });
     let round = use_signal(|| 0u32);
+    let mut revision = use_signal(|| 0u64);
     let _task = use_resource(use_reactive!(|key| {
         round();
         let request = fetch(key.clone());
@@ -91,12 +99,20 @@ where
             let result = request.await;
             let mut entry = entry.write();
             entry.busy = false;
-            match result {
+            let succeeded = match result {
                 Ok(data) => {
                     entry.error = None;
                     entry.data = Some((key, Rc::new(data)));
+                    true
                 }
-                Err(error) => entry.error = Some((key, error)),
+                Err(error) => {
+                    entry.error = Some((key, error));
+                    false
+                }
+            };
+            drop(entry);
+            if succeeded {
+                revision += 1;
             }
         }
     }));
@@ -105,8 +121,13 @@ where
         keep_previous,
         entry,
         round,
+        revision,
     };
-    let refresh = Refresh { round, busy: false };
+    let refresh = Refresh {
+        round,
+        busy: false,
+        revision,
+    };
     use_window_event("visibilitychange", move |_: web_sys::Event| {
         let visible = web_sys::window()
             .and_then(|window| window.document())

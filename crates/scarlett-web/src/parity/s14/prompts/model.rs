@@ -15,6 +15,8 @@ pub(super) struct PromptBlock {
     #[serde(default)]
     pub(super) active_version_id: Option<String>,
     #[serde(default)]
+    pub(super) resolved_version_id: Option<String>,
+    #[serde(default)]
     pub(super) has_draft: bool,
     #[serde(default)]
     pub(super) updated_at: String,

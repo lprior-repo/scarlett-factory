@@ -47,13 +47,16 @@ fn Workbench(place: Place) -> Element {
             Phase::Ready
         }
     });
+    let mut request = use_signal(|| 0_u32);
     let mut attempt = use_signal(|| 0_u32);
     let loaded_agent = agent.clone();
     use_effect(move || {
-        let started = attempt();
+        request();
         let Some(agent) = loaded_agent.clone() else {
             return;
         };
+        attempt += 1;
+        let started = *attempt.peek();
         phase.set(Phase::Loading);
         spawn(async move {
             let net = editor.net();
@@ -76,16 +79,17 @@ fn Workbench(place: Place) -> Element {
         let settled = state.project == project && state.wanted_project.is_none();
         drop(state);
         if !settled && session.write().request_project(&project) == ProjectChange::Switched {
-            attempt += 1;
+            request += 1;
         }
     }));
     let mut version_failure = use_signal(|| None::<Failure>);
+    let mut version_request = use_signal(|| 0_u32);
     let mut version_attempt = use_signal(|| 0_u32);
     let mut wanted_version = use_signal(|| None::<String>);
     let wanted = place.version.clone();
     let viewed_agent = agent.clone();
     use_effect(use_reactive!(|wanted| {
-        let asked = version_attempt();
+        version_request();
         if phase() != Phase::Ready {
             return;
         }
@@ -102,6 +106,8 @@ fn Workbench(place: Place) -> Element {
         let (Some(version), Some(agent)) = (wanted, viewed_agent.clone()) else {
             return;
         };
+        version_attempt += 1;
+        let asked = *version_attempt.peek();
         let started = *attempt.peek();
         spawn(async move {
             let net = editor.net();
@@ -135,12 +141,12 @@ fn Workbench(place: Place) -> Element {
         },
         Phase::Failed(failure) => rsx! {
             main { class: "cms-message",
-                Problem { failure, what: "this agent", retry: move |()| attempt += 1 }
+                Problem { failure, what: "this agent", retry: move |()| request += 1 }
             }
         },
         Phase::Ready => {
             rsx! { Editing { place: place.clone(), version_failure,
-            retry_version: move |()| version_attempt += 1, reload: move |()| attempt += 1 } }
+            retry_version: move |()| version_request += 1, reload: move |()| request += 1 } }
         }
     };
     let held = session.read().project.clone();
@@ -150,7 +156,7 @@ fn Workbench(place: Place) -> Element {
             Confirm { title: "Discard your unsaved changes?",
                 description: "Switching to project {wanted} clears the edits you have not saved.",
                 action: "Discard and switch",
-                on_confirm: move |()| if session.write().confirm_project() { attempt += 1; },
+                on_confirm: move |()| if session.write().confirm_project() { request += 1; },
                 on_close: move |()| {
                     session.write().wanted_project = None;
                     navigator().replace(Place { project: held.clone(), ..place.clone() }.route());

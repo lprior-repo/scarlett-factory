@@ -1,6 +1,7 @@
 use std::{
     cell::RefCell,
     pin::pin,
+    rc::Rc,
     task::{Context, Poll, Waker},
 };
 
@@ -9,7 +10,9 @@ use serde_json::{Value, json};
 use super::{
     address,
     api::{Call, Client, Failure, Reply, Transport, Verb},
-    model::{Direction, Draft, Form, PromptBlock, Source, VersionMark, version_mark},
+    edit::selected_block,
+    list::empty_collection,
+    model::{Direction, Draft, Form, PromptBlock, PromptPage, Source, VersionMark, version_mark},
     placeholders::{Piece, complete, matching, pieces, suggestions, typed_prefix},
     rules::{
         Group, History, ItemGroup, Joiner, Node, Operator, Rule, merge_key, parse_list, parse_value,
@@ -89,6 +92,7 @@ fn stored(id: &str) -> Value {
     block["status"] = json!("draft");
     block["hasDraft"] = json!(true);
     block["activeVersionId"] = json!("v1");
+    block["resolvedVersionId"] = json!("v2");
     block["updatedAt"] = json!("2026-12-01T10:00:00Z");
     block
 }
@@ -119,6 +123,55 @@ fn list_requests_ask_for_fifty_blocks_a_page_in_the_chosen_order() {
             "/api/stored/prompt-blocks?page=0&perPage=50&orderBy%5Bfield%5D=updatedAt&orderBy%5Bdirection%5D=ASC",
         ]
     );
+}
+
+#[test]
+fn searching_reads_every_server_page() {
+    let first = json!({
+        "promptBlocks": (0..50).map(|index| stored(&format!("p{index}"))).collect::<Vec<_>>(),
+        "total": 51
+    });
+    let last = json!({ "promptBlocks": [stored("p50")], "total": 51 });
+    let script = script([(200, first), (200, last)]);
+    let page = block_on(script.client().all_blocks(None)).unwrap();
+    assert_eq!((page.total, page.prompt_blocks.len()), (51, 51));
+    let urls: Vec<_> = script.sent().into_iter().map(|(_, url, _)| url).collect();
+    assert_eq!(
+        urls,
+        [
+            "/api/stored/prompt-blocks?page=0&perPage=50",
+            "/api/stored/prompt-blocks?page=1&perPage=50",
+        ]
+    );
+}
+
+#[test]
+fn searching_stops_at_a_short_page_despite_an_inflated_total() {
+    let script = script([(
+        200,
+        json!({ "promptBlocks": [stored("only")], "total": 500 }),
+    )]);
+    let page = block_on(script.client().all_blocks(None)).unwrap();
+    assert_eq!((page.total, page.prompt_blocks.len()), (500, 1));
+    assert_eq!(script.sent().len(), 1);
+}
+
+#[test]
+fn searching_reads_the_empty_page_after_an_exact_page_boundary() {
+    let full = || {
+        json!({
+            "promptBlocks": (0..50).map(|index| stored(&format!("p{index}"))).collect::<Vec<_>>(),
+            "total": 100
+        })
+    };
+    let script = script([
+        (200, full()),
+        (200, full()),
+        (200, json!({ "promptBlocks": [], "total": 0 })),
+    ]);
+    let page = block_on(script.client().all_blocks(None)).unwrap();
+    assert_eq!((page.total, page.prompt_blocks.len()), (100, 100));
+    assert_eq!(script.sent().len(), 3);
 }
 
 #[test]
@@ -243,12 +296,12 @@ fn save_keeps_the_draft_and_publish_activates_the_version_the_save_made() {
     let script = script([
         (200, stored("a/b")),
         (200, stored("a/b")),
-        (200, json!({ "versions": [version("v 2", 2)], "total": 2 })),
         (200, json!({ "success": true })),
     ]);
     let client = script.client();
     let params = voice_form().params();
-    block_on(client.save("a/b", &params)).unwrap();
+    let saved = block_on(client.save("a/b", &params)).unwrap();
+    assert_eq!(saved.resolved_version_id.as_deref(), Some("v2"));
     block_on(client.publish("a/b", &params)).unwrap();
     let block = "/api/stored/prompt-blocks/a%2Fb";
     assert_eq!(
@@ -256,13 +309,25 @@ fn save_keeps_the_draft_and_publish_activates_the_version_the_save_made() {
         [
             (Verb::Patch, block.into(), Some(voice())),
             (Verb::Patch, block.into(), Some(voice())),
-            (
-                Verb::Get,
-                format!("{block}/versions?perPage=1&orderBy%5Bdirection%5D=DESC"),
-                None
-            ),
-            (Verb::Post, format!("{block}/versions/v%202/activate"), None),
+            (Verb::Post, format!("{block}/versions/v2/activate"), None),
         ]
+    );
+}
+
+#[test]
+fn publish_does_not_activate_an_old_draft_version_when_the_save_makes_none() {
+    let mut saved = stored("a");
+    saved.as_object_mut().unwrap().remove("resolvedVersionId");
+    let script = script([(200, saved)]);
+    let error = block_on(script.client().publish("a", &voice_form().params())).unwrap_err();
+    assert_eq!(error, Failure::NothingToPublish);
+    assert_eq!(
+        script.sent(),
+        [(
+            Verb::Patch,
+            "/api/stored/prompt-blocks/a".into(),
+            Some(voice())
+        )]
     );
 }
 
@@ -277,10 +342,12 @@ fn publish_stops_when_the_save_fails_or_makes_no_version() {
     );
     assert_eq!(refused.sent().len(), 1);
 
-    let empty = script([(200, stored("a")), (200, json!({ "versions": [] }))]);
+    let mut saved = stored("a");
+    saved.as_object_mut().unwrap().remove("resolvedVersionId");
+    let empty = script([(200, saved)]);
     let error = block_on(empty.client().publish("a", &params)).unwrap_err();
     assert_eq!(error, Failure::NothingToPublish);
-    assert_eq!(empty.sent().len(), 2);
+    assert_eq!(empty.sent().len(), 1);
 }
 
 #[test]
@@ -563,6 +630,61 @@ fn placeholders_complete_from_the_variables() {
             Piece::Text(" {{ d }}")
         ]
     );
+}
+
+#[test]
+fn saved_response_survives_failed_reload_without_clobbering_later_edits() {
+    let original: PromptBlock = serde_json::from_value(stored("a")).unwrap();
+    let mut saved_json = stored("a");
+    saved_json["name"] = json!("Saved name");
+    saved_json["content"] = json!("Edited content");
+    saved_json["updatedAt"] = json!("2026-12-02T10:00:00Z");
+    let saved: PromptBlock = serde_json::from_value(saved_json).unwrap();
+    let mut draft = Draft::new(&original.source);
+    draft.form.content = "Edited content".into();
+    let submitted = draft.submit().unwrap();
+    draft.mark_saved(submitted);
+    draft.form.content = "Typed during save".into();
+
+    let selected = selected_block(
+        Some((7, Rc::new(saved))),
+        7,
+        Some(Rc::new(original)),
+        true,
+    )
+    .unwrap();
+    assert_eq!(selected.source.name, "Saved name");
+    assert_eq!(selected.updated_at, "2026-12-02T10:00:00Z");
+    draft.refresh(&selected.source);
+    assert_eq!(draft.form.content, "Typed during save");
+    assert!(draft.is_dirty());
+}
+
+#[test]
+fn a_newer_successful_reload_replaces_the_saved_response() {
+    let fetched: PromptBlock = serde_json::from_value(stored("fetched")).unwrap();
+    let saved: PromptBlock = serde_json::from_value(stored("saved")).unwrap();
+    let selected = selected_block(
+        Some((7, Rc::new(saved))),
+        8,
+        Some(Rc::new(fetched)),
+        false,
+    )
+    .unwrap();
+    assert_eq!(selected.id, "fetched");
+}
+
+#[test]
+fn empty_search_states_distinguish_no_collection_from_no_matches() {
+    let empty: PromptPage = serde_json::from_value(json!({
+        "promptBlocks": [],
+        "total": 0
+    }))
+    .unwrap();
+    assert!(empty_collection(0, "", Some(&empty)));
+    assert!(!empty_collection(0, "missing", Some(&empty)));
+    assert!(!empty_collection(1, "", Some(&empty)));
+    assert!(!empty_collection(0, "", None));
 }
 
 #[test]

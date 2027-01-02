@@ -10,6 +10,8 @@ mod memory;
 mod memory_page;
 mod model;
 mod picker;
+#[cfg(test)]
+pub(crate) use picker::PromptPickerView;
 mod probe;
 mod routes;
 mod rule_builder;

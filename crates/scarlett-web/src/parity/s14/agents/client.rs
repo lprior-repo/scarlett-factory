@@ -219,6 +219,16 @@ fn unreadable(error: impl Display) -> Failure {
     }
 }
 
+fn embedded_versions(details: &Value) -> Option<Versions> {
+    let embedded = details.get("versions")?.as_array()?;
+    if embedded.is_empty() {
+        return None;
+    }
+    (details.get("hasMore")?.as_bool() == Some(false))
+        .then(|| Versions::deserialize(details).ok())
+        .flatten()
+}
+
 pub(crate) async fn versions(
     net: &impl Transport,
     agent: &str,
@@ -254,7 +264,6 @@ async fn name_clients(net: &impl Transport, draft: &mut Draft) {
 }
 
 pub(crate) async fn load(net: &impl Transport, agent: &str) -> Result<Loaded, Failure> {
-    let versions = versions(net, agent, 0).await?;
     let details = net
         .send(Call::get(format!("{}?status=draft", agent_url(agent))))
         .await?;
@@ -262,6 +271,10 @@ pub(crate) async fn load(net: &impl Transport, agent: &str) -> Result<Loaded, Fa
         status: Some(200),
         message,
     })?;
+    let versions = match embedded_versions(&details) {
+        Some(versions) => versions,
+        None => versions(net, agent, 0).await?,
+    };
     name_clients(net, &mut draft).await;
     Ok(Loaded {
         draft,
