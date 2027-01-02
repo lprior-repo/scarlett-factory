@@ -284,7 +284,7 @@ fn installed_state(feed: Feed, spec: &Spec, catalog: &Catalog) -> Result<State, 
         (Feed::Trace, [1] | [1, 2]) | (Feed::Signal, [1]) | (Feed::Branch, [1]) => {
             Err(protocol(format!(
                 "{kind} ledger {versions:?} has an invalid capture trigger, function, or outbox shape"
-            ))),
+            )))
         }
         _ => Err(protocol(format!(
             "{kind} ledger version set {versions:?} is not supported"

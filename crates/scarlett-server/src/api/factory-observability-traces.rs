@@ -291,7 +291,18 @@ async fn list(
             json!({"error":"Invalid query parameters","issues":[{"field":"direction","message":format!("Invalid option: expected one of \"ASC\" | \"DESC\"")}] }),
         ));
     }
-    let order_by = format!(r#"ORDER BY "{order_field}" {order_direction}, "traceId", "spanId""#);
+    let nulls = if order_field == "endedAt" {
+        if order_direction == "ASC" {
+            " NULLS LAST"
+        } else {
+            " NULLS FIRST"
+        }
+    } else {
+        ""
+    };
+    let order_by = format!(
+        r#"ORDER BY "{order_field}" {order_direction}{nulls}, "traceId", "spanId""#
+    );
     let predicate = if branches {
         r#""spanType" IN ('agent_run','workflow_run','processor_run','scorer_run','rag_ingestion','tool_call','mcp_tool_call','mcp_server_request','provider_tool_call')"#
     } else {

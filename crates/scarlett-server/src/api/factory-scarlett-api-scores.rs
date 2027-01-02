@@ -496,6 +496,7 @@ async fn list_scoped(
     let mut bound_filters: Vec<String> = Vec::new();
     let mut param = 3;
     let by_span = matches!(filter, Filter::Span { .. });
+    let by_trace = matches!(filter, Filter::Trace(_));
     let by_scorer = matches!(filter, Filter::Scorer(_));
     match filter {
         Filter::Span { trace_id, span_id } => {
@@ -599,7 +600,7 @@ async fn list_scoped(
         .iter()
         .map(|row| {
             let mut projected = project_row(row, &auth.org_id);
-            if !by_span {
+            if !by_span && !by_trace {
                 apply_trace_overlay(row, &mut projected);
             }
             Value::Object(projected)

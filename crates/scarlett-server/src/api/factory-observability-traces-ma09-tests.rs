@@ -13,6 +13,9 @@ use tokio::time::timeout;
 use tower::ServiceExt as _;
 
 const REQUEST_LIMIT: Duration = Duration::from_secs(5);
+const CHILD_LIMIT: Duration = Duration::from_secs(60);
+const STARTUP_CHILD: &str = "SCARLETT_MA09_STARTUP_CHILD";
+const DISABLED_CHILD: &str = "SCARLETT_MA09_DISABLED_CHILD";
 
 async fn request(router: &Router, method: Method, path: &str) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
@@ -54,6 +57,22 @@ pub fn router_for(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
     Ok(crate::units::test_app(storage).layer(Extension(
         crate::units::observability_store::LocalObservabilityForTest,
     )))
+}
+
+fn trace_ids(body: &Value) -> Result<Vec<String>, Box<dyn Error>> {
+    Ok(body["spans"]
+        .as_array()
+        .ok_or("spans")?
+        .iter()
+        .map(|span| span["traceId"].as_str().unwrap_or("").to_owned())
+        .collect())
+}
+
+fn child_test_name(test: &str) -> Result<String, Box<dyn Error>> {
+    Ok(format!(
+        "{}::{test}",
+        module_path!().split_once("::").ok_or("module path")?.1
+    ))
 }
 
 async fn insert_root(
@@ -104,78 +123,45 @@ async fn insert_score(
 async fn ma09_traces_orderby_both_fields_both_directions_stable() -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
     let router = router_for(&fx)?;
-    insert_root(
-        &fx.pool,
-        "ma09-t1",
-        "ma09-s1",
-        "2026-01-01 10:00:00",
-        Some("2026-01-01 10:00:05"),
-    )
-    .await?;
-    insert_root(
-        &fx.pool,
-        "ma09-t2",
-        "ma09-s2",
-        "2026-01-01 10:00:00",
-        Some("2026-01-01 10:00:09"),
-    )
-    .await?;
-    insert_root(&fx.pool, "ma09-t3", "ma09-s3", "2026-01-01 10:00:00", None).await?;
+    for (trace, span, ended) in [
+        ("ma09-t1", "ma09-s1", Some("2026-01-01 10:00:05")),
+        ("ma09-t2", "ma09-s2", Some("2026-01-01 10:00:09")),
+        ("ma09-t3", "ma09-s3", None),
+        ("ma09-t4", "ma09-s4", Some("2026-01-01 10:00:05")),
+    ] {
+        insert_root(&fx.pool, trace, span, "2026-01-01 10:00:00", ended).await?;
+    }
     let (status, body) = get_json(
         &router,
         "/api/observability/traces?field=startedAt&direction=ASC&perPage=10",
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{}", body);
-    let spans = body["spans"].as_array().ok_or("spans")?;
-    assert_eq!(spans.len(), 3);
-    let ids: Vec<String> = spans
-        .iter()
-        .map(|s| s["traceId"].as_str().unwrap_or("").to_owned())
-        .collect();
-    assert_eq!(ids, vec!["ma09-t1", "ma09-t2", "ma09-t3"]);
-    let (status, body) = get_json(
-        &router,
-        "/api/observability/traces?field=endedAt&direction=DESC&perPage=10",
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{}", body);
-    let spans = body["spans"].as_array().ok_or("spans")?;
-    assert_eq!(spans.len(), 3);
-    assert_eq!(spans[0]["traceId"], json!("ma09-t2"));
-    let (status, body) = get_json(
-        &router,
-        "/api/observability/traces?field=endedAt&direction=ASC&perPage=2",
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{}", body);
-    let page1: Vec<String> = body["spans"]
-        .as_array()
-        .ok_or("spans")?
-        .iter()
-        .map(|s| s["traceId"].as_str().unwrap_or("").to_owned())
-        .collect();
-    let (status, body) = get_json(
-        &router,
-        "/api/observability/traces?field=endedAt&direction=ASC&perPage=2&page=1",
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{}", body);
-    let page2: Vec<String> = body["spans"]
-        .as_array()
-        .ok_or("spans")?
-        .iter()
-        .map(|s| s["traceId"].as_str().unwrap_or("").to_owned())
-        .collect();
-    assert_eq!(page1.len() + page2.len(), 3);
-    assert!(
-        page1
-            .iter()
-            .chain(page2.iter())
-            .collect::<std::collections::HashSet<_>>()
-            .len()
-            == 3
+    assert_eq!(
+        trace_ids(&body)?,
+        vec!["ma09-t1", "ma09-t2", "ma09-t3", "ma09-t4"]
     );
+    for (direction, first, second) in [
+        ("ASC", vec!["ma09-t1", "ma09-t4", "ma09-t2"], vec!["ma09-t3"]),
+        ("DESC", vec!["ma09-t3", "ma09-t2", "ma09-t1"], vec!["ma09-t4"]),
+    ] {
+        let (status, body) = get_json(
+            &router,
+            &format!("/api/observability/traces?field=endedAt&direction={direction}&perPage=3"),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{}", body);
+        assert_eq!(trace_ids(&body)?, first);
+        assert_eq!(body["pagination"]["hasMore"], json!(true));
+        let (status, body) = get_json(
+            &router,
+            &format!("/api/observability/traces?field=endedAt&direction={direction}&perPage=3&page=1"),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{}", body);
+        assert_eq!(trace_ids(&body)?, second);
+        assert_eq!(body["pagination"]["hasMore"], json!(false));
+    }
     Ok(())
 }
 
@@ -345,7 +331,10 @@ async fn ma09_scores_by_trace_and_by_id_tenant_isolation() -> Result<(), Box<dyn
     .await?;
     let (status, body) = get_json(&router, "/api/observability/traces/ma09-trace-1/scores").await?;
     assert_eq!(status, StatusCode::OK, "{}", body);
-    assert_eq!(body["scores"].as_array().ok_or("scores")?.len(), 1);
+    let scores = body["scores"].as_array().ok_or("scores")?;
+    assert_eq!(scores.len(), 1);
+    assert_eq!(scores[0]["traceId"], json!("ma09-trace-1"));
+    assert_eq!(scores[0]["spanId"], json!("ma09-span-1"));
     let (status, body) = get_json(
         &router,
         "/api/observability/traces/ma09-trace-1/scores/ma09-score-1",
@@ -353,6 +342,8 @@ async fn ma09_scores_by_trace_and_by_id_tenant_isolation() -> Result<(), Box<dyn
     .await?;
     assert_eq!(status, StatusCode::OK, "{}", body);
     assert_eq!(body["score"]["id"], json!("ma09-score-1"));
+    assert_eq!(body["score"]["traceId"], json!("ma09-trace-1"));
+    assert_eq!(body["score"]["spanId"], json!("ma09-span-1"));
     let (status, body) = get_json(
         &router,
         "/api/observability/traces/ma09-trace-1/scores/ma09-score-2",
@@ -363,5 +354,130 @@ async fn ma09_scores_by_trace_and_by_id_tenant_isolation() -> Result<(), Box<dyn
     let (status, body) = get_json(&router, "/api/observability/traces/unknown/scores").await?;
     assert_eq!(status, StatusCode::OK, "{}", body);
     assert_eq!(body["pagination"]["total"], json!(0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ma09_trace_score_routes_require_enabled_observability() -> Result<(), Box<dyn Error>> {
+    if std::env::var(DISABLED_CHILD).as_deref() == Ok("yes") {
+        let url = std::env::var("SCARLETT_MA09_DISABLED_DB")?;
+        let storage =
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
+        let router = crate::units::test_app(storage);
+        for path in [
+            "/api/observability/traces/ma09-trace-1/scores",
+            "/api/observability/traces/ma09-trace-1/scores/ma09-score-1",
+        ] {
+            let (status, body) = get_json(&router, path).await?;
+            assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{}", body);
+            assert_eq!(
+                body,
+                json!({"error":"Observability storage domain is not available"})
+            );
+        }
+        return Ok(());
+    }
+    let fx = fixture().await?;
+    insert_score(
+        &fx.pool,
+        "ma09-score-1",
+        "ma09-trace-1",
+        Some("ma09-span-1"),
+        "local",
+        "local",
+    )
+    .await?;
+    let output = timeout(
+        CHILD_LIMIT,
+        tokio::process::Command::new(std::env::current_exe()?)
+            .arg("--exact")
+            .arg(child_test_name(
+                "ma09_trace_score_routes_require_enabled_observability",
+            )?)
+            .arg("--nocapture")
+            .env_clear()
+            .env(DISABLED_CHILD, "yes")
+            .env("SCARLETT_MA09_DISABLED_DB", &fx.url)
+            .env("SCARLETT_LOCAL_OBSERVABILITY", "0")
+            .output(),
+    )
+    .await??;
+    assert!(
+        output.status.success(),
+        "child stdout: {}\nchild stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn ma09_branch_migration_is_installed_only_by_enabled_observability_startup(
+) -> Result<(), Box<dyn Error>> {
+    if let Ok(mode) = std::env::var(STARTUP_CHILD) {
+        let url = std::env::var("SCARLETT_MA09_STARTUP_DB")?;
+        let pool = PgPool::connect(&url).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        if mode == "disabled" {
+            let objects: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+                "SELECT to_regclass('public.scarlett_branch_changes')::text, to_regclass('public.scarlett_branch_changes_schema')::text, to_regprocedure('public.scarlett_branch_changes_audit()')::text",
+            )
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(objects, (None, None, None));
+        } else {
+            sqlx::raw_sql(
+                r#"CREATE FUNCTION public.scarlett_branch_changes_audit() RETURNS trigger
+                   LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
+                   CREATE TRIGGER scarlett_branch_changes_audit
+                   AFTER INSERT OR UPDATE OR DELETE ON public.scarlett_ai_spans
+                   FOR EACH ROW EXECUTE FUNCTION public.scarlett_branch_changes_audit();"#,
+            )
+            .execute(&pool)
+            .await?;
+            let error = crate::units::observability_store::ensure_schema(&pool)
+                .await
+                .expect_err("malformed branch objects must fail enabled startup");
+            assert!(error.to_string().contains("branch"), "{error}");
+            let body: String = sqlx::query_scalar(
+                "SELECT prosrc FROM pg_proc WHERE oid = 'public.scarlett_branch_changes_audit()'::regprocedure",
+            )
+            .fetch_one(&pool)
+            .await?;
+            assert!(!body.contains("TG_OP"));
+            let outbox: Option<String> = sqlx::query_scalar(
+                "SELECT to_regclass('public.scarlett_branch_changes')::text",
+            )
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(outbox, None);
+        }
+        pool.close().await;
+        return Ok(());
+    }
+    for (mode, enabled) in [("disabled", "0"), ("malformed", "1")] {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let output = timeout(
+            CHILD_LIMIT,
+            tokio::process::Command::new(std::env::current_exe()?)
+                .arg("--exact")
+                .arg(child_test_name(
+                    "ma09_branch_migration_is_installed_only_by_enabled_observability_startup",
+                )?)
+                .arg("--nocapture")
+                .env_clear()
+                .env(STARTUP_CHILD, mode)
+                .env("SCARLETT_MA09_STARTUP_DB", db.url())
+                .env("SCARLETT_LOCAL_OBSERVABILITY", enabled)
+                .output(),
+        )
+        .await??;
+        assert!(
+            output.status.success(),
+            "{mode} child stdout: {}\nchild stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
     Ok(())
 }

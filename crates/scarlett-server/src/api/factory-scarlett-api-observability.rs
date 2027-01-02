@@ -593,6 +593,9 @@ pub(super) async fn handle(
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
             return not_found();
         }
+        if !local {
+            return observability_unavailable(request.uri().query(), headers);
+        }
         return super::factory_scarlett_api_scores::get_trace_score(
             &storage.pool,
             request,
@@ -604,6 +607,9 @@ pub(super) async fn handle(
     if let Some(trace) = trace_scores_path(&path) {
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
             return not_found();
+        }
+        if !local {
+            return observability_unavailable(request.uri().query(), headers);
         }
         return super::factory_scarlett_api_scores::list_trace(&storage.pool, request, trace).await;
     }
