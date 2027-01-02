@@ -157,6 +157,7 @@ fn values_ok(event: &Event) -> bool {
     match event {
         Event::Started { context, .. } => value_depth(context, 0),
         Event::StartedWithCounts { context, .. } => value_depth(context, 0),
+        Event::StartedUnder { context, .. } => value_depth(context, 0),
         Event::Progress { value, .. } => value_depth(value, 0),
         Event::Admitted {
             decision: Admission::Skip(outcome),
@@ -246,7 +247,9 @@ fn discard_outcome(outcome: &mut Outcome, pending: &mut Vec<Drain>) {
 pub(super) fn discard(event: Event) {
     let mut pending = Vec::new();
     match event {
-        Event::Started { context, .. } | Event::StartedWithCounts { context, .. } => {
+        Event::Started { context, .. }
+        | Event::StartedUnder { context, .. }
+        | Event::StartedWithCounts { context, .. } => {
             if let Some(value) = Rc::into_inner(context) {
                 discard_value(value, &mut pending);
             }

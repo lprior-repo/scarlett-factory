@@ -968,7 +968,7 @@ where
 
 #[cfg(test)]
 #[path = "../../../tests/pg/support/factory_schema.rs"]
-mod race_schema;
+pub(super) mod race_schema;
 
 #[cfg(test)]
 mod tests {
