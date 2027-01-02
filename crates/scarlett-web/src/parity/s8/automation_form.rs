@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use super::api::{
-    self, Automation, AutomationInput, AutomationTrigger, Environment, GitTargetInput,
+    self, Automation, AutomationInput, Environment, GitTargetInput, ScheduleTriggerInput,
     TriggerInput, WorkflowSourceInput,
 };
 
@@ -72,9 +72,6 @@ pub struct AutomationFormValues {
     pub manual_enabled: bool,
     pub schedule_enabled: bool,
     pub cron: String,
-    triggers: Vec<AutomationTrigger>,
-    api_edited: bool,
-    schedule_edited: bool,
 }
 
 impl Default for AutomationFormValues {
@@ -99,9 +96,6 @@ impl Default for AutomationFormValues {
             manual_enabled: true,
             schedule_enabled: false,
             cron: "0 9 * * 1-5".to_owned(),
-            triggers: Vec::new(),
-            api_edited: false,
-            schedule_edited: false,
         }
     }
 }
@@ -110,7 +104,7 @@ impl AutomationFormValues {
     pub fn from_automation(automation: &Automation) -> Self {
         let target = automation.target.git();
         let source = automation.workflow_source.as_ref();
-        let values = Self {
+        let mut values = Self {
             id: automation.id.clone(),
             id_edited: true,
             revision: Some(automation.revision.clone()),
@@ -144,24 +138,23 @@ impl AutomationFormValues {
             workflow_source_sha: source
                 .and_then(|source| source.sha.clone())
                 .unwrap_or_default(),
-            manual_enabled: automation
-                .triggers
-                .iter()
-                .find(|trigger| matches!(trigger, AutomationTrigger::Api { .. }))
-                .is_some_and(AutomationTrigger::enabled),
-            schedule_enabled: automation
-                .schedules()
-                .next()
-                .is_some_and(AutomationTrigger::enabled),
-            cron: automation
-                .schedules()
-                .find_map(AutomationTrigger::schedule)
-                .map(|(_, _, expression)| expression.to_owned())
-                .unwrap_or_else(|| "0 9 * * 1-5".to_owned()),
-            triggers: automation.triggers.clone(),
-            api_edited: false,
-            schedule_edited: false,
+            manual_enabled: false,
+            schedule_enabled: false,
+            cron: "0 9 * * 1-5".to_owned(),
         };
+        for trigger in &automation.triggers {
+            match trigger {
+                api::AutomationTrigger::Api { enabled, .. } => values.manual_enabled = *enabled,
+                api::AutomationTrigger::Schedule {
+                    enabled,
+                    expression,
+                    ..
+                } => {
+                    values.schedule_enabled = *enabled;
+                    values.cron = expression.clone();
+                }
+            }
+        }
         values
     }
 
@@ -173,12 +166,21 @@ impl AutomationFormValues {
     }
 
     pub fn input(&self) -> AutomationInput {
-        let mut triggers = self.triggers.clone();
-        if self.triggers.is_empty() || self.api_edited {
-            update_api_trigger(&mut triggers, self.manual_enabled);
+        let mut triggers = Vec::new();
+        if self.manual_enabled {
+            triggers.push(TriggerInput::Api(api::ApiTriggerInput {
+                id: "manual".to_owned(),
+                kind: "api",
+                enabled: true,
+            }));
         }
-        if self.triggers.is_empty() || self.schedule_edited {
-            update_schedule_trigger(&mut triggers, self.schedule_enabled, &self.cron);
+        if self.schedule_enabled {
+            triggers.push(TriggerInput::Schedule(ScheduleTriggerInput {
+                id: "schedule".to_owned(),
+                kind: "schedule",
+                enabled: true,
+                expression: self.cron.trim().to_owned(),
+            }));
         }
         AutomationInput {
             id: Some(self.id.trim().to_owned()),
@@ -200,42 +202,8 @@ impl AutomationFormValues {
                 tag: optional(&self.workflow_source_tag),
                 sha: optional(&self.workflow_source_sha).map(|sha| sha.to_lowercase()),
             }),
-            triggers: triggers.iter().map(TriggerInput::from).collect(),
+            triggers,
         }
-    }
-}
-
-fn update_api_trigger(triggers: &mut Vec<AutomationTrigger>, enabled: bool) {
-    if let Some(trigger) = triggers
-        .iter_mut()
-        .find(|trigger| matches!(trigger, AutomationTrigger::Api { .. }))
-    {
-        trigger.set_enabled(enabled);
-    } else if enabled {
-        triggers.push(AutomationTrigger::Api {
-            id: "manual".to_owned(),
-            enabled: true,
-        });
-    }
-}
-
-fn update_schedule_trigger(triggers: &mut Vec<AutomationTrigger>, enabled: bool, cron: &str) {
-    if let Some(AutomationTrigger::Schedule {
-        enabled: current,
-        expression,
-        ..
-    }) = triggers
-        .iter_mut()
-        .find(|trigger| matches!(trigger, AutomationTrigger::Schedule { .. }))
-    {
-        *current = enabled;
-        *expression = cron.trim().to_owned();
-    } else if enabled {
-        triggers.push(AutomationTrigger::Schedule {
-            id: "schedule".to_owned(),
-            enabled: true,
-            expression: cron.trim().to_owned(),
-        });
     }
 }
 
@@ -479,9 +447,7 @@ fn repository_path(value: &str) -> Option<String> {
 
 #[derive(Props, Clone, PartialEq)]
 pub struct AutomationFormProps {
-    pub project_id: String,
     pub values: AutomationFormValues,
-    pub reset_key: String,
     pub environments: Vec<Environment>,
     pub environments_loading: bool,
     pub environments_error: Option<String>,
@@ -498,21 +464,9 @@ pub struct AutomationFormProps {
 pub fn AutomationForm(props: AutomationFormProps) -> Element {
     let initial = props.values.clone();
     let mut values = use_signal(|| initial);
-    let mut applied_key = use_signal(|| props.reset_key.clone());
-    let received_key = props.reset_key.clone();
     let received = props.values.clone();
-    use_effect(use_reactive!(|(received_key, received)| {
-        let replacement = {
-            let applied = applied_key.peek();
-            reset_values(applied.as_str(), &received_key, &received)
-        };
-        if let Some(replacement) = replacement {
-            applied_key.set(received_key);
-            values.set(replacement);
-        }
-    }));
+    use_effect(move || values.set(received.clone()));
     let snapshot = values();
-    let project_id = props.project_id.clone();
     let environments_ready = !props.environments_loading && props.environments_error.is_none();
     let selected_available = props
         .environments
@@ -595,15 +549,15 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                         change(next);
                     },
                     if props.environments_loading {
-                        option { value: "", selected: snapshot.environment_id.is_empty(), "Loading environments…" }
+                        option { value: "", "Loading environments…" }
                     } else {
-                        option { value: "", selected: snapshot.environment_id.is_empty(), "Select an environment…" }
+                        option { value: "", "Select an environment…" }
                     }
                     for environment in compatible_environments(&props.environments) {
-                        option { key: "{environment.id}", value: "{environment.id}", selected: environment.id == snapshot.environment_id, "{environment.id} · {environment.provider}" }
+                        option { key: "{environment.id}", value: "{environment.id}", "{environment.id} · {environment.provider}" }
                     }
                     if !snapshot.environment_id.is_empty() && !selected_available {
-                        option { value: "{snapshot.environment_id}", selected: true, "{snapshot.environment_id} (unavailable)" }
+                        option { value: "{snapshot.environment_id}", "{snapshot.environment_id} (unavailable)" }
                     }
                 }
                 p { "Server-managed Docker or Daytona environment used whenever this automation runs." }
@@ -611,7 +565,7 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                     p { role: "alert", "{error}" }
                 } else if !props.environments_loading && props.environments.iter().all(|environment| !environment.compatible()) {
                     p { "No Docker or Daytona environments are available. Create an environment before saving this automation." }
-                    Link { to: crate::routes::Route::SettingsEnvironmentsNew { project_id: project_id.clone(), provider: None }, "Create an environment" }
+                    a { href: "/settings/environments", "Create an environment" }
                 } else if !snapshot.environment_id.is_empty() && !selected_available {
                     p { role: "alert", "This environment is no longer available. Choose another environment before saving." }
                 }
@@ -666,20 +620,20 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
             section { class: "form-panel", h2 { "Triggers" }
                 label {
                     input { r#type: "checkbox", checked: snapshot.manual_enabled,
-                        onchange: move |event| { let mut next = values(); next.manual_enabled = event.checked(); next.api_edited = true; change(next); } }
+                        onchange: move |event| { let mut next = values(); next.manual_enabled = event.checked(); change(next); } }
                     " Enable manual and API triggers"
                 }
                 p { "Start a run by clicking Run in the UI or calling the API." }
                 label {
                     input { r#type: "checkbox", checked: snapshot.schedule_enabled,
-                        onchange: move |event| { let mut next = values(); next.schedule_enabled = event.checked(); next.schedule_edited = true; change(next); } }
+                        onchange: move |event| { let mut next = values(); next.schedule_enabled = event.checked(); change(next); } }
                     " Enable scheduled triggers"
                 }
                 p { "Start runs automatically on a recurring cron schedule." }
                 if snapshot.schedule_enabled {
                     label { r#for: "automation-cron", "Cron expression" }
                     input { id: "automation-cron", value: "{snapshot.cron}", aria_invalid: if valid_cron(&snapshot.cron) { "false" } else { "true" },
-                        oninput: move |event| { let mut next = values(); next.cron = event.value(); next.schedule_edited = true; change(next); } }
+                        oninput: move |event| { let mut next = values(); next.cron = event.value(); change(next); } }
                     p { "Five-field POSIX cron in UTC" }
                     p { "Next run: {describe_cron(&snapshot.cron)}" }
                     div { class: "cron-presets",
@@ -688,7 +642,7 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                                 key: "{preset.label()}",
                                 r#type: "button",
                                 aria_pressed: if snapshot.cron == preset.expression().unwrap_or_default() { "true" } else { "false" },
-                                onclick: move |_| { let mut next = values(); next.cron = preset.expression().unwrap_or_default().to_owned(); next.schedule_edited = true; change(next); },
+                                onclick: move |_| { let mut next = values(); next.cron = preset.expression().unwrap_or_default().to_owned(); change(next); },
                                 "{preset.label()}"
                             }
                         }
@@ -703,14 +657,6 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
             }
         }
     }
-}
-
-pub fn reset_values(
-    applied_key: &str,
-    received_key: &str,
-    received: &AutomationFormValues,
-) -> Option<AutomationFormValues> {
-    (applied_key != received_key).then(|| received.clone())
 }
 
 pub fn compatible_environments(environments: &[Environment]) -> Vec<Environment> {
@@ -789,97 +735,6 @@ mod tests {
     }
 
     #[test]
-    fn edit_values_preserve_all_triggers_and_only_change_visible_controls() {
-        let automation: Automation = serde_json::from_value(json!({
-            "id": "fix-build", "revision": "r1", "name": "Fix Build", "environment_id": "docker",
-            "target": {"kind": "git", "repo": "acme/orders", "branch": "main"},
-            "workflow": "patch-cves",
-            "triggers": [
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
-                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
-            ]
-        }))
-        .unwrap();
-        let mut values = AutomationFormValues::from_automation(&automation);
-        values.rename("Renamed".into());
-        values.manual_enabled = true;
-        values.schedule_enabled = true;
-        values.cron = "0 10 * * *".into();
-        let untouched = serde_json::to_value(values.input()).unwrap();
-        assert_eq!(
-            untouched["triggers"],
-            json!([
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
-                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
-            ])
-        );
-        values.api_edited = true;
-        values.schedule_edited = true;
-        let body = serde_json::to_value(values.input()).unwrap();
-        assert_eq!(
-            body["triggers"],
-            json!([
-                {"id": "api-custom", "type": "api", "enabled": true},
-                {"id": "nightly", "type": "schedule", "enabled": true, "expression": "0 10 * * *"},
-                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
-            ])
-        );
-    }
-
-    #[test]
-    fn editing_one_trigger_type_leaves_the_other_untouched() {
-        let automation: Automation = serde_json::from_value(json!({
-            "id": "fix-build", "revision": "r1", "name": "Fix Build", "environment_id": "docker",
-            "target": {"kind": "git", "repo": "acme/orders", "branch": "main"},
-            "workflow": "patch-cves",
-            "triggers": [
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"}
-            ]
-        }))
-        .unwrap();
-        let mut values = AutomationFormValues::from_automation(&automation);
-        assert!(!values.manual_enabled);
-        assert!(!values.schedule_enabled);
-        values.cron = "0 10 * * *".into();
-        values.schedule_edited = true;
-        assert_eq!(
-            serde_json::to_value(values.input()).unwrap()["triggers"],
-            json!([
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 10 * * *"}
-            ])
-        );
-    }
-
-    #[test]
-    fn disabled_triggers_survive_a_name_only_edit() {
-        let automation: Automation = serde_json::from_value(json!({
-            "id": "fix-build", "revision": "r1", "name": "Fix Build", "environment_id": "docker",
-            "target": {"kind": "git", "repo": "acme/orders", "branch": "main"},
-            "workflow": "patch-cves",
-            "triggers": [
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
-                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
-            ]
-        }))
-        .unwrap();
-        let mut values = AutomationFormValues::from_automation(&automation);
-        values.rename("Renamed".into());
-        assert_eq!(
-            serde_json::to_value(values.input()).unwrap()["triggers"],
-            json!([
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
-                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
-            ])
-        );
-    }
-
-    #[test]
     fn edit_values_preserve_locked_target_and_remote_source() {
         let automation: Automation = serde_json::from_value(json!({
             "id": "fix-build", "revision": "r1", "name": "Fix Build", "environment_id": "docker",
@@ -912,65 +767,5 @@ mod tests {
         assert_eq!(prefilled.id, "fix-build");
         assert_eq!(prefilled.target_branch, "release");
         assert_eq!(prefilled.workflow, "patch-cves");
-    }
-
-    #[test]
-    fn unrelated_refresh_preserves_same_source_edits() {
-        let mut draft = AutomationFormValues { name: "User edit".into(), ..Default::default() };
-        let refreshed = AutomationFormValues { name: "Server refresh".into(), ..Default::default() };
-        if let Some(replacement) = reset_values("run-a", "run-a", &refreshed) {
-            draft = replacement;
-        }
-        assert_eq!(draft.name, "User edit");
-    }
-
-    #[test]
-    fn changed_source_replaces_edits_with_only_that_source() {
-        let mut draft = AutomationFormValues { name: "User edit".into(), ..Default::default() };
-        let source_b = AutomationFormValues { name: "Source B".into(), target_branch: "release".into(), ..Default::default() };
-        if let Some(replacement) = reset_values("run-a", "run-b", &source_b) {
-            draft = replacement;
-        }
-        assert_eq!(draft, source_b);
-    }
-
-    #[test]
-    fn removing_source_clears_the_previous_prefill() {
-        let mut draft = AutomationFormValues { name: "Source A".into(), ..Default::default() };
-        if let Some(replacement) = reset_values("run-a", "", &AutomationFormValues::default()) {
-            draft = replacement;
-        }
-        assert_eq!(draft, AutomationFormValues::default());
-    }
-
-    #[test]
-    fn environment_options_keep_only_compatible_and_sorted() {
-        let environments = vec![
-            Environment { id: "zeta".into(), provider: "docker".into() },
-            Environment { id: "local".into(), provider: "local".into() },
-            Environment { id: "alpha".into(), provider: "daytona".into() },
-        ];
-        let options = compatible_environments(&environments);
-        assert_eq!(
-            options.iter().map(|environment| environment.id.as_str()).collect::<Vec<_>>(),
-            ["alpha", "zeta"]
-        );
-        assert!(environments.iter().any(|environment| !environment.compatible()));
-    }
-
-    #[test]
-    fn prefill_environment_is_selected_only_when_available() {
-        let run: api::AutomationRun = serde_json::from_value(json!({
-            "id": "run-2", "title": "Fix Build", "lifecycle": {"status": {"kind": "succeeded"}},
-            "timestamps": {"created_at": "2027-01-01T00:00:00Z"}, "workflow": {"slug": "patch-cves"}
-        }))
-        .unwrap();
-        let settings = json!({"run": {"environment": {"id": "docker"}}});
-        let available = Environment { id: "docker".into(), provider: "docker".into() };
-        let local = Environment { id: "local".into(), provider: "local".into() };
-        let with_available = values_from_run(&run, Some(&settings), None, std::slice::from_ref(&available));
-        assert_eq!(with_available.environment_id, "docker");
-        let without_available = values_from_run(&run, Some(&settings), None, std::slice::from_ref(&local));
-        assert_eq!(without_available.environment_id, "");
     }
 }

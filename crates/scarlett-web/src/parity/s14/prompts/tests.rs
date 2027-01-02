@@ -945,9 +945,9 @@ fn an_empty_first_server_page_shows_the_collection_empty_state() {
         "total": 0
     }))
     .unwrap();
-    assert!(empty_collection(0, Some(&empty)));
-    assert!(!empty_collection(1, Some(&empty)));
-    assert!(!empty_collection(0, None));
+    assert!(empty_collection(0, "", Some(&empty)));
+    assert!(!empty_collection(1, "", Some(&empty)));
+    assert!(!empty_collection(0, "", None));
 }
 
 #[test]
