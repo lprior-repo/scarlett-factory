@@ -42,8 +42,7 @@ impl Worker {
         assert!(queues.len() > 0);
         let claims = stream::try_unfold(0, |mut next| async move {
             loop {
-                let mut attempted = 0usize;
-                while attempted < queues.len() {
+                for _ in 0..queues.len() {
                     let Some(&queue) = queues.get(next) else {
                         break;
                     };
@@ -53,10 +52,6 @@ impl Worker {
                             None => 0,
                         },
                         None => 0,
-                    };
-                    attempted = match attempted.checked_add(1) {
-                        Some(value) => value,
-                        None => usize::MAX,
                     };
                     if let Some((claim, deadline)) = self.claim(queue).await? {
                         return Ok(Some(((queue, claim, deadline), next)));
@@ -187,7 +182,11 @@ impl Worker {
         let Ok(job) = serde_json::from_str::<Job>(&claim.body) else {
             return failure("invalid_job");
         };
-        if queue(&job.kind) != requested_queue || repeat(&job.kind).ok() != Some(claim.repeat) {
+        let repeated = match repeat(&job.kind) {
+            Ok(repeated) => repeated,
+            Err(_) => return failure("invalid_job"),
+        };
+        if queue(&job.kind) != requested_queue || repeated != claim.repeat {
             return failure("invalid_job");
         }
         if claim.claim_no > 1 && claim.repeat == Repeat::Never {
