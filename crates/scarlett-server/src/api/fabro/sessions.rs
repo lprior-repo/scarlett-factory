@@ -7,6 +7,7 @@ mod store;
 mod types;
 
 pub use http::routes;
+pub use runtime::TurnRuntimes;
 pub use service::{
     ModelDirectory, SessionService, StaticModels, TurnEngine, TurnEventSink, TurnFailure,
     TurnOutcome, TurnRequest, TurnRunFuture,
@@ -22,7 +23,8 @@ pub use types::{
 use std::fmt;
 use std::sync::Arc;
 
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::Request;
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
@@ -34,7 +36,7 @@ pub enum AccessKind {
 
 #[async_trait::async_trait]
 pub trait AccessControl: Send + Sync {
-    async fn authorize(&self, headers: &HeaderMap, kind: AccessKind) -> Result<Scope, ApiError>;
+    async fn authorize(&self, request: &Request, kind: AccessKind) -> Result<Scope, ApiError>;
 }
 
 #[async_trait::async_trait]

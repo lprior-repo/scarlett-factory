@@ -1,43 +1,47 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::Request;
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use serde_json::{Map, Value};
-use sqlx::{PgPool, Postgres, Row};
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use sqlx::PgPool;
 
+use super::fb14_catalog::registry_catalog;
+use super::fb14_credentials::StorageCredentials;
+use super::fb14_llm::HttpLlm;
 use super::model::{ModelCatalog, ModelOffering};
+use super::models::{Caller, CompletionRequest, CredentialStore, LlmPort};
+use super::router as session_router;
 use super::sessions::{
-    AccessControl, AccessKind, ApiError, PgSessionStore, RunDirectory, RunStatus, Scope,
-    SessionService, SessionSummary, TurnEngine, TurnRequest, TurnRunFuture, TurnRuntimes, Ulid,
-    UnavailableTurnEngine,
+    AccessControl, AccessKind, ApiError, ModelDirectory, PgSessionStore, RunDirectory, Scope,
+    SessionService, StoreError, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest,
+    TurnRunFuture, TurnRuntimes, Ulid,
 };
-use super::{AppState, router as session_router};
-use crate::api::factory_catalog_custom_reads::{self, ReadScope};
-use crate::api::factory_catalog_credentials;
-use crate::api::factory_request_auth::{self, RequestAuth};
-use crate::api::factory_request_gate;
-use crate::api::factory_sandbox_env_input::SecretKey;
-use crate::api::factory_units::ProjectReads;
+use crate::api::parity::principal::ApiPrincipal;
+use crate::api::{ProjectReads, factory_projects, factory_request_auth};
 
 pub(super) fn router(projects: ProjectReads) -> Router {
     let pool = projects.pool.clone();
-    let key = projects.sandbox_env_key.clone();
-    let store = PgSessionStore::new(pool.clone());
-    let runs = Arc::new(SqlRuns { pool: pool.clone() });
-    let catalog = Arc::new(SqlCatalog {
+    let shared = Arc::new(projects);
+    let catalog = registry_catalog();
+    let credentials = Arc::new(StorageCredentials::new(
+        Arc::clone(&shared),
+        Arc::clone(&catalog),
+    ));
+    let llm = Arc::new(HttpLlm::new(Arc::clone(&shared), Arc::clone(&catalog)));
+    let models = Arc::new(SqlCatalog {
         pool: pool.clone(),
-        key,
+        catalog: Arc::clone(&catalog),
+        credentials: Arc::clone(&credentials),
     });
-    let service = SessionService::new(
-        store,
-        runs,
-        catalog.clone(),
-        catalog,
-        Arc::new(UnavailableTurnEngine),
-        TurnRuntimes::default(),
-    );
+    let service = SessionService {
+        store: PgSessionStore::new(pool.clone()),
+        runs: Arc::new(SqlRuns { pool: pool.clone() }),
+        models,
+        runtimes: Arc::new(TurnRuntimes::new()),
+        engine: Arc::new(CompletionTurnEngine { llm }),
+    };
     session_router(service, Arc::new(SqlAccess { pool }))
 }
 
@@ -45,289 +49,247 @@ struct SqlAccess {
     pool: PgPool,
 }
 
+#[async_trait::async_trait]
 impl AccessControl for SqlAccess {
-    fn authorize(&self, request: &Request, kind: AccessKind) -> Result<Scope, ApiError> {
-        if !factory_request_gate::local_request(request) {
-            return Err(ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "unauthorized",
-                "loopback origin required",
-            ));
-        }
+    async fn authorize(&self, request: &Request, kind: AccessKind) -> Result<Scope, ApiError> {
+        let auth = factory_request_auth::resolve_request_auth(request)
+            .map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "Authentication required."))?;
         let project = request
             .headers()
             .get("x-scarlett-project")
             .and_then(|value| value.to_str().ok())
+            .map(str::trim)
             .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::UNAUTHORIZED,
-                    "unauthorized",
-                    "project header required",
-                )
-            })?;
-        let project_id = uuid::Uuid::parse_str(project).map_err(|_| {
-            ApiError::new(StatusCode::NOT_FOUND, "not_found", "project not found")
-        })?;
-        let auth = factory_request_auth::resolve_request_auth(request).map_err(|_| {
-            ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "local auth required")
-        })?;
-        let org = auth.org_id().to_owned();
-        let pool = self.pool.clone();
-        let org_for_query = org.clone();
-        let future = Box::pin(async move {
-            let found = sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM factory_projects WHERE id = $1 AND org_id = $2)",
-            )
-            .bind(project_id)
-            .bind(org_for_query)
-            .fetch_one(&pool)
+            .ok_or_else(|| ApiError::bad_request("x-scarlett-project header is required"))?;
+        let project_id = uuid::Uuid::parse_str(project)
+            .map_err(|_| ApiError::not_found("Project not found."))?;
+        if let Some(principal) = request.extensions().get::<ApiPrincipal>() {
+            authorize_principal(principal, project_id, kind)
+                .map_err(|error| ApiError::new(error.status(), error.to_string()))?;
+        }
+        let found = factory_projects::get(&self.pool, &auth.org_id, project)
             .await
-            .map_err(|error| {
-                ApiError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "persistence_error",
-                    error.to_string(),
-                )
-            })?;
-            if found {
-                Ok(Scope {
-                    org_id: org,
-                    project_id: project.to_owned(),
-                })
-            } else {
-                Err(ApiError::new(
-                    StatusCode::NOT_FOUND,
-                    "not_found",
-                    "project not found",
-                ))
-            }
-        });
-        Ok(Scope {
-            org_id: String::new(),
-            project_id: String::new(),
-        })
-        .and_then(|_| unreachable_scope(future))
+            .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+            .is_some();
+        if !found {
+            return Err(ApiError::not_found("Project not found."));
+        }
+        Ok(Scope::for_user(auth.org_id, project, auth.user_id))
     }
 }
 
-fn unreachable_scope(
-    _future: std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Scope, ApiError>> + Send>,
-    >,
-) -> Result<Scope, ApiError> {
-    Err(ApiError::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "persistence_error",
-        "project authorization could not be completed",
-    ))
+fn authorize_principal(
+    principal: &ApiPrincipal,
+    project_id: uuid::Uuid,
+    kind: AccessKind,
+) -> Result<(), crate::api::parity::error::ApiError> {
+    if !principal.allows_project(project_id) {
+        return Err(crate::api::parity::error::ApiError::not_found(
+            "Project not found.",
+        ));
+    }
+    if kind == AccessKind::RunManagement {
+        principal.require_user()?;
+    }
+    Ok(())
 }
 
 struct SqlRuns {
     pool: PgPool,
 }
 
+#[async_trait::async_trait]
 impl RunDirectory for SqlRuns {
-    fn list(&self, scope: Scope) -> super::sessions::RunListFuture {
-        let pool = self.pool.clone();
-        Box::pin(async move {
-            let project_id = project_uuid(&scope)?;
-            let rows = sqlx::query(
-                "SELECT id, status, COALESCE(title, '') AS title, created_at, updated_at FROM flow.run WHERE project_id = $1 ORDER BY created_at DESC LIMIT 200",
-            )
-            .bind(project_id)
-            .fetch_all(&pool)
-            .await
-            .map_err(run_error)?;
-            rows.into_iter()
-                .map(|row| {
-                    let id: uuid::Uuid = row.try_get("id").map_err(run_error)?;
-                    let created: chrono::DateTime<chrono::Utc> =
-                        row.try_get("created_at").map_err(run_error)?;
-                    let updated: chrono::DateTime<chrono::Utc> =
-                        row.try_get("updated_at").map_err(run_error)?;
-                    Ok(SessionSummary {
-                        id: uuid_ulid(id)?,
-                        title: row.try_get("title").map_err(run_error)?,
-                        status: run_status(row.try_get("status").map_err(run_error)?),
-                        created_at: timestamp(created)?,
-                        updated_at: timestamp(updated)?,
-                    })
-                })
-                .collect()
-        })
-    }
-
-    fn get(&self, scope: Scope, run_id: Ulid) -> super::sessions::RunGetFuture {
-        let pool = self.pool.clone();
-        Box::pin(async move {
-            let project_id = project_uuid(&scope)?;
-            let id = ulid_uuid(&run_id)?;
-            let row = sqlx::query(
-                "SELECT id, status, COALESCE(title, '') AS title, created_at, updated_at FROM flow.run WHERE project_id = $1 AND id = $2",
-            )
-            .bind(project_id)
-            .bind(id)
-            .fetch_optional(&pool)
-            .await
-            .map_err(run_error)?
-            .ok_or_else(|| {
-                ApiError::new(StatusCode::NOT_FOUND, "not_found", "run not found")
-            })?;
-            let created: chrono::DateTime<chrono::Utc> =
-                row.try_get("created_at").map_err(run_error)?;
-            let updated: chrono::DateTime<chrono::Utc> =
-                row.try_get("updated_at").map_err(run_error)?;
-            Ok(SessionSummary {
-                id: uuid_ulid(row.try_get("id").map_err(run_error)?)?,
-                title: row.try_get("title").map_err(run_error)?,
-                status: run_status(row.try_get("status").map_err(run_error)?),
-                created_at: timestamp(created)?,
-                updated_at: timestamp(updated)?,
-            })
-        })
+    async fn contains(&self, scope: &Scope, run_id: &Ulid) -> Result<bool, StoreError> {
+        let run = run_id
+            .as_str()
+            .parse::<ulid::Ulid>()
+            .map_err(|error| StoreError::Persistence(error.to_string()))?;
+        let run_scope = scarlett_runtime::api_runs::Scope::new(
+            scope.org_id.as_ref(),
+            scope.project_id.as_ref(),
+        )
+        .map_err(|error| StoreError::Persistence(error.to_string()))?;
+        scarlett_runtime::api_runs::run_exists(
+            &self.pool,
+            &run_scope,
+            scarlett_runtime::api_runs::ulid_to_uuid(run),
+        )
+        .await
+        .map_err(|error| StoreError::Persistence(error.to_string()))
     }
 }
 
 struct SqlCatalog {
     pool: PgPool,
-    key: SecretKey,
+    catalog: Arc<super::models::Catalog>,
+    credentials: Arc<StorageCredentials>,
 }
 
-impl SqlCatalog {
-    async fn offerings(&self, scope: &Scope) -> Result<Vec<ModelOffering>, ApiError> {
-        let project_id = project_uuid(scope)?;
-        let project = sqlx::query_scalar::<_, Option<uuid::Uuid>>(
-            "SELECT user_id FROM factory_projects WHERE id = $1 AND org_id = $2",
-        )
-        .bind(project_id)
-        .bind(&scope.org_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(catalog_error)?
-        .flatten()
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "project not found"))?;
-        let read_scope = ReadScope {
-            org_id: scope.org_id.clone(),
-            user_id: project.to_string(),
+#[async_trait::async_trait]
+impl ModelDirectory for SqlCatalog {
+    async fn resolve(&self, scope: &Scope) -> Result<(ModelCatalog, HashSet<String>), ApiError> {
+        let caller = Caller {
+            org_id: scope.org_id.to_string(),
+            user_id: scope.user_id.to_string(),
+            project_id: scope.project_id.to_string(),
         };
-        let custom = factory_catalog_custom_reads::list_initialized(
-            &self.pool,
-            &read_scope,
-            &self.key,
-        )
-        .await
-        .map_err(catalog_error)?;
-        let mut custom_models = Map::new();
-        for provider in custom {
-            let has_key = factory_catalog_credentials::user_provider_credential_kind(
-                &self.pool,
-                &read_scope,
-                &provider.id,
-            )
+        let configured = self
+            .credentials
+            .configured(&caller)
             .await
-            .map_err(catalog_error)?
-            .is_some();
-            if has_key || provider.has_api_key {
-                custom_models.insert(provider.id, Value::Array(provider.models));
+            .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+        let eligible = configured
+            .iter()
+            .filter(|credential| credential.issue.is_none())
+            .map(|credential| credential.provider.clone())
+            .collect::<HashSet<_>>();
+        let mut offerings = Vec::new();
+        for provider in &self.catalog.providers {
+            if !provider.enabled || !provider.listed {
+                continue;
+            }
+            for (index, model) in provider.models.iter().enumerate() {
+                offerings.push(ModelOffering {
+                    provider: provider.id.clone(),
+                    model: model.id.clone(),
+                    aliases: model.aliases.clone(),
+                    api_model: None,
+                    priority: provider
+                        .priority
+                        .saturating_add(i32::try_from(index).unwrap_or(i32::MAX)),
+                    default: provider.default_model.as_deref() == Some(model.id.as_str()),
+                    enabled: true,
+                });
             }
         }
-        Ok(catalog_offerings(custom_models))
-    }
-}
-
-impl ModelCatalog for SqlCatalog {
-    fn list(&self, scope: Scope) -> super::model::CatalogFuture {
-        Box::pin(async move { self.offerings(&scope).await })
-    }
-
-    fn eligible(&self, scope: Scope) -> super::model::CatalogFuture {
-        Box::pin(async move { self.offerings(&scope).await })
-    }
-}
-
-fn catalog_offerings(custom: Map<String, Value>) -> Vec<ModelOffering> {
-    let mut offerings = Vec::new();
-    let providers = scarlett_core::catalog::providers();
-    let mut names = providers
-        .map(|providers| providers.keys().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
-    names.extend(custom.keys().cloned());
-    names.sort();
-    names.dedup();
-    for provider in names {
-        let definition = custom
-            .get(&provider)
-            .or_else(|| providers.and_then(|providers| providers.get(&provider)));
-        let Some(models) = definition
-            .and_then(|definition| definition.get("models"))
-            .and_then(Value::as_array)
-            .or_else(|| definition.and_then(Value::as_array))
-        else {
-            continue;
-        };
-        for model in models {
-            let id = model
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| model.get("id").and_then(Value::as_str).map(str::to_owned));
-            let Some(model) = id else { continue };
-            let priority = i32::try_from(offerings.len()).unwrap_or(i32::MAX);
-            offerings.push(ModelOffering {
-                provider: provider.clone(),
-                model: model.clone(),
-                aliases: vec![model],
-                api_model: None,
-                priority,
-                default: offerings.is_empty(),
-                enabled: true,
-            });
+        let project = factory_projects::get(&self.pool, &caller.org_id, &caller.project_id)
+            .await
+            .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+            .ok_or_else(|| ApiError::not_found("Project not found."))?;
+        if let Some(default) = project
+            .get("project")
+            .and_then(|project| project.get("defaultModelId"))
+            .and_then(Value::as_str)
+        {
+            for offering in &mut offerings {
+                offering.default = offering.model == default
+                    || format!("{}/{}", offering.provider, offering.model) == default;
+            }
         }
-    }
-    offerings
-}
-
-fn project_uuid(scope: &Scope) -> Result<uuid::Uuid, ApiError> {
-    uuid::Uuid::parse_str(&scope.project_id)
-        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "not_found", "project not found"))
-}
-
-fn ulid_uuid(id: &Ulid) -> Result<uuid::Uuid, ApiError> {
-    let parsed = id.as_str().parse::<ulid::Ulid>().map_err(|_| {
-        ApiError::new(StatusCode::BAD_REQUEST, "invalid_id", "invalid run id")
-    })?;
-    Ok(uuid::Builder::from_custom_bytes(parsed.to_bytes()).into_uuid())
-}
-
-fn uuid_ulid(id: uuid::Uuid) -> Result<Ulid, ApiError> {
-    let bytes: [u8; 16] = id.into_bytes();
-    ulid::Ulid::from_bytes(bytes)
-        .to_string()
-        .parse()
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error", "invalid run id"))
-}
-
-fn timestamp(value: chrono::DateTime<chrono::Utc>) -> Result<jiff::Timestamp, ApiError> {
-    jiff::Timestamp::from_second(value.timestamp())
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error", "invalid timestamp"))
-}
-
-fn run_status(value: String) -> RunStatus {
-    match value.as_str() {
-        "running" | "pending" | "queued" => RunStatus::Running,
-        "failed" | "cancelled" | "canceled" => RunStatus::Failed,
-        _ => RunStatus::Completed,
+        Ok((
+            ModelCatalog {
+                offerings,
+                provider_aliases: self
+                    .catalog
+                    .providers
+                    .iter()
+                    .flat_map(|provider| {
+                        provider
+                            .aliases
+                            .iter()
+                            .map(|alias| (alias.clone(), provider.id.clone()))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect(),
+            },
+            eligible,
+        ))
     }
 }
 
-fn run_error(error: impl std::fmt::Display) -> ApiError {
-    ApiError::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "persistence_error",
-        error.to_string(),
-    )
+struct CompletionTurnEngine {
+    llm: Arc<HttpLlm>,
 }
 
-fn catalog_error(error: impl std::fmt::Display) -> ApiError {
-    run_error(error)
+impl TurnEngine for CompletionTurnEngine {
+    fn run(
+        &self,
+        request: TurnRequest,
+        events: TurnEventSink,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> TurnRunFuture {
+        let llm = Arc::clone(&self.llm);
+        Box::pin(async move {
+            tokio::select! {
+                () = cancel.cancelled() => return TurnOutcome::Interrupted,
+                outcome = execute(&llm, &request, &events) => outcome,
+            }
+        })
+    }
+}
+
+async fn execute(llm: &Arc<HttpLlm>, request: &TurnRequest, events: &TurnEventSink) -> TurnOutcome {
+    let provider = request.provider.clone().unwrap_or_default();
+    let model = request.model.clone().unwrap_or_default();
+    let document = json!({
+        "messages": [{"role": "user", "content": [{"type": "text", "text": request.input}]}],
+        "model": model,
+        "provider": provider,
+        "stream": false,
+        "tools": [],
+        "stop_sequences": [],
+        "metadata": {},
+        "provider_options": {}
+    });
+    let completion = llm
+        .complete(CompletionRequest {
+            caller: Caller {
+                org_id: request.scope.org_id.to_string(),
+                user_id: request.scope.user_id.to_string(),
+                project_id: request.scope.project_id.to_string(),
+            },
+            provider,
+            model,
+            document,
+            structured_schema: None,
+        })
+        .await;
+    match completion {
+        Ok(completion) => {
+            let content = completion
+                .response
+                .get("content")
+                .cloned()
+                .unwrap_or(Value::Null);
+            if let Err(error) = events(
+                "run.session.assistant_message",
+                json!({"turn_id": request.turn_id, "content": content}),
+            )
+            .await
+            {
+                return failed("agent_error", error, false);
+            }
+            let output = completion
+                .response
+                .get("content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|part| part.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("");
+            TurnOutcome::Succeeded {
+                output: (!output.is_empty()).then_some(output),
+            }
+        }
+        Err(error) => failed(
+            if error.kind == "model_selection" || error.kind == "credentials" {
+                "model_unavailable"
+            } else {
+                "provider_error"
+            },
+            error.message,
+            error.kind == "timeout" || error.kind == "network",
+        ),
+    }
+}
+
+fn failed(code: &'static str, error: String, retryable: bool) -> TurnOutcome {
+    TurnOutcome::Failed(TurnFailure {
+        error,
+        output: None,
+        code,
+        retryable,
+    })
 }

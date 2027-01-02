@@ -59,13 +59,23 @@ impl FromStr for Ulid {
 pub struct Scope {
     pub org_id: Arc<str>,
     pub project_id: Arc<str>,
+    pub user_id: Arc<str>,
 }
 
 impl Scope {
     pub fn new(org_id: impl Into<Arc<str>>, project_id: impl Into<Arc<str>>) -> Self {
+        Self::for_user(org_id, project_id, "local")
+    }
+
+    pub fn for_user(
+        org_id: impl Into<Arc<str>>,
+        project_id: impl Into<Arc<str>>,
+        user_id: impl Into<Arc<str>>,
+    ) -> Self {
         Self {
             org_id: org_id.into(),
             project_id: project_id.into(),
+            user_id: user_id.into(),
         }
     }
 }

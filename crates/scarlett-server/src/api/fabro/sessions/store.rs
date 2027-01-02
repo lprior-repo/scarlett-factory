@@ -262,8 +262,10 @@ impl SessionStore for PgSessionStore {
         since_seq: u32,
         limit: usize,
     ) -> Result<Vec<SessionEvent>, StoreError> {
+        let limit = i64::try_from(limit)
+            .map_err(|_| StoreError::Persistence("session event limit is too large".to_owned()))?;
         let rows = sqlx::query_as::<_, EventRow>("SELECT session_id,seq,run_id,recorded_at_ms,event_name,properties_json FROM public.scarlett_api_sessions WHERE org_id=$1 AND project_id=$2 AND session_id=$3 AND seq>=$4 ORDER BY seq LIMIT $5")
-            .bind(scope.org_id.as_ref()).bind(scope.project_id.as_ref()).bind(session_id.as_str()).bind(i64::from(since_seq)).bind(i64::try_from(limit).unwrap_or(i64::MAX))
+            .bind(scope.org_id.as_ref()).bind(scope.project_id.as_ref()).bind(session_id.as_str()).bind(i64::from(since_seq)).bind(limit)
             .fetch_all(&self.pool).await.map_err(store_error)?;
         rows.into_iter().map(|row| row.event()).collect()
     }

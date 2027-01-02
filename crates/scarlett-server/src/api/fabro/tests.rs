@@ -1,9 +1,8 @@
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, Method, Request, StatusCode};
+use axum::http::{Method, Request, StatusCode};
 use axum::response::Response;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -12,9 +11,9 @@ use tower::ServiceExt;
 use super::model::{ModelCatalog, ModelOffering};
 use super::router;
 use super::sessions::{
-    AccessControl, AccessKind, ApiError, MemorySessionStore, Scope, SessionService,
-    SessionStore, StaticRuns, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest,
-    TurnRunFuture, Ulid,
+    AccessControl, AccessKind, ApiError, MemorySessionStore, Scope, SessionService, SessionStore,
+    StaticRuns, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest, TurnRunFuture,
+    Ulid,
 };
 
 const RUN: &str = "01HZX6M0P7SE4VJ9Y3X2B8E9QF";
@@ -32,11 +31,12 @@ struct Access {
 impl AccessControl for Access {
     async fn authorize(
         &self,
-        headers: &HeaderMap,
+        request: &axum::extract::Request,
         kind: AccessKind,
     ) -> Result<Scope, ApiError> {
         self.kinds.lock().unwrap().push(kind);
-        let Some(project) = headers
+        let Some(project) = request
+            .headers()
             .get(PROJECT_HEADER)
             .and_then(|value| value.to_str().ok())
         else {
@@ -558,16 +558,11 @@ async fn concurrent_interrupts_persist_only_one_terminal_event() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-        let mut requests = Vec::new();
-        for _ in 0..8 {
-            let uri = format!("/api/v1/sessions/{id}/turns/{TURN}/interrupt");
-            requests.push(tokio::spawn(request(
-                app.clone(),
-                Method::POST,
-                &uri,
-                None,
-            )));
-        }
+    let mut requests = Vec::new();
+    for _ in 0..8 {
+        let uri = format!("/api/v1/sessions/{id}/turns/{TURN}/interrupt");
+        requests.push(tokio::spawn(request(app.clone(), Method::POST, &uri, None)));
+    }
     let mut statuses = Vec::new();
     for request in requests {
         statuses.push(request.await.unwrap().status());
@@ -902,14 +897,8 @@ async fn removed_session_routes_answer_bare_not_found() {
         (Method::PATCH, format!("/api/v1/sessions/{id}")),
         (Method::DELETE, format!("/api/v1/sessions/{id}")),
         (Method::GET, format!("/api/v1/sessions/{id}/turns")),
-        (
-            Method::GET,
-            format!("/api/v1/sessions/{id}/turns/{TURN}"),
-        ),
-        (
-            Method::POST,
-            format!("/api/v1/sessions/{id}/turns/{TURN}"),
-        ),
+        (Method::GET, format!("/api/v1/sessions/{id}/turns/{TURN}")),
+        (Method::POST, format!("/api/v1/sessions/{id}/turns/{TURN}")),
     ] {
         let response = request(app.clone(), method.clone(), &uri, Some(json!({}))).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {uri}");

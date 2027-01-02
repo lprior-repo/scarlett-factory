@@ -1,5 +1,4 @@
-use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -25,14 +24,14 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-async fn authorize(headers: &HeaderMap, state: &AppState, id: &str) -> Result<Ulid, Response> {
+async fn authorize(request: &Request, state: &AppState, id: &str) -> Result<Ulid, Response> {
     let run_id = id
         .parse()
         .map_err(|_| ApiError::bad_request("Invalid run ID."))
         .map_err(IntoResponse::into_response)?;
     state
         .access
-        .authorize(headers, AccessKind::RunManagement)
+        .authorize(request, AccessKind::RunManagement)
         .await
         .map_err(IntoResponse::into_response)?;
     Ok(run_id)
@@ -40,10 +39,10 @@ async fn authorize(headers: &HeaderMap, state: &AppState, id: &str) -> Result<Ul
 
 async fn status(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    request: Request,
     Path(id): Path<String>,
 ) -> Response {
-    match authorize(&headers, &state, &id).await {
+    match authorize(&request, &state, &id).await {
         Ok(run_id) => {
             Json(json!({ "run_id": run_id, "current_pair": null, "targets": [] })).into_response()
         }
@@ -53,22 +52,22 @@ async fn status(
 
 async fn unsupported_pair(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    request: Request,
     Path((id, _pair_id)): Path<(String, String)>,
 ) -> Response {
-    unsupported_inner(&state, &headers, &id).await
+    unsupported_inner(&state, &request, &id).await
 }
 
 async fn unsupported(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    request: Request,
     Path(id): Path<String>,
 ) -> Response {
-    unsupported_inner(&state, &headers, &id).await
+    unsupported_inner(&state, &request, &id).await
 }
 
-async fn unsupported_inner(state: &AppState, headers: &HeaderMap, id: &str) -> Response {
-    match authorize(headers, state, id).await {
+async fn unsupported_inner(state: &AppState, request: &Request, id: &str) -> Response {
+    match authorize(request, state, id).await {
         Ok(_) => ApiError::with_code(
             axum::http::StatusCode::NOT_IMPLEMENTED,
             "Pairing with a run's agent stage is not supported: the pair session ran through the legacy executor, which Petri replaced. Use an Ask Fabro session on the run instead.",

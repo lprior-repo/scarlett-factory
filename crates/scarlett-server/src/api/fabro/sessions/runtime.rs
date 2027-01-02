@@ -97,10 +97,7 @@ where
 {
     let mut slot = active.lock().await;
     let current = slot.as_ref()?;
-    if current.turn_id != *turn_id
-        || current.terminal_written
-        || (interrupt && current.released)
-    {
+    if current.turn_id != *turn_id || current.terminal_written || (interrupt && current.released) {
         return None;
     }
     let cancel = current.cancel.clone();
