@@ -10,10 +10,7 @@ pub const BOOKKEEPING_MAX_IN_FLIGHT: usize = 4;
 pub const POSTPONE_MS: i64 = 10_000;
 
 fn saturated_usize(value: f64) -> usize {
-    match usize::try_from(value) {
-        Ok(value) => value,
-        Err(_) => usize::MAX,
-    }
+    value as usize
 }
 
 pub fn max_in_flight(requested: Option<f64>) -> usize {

@@ -4,10 +4,7 @@ pub fn optional_positive_integer(value: Option<&str>) -> Option<u64> {
     if !crate::contracts::is_safe_integer(number) || number <= 0.0 {
         return None;
     }
-    match u64::try_from(number) {
-        Ok(integer) => Some(integer),
-        Err(_) => None,
-    }
+    Some(crate::contracts::float_to_u64(number))
 }
 
 pub fn gitlab_reconciliation_interval(

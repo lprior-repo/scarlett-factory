@@ -81,6 +81,14 @@ pub fn js_whitespace(character: char) -> bool {
     crate::decisions::js_compat::is_js_space(character)
 }
 
+pub(crate) fn float_to_u64(number: f64) -> u64 {
+    number as u64
+}
+
+pub(crate) fn float_to_i64(number: f64) -> i64 {
+    number as i64
+}
+
 pub(crate) fn is_safe_integer(number: f64) -> bool {
     number.is_finite() && number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER_F64
 }

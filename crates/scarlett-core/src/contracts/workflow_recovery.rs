@@ -140,10 +140,7 @@ pub fn normalize_lease_ttl_ms(configured: Option<f64>, fallback: i64) -> i64 {
         MIN_WORKFLOW_RUN_LEASE_TTL_MS as f64,
         MAX_WORKFLOW_RUN_LEASE_TTL_MS as f64,
     );
-    match i64::try_from(clamped) {
-        Ok(lease_ms) => lease_ms,
-        Err(_) => fallback,
-    }
+    crate::contracts::float_to_i64(clamped)
 }
 
 #[must_use]

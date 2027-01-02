@@ -293,10 +293,7 @@ fn positive_safe_integer(value: &Value) -> Option<u64> {
     if !number.is_finite() || number <= 0.0 || number.fract() != 0.0 || number > MAX_SAFE_INTEGER {
         return None;
     }
-    match u64::try_from(number) {
-        Ok(integer) => Some(integer),
-        Err(_) => None,
-    }
+    Some(crate::contracts::float_to_u64(number))
 }
 
 fn is_js_number_equal(value: &Value, expected: f64) -> bool {

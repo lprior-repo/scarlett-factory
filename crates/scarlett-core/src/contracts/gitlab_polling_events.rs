@@ -386,10 +386,7 @@ fn js_number(value: Option<&Value>) -> Value {
         return Value::Null;
     }
     if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 {
-        return match i64::try_from(number) {
-            Ok(number) => Value::from(number),
-            Err(_) => Value::Null,
-        };
+        return Value::from(crate::contracts::float_to_i64(number));
     }
     match Number::from_f64(number) {
         Some(number) => Value::Number(number),
