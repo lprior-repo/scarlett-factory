@@ -64,14 +64,14 @@ pub async fn capture(
     base: &str,
     limits: &CaptureLimits,
 ) -> Result<WorkspaceCapture, CaptureError> {
-    let request = vec![
+    let args = vec![
         OsString::from("capture"),
         OsString::from(base),
         OsString::from(limits.patch_bytes.to_string()),
         OsString::from(limits.file_bytes.to_string()),
         OsString::from(limits.files.to_string()),
     ];
-    let response = request(root, request).await?;
+    let response = request(root, args).await?;
     let patch = response
         .patch
         .ok_or_else(|| git_failure("confined helper returned no patch for a capture request"))?;
@@ -112,7 +112,7 @@ struct Response {
 async fn request(root: &Path, arguments: Vec<OsString>) -> Result<Response, CaptureError> {
     let workspace = open_workspace(root)?;
     let helper = find_helper()?;
-    let command = crate::sandbox::bwrap::helper_command(&helper, workspace, &arguments)
+    let mut command = crate::sandbox::bwrap::helper_command(&helper, workspace, &arguments)
         .map_err(|error| git_failure(format!("could not confine the capture: {error}")))?;
     let mut child = command.spawn().map_err(io_failure)?;
     let stdout = match child.stdout.take() {

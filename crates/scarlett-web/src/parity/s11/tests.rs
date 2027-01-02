@@ -370,7 +370,7 @@ fn FixtureLayout() -> Element {
             rsx! { super::editor::InsightsEditor { project_id: "project-a".to_owned(), api, initial_name: None, initial_sql: None, initial_query: None } }
         }
         FixtureRequest::New(project_id, api) => rsx! { NewInsight { project_id, api } },
-        FixtureRequest::Placeholder(project_id) => rsx! { InsightsPlaceholder { project_id } },
+        FixtureRequest::Placeholder(project_id) => rsx! { super::templates::InsightsPlaceholder { project_id } },
     }
 }
 

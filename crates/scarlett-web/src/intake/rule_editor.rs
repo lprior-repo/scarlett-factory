@@ -636,9 +636,11 @@ impl RouteDraft {
                     }
                 }
                 select { name: "condition-{index}-operator", aria_label: "Condition {index} operator", disabled: busy(), value: "{row.operator}",
-                    oninput: move |event| {
+                    oninput: {
+                        let row_operator = row.operator.clone();
+                        move |event| {
                         let operator = event.value();
-                        let was_list = matches!(row.operator.as_str(), "in" | "not_in");
+                        let was_list = matches!(row_operator.as_str(), "in" | "not_in");
                         let is_list = matches!(operator.as_str(), "in" | "not_in");
                         condition_rows.with_mut(|rows| {
                             rows[index].operator = operator;
@@ -648,6 +650,7 @@ impl RouteDraft {
                         });
                         conditions_edited.set(true);
                         clear_conditions.set(false);
+                    }
                     },
                     for operator in CONDITION_OPERATORS {
                         option { value: "{operator}", selected: row.operator == *operator, "{operator}" }

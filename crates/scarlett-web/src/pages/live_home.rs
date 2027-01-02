@@ -123,7 +123,7 @@ fn RecentRun(
     let can_cancel = run.can_cancel();
     rsx! {
         li { class: "factory-home-run",
-            Link { to: Route::RunDetail { project_id: project_id.clone(), run_id: id.clone() }, "{title}" }
+            Link { to: Route::RunDetail { project_id: project_id.clone(), run_id: id.clone(), query: String::new() }, "{title}" }
             span { class: "factory-home-run-status", "{status}" }
             span { class: "factory-home-run-workflow", "{workflow}" }
             if needs_approval {

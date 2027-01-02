@@ -277,6 +277,7 @@ fn run_link(project: &str, run_id: &str) -> Route {
     Route::RunDetail {
         project_id: project.to_owned(),
         run_id: run_id.to_owned(),
+        query: String::new(),
     }
 }
 

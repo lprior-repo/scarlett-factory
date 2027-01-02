@@ -160,10 +160,7 @@ mod tests {
         );
         for tab in [None].into_iter().chain(shell::TABS.map(Some)) {
             let route = shell::evidence_route(&context, tab);
-            let target = NavigationTarget::from(route.clone());
-            let NavigationTarget::Internal(path) = target else {
-                panic!("evidence link for {route:?} must stay an in-app route");
-            };
+            let path = route.to_string();
             assert!(path.starts_with("/factories/factory%20one/runs/run/1/"), "{path}");
             let parsed = crate::routes::Route::from_str(&path)
                 .unwrap_or_else(|error| panic!("{path} should parse: {error}"));

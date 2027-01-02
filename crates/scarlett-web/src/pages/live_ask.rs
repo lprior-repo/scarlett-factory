@@ -212,7 +212,7 @@ pub(super) fn Ask(project_id: String, run_id: Option<String>) -> Element {
                 nav { aria_label: "Ask Fabro navigation",
                     match &run_id {
                         Some(id) => rsx! {
-                            Link { to: Route::RunDetail { project_id: project_id.clone(), run_id: id.clone() }, "Open run" }
+                            Link { to: Route::RunDetail { project_id: project_id.clone(), run_id: id.clone(), query: String::new() }, "Open run" }
                         },
                         None => rsx! {
                             Link { to: Route::ParityRuns { project_id: project_id.clone(), query: String::new() }, "Choose a run" }

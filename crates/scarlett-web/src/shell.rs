@@ -92,7 +92,7 @@ pub(crate) fn FactoryShell(
             }
             rsx! { FactoryFrame { key: "{project.id}", project_id: project.id.clone(), active, board_context, child } }
         }
-        Some(Err(error)) => rsx! { ui::problem_notice(error) },
+        Some(Err(error)) => rsx! { { ui::problem_notice(error) } },
         Some(Ok(_)) | None => rsx! { p { role: "status", "Loading factory..." } },
     }
 }

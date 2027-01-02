@@ -31,7 +31,7 @@ async fn running(
     scope: &Scope,
     key: &str,
 ) -> Result<(Uuid, Owner<StandardPolicy>), Box<dyn std::error::Error>> {
-    let created = start(pool, &scope("demo")?, gated(key, key)).await?;
+    let created = start(pool, &crate::support::scope("demo")?, gated(key, key)).await?;
     must_apply(store, scope, created.id, Command::Start { resume: false }).await;
     let mut owner = Owner::new(
         pool.clone(),
@@ -89,8 +89,8 @@ async fn simultaneous(
         }));
     }
     barrier.wait().await;
-    let second = tasks.pop().expect("two commands").await??;
-    let first = tasks.pop().expect("two commands").await??;
+    let second = tasks.pop().expect("two commands").await?;
+    let first = tasks.pop().expect("two commands").await?;
     Ok([first, second])
 }
 
@@ -271,6 +271,7 @@ async fn approval_child(
             &id(child.id)?,
             &Actor::worker(id(root.id)?),
             Command::Start { resume: false },
+            None,
         )
         .await?;
     assert_eq!(applied.run.status, Status::PendingApproval);
@@ -451,7 +452,7 @@ async fn pause_racing_engine_finish_never_resurrects_a_terminal_run() -> TestRes
         })
     };
     barrier.wait().await;
-    let paused = pause.await??;
+    let paused = pause.await?;
     let saved = finish.await??;
     assert!(saved, "the engine finish must be durable");
     assert_eq!(status(&pool, run).await?, "success");

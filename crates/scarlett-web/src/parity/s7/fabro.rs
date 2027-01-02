@@ -287,7 +287,7 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
                         return rsx! { main { class: "s7-start-page",
                             h1 { "Start a workflow" }
                             h2 { "Not found" }
-                            p { "This server has no runs of workflow {workflow_id}." }
+                            p { "This server has no runs of workflow {workflow_id.clone().unwrap_or_default()}." }
                             Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "All workflows" }
                         } };
                     }

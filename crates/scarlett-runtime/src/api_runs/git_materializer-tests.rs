@@ -2,7 +2,8 @@ use uuid::Uuid;
 
 use super::revision::{GitSource, RevisionRequest};
 use super::{
-    PinnedProvenance, TrustedMirror, WorkflowSourcePin, get_provenance, record_provenance_in,
+    AuthorizedRepository, PinnedProvenance, TrustedMirror, WorkflowSourcePin, get_provenance,
+    record_provenance_in,
 };
 use crate::api_runs::{Identity, Scope, Start};
 
@@ -96,12 +97,18 @@ fn local_mirror_resolves_branch_tag_and_packages_workflow() -> Result<(), Box<dy
         .arg(&mirror)
         .output()?;
     assert!(output.status.success());
-    let trusted = TrustedMirror {
-        repository: "https://example.invalid/acme/project.git".to_owned(),
-        mirror_path: Some(mirror.clone()),
-        remote_url: None,
-        token_env: None,
-    };
+    let trusted = TrustedMirror::new(
+        AuthorizedRepository {
+            link_id: "test".to_owned(),
+            slug: "acme/project".to_owned(),
+            clone_url: Some("https://example.invalid/acme/project.git".to_owned()),
+            default_branch: "main".to_owned(),
+        },
+        Some(mirror.clone()),
+        None,
+        None,
+        "https://example.invalid/acme/project.git".to_owned(),
+    )?;
     let source = GitSource::open(trusted)?;
     let branch = source.resolve_revision("main")?;
     let tag = source.resolve_revision("v1")?;

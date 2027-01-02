@@ -81,7 +81,7 @@ pub(super) fn EditScreen(
 ) -> Element {
     let client = Client::browser(&project_id);
     let writing = use_signal(|| false);
-    let saved = use_signal(|| None::<(u64, Rc<PromptBlock>)>);
+    let mut saved = use_signal(|| None::<(u64, Rc<PromptBlock>)>);
     let block = use_query(block_id.clone(), false, {
         let client = client.clone();
         move |id: String| {
@@ -377,7 +377,7 @@ fn Editor(page: Page, source: Source, block: Rc<PromptBlock>, previous: Option<S
             let Some(form) = submit(draft) else { return };
             page.start();
             running.set(Some(Running::Save));
-            let page = page.clone();
+            let mut page = page.clone();
             spawn_forever(async move {
                 let result = page.client.save(&page.block_id, &form.params()).await;
                 page.settle();

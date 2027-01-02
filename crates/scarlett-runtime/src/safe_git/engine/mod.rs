@@ -211,9 +211,11 @@ async fn stage_snapshot(
     limits: &CaptureLimits,
     content_unavailable: &mut bool,
 ) -> Result<(), CaptureError> {
-    let source = rustix::fs::open(root, DIRECTORY_FLAGS, Mode::empty()).map_err(io_failure)?;
+    let source = rustix::fs::open(root, DIRECTORY_FLAGS, Mode::empty())
+        .map_err(|error| io_failure(error.into()))?;
     let destination =
-        rustix::fs::open(snapshot, DIRECTORY_FLAGS, Mode::empty()).map_err(io_failure)?;
+        rustix::fs::open(snapshot, DIRECTORY_FLAGS, Mode::empty())
+            .map_err(|error| io_failure(error.into()))?;
     let mut staged = Staged {
         source,
         destination,
@@ -229,7 +231,7 @@ async fn stage_snapshot(
         *content_unavailable = true;
     }
     for path in manifest.iter().take(limits.files) {
-        match stage_entry(&mut staged, path, limits.file_bytes, &mut remaining) {
+        match stage_entry(&mut staged, path.as_str(), limits.file_bytes, &mut remaining) {
             Ok(Entry::Present | Entry::Missing) => {
                 staged.index_input.extend_from_slice(path.as_bytes());
                 staged.index_input.push(0);

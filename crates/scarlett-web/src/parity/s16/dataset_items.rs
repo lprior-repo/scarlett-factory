@@ -39,14 +39,15 @@ pub fn ItemRows(
     let mut confirming_delete = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let needle = search.to_lowercase();
-    let filtered = items
+    let filtered: Vec<DatasetItem> = items
         .iter()
         .filter(|item| {
             needle
                 .split_whitespace()
                 .all(|term| item.input.to_string().to_lowercase().contains(term))
         })
-        .collect::<Vec<_>>();
+        .cloned()
+        .collect();
     let selected_ids = filtered
         .iter()
         .filter(|item| selected.read().contains(&item.id))
@@ -138,15 +139,18 @@ pub fn ItemRows(
                             r#type: "checkbox",
                             aria_label: "Select all dataset items",
                             checked: all_selected,
-                            onchange: move |_| {
+                            onchange: {
+                        let all_ids = all_ids.clone();
+                        move |_| {
                                 confirming_delete.set(false);
                                 error.set(None);
                                 if all_selected {
                                     selected.set(BTreeSet::new());
                                 } else {
-                                    selected.set(filtered.iter().map(|item| item.id.clone()).collect());
+                                    selected.set(all_ids.iter().cloned().collect());
                                 }
-                            },
+                            }
+                    },
                         }
                     }
                 }

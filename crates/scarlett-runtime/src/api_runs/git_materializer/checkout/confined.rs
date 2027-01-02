@@ -277,8 +277,8 @@ mod tests {
 
     #[test]
     fn diagnostics_are_bounded_and_single_line() {
-        let diagnostic = diagnostic(b"first\nsecond\0third");
-        assert_eq!(diagnostic, "firstsecondthird");
+        let message = diagnostic(b"first\nsecond\0third");
+        assert_eq!(message, "firstsecondthird");
         assert!(diagnostic("x".repeat(1024).as_bytes()).len() <= 256);
     }
 }

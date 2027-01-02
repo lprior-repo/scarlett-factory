@@ -18,7 +18,7 @@ use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use super::RunId;
+use crate::units::fabro::runs::RunId;
 use crate::connection_metadata::ConnectionMetadata;
 use crate::units::Original;
 use crate::units::parity::principal::CredentialKind;

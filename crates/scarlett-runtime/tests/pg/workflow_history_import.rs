@@ -198,7 +198,9 @@ async fn run_expired_owner_lock_order_case(
 
     let import_pool = pool.clone();
     let importer = tokio::spawn(async move {
-        import_workflow_history_v1(&import_pool, "legacy", workflow, run_id).await
+        let workflow = workflow.to_owned();
+        let run_id = run_id.to_owned();
+        import_workflow_history_v1(&import_pool, "legacy", &workflow, &run_id).await
     });
     wait_for_locking_queries(
         pool,

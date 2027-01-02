@@ -410,7 +410,7 @@ pub fn InsightsSidebar(project_id: String, api: InsightsPort, revision: u64) -> 
             Link { to: NavigationTarget::Internal(new_query_path), "New Query" }
             h2 { "Saved Queries" }
             if sidebar_pending {
-                rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading saved queries…" } }
+                p { role: "status", class: "insights-sidebar-skeleton", "Loading saved queries…" }
             } else {
                 match sidebar_state.as_ref() {
                     None => rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading saved queries…" } },
@@ -438,7 +438,7 @@ pub fn InsightsSidebar(project_id: String, api: InsightsPort, revision: u64) -> 
             }
             h2 { "History" }
             if sidebar_pending {
-                rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading history…" } }
+                p { role: "status", class: "insights-sidebar-skeleton", "Loading history…" }
             } else {
                 match sidebar_state.as_ref() {
                     None => rsx! { p { role: "status", class: "insights-sidebar-skeleton", "Loading history…" } },

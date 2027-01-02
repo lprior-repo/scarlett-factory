@@ -119,8 +119,13 @@ fn ScorerDetailContent(
         .as_ref()
         .and_then(|result| result.as_ref().ok())
         .is_some_and(|packages| packages.cms_enabled);
-    let _initial_load = use_resource(use_reactive!(|(project_id, scorer_id, entity)| {
+    let _initial_load = use_resource(use_reactive(
+        (&project_id, &scorer_id, &entity),
+        move |(project_id, scorer_id, entity)| {
         let _ = reload();
+        let project_id = project_id.clone();
+        let scorer_id = scorer_id.clone();
+        let entity = entity.clone();
         async move {
             initial.set(None);
             let scorer = api::get_scorer(&project_id, &scorer_id).await;
@@ -133,7 +138,7 @@ fn ScorerDetailContent(
                     api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await
                 }
             };
-            let next_generation = **generation.peek() + 1;
+            let next_generation = *generation.peek() + 1;
             generation.set(next_generation);
             loading_more.set(false);
             load_error.set(None);
@@ -152,7 +157,8 @@ fn ScorerDetailContent(
                     stale.set(true);
                 }
             }
-            initial.set(Some(InitialResult { scorer, scores }));
+            initial.set(Some(InitialResult { scorer, scores },
+    ));
         }
     }));
     use_future(use_reactive(
@@ -164,6 +170,9 @@ fn ScorerDetailContent(
             let mut poll_rows = rows.clone();
             let mut poll_stale = stale.clone();
             async move {
+                let project_id = project_id.clone();
+                let scorer_id = scorer_id.clone();
+                let entity = entity.clone();
                 loop {
                     sleep(POLL_INTERVAL_MS).await;
                     let snapshot = poll_initial.peek().clone();

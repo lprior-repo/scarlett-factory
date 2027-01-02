@@ -30,7 +30,7 @@ mod report;
 mod service;
 mod turn;
 mod visualization;
-mod wire;
+pub(crate) mod wire;
 
 pub use api::*;
 pub use comparison::compare_run;

@@ -236,8 +236,9 @@ impl Workspaces {
         let pool = self.pool.clone();
         let path = path.to_owned();
         let task_pin = pin.clone();
+        let task_path = path.clone();
         let mut checkout = tokio::spawn(async move {
-            git_materializer::checkout_pinned(&pool, &scope, &task_pin, &path).await
+            git_materializer::checkout_pinned(&pool, &scope, &task_pin, &task_path).await
         });
         let mut renewed = true;
         let result = loop {
@@ -252,7 +253,7 @@ impl Workspaces {
             }
         };
         if !renewed {
-            remove(path)?;
+            remove(&path)?;
             return Ok(CheckoutOutcome::Yield);
         }
         match result {

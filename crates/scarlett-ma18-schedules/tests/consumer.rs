@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use scarlett_ma18_schedules::CreateSchedule;
 use scarlett_ma18_schedules::memory::*;
 use scarlett_ma18_schedules::ports::*;
 use scarlett_ma18_schedules::service::ScheduleService;
 use scarlett_ma18_schedules::tasks::BackgroundTaskService;
 use scarlett_ma18_schedules::{
-    BackgroundStatus, ScheduleFilter, Status, TriggerFilter, TriggerOutcome, UpdateSchedule,
+    BackgroundStatus, CreateSchedule, Schedule, ScheduleFilter, Status, TriggerFilter, TriggerOutcome, UpdateSchedule,
 };
 
 fn schedules(store: &MemoryStore, clock: i64) -> ScheduleService {
@@ -309,9 +308,10 @@ async fn concurrent_dispatch_fires_one_occurrence_once() {
     let mut schedule = workflow_schedule("schedule_a", scope(1).project, 1_000);
     schedule.next_fire_at = 9_000;
     store.insert(&scope(1), schedule).await.unwrap();
+    let project = scope(1);
     let (left, right) = tokio::join!(
-        first.dispatch_due(&scope(1)),
-        second.dispatch_due(&scope(1))
+        first.dispatch_due(&project),
+        second.dispatch_due(&project)
     );
     assert_eq!(left.unwrap() + right.unwrap(), 1);
     assert_eq!(store.state.lock().unwrap().fires.len(), 1);
@@ -511,7 +511,7 @@ async fn resume_is_scoped_and_only_once() {
     assert_eq!(publication["payload"]["taskId"], "task");
     assert_eq!(publication["payload"]["agentId"], resumed.agent_id);
     assert_eq!(publication["payload"]["runId"], resumed.run_id);
-    assert_eq!(publication["payload"]["resourceId"], resumed.resource_id);
+    assert_eq!(publication["payload"]["resourceId"], serde_json::json!(resumed.resource_id));
     assert_eq!(
         publication["payload"]["resumeData"],
         serde_json::json!({"approve":true})

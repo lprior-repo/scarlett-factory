@@ -2,11 +2,19 @@ use dioxus::prelude::*;
 
 use super::api::{WorkspaceSearchHit, merge_search_hits};
 use super::skills::{
-    REGISTRY_PAGE_SIZE, RegistrySkill, format_installs, installed_skill_id, is_installed,
+    REGISTRY_PAGE_SIZE, RegistrySkill, SkillInstallResult, format_installs, installed_skill_id, is_installed,
     parse_skill_source, searches_registry, skill_directory_name, skill_repository, update_summary,
 };
 use super::workspace::{mutation_error, normalize_folder_path, valid_workspace_mutation_path};
 use super::{ClientError, Registration, empty_state, loading_state};
+
+fn registry_source_error(top_source: &str, skill_name: Option<&str>) -> Option<String> {
+    if parse_skill_source(top_source, skill_name).is_none() {
+        Some(format!("Invalid skills.sh source: {top_source}"))
+    } else {
+        None
+    }
+}
 
 fn joined_path(parent: &str, name: &str) -> String {
     let parent = normalize_folder_path(parent);
@@ -365,8 +373,7 @@ pub fn AddSkillDialog(
                                             if let Some(error) = registry_source_error(&skill.top_source, Some(&skill.name)) {
                                                 p { role: "alert", class: "mt-2 text-xs text-coral", "{error}" }
                                             }
-                                            {
-                                                button {
+                                            button {
                                                     r#type: "button",
                                                     class: "mt-2 rounded border px-2 py-1 text-xs",
                                                     disabled: *pending.read()
@@ -379,7 +386,7 @@ pub fn AddSkillDialog(
                                                         let api = registration.workspace.clone();
                                                         let id = workspace_id.clone();
                                                         let requested_name = skill.name.clone();
-                                                        let skill = skill.clone();
+                                                        let skill = (*skill).clone();
                                                         spawn(async move {
                                                             match install_registry_skill(api, id, skill).await {
                                                                 Ok(result) if result.success => {
@@ -400,7 +407,6 @@ pub fn AddSkillDialog(
                                                         });
                                                         },
                                                     "Install"
-                                                }
                                             }
                                         }
                                     }
@@ -482,8 +488,7 @@ pub async fn install_registry_skill(
     let Some((owner, repo, skill_name)) = preview_source(&skill.top_source, &skill.name) else {
         return Err(ClientError::transport(
             registry_source_error(&skill.top_source, Some(&skill.name))
-                .unwrap_or("Invalid skills.sh source.")
-                .to_owned(),
+                .unwrap_or_else(|| "Invalid skills.sh source.".to_owned()),
         ));
     };
     api.skills_sh_install(&id, &owner, &repo, &skill_name).await
@@ -497,8 +502,7 @@ pub async fn preview_registry_skill(
     let Some((owner, repo, skill_name)) = preview_source(&skill.top_source, &skill.name) else {
         return Err(ClientError::transport(
             registry_source_error(&skill.top_source, Some(&skill.name))
-                .unwrap_or("Invalid skills.sh source.")
-                .to_owned(),
+                .unwrap_or_else(|| "Invalid skills.sh source.".to_owned()),
         ));
     };
     api.skills_sh_preview(&id, &owner, &repo, &skill_name)

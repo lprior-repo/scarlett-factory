@@ -149,7 +149,7 @@ fn draft_boards<'a>(
         let mut target_rules = in_order(rules)
             .iter()
             .filter(|route| route.target.board_key == edit.target_board)
-            .map(draft_rule)
+            .map(|route| draft_rule(*route))
             .collect::<Vec<_>>();
         if let Some(route) = rules.iter().find(|route| route.id == rule_id) {
             target_rules.push(draft_rule_for(route, edit));
@@ -225,13 +225,13 @@ mod tests {
         rules: &'a [IntakeRoute],
         on: &'a [&'a str],
     ) -> super::DraftBoard<'a> {
-        let edit = Edit::for_rule(
+        let edit: &'a Edit = Box::leak(Box::new(Edit::for_rule(
             &rules
                 .iter()
                 .find(|route| route.id == rule_id)
                 .expect("edited rule"),
             on.iter().map(|event| (*event).to_owned()).collect(),
-        );
+        )));
         let mut boards = draft_boards(rules, &edit, rule_id);
         boards.retain(|board| board.board_key == board_key);
         boards.into_iter().next().expect("target board")

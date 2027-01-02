@@ -1784,6 +1784,47 @@ mod tests {
     }
 
     #[test]
+    fn factory_workflow_routes_keep_the_selected_project() {
+        assert_eq!(
+            route("/factories/f1/workflows"),
+            Route::FactoryWorkflows {
+                project_id: "f1".into(),
+                source: None,
+                workflow_id: None,
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/workflows/team%2Fworkflow"),
+            Route::FactoryWorkflowDefinition {
+                project_id: "f1".into(),
+                workflow_id: "team/workflow".parse().unwrap(),
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/workflows/wf/runs?page=2"),
+            Route::FactoryWorkflowRuns {
+                project_id: "f1".into(),
+                workflow_id: "wf".parse().unwrap(),
+                page: Some(2),
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/workflows/wf/runs/run1"),
+            Route::FactoryWorkflowRun {
+                project_id: "f1".into(),
+                workflow_id: "wf".parse().unwrap(),
+                run_id: "run1".parse().unwrap(),
+            }
+        );
+        let scoped = Route::FactoryWorkflowRun {
+            project_id: "f1".into(),
+            workflow_id: "wf".parse().unwrap(),
+            run_id: "run1".parse().unwrap(),
+        };
+        assert_eq!(route(&scoped.to_string()), scoped);
+    }
+
+    #[test]
     fn observability_routes_round_trip_filters_and_project() {
         let filters = crate::parity::s7::ObservabilityFilters {
             entity_id: Some("a/b&c=d%e f".into()),

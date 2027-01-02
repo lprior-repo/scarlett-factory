@@ -32,7 +32,7 @@ impl PinnedProvenance {
         validate_ref("base branch", &base_branch)?;
         validate_sha(&base_commit)?;
         let workflow_source = workflow_source
-            .map(|source| {
+            .map(|source| -> Result<_, MaterializeError> {
                 validate_repository_url(&source.repository)?;
                 validate_ref("workflow source branch", &source.base_branch)?;
                 validate_sha(&source.resolved_sha)?;

@@ -515,7 +515,7 @@ fn invalid_number_rule_values_block_the_save() {
             }))
             .unwrap(),
         ),
-        ..source
+        ..source.clone()
     });
     assert!(draft.submit().is_some(), "a stored null stays untouched");
     assert_eq!(
@@ -531,7 +531,7 @@ fn invalid_number_rule_values_block_the_save() {
             }))
             .unwrap(),
         ),
-        ..source
+        ..source.clone()
     });
     let submitted = draft.submit().expect("a numeric value saves");
     assert!(draft.errors().rules.is_none());

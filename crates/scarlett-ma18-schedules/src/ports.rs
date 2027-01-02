@@ -71,6 +71,21 @@ pub enum PortError {
     Internal(String),
 }
 
+impl std::fmt::Display for PortError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Forbidden(message)
+            | Self::NotFound(message)
+            | Self::TargetNotFound(message)
+            | Self::Conflict(message)
+            | Self::Invalid(message)
+            | Self::Internal(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for PortError {}
+
 #[async_trait]
 pub trait ProjectResolver: Send + Sync {
     async fn resolve(

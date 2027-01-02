@@ -734,7 +734,7 @@ impl ScheduleStore for PostgresStore {
 }
 
 async fn update_conflict(store: &PostgresStore, scope: &ProjectScope, id: &str) -> PortError {
-    match store.get(scope, id).await {
+    match <PostgresStore as ScheduleStore>::get(store, scope, id).await {
         Ok(Some(_)) => PortError::Conflict("Schedule changed since it was read".to_owned()),
         Ok(None) => PortError::NotFound("Schedule not found".to_owned()),
         Err(error) => error,

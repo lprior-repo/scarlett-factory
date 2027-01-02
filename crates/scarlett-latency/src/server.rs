@@ -44,6 +44,7 @@ pub fn work_dir(label: &str) -> Result<PathBuf> {
 
 pub struct Server {
     child: Child,
+    pid: u32,
     pub port: u16,
     pub home: PathBuf,
 }
@@ -76,9 +77,13 @@ impl Server {
             .map_err(|error| {
                 BenchError::Server(format!("cannot start {}: {error}", bin.display()))
             })?;
-        cluster::register_pid(child.id());
+        let pid = child
+            .id()
+            .ok_or_else(|| BenchError::Server(String::from("server exited before it started")))?;
+        cluster::register_pid(pid);
         let mut server = Self {
             child,
+            pid,
             port,
             home: home.to_path_buf(),
         };
@@ -129,6 +134,6 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        cluster::unregister_pid(self.child.id());
+        cluster::unregister_pid(self.pid);
     }
 }

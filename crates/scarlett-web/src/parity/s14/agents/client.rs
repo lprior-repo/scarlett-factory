@@ -568,6 +568,7 @@ pub(crate) fn read_choices(raw: &Value, key: &str) -> Vec<Choice> {
             .get("scorer")
             .and_then(|scorer| scorer.get(field))
             .and_then(Value::as_str)
+            .map(str::to_owned)
     };
     let configured = |entry: &Value, field: &str| {
         entry
@@ -575,27 +576,30 @@ pub(crate) fn read_choices(raw: &Value, key: &str) -> Vec<Choice> {
             .and_then(|scorer| scorer.get("config"))
             .and_then(|config| config.get(field))
             .and_then(Value::as_str)
+            .map(str::to_owned)
     };
     let choice = |id: &str, entry: &Value| {
         let name = entry
             .get("name")
             .and_then(Value::as_str)
+            .map(str::to_owned)
             .or_else(|| configured(entry, "name"))
             .or_else(|| nested(entry, "name"))
             .filter(|name| !name.is_empty());
         let description = entry
             .get("description")
             .and_then(Value::as_str)
+            .map(str::to_owned)
             .or_else(|| configured(entry, "description"))
             .or_else(|| nested(entry, "description"));
         Choice {
             id: id.to_owned(),
             name: match name {
-                Some(name) => name.to_owned(),
+                Some(name) => name,
                 None => id.to_owned(),
             },
             description: match description {
-                Some(description) => description.to_owned(),
+                Some(description) => description,
                 None => String::new(),
             },
         }

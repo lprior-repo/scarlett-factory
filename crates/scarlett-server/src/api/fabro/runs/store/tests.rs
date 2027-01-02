@@ -6,13 +6,13 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
-use super::super::access::Scope;
-use super::super::codec::RunId;
-use super::super::port::{
+use crate::units::fabro::runs::access::Scope;
+use crate::units::fabro::runs::codec::RunId;
+use crate::units::fabro::runs::port::{
     ArchiveOutcome, BoardColumn, Deletion, Direction, ListQuery, Resolution, Settings, Sort,
     StoreError,
 };
-use super::super::shape::RunStatus;
+use crate::units::fabro::runs::shape::RunStatus;
 use super::{PgRunStore, RunStore as _};
 
 const SOURCE: &str = "finish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n";
@@ -280,8 +280,8 @@ async fn postgres_store_reads_scoped_definition_automation_and_events()
     let pool = pool().await?;
     let store = PgRunStore::new(pool.clone());
     let project = Uuid::new_v4();
-    let scope = scope("org", project);
-    let foreign = scope("org", Uuid::new_v4());
+    let scope = make_scope("org", project);
+    let foreign = make_scope("org", Uuid::new_v4());
     let run = start(&pool, &scope, "metadata", "metadata").await;
     let legacy = start(&pool, &scope, "legacy", "legacy").await;
     let version = [7_u8; 32];
@@ -389,7 +389,7 @@ async fn postgres_store_reads_direct_run_principal_and_settings()
 -> Result<(), Box<dyn std::error::Error>> {
     let pool = pool().await?;
     let store = PgRunStore::new(pool.clone());
-    let scope = scope("org", Uuid::new_v4());
+    let scope = make_scope("org", Uuid::new_v4());
     let principal = api_runs::definitions::Principal::user(
         "https://issuer.example".to_owned(),
         "subject".to_owned(),

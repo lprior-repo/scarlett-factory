@@ -14,7 +14,7 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
     let route_key = format!("{project_id}/{work_item_id}");
     let heading_key = route_key.clone();
     let item_key = route_key.clone();
-    let header_item = header;
+    let mut header_item = header;
     let heading = header
         .read()
         .as_ref()

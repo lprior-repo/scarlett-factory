@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::cadence;
 use crate::domain::*;
 use crate::ports::*;
 
@@ -425,7 +426,7 @@ fn advance_due(
     scope: &ProjectScope,
     id: &str,
     now: i64,
-    state: &mut State,
+    state: &mut MemoryState,
 ) -> Result<(), PortError> {
     let schedule = state
         .schedules

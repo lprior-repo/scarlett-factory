@@ -1,8 +1,10 @@
 use crate::support::{SOURCE, TestResult, pool, request, scope};
 use scarlett_runtime::api_runs::{
-    ApiRunError, Deletion, FailureReason, Identity, Run, RunStatus, Scope, archive, delete, get,
-    link_parent, list, set_title, settings, start, ulid_to_uuid, unarchive, unlink_parent,
+    ApiRunError, Deletion, FailureReason, Identity, Run, RunStatus, Scope, archive, delete,
+    delete_with_hooks, get, link_parent, list, set_title, settings, start, ulid_to_uuid,
+    unarchive, unlink_parent,
 };
+use scarlett_runtime::api_runs::blobs::{ArtifactKey, BlobStore, CaptureEntry, CaptureSource, RunScope};
 use scarlett_runtime::flow::owner;
 use scarlett_runtime::flow::store::runs::Requested;
 use serde_json::{Value, json};
@@ -561,6 +563,80 @@ async fn delete_rolls_back_engine_removal_when_record_cleanup_fails() -> TestRes
         Deletion::Deleted
     );
     assert_eq!(get(&pool, &scope, run.id).await, Err(ApiRunError::NotFound));
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_removes_run_artifacts_and_blob_content() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let run = make(&pool, &scope, "delete-artifacts").await?;
+    let store = BlobStore::new(pool.clone());
+    let run_scope = RunScope::new(scope.org(), scope.project(), run.id);
+    let bytes = b"artifact";
+    let hash = store.write(run_scope, bytes).await?;
+    assert!(store.put_capture(run_scope, &hash, bytes).await?);
+    store
+        .record_capture(
+            run_scope,
+            &CaptureEntry {
+                run_id: run.id,
+                stage_id: "verify".to_owned(),
+                retry: 1,
+                relative_path: "out.txt".to_owned(),
+                hash: hash.clone(),
+                size: u64::try_from(bytes.len())?,
+                source: CaptureSource::Blob,
+            },
+        )
+        .await?;
+    store
+        .put_historical(
+            run_scope,
+            &ArtifactKey {
+                stage_id: "verify".to_owned(),
+                retry: 1,
+                relative_path: "old.txt".to_owned(),
+            },
+            b"old",
+        )
+        .await?;
+    assert_eq!(
+        delete_with_hooks(&pool, &scope, run.id, true, &[]).await?,
+        Deletion::Deleted
+    );
+    for table in [
+        "public.scarlett_api_blob_owners",
+        "public.scarlett_api_artifact_captures",
+        "public.scarlett_api_blob_captures",
+        "public.scarlett_api_artifact_objects",
+    ] {
+        let remaining: i64 = sqlx::query_scalar(&format!(
+            "SELECT count(*) FROM {table} WHERE org = $1 AND project_id = $2 AND run_id = $3"
+        ))
+        .bind(scope.org())
+        .bind(scope.project())
+        .bind(run.id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(remaining, 0, "{table}");
+    }
+    let tombstones: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_api_artifact_deleted_runs
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(scope.org())
+    .bind(scope.project())
+    .bind(run.id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(tombstones, 1);
+    let content: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM public.scarlett_api_blobs WHERE hash = $1")
+            .bind(hash.as_str())
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(content, 0);
     Ok(())
 }
 

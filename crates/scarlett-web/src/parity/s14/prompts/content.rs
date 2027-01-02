@@ -33,7 +33,7 @@ fn accept(mut draft: Signal<Draft>, mut completion: Signal<Completion>, path: &s
     completion.set(Completion::default());
 }
 
-fn follow_caret(draft: Signal<Draft>, completion: Signal<Completion>) {
+fn follow_caret(draft: Signal<Draft>, mut completion: Signal<Completion>) {
     let caret = caret_of(CONTENT).map(|caret| utf8_offset(&draft.peek().form.content, caret));
     if completion.peek().caret != caret {
         completion.set(Completion { caret, active: 0 });

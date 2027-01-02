@@ -224,7 +224,7 @@ async fn load_authorized(
         validate_ref("default branch", &default_branch)?;
         let metadata: Value = row.try_get("provider_metadata")?;
         let clone_url = metadata_clone_url(&metadata)
-            .map(|url| {
+            .map(|url| -> Result<_, MaterializeError> {
                 validate_repository_url(&url)?;
                 Ok(url)
             })

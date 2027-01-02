@@ -1,4 +1,5 @@
 mod admission;
+mod checkout;
 mod provenance;
 mod resolve;
 mod revision;
@@ -9,6 +10,7 @@ pub use resolve::{
     AuthorizedRepository, MirrorSource, TrustedMirror, authorize_repository, trusted_mirror,
     trusted_mirror_for_pin,
 };
+pub(crate) use checkout::checkout_pinned;
 pub use revision::{
     GitSource, ResolvedRevision, RevisionRequest, pinned_provenance, resolve_revision_at,
 };

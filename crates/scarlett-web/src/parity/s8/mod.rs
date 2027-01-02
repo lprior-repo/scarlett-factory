@@ -2,6 +2,8 @@ pub mod api;
 mod automation_detail;
 mod automation_editor;
 mod automation_form;
+#[cfg(test)]
+mod automation_form_tests;
 mod automations;
 mod common;
 mod common_ui;

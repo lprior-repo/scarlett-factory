@@ -115,6 +115,9 @@ pub fn McpServerScreen(
             let filter_navigation = context.navigation.clone();
             let filter_query = query.clone();
             let filter_server = id.clone();
+            let status_debug = format!("{:?}", query.status);
+            let surface_debug = format!("{:?}", query.surface);
+            let client_debug = format!("{:?}", query.client);
             rsx! {
                 h1 { "{display_name(server)}" }
                 span { class: "parity-badge", "v{super::api::server_version(server)}" }
@@ -133,19 +136,26 @@ pub fn McpServerScreen(
                     section { h2 { "Events" } p { class: "muted", "This Scarlett server does not advertise event capability metadata, so the event feed is unavailable." } }
                 }
                 if tasks_capability {
-                    let status_debug = format!("{:?}", query.status);
-                    let surface_debug = format!("{:?}", query.surface);
-                    let client_debug = format!("{:?}", query.client);
-                    for key in [format!("{id}:{status_debug}:{surface_debug}:{client_debug}")] {
+                    for row_key in [format!("{id}:{status_debug}:{surface_debug}:{client_debug}")] {
                         McpTasks {
-                            key: "{key}",
+                            key: "{row_key}",
                             context: context.clone(), server_id: id.clone(), selected: query.task.clone().unwrap_or_default(),
                             status: query.status.clone(), surface: query.surface.clone(), client: query.client.clone(),
-                            onselected: move |key: String| task_navigation.push(&task_query.url(&task_server, &[("task", Some(&key)), ("event", None)])),
-                            onfilters: move |(status, surface, client): (Option<String>, Option<String>, Option<String>)| {
-                                filter_navigation.push(&filter_query.url(&filter_server, &[
-                                    ("status", status.as_deref()), ("surface", surface.as_deref()), ("client", client.as_deref()), ("task", None),
-                                ]));
+                            onselected: {
+                                let navigation = task_navigation.clone();
+                                let query = task_query.clone();
+                                let server = task_server.clone();
+                                move |key: String| navigation.push(&query.url(&server, &[("task", Some(&key)), ("event", None)]))
+                            },
+                            onfilters: {
+                                let navigation = filter_navigation.clone();
+                                let query = filter_query.clone();
+                                let server = filter_server.clone();
+                                move |(status, surface, client): (Option<String>, Option<String>, Option<String>)| {
+                                    navigation.push(&query.url(&server, &[
+                                        ("status", status.as_deref()), ("surface", surface.as_deref()), ("client", client.as_deref()), ("task", None),
+                                    ]));
+                                }
                             },
                         }
                     }
@@ -251,15 +261,19 @@ fn McpTools(
                         } }
                     } }
                     if !selected.is_empty() && position.is_some() {
-                        for key in [selected.clone()] {
+                        for row_key in [selected.clone()] {
                             McpToolDrawer {
-                                key: "{key}", context: context.clone(), server_id: server_id.clone(), id: key.clone(),
+                                key: "{row_key}", context: context.clone(), server_id: server_id.clone(), id: row_key.clone(),
                                 onclose: move |_| close_selected.call(String::new()),
-                                onpage: move |direction: i32| {
-                                    let Some(position) = position else { return; };
-                                    if page_items.is_empty() { return; }
-                                    let next = (position as i32 + direction * 10).clamp(0, page_items.len() as i32 - 1) as usize;
-                                    page_selected.call(text(&page_items[next], "name").to_owned());
+                                onpage: {
+                                    let page_position = position;
+                                    let page_items_for_page = page_items.clone();
+                                    move |direction: i32| {
+                                        let Some(position) = page_position else { return; };
+                                    if page_items_for_page.is_empty() { return; }
+                                    let next = (position as i32 + direction * 10).clamp(0, page_items_for_page.len() as i32 - 1) as usize;
+                                    page_selected.call(text(&page_items_for_page[next], "name").to_owned());
+                                }
                                 },
                             }
                         }

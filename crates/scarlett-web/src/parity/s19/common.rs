@@ -525,7 +525,8 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[1]["content"], "Hi there");
         assert_eq!(messages[1]["id"], "assistant-1");
-        let (id, text) = text_delta(&serde_json::json!({"type": "text-delta", "textDelta": "!"}));
+        let chunk = serde_json::json!({"type": "text-delta", "textDelta": "!"});
+        let (id, text) = text_delta(&chunk);
         append_assistant_text(&mut messages, id, text);
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[2]["content"], "!");
