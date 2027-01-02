@@ -1,9 +1,19 @@
 use super::*;
+use scarlett_runtime::turn::approval_park::ParkingApprovalGate;
+use scarlett_runtime::turn::controller_turn::{ApprovalDecision, AsyncApprovalGate};
+use std::sync::Arc;
 
 const GRANT_SESSION: &str = "mounted-controller-grants-session";
 const GRANT_THREAD: &str = "mounted-controller-grants-thread";
-const PLAN_SESSION: &str = "mounted-controller-plan-session";
-const PLAN_THREAD: &str = "mounted-controller-plan-thread";
+const LIVE_GRANT_SESSION: &str = "mounted-controller-live-grant-session";
+const LIVE_GRANT_THREAD: &str = "mounted-controller-live-grant-thread";
+
+struct CloseHub(Arc<scarlett_runtime::turn::approval_park::ApprovalHub>);
+impl Drop for CloseHub {
+    fn drop(&mut self) {
+        let _ = self.0.close();
+    }
+}
 
 async fn create_session(router: &Router, session: &str, thread: &str) -> TestResult<Value> {
     let (status, created) = send(
@@ -18,7 +28,7 @@ async fn create_session(router: &Router, session: &str, thread: &str) -> TestRes
 }
 
 #[tokio::test]
-async fn controller_category_grants_read_and_revoke_from_the_current_thread() -> TestResult {
+async fn controller_category_grant_fixture_read_and_revoke_from_the_current_thread() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     create_session(&router, GRANT_SESSION, GRANT_THREAD).await?;
@@ -104,51 +114,75 @@ async fn controller_category_grants_read_and_revoke_from_the_current_thread() ->
     );
     Ok(())
 }
-
 #[tokio::test]
-async fn controller_plan_mode_switches_and_rejection_preserves_the_mode() -> TestResult {
+async fn controller_always_allow_approval_feed_permissions_grants() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-    create_session(&router, PLAN_SESSION, PLAN_THREAD).await?;
-    let session = format!("/api/agent-controller/code/sessions/{PLAN_SESSION}");
+    let mut storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    storage.pool = fx.pool.clone();
+    let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+    let runtime = crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown_rx);
+    let registry = Arc::clone(&runtime.registry);
+    let router = crate::units::router(
+        storage,
+        Arc::default(),
+        Arc::new(tokio::sync::Notify::new()),
+        crate::units::Original::Disabled,
+        runtime,
+    );
+    create_session(&router, LIVE_GRANT_SESSION, LIVE_GRANT_THREAD).await?;
+    let hub = registry
+        .live_gate(LIVE_GRANT_SESSION)
+        .await
+        .ok_or("missing live controller approval registry")?;
+    let _close = CloseHub(Arc::clone(&hub));
+    let waiting_hub = Arc::clone(&hub);
+    let waiting_thread = LIVE_GRANT_THREAD.to_owned();
+    let call = tokio::spawn(async move {
+        let mut gate = ParkingApprovalGate::new(waiting_hub, &waiting_thread, "grant-run");
+        gate.decide("grant-call", "factory_apply_patch", &json!({})).await
+    });
+    let parked_hub = Arc::clone(&hub);
+    let parked = tokio::task::spawn_blocking(move || {
+        parked_hub.wait_for_parked_within(1, Duration::from_secs(3))
+    })
+    .await??;
+    assert_eq!(parked, scarlett_runtime::turn::approval_park::ParkWait::Parked);
 
-    let (status, switched) = send(
+    let session = format!("/api/agent-controller/code/sessions/{LIVE_GRANT_SESSION}");
+    let (status, approved) = send(
         &router,
         Method::POST,
-        &format!("{session}/mode"),
-        Some(json!({"modeId":"plan"})),
+        &format!("{session}/tool-approval"),
+        Some(json!({
+            "toolCallId":"grant-call",
+            "approved":true,
+            "alwaysAllowCategory":true
+        })),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{switched}");
-    assert_eq!(switched, json!({"ok":true}));
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved, json!({"ok":true}));
+    assert_eq!(
+        timeout(Duration::from_secs(2), call).await???,
+        ApprovalDecision::Approved
+    );
 
-    let (status, overview) = send(&router, Method::GET, &session, None).await?;
-    assert_eq!(status, StatusCode::OK, "{overview}");
-    assert_eq!(overview["modeId"], "plan");
-    let metadata: Value = sqlx::query_scalar("SELECT metadata FROM scarlett_threads WHERE id = $1")
-        .bind(PLAN_THREAD)
-        .fetch_one(&fx.pool)
-        .await?;
-    assert_eq!(metadata["currentModeId"], "plan");
-
-    let (status, rejected) = send(
+    let (status, permissions) = send(
         &router,
-        Method::POST,
-        &format!("{session}/mode"),
-        Some(json!({"modeId":"not-real"})),
+        Method::GET,
+        &format!("{session}/permissions"),
+        None,
     )
     .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
-    assert_eq!(rejected, json!({"error":"Mode not found: not-real"}));
-
-    let (status, after) = send(&router, Method::GET, &session, None).await?;
-    assert_eq!(status, StatusCode::OK, "{after}");
-    assert_eq!(after["modeId"], "plan");
-    let metadata_after: Value =
-        sqlx::query_scalar("SELECT metadata FROM scarlett_threads WHERE id = $1")
-            .bind(PLAN_THREAD)
-            .fetch_one(&fx.pool)
-            .await?;
-    assert_eq!(metadata_after, metadata);
+    assert_eq!(status, StatusCode::OK, "{permissions}");
+    assert_eq!(permissions["grants"]["categories"], json!(["edit"]));
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT category FROM controller_thread_category_grants WHERE thread_id = $1 AND tool_name = 'factory_apply_patch'",
+    )
+    .bind(LIVE_GRANT_THREAD)
+    .fetch_optional(&fx.pool)
+    .await?;
+    assert_eq!(stored.as_deref(), Some("edit"));
     Ok(())
 }

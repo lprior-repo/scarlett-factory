@@ -2,9 +2,12 @@ use std::sync::Arc;
 
 use scarlett_runtime::turn::{approval_park::ApprovalHub, controller_turn::ToolPermission};
 
-use super::{Origin, Scoped, category, tool_grants};
-use crate::units::{
-    factory_scarlett_api_agent_controller::lifecycle::ensure_thread, test_support::storage_at,
+use super::{
+    tool_grants,
+    tool_permissions::{Origin, Scoped, category},
+};
+use crate::units::factory_scarlett_api_agent_controller::{
+    lifecycle::ensure_thread, test_support::storage_at,
 };
 
 const RESOURCE: &str = "d9100000-0000-4000-8000-000000000001";

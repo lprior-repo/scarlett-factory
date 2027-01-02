@@ -14,6 +14,19 @@ use crate::units::{
 };
 
 const LOCAL: &str = "local";
+const SUPPORTED_STATE_KEYS: &[&str] = &[
+    "thinkingLevel",
+    "notifications",
+    "permissionRules",
+    "observerModelId",
+    "reflectorModelId",
+    "observerModelSelection",
+    "reflectorModelSelection",
+    "observationThreshold",
+    "reflectionThreshold",
+    "cavemanObservations",
+    "observeAttachments",
+];
 const WRITE_STATE_SQL: &str = r#"WITH stored AS MATERIALIZED (
     SELECT CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END AS previous
     FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR UPDATE
@@ -55,6 +68,13 @@ pub(super) async fn handle(
         let received = request.get("state").map_or("undefined", json_kind);
         return invalid_body("state", "record", received, headers);
     };
+    if let Some(key) = updates.keys().find(|key| !persisted_key(key)) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Unsupported controller state key","key":key}),
+            headers,
+        );
+    }
     if let Some(rules) = updates.get("permissionRules")
         && !super::turn::valid_permission_rules(rules)
     {
@@ -156,7 +176,19 @@ pub(super) async fn handle(
 }
 
 fn persisted_state(updates: &Map<String, Value>) -> Map<String, Value> {
-    updates.clone()
+    updates
+        .iter()
+        .filter(|(key, _)| persisted_key(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+fn persisted_key(key: &str) -> bool {
+    SUPPORTED_STATE_KEYS.contains(&key)
+        || key == "subagentModelId"
+        || key.strip_prefix("subagentModelId_").is_some_and(|name| {
+            !name.is_empty() && !name.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+        })
 }
 
 async fn persist_state(
@@ -191,7 +223,7 @@ async fn publish_state(
     }
     let state = match previous.as_object() {
         Some(metadata) => {
-            let mut state = metadata.clone();
+            let mut state = persisted_state(metadata);
             state.extend(updates.clone());
             Value::Object(state)
         }
