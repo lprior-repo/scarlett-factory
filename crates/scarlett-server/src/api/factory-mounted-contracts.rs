@@ -65,6 +65,8 @@ async fn stored_router(fx: &Fixture) -> TestResult<Router> {
     )
 }
 
+const V1_PROJECT: &str = "00000000-0000-4000-8000-000000000001";
+
 fn catalog_router(fx: &Fixture) -> Router {
     let mut storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
@@ -126,6 +128,8 @@ async fn raw_project(
         builder = builder.header(super::observability_scope::PROJECT_HEADER, project);
     } else if path.starts_with("/api/vector/") {
         builder = builder.header("x-scarlett-project", "a1000000-0000-4000-8000-000000000001");
+    } else if path.starts_with("/api/v1/") {
+        builder = builder.header("x-scarlett-project", V1_PROJECT);
     }
     let body = match body {
         Some(value) => {

@@ -112,6 +112,136 @@ async fn registered_workspace_search_tracks_current_nested_files_and_ignores_uns
 }
 
 #[tokio::test]
+async fn mounted_workspace_index_replaces_searchable_content_without_writing_a_file() -> TestResult
+{
+    let fixture = Fixture::for_owner_with_bm25("local", true).await?;
+    initialize_search_checkout(&fixture.checkout)?;
+    fixture.publish().await?;
+    let key = fixture.binding.key();
+    let path = "virtual/review.md";
+    for content in ["originalreviewtext", "replacementreviewtext"] {
+        let (status, body) = fixture
+            .send(
+                Method::POST,
+                &format!("/{key}/index"),
+                Some(json!({"path":path,"content":content})),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"success":true,"path":path}));
+        let (status, body) = fixture
+            .send(Method::GET, &format!("/{key}/search?query={content}"), None)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["results"][0]["id"], path);
+        assert_eq!(body["results"][0]["content"], content);
+    }
+    let (status, body) = fixture
+        .send(
+            Method::GET,
+            &format!("/{key}/search?query=originalreviewtext"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"], json!([]));
+    assert!(!fixture.checkout.join(path).exists());
+    fs::write(fixture.checkout.join("review.md"), "physicalreviewtext")?;
+    let (status, body) = fixture
+        .send(
+            Method::POST,
+            &format!("/{key}/index"),
+            Some(json!({"path":"review.md","content":"virtualoverridesphysical"})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for _ in 0..2 {
+        for (query, expected) in [("physicalreviewtext", 0), ("virtualoverridesphysical", 1)] {
+            let (status, body) = fixture
+                .send(Method::GET, &format!("/{key}/search?query={query}"), None)
+                .await?;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["results"].as_array().map_or(0, Vec::len), expected);
+        }
+    }
+    fs::write(fixture.checkout.join("review.md"), "changedphysicaltext")?;
+    let (status, body) = fixture
+        .send(
+            Method::GET,
+            &format!("/{key}/search?query=virtualoverridesphysical"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"][0]["content"], "virtualoverridesphysical");
+    let (status, body) = fixture
+        .send(
+            Method::GET,
+            &format!("/{key}/search?query=changedphysicaltext"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"], json!([]));
+    let (status, body) = fixture
+        .send(Method::GET, &format!("/{key}/fs/read?path=review.md"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["content"], "changedphysicaltext");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_index_preserves_search_after_rejected_overflow() -> TestResult {
+    let fixture = Fixture::for_owner_with_bm25("local", true).await?;
+    initialize_search_checkout(&fixture.checkout)?;
+    fixture.publish().await?;
+    let key = fixture.binding.key();
+    fs::write(fixture.checkout.join("physical.txt"), "physicalsearchtext")?;
+    let (status, body) = fixture
+        .send(
+            Method::POST,
+            &format!("/{key}/index"),
+            Some(json!({"path":"virtual.txt","content":"virtualsearchtext"})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = fixture
+        .send(
+            Method::POST,
+            &format!("/{key}/index"),
+            Some(json!({"path":"overflow.txt","content":"x".repeat(3 * 1024 * 1024 + 1)})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+    for (query, expected) in [
+        ("physicalsearchtext", "physical.txt"),
+        ("virtualsearchtext", "virtual.txt"),
+    ] {
+        let (status, body) = fixture
+            .send(Method::GET, &format!("/{key}/search?query={query}"), None)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["results"][0]["id"], expected, "{body}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_list_preserves_unconfigured_success_shape() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let (status, body) = fixture
+        .send(Method::GET, "/nonexistent/fs/list?path=.", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"path":".","entries":[],"error":"No workspace filesystem configured"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn registered_workspace_search_enforces_limits_mode_and_owner_scope() -> TestResult {
     let fixture = Fixture::for_owner_with_bm25("local", true).await?;
     initialize_search_checkout(&fixture.checkout)?;
