@@ -473,6 +473,18 @@ async fn db_create_run_persists_resolved_snapshot_before_environment_changes() {
 }
 
 #[tokio::test]
+async fn unavailable_run_integration_uses_service_unavailable() {
+    let response = definition_error(DefinitionError::IntegrationUnavailable(
+        "workflow graph".to_owned(),
+    ))
+    .into_response();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["errors"][0]["code"], "integration_unavailable");
+}
+
+#[tokio::test]
 async fn db_missing_and_foreign_environments_are_indistinguishable() {
     let pool = db_pool().await;
     let scope = test_authority().scope();
@@ -491,7 +503,7 @@ async fn db_missing_and_foreign_environments_are_indistinguishable() {
             Some(serde_json::to_value(run_intent(stored.id, Some(id))).unwrap()),
         )
         .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(status, StatusCode::NOT_FOUND);
         assert!(runs.created.lock().unwrap().is_empty());
         let pending: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM scarlett_api_run_definitions WHERE org = $1 AND project_id = $2",
@@ -503,11 +515,8 @@ async fn db_missing_and_foreign_environments_are_indistinguishable() {
         .unwrap();
         assert_eq!(pending, 0);
         let body: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["errors"][0]["code"], "run_compile_invalid");
-        assert_eq!(
-            body["errors"][0]["detail"],
-            "run intent could not be compiled: failed to resolve manifest settings"
-        );
+        assert_eq!(body["errors"][0]["code"], "environment_not_found");
+        assert_eq!(body["errors"][0]["detail"], "Environment not found.");
         responses.push((
             body["errors"][0]["code"].clone(),
             body["errors"][0]["detail"].clone(),

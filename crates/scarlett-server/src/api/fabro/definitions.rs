@@ -434,9 +434,9 @@ fn version_error(error: VersionError) -> ApiError {
 fn configuration_error(error: ConfigurationError) -> ApiError {
     match error {
         ConfigurationError::RunEnvironment(_) => ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "run_compile_invalid",
-            "run intent could not be compiled: failed to resolve manifest settings",
+            StatusCode::NOT_FOUND,
+            "environment_not_found",
+            "Environment not found.",
         ),
         ConfigurationError::Store(_) => ApiError::without_code(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -553,6 +553,11 @@ fn definition_error(error: DefinitionError) -> ApiError {
         DefinitionError::RunPort(detail) => ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "run_persistence_failed",
+            detail,
+        ),
+        DefinitionError::IntegrationUnavailable(detail) => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "integration_unavailable",
             detail,
         ),
         DefinitionError::Database(_) => {
