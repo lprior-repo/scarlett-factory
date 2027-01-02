@@ -472,17 +472,29 @@ impl FromStr for Size {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let trimmed = value.trim();
-        if trimmed.is_empty() || trimmed.contains('.') {
+        if trimmed.is_empty() {
+            return Err(ConfigurationError::Validation(
+                "size value is empty".to_owned(),
+            ));
+        }
+        if trimmed.contains('.') {
             return Err(ConfigurationError::Validation(format!(
-                "invalid size {value:?}"
+                "size {value:?}: fractional values are not supported in the first pass"
             )));
         }
         let split = trimmed
             .find(|character: char| !character.is_ascii_digit())
             .unwrap_or(trimmed.len());
-        let number = trimmed[..split]
-            .parse::<u64>()
-            .map_err(|_| ConfigurationError::Validation(format!("invalid size {value:?}")))?;
+        if split == 0 {
+            return Err(ConfigurationError::Validation(format!(
+                "size {value:?}: numeric portion is not a non-negative integer"
+            )));
+        }
+        let number = trimmed[..split].parse::<u64>().map_err(|_| {
+            ConfigurationError::Validation(format!(
+                "size {value:?}: numeric portion is not a non-negative integer"
+            ))
+        })?;
         let multiplier = match trimmed[split..].trim() {
             "" | "GB" => 1_000_000_000,
             "B" => 1,
@@ -495,14 +507,13 @@ impl FromStr for Size {
             "TiB" => 1_099_511_627_776,
             unit => {
                 return Err(ConfigurationError::Validation(format!(
-                    "invalid size unit {unit:?}"
+                    "size {value:?}: unknown unit {unit:?} (expected one of B, KB, MB, GB, TB, KiB, MiB, GiB, TiB)"
                 )));
             }
         };
-        number
-            .checked_mul(multiplier)
-            .map(Self)
-            .ok_or_else(|| ConfigurationError::Validation(format!("size {value:?} overflows u64")))
+        number.checked_mul(multiplier).map(Self).ok_or_else(|| {
+            ConfigurationError::Validation(format!("size {value:?}: value overflows u64 bytes"))
+        })
     }
 }
 
@@ -561,22 +572,27 @@ impl FromStr for Duration {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Err(ConfigurationError::Validation(
+                "duration value is empty".to_owned(),
+            ));
+        }
         let split = trimmed
             .find(|character: char| !character.is_ascii_digit())
+            .filter(|split| *split != 0)
             .ok_or_else(|| {
-                ConfigurationError::Validation(format!("invalid duration {value:?}: missing unit"))
+                ConfigurationError::Validation(format!(
+                    "duration {value:?}: missing unit suffix (expected one of ms, s, m, h, d)"
+                ))
             })?;
-        if split == 0 {
-            return Err(ConfigurationError::Validation(format!(
-                "invalid duration {value:?}"
-            )));
-        }
-        let number = trimmed[..split]
-            .parse::<u64>()
-            .map_err(|_| ConfigurationError::Validation(format!("invalid duration {value:?}")))?;
+        let number = trimmed[..split].parse::<u64>().map_err(|_| {
+            ConfigurationError::Validation(format!(
+                "duration {value:?}: numeric portion is not a non-negative integer"
+            ))
+        })?;
         if trimmed[split..].bytes().any(|byte| byte.is_ascii_digit()) {
             return Err(ConfigurationError::Validation(format!(
-                "invalid composed duration {value:?}"
+                "duration {value:?}: composed values like 1h30m are not supported; use the smallest needed unit instead"
             )));
         }
         let duration = match &trimmed[split..] {
@@ -587,7 +603,7 @@ impl FromStr for Duration {
             "d" => std::time::Duration::from_secs(number.saturating_mul(86_400)),
             unit => {
                 return Err(ConfigurationError::Validation(format!(
-                    "invalid duration unit {unit:?}"
+                    "duration {value:?}: unknown unit {unit:?} (expected one of ms, s, m, h, d)"
                 )));
             }
         };
