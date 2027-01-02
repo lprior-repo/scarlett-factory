@@ -438,8 +438,8 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
                 div { h1 { "Needs Attention" } p { "Decisions and blockers waiting for you" } }
                 crate::ui::LiveStatus { connected: connected() }
             }
-            form { class: "attention-toolbar",
-                onsubmit: move |event| {
+            crate::ui::FilterBar { label: "Attention filters", class: "attention-toolbar",
+                onsubmit: move |event: FormEvent| {
                     event.prevent_default();
                     let mut next = query();
                     next.search = search_draft()
