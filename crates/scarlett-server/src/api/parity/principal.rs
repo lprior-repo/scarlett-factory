@@ -181,7 +181,8 @@ impl ApiPrincipal {
         )
         .fetch_all(pool)
         .await
-        .map_err(|_| {
+        .map_err(|error| {
+            tracing::error!(%error, "local project lookup failed");
             ApiError::new(
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 "Project lookup failed",
