@@ -67,10 +67,6 @@ pub(super) struct ClientSignalMetadata {
     pub(super) created_at: Option<String>,
     pub(super) accepted_at: Option<String>,
     pub(super) signal_type: SignalType,
-    pub(super) cache_key: Option<String>,
-    pub(super) mode: Option<String>,
-    pub(super) value: Option<Value>,
-    pub(super) delta: Option<Value>,
     pub(super) tag_name: String,
     pub(super) contents: SignalContents,
     pub(super) attributes: Option<BTreeMap<String, Value>>,
@@ -149,18 +145,6 @@ impl ClientSignalMetadata {
             signal.insert("acceptedAt".to_owned(), json!(accepted_at));
         }
         signal.insert("type".to_owned(), json!(self.signal_type.as_str()));
-        if let Some(cache_key) = &self.cache_key {
-            signal.insert("cacheKey".to_owned(), json!(cache_key));
-        }
-        if let Some(mode) = &self.mode {
-            signal.insert("mode".to_owned(), json!(mode));
-        }
-        if let Some(value) = &self.value {
-            signal.insert("value".to_owned(), value.clone());
-        }
-        if let Some(delta) = &self.delta {
-            signal.insert("delta".to_owned(), delta.clone());
-        }
         signal.insert("tagName".to_owned(), json!(self.tag_name));
         signal.insert("contents".to_owned(), contents_value(&self.contents));
         if let Some(attributes) = &self.attributes {
@@ -285,13 +269,28 @@ pub(super) fn parse(
     body: Option<Value>,
     is_signal: bool,
 ) -> Result<QueuedInput, (StatusCode, Value)> {
+    parse_target_mode(body, is_signal, false)
+}
+
+pub(super) fn parse_queue(
+    body: Option<Value>,
+    is_signal: bool,
+) -> Result<QueuedInput, (StatusCode, Value)> {
+    parse_target_mode(body, is_signal, true)
+}
+
+fn parse_target_mode(
+    body: Option<Value>,
+    is_signal: bool,
+    queue: bool,
+) -> Result<QueuedInput, (StatusCode, Value)> {
     let Some(mut body) = body else {
         return Err(invalid("body", "Required"));
     };
     let Some(record) = body.as_object_mut() else {
         return Err(invalid("body", "Expected object"));
     };
-    let target = parse_target(record)?;
+    let target = parse_target(record, queue)?;
     if record.get("ifActive").is_some_and(Value::is_null) {
         return Err(invalid("ifActive", "Expected object"));
     }
@@ -322,12 +321,15 @@ pub(super) fn parse(
     })
 }
 
-fn parse_target(record: &Map<String, Value>) -> Result<QueueTarget, (StatusCode, Value)> {
+fn parse_target(
+    record: &Map<String, Value>,
+    queue: bool,
+) -> Result<QueueTarget, (StatusCode, Value)> {
     if let Some(run_id) = record.get("runId").filter(|value| !value.is_null()) {
         let run_id = run_id
             .as_str()
             .ok_or_else(|| invalid("runId", "Expected string"))?;
-        if record.contains_key("ifIdle") {
+        if !queue && record.contains_key("ifIdle") {
             return Err(invalid("ifIdle", "Expected undefined for a run target"));
         }
         return Ok(QueueTarget::Run {
@@ -432,15 +434,6 @@ fn parse_signal(value: &Value) -> Result<ClientSignalMetadata, (StatusCode, Valu
             .as_bool()
             .ok_or_else(|| invalid("signal.transient", "Expected boolean"))?,
     };
-    if input_type == SignalType::State
-        && record
-            .get("mode")
-            .filter(|mode| !mode.is_null())
-            .is_some_and(|mode| !matches!(mode.as_str(), Some("snapshot" | "delta")))
-    {
-        return Err(invalid("signal.mode", "Invalid enum value"));
-    }
-
     let tag_name = optional_string_field(record, "tagName", "signal.tagName")?.unwrap_or_else(
         || match raw_type.as_str() {
             "user-message" => "user".to_owned(),
@@ -456,19 +449,6 @@ fn parse_signal(value: &Value) -> Result<ClientSignalMetadata, (StatusCode, Valu
             validate_xml_name(name, "signal.attributes")?;
         }
     }
-    if input_type == SignalType::State {
-        if !record.get("id").is_some_and(Value::is_string)
-            || !record.get("cacheKey").is_some_and(Value::is_string)
-        {
-            return Err(invalid("signal", "State signals require id and cacheKey"));
-        }
-        if record.contains_key("transient") {
-            return Err(invalid(
-                "signal.transient",
-                "Expected undefined for state signals",
-            ));
-        }
-    }
     let mut metadata = optional_json_record(record, "metadata", "signal.metadata")?;
     strip_metadata_mark(&mut metadata);
     Ok(ClientSignalMetadata {
@@ -476,10 +456,6 @@ fn parse_signal(value: &Value) -> Result<ClientSignalMetadata, (StatusCode, Valu
         created_at: optional_string(record, "createdAt")?,
         signal_type: input_type,
         accepted_at: None,
-        cache_key: optional_string_field(record, "cacheKey", "signal.cacheKey")?,
-        mode: optional_string_field(record, "mode", "signal.mode")?,
-        value: record.get("value").cloned(),
-        delta: record.get("delta").cloned(),
         tag_name,
         contents: parse_contents(record.get("contents"), "signal.contents")?,
         attributes,
@@ -496,12 +472,6 @@ fn parse_signal(value: &Value) -> Result<ClientSignalMetadata, (StatusCode, Valu
 fn parse_message(value: &Value) -> Result<ClientMessage, (StatusCode, Value)> {
     let (contents, attributes, mut metadata, provider_options) =
         if let Some(record) = value.as_object() {
-            if record.contains_key("author") {
-                return Err(invalid(
-                    "message.author",
-                    "Message author is server-authored",
-                ));
-            }
             (
                 parse_contents(record.get("contents"), "message.contents")?,
                 optional_attributes(record, "message.attributes")?,

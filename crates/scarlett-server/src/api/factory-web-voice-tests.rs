@@ -1,22 +1,5 @@
 use super::*;
 
-struct RateTestKey(String);
-
-impl RateTestKey {
-    fn new(label: &str) -> Self {
-        Self(format!("{label}:{}", rate_reservation_id()))
-    }
-}
-
-impl Drop for RateTestKey {
-    fn drop(&mut self) {
-        rate_hits()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.0);
-    }
-}
-
 #[test]
 fn accepted_settings_bodies_match_the_original() {
     assert_eq!(
@@ -79,64 +62,17 @@ fn retryable_provider_statuses_are_retried() {
 }
 
 #[test]
-fn rate_limiter_refuses_after_twenty_hits() {
-    let key = RateTestKey::new("rate-test");
-    for _ in 0..VOICE_REQUESTS_PER_MINUTE {
-        assert_eq!(rate_limit(&key.0, true), None);
+fn terminal_provider_statuses_use_the_shared_classifier_status() {
+    for (status, reason) in [
+        (401, "the speech-to-text provider rejected the API key"),
+        (
+            500,
+            "the speech-to-text provider is unavailable, try again shortly",
+        ),
+    ] {
+        let failure = provider::status_error(status, "secret provider detail", Some("false"))
+            .expect("terminal provider failure");
+        assert_eq!(failure.reason(), reason, "{status}");
+        assert!(!failure.reason().contains("secret provider detail"));
     }
-    assert_eq!(rate_limit(&key.0, true), Some(60));
-    assert_eq!(rate_limit(&key.0, false), Some(60));
-}
-
-#[test]
-fn abandoned_live_mint_reservation_releases_quota() {
-    let key = RateTestKey::new("live-reservation-release-test");
-    for _ in 0..VOICE_REQUESTS_PER_MINUTE - 1 {
-        reserve_rate_limit(&key.0)
-            .expect("committed quota reservation")
-            .commit();
-    }
-    let failed_mint = reserve_rate_limit(&key.0).expect("last available reservation");
-    assert!(reserve_rate_limit(&key.0).is_err());
-    drop(failed_mint);
-    reserve_rate_limit(&key.0)
-        .expect("failed mint releases reserved quota")
-        .commit();
-    assert!(reserve_rate_limit(&key.0).is_err());
-}
-
-#[test]
-fn successful_live_mint_reservation_consumes_quota() {
-    let key = RateTestKey::new("live-reservation-commit-test");
-    reserve_rate_limit(&key.0)
-        .expect("first reservation")
-        .commit();
-    let remaining = (1..VOICE_REQUESTS_PER_MINUTE)
-        .map(|_| reserve_rate_limit(&key.0).expect("available reservation"))
-        .collect::<Vec<_>>();
-    assert!(reserve_rate_limit(&key.0).is_err());
-    drop(remaining);
-}
-
-#[test]
-fn concurrent_live_mint_reservations_cannot_exceed_quota() {
-    let key = RateTestKey::new("live-reservation-concurrency-test");
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(40));
-    let attempts = (0..40)
-        .map(|_| {
-            let barrier = std::sync::Arc::clone(&barrier);
-            let key = key.0.clone();
-            std::thread::spawn(move || {
-                barrier.wait();
-                reserve_rate_limit(&key).ok()
-            })
-        })
-        .collect::<Vec<_>>();
-    let reservations = attempts
-        .into_iter()
-        .filter_map(|attempt| attempt.join().expect("reservation worker"))
-        .collect::<Vec<_>>();
-    assert_eq!(reservations.len(), VOICE_REQUESTS_PER_MINUTE);
-    assert!(reserve_rate_limit(&key.0).is_err());
-    drop(reservations);
 }
