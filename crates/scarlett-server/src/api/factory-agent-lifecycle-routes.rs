@@ -75,7 +75,7 @@ pub(super) async fn handle(
     match runtime::status(&storage.pool, &agent_id, &run_id, &auth.user_id).await {
         Ok(Some(_)) if recover => not_durable(headers),
         Ok(Some(_)) => {
-            match approval::network_resume_pending(&storage.pool, &agent_id, &run_id, &auth.user_id)
+            match approval::resume_uncertain(&storage.pool, &agent_id, &run_id, &auth.user_id)
                 .await
             {
                 Ok(false) => runtime::observe(
@@ -88,7 +88,7 @@ pub(super) async fn handle(
                 ),
                 Ok(true) => native_json(
                     StatusCode::CONFLICT,
-                    json!({"error":approval::NETWORK_RESUME_UNCERTAIN}),
+                    json!({"error":approval::RESUME_UNCERTAIN}),
                     headers,
                 ),
                 Err(error) => {

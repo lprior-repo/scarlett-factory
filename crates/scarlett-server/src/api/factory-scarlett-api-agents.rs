@@ -1220,6 +1220,14 @@ pub(super) struct BuilderResolver<'a> {
     pub task_read_only: bool,
 }
 
+async fn start_tool(
+    gate: &super::factory_scarlett_api_agent_generate::approval::Gate,
+) -> Result<(), scarlett_runtime::turn::FactoryError> {
+    gate.start_tool().await.map_err(|error| {
+        scarlett_runtime::turn::FactoryError::new(format!("Could not start a tool: {error}"))
+    })
+}
+
 impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
     fn first_round(&self) -> usize {
         self.approval.map_or(1, |gate| gate.round)
@@ -1255,6 +1263,7 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
         if let Some(verdict) = gate.call_decision(round, call_id, name) {
             return match verdict {
                 Ok(()) => {
+                    start_tool(gate).await?;
                     let result = match self.resolve(name, arguments).await {
                         Ok(Some(result)) => result,
                         Ok(None) => return Ok(None),
@@ -1272,8 +1281,8 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
                 Err(reason) => Ok(Some(Err(reason))),
             };
         }
-        let result: Resolution = self.resolve(name, arguments).await;
-        result
+        start_tool(gate).await?;
+        self.resolve(name, arguments).await
     }
 
     async fn resolve(

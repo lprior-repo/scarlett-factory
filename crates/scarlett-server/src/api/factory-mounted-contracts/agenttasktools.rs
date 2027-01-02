@@ -515,6 +515,53 @@ async fn approval_round_trip(path: &str, approved: bool) -> TestResult {
 }
 
 #[tokio::test]
+async fn concurrent_approvals_execute_the_tool_exactly_once() -> TestResult {
+    let fx = fixture().await?;
+    let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
+    let router = routed(router_for(&fx).await?, base);
+    let mut body = generate_body(Some((THREAD, RESOURCE)));
+    body["requireToolApproval"] = json!(true);
+    body["runId"] = json!("concurrent-review-task-write");
+    let (status, _, bytes) = raw(
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/stream",
+        Some(body),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    assert!(String::from_utf8_lossy(&bytes).contains("call-task"));
+    let decision = json!({"runId":"concurrent-review-task-write","toolCallId":"call-task"});
+    let route = "/api/agents/code-agent/approve-tool-call";
+    let (first, second) = tokio::join!(
+        raw(&router, Method::POST, route, Some(decision.clone())),
+        raw(&router, Method::POST, route, Some(decision))
+    );
+    let (first, second) = (first?, second?);
+    assert_eq!(
+        [first.0, second.0]
+            .into_iter()
+            .filter(|status| status.is_success())
+            .count(),
+        1,
+        "first={} second={}",
+        String::from_utf8_lossy(&first.2),
+        String::from_utf8_lossy(&second.2)
+    );
+    let requests = requests.lock().expect("request capture lock");
+    assert_eq!(requests.len(), 2);
+    let executions = requests
+        .iter()
+        .flat_map(|request| request["input"].as_array().into_iter().flatten())
+        .filter(|item| is_result(item))
+        .count();
+    assert_eq!(executions, 1);
+    drop(requests);
+    assert!(stored_tasks(&fx).await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
 async fn generate_task_approval_executes_once_and_decline_does_not_execute() -> TestResult {
     approval_round_trip("generate", true).await?;
     approval_round_trip("generate", false).await

@@ -17,13 +17,15 @@ const MAX_EVENTS: i32 = 65_536;
 const MAX_RUN_BYTES: usize = 16 * 1024 * 1024;
 const IDLE_LIMIT: Duration = Duration::from_secs(300);
 
-pub(super) struct Journal {
+pub(crate) struct Journal {
     pool: PgPool,
     run_id: String,
     owner: String,
     agent_id: String,
     index: i32,
     bytes: usize,
+    /// Counts the resumes, so a holder that was replaced cannot append to or close the run.
+    epoch: i32,
     closed: bool,
     truncated: bool,
 }
@@ -104,7 +106,7 @@ impl AppendPlan {
 }
 
 impl Journal {
-    pub(super) async fn open(
+    pub(crate) async fn open(
         resume: bool,
         pool: &PgPool,
         agent_id: &str,
@@ -115,16 +117,16 @@ impl Journal {
     ) -> Result<Self, Response> {
         let (resource, thread) = scope.unzip();
         if resume {
-            let row = sqlx::query_as::<_,(i32,i64,bool)>(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || '{"status":"running"}'::jsonb,"updatedAt"=now(),"updatedAtZ"=now()
+            let row = sqlx::query_as::<_,(i32,i64,bool,i32)>(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || jsonb_build_object('status','running','epoch',COALESCE((snapshot->>'epoch')::int,0)+1),"updatedAt"=now(),"updatedAtZ"=now()
                 WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4
                 AND snapshot->>'status'='suspended' AND COALESCE(snapshot->>'replayTruncated'='true',false)=false
                 AND (snapshot->>'count')::int BETWEEN 0 AND 65536
                 AND COALESCE((snapshot->>'bytes')::bigint,0) BETWEEN 0 AND 16777216
                 AND "resourceId" IS NOT DISTINCT FROM $5 AND snapshot->>'threadId' IS NOT DISTINCT FROM $6
-                RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint, COALESCE(snapshot->>'replayTruncated'='true',false)"#)
+                RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint, COALESCE(snapshot->>'replayTruncated'='true',false), (snapshot->>'epoch')::int"#)
                 .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(resource).bind(thread).fetch_optional(pool).await;
             return match row {
-                Ok(Some((index, bytes, truncated)))
+                Ok(Some((index, bytes, truncated, epoch)))
                     if (0..=MAX_EVENTS).contains(&index)
                         && (0..=MAX_RUN_BYTES as i64).contains(&bytes) =>
                 {
@@ -135,6 +137,7 @@ impl Journal {
                         agent_id: agent_id.to_owned(),
                         index,
                         bytes: bytes as usize,
+                        epoch,
                         closed: truncated,
                         truncated,
                     })
@@ -179,6 +182,7 @@ impl Journal {
                 agent_id: agent_id.to_owned(),
                 index: 0,
                 bytes: 0,
+                epoch: 0,
                 closed: false,
                 truncated: false,
             }),
@@ -416,7 +420,8 @@ impl Journal {
                     || CASE WHEN $10::boolean THEN '{"replayTruncated":true}'::jsonb ELSE '{}'::jsonb END,
                 "updatedAt"=now(),"updatedAtZ"=now()
             WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$4 AND snapshot->>'agentId'=$5
-              AND snapshot->>'status'='running' AND (snapshot->>'count')::int=$3 RETURNING run_id
+              AND snapshot->>'status'='running' AND (snapshot->>'count')::int=$3
+              AND COALESCE((snapshot->>'epoch')::int,0)=$11 RETURNING run_id
         ), appended AS (
             INSERT INTO public.scarlett_workflow_run_entries (workflow_name,run_id,seq,kind,payload)
             SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event
@@ -432,6 +437,7 @@ impl Journal {
             .bind(sqlx::types::Json(&plan.events))
             .bind(plan.next_bytes as i64)
             .bind(plan.truncated)
+            .bind(self.epoch)
             .fetch_optional(&mut **tx)
             .await?;
         if inserted.is_none() {
@@ -459,7 +465,7 @@ impl Journal {
         Ok(())
     }
 
-    pub(super) async fn append(
+    pub(crate) async fn append(
         &mut self,
         chunk: &mut String,
         status: &str,
@@ -507,11 +513,13 @@ async fn close_run(
     run_id: &str,
     owner: &str,
     agent_id: &str,
+    epoch: i32,
     status: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{status}',to_jsonb($5::text)),
-        "updatedAt"=now(),"updatedAtZ"=now() WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'status'='running'"#)
-        .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(status).execute(pool).await?;
+        "updatedAt"=now(),"updatedAtZ"=now() WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'status'='running'
+        AND COALESCE((snapshot->>'epoch')::int,0)=$6"#)
+        .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(status).bind(epoch).execute(pool).await?;
     Ok(())
 }
 
@@ -524,9 +532,10 @@ impl Drop for Journal {
         let run_id = std::mem::take(&mut self.run_id);
         let owner = self.owner.clone();
         let agent_id = self.agent_id.clone();
+        let epoch = self.epoch;
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                if let Err(error) = close_run(&pool, &run_id, &owner, &agent_id, "aborted").await {
+                if let Err(error) = close_run(&pool, &run_id, &owner, &agent_id, epoch, "aborted").await {
                     tracing::warn!(%error,"Could not close dropped stream journal");
                 }
             });
