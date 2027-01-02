@@ -34,6 +34,8 @@ pub enum DefinitionError {
     UnusableVersion(WorkflowVersionId, String),
     #[error("run creation is unavailable: {0}")]
     RunPort(String),
+    #[error("run integration is unavailable: {0}")]
+    IntegrationUnavailable(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -499,6 +501,8 @@ pub struct RunIntent {
     pub args: RunIntentArgs,
     #[serde(default = "default_environment")]
     pub environment_id: Option<String>,
+    #[serde(skip)]
+    pub manifest_settings: Option<serde_json::Value>,
     pub parent_id: Option<Ulid>,
     pub title: Option<String>,
     pub goal: Option<String>,
@@ -607,7 +611,9 @@ pub fn prepare(
     title: String,
 ) -> Result<PreparedDefinition, DefinitionError> {
     if intent.parent_id == Some(run_id) {
-        return Err(DefinitionError::InvalidTarget);
+        return Err(DefinitionError::InvalidParent(
+            "A run cannot be its own parent.".to_owned(),
+        ));
     }
     let source = version_source(version)?;
     let graph = scarlett_flow::yaml::load(&source).map_err(|error| {
@@ -645,15 +651,44 @@ pub async fn store_definition(
     scope: &ProjectScope,
     definition: &PreparedDefinition,
     principal: &Principal,
-) -> Result<i64, DefinitionError> {
+    digest: &[u8; 32],
+) -> Result<(), DefinitionError> {
     let row = sqlx::query(
-        "INSERT INTO public.scarlett_api_run_definitions
+        "INSERT INTO public.scarlett_api_run_definitions AS d
          (org, project_id, run_id, workflow_version_id, workflow_name, workflow_slug,
           entrypoint, source, graph_name, node_count, edge_count, title, goal,
-          target, environment_id, parent_id, labels, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-         ON CONFLICT (org, project_id, run_id) DO NOTHING
-         RETURNING EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at",
+          target, environment_id, parent_id, labels, created_by, request_digest)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+         WHERE NOT EXISTS (
+             SELECT 1 FROM public.scarlett_api_runs
+             WHERE org = $1 AND project_id = $2::text AND run_id = $20
+         )
+         ON CONFLICT (org, project_id, run_id) DO UPDATE SET
+             workflow_version_id = EXCLUDED.workflow_version_id,
+             workflow_name = EXCLUDED.workflow_name,
+             workflow_slug = EXCLUDED.workflow_slug,
+             entrypoint = EXCLUDED.entrypoint,
+             source = EXCLUDED.source,
+             graph_name = EXCLUDED.graph_name,
+             node_count = EXCLUDED.node_count,
+             edge_count = EXCLUDED.edge_count,
+             title = EXCLUDED.title,
+             goal = EXCLUDED.goal,
+             target = EXCLUDED.target,
+             environment_id = EXCLUDED.environment_id,
+             parent_id = EXCLUDED.parent_id,
+             labels = EXCLUDED.labels,
+             created_by = EXCLUDED.created_by,
+             created_at = now(),
+             native_run_id = NULL,
+             started_at = NULL,
+             request_digest = EXCLUDED.request_digest
+         WHERE d.started_at IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM public.scarlett_api_runs n
+               WHERE n.org = d.org AND n.project_id = d.project_id::text AND n.run_id = $20
+           )
+         RETURNING d.run_id",
     )
     .bind(scope.org())
     .bind(scope.project())
@@ -682,10 +717,14 @@ pub async fn store_definition(
         serde_json::to_value(principal)
             .map_err(|error| DefinitionError::RunPort(error.to_string()))?,
     )
+    .bind(digest.as_slice())
+    .bind(super::ulid_to_uuid(definition.run_id.0))
     .fetch_optional(&mut *connection)
     .await?;
-    let row = row.ok_or(DefinitionError::AlreadyExists(definition.run_id))?;
-    Ok(row.try_get("created_at")?)
+    if row.is_none() {
+        return Err(DefinitionError::AlreadyExists(definition.run_id));
+    }
+    Ok(())
 }
 
 pub async fn freeze(
@@ -698,8 +737,7 @@ pub async fn freeze(
     principal: Principal,
 ) -> Result<StoredDefinition, DefinitionError> {
     let definition = prepare(run_id, intent, version, title)?;
-    super::definitions_pg::start_native_run(pool, scope, &definition, intent, &principal).await?;
-    get(pool, scope, run_id).await
+    super::definitions_pg::start_native_run(pool, scope, &definition, intent, &principal).await
 }
 
 pub async fn get(
@@ -708,11 +746,17 @@ pub async fn get(
     run_id: Ulid,
 ) -> Result<StoredDefinition, DefinitionError> {
     let row = sqlx::query(
-        "SELECT run_id, workflow_version_id, workflow_name, workflow_slug, entrypoint, source,
-                graph_name, node_count, edge_count, title, goal, target, environment_id,
-                parent_id, labels, created_by, EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at
-         FROM public.scarlett_api_run_definitions
-         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+        "SELECT d.run_id, d.workflow_version_id, d.workflow_name, d.workflow_slug, d.entrypoint,
+                d.source, d.graph_name, d.node_count, d.edge_count, d.title, d.goal, d.target,
+                d.environment_id, d.parent_id, d.labels, d.created_by,
+                EXTRACT(EPOCH FROM d.created_at)::BIGINT AS created_at
+         FROM public.scarlett_api_run_definitions d
+         WHERE d.org = $1 AND d.project_id = $2 AND d.run_id = $3
+           AND d.started_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM public.scarlett_api_runs n
+                       WHERE n.org = d.org AND n.project_id = d.project_id::text
+                         AND n.run_id = d.native_run_id
+                         AND n.request_digest = d.request_digest)",
     )
     .bind(scope.org())
     .bind(scope.project())
@@ -885,8 +929,19 @@ pub async fn create_run<R: RunDefinitions + ?Sized>(
     intent: RunIntent,
     principal: Principal,
 ) -> Result<CreatedRun, DefinitionError> {
-    let title = intent.validate()?;
     let version = super::versions::get(pool, scope, intent.workflow_version_id).await?;
+    create_run_with_version(pool, runs, scope, intent, principal, version).await
+}
+
+pub async fn create_run_with_version<R: RunDefinitions + ?Sized>(
+    pool: &PgPool,
+    runs: &R,
+    scope: &ProjectScope,
+    intent: RunIntent,
+    principal: Principal,
+    version: StoredVersion,
+) -> Result<CreatedRun, DefinitionError> {
+    let title = intent.validate()?;
     let title = title.unwrap_or_else(|| version.name.clone());
     let run_id = Ulid(ulid::Ulid::new());
     let definition = prepare(run_id, &intent, &version, title)?;

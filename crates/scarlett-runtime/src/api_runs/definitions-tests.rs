@@ -1,5 +1,6 @@
 use super::*;
 use crate::api_runs::versions::WorkflowVersion;
+use crate::api_runs::{ApiRunError, PgRunDefinitions, Scope};
 
 // `set` lowers to a noop node whose config is the wrapped expression
 // `${{ <value> }}`. A bare `hello` would be parsed as an identifier, which
@@ -42,6 +43,7 @@ fn intent(version: WorkflowVersionId) -> RunIntent {
         target: RunTarget::None {},
         args: RunIntentArgs::default(),
         environment_id: None,
+        manifest_settings: None,
         parent_id: None,
         title: Some("  Explicit server title  ".to_owned()),
         goal: Some("Ship the workflow".to_owned()),
@@ -211,6 +213,169 @@ async fn invalid_native_workflow_does_not_persist_a_definition() {
     ));
 }
 
+fn principal() -> Principal {
+    Principal::user(
+        "https://issuer.example".to_owned(),
+        "subject".to_owned(),
+        "octocat".to_owned(),
+        AuthMethod::Github,
+    )
+}
+
+async fn version(pool: &PgPool, project: &ProjectScope) -> StoredVersion {
+    super::super::versions::create(
+        pool,
+        project,
+        &WorkflowVersion {
+            entrypoint: "workflow.yaml".to_owned(),
+            files: BTreeMap::from([("workflow.yaml".to_owned(), YAML.to_owned())]),
+            workflow_dependencies: BTreeMap::new(),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn recovers_a_native_run_after_metadata_creation_is_interrupted() {
+    let pool = pool().await;
+    let project = scope(Uuid::new_v4());
+    let stored = version(&pool, &project).await;
+    let run_id = Ulid(ulid::Ulid::new());
+    let request = intent(stored.id);
+    let definition = prepare(
+        run_id,
+        &request,
+        &stored,
+        "Explicit server title".to_owned(),
+    )
+    .unwrap();
+    let digest = super::super::definitions_pg::digest_of(&definition, &request);
+    store_definition(
+        &mut pool.acquire().await.unwrap(),
+        &project,
+        &definition,
+        &principal(),
+        &digest,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        get(&pool, &project, run_id).await,
+        Err(DefinitionError::NotFound(_))
+    ));
+    let run_scope = Scope::new("org", project.project().to_string()).unwrap();
+    super::super::start(
+        &pool,
+        &run_scope,
+        super::super::definitions_pg::start_of(&definition, &request),
+    )
+    .await
+    .unwrap();
+    let recovered = freeze(
+        &pool,
+        &project,
+        run_id,
+        &request,
+        &stored,
+        "Explicit server title".to_owned(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(recovered.run_id, run_id);
+    let runs = PgRunDefinitions::new(pool.clone())
+        .runs(project.clone(), "test-workflow".to_owned(), 20, 0)
+        .await
+        .unwrap();
+    assert_eq!(runs.0.len(), 1);
+    assert_eq!(runs.0[0].id, run_id);
+}
+
+#[tokio::test]
+async fn retries_replace_only_unstarted_pending_metadata() {
+    let pool = pool().await;
+    let project = scope(Uuid::new_v4());
+    let stored = version(&pool, &project).await;
+    let run_id = Ulid(ulid::Ulid::new());
+    let first = intent(stored.id);
+    let definition = prepare(run_id, &first, &stored, "First title".to_owned()).unwrap();
+    let digest = super::super::definitions_pg::digest_of(&definition, &first);
+    store_definition(
+        &mut pool.acquire().await.unwrap(),
+        &project,
+        &definition,
+        &principal(),
+        &digest,
+    )
+    .await
+    .unwrap();
+    let second = RunIntent {
+        goal: Some("Replacement request".to_owned()),
+        ..first
+    };
+    let replacement = freeze(
+        &pool,
+        &project,
+        run_id,
+        &second,
+        &stored,
+        "Replacement title".to_owned(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replacement.title, "Replacement title");
+    assert_eq!(replacement.goal, "Replacement request");
+    assert!(matches!(
+        freeze(
+            &pool,
+            &project,
+            run_id,
+            &second,
+            &stored,
+            "Changed completed title".to_owned(),
+        )
+        .await,
+        Err(DefinitionError::AlreadyExists(_))
+    ));
+    assert_eq!(
+        get(&pool, &project, run_id).await.unwrap().title,
+        "Replacement title"
+    );
+}
+
+#[tokio::test]
+async fn metadata_failure_happens_before_native_creation() {
+    let pool = pool().await;
+    let project = scope(Uuid::new_v4());
+    let stored = version(&pool, &project).await;
+    let run_id = Ulid(ulid::Ulid::new());
+    let request = intent(stored.id);
+    let mut definition = prepare(
+        run_id,
+        &request,
+        &stored,
+        "Explicit server title".to_owned(),
+    )
+    .unwrap();
+    definition.workflow_version_id = WorkflowVersionId::from_bytes(b"missing-version");
+    assert!(matches!(
+        super::super::definitions_pg::start_native_run(
+            &pool,
+            &project,
+            &definition,
+            &request,
+            &principal(),
+        )
+        .await,
+        Err(DefinitionError::Database(_))
+    ));
+    let run_scope = Scope::new("org", project.project().to_string()).unwrap();
+    assert!(matches!(
+        super::super::get(&pool, &run_scope, super::ulid_to_uuid(run_id.0)).await,
+        Err(ApiRunError::NotFound)
+    ));
+}
+
 #[tokio::test]
 async fn catalogs_workflows_and_rejects_unknown_names() {
     let pool = pool().await;
@@ -300,6 +465,18 @@ fn prepares_graph_counts_and_default_environment() {
     assert_eq!(prepared.environment_id, "default");
     assert_eq!(prepared.goal, "Ship the workflow");
     assert_eq!(prepared.source, YAML);
+    let mut self_parent = intent(version.id);
+    self_parent.parent_id = Some(prepared.run_id);
+    assert!(matches!(
+        prepare(
+            prepared.run_id,
+            &self_parent,
+            &version,
+            "Explicit server title".to_owned(),
+        ),
+        Err(DefinitionError::InvalidParent(detail))
+            if detail == "A run cannot be its own parent."
+    ));
 }
 
 #[test]

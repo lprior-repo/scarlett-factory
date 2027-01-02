@@ -5226,6 +5226,7 @@ dependencies = [
  "dioxus",
  "dioxus-ssr",
  "dioxus-web",
+ "form_urlencoded",
  "futures",
  "gloo-net",
  "gloo-timers",

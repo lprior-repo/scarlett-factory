@@ -19,7 +19,9 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
         include_str!("../../../../../migrations/0350-stored-mcp-prompt-isolation.sql"),
         include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
         include_str!("../../../../../migrations/0440-agent-run-tools-scope.sql"),
+        include_str!("../../../../../migrations/0450-fabro-auth-sessions.sql"),
         include_str!("../../../../../migrations/0455-remote-sandboxes.sql"),
+        include_str!("../../../../../migrations/0472-run-configuration-revisions.sql"),
         include_str!("../../../../../migrations/0479-remote-sandbox-provisioning.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&mut **transaction).await?;

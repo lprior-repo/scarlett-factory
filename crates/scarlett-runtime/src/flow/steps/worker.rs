@@ -13,6 +13,7 @@ use super::publish::Publish;
 use super::remote::RemoteLauncher;
 use super::sandbox::{Judge, Process};
 use super::{Job, Noop, Repeat, Signals, StepInput, StepKind, failure, queue, repeat, results};
+use crate::api_runs::run_settings::{RunSettingsError, resolve};
 use crate::flow::owner::ENGINE_VERSION;
 use crate::flow::store::{steps, types::StepClaim};
 
@@ -134,7 +135,12 @@ impl Worker {
             () = expire(deadline) => Err(Ok(false)),
         };
         let outcome = match stopped {
-            Ok(outcome) => outcome,
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(error)) => {
+                signals.kill.cancel();
+                let _ = tokio::time::timeout(Duration::from_secs(2), &mut work).await;
+                return Err(error);
+            }
             Err(result) => {
                 signals.kill.cancel();
                 let _ = tokio::time::timeout(Duration::from_secs(2), &mut work).await;
@@ -186,15 +192,21 @@ impl Worker {
         }
     }
 
-    async fn execute(&self, claim: &StepClaim, requested_queue: &str, signals: Signals) -> Outcome {
-        let Ok(job) = serde_json::from_str::<Job>(&claim.body) else {
-            return failure("invalid_job");
+    async fn execute(
+        &self,
+        claim: &StepClaim,
+        requested_queue: &str,
+        signals: Signals,
+    ) -> Result<Outcome, sqlx::Error> {
+        let job = match serde_json::from_str::<Job>(&claim.body) {
+            Ok(job) => job,
+            Err(_) => return Ok(failure("invalid_job")),
         };
         if queue(&job.kind) != requested_queue || repeat(&job.kind).ok() != Some(claim.repeat) {
-            return failure("invalid_job");
+            return Ok(failure("invalid_job"));
         }
         if claim.claim_no > 1 && claim.repeat == Repeat::Never {
-            return failure("uncertain");
+            return Ok(failure("uncertain"));
         }
         let input = StepInput {
             key: claim.key,
@@ -205,9 +217,20 @@ impl Worker {
         assert!(input.key == claim.key);
         assert!(CLAIM_MS > 0);
         assert!(RENEW > Duration::ZERO);
-        match input.job.kind.as_str() {
+        let outcome = match input.job.kind.as_str() {
             Noop::NAME => Noop.run(input, signals).await,
-            Process::NAME => Process::new(self.remote.clone()).run(input, signals).await,
+            Process::NAME => match resolve(&self.pool, claim.key.run_id).await {
+                Ok(settings) => match settings.environment_variables() {
+                    Ok(environment) => {
+                        Process::new(self.remote.clone())
+                            .run_with_environment(input, signals, &environment)
+                            .await
+                    }
+                    Err(_) => failure("run_configuration_missing"),
+                },
+                Err(RunSettingsError::Database(error)) => return Err(error),
+                Err(_) => failure("run_configuration_missing"),
+            },
             Judge::NAME => match &self.judge {
                 Some(step) => step.run(input, signals).await,
                 None => failure("missing_capability"),
@@ -221,6 +244,7 @@ impl Worker {
                 None => failure("missing_capability"),
             },
             _ => failure("unknown_step"),
-        }
+        };
+        Ok(outcome)
     }
 }

@@ -9,12 +9,11 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::results;
-use super::sandbox::text;
+use super::sandbox::{PROCESS_DEADLINE, text};
 
 pub const MAX_ENVIRONMENT_VARIABLES: usize = 256;
 pub const MAX_ENVIRONMENT_BYTES: usize = 64 * 1024;
 pub const MAX_ENVIRONMENT_NAME_BYTES: usize = 255;
-pub const PROCESS_DEADLINE: Duration = Duration::from_secs(900);
 
 pub struct RemoteCommand {
     pub run_id: Uuid,
@@ -70,58 +69,80 @@ pub trait RemoteLauncher: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<RemoteOutcome, RemoteFailure>> + Send + 'a>>;
 }
 
+pub fn environment(
+    config: &Value,
+    pinned: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, &'static str> {
+    let mut variables = BTreeMap::new();
+    let mut bytes = 0_usize;
+    if let Some(environment) = config.get("env") {
+        for (name, value) in environment.as_object().ok_or("process_config")? {
+            insert(&mut variables, &mut bytes, name, text(value)?)?;
+        }
+    }
+    for (name, value) in pinned {
+        insert(&mut variables, &mut bytes, name, value)?;
+    }
+    Ok(variables)
+}
+
+fn insert(
+    variables: &mut BTreeMap<String, String>,
+    bytes: &mut usize,
+    name: &str,
+    value: &str,
+) -> Result<(), &'static str> {
+    const OVERHEAD: usize = b"=\0".len();
+    if !valid_name(name) || value.contains('\0') {
+        return Err("process_config");
+    }
+    let length = name
+        .len()
+        .saturating_add(value.len())
+        .saturating_add(OVERHEAD);
+    let previous = variables
+        .get(name)
+        .map(|old| {
+            name.len()
+                .saturating_add(old.len())
+                .saturating_add(OVERHEAD)
+        })
+        .unwrap_or(0);
+    let next = (*bytes).saturating_sub(previous).saturating_add(length);
+    if (!variables.contains_key(name) && variables.len() >= MAX_ENVIRONMENT_VARIABLES)
+        || next > MAX_ENVIRONMENT_BYTES
+    {
+        return Err("process_config");
+    }
+    variables.insert(name.to_owned(), value.to_owned());
+    *bytes = next;
+    Ok(())
+}
+
 fn valid_name(name: &str) -> bool {
     let mut bytes = name.bytes();
-    let Some(first) = bytes.next() else {
-        return false;
-    };
-    if name.len() > MAX_ENVIRONMENT_NAME_BYTES
-        || !(first.is_ascii_alphabetic() || first == b'_')
-        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
-        return false;
-    }
-    !matches!(
-        name,
-        "PATH"
-            | "HOME"
-            | "TMPDIR"
-            | "IFS"
-            | "ENV"
-            | "BASH_ENV"
-            | "SHELLOPTS"
-            | "BASHOPTS"
-            | "RUSTDOC"
-    ) && !name.starts_with("LD_")
+    let valid = matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    valid
+        && name.len() <= MAX_ENVIRONMENT_NAME_BYTES
+        && !matches!(
+            name,
+            "PATH"
+                | "HOME"
+                | "TMPDIR"
+                | "LD_PRELOAD"
+                | "LD_LIBRARY_PATH"
+                | "BASH_ENV"
+                | "ENV"
+                | "SHELLOPTS"
+                | "BASHOPTS"
+                | "IFS"
+                | "RUSTDOC"
+        )
+        && !name.starts_with("LD_")
         && !name.starts_with("CARGO")
         && !name.starts_with("RUSTC")
         && !name.starts_with("RUSTUP_")
-}
-
-pub fn environment(config: &Value) -> Result<BTreeMap<String, String>, &'static str> {
-    let mut environment = BTreeMap::new();
-    let Some(value) = config.get("env") else {
-        return Ok(environment);
-    };
-    let entries = value.as_object().ok_or("process_environment")?;
-    if entries.len() > MAX_ENVIRONMENT_VARIABLES {
-        return Err("process_environment");
-    }
-    let mut bytes = 0usize;
-    for (name, value) in entries {
-        if !valid_name(name) {
-            return Err("process_environment");
-        }
-        let value = text(value).map_err(|_| "process_environment")?;
-        bytes = bytes
-            .checked_add(name.len() + value.len() + 2)
-            .ok_or("process_environment")?;
-        if bytes > MAX_ENVIRONMENT_BYTES {
-            return Err("process_environment");
-        }
-        environment.insert(name.clone(), value.to_owned());
-    }
-    Ok(environment)
 }
 
 fn invocation(config: &Value) -> Result<(String, Vec<String>), &'static str> {
@@ -171,14 +192,18 @@ fn cwd(config: &Value) -> Result<Option<String>, &'static str> {
     Ok(Some(cwd.to_owned()))
 }
 
-pub fn command(run_id: Uuid, config: &Value) -> Result<RemoteCommand, &'static str> {
+pub fn command(
+    run_id: Uuid,
+    config: &Value,
+    pinned: &BTreeMap<String, String>,
+) -> Result<RemoteCommand, &'static str> {
     let (program, args) = invocation(config)?;
     Ok(RemoteCommand {
         run_id,
         program,
         args,
         cwd: cwd(config)?,
-        environment: environment(config)?,
+        environment: environment(config, pinned)?,
         deadline: PROCESS_DEADLINE,
         output_limit: MAX_PAYLOAD_BYTES,
         cancel: CancellationToken::new(),
@@ -221,7 +246,10 @@ mod tests {
             json!({"command": "echo", "cwd": "/etc"}),
             json!({"command": "echo", "cwd": "../outside"}),
         ] {
-            assert!(command(Uuid::nil(), &config).is_err(), "{config}");
+            assert!(
+                command(Uuid::nil(), &config, &BTreeMap::new()).is_err(),
+                "{config}"
+            );
         }
     }
 
@@ -230,6 +258,7 @@ mod tests {
         let command = command(
             Uuid::nil(),
             &json!({"command": "echo", "env": {"MY_VAR": "a b", "_OTHER": "x"}}),
+            &BTreeMap::new(),
         )
         .unwrap();
         assert_eq!(
@@ -248,7 +277,7 @@ mod tests {
             json!({"command": "echo", "env": {"CARGO_HOME": "x"}}),
             json!({"command": "echo", "env": {"A": "x\0y"}}),
         ] {
-            assert!(environment(&config).is_err(), "{config}");
+            assert!(environment(&config, &BTreeMap::new()).is_err(), "{config}");
         }
     }
 
@@ -257,18 +286,54 @@ mod tests {
         let too_many = serde_json::Map::from_iter(
             (0..=MAX_ENVIRONMENT_VARIABLES).map(|index| (format!("V{index}"), json!("x"))),
         );
-        assert!(environment(&json!({"env": too_many})).is_err());
-        assert!(environment(&json!({"env": {"A": "x".repeat(MAX_ENVIRONMENT_BYTES)}})).is_err());
+        assert!(environment(&json!({"env": too_many}), &BTreeMap::new()).is_err());
+        assert!(
+            environment(
+                &json!({"env": {"A": "x".repeat(MAX_ENVIRONMENT_BYTES)}}),
+                &BTreeMap::new()
+            )
+            .is_err()
+        );
         let long_name = "A".repeat(MAX_ENVIRONMENT_NAME_BYTES + 1);
         let mut entries = serde_json::Map::new();
         entries.insert(long_name, json!("x"));
-        assert!(environment(&json!({"env": entries})).is_err());
+        assert!(environment(&json!({"env": entries}), &BTreeMap::new()).is_err());
         let accepted = command(
             Uuid::nil(),
             &json!({"command": "echo", "env": {"A": "x".repeat(1024)}}),
+            &BTreeMap::new(),
         )
         .unwrap();
         assert_eq!(accepted.environment.len(), 1);
+    }
+
+    #[test]
+    fn pinned_environment_overrides_job_values_without_argv() {
+        let pinned = BTreeMap::from([
+            ("MY_VAR".to_owned(), "pinned".to_owned()),
+            ("PINNED_ONLY".to_owned(), "secret".to_owned()),
+        ]);
+        let command = command(
+            Uuid::nil(),
+            &json!({"command": "echo", "env": {"MY_VAR": "job", "JOB_ONLY": "visible"}}),
+            &pinned,
+        )
+        .unwrap();
+        assert_eq!(
+            command.environment.get("MY_VAR").map(String::as_str),
+            Some("pinned")
+        );
+        assert_eq!(
+            command.environment.get("PINNED_ONLY").map(String::as_str),
+            Some("secret")
+        );
+        assert_eq!(
+            command.environment.get("JOB_ONLY").map(String::as_str),
+            Some("visible")
+        );
+        assert!(!command.args.iter().any(|arg| arg.contains("PINNED_ONLY")));
+        let forbidden = BTreeMap::from([("PATH".to_owned(), "/host".to_owned())]);
+        assert!(environment(&json!({"command": "echo"}), &forbidden).is_err());
     }
 
     #[test]

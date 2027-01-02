@@ -6,5 +6,6 @@ mod manage;
 mod paging;
 mod plans;
 mod scoping;
+mod settings;
 mod support;
 mod timing;

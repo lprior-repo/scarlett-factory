@@ -32,7 +32,6 @@ mod nav;
 mod new_session;
 mod operations;
 mod overview;
-mod parity;
 mod pages;
 mod routes;
 mod rule_decisions;

@@ -1,6 +1,7 @@
 use rig_reqwest::reqwest;
 mod catalog_environment;
 mod gitlab_group_review;
+mod gitlab_pacing;
 mod connection_metadata;
 mod request_view;
 mod health_mode;

@@ -66,6 +66,27 @@ pub(crate) enum Route {
     Activity { project_id: String },
     #[route("/factories/:project_id/attention")]
     Attention { project_id: String },
+    #[route("/factories/:project_id/integrations")]
+    Integrations { project_id: String },
+    #[route("/factories/:project_id/mcps")]
+    McpServers { project_id: String },
+    #[route("/factories/:project_id/mcps/:server_id?:tool&:task&:event&:status&:surface&:client")]
+    McpServer {
+        project_id: String,
+        server_id: String,
+        tool: Option<String>,
+        task: Option<String>,
+        event: Option<String>,
+        status: Option<String>,
+        surface: Option<String>,
+        client: Option<String>,
+    },
+    #[route("/factories/:project_id/processors")]
+    Processors { project_id: String },
+    #[route("/factories/:project_id/processors/:processor_id")]
+    Processor { project_id: String, processor_id: String },
+    #[route("/factories/:project_id/tools?:tool")]
+    Tools { project_id: String, tool: Option<String> },
     #[route("/factories/:project_id/audit")]
     Audit { project_id: String },
     #[route("/factories/:project_id/boards/:board_id?:item")]
@@ -317,9 +338,15 @@ pub(crate) enum Route {
     #[route("/factories/:project_id/automations/:id")]
     AutomationDetail { project_id: String, id: String },
     #[route("/factories/:project_id/schedules/:schedule_id")]
-    ScheduleDetail { project_id: String, schedule_id: String },
+    ScheduleDetail {
+        project_id: String,
+        schedule_id: String,
+    },
     #[route("/factories/:project_id/workflows/:workflow_id/schedules")]
-    WorkflowSchedules { project_id: String, workflow_id: String },
+    WorkflowSchedules {
+        project_id: String,
+        workflow_id: String,
+    },
     #[route("/factories/:project_id/scorers?:q&:source&:sort&:dir")]
     ScorersList {
         project_id: String,
@@ -457,6 +484,37 @@ pub(crate) enum Route {
         thread_id: String,
         sessionId: Option<String>,
     },
+    #[route("/agent-builder")]
+    S19BuilderRoot {},
+    #[route("/agent-builder/agents")]
+    S19Agents {},
+    #[route("/agent-builder/agents/create")]
+    S19CreateAgent {},
+    #[route("/agent-builder/agents/:id/edit")]
+    S19EditAgent { id: String },
+    #[route("/agent-builder/agents/:id/view")]
+    S19ViewAgent { id: String },
+    #[route("/agent-builder/skills")]
+    S19Skills {},
+    #[route("/agent-builder/skills/create")]
+    S19CreateSkill {},
+    #[route("/agent-builder/skills/:id/edit")]
+    S19EditSkill { id: String },
+    #[route("/agent-builder/skills/:id/view")]
+    S19ViewSkill { id: String },
+    #[route("/agent-builder/favorite")]
+    S19Favorites {},
+    #[route("/agent-builder/library")]
+    S19Library {},
+    #[route("/agent-builder/infrastructure")]
+    S19Infrastructure {},
+    #[route("/templates")]
+    S19Templates {},
+    #[route("/templates/:templateSlug")]
+    S19Template {
+        #[allow(non_snake_case)]
+        templateSlug: String,
+    },
     #[layout(!AppShell)]
     #[route("/install")]
     Install {},
@@ -537,15 +595,17 @@ pub(crate) enum Route {
         run_id: WorkflowSegment,
         mode: Option<String>,
     },
-    #[route("/workflows/:workflow_id/runs/:run_id/terminal")]
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal?:project")]
     RunTerminal {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
+        project: Option<String>,
     },
-    #[route("/workflows/:workflow_id/runs/:run_id/terminal/full")]
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal/full?:project")]
     RunTerminalFull {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
+        project: Option<String>,
     },
     #[route("/factories/:project_id/workspaces?:file")]
     RunWorkspaces {
@@ -809,6 +869,44 @@ mod tests {
             Route::WorkspaceSession { sessionId, .. } if sessionId.as_deref() == Some("session-1")
         ));
         assert_eq!(route("/stored-agents"), Route::StoredAgents {});
+        assert_eq!(route("/agent-builder"), Route::S19BuilderRoot {});
+        assert_eq!(route("/agent-builder/agents"), Route::S19Agents {});
+        assert_eq!(
+            route("/agent-builder/agents/create"),
+            Route::S19CreateAgent {}
+        );
+        assert!(matches!(
+            route("/agent-builder/agents/a%201/edit"),
+            Route::S19EditAgent { id } if id == "a 1"
+        ));
+        assert!(matches!(
+            route("/agent-builder/agents/a1/view"),
+            Route::S19ViewAgent { id } if id == "a1"
+        ));
+        assert_eq!(route("/agent-builder/skills"), Route::S19Skills {});
+        assert_eq!(
+            route("/agent-builder/skills/create"),
+            Route::S19CreateSkill {}
+        );
+        assert!(matches!(
+            route("/agent-builder/skills/s1/edit"),
+            Route::S19EditSkill { id } if id == "s1"
+        ));
+        assert!(matches!(
+            route("/agent-builder/skills/s1/view"),
+            Route::S19ViewSkill { id } if id == "s1"
+        ));
+        assert_eq!(route("/agent-builder/favorite"), Route::S19Favorites {});
+        assert_eq!(route("/agent-builder/library"), Route::S19Library {});
+        assert_eq!(
+            route("/agent-builder/infrastructure"),
+            Route::S19Infrastructure {}
+        );
+        assert_eq!(route("/templates"), Route::S19Templates {});
+        assert!(matches!(
+            route("/templates/weather-agent"),
+            Route::S19Template { templateSlug } if templateSlug == "weather-agent"
+        ));
         assert!(matches!(
             route("/factories/f1/scorers?q=tone&source=stored&sort=name&dir=asc"),
             Route::ScorersList { project_id, q, source, sort, dir }
@@ -850,6 +948,22 @@ mod tests {
             route("/factories/f1/fleet"),
             Route::Fleet { project_id } if project_id == "f1"
         ));
+        assert!(matches!(
+            route("/factories/f1/tools?tool=weather"),
+            Route::Tools { project_id, tool: Some(tool) } if project_id == "f1" && tool == "weather"
+        ));
+        assert!(matches!(
+            route("/factories/f1/processors/agents-md-injector"),
+            Route::Processor { project_id, processor_id } if project_id == "f1" && processor_id == "agents-md-injector"
+        ));
+        assert!(matches!(
+            route("/factories/f1/mcps/server?tool=weather&status=failed&surface=tool&client=editor&task=key&event=changed"),
+            Route::McpServer { project_id, server_id, tool: Some(tool), task: Some(task), event: Some(event), status: Some(status), surface: Some(surface), client: Some(client) }
+                if project_id == "f1" && server_id == "server" && tool == "weather" && task == "key" && event == "changed" && status == "failed" && surface == "tool" && client == "editor"
+        ));
+        assert!(matches!(route("/factories/f1/mcps"), Route::McpServers { .. }));
+        assert!(matches!(route("/factories/f1/processors"), Route::Processors { .. }));
+        assert!(matches!(route("/factories/f1/integrations"), Route::Integrations { .. }));
         assert!(matches!(
             route("/factories/f1/boards/ops/moves?into=build"),
             Route::BoardMoves { board_id, into: Some(into), .. } if board_id == "ops" && into == "build"
@@ -1072,12 +1186,16 @@ mod tests {
     fn full_terminal_route_parses_without_becoming_the_normal_terminal() {
         assert!(matches!(
             route("/workflows/wf/runs/run/terminal/full"),
-            Route::RunTerminalFull { workflow_id, run_id }
+            Route::RunTerminalFull { workflow_id, run_id, project: None }
                 if workflow_id.as_str() == "wf" && run_id.as_str() == "run"
         ));
         assert!(matches!(
             route("/workflows/wf/runs/run/terminal"),
-            Route::RunTerminal { .. }
+            Route::RunTerminal { project: None, .. }
+        ));
+        assert!(matches!(
+            route("/workflows/wf/runs/run/terminal/full?project=project-one"),
+            Route::RunTerminalFull { project: Some(project), .. } if project == "project-one"
         ));
     }
 
