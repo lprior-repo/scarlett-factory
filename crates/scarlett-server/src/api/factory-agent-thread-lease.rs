@@ -322,6 +322,36 @@ pub(crate) async fn request_abort(
     expected_run_id: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
     let scope = thread_scope(pool, thread_id).await?;
+    request_abort_in_scope(pool, scope, agent_id, resource_id, thread_id, expected_run_id).await
+}
+
+pub(crate) async fn request_abort_scoped(
+    pool: &PgPool,
+    scope: (&str, Uuid),
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+    expected_run_id: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    request_abort_in_scope(
+        pool,
+        OwnedScope::new(Some(scope.0), Some(scope.1)),
+        agent_id,
+        resource_id,
+        thread_id,
+        expected_run_id,
+    )
+    .await
+}
+
+async fn request_abort_in_scope(
+    pool: &PgPool,
+    scope: OwnedScope,
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+    expected_run_id: Option<&str>,
+) -> Result<bool, sqlx::Error> {
     let changed = sqlx::query(
         r#"UPDATE public.scarlett_agent_thread_leases SET abort_requested=true
            WHERE agent_id=$1 AND resource_id=$2 AND thread_id=$3
@@ -657,7 +687,7 @@ pub(crate) fn tracked_fence(lease: &ThreadLease) -> Option<i64> {
 }
 #[cfg(test)]
 mod tests {
-    use super::{LeaseError, acquire, acquire_scoped, request_abort};
+    use super::{LeaseError, acquire, acquire_scoped, request_abort, request_abort_scoped};
     use replay_db_rs::{ReplayDb, ToolPaths};
     use sqlx::PgPool;
     use std::error::Error;
@@ -765,6 +795,67 @@ mod tests {
         .fetch_one(&pool)
         .await?;
         assert_eq!(count, 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn scoped_abort_does_not_need_or_fall_back_to_a_thread_row() -> TestResult {
+        let (_db, pool) = fixture().await?;
+        let first_project = Uuid::new_v4();
+        let second_project = Uuid::new_v4();
+        let _first = acquire_scoped(
+            &pool,
+            Some((ORG, first_project)),
+            AGENT,
+            Some("local"),
+            "scoped-abort-shared",
+            "scoped-abort-first",
+        )
+        .await
+        .map_err(|_| "first scoped lease acquisition failed")?;
+        let _second = acquire_scoped(
+            &pool,
+            Some((ORG, second_project)),
+            AGENT,
+            Some("local"),
+            "scoped-abort-shared",
+            "scoped-abort-second",
+        )
+        .await
+        .map_err(|_| "second scoped lease acquisition failed")?;
+        let flagged = request_abort_scoped(
+            &pool,
+            (ORG, first_project),
+            AGENT,
+            Some("local"),
+            "scoped-abort-shared",
+            Some("scoped-abort-first"),
+        )
+        .await?;
+        assert!(flagged);
+        let rows: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT run_id, abort_requested FROM public.scarlett_agent_thread_leases \
+             WHERE thread_id='scoped-abort-shared' ORDER BY run_id",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(
+            rows,
+            vec![
+                ("scoped-abort-first".to_owned(), true),
+                ("scoped-abort-second".to_owned(), false),
+            ]
+        );
+        let foreign = request_abort_scoped(
+            &pool,
+            (OTHER_ORG, first_project),
+            AGENT,
+            Some("local"),
+            "scoped-abort-shared",
+            Some("scoped-abort-first"),
+        )
+        .await?;
+        assert!(!foreign);
         Ok(())
     }
 

@@ -69,8 +69,61 @@ pub(super) use super::super::{lifecycle::ensure_thread, test_support::storage_at
 use super::{
     Address, RUN_CARGO_TEST, ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter,
     TurnReadinessError, TurnRuntime, TurnStartError, TurnTerminal, attach_persisted_error,
-    cargo_schema, locked_packages, readiness_error, require_same_authorization, turn_session_id,
+    cargo_schema, dispatch_lease_scope, locked_packages, readiness_error,
+    require_same_authorization, turn_session_id,
 };
+
+#[tokio::test]
+async fn dispatched_lease_scope_requires_the_authenticated_project_mapping()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&database.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    let project_id = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1, 'local', 'local', 'Dispatch scope', now(), now())",
+    )
+    .bind(project_id)
+    .execute(&storage.pool)
+    .await?;
+    let run = |project: &str, org: &str| {
+        scarlett_runtime::pg::factory_open_runs::FactoryOpenRun {
+            kickoff_id: "dispatch-scope-run".to_owned(),
+            binding_id: "dispatch-scope-binding".to_owned(),
+            role: "work".to_owned(),
+            started_by: "local".to_owned(),
+            org_id: org.to_owned(),
+            factory_project_id: project.to_owned(),
+            work_item_id: "dispatch-scope-card".to_owned(),
+            work_item_name: None,
+            session_id: "dispatch-scope-session".to_owned(),
+            thread_id: "dispatch-scope-thread".to_owned(),
+            branch: "main".to_owned(),
+            owner_id: None,
+            heartbeat_at: None,
+            started_at: None,
+        }
+    };
+    assert_eq!(
+        dispatch_lease_scope(&storage.pool, None).await?,
+        None
+    );
+    let mapped = run(&project_id.to_string(), "local");
+    assert_eq!(
+        dispatch_lease_scope(&storage.pool, Some(&mapped)).await?,
+        Some(("local".to_owned(), project_id))
+    );
+    for ambiguous in [run("not-a-project-uuid", "local"), run(&project_id.to_string(), "other")] {
+        assert!(matches!(
+            dispatch_lease_scope(&storage.pool, Some(&ambiguous)).await,
+            Err(TurnStartError::Failed(message))
+                if message == "dispatched project scope is unavailable"
+        ));
+    }
+    Ok(())
+}
 
 #[path = "factory-controller-turn-restart-tests.rs"]
 mod restart;

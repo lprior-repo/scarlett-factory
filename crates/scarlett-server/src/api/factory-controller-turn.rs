@@ -85,6 +85,28 @@ struct Dispatch<'a> {
     meter: Arc<Mutex<TurnMeter>>,
 }
 
+async fn dispatch_lease_scope(
+    pool: &sqlx::PgPool,
+    run: Option<&scarlett_runtime::pg::factory_open_runs::FactoryOpenRun>,
+) -> Result<Option<(String, uuid::Uuid)>, TurnStartError> {
+    let Some(run) = run else {
+        return Ok(None);
+    };
+    let project = sqlx::query_as::<_, (uuid::Uuid,)>(
+        "SELECT id FROM public.factory_projects WHERE id::text=$1 AND org_id=$2",
+    )
+    .bind(&run.factory_project_id)
+    .bind(&run.org_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((project_id,)) = project else {
+        return Err(TurnStartError::Failed(
+            "dispatched project scope is unavailable".to_owned(),
+        ));
+    };
+    Ok(Some((run.org_id.clone(), project_id)))
+}
+
 #[derive(Clone, Debug)]
 pub(in crate::units) struct FleetDispatchPlan {
     lane: FleetLaneConfig,
@@ -1960,6 +1982,11 @@ impl TurnRuntime {
             return Err(TurnStartError::ThreadReserved);
         }
         let interactive = dispatch.is_none();
+        let lease_scope = dispatch_lease_scope(
+            &self.pool,
+            dispatch.as_ref().map(|job| job.run),
+        )
+        .await?;
         let fleet_route = dispatch
             .as_ref()
             .and_then(|job| job.fleet_plan.as_ref())
@@ -2667,14 +2694,11 @@ impl TurnRuntime {
             )
         }
         .map_err(|error| TurnStartError::Conflict(format!("thread run rejected: {error:?}")))?;
-        let lease_scope = dispatch.as_ref().and_then(|job| {
-            uuid::Uuid::parse_str(&job.run.factory_project_id)
-                .ok()
-                .map(|project_id| (job.run.org_id.as_str(), project_id))
-        });
         let thread_lease = match runs::lease::acquire_scoped(
             &self.pool,
-            lease_scope,
+            lease_scope
+                .as_ref()
+                .map(|(org_id, project_id)| (org_id.as_str(), *project_id)),
             "code",
             Some(&resource),
             &thread,
