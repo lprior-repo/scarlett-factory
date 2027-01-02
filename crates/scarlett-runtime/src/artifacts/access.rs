@@ -406,9 +406,12 @@ impl super::ArtifactStore {
                 && self.holds_grant(scope, digest).unwrap_or(false)
         });
         let mut artifacts = Vec::with_capacity(digests.len() + remote_objects.len());
-        for digest in digests {
-            if let Some(bytes) = self.stored_bytes(&digest)? {
-                artifacts.push(ScopedArtifact { digest, bytes });
+        for digest in &digests {
+            if let Some(bytes) = self.stored_bytes(digest)? {
+                artifacts.push(ScopedArtifact {
+                    digest: digest.clone(),
+                    bytes,
+                });
             }
         }
         for object in remote_objects {
