@@ -31,7 +31,9 @@ pub(super) async fn handle(mut request: Request, next: Next) -> Response {
     }
     let is_options = request.method() == Method::OPTIONS;
     let headers = request.headers().clone();
-    let mut response = if !is_options
+    let mut response = if let Some(refusal) = super::fabro::terminal::foreign_origin(&request) {
+        refusal
+    } else if !is_options
         && !is_public_route(request.method(), request.uri().path())
         && !super::factory_request_gate::local_request(&request)
         && !native_flow_read
