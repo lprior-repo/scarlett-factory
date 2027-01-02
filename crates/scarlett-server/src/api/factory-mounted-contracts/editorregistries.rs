@@ -126,7 +126,6 @@ async fn editor_registry_operations_validate_present_malformed_fields() -> TestR
             "issues":[{"field":"limit", "message":"Too small: expected number to be >=1"}]
         })
     );
-
     let (status, preview) = send(
         &router,
         Method::GET,

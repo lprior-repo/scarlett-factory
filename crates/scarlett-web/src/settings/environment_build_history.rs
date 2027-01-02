@@ -5,6 +5,7 @@ use serde::Deserialize;
 use crate::{
     api::{self, ApiError},
     shell::ErrorNotice,
+    view::{LogBuffer, LogView},
 };
 
 const NO_BUILDS: &str = "no_builds";
@@ -182,7 +183,7 @@ fn BuildDetail(project_id: String, build_id: String) -> Element {
 #[component]
 fn BuildDetails(entry: EnvironmentBuild) -> Element {
     let build = entry;
-    let logs_text = build.logs.as_ref().map(|lines| lines.join("\n"));
+    let logs = build.logs;
     let template = build.template_id.as_deref().unwrap_or("Unavailable");
     let started = build.started_at.as_deref().unwrap_or("Unavailable");
     let finished = build.finished_at.as_deref().unwrap_or("Unavailable");
@@ -204,11 +205,22 @@ fn BuildDetails(entry: EnvironmentBuild) -> Element {
             if let Some(error) = build.error.as_deref() {
                 p { class: "error", role: "alert", "{error}" }
             }
-            match logs_text {
-                Some(text) if text.is_empty() => rsx! { p { class: "muted", "No logs." } },
-                Some(text) => rsx! { pre { class: "build-history-logs", "{text}" } },
+            match logs {
+                Some(lines) if lines.is_empty() => rsx! { p { class: "muted", "No logs." } },
+                Some(lines) => rsx! { BuildLogs { lines } },
                 None => rsx! { p { class: "muted", "Logs unavailable." } },
             }
         }
     }
+}
+
+const MAX_LOG_LINES: usize = 200_000;
+
+#[component]
+fn BuildLogs(lines: Vec<String>) -> Element {
+    let buffer = use_memo(use_reactive!(|lines| LogBuffer::from_lines(
+        lines,
+        MAX_LOG_LINES
+    )));
+    rsx! { LogView { buffer, label: "Build logs" } }
 }

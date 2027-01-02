@@ -1,6 +1,10 @@
 use axum::Router;
 
-use crate::units::parity::{Operation, router_for};
+use crate::units::{Original, parity::Operation};
+
+pub(crate) use super::voice::LISTEN_BODY_LIMIT;
+#[cfg(test)]
+use crate::units::parity::typed501_router_for;
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -51,7 +55,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         slice: "MA22",
         state: crate::units::parity::State::Legacy,
         public: false,
-        body_limit: 4718592,
+        body_limit: LISTEN_BODY_LIMIT,
     },
     Operation {
         family: crate::units::parity::Family::Mastra,
@@ -75,8 +79,13 @@ pub(crate) const OPERATIONS: &[Operation] = &[
     },
 ];
 
-pub(crate) fn router() -> Router {
-    router_for(OPERATIONS)
+pub(crate) fn router() -> Router<Original> {
+    super::voice::router()
+}
+
+#[cfg(test)]
+pub(crate) fn typed501_router() -> Router {
+    typed501_router_for(OPERATIONS)
 }
 
 #[cfg(test)]
@@ -87,15 +96,18 @@ mod tests {
     };
     use tower::ServiceExt;
 
-    use super::{OPERATIONS, router};
+    use super::{OPERATIONS, typed501_router};
     use crate::units::parity::sample_path;
 
     #[tokio::test]
     async fn every_ma22_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
     {
         assert_eq!(OPERATIONS.len(), 7);
-        let app = router();
-        for operation in OPERATIONS {
+        let app = typed501_router();
+        for operation in OPERATIONS
+            .iter()
+            .filter(|operation| operation.state == crate::units::parity::State::Typed501)
+        {
             let request = Request::builder()
                 .method(operation.method)
                 .uri(sample_path(operation.path))

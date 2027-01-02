@@ -183,6 +183,7 @@ impl DirectGitLab {
         }
         let payload = serde_json::to_vec(payload)
             .map_err(|_| "GitLab review note payload could not be encoded".to_owned())?;
+        let mut permit = crate::gitlab_pacing::acquire(&self.endpoint_host).await?;
         let response = self
             .client
             .request(
@@ -201,6 +202,13 @@ impl DirectGitLab {
             .await
             .map_err(|error| fetch_message(&error, "fetch failed").to_owned())?;
         let status = response.status();
+        permit.observe(
+            status.as_u16(),
+            response
+                .headers()
+                .get(header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()),
+        );
         let mut response = response;
         let bytes = match bounded_body(&mut response).await {
             Ok(bytes) => bytes,

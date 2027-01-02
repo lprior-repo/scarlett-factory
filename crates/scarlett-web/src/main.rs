@@ -14,7 +14,6 @@ mod card_timeline;
 mod command_palette;
 mod create_board;
 mod daily;
-mod datasets;
 mod dates;
 mod factory_switcher;
 mod features;
@@ -33,10 +32,10 @@ mod nav;
 mod new_session;
 mod operations;
 mod overview;
-mod parity;
 mod pages;
 mod routes;
 mod rule_decisions;
+mod s3;
 mod schedules;
 mod sessions;
 mod settings;
@@ -45,6 +44,7 @@ pub(crate) use shell::ErrorNotice;
 mod shell;
 mod stored_agents;
 mod ui;
+mod view;
 mod workflow_runs;
 
 fn main() {

@@ -541,11 +541,14 @@ pub(in crate::units) async fn skills_sh_search_with_limit(
         }
     }
     if search.trim().encode_utf16().count() < 2 {
-        return native_json(
-            StatusCode::OK,
-            json!({"query":search,"searchType":"query","skills":[],"count":0}),
-            request.headers(),
-        );
+        let mut data = IndexMap::new();
+        data.insert(js_units("count"), JsValue::Number(0.0));
+        let body = search_body(&search, Vec::new(), &JsValue::Object(data))
+            .map_err(|message| UpstreamError::Failed(js_units(&message)));
+        return match body {
+            Ok(body) => native_raw_json(StatusCode::OK, body, request.headers()),
+            Err(error) => upstream_error(error, &request),
+        };
     }
     let url = format!(
         "{}/api/search?q={}&limit={}",
@@ -849,7 +852,7 @@ fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
     let mut skill = IndexMap::new();
     for (output, input) in [
         ("id", "skillId"),
-        ("name", "name"),
+        ("name", "skillId"),
         ("installs", "installs"),
         ("topSource", "source"),
     ] {

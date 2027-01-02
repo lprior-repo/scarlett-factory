@@ -535,7 +535,18 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
     if action_id_path && !ACTIONS.contains(&action.as_str()) {
         let has_required_run_id = matches!(
             action_segments.get(4).copied(),
-            Some("stream" | "start" | "observe" | "resume")
+            Some(
+                "stream"
+                    | "stream-legacy"
+                    | "start"
+                    | "start-async"
+                    | "observe"
+                    | "observe-stream-legacy"
+                    | "resume"
+                    | "resume-async"
+                    | "resume-no-wait"
+                    | "resume-stream"
+            ) && action_segments.get(4) != Some(&"start-async")
         );
         if has_required_run_id && !query_has_run_id {
             return Some((StatusCode::BAD_REQUEST, invalid_query("runId")));
@@ -734,7 +745,19 @@ pub(crate) async fn handle(
             decode_segment(action).as_str(),
             "workflow-builder" | "merge-template"
         )
-        && matches!(*route, "stream" | "observe" | "start" | "resume")
+        && matches!(
+            *route,
+            "stream"
+                | "stream-legacy"
+                | "start"
+                | "start-async"
+                | "observe"
+                | "observe-stream-legacy"
+                | "resume"
+                | "resume-async"
+                | "resume-no-wait"
+                | "resume-stream"
+        )
     {
         let action = decode_segment(action);
         let route = (*route).to_owned();

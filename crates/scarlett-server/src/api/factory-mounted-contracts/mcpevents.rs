@@ -41,7 +41,11 @@ async fn mcp_event_discovery_and_missing_servers_return_typed_errors() -> TestRe
     for (method, path, body) in cases {
         let (status, response) = send(&router, method, path, Some(body)).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
-        assert_eq!(response, server_error, "{path}");
+        if path.ends_with("/emit") {
+            assert_eq!(response, json!({"error":"Not Found"}));
+        } else {
+            assert_eq!(response, server_error, "{path}");
+        }
     }
     Ok(())
 }

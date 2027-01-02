@@ -311,6 +311,14 @@ pub(super) fn reserve_thread_work(
     )
 }
 
+pub(super) async fn abort_run(
+    storage_instance: usize,
+    agent_id: &str,
+    run_id: &str,
+) -> Result<Option<bool>, ThreadRunError> {
+    handoff::abort_run(storage_instance, agent_id, run_id).await
+}
+
 pub(super) fn resolve_active_thread_run(
     storage_instance: usize,
     agent_id: &str,
@@ -327,7 +335,6 @@ pub(super) fn resolve_active_thread_run(
     )
 }
 
-#[cfg(test)]
 pub(super) fn cancel_queued(
     storage_instance: usize,
     agent_id: &str,
