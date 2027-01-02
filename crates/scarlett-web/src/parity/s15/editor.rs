@@ -378,11 +378,12 @@ fn EditForm(
                     };
                     navigator.replace(destination);
                 },
-                option { value: "", "Latest" }
+                option { value: "", selected: selected_version.is_none(), "Latest" }
                 for version in data.versions.clone() {
                     option {
                         key: "{version.id}",
                         value: "{version.id}",
+                        selected: selected_version.as_deref() == Some(version.id.as_str()),
                         "v{version.version_number}"
                         if active_id.as_deref() == Some(version.id.as_str()) { " Published" }
                         else if latest_id.as_deref() == Some(version.id.as_str()) { " Draft" }
@@ -525,9 +526,14 @@ fn ScorerEditorForm(
                         form.provider = event.value();
                         form.model.clear();
                     },
-                    option { value: "", "Select a provider" }
+                    option { value: "", selected: current.provider.is_empty(), "Select a provider" }
                     for provider in providers.providers {
-                        option { key: "{provider.id}", value: "{provider.id}", "{provider.label}" }
+                        option {
+                            key: "{provider.id}",
+                            value: "{provider.id}",
+                            selected: current.provider == provider.id,
+                            "{provider.label}"
+                        }
                     }
                 }
                 FieldError { field: "provider", errors: errors.clone() }
@@ -538,13 +544,18 @@ fn ScorerEditorForm(
                     aria_invalid: invalid("model", &errors),
                       disabled: readonly || !has_provider,
                       onchange: move |event| form.write().model = event.value(),
-                    option { value: "", "Select a model" }
+                    option { value: "", selected: current.model.is_empty(), "Select a model" }
                     if has_provider {
                         for model in selected_models {
-                            option { key: "{model.name()}", value: "{model.name()}", "{model.name()}" }
+                            option {
+                                key: "{model.name()}",
+                                value: "{model.name()}",
+                                selected: current.model == model.name(),
+                                "{model.name()}"
+                            }
                         }
                     } else if !current.model.is_empty() {
-                        option { value: "{current.model}", "{current.model}" }
+                        option { value: "{current.model}", selected: true, "{current.model}" }
                     }
                 }
                 FieldError { field: "model", errors: errors.clone() }
