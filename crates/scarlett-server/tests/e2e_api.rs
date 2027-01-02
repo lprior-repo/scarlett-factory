@@ -4,6 +4,7 @@ mod e2e_support;
 mod contracts;
 mod isolation;
 mod journeys;
+mod safety;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;

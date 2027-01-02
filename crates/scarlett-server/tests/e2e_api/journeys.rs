@@ -393,7 +393,7 @@ async fn run_blob_and_artifact_content_round_trip() -> anyhow::Result<()> {
         .post(
             &owner,
             "/api/v1/runs",
-            &json!({"version":1,"cwd":"/work","target":{"identifier":"e2e","path":"e2e.fabro"},"workflows":{"e2e.fabro":{"source":"digraph e2e { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }","files":{}}}}),
+            &json!({"version":1,"cwd":"/work","target":{"path":"e2e.fabro"},"workflows":{"e2e.fabro":{"source":"digraph e2e { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }","files":{}}}}),
         )
         .await?;
     anyhow::ensure!(
@@ -737,7 +737,7 @@ async fn budget_stops_a_model_call() -> anyhow::Result<()> {
     let listed = stack.get(&owner, &budgets).await?;
     expect(&listed, 200, "list budgets")?;
     let key = [("idempotency-key", "e2e-budget-1")];
-    let body = json!({"tier":"project","unit":"tokens","period":"day","limitAmount":"1"})
+    let body = json!({"tier":"cheap","unit":"calls","period":"daily","limit":"1"})
         .to_string()
         .into_bytes();
     let created = stack
@@ -790,21 +790,52 @@ async fn budget_stops_a_model_call() -> anyhow::Result<()> {
         "budgets without sign-in",
     )?;
 
+    for (index, tier) in ["mid", "smart"].iter().enumerate() {
+        let extra = stack
+            .send(
+                &owner,
+                "POST",
+                &budgets,
+                Some(
+                    json!({"tier":tier,"unit":"calls","period":"daily","limit":"1"})
+                        .to_string()
+                        .into_bytes(),
+                ),
+                "application/json",
+                &[(
+                    "idempotency-key",
+                    if index == 0 {
+                        "e2e-budget-2"
+                    } else {
+                        "e2e-budget-3"
+                    },
+                )],
+            )
+            .await?;
+        anyhow::ensure!(
+            matches!(extra.status, 200 | 201),
+            "{} {}",
+            extra.status,
+            extra.text
+        );
+    }
     publish_agent(&stack, &owner, "e2e-costly", json!({})).await?;
-    stack
-        .provider()
-        .script([Reply::text("should never be requested")]);
+    stack.provider().script([
+        Reply::text("the one allowed call"),
+        Reply::text("must never be requested"),
+    ]);
+    let ask = json!({"messages":[{"role":"user","content":"spend"}]});
+    let first = stack
+        .post(&owner, "/api/agents/e2e-costly/generate", &ask)
+        .await?;
+    expect(&first, 200, "the call inside the budget")?;
     let before = stack.provider().requests().len();
     let refused = stack
-        .post(
-            &owner,
-            "/api/agents/e2e-costly/generate",
-            &json!({"messages":[{"role":"user","content":"spend"}]}),
-        )
+        .post(&owner, "/api/agents/e2e-costly/generate", &ask)
         .await?;
     anyhow::ensure!(
         matches!(refused.status, 402 | 409 | 429),
-        "a spent budget must stop the call, got {} {}",
+        "a spent calls budget must stop the next call, got {} {}",
         refused.status,
         refused.text
     );
@@ -812,5 +843,43 @@ async fn budget_stops_a_model_call() -> anyhow::Result<()> {
         stack.provider().requests().len() == before,
         "the model was called despite the budget"
     );
+    let shown = stack.get(&owner, &budgets).await?;
+    anyhow::ensure!(
+        shown.json["budgets"].as_array().is_some_and(|rows| rows
+            .iter()
+            .any(|row| row["spent"] != "0" && !row["spent"].is_null())),
+        "budget shows nothing spent after a paid call: {}",
+        shown.text
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn each_agent_call_leaves_exactly_one_cost_entry() -> anyhow::Result<()> {
+    let stack = Stack::start().await?;
+    register_provider(&stack).await?;
+    let owner = Caller::project(stack.project("ledger").await?);
+    publish_agent(&stack, &owner, "e2e-ledger", json!({})).await?;
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM factory_cost_calls")
+            .fetch_one(stack.pool())
+            .await
+    };
+    let start = count().await?;
+    let ask = json!({"messages":[{"role":"user","content":"count me"}]});
+    for step in 1..=3 {
+        stack.provider().script([Reply::text("ok")]);
+        let call = stack
+            .post(&owner, "/api/agents/e2e-ledger/generate", &ask)
+            .await?;
+        expect(&call, 200, "agent call")?;
+        let total = count().await?;
+        anyhow::ensure!(
+            total == start + step,
+            "after call {step} the ledger holds {} new entries, expected {step}",
+            total - start
+        );
+    }
     Ok(())
 }
