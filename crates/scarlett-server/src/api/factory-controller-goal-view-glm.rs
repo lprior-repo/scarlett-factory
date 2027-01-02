@@ -24,7 +24,8 @@ mod mutations;
 
 pub(super) use mutations::handle as handle_mutation;
 pub(in crate::units) use mutations::{
-    delete_goal, set_goal, update_goal, validation_error as validate_goal_body,
+    delete_goal, set_agent_goal, set_goal, update_agent_goal, update_goal,
+    validation_error as validate_goal_body,
 };
 pub(super) async fn handle(
     storage: ProjectReads,

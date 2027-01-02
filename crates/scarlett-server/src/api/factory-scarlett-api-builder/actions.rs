@@ -568,7 +568,7 @@ async fn fail_template_import(
 
 async fn handle_template(
     storage: ProjectReads,
-    request: &Request,
+    query: &str,
     bytes: &[u8],
     id: &str,
     route: &str,
@@ -593,7 +593,7 @@ async fn handle_template(
         );
     }
     if route.starts_with("observe") {
-        let offset = match observe_offset(request, headers) {
+        let offset = match observe_offset(query, headers) {
             Ok(offset) => offset,
             Err(response) => return response,
         };
@@ -682,8 +682,8 @@ async fn handle_template(
     }
 }
 
-fn observe_offset(request: &Request, headers: &HeaderMap) -> Result<usize, Response> {
-    let offset = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+fn observe_offset(query: &str, headers: &HeaderMap) -> Result<usize, Response> {
+    let offset = form_urlencoded::parse(query.as_bytes())
         .filter(|(key, _)| key == "offset")
         .map(|(_, value)| value.into_owned())
         .collect::<Vec<_>>();
@@ -763,7 +763,7 @@ pub(super) async fn handle(
     if action == "merge-template" {
         return handle_template(
             storage,
-            &request,
+            request.uri().query().unwrap_or_default(),
             bytes,
             &id,
             route,
@@ -773,7 +773,7 @@ pub(super) async fn handle(
         .await;
     }
     if route.starts_with("observe") {
-        let offset = match observe_offset(&request, &headers) {
+        let offset = match observe_offset(request.uri().query().unwrap_or_default(), &headers) {
             Ok(offset) => offset,
             Err(response) => return response,
         };

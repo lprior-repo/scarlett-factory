@@ -1,3 +1,4 @@
+use std::future::Future;
 use super::protocol::RpcError;
 use super::{Request, Response, StatusCode, json, native_json};
 use crate::units::ProjectReads;
@@ -37,6 +38,10 @@ pub(in crate::units) enum ScopeError {
 
 impl ScopeError {
     pub(in crate::units) fn rest(self, request: &Request) -> Response {
+        self.rest_headers(request.headers())
+    }
+
+    pub(in crate::units) fn rest_headers(self, headers: &axum::http::HeaderMap) -> Response {
         let (status, body) = match self {
             Self::AuthRequired => (
                 StatusCode::UNAUTHORIZED,
@@ -55,7 +60,7 @@ impl ScopeError {
                 json!({"error":NO_DATABASE}),
             ),
         };
-        native_json(status, body, request.headers())
+        native_json(status, body, headers)
     }
 
     pub(super) fn rpc(self) -> RpcError {
@@ -131,8 +136,11 @@ impl Scope {
         Ok(self)
     }
 
-    pub(in crate::units) async fn of(request: &Request) -> Result<Self, ScopeError> {
-        Self::requested(request)?.verify().await
+    pub(in crate::units) fn of(
+        request: &Request,
+    ) -> Result<impl Future<Output = Result<Self, ScopeError>> + Send, ScopeError> {
+        let scope = Self::requested(request)?;
+        Ok(async move { scope.verify().await })
     }
 
     /// Tools may be invoked without a project, but a project that was named

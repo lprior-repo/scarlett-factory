@@ -15,7 +15,7 @@ use super::error::ApiError;
 
 pub const SESSION_COOKIE: &str = "scarlett_session";
 
-struct ResolveInput {
+pub(crate) struct ResolveInput {
     bearer: Option<String>,
     session: Option<String>,
     malformed_credential: bool,
@@ -23,10 +23,11 @@ struct ResolveInput {
 }
 
 impl ResolveInput {
-    fn extract(request: &Request) -> Self {
+    pub(crate) fn extract(request: &Request) -> Self {
         let view = crate::request_view::RequestView::from(request);
         let local_operator = crate::connection_metadata::local_operator(view);
-        let local_flow = super::super::factory_request_gate::local_request(view);
+        let local_flow = super::super::factory_request_gate::local_request(view)
+            || super::super::factory_request_gate::browser_api_read(request);
         let bearer = bearer_token(request).map(str::to_owned);
         let session = session_token(request).map(str::to_owned);
         let malformed_credential = (request.headers().contains_key(AUTHORIZATION)
@@ -198,7 +199,7 @@ impl ApiPrincipal {
         Self::resolve_input(pool, ResolveInput::extract(request), now)
     }
 
-    async fn resolve_input(
+    pub(crate) async fn resolve_input(
         pool: &PgPool,
         input: ResolveInput,
         now: Timestamp,
@@ -571,7 +572,7 @@ fn run_management_path(method: &Method, path: &str) -> bool {
             match (segments.next(), segments.next(), segments.next()) {
                 (None, None, None) => method == Method::GET,
                 (Some("parent"), None, None) => {
-                    matches!(method, Method::PUT | Method::DELETE)
+                    method == Method::PUT || method == Method::DELETE
                 }
                 (Some("archive" | "unarchive"), None, None) => method == Method::POST,
                 _ => false,

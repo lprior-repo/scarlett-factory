@@ -277,7 +277,7 @@ pub(in crate::units) async fn set_agent_goal(
 ) -> Result<Option<Value>, sqlx::Error> {
     let fields = body.unwrap_or(&Value::Null);
     let mut goal = goal_from_body(body);
-    goal.as_object_mut().map(|goal| goal.remove("maxRuns"));
+    goal.remove("maxRuns");
     if let Some(runs) = fields
         .get("maxRuns")
         .and_then(Value::as_f64)

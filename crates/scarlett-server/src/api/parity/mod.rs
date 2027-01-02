@@ -31,14 +31,21 @@ pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind}
 pub use project::ProjectScope;
 pub use request_id::RequestId;
 
-pub async fn authorize_request(
-    pool: &sqlx::PgPool,
+pub fn authorize_request<'a>(
+    pool: &'a sqlx::PgPool,
     request: &Request,
-) -> Result<(ApiPrincipal, ProjectScope), ApiError> {
-    let principal = ApiPrincipal::resolve(pool, request, jiff::Timestamp::now()).await?;
-    let scope = ProjectScope::from_headers(pool, &principal, request.headers()).await?;
-    principal.confine_worker_dispatch(request.method(), request.uri().path())?;
-    Ok((principal, scope))
+) -> impl Future<Output = Result<(ApiPrincipal, ProjectScope), ApiError>> + Send + 'a {
+    let input = principal::ResolveInput::extract(request);
+    let now = jiff::Timestamp::now();
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let headers = request.headers().clone();
+    async move {
+        let principal = ApiPrincipal::resolve_input(pool, input, now).await?;
+        let scope = ProjectScope::from_headers(pool, &principal, &headers).await?;
+        principal.confine_worker_dispatch(&method, &path)?;
+        Ok((principal, scope))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

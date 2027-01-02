@@ -8,9 +8,6 @@ mod codec;
 mod error;
 #[path = "runs/port.rs"]
 pub mod port;
-#[cfg(not(test))]
-#[path = "runs/production.rs"]
-mod production;
 #[path = "runs/query.rs"]
 mod query;
 #[path = "runs/request.rs"]
@@ -19,14 +16,6 @@ mod request;
 mod shape;
 #[path = "runs/store.rs"]
 pub(crate) mod store;
-
-#[cfg(not(test))]
-pub fn production_state(pool: sqlx::PgPool) -> RunsState {
-    RunsState {
-        access: Arc::new(production::ProductionAccess),
-        store: Arc::new(store::PgRunStore::new(pool)),
-    }
-}
 
 use std::str::FromStr;
 use std::sync::Arc;

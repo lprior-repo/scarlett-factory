@@ -147,9 +147,9 @@ fn environment_columns() -> &'static str {
 
 fn bind_environment_write<'q>(
     mut query: sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments>,
-    scope: &Scope,
-    id: &ConfigurationId,
-    revision: &ConfigurationRevision,
+    scope: &'q Scope,
+    id: &'q ConfigurationId,
+    revision: &'q ConfigurationRevision,
     settings: &'q EnvironmentSettings,
 ) -> Result<sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments>, ConfigurationError> {
     let dockerfile = settings
@@ -417,9 +417,9 @@ const MCP_COLUMNS: &str = "id, revision, display_name, description, transport_ty
 
 fn bind_mcp_write<'q>(
     mut query: sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments>,
-    scope: &Scope,
-    id: &ConfigurationId,
-    revision: &ConfigurationRevision,
+    scope: &'q Scope,
+    id: &'q ConfigurationId,
+    revision: &'q ConfigurationRevision,
     replacement: &'q McpServerReplace,
 ) -> Result<sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments>, ConfigurationError> {
     let (transport_type, protocol, command_json, url, port, env_json, headers_json) =

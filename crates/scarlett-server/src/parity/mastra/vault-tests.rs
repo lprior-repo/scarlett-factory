@@ -1,4 +1,4 @@
-use std::{sync::Mutex, time::Duration};
+use std::sync::Mutex;
 
 use axum::{
     body::Body,
@@ -85,7 +85,7 @@ fn request() -> VaultCredentialRequest {
         label: "Acme".to_owned(),
         hosts: vec!["api.acme.test".to_owned(), "cdn.acme.test".to_owned()],
         fields: vec!["username".to_owned(), "password".to_owned()],
-        expires_at: Timestamp::now().saturating_add(Duration::from_secs(600)),
+        expires_at: Timestamp::now() + jiff::SignedDuration::from_secs(600),
         header: None,
         format: None,
     }
@@ -370,7 +370,7 @@ async fn explicit_correct_project_header_allows_submission() {
 #[tokio::test]
 async fn expired_request_is_gone() {
     let mut expired = request();
-    expired.expires_at = Timestamp::now().saturating_sub(Duration::from_secs(1));
+    expired.expires_at = Timestamp::now() - jiff::SignedDuration::from_secs(1);
     let vault = Arc::new(FakeVault::new(expired));
     let (status, json) = call(Some(vault), Some(caller()), body(Value::Null)).await;
     assert_eq!(status, StatusCode::GONE);
@@ -502,14 +502,20 @@ fn validation_uses_utf16_code_units() {
         "ticket": "é".repeat(32_769),
         "values": {"username": "octo"}
     });
-    let issues = validate_value(&long_ticket).expect_err("long ticket");
+    let issues = match validate_value(&long_ticket) {
+        Ok(_) => panic!("long ticket accepted"),
+        Err(issues) => issues,
+    };
     assert_eq!(issues[0]["field"], "ticket");
 
     let long_value = json!({
         "ticket": "ticket-1",
         "values": {"username": "💣".repeat(8_193)}
     });
-    let issues = validate_value(&long_value).expect_err("long value");
+    let issues = match validate_value(&long_value) {
+        Ok(_) => panic!("long value accepted"),
+        Err(issues) => issues,
+    };
     assert_eq!(issues[0]["field"], "values.username");
 }
 

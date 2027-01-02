@@ -21,13 +21,13 @@ use crate::units::factory_web_voice::{
 use crate::units::{
     Original, ProjectReads, factory_projects, factory_request_auth, factory_request_gate,
     factory_scarlett_api_agent_generate, factory_scarlett_api_stored_agents, native_json,
+    parity::mastra::stored_scope::StoredScope,
 };
 
 const JSON_BODY_LIMIT: usize = 1_048_576;
 const MULTIPART_OVERHEAD: usize = 65_536;
 pub(crate) const LISTEN_BODY_LIMIT: usize = MAX_TRANSCRIBE_AUDIO_BYTES + MULTIPART_OVERHEAD;
 const PROJECT_HEADER: &str = "x-scarlett-project";
-const LOCAL_ORG: &str = "local";
 
 pub(crate) fn router() -> Router<Original> {
     Router::new()
@@ -62,8 +62,12 @@ async fn read(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    match authorize(storage, agent_id, &request).await {
-        Ok(scope) => agent::execute(storage, &scope, request.headers(), action).await,
+    let (headers, auth) = match authorize(&request) {
+        Ok(authorized) => authorized,
+        Err(response) => return response,
+    };
+    match authorize_with_auth(storage, agent_id, headers.clone(), auth).await {
+        Ok(scope) => agent::execute(storage, &scope.voice, &headers, action).await,
         Err(response) => response,
     }
 }
@@ -73,11 +77,14 @@ async fn speak(
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
-    let headers = request.headers().clone();
     if let Some(response) = post_gate(&request) {
         return response;
     }
-    let scope = match authorize(&storage, &agent_id, &request).await {
+    let (headers, auth) = match authorize(&request) {
+        Ok(authorized) => authorized,
+        Err(response) => return response,
+    };
+    let scope = match authorize_with_auth(&storage, &agent_id, headers.clone(), auth).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -88,7 +95,7 @@ async fn speak(
     if body.get("text").and_then(Value::as_str) == Some("") {
         return bad_request("text is required", &headers);
     }
-    agent::execute(&storage, &scope, &headers, Action::Speak(body)).await
+    agent::execute(&storage, &scope.voice, &headers, Action::Speak(body)).await
 }
 
 async fn listen(
@@ -96,11 +103,14 @@ async fn listen(
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
-    let headers = request.headers().clone();
     if let Some(response) = post_gate(&request) {
         return response;
     }
-    let scope = match authorize(&storage, &agent_id, &request).await {
+    let (headers, auth) = match authorize(&request) {
+        Ok(authorized) => authorized,
+        Err(response) => return response,
+    };
+    let scope = match authorize_with_auth(&storage, &agent_id, headers.clone(), auth).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -111,37 +121,49 @@ async fn listen(
     if recording.fields.get("audio").is_none_or(is_falsy) {
         return bad_request("Audio data is required", &headers);
     }
-    agent::execute(&storage, &scope, &headers, Action::Listen(recording)).await
+    agent::execute(&storage, &scope.voice, &headers, Action::Listen(recording)).await
 }
 
-async fn authorize(
-    storage: &ProjectReads,
-    agent_id: &str,
+struct VoiceScope {
+    voice: Scope,
+    stored: StoredScope,
+}
+
+fn authorize(
     request: &Request,
-) -> Result<Scope, Response> {
-    let headers = request.headers();
+) -> Result<(HeaderMap, factory_request_auth::RequestAuth), Response> {
+    let headers = request.headers().clone();
     let auth = factory_request_auth::resolve_request_auth(request).map_err(|_| {
         native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized"}),
-            headers,
+            &headers,
         )
     })?;
-    let scope = project_scope(storage, headers, &auth).await?;
+    Ok((headers, auth))
+}
+
+async fn authorize_with_auth(
+    storage: &ProjectReads,
+    agent_id: &str,
+    headers: HeaderMap,
+    auth: factory_request_auth::RequestAuth,
+) -> Result<VoiceScope, Response> {
+    let scope = project_scope(storage, &headers, &auth).await?;
     let found = agent_is_registered(agent_id)
-        || stored_agent_visible(storage, agent_id, &auth.user_id)
+        || stored_agent_visible(storage, agent_id, &scope.stored)
             .await
-            .map_err(|_| internal_error(headers))?;
+            .map_err(|_| internal_error(&headers))?;
     found
         .then_some(scope)
-        .ok_or_else(|| agent_not_found(agent_id, headers))
+        .ok_or_else(|| agent_not_found(agent_id, &headers))
 }
 
 async fn project_scope(
     storage: &ProjectReads,
     headers: &HeaderMap,
     auth: &factory_request_auth::RequestAuth,
-) -> Result<Scope, Response> {
+) -> Result<VoiceScope, Response> {
     let missing = || {
         native_json(
             StatusCode::NOT_FOUND,
@@ -166,22 +188,33 @@ async fn project_scope(
         .await
         .map_err(|_| internal_error(headers))?
         .ok_or_else(missing)?;
-    Scope::for_project(&project["project"], auth).ok_or_else(missing)
+    let voice = Scope::for_project(&project["project"], auth).ok_or_else(missing)?;
+    let project_id = project["project"]["id"]
+        .as_str()
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .ok_or_else(missing)?;
+    let stored = StoredScope::new(auth.org_id.as_str(), project_id, auth.user_id.as_str());
+    Ok(VoiceScope { voice, stored })
 }
 
 async fn stored_agent_visible(
     storage: &ProjectReads,
     id: &str,
-    user_id: &str,
+    scope: &StoredScope,
 ) -> Result<bool, sqlx::Error> {
-    let agent =
-        factory_scarlett_api_stored_agents::get_resolved(&storage.pool, id, "published").await?;
+    let agent = factory_scarlett_api_stored_agents::get_resolved_in(
+        &storage.pool,
+        Some(scope),
+        id,
+        "published",
+    )
+    .await?;
     Ok(agent.is_some_and(|agent| {
         agent["status"] == "published"
             && factory_scarlett_api_agent_generate::visible(
                 agent["authorId"].as_str(),
                 agent["visibility"].as_str(),
-                user_id,
+                scope.user_id(),
             )
     }))
 }
@@ -283,7 +316,10 @@ async fn read_form(
     let bytes = to_bytes(request.into_body(), LISTEN_BODY_LIMIT)
         .await
         .map_err(|_| too_large())?;
-    let mut form = multer::Multipart::new(bytes, boundary);
+    let stream = futures_util::stream::once(async move {
+        Ok::<_, std::convert::Infallible>(bytes)
+    });
+    let mut form = multer::Multipart::new(stream, boundary);
     let mut fields = Map::new();
     let mut file = None;
     while let Some(field) = form.next_field().await.map_err(invalid)? {

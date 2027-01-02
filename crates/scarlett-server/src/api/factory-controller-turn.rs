@@ -4026,7 +4026,7 @@ async fn run_turn(
     if resumed.is_some() {
         scarlett_runtime::turn::controller_turn::AsyncApprovalGate::begin_effect(&mut approval)
             .await?;
-        super::tool_grants::restore(pool, &approval.hub, &config.resource_id, &config.thread_id)
+        super::tool_grants::restore(pool, &hub, &config.resource_id, &config.thread_id)
             .await
             .map_err(|error| FactoryError::new(error.to_string()))?;
     }

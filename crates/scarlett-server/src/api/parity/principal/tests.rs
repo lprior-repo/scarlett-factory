@@ -65,6 +65,80 @@ fn malformed_or_wrong_kind_credentials_are_not_local_fallbacks() {
     assert!(!ResolveInput::extract(&remote).local);
 }
 
+fn local_request_from_loopback(headers: &[(&str, &str)], method: &str, path: &str) -> Request {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "127.0.0.1:4111");
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let mut request = builder.body(Body::empty()).expect("valid request");
+    request
+        .extensions_mut()
+        .insert(crate::connection_metadata::ConnectionMetadata::new(
+            std::net::SocketAddr::new(std::net::IpAddr::from([127, 0, 0, 1]), 12345),
+            std::net::SocketAddr::new(std::net::IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+    request
+}
+
+#[test]
+fn browser_api_get_without_origin_resolves_local_only_for_same_origin_reads() {
+    for path in [
+        "/api/v1/system/info",
+        "/api/v1/runs",
+        "/api/workflows",
+        "/api/v1/runs?page[limit]=25",
+    ] {
+        let request = local_request_from_loopback(
+            &[("sec-fetch-site", "same-origin")],
+            "GET",
+            path,
+        );
+        assert!(ResolveInput::extract(&request).local, "GET {path}");
+    }
+    for (method, path) in [
+        ("POST", "/api/v1/runs"),
+        ("DELETE", "/api/v1/runs/not-a-run"),
+        ("GET", "/web/factory/projects"),
+        ("GET", "/ready"),
+    ] {
+        let request =
+            local_request_from_loopback(&[("sec-fetch-site", "same-origin")], method, path);
+        assert!(!ResolveInput::extract(&request).local, "{method} {path}");
+    }
+    for headers in [
+        vec![],
+        vec![("sec-fetch-site", "cross-site")],
+        vec![("sec-fetch-site", "same-origin"), ("forwarded", "host=example.com")],
+        vec![
+            ("sec-fetch-site", "same-origin"),
+            ("x-forwarded-for", "127.0.0.1"),
+        ],
+        vec![("sec-fetch-site", "same-origin"), ("origin", "http://example.com")],
+    ] {
+        let request = local_request_from_loopback(&headers, "GET", "/api/v1/runs");
+        assert!(!ResolveInput::extract(&request).local, "{headers:?}");
+    }
+}
+
+#[test]
+fn browser_api_fallback_never_overrides_explicit_credential_mismatch() {
+    for headers in [
+        vec![("authorization", "Basic **redacted**")],
+        vec![("authorization", "Bearer")],
+        vec![("cookie", "scarlett_session=")],
+    ] {
+        let mut all = headers;
+        all.push(("sec-fetch-site", "same-origin"));
+        let request = local_request_from_loopback(&all, "GET", "/api/v1/runs");
+        let input = ResolveInput::extract(&request);
+        assert!(input.malformed_credential, "{all:?}");
+        assert!(!input.local, "{all:?}");
+    }
+}
+
 #[test]
 fn worker_token_is_refused_for_another_run() {
     let run_a = Uuid::new_v4();

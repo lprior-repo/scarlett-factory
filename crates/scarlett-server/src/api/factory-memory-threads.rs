@@ -213,6 +213,7 @@ pub(super) async fn delete_thread(
     match result {
         Ok(true) => native_json(StatusCode::OK, json!({"result":"Thread deleted"}), headers),
         Ok(false) => thread_not_found(headers),
+        Err(ThreadMutationError::Forbidden) => resource_forbidden(headers),
         Err(ThreadMutationError::Conflict) => branch_conflict(headers),
         Err(ThreadMutationError::Storage) => storage_failure(headers),
     }
@@ -590,7 +591,7 @@ pub(super) async fn clone_thread(
         .bind(json_string(body, "resourceId"))
         .bind(json_string(body, "title"))
         .bind(body.get("metadata"))
-        .bind(selected_ids.as_deref())
+        .bind(&selected_ids)
         .bind(scope.org_id())
         .bind(scope.project_id())
         .fetch_optional(&mut *transaction)

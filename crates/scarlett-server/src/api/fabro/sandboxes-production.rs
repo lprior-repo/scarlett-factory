@@ -449,7 +449,7 @@ impl SandboxHandle for LocalSandbox {
             for entry in Dir::read_from(&directory).map_err(fs_error)? {
                 let entry = entry.map_err(fs_error)?;
                 let leaf = entry.file_name();
-                let name = leaf.to_str().ok_or(PortError::PathEscape)?;
+                let name = leaf.to_str().map_err(|_| PortError::PathEscape)?;
                 if matches!(name, "." | "..") {
                     continue;
                 }
@@ -458,7 +458,7 @@ impl SandboxHandle for LocalSandbox {
                         "file listing limit exceeded".to_string(),
                     ));
                 }
-                let stat = fs::statat(&directory, leaf, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+                let stat = fs::statat(&directory, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
                     .map_err(fs_error)?;
                 let kind = FileType::from_raw_mode(stat.st_mode);
                 let is_dir = kind == FileType::Directory;
@@ -482,7 +482,7 @@ impl SandboxHandle for LocalSandbox {
                             "file listing limit exceeded".to_string(),
                         ));
                     }
-                    let child_directory = open_dir(&directory, leaf)?;
+                    let child_directory = open_dir(&directory, name)?;
                     pending.push((child_directory, child, level + 1));
                 }
             }
@@ -596,7 +596,7 @@ fn create_dir(root: &OwnedFd, path: &str) -> Result<(), PortError> {
 fn fs_error(error: Errno) -> PortError {
     match error {
         Errno::NOENT | Errno::NOTDIR => PortError::Reconnect("file not found".to_string()),
-        Errno::LOOP | Errno::XDEV | Errno::PERM | Errno::ACCES => PortError::PathEscape,
+        Errno::LOOP | Errno::XDEV | Errno::PERM | Errno::ACCESS => PortError::PathEscape,
         other => PortError::Provider(other.to_string()),
     }
 }
@@ -647,8 +647,8 @@ mod tests {
         );
         let passwd = std::fs::read("/etc/passwd")?;
         std::os::unix::fs::symlink("/etc/passwd", directory.path().join("escape"))?;
-        assert!(sandbox.download("escape").is_err());
-        assert!(sandbox.list_dir("escape", 1).is_err());
+        assert!(sandbox.download("escape").await.is_err());
+        assert!(sandbox.list_dir("escape", 1).await.is_err());
         assert!(sandbox.upload("escape", b"replacement").await.is_err());
         assert_eq!(std::fs::read("/etc/passwd")?, passwd);
         assert!(sandbox.list_dir(".", MAX_DEPTH + 1).await.is_err());

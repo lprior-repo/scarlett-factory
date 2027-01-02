@@ -407,7 +407,11 @@ async fn async_routes_return_final_results_after_provider_completion() -> TestRe
     post_run(&router, "create-run", "async-start", json!({})).await?;
     let worker = tokio::spawn({
         let router = router.clone();
-        async move { post_run(&router, "start-async", "async-start", start("hold-model")).await }
+        async move {
+            post_run(&router, "start-async", "async-start", start("hold-model"))
+                .await
+                .map_err(|error| error.to_string())
+        }
     });
     timeout(Duration::from_secs(3), ctx.gate.entered.notified()).await?;
     assert!(!worker.is_finished());
@@ -429,6 +433,7 @@ async fn async_routes_return_final_results_after_provider_completion() -> TestRe
                 json!({"resumeData":{"approved":true}}),
             )
             .await
+            .map_err(|error| error.to_string())
         }
     });
     timeout(Duration::from_secs(3), ctx.gate.entered.notified()).await?;

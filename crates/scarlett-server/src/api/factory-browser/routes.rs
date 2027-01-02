@@ -304,9 +304,9 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::OK);
         let issued = body(response).await?;
-        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
+        let issued_ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
         let owner_key = key(&runtime, &owner);
-        assert!(stream_allowed(&runtime, &owner_key, Some(ticket)).await);
+        assert!(stream_allowed(&runtime, &owner_key, Some(issued_ticket)).await);
 
         let response = ticket(
             Path(AGENT.into()),
@@ -320,8 +320,8 @@ mod tests {
         )
         .await;
         let issued = body(response).await?;
-        let ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
-        let uri = format!("/browser/code-agent/stream?threadId={THREAD}&ticket={ticket}");
+        let issued_ticket = issued["ticket"].as_str().ok_or("missing stream ticket")?;
+        let uri = format!("/browser/code-agent/stream?threadId={THREAD}&ticket={issued_ticket}");
         let mut statuses = Vec::new();
         for scope in [&other_project, &other_org, &missing] {
             let response = stream(
@@ -344,7 +344,7 @@ mod tests {
         .await;
         statuses.push(response.status());
         assert_eq!(statuses, vec![StatusCode::NOT_FOUND; 4]);
-        assert!(stream_allowed(&runtime, &owner_key, Some(ticket)).await);
+        assert!(stream_allowed(&runtime, &owner_key, Some(issued_ticket)).await);
 
         for scope in [&other_project, &other_org, &missing] {
             let response = stream(

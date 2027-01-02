@@ -76,9 +76,8 @@ impl Caller for TestCaller {
 
 struct TestAccess(Who);
 
-#[async_trait]
 impl Access for TestAccess {
-    async fn authenticate(&self, _request: &Request<Body>) -> Result<Box<dyn Caller>, ApiError> {
+    fn authenticate(&self, _request: &Request<Body>) -> Result<Box<dyn Caller>, ApiError> {
         match self.0 {
             Who::Anonymous => Err(ApiError::new(
                 StatusCode::UNAUTHORIZED,

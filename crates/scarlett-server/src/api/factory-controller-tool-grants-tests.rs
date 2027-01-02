@@ -237,8 +237,8 @@ async fn revoke_waits_for_restore_snapshot_and_leaves_no_live_grant() -> TestRes
     assert!(!hub.with_state(|state| {
         state
             .always_allowed()
-            .keys()
-            .any(|tool| category(tool) == Some("edit"))
+            .iter()
+            .any(|(tool, _)| category(tool) == Some("edit"))
     })?);
     Ok(())
 }

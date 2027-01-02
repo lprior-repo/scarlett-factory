@@ -33,7 +33,7 @@ impl MemoryPrincipal for LoopbackMemoryPrincipal {
 
 /// Installed on the live memory router. Test-only fixed principals keep working
 /// through the extension override in `resolve`.
-pub(super) fn production_principal(pool: PgPool, org_id: String) -> Arc<dyn MemoryPrincipal> {
+pub(crate) fn production_principal(pool: PgPool, org_id: String) -> Arc<dyn MemoryPrincipal> {
     LoopbackMemoryPrincipal::new(pool, org_id)
 }
 

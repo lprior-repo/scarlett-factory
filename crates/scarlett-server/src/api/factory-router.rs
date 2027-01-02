@@ -59,6 +59,8 @@ mod factory_telemetry_activity;
 mod factory_vector_routes;
 #[path = "factory-web-health-routes.rs"]
 mod factory_web_health_routes;
+#[path = "fabro/runs/production.rs"]
+mod factory_fabro_run_production;
 #[path = "factory-web-project-routes.rs"]
 mod factory_web_project_routes;
 #[path = "factory-web-session-intake-routes.rs"]
@@ -77,6 +79,9 @@ mod github_project_reads;
 mod github_subscriptions;
 #[path = "factory-verification.rs"]
 mod verification;
+#[cfg(test)]
+#[path = "factory-router-gate-tests.rs"]
+mod gate_tests;
 #[cfg(test)]
 #[path = "factory-web-method-tests.rs"]
 mod web_method_tests;
@@ -992,9 +997,12 @@ pub(super) fn router_with_provider_registry(
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
     let fabro_pool = projects.pool.clone();
     let routes = Router::new()
-        .merge(super::fabro_definitions::router(
-            super::fabro_definitions::production_state(fabro_pool),
-        ))
+        .merge(
+            super::fabro_definitions::router(super::fabro_definitions::production_state(
+                fabro_pool,
+            ))
+            .with_state(()),
+        )
         .merge(verification::routes())
         .merge(super::fabro::terminal::router())
         .merge(api_root_routes::router())
@@ -1015,9 +1023,10 @@ pub(super) fn router_with_provider_registry(
             &integration_readiness,
         )))
         .merge(api_data_routes::router())
-        .merge(super::fabro::configuration::configuration_http::router(
-            projects.pool.clone(),
-        ))
+        .merge(
+            super::fabro::configuration::configuration_http::router(projects.pool.clone())
+                .with_state(()),
+        )
         .merge(api_stored_routes::router())
         .merge(factory_web_status_routes::router(Arc::clone(
             &integration_readiness,
@@ -1032,16 +1041,23 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_vector_routes::router())
         .merge(factory_api_agent_builder_routes::router())
         .merge(factory_api_provider_routes::router(provider_registry))
-        .merge(super::parity::mastra::ma21::routes())
+        .merge(super::parity::mastra::ma21::routes().with_state(()))
         .merge(factory_web_source_control_routes::router())
         .merge(super::fabro::fb14_mount::router(projects.clone()))
         .merge(super::fabro::fb07::router(projects.pool.clone()))
-        .merge(super::fabro::fb16::router(&projects))
+        .merge(super::fabro::fb16::router(&projects).with_state(()))
         .merge(super::fabro::fb08::production_router(projects.pool.clone()))
         .merge(super::fabro::fb11::router(projects.pool.clone()))
-        .merge(vault)
-        .merge(super::fabro::runs::router(
-            super::fabro::runs::production_state(projects.pool.clone()),
+        .merge(vault.with_state(()))
+        .merge(Router::new().nest(
+            "/api/v1",
+            super::fabro::runs::router(super::fabro::runs::RunsState {
+                access: Arc::new(factory_fabro_run_production::ProductionAccess),
+                store: Arc::new(super::fabro::runs::store::PgRunStore::new(
+                    projects.pool.clone(),
+                )),
+            })
+            .with_state(()),
         ))
         .fallback(factory_route_registry::fallback)
         .layer(from_fn(super::parity::dispatch))
@@ -1058,8 +1074,8 @@ pub(super) fn router_with_provider_registry(
         .layer(Extension(runtime.live_runs))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
-        .layer(Extension(projects))
         .layer(from_fn(request_gate))
+        .layer(Extension(projects))
         .layer(from_fn(super::parity::outside_api_dispatch))
         .with_state::<()>(original);
     let routes = if let Some(base) = skills_base {

@@ -4,7 +4,7 @@ use std::str::FromStr;
 use serde_json::{Value, json};
 
 use super::configuration_validation::{
-    environment_canonical_bytes, environment_revision, mcp_revision,
+    environment_canonical_bytes, environment_revision, mcp_revision, validate_environment,
 };
 use super::*;
 

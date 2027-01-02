@@ -105,7 +105,14 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         return Some(bad_request(request.headers()));
     }
     let mode = auth_mode(allowed.unwrap_or(first).path, method);
-    if !matches!(mode, RouteAuth::PublicReadOnly) && !production_local_request(request) {
+    if !matches!(mode, RouteAuth::PublicReadOnly)
+        && !production_local_request(request)
+        && !(matches!(allowed, Some(route) if std::ptr::eq(route, first))
+            && first.path == "/web/factory/projects/{id}/audit"
+            && method == "GET"
+            && local_read(request)
+            && browser_read(request))
+    {
         return Some(unauthorized(mode, request.headers()));
     }
     if allowed.is_some() {
@@ -279,8 +286,14 @@ const BROWSER_READ_PATHS: &[&str] = &[
     "/web/factory/projects/{id}/run-queue",
     "/web/factory/projects/{id}/session-rows",
     "/web/factory/projects/{id}/work-items",
+    "/web/factory/projects/{id}/audit",
 ];
-const FORWARDED_HEADERS: &[&str] = &["forwarded", "x-forwarded-host", "x-forwarded-proto"];
+const FORWARDED_HEADERS: &[&str] = &[
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+];
 
 pub(super) fn local_read(request: &Request) -> bool {
     if FORWARDED_HEADERS
@@ -298,6 +311,19 @@ pub(super) fn local_read(request: &Request) -> bool {
 
 pub(super) fn browser_read(request: &Request) -> bool {
     if !browser_read_route(request) || !browser_fetch_proof(request) {
+        return false;
+    }
+    if request.headers().contains_key(header::ORIGIN) {
+        return local_request(request);
+    }
+    direct_loopback_read(request)
+}
+
+pub(super) fn browser_api_read(request: &Request) -> bool {
+    if request.method() != Method::GET
+        || !request.uri().path().starts_with("/api/")
+        || !browser_fetch_proof(request)
+    {
         return false;
     }
     if request.headers().contains_key(header::ORIGIN) {
@@ -362,7 +388,7 @@ fn direct_loopback_read(request: &Request) -> bool {
     {
         return false;
     }
-    authority.host().is_some_and(loopback)
+    loopback(authority.host())
 }
 
 fn http_authority(host: &str) -> Option<axum::http::uri::Authority> {

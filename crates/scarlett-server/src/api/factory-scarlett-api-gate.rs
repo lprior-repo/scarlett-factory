@@ -143,24 +143,29 @@ fn request_pool(request: &Request) -> Result<PgPool, ApiError> {
         .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Project lookup failed"))
 }
 
-pub(crate) async fn authenticate_with_pool(
-    request: &mut Request,
+pub(crate) fn authenticate_with_pool<'a>(
+    request: &'a mut Request,
     pool: &PgPool,
     method: &Method,
     path: &str,
     public: bool,
     host_global: bool,
-) -> Result<(), ApiError> {
-    if !public && !host_global {
-        let (principal, scope) = super::parity::authorize_request(pool, request).await?;
-        request.extensions_mut().insert(scope);
+) -> impl Future<Output = Result<(), ApiError>> + Send + 'a {
+    let pool = pool.clone();
+    let method = method.clone();
+    let path = path.to_owned();
+    async move {
+        if !public && !host_global {
+            let (principal, scope) = super::parity::authorize_request(&pool, request).await?;
+            request.extensions_mut().insert(scope);
+            request.extensions_mut().insert(principal);
+            return Ok(());
+        }
+        let principal = ApiPrincipal::resolve(&pool, request, Timestamp::now()).await?;
+        principal.confine_worker_dispatch(&method, &path)?;
         request.extensions_mut().insert(principal);
-        return Ok(());
+        Ok(())
     }
-    let principal = ApiPrincipal::resolve(pool, request, Timestamp::now()).await?;
-    principal.confine_worker_dispatch(method, path)?;
-    request.extensions_mut().insert(principal);
-    Ok(())
 }
 
 fn has_explicit_credential(request: &Request) -> bool {

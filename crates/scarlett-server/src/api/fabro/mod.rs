@@ -85,8 +85,11 @@ impl CredentialResolver for ScarlettCredentials {
         &'a self,
         request: &'a Request,
     ) -> AccessFuture<'a, Result<AccessPrincipal, AuthError>> {
+        let token = bearer_token(request);
+        let unauthorized = request.headers().contains_key(header::AUTHORIZATION);
+        let local = factory_request_gate::local_request(request);
         Box::pin(async move {
-            if let Some(token) = bearer_token(request) {
+            if let Some(token) = token {
                 let Some(expected) = self.dev_token.as_deref() else {
                     return Err(AuthError::Invalid);
                 };
@@ -97,10 +100,10 @@ impl CredentialResolver for ScarlettCredentials {
                 }
                 return Ok(dev_principal());
             }
-            if request.headers().contains_key(header::AUTHORIZATION) {
+            if unauthorized {
                 return Err(AuthError::Invalid);
             }
-            if factory_request_gate::local_request(request) {
+            if local {
                 return Ok(local_principal());
             }
             Err(AuthError::Missing)
