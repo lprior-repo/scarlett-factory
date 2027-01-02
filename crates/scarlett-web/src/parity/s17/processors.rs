@@ -97,7 +97,7 @@ fn ProcessorRow(
     let key_href = href.clone();
     rsx! { tr { key: "{id}", id: "parity-row-{index}", "data-row-index": "{index}", tabindex: "0", class: if selected() == index { "selected" } else { "" }, onfocus: move |_| selected.set(index),
         onkeydown: move |event: Event<KeyboardData>| if event.key() == Key::Enter { event.prevent_default(); let _ = navigator.push(key_href.clone()); },
-        td { Link { to: href, onkeydown: move |event: Event<KeyboardData>| event.stop_propagation(), "{truncated(display_name(&processor), 50)}" } }
+        td { Link { to: href, "{truncated(display_name(&processor), 50)}" } }
         td { "{truncated(text(&processor, \"description\"), 200)}" }
         td { if phases.iter().any(|phase| phase == "input") { "✓" } }
         td { if phases.iter().any(|phase| phase == "inputStep") { "✓" } }

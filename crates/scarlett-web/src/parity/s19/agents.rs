@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use dioxus::{prelude::*, router::Navigator};
+use dioxus::{dioxus_core::Task, prelude::*, router::Navigator};
 use serde_json::{Value, json};
 
 #[cfg(test)]

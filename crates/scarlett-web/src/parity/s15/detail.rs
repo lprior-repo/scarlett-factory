@@ -133,7 +133,8 @@ fn ScorerDetailContent(
                     api::list_scores(&project_id, &scorer_id, 0, requested, kind.into()).await
                 }
             };
-            generation.set(generation.peek().wrapping_add(1));
+            let next_generation = **generation.peek() + 1;
+            generation.set(next_generation);
             loading_more.set(false);
             load_error.set(None);
             stale.set(false);
@@ -154,38 +155,6 @@ fn ScorerDetailContent(
             initial.set(Some(InitialResult { scorer, scores }));
         }
     }));
-    use_future(use_reactive!(
-        |(project_id, scorer_id, entity)| async move {
-            loop {
-                sleep(POLL_INTERVAL_MS).await;
-                let snapshot = initial.peek().clone();
-                let Some(snapshot) = snapshot else { continue };
-                let Ok(Some(entry)) = &snapshot.scorer else {
-                    continue;
-                };
-                let next_generation = generation.peek().wrapping_add(1);
-                generation.set(next_generation);
-                loading_more.set(false);
-                load_error.set(None);
-                stale.set(false);
-                match &scores {
-                    Ok(result) => {
-                        rows.set(result.scores.clone());
-                        has_more.set(result.pagination.has_more);
-                        page.set(1);
-                    }
-                    Err(error) => {
-                        rows.set(Vec::new());
-                        has_more.set(false);
-                        page.set(1);
-                        load_error.set(Some(error.clone()));
-                        stale.set(true);
-                    }
-                }
-                initial.set(Some(InitialResult { scorer, scores }));
-            }
-        },
-    ));
     use_future(use_reactive(
         (&reactive_project_id, &reactive_scorer_id, &reactive_entity),
         move |(project_id, scorer_id, entity)| {

@@ -313,13 +313,13 @@ fn parse_request_context(source: &str) -> Result<Option<Value>, String> {
 }
 
 #[path = "views_experiments/experiment_compare.rs"]
-mod experiment_compare;
+pub(crate) mod experiment_compare;
 #[path = "views_experiments/experiment_create.rs"]
-mod experiment_create;
+pub(crate) mod experiment_create;
 #[path = "views_experiments/experiment_detail.rs"]
-mod experiment_detail;
+pub(crate) mod experiment_detail;
 #[path = "views_experiments/experiment_list.rs"]
-mod experiment_list;
+pub(crate) mod experiment_list;
 
 pub use experiment_compare::compare_experiments;
 pub(super) use experiment_create::NewExperimentForm;
