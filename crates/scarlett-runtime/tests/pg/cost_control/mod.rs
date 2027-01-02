@@ -61,9 +61,6 @@ async fn schema(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(include_str!("../../../../../migrations/0451-cost-controls.sql"))
         .execute(pool)
         .await?;
-    sqlx::raw_sql(include_str!("../../../../../migrations/0461-cost-approval-consumption.sql"))
-        .execute(pool)
-        .await?;
     sqlx::raw_sql(include_str!("../../../../../migrations/0462-cost-dispatch-approval.sql"))
         .execute(pool)
         .await?;
