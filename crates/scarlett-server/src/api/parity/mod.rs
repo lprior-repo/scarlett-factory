@@ -379,14 +379,14 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Fabro)
                 .count(),
-            128
+            120
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            39
+            47
         );
         let keys = OPERATIONS
             .iter()

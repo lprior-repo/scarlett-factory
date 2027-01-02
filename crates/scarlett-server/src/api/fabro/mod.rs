@@ -179,3 +179,7 @@ pub(crate) mod fb16;
 pub(crate) mod fb17;
 pub(crate) mod models;
 pub(crate) mod terminal;
+pub(crate) mod vault;
+#[cfg(test)]
+#[path = "vault-tests.rs"]
+mod vault_tests;

@@ -85,6 +85,7 @@ assert_cmd = "2"
 futures-executor = "0.3"
 replay-db-rs = { path = "../replay-db-rs" }
 tokio = { version = "1", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true
