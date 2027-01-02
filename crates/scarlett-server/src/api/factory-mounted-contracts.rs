@@ -346,5 +346,7 @@ mod workspacefiles;
 #[path = "factory-mounted-contracts/retired.rs"]
 mod retired;
 
+#[path = "factory-mounted-contracts/fabromodels.rs"]
+mod fabromodels;
 #[path = "factory-mounted-contracts/httpsecurity.rs"]
 mod httpsecurity;

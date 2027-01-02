@@ -370,6 +370,9 @@ mod observability_trace_query;
 mod observability_trace_score;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
+#[cfg(test)]
+#[path = "factory-observability-traces-ma09-tests.rs"]
+mod observability_traces_ma09_tests;
 pub(crate) use factory_scarlett_api_schedules::{
     SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules,
 };
@@ -758,6 +761,11 @@ pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) mod builtin_mcp;
 #[path = "factory-mcp-metadata.rs"]
 pub(crate) mod mcp_metadata;
+#[path = "fabro/sandboxes.rs"]
+pub(crate) mod fabro_sandboxes;
+#[cfg(test)]
+#[path = "fabro/sandboxes-tests.rs"]
+mod fabro_sandboxes_tests;
 
 #[derive(Clone)]
 pub struct ProjectReads {

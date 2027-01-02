@@ -7,6 +7,8 @@ use uuid::Uuid;
 #[path = "factory-observability-changes-status.rs"]
 mod changes_status;
 
+#[path = "factory-observability-branch-changes.rs"]
+mod branch_changes;
 #[path = "factory-observability-signal-changes.rs"]
 mod signal_changes;
 #[path = "factory-observability-trace-changes.rs"]
@@ -60,7 +62,8 @@ pub(super) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
     .await?;
     super::observability_scope::migrate(pool).await?;
     trace_changes::install(pool).await?;
-    signal_changes::install(pool).await
+    signal_changes::install(pool).await?;
+    branch_changes::install(pool).await
 }
 
 // Only persist timing and aggregate verdicts. Never copy source, findings,

@@ -102,6 +102,8 @@ pub struct ProviderEntry {
     pub adapter: String,
     pub base_url: String,
     pub api_key_url: Option<String>,
+    /// Registry `apiKeyHeader`; defaults to `Authorization` (Bearer) when absent.
+    pub api_key_header: Option<String>,
     pub priority: i32,
     pub aliases: Vec<String>,
     pub default_model: Option<String>,
@@ -1571,6 +1573,7 @@ mod tests {
             adapter: "http".to_owned(),
             base_url: "https://provider.invalid/v1".to_owned(),
             api_key_url: None,
+            api_key_header: None,
             priority: 10,
             aliases: vec![format!("{id}-alias")],
             default_model: models.first().map(|model| model.id.clone()),
