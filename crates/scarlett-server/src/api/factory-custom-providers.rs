@@ -95,6 +95,13 @@ mod lifecycle_tests;
 mod turn_tests;
 
 impl TurnErrorRedactor {
+    pub(super) fn from_api_key(api_key: &str) -> Self {
+        Self(std::sync::Arc::new(diagnostics::Secrets::new(
+            Some(api_key),
+            &[],
+        )))
+    }
+
     pub(super) fn message(&self, raw: &str) -> String {
         self.0.safe_message(raw)
     }

@@ -34,7 +34,8 @@ impl ModelDirectory for StaticModels {
     }
 }
 use super::runtime::{
-    ReserveTurnError, TurnRuntimes, TurnWriter, forward_turn_events, replay, writer_sink,
+    ReserveTurnError, StartTurnWriterError, TurnRuntimes, TurnWriter, forward_turn_events, replay,
+    writer_sink,
 };
 use super::{
     ApiError, RunDirectory, Scope, SessionDetail, SessionEvent, SessionStore, Ulid,
@@ -43,10 +44,20 @@ use super::{
 
 pub type TurnEventFuture =
     Pin<Box<dyn Future<Output = Result<SessionEvent, String>> + Send + 'static>>;
-pub type TurnEventSink = Arc<dyn Fn(&'static str, Value) -> TurnEventFuture + Send + Sync>;
+pub type TurnEventSink =
+    Arc<dyn Fn(&'static str, Value, Option<u64>) -> TurnEventFuture + Send + Sync>;
 pub type TurnRunFuture = Pin<Box<dyn Future<Output = TurnOutcome> + Send + 'static>>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+pub struct ControllerRequest {
+    pub store: Arc<dyn SessionStore>,
+    pub scope: Scope,
+    pub session_id: Ulid,
+    pub turn_id: Ulid,
+    pub commands: super::TurnCommandSender,
+}
+
+#[derive(Clone)]
 pub struct TurnRequest {
     pub scope: Scope,
     pub run_id: Ulid,
@@ -55,6 +66,7 @@ pub struct TurnRequest {
     pub input: String,
     pub model: Option<String>,
     pub provider: Option<String>,
+    pub controller: Option<ControllerRequest>,
 }
 
 #[derive(Clone, Debug)]
@@ -328,19 +340,6 @@ impl SessionService {
             .await
             .map_err(IntoResponse::into_response)?;
         let turn_id = request.turn_id.unwrap_or_default();
-        let claimed = self
-            .store
-            .claim_lease(&scope, &session_id, &turn_id, self.runtimes.owner())
-            .await
-            .map_err(|error| ApiError::store(error).into_response())?;
-        if !claimed {
-            return Err(ApiError::with_code(
-                axum::http::StatusCode::CONFLICT,
-                "Session already has an active turn.",
-                "session_active_turn",
-            )
-            .into_response());
-        }
         let writer = match TurnWriter::start(
             scope.clone(),
             run_id.clone(),
@@ -352,13 +351,7 @@ impl SessionService {
         .await
         {
             Ok(writer) => Arc::new(writer),
-            Err(error) => {
-                let _ = self
-                    .store
-                    .release_lease(&scope, &session_id, &turn_id, self.runtimes.owner())
-                    .await;
-                return Err(reserve_error(error));
-            }
+            Err(error) => return Err(reserve_error(error)),
         };
         let live = self.store.subscribe();
         let (sender, receiver) = mpsc::channel(1024);
@@ -386,6 +379,13 @@ impl SessionService {
             }
         }
         let replay_from = session.last_seq.saturating_add(1);
+        let controller = ControllerRequest {
+            store: self.store.clone(),
+            scope: scope.clone(),
+            session_id: session_id.clone(),
+            turn_id: turn_id.clone(),
+            commands: writer.sender(),
+        };
         let turn = TurnRequest {
             scope: scope.clone(),
             run_id: run_id.clone(),
@@ -394,6 +394,7 @@ impl SessionService {
             input: request.input,
             model: session.record.model,
             provider: session.record.provider,
+            controller: Some(controller),
         };
         let cancel = writer.cancellation();
         let engine = self.engine.clone();
@@ -468,16 +469,18 @@ impl SessionService {
                     "Turn is not active for this session.",
                 )
             })?;
-        pending
-            .interrupt()
+        let requested = pending
+            .request(turn_id)
             .await
-            .map_err(|error| ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, error))
+            .map_err(|error| ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, error))?;
+        pending.cancellation().cancel();
+        Ok(requested)
     }
 }
 
-fn reserve_error(error: ReserveTurnError) -> Response {
+fn reserve_error(error: StartTurnWriterError) -> Response {
     match error {
-        ReserveTurnError::Active(active) => {
+        StartTurnWriterError::Reserve(ReserveTurnError::Active(active)) => {
             let mut response = ApiError::with_code(
                 axum::http::StatusCode::CONFLICT,
                 "Session already has an active turn.",
@@ -491,11 +494,12 @@ fn reserve_error(error: ReserveTurnError) -> Response {
             }
             response
         }
-        ReserveTurnError::Unavailable => ApiError::new(
+        StartTurnWriterError::Reserve(ReserveTurnError::Unavailable) => ApiError::new(
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             "Turn runtime is unavailable.",
         )
         .into_response(),
+        StartTurnWriterError::Store(error) => ApiError::store(error).into_response(),
     }
 }
 

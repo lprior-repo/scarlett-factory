@@ -7,13 +7,14 @@ mod store;
 mod types;
 
 pub use http::routes;
-pub use runtime::TurnRuntimes;
+pub use runtime::{TurnCommandSender, TurnRuntimes, acknowledge_capture, capture_sink};
 pub use service::{
-    ModelDirectory, SessionService, StaticModels, TurnEngine, TurnEventSink, TurnFailure,
-    TurnOutcome, TurnRequest, TurnRunFuture,
+    ControllerRequest, ModelDirectory, SessionService, StaticModels, TurnEngine, TurnEventSink,
+    TurnFailure, TurnOutcome, TurnRequest, TurnRunFuture,
 };
 pub use store::{
-    LiveEvent, MemorySessionStore, PgSessionStore, SessionStore, StaticRuns, StoreError,
+    ControllerReplay, LeaseClaim, LeaseFencing, LiveEvent, MemorySessionStore,
+    PendingControllerEvent, PgSessionStore, SessionStore, StaticRuns, StoreError,
 };
 pub use types::{
     ProjectedSession, RunSessionMetadata, Scope, SessionDetail, SessionEvent, SessionStatus,

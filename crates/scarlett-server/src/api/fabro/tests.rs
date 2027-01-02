@@ -11,9 +11,9 @@ use tower::ServiceExt;
 use super::model::{ModelCatalog, ModelOffering};
 use super::router;
 use super::sessions::{
-    AccessControl, AccessKind, ApiError, MemorySessionStore, Scope, SessionService, SessionStore,
-    StaticRuns, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest, TurnRunFuture,
-    Ulid,
+    AccessControl, AccessKind, ApiError, LeaseClaim, MemorySessionStore, Scope, SessionService,
+    SessionStore, StaticRuns, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest,
+    TurnRunFuture, Ulid,
 };
 
 const RUN: &str = "01HZX6M0P7SE4VJ9Y3X2B8E9QF";
@@ -915,6 +915,7 @@ async fn postgres_store_allocates_dense_sequences_and_isolates_projects() {
     for migration in [
         "/../../migrations/0150-api-sessions.sql",
         "/../../migrations/0461-session-turn-leases.sql",
+        "/../../migrations/0484-session-turn-event-outbox.sql",
     ] {
         let path = format!("{}{migration}", env!("CARGO_MANIFEST_DIR"));
         let migration = std::fs::read_to_string(path)
@@ -1246,12 +1247,13 @@ async fn expired_lease_is_recovered_and_a_live_lease_is_left_alone() {
             .await
             .unwrap();
     }
-    assert!(
+    assert!(matches!(
         store
             .claim_lease(&scope, &session, &turn, "old-server")
             .await
-            .unwrap()
-    );
+            .unwrap(),
+        LeaseClaim::Granted(_)
+    ));
     store.expire_leases_for_test();
     assert_eq!(store.recover_unfinished().await.unwrap(), 1);
     let events = stored_events(&store, &session.to_string()).await;
@@ -1265,10 +1267,13 @@ async fn expired_lease_is_recovered_and_a_live_lease_is_left_alone() {
     assert_eq!(interrupted[0].turn_id(), Some(turn.clone()));
     assert_eq!(store.recover_unfinished().await.unwrap(), 0);
     assert!(
-        store
-            .claim_lease(&scope, &session, &turn, "new-server")
-            .await
-            .unwrap(),
+        matches!(
+            store
+                .claim_lease(&scope, &session, &turn, "new-server")
+                .await
+                .unwrap(),
+            LeaseClaim::Granted(_)
+        ),
         "an expired lease must not block the replacement server"
     );
 
@@ -1293,12 +1298,13 @@ async fn expired_lease_is_recovered_and_a_live_lease_is_left_alone() {
             .await
             .unwrap();
     }
-    assert!(
+    assert!(matches!(
         store
             .claim_lease(&scope, &live_session, &live_turn, "live-server")
             .await
-            .unwrap()
-    );
+            .unwrap(),
+        LeaseClaim::Granted(_)
+    ));
     assert_eq!(
         store.recover_unfinished().await.unwrap(),
         0,
@@ -1311,10 +1317,14 @@ async fn expired_lease_is_recovered_and_a_live_lease_is_left_alone() {
             .all(|event| !event.ends_turn())
     );
     assert!(
-        !store
-            .claim_lease(&scope, &live_session, &live_turn, "other-server")
-            .await
-            .unwrap()
+        !matches!(
+            store
+                .claim_lease(&scope, &live_session, &live_turn, "other-server")
+                .await
+                .unwrap(),
+            LeaseClaim::Granted(_)
+        ),
+        "a live lease must reject another server"
     );
 }
 

@@ -324,6 +324,12 @@ async fn run_controller_turn(
     if cancel.is_cancelled() {
         return TurnOutcome::Interrupted;
     }
+    let Some(controller) = request.controller.clone() else {
+        return turn::failed_turn(
+            "Fabro session turn has no controller journal".to_owned(),
+            None,
+        );
+    };
     let handle = match dispatch_fabro_turn(
         &runtime,
         &registry,
@@ -335,6 +341,7 @@ async fn run_controller_turn(
         request.session_id.as_str(),
         turn_id,
         &request.input,
+        controller,
     )
     .await
     {
@@ -351,6 +358,7 @@ async fn run_controller_turn(
         storage,
         scope,
         event_turn_id,
+        request.controller,
     )
     .await
 }
@@ -372,23 +380,25 @@ mod tests {
     fn recording_sink() -> (TurnEventSink, Arc<Mutex<Vec<(String, Value)>>>) {
         let recorded = Arc::new(Mutex::new(Vec::new()));
         let output = recorded.clone();
-        let sink: TurnEventSink = Arc::new(move |name: &'static str, properties: Value| {
-            let output = output.clone();
-            Box::pin(async move {
-                output
-                    .lock()
-                    .map_err(|_| "sink poisoned".to_owned())?
-                    .push((name.to_owned(), properties.clone()));
-                Ok(SessionEvent {
-                    seq: 1,
-                    session_id: Ulid::new(),
-                    run_id: Ulid::new(),
-                    ts: jiff::Timestamp::UNIX_EPOCH,
-                    event: name.to_owned(),
-                    properties,
+        let sink: TurnEventSink = Arc::new(
+            move |name: &'static str, properties: Value, _controller_seq| {
+                let output = output.clone();
+                Box::pin(async move {
+                    output
+                        .lock()
+                        .map_err(|_| "sink poisoned".to_owned())?
+                        .push((name.to_owned(), properties.clone()));
+                    Ok(SessionEvent {
+                        seq: 1,
+                        session_id: Ulid::new(),
+                        run_id: Ulid::new(),
+                        ts: jiff::Timestamp::UNIX_EPOCH,
+                        event: name.to_owned(),
+                        properties,
+                    })
                 })
-            })
-        });
+            },
+        );
         (sink, recorded)
     }
 
@@ -414,6 +424,7 @@ mod tests {
             input: "hello".to_owned(),
             model: Some("model-1".to_owned()),
             provider: Some("provider-1".to_owned()),
+            controller: None,
         };
         let result = run_controller_turn(request, sink, cancel, registry, runtime, storage).await;
         assert!(matches!(result, TurnOutcome::Interrupted));

@@ -295,8 +295,10 @@ impl TurnScope {
 pub(super) struct RunEvents {
     events: Arc<Events>,
     scope: TurnScope,
-    tap: Option<tokio::sync::mpsc::UnboundedSender<Value>>,
+    tap: std::sync::Mutex<Option<TapSender>>,
 }
+
+pub(super) type TapSender = tokio::sync::mpsc::Sender<Value>;
 
 impl RunEvents {
     pub(super) fn new(events: Arc<Events>, resource: &str, thread: &str, run: &str) -> Self {
@@ -308,7 +310,7 @@ impl RunEvents {
         resource: &str,
         thread: &str,
         run: &str,
-        tap: Option<tokio::sync::mpsc::UnboundedSender<Value>>,
+        tap: Option<TapSender>,
     ) -> Self {
         let scope = TurnScope {
             id: run.into(),
@@ -316,7 +318,11 @@ impl RunEvents {
             thread: thread.into(),
         };
         let _ = events.publish_with(&Update::Start(scope.clone()), |_| [], Instant::now());
-        Self { events, scope, tap }
+        Self {
+            events,
+            scope,
+            tap: std::sync::Mutex::new(tap),
+        }
     }
 
     pub(super) fn publish(&self, event: Value) {
@@ -327,8 +333,10 @@ impl RunEvents {
         {
             return;
         }
-        if let Some(tap) = &self.tap {
-            let _ = tap.send(event.clone());
+        if let Ok(tap) = self.tap.lock()
+            && let Some(tap) = tap.as_ref()
+        {
+            let _ = tap.try_send(Value::Null);
         }
         let update = Update::Turn(self.scope.clone(), event);
         let Update::Turn(_, event) = &update else {

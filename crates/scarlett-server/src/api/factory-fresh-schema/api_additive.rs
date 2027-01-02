@@ -20,6 +20,7 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
         include_str!("../../../../../migrations/0450-fabro-auth-sessions.sql"),
         include_str!("../../../../../migrations/0454-fb11-automations.sql"),
         include_str!("../../../../../migrations/0461-session-turn-leases.sql"),
+        include_str!("../../../../../migrations/0484-session-turn-event-outbox.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&mut **transaction).await?;
     }

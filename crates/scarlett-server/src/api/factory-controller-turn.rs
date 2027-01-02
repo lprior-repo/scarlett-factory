@@ -62,7 +62,7 @@ use super::lifecycle::{
     CreateError, Registry, SignalBinding, TurnIdentity, prepare_signal_binding, resume_session,
     resume_session_for,
 };
-use super::stream::{self, Snapshot};
+use super::stream::{self, Snapshot, TapSender};
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
 use crate::units::factory_model_credential_reads::{
     CredentialReadError, missing_key, provider_key,
@@ -675,6 +675,14 @@ use crate::units::factory_scarlett_api_agent_generate::{
 struct TurnTerminal(Mutex<bool>);
 
 impl TurnTerminal {
+    fn sent(&self) -> bool {
+        let sent = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *sent
+    }
+
     fn publish(&self, terminal: bool, publish: impl FnOnce()) {
         let mut sent = self
             .0
@@ -757,11 +765,41 @@ struct AsyncTurnRowSink<'a, N> {
 
 struct TurnEventSink<F> {
     emit: F,
+    capture: Option<crate::units::fabro::sessions::TurnCommandSender>,
+    redactor: Option<super::super::factory_custom_providers::TurnErrorRedactor>,
+    thread: String,
+    terminal: Arc<TurnTerminal>,
 }
 
 impl<F: FnMut(Value) + Send> AsyncEventSink for TurnEventSink<F> {
     fn emit<'a>(&'a mut self, event: Value) -> ControllerTurnFuture<'a, Result<(), FactoryError>> {
         Box::pin(async move {
+            if !self.terminal.sent()
+                && let Some(commands) = self.capture.as_ref()
+                && event["type"].as_str() != Some("usage")
+                && ![&event["threadId"], &event["message"]["threadId"]]
+                    .into_iter()
+                    .filter_map(Value::as_str)
+                    .any(|thread| thread != self.thread)
+            {
+                let mut journaled = event.clone();
+                if matches!(
+                    journaled["type"].as_str(),
+                    Some("agent_start" | "agent_end" | "error" | "message_update")
+                ) {
+                    journaled["threadId"] = json!(self.thread);
+                }
+                let Some(redactor) = self.redactor.as_ref() else {
+                    return Err(FactoryError::new(
+                        "controller event capture requires a secret redactor",
+                    ));
+                };
+                redactor.event(&mut journaled);
+                let terminal = journaled["type"].as_str() == Some("agent_end");
+                crate::units::fabro::sessions::capture_sink(commands.clone(), terminal, journaled)
+                    .await
+                    .map_err(FactoryError::new)?;
+            }
             (self.emit)(event);
             Ok(())
         })
@@ -1692,7 +1730,16 @@ impl TurnRuntime {
                     RigChatProvider::scoped_chat(&endpoint, &key, &tenant, &transport_policy)?
                 }
                 .with_session_id(session_id.clone());
-                (client, None, endpoint, None)
+                (
+                    client,
+                    Some(
+                        super::super::factory_custom_providers::TurnErrorRedactor::from_api_key(
+                            &key,
+                        ),
+                    ),
+                    endpoint,
+                    None,
+                )
             } else if fleet_custom {
                 let custom = super::super::factory_custom_providers::turn_provider_for(
                     storage,
@@ -1790,7 +1837,11 @@ impl TurnRuntime {
                     "factory-default:openai:chat:no-proxy:limited-redirects:never-retry",
                 )?
                 .with_session_id(session_id),
-                None,
+                Some(
+                    super::super::factory_custom_providers::TurnErrorRedactor::from_api_key(
+                        &self.api_key,
+                    ),
+                ),
                 true,
                 RouteAuthorization {
                     provider: "openai".to_owned(),
@@ -1886,7 +1937,11 @@ impl TurnRuntime {
             let client =
                 RigChatProvider::selected_scoped(wire, &key, thinking, &tenant, &transport_policy)?
                     .with_session_id(session_id);
-            (client, None, endpoint)
+            (
+                client,
+                Some(super::super::factory_custom_providers::TurnErrorRedactor::from_api_key(&key)),
+                endpoint,
+            )
         } else {
             let custom = super::super::factory_custom_providers::turn_provider_for(
                 storage,
@@ -1983,6 +2038,7 @@ impl TurnRuntime {
             None,
             TurnIdentity::local(),
             None,
+            None,
         )
         .await
         .map(|(turn, _)| turn)
@@ -2030,6 +2086,7 @@ impl TurnRuntime {
                 Some(resumed),
                 TurnIdentity::local(),
                 None,
+                None,
             )
             .await?;
         tokio::spawn(log_turn(task, wait.session_id, wait.run_id));
@@ -2048,7 +2105,8 @@ impl TurnRuntime {
         input: (&str, Option<(&SignalBinding, &mut Value)>),
         resumed: Option<ResumeTurn>,
         identity: TurnIdentity<'_>,
-        event_tap: Option<tokio::sync::mpsc::UnboundedSender<Value>>,
+        event_tap: Option<TapSender>,
+        controller_capture: Option<crate::units::fabro::sessions::TurnCommandSender>,
     ) -> Result<
         (
             std::pin::Pin<Box<dyn Future<Output = TurnDisposition> + Send>>,
@@ -3020,7 +3078,13 @@ impl TurnRuntime {
                         funding_route_for_turn.clone(),
                         pool.clone(),
                     );
-                    let mut event_sink = TurnEventSink { emit: &mut emit };
+                    let mut event_sink = TurnEventSink {
+                        emit: &mut emit,
+                        capture: controller_capture.clone(),
+                        redactor: redactor.cloned(),
+                        thread: config.thread_id.clone(),
+                        terminal: Arc::clone(&worker_terminal),
+                    };
                     let outcome = match schema_result {
                         Ok(()) => {
                             Box::pin(run_turn(
@@ -3351,7 +3415,7 @@ pub(in crate::units) enum FabroTurnOutcome {
 pub(in crate::units) struct FabroTurnHandle {
     pub(in crate::units) run_id: String,
     pub(in crate::units) session_id: String,
-    pub(in crate::units) events: tokio::sync::mpsc::UnboundedReceiver<Value>,
+    pub(in crate::units) events: tokio::sync::mpsc::Receiver<Value>,
     pub(in crate::units) outcome: tokio::sync::oneshot::Receiver<FabroTurnOutcome>,
 }
 
@@ -3364,7 +3428,8 @@ async fn start_controller_turn(
     run_id: &str,
     text: &str,
     identity: TurnIdentity<'_>,
-    event_tap: Option<tokio::sync::mpsc::UnboundedSender<Value>>,
+    event_tap: Option<TapSender>,
+    controller_capture: Option<crate::units::fabro::sessions::TurnCommandSender>,
 ) -> Result<
     (
         std::pin::Pin<Box<dyn Future<Output = TurnDisposition> + Send>>,
@@ -3384,9 +3449,12 @@ async fn start_controller_turn(
             None,
             identity,
             event_tap,
+            controller_capture,
         )
         .await
 }
+
+pub(in crate::units) const FABRO_TURN_TAP_CAPACITY: usize = 256;
 
 pub(in crate::units) async fn dispatch_fabro_turn(
     runtime: &TurnRuntime,
@@ -3399,8 +3467,10 @@ pub(in crate::units) async fn dispatch_fabro_turn(
     session_id: &str,
     run_id: &str,
     text: &str,
+    controller: crate::units::fabro::sessions::ControllerRequest,
 ) -> Result<FabroTurnHandle, TurnStartError> {
-    let (events, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let (events, receiver) = tokio::sync::mpsc::channel(FABRO_TURN_TAP_CAPACITY);
+    let capture = controller.commands.clone();
     let (task, initial) = start_controller_turn(
         runtime,
         registry,
@@ -3421,6 +3491,7 @@ pub(in crate::units) async fn dispatch_fabro_turn(
             ),
         },
         Some(events),
+        Some(capture),
     )
     .await?;
     if initial.is_some() {
@@ -3525,6 +3596,7 @@ pub(in crate::units) async fn submit_message(
         text,
         TurnIdentity::local(),
         None,
+        None,
     )
     .await
     .map(|(task, _)| task);
@@ -3604,7 +3676,7 @@ pub(super) async fn submit_signal(
                 match Box::pin(runtime.start_input(
                     registry, storage, session_id, Some(&binding.thread), None, &run_id,
                     (&message.text, Some((binding, &mut message.signal))), None,
-                    TurnIdentity::local(), None,
+                    TurnIdentity::local(), None, None,
                 )).await {
                     Ok(turn) => return Ok(Some(turn)),
                     Err(TurnStartError::Conflict(_)) => {

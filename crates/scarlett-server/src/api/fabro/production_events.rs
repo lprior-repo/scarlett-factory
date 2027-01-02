@@ -189,7 +189,7 @@ impl EventTranslator {
         name: &'static str,
         properties: Value,
     ) -> Result<(), TurnFailure> {
-        (sink)(name, properties)
+        (sink)(name, properties, None)
             .await
             .map(|_| ())
             .map_err(|error| turn_failure(error, self.output.clone()))
@@ -231,23 +231,25 @@ mod tests {
     fn recording_sink() -> (TurnEventSink, Arc<Mutex<Vec<(String, Value)>>>) {
         let recorded = Arc::new(Mutex::new(Vec::new()));
         let output = recorded.clone();
-        let sink: TurnEventSink = Arc::new(move |name: &'static str, properties: Value| {
-            let output = output.clone();
-            Box::pin(async move {
-                output
-                    .lock()
-                    .map_err(|_| "sink poisoned".to_owned())?
-                    .push((name.to_owned(), properties.clone()));
-                Ok(SessionEvent {
-                    seq: 1,
-                    session_id: Ulid::new(),
-                    run_id: Ulid::new(),
-                    ts: jiff::Timestamp::UNIX_EPOCH,
-                    event: name.to_owned(),
-                    properties,
+        let sink: TurnEventSink = Arc::new(
+            move |name: &'static str, properties: Value, _controller_seq| {
+                let output = output.clone();
+                Box::pin(async move {
+                    output
+                        .lock()
+                        .map_err(|_| "sink poisoned".to_owned())?
+                        .push((name.to_owned(), properties.clone()));
+                    Ok(SessionEvent {
+                        seq: 1,
+                        session_id: Ulid::new(),
+                        run_id: Ulid::new(),
+                        ts: jiff::Timestamp::UNIX_EPOCH,
+                        event: name.to_owned(),
+                        properties,
+                    })
                 })
-            })
-        });
+            },
+        );
         (sink, recorded)
     }
 
@@ -344,7 +346,7 @@ mod tests {
     #[tokio::test]
     async fn sink_failure_is_returned_to_turn_driver() {
         let sink: TurnEventSink =
-            Arc::new(|_, _| Box::pin(async { Err("store unavailable".to_owned()) }));
+            Arc::new(|_, _, _| Box::pin(async { Err("store unavailable".to_owned()) }));
         let mut translator = EventTranslator::new("turn-1".to_owned());
         translator.apply(message_start(), &sink).await.unwrap();
         let failure = translator.apply(json!({"type":"message_update","id":"message-1","event":{"type":"text-delta","delta":"Hello"}}), &sink).await.unwrap_err();
