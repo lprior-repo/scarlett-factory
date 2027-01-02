@@ -69,15 +69,3 @@ pub fn NewInsight(project_id: String, api: InsightsPort) -> Element {
         }
     }
 }
-
-#[component]
-pub fn InsightsPlaceholder(project_id: String) -> Element {
-    rsx! {
-        section { class: "insights-placeholder", aria_labelledby: "insights-placeholder-heading",
-            h1 { id: "insights-placeholder-heading", tabindex: -1, "Insights" }
-            p { "Not available yet" }
-            p { "Insights is on the map but not built yet." }
-            a { href: super::editor::insights_path(&project_id), "Open the local Insights editor" }
-        }
-    }
-}

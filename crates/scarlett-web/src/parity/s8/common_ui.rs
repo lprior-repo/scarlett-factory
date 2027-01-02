@@ -94,8 +94,11 @@ pub fn run_path(project_id: &str, run_id: &str) -> String {
     crate::routes::Route::RunDetail {
         project_id: project_id.to_owned(),
         run_id: run_id.to_owned(),
+        query: String::new(),
     }
     .to_string()
+    .trim_end_matches('?')
+    .to_owned()
 }
 
 pub fn navigate(path: String) {

@@ -19,8 +19,6 @@ pub(super) enum Screen {
     ChatsNew,
     Chat,
     Ask,
-    Run,
-    RunAsk,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -156,15 +154,13 @@ const GET_SYSTEM_INFO: Operation = Operation {
 
 impl Screen {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 8] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::Home,
         Self::Start,
         Self::StartPrototype,
         Self::ChatsNew,
         Self::Chat,
         Self::Ask,
-        Self::Run,
-        Self::RunAsk,
     ];
 
     fn title(self) -> &'static str {
@@ -175,8 +171,6 @@ impl Screen {
             Self::ChatsNew => "New chat",
             Self::Chat => "Chat",
             Self::Ask => "Ask Fabro",
-            Self::Run => "Run",
-            Self::RunAsk => "Run chat",
         }
     }
 
@@ -213,14 +207,6 @@ impl Screen {
                 SUBMIT_SESSION_TURN,
                 INTERRUPT_SESSION_TURN,
                 LIST_MODELS,
-            ],
-            Self::Run => &[RETRIEVE_RUN, GET_RUN_STATE],
-            Self::RunAsk => &[
-                RETRIEVE_RUN,
-                LIST_RUN_SESSIONS,
-                CREATE_RUN_SESSION,
-                LIST_SESSION_EVENTS,
-                SUBMIT_SESSION_TURN,
             ],
         }
     }

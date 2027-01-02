@@ -9,7 +9,7 @@ pub use administration::{
 };
 pub use catalog::models_screen;
 pub use live_events::live_events_screen;
-pub use overview::{settings_index, v2_settings_placeholder};
+pub use overview::settings_index;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NavItem {

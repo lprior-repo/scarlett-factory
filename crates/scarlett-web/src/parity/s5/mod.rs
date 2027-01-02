@@ -139,12 +139,12 @@ mod tests {
         assert_eq!(
             paths,
             [
-                "/factories/factory%20one/runs/run%2F1/files",
-                "/factories/factory%20one/runs/run%2F1/artifacts",
-                "/factories/factory%20one/runs/run%2F1/logs",
-                "/factories/factory%20one/runs/run%2F1/events",
-                "/factories/factory%20one/runs/run%2F1/source",
-                "/factories/factory%20one/runs/run%2F1/settings",
+                "/dioxus/factories/factory%20one/runs/run%2F1/files",
+                "/dioxus/factories/factory%20one/runs/run%2F1/artifacts",
+                "/dioxus/factories/factory%20one/runs/run%2F1/logs",
+                "/dioxus/factories/factory%20one/runs/run%2F1/events",
+                "/dioxus/factories/factory%20one/runs/run%2F1/source",
+                "/dioxus/factories/factory%20one/runs/run%2F1/settings",
             ]
         );
     }

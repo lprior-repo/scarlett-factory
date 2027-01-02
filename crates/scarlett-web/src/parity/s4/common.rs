@@ -143,7 +143,7 @@ pub fn preview_runs_path(project: &str) -> String {
     format!("/dioxus/factories/{}/fabro/preview/runs", encode(project))
 }
 
-pub fn existing_run_path(project: &str, id: &str, suffix: &str) -> String {
+pub fn legacy_run_path(project: &str, id: &str, suffix: &str) -> String {
     format!(
         "/dioxus/factories/{}/runs/{}{}",
         encode(project),
@@ -196,7 +196,7 @@ mod tests {
             "/dioxus/factories/project/fabro/runs/run%401"
         );
         assert_eq!(
-            existing_run_path("project", "run@1", "/files"),
+            legacy_run_path("project", "run@1", "/files"),
             "/dioxus/factories/project/runs/run%401/files"
         );
     }
@@ -285,7 +285,7 @@ pub fn RunShell(
             nav { class: "s4-tabs", aria_label: "Run views",
                 a { href: "{base}", aria_current: if active.is_empty() { "page" } else { "false" }, "Overview" }
                 a { href: "{base}/stages", aria_current: if active == "stages" { "page" } else { "false" }, "Stages" }
-                a { href: existing_run_path(&project, &run.id, "/files"), aria_current: if active == "files" { "page" } else { "false" }, "Files Changed" if changes > 0 { span { class: "s4-badge", "{changes}" } } }
+                a { href: legacy_run_path(&project, &run.id, "/files"), aria_current: if active == "files" { "page" } else { "false" }, "Files Changed" if changes > 0 { span { class: "s4-badge", "{changes}" } } }
                 a { href: "{base}/children", aria_current: if active == "children" { "page" } else { "false" }, "Children" if run.children_count > 0 { span { class: "s4-badge", "{run.children_count}" } } }
                 a { href: "{base}/usage", aria_current: if active == "usage" { "page" } else { "false" }, "Usage" }
             }

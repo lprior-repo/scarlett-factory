@@ -13,6 +13,21 @@ use crate::{
     stored_agents, ui,
 };
 
+fn insight_params(query: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let mut sql = None;
+    let mut name = None;
+    let mut saved_query = None;
+    for (key, value) in query.split('&').filter_map(|part| part.split_once('=')) {
+        match key {
+            "sql" => sql = Some(value.to_owned()),
+            "name" => name = Some(value.to_owned()),
+            "query" => saved_query = Some(value.to_owned()),
+            _ => {}
+        }
+    }
+    (sql, name, saved_query)
+}
+
 fn parity_context(
     project_id: String,
     run_id: Option<String>,
@@ -22,13 +37,10 @@ fn parity_context(
 ) -> parity::s4::ScreenContext {
     let mut values = std::collections::BTreeMap::<String, Vec<String>>::new();
     for (key, value) in query.split('&').filter_map(|part| part.split_once('=')) {
-        let key = percent_encoding::percent_decode_str(key)
-            .decode_utf8_lossy()
-            .into_owned();
-        let value = percent_encoding::percent_decode_str(value)
-            .decode_utf8_lossy()
-            .into_owned();
-        values.entry(key).or_default().push(value);
+        values
+            .entry(key.to_owned())
+            .or_default()
+            .push(value.to_owned());
     }
     parity::s4::ScreenContext {
         project_id,
@@ -188,15 +200,19 @@ pub(crate) fn AskFabro(project_id: String, run_id: Option<String>) -> Element {
 }
 
 #[component]
-pub(crate) fn RunDetail(project_id: String, run_id: String) -> Element {
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Run, scope: format!("{project_id} / {run_id}") } };
-    rsx! { FactoryShell { project_id, active: "home".to_string(), board_context: false, child } }
+pub(crate) fn RunDetail(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunOverview,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
 }
 
 #[component]
-pub(crate) fn RunAskFabro(project_id: String, run_id: String) -> Element {
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::RunAsk, scope: format!("{project_id} / {run_id}") } };
-    rsx! { FactoryShell { project_id, active: "ask".to_string(), board_context: false, child } }
+pub(crate) fn RunAskFabro(project_id: String, run_id: String, query: String) -> Element {
+    parity::s4::render(
+        parity::s4::ScreenKind::RunStages,
+        parity_context(project_id, Some(run_id), None, None, &query),
+    )
 }
 
 #[component]
@@ -1042,8 +1058,9 @@ pub(crate) fn ObserveMetrics(project_id: String, query: String) -> Element {
 }
 
 #[component]
-pub(crate) fn V2Insights(project_id: String) -> Element {
-    rsx! { parity::s11::templates::InsightsPlaceholder { project_id } }
+pub(crate) fn V2Insights(project_id: String, query: String) -> Element {
+    let (sql, name, saved_query) = insight_params(&query);
+    rsx! { Insights { project_id, sql, name, query: saved_query } }
 }
 
 #[component]
@@ -1171,7 +1188,7 @@ pub(crate) fn PlatformSettingsSection(project_id: String, section: String) -> El
 
 #[component]
 pub(crate) fn V2Settings(project_id: String) -> Element {
-    platform_page(project_id, ScreenKind::V2Settings)
+    platform_page(project_id, ScreenKind::SettingsIndex)
 }
 
 #[component]
@@ -1699,6 +1716,62 @@ pub(crate) fn Review(project_id: String) -> Element {
         },
         Some(Ok(_)) => rsx! { Redirect { to: Route::Work { project_id, item: None } } },
         Some(Err(err)) => rsx! { ErrorNotice { message: err.to_string() } },
+    }
+}
+
+#[cfg(test)]
+mod legacy_address_tests {
+    use super::*;
+
+    #[test]
+    fn v2_insights_reads_router_decoded_editor_filters() {
+        assert_eq!(
+            insight_params("sql=SELECT 'a'&name=Daily+report&query=saved/1"),
+            (
+                Some("SELECT 'a'".to_owned()),
+                Some("Daily+report".to_owned()),
+                Some("saved/1".to_owned()),
+            )
+        );
+        assert_eq!(insight_params(""), (None, None, None));
+        assert_eq!(
+            insight_params("sql=a%41b"),
+            (Some("a%41b".to_owned()), None, None)
+        );
+        assert_eq!(insight_params("sql"), (None, None, None));
+    }
+
+    #[test]
+    fn run_context_keeps_repeated_router_decoded_filters() {
+        let context = parity_context(
+            "project".to_owned(),
+            Some("run".to_owned()),
+            None,
+            None,
+            "tag=a&tag=c&view=a%41b",
+        );
+        assert_eq!(context.first("tag"), Some("a"));
+        assert_eq!(
+            context.query.get("tag").map(Vec::as_slice),
+            Some(&["a".to_owned(), "c".to_owned()][..])
+        );
+        assert_eq!(context.first("view"), Some("a%41b"));
+    }
+
+    #[test]
+    fn run_context_scopes_the_project_and_run() {
+        let context = parity_context(
+            "project one".to_owned(),
+            Some("run/1".to_owned()),
+            None,
+            None,
+            "view=events/1",
+        );
+        assert_eq!(context.project_id, "project one");
+        assert_eq!(context.run_id.as_deref(), Some("run/1"));
+        assert_eq!(context.first("view"), Some("events/1"));
+        assert!(context.stage_id.is_none());
+        assert!(context.tab.is_none());
     }
 }
 
