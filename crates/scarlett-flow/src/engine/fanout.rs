@@ -448,11 +448,7 @@ impl Fanout {
             records: Vec::new(),
             commands: Vec::new(),
         };
-        for index in 0..events.len() {
-            let event = match events.get(index) {
-                Some(event) => event,
-                None => panic!("event bounds"),
-            };
+        for event in events {
             let (next_state, next_out) = Self::apply(state, event.clone(), out);
             state = next_state;
             out = next_out;
