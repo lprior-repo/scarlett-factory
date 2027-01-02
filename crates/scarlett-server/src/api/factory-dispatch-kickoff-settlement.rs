@@ -38,6 +38,30 @@ pub(in crate::units) enum Error {
     ReceiptCommit(#[source] sqlx::Error),
     #[error("Publication remote is unreachable")]
     PublicationUnreachable,
+    #[error("Publication target moved to a different commit")]
+    PublicationConflict,
+}
+
+fn observed(
+    finding: super::super::factory_publication_receipt::Finding,
+) -> Result<(), Error> {
+    use super::super::factory_publication_receipt::Finding;
+    match finding {
+        Finding::Published => Ok(()),
+        Finding::Conflict => Err(Error::PublicationConflict),
+        Finding::Finish | Finding::Unproven | Finding::Retry => Err(Error::PublicationUnreachable),
+    }
+}
+
+fn probed_stage(
+    finding: super::super::factory_publication_receipt::Finding,
+) -> Result<(), Error> {
+    use super::super::factory_publication_receipt::Finding;
+    match finding {
+        Finding::Published | Finding::Finish => Ok(()),
+        Finding::Conflict => Err(Error::PublicationConflict),
+        Finding::Unproven | Finding::Retry => Err(Error::PublicationUnreachable),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -337,6 +361,7 @@ impl Attempt<'_> {
             now,
             observability_enabled,
             super::super::factory_publication_receipt::probe,
+            super::super::factory_publication_receipt::finish,
         )
         .await
     }
@@ -347,12 +372,15 @@ impl Attempt<'_> {
         now: i64,
         observability_enabled: bool,
         probe: super::super::factory_publication_receipt::Probe,
+        finish: super::super::factory_publication_receipt::Finish,
     ) -> Result<(Tx<'a>, Recovery), Error> {
         let probed = self.probe_publication(pool, probe).await?;
-        if probed.as_ref().is_some_and(|publication| {
-            publication.finding != super::super::factory_publication_receipt::Finding::Published
-        }) {
-            return Err(Error::PublicationUnreachable);
+        if let Some(publication) = probed.as_ref() {
+            probed_stage(publication.finding)?;
+        }
+        let probed = self.finish_publication(pool, finish, probed).await?;
+        if let Some(publication) = probed.as_ref() {
+            observed(publication.finding)?;
         }
         let mut tx = self.begin(pool).await?;
         let run = self.latest(&mut tx).await?;
@@ -383,6 +411,37 @@ impl Attempt<'_> {
             }
         };
         Ok((tx, disposition))
+    }
+
+    async fn finish_publication(
+        &self,
+        pool: &PgPool,
+        finish: super::super::factory_publication_receipt::Finish,
+        probed: Option<ProbedPublication>,
+    ) -> Result<Option<ProbedPublication>, Error> {
+        use super::super::factory_publication_receipt::Finding;
+        let Some(mut probed) = probed else {
+            return Ok(None);
+        };
+        if probed.finding != Finding::Finish {
+            return Ok(Some(probed));
+        }
+        let mut tx = self.begin(pool).await?;
+        let run = self.latest(&mut tx).await?;
+        let run = run.ok_or(Error::PublicationUnreachable)?;
+        if run.run.kickoff_id != probed.run.run.kickoff_id || run.attempt != probed.run.attempt {
+            return Err(Error::PublicationUnreachable);
+        }
+        let receipt = self
+            .publication_receipt(&mut tx, &run)
+            .await?
+            .ok_or(Error::PublicationUnreachable)?;
+        if receipt != probed.receipt {
+            return Err(Error::PublicationUnreachable);
+        }
+        tx.rollback().await?;
+        probed.finding = finish(&receipt).await;
+        Ok(Some(probed))
     }
 
     async fn probe_publication(
@@ -465,7 +524,10 @@ impl Attempt<'_> {
     ) -> Result<Recovery, Error> {
         use super::super::factory_publication_receipt::{Finding, branch};
         match finding {
-            Finding::Retry | Finding::Unproven => Err(Error::PublicationUnreachable),
+            Finding::Finish | Finding::Retry | Finding::Unproven => {
+                Err(Error::PublicationUnreachable)
+            }
+            Finding::Conflict => Err(Error::PublicationConflict),
             Finding::Published => {
                 self.verify_claim(tx).await?;
                 lock_settling_binding(tx, run).await?;
@@ -579,6 +641,7 @@ impl Attempt<'_> {
             interrupted,
             message,
             super::super::factory_publication_receipt::probe,
+            super::super::factory_publication_receipt::finish,
         )
         .await
     }
@@ -590,12 +653,15 @@ impl Attempt<'_> {
         interrupted: bool,
         message: Option<&str>,
         probe: super::super::factory_publication_receipt::Probe,
+        finish: super::super::factory_publication_receipt::Finish,
     ) -> Result<Recovery, Error> {
         let probed = self.probe_publication(pool, probe).await?;
-        if probed.as_ref().is_some_and(|publication| {
-            publication.finding != super::super::factory_publication_receipt::Finding::Published
-        }) {
-            return Err(Error::PublicationUnreachable);
+        if let Some(publication) = probed.as_ref() {
+            probed_stage(publication.finding)?;
+        }
+        let probed = self.finish_publication(pool, finish, probed).await?;
+        if let Some(publication) = probed.as_ref() {
+            observed(publication.finding)?;
         }
         let mut tx = self.begin(pool).await?;
         let run = self.latest(&mut tx).await?;

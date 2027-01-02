@@ -13,9 +13,17 @@ CREATE TABLE IF NOT EXISTS public.factory_publication_receipts (
     revision text NOT NULL CHECK (revision ~ '^[0-9a-f]{40}$'),
     tree text NOT NULL CHECK (tree ~ '^[0-9a-f]{40}$'),
     protected_effect_id text,
+    parent text NOT NULL CHECK (parent ~ '^[0-9a-f]{40}$'),
+    objects bytea NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (run_id)
 );
 
 ALTER TABLE public.factory_publication_receipts
     ADD COLUMN IF NOT EXISTS protected_effect_id text;
+
+ALTER TABLE public.factory_publication_receipts
+    ADD COLUMN IF NOT EXISTS parent text;
+
+ALTER TABLE public.factory_publication_receipts
+    ADD COLUMN IF NOT EXISTS objects bytea;

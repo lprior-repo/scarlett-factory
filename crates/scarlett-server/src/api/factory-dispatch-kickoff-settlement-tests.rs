@@ -1,4 +1,4 @@
-use super::super::super::factory_publication_receipt::{Finding, Probe, Receipt};
+use super::super::super::factory_publication_receipt::{Finding, Finish, Probe, Receipt};
 use super::super::{Effects, PendingHandler, PendingStartDisposition, Runtime};
 use super::*;
 use crate::units::ProjectReads;
@@ -27,6 +27,8 @@ fn owner_token(attempt: i32, generation: i64) -> String {
 
 const REVISION: &str = "1111111111111111111111111111111111111111";
 const TREE: &str = "2222222222222222222222222222222222222222";
+const PARENT: &str = "4444444444444444444444444444444444444444";
+const OBJECTS: [u8; 4] = [1, 2, 3, 4];
 
 fn publication_effect() -> scarlett_runtime::flow::store::effect_receipt::Effect {
     scarlett_runtime::flow::store::effect_receipt::Effect {
@@ -36,6 +38,19 @@ fn publication_effect() -> scarlett_runtime::flow::store::effect_receipt::Effect
         remote: "https://git.example/repo.git".into(),
         target: "refs/heads/candidate".into(),
         revision: REVISION.into(),
+    }
+}
+
+fn sealed(
+    effect: scarlett_runtime::flow::store::effect_receipt::Effect,
+    protected_effect_id: Option<&str>,
+) -> scarlett_runtime::run_start::checkout::SealedPublication {
+    scarlett_runtime::run_start::checkout::SealedPublication {
+        effect,
+        tree: TREE.into(),
+        parent: PARENT.into(),
+        protected_effect_id: protected_effect_id.map(str::to_owned),
+        objects: OBJECTS.to_vec(),
     }
 }
 
@@ -51,6 +66,28 @@ fn retry(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
     Box::pin(async { Finding::Retry })
 }
 
+fn finish(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
+    Box::pin(async { Finding::Finish })
+}
+
+fn conflicting(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
+    Box::pin(async { Finding::Conflict })
+}
+
+fn finished(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
+    Box::pin(async { Finding::Published })
+}
+
+fn finish_retry(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
+    Box::pin(async { Finding::Retry })
+}
+
+fn finish_conflict(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
+    Box::pin(async { Finding::Conflict })
+}
+
+static CHANGING_FINISH_STARTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+static CHANGING_FINISH_RELEASE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static SLOW_PROBE_STARTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static CHANGING_PROBE_STARTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static CHANGING_PROBE_RELEASE: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -67,6 +104,14 @@ fn changing_published(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Sen
     Box::pin(async {
         CHANGING_PROBE_STARTED.notify_one();
         CHANGING_PROBE_RELEASE.notified().await;
+        Finding::Published
+    })
+}
+
+fn changing_finished(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
+    Box::pin(async {
+        CHANGING_FINISH_STARTED.notify_one();
+        CHANGING_FINISH_RELEASE.notified().await;
         Finding::Published
     })
 }
@@ -204,9 +249,18 @@ impl Fixture {
     }
 
     async fn recover_with(&self, owner: &str, probe: Probe) -> Result<Recovery, Error> {
+        self.recover_finishing(owner, probe, published).await
+    }
+
+    async fn recover_finishing(
+        &self,
+        owner: &str,
+        probe: Probe,
+        finish: Finish,
+    ) -> Result<Recovery, Error> {
         let (tx, result) = self
             .attempt(owner)
-            .resume_with(&self.pool, RESUMED, false, probe)
+            .resume_with(&self.pool, RESUMED, false, probe, finish)
             .await?;
         tx.commit().await?;
         Ok(result)
@@ -237,9 +291,7 @@ impl Fixture {
             super::super::super::factory_publication_receipt::seal(
                 &self.pool,
                 &identity,
-                &publication_effect(),
-                TREE,
-                protected_effect_id,
+                &sealed(publication_effect(), protected_effect_id),
             )
             .await?
         );
@@ -2179,9 +2231,7 @@ async fn protected_publication_recovery_acknowledges_the_sealed_effect() -> Test
         super::super::super::factory_publication_receipt::seal(
             &fixture.pool,
             &identity,
-            &effect,
-            TREE,
-            Some(&effect_id),
+            &sealed(effect, Some(&effect_id)),
         )
         .await?
     );
@@ -2227,6 +2277,7 @@ async fn unconfirmed_provider_recovers_a_sealed_publication() -> TestResult {
                 false,
                 None,
                 published,
+                published,
             )
             .await?,
         Recovery::Complete(FIRST.into())
@@ -2265,7 +2316,10 @@ async fn publication_recovery_defers_an_unreachable_remote_without_settling() ->
     fixture.seal().await?;
     fixture.stage(bare_end(RunOutcome::Complete)).await?;
     assert!(matches!(
-        fixture.attempt(OWNER).resume_with(&fixture.pool, RESUMED, false, retry).await,
+        fixture
+            .attempt(OWNER)
+            .resume_with(&fixture.pool, RESUMED, false, retry, published)
+            .await,
         Err(Error::PublicationUnreachable)
     ));
     assert_eq!(
@@ -2288,7 +2342,7 @@ async fn publication_probe_runs_outside_the_claim_transaction() -> TestResult {
     let started = std::time::Instant::now();
     let recovery = fixture
         .attempt(OWNER)
-        .resume_with(&fixture.pool, RESUMED, false, slow_published);
+        .resume_with(&fixture.pool, RESUMED, false, slow_published, published);
     tokio::pin!(recovery);
     tokio::select! {
         _ = &mut recovery => panic!("recovery finished before the slow probe started"),
@@ -2317,7 +2371,7 @@ async fn publication_recovery_revalidates_a_receipt_changed_during_the_probe() -
     let snapshot = fixture.stored().await?;
     let recovery = fixture
         .attempt(OWNER)
-        .resume_with(&fixture.pool, RESUMED, false, changing_published);
+        .resume_with(&fixture.pool, RESUMED, false, changing_published, published);
     tokio::pin!(recovery);
     tokio::select! {
         _ = &mut recovery => panic!("recovery finished before the probe started"),
@@ -2401,9 +2455,7 @@ async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestRe
         !super::super::super::factory_publication_receipt::seal(
             &fixture.pool,
             &identity,
-            &moved,
-            TREE,
-            None,
+            &sealed(moved, None),
         )
         .await?
     );
@@ -2412,9 +2464,7 @@ async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestRe
         !super::super::super::factory_publication_receipt::seal(
             &fixture.pool,
             &identity,
-            &publication_effect(),
-            TREE,
-            None,
+            &sealed(publication_effect(), None),
         )
         .await?
     );
@@ -2425,5 +2475,100 @@ async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestRe
     .fetch_one(&fixture.pool)
     .await?;
     assert_eq!(stored, REVISION);
+    Ok(())
+}
+
+#[tokio::test]
+async fn publication_recovery_finishes_a_target_absent_publication() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.seal().await?;
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    assert_eq!(
+        fixture.recover_finishing(OWNER, finish, finished).await?,
+        Recovery::Complete(FIRST.into())
+    );
+    assert_eq!(fixture.pending().await?, ("leased".into(), 1, Some(OWNER.into())));
+    let (run, ends, receipt) = fixture.stored().await?;
+    assert_eq!(run, json!([OWNER, "complete", RESUMED, RESUMED]));
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0][7], "complete");
+    assert!(!receipt);
+    assert_eq!(publication_events(&fixture).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn publication_recovery_refuses_a_conflicting_target() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.seal().await?;
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    let snapshot = fixture.stored().await?;
+    assert!(matches!(
+        fixture.recover_finishing(OWNER, finish, finish_conflict).await,
+        Err(Error::PublicationConflict)
+    ));
+    assert_eq!(fixture.stored().await?, snapshot);
+    assert!(publication_events(&fixture).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn publication_recovery_refuses_a_conflict_reported_before_the_finish() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.seal().await?;
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    let snapshot = fixture.stored().await?;
+    assert!(matches!(
+        fixture.recover_finishing(OWNER, conflicting, finished).await,
+        Err(Error::PublicationConflict)
+    ));
+    assert_eq!(fixture.stored().await?, snapshot);
+    assert!(publication_events(&fixture).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn publication_recovery_defers_an_unreachable_finish() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.seal().await?;
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    let snapshot = fixture.stored().await?;
+    assert!(matches!(
+        fixture.recover_finishing(OWNER, finish, finish_retry).await,
+        Err(Error::PublicationUnreachable)
+    ));
+    assert_eq!(fixture.stored().await?, snapshot);
+    assert_eq!(fixture.pending().await?, ("leased".into(), 1, Some(OWNER.into())));
+    assert!(publication_events(&fixture).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn publication_recovery_revalidates_a_receipt_changed_during_the_finish() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.seal().await?;
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    let snapshot = fixture.stored().await?;
+    let recovery = fixture
+        .attempt(OWNER)
+        .resume_with(&fixture.pool, RESUMED, false, finish, changing_finished);
+    tokio::pin!(recovery);
+    tokio::select! {
+        _ = &mut recovery => panic!("recovery finished before the finish started"),
+        _ = CHANGING_FINISH_STARTED.notified() => {}
+    }
+    sqlx::query("UPDATE factory_publication_receipts SET revision=$2 WHERE run_id=$1")
+        .bind(FIRST)
+        .bind("3333333333333333333333333333333333333333")
+        .execute(&fixture.pool)
+        .await?;
+    CHANGING_FINISH_RELEASE.notify_one();
+    assert!(matches!(
+        recovery.await,
+        Err(Error::PublicationUnreachable)
+    ));
+    assert_eq!(fixture.stored().await?, snapshot);
+    assert_eq!(fixture.pending().await?, ("leased".into(), 1, Some(OWNER.into())));
+    assert!(publication_events(&fixture).await?.is_empty());
     Ok(())
 }

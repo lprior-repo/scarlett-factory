@@ -3,7 +3,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use scarlett_runtime::flow::store::effect_receipt::Effect;
-use scarlett_runtime::run_start::checkout::lookup::{self, Seen};
+use scarlett_runtime::run_start::checkout::SealedPublication;
+use scarlett_runtime::run_start::checkout::lookup::{self, Recovery};
 
 use super::factory_run_outcome::AttemptIdentity;
 
@@ -16,6 +17,8 @@ pub(super) enum Error {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Finding {
     Published,
+    Finish,
+    Conflict,
     Unproven,
     Retry,
 }
@@ -24,16 +27,17 @@ pub(super) enum Finding {
 pub(super) struct Receipt {
     pub(super) effect: Effect,
     pub(super) tree: String,
+    pub(super) parent: String,
     pub(super) protected_effect_id: Option<String>,
+    pub(super) objects: Vec<u8>,
 }
 
 pub(super) async fn seal(
     pool: &PgPool,
     attempt: &AttemptIdentity,
-    effect: &Effect,
-    tree: &str,
-    protected_effect_id: Option<&str>,
+    sealed: &SealedPublication,
 ) -> Result<bool, Error> {
+    let effect = &sealed.effect;
     let inserted = sqlx::query(
         "WITH claimed AS MATERIALIZED (
              SELECT p.id FROM factory_pending_starts p
@@ -49,8 +53,8 @@ pub(super) async fn seal(
          INSERT INTO factory_publication_receipts
              (run_id, pending_start_id, binding_id, org_id, factory_project_id,
               lease_owner, attempt, claim_generation, repository_id, remote, target, revision, tree,
-              protected_effect_id)
-         SELECT $1, $2::uuid, $5, $3, $4, $8, $6, $7, $9, $10, $11, $12, $13, $14
+              protected_effect_id, parent, objects)
+         SELECT $1, $2::uuid, $5, $3, $4, $8, $6, $7, $9, $10, $11, $12, $13, $14, $15, $16
          FROM claimed
          ON CONFLICT (run_id) DO UPDATE SET run_id = EXCLUDED.run_id
          WHERE factory_publication_receipts.pending_start_id = EXCLUDED.pending_start_id
@@ -66,7 +70,9 @@ pub(super) async fn seal(
            AND factory_publication_receipts.revision = EXCLUDED.revision
            AND factory_publication_receipts.tree = EXCLUDED.tree
            AND factory_publication_receipts.protected_effect_id
-               IS NOT DISTINCT FROM EXCLUDED.protected_effect_id",
+               IS NOT DISTINCT FROM EXCLUDED.protected_effect_id
+           AND factory_publication_receipts.parent = EXCLUDED.parent
+           AND factory_publication_receipts.objects = EXCLUDED.objects",
     )
     .bind(&attempt.run_id)
     .bind(&attempt.pending_start_id)
@@ -80,8 +86,10 @@ pub(super) async fn seal(
     .bind(&effect.remote)
     .bind(&effect.target)
     .bind(&effect.revision)
-    .bind(tree)
-    .bind(protected_effect_id)
+    .bind(&sealed.tree)
+    .bind(&sealed.protected_effect_id)
+    .bind(&sealed.parent)
+    .bind(&sealed.objects)
     .execute(pool)
     .await?
     .rows_affected();
@@ -99,7 +107,8 @@ pub(super) async fn load(
 ) -> Result<Option<Receipt>, Error> {
     let row = sqlx::query(
         "SELECT r.org_id, r.factory_project_id, r.repository_id, r.remote, r.target,
-                r.revision, r.tree, r.protected_effect_id
+                r.revision, r.tree, r.protected_effect_id,
+                COALESCE(r.parent, '') AS parent, COALESCE(r.objects, ''::bytea) AS objects
          FROM factory_publication_receipts r
          JOIN factory_open_runs o ON o.kickoff_id = r.run_id
          WHERE r.run_id = $1 AND r.pending_start_id = $2::uuid
@@ -123,7 +132,9 @@ pub(super) async fn load(
     use sqlx::Row;
     let receipt = Receipt {
         tree: row.try_get("tree")?,
+        parent: row.try_get("parent")?,
         protected_effect_id: row.try_get("protected_effect_id")?,
+        objects: row.try_get("objects")?,
         effect: Effect {
             org_id: row.try_get("org_id")?,
             project_id: row.try_get("factory_project_id")?,
@@ -139,16 +150,48 @@ pub(super) async fn load(
 pub(super) type Probe =
     for<'a> fn(&'a Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + 'a>>;
 
+pub(super) type Finish =
+    for<'a> fn(&'a Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + 'a>>;
+
 pub(super) fn probe(receipt: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
     Box::pin(find(receipt))
 }
 
-async fn find(receipt: &Receipt) -> Finding {
-    match lookup::find(&receipt.effect).await {
-        Seen::Published => Finding::Published,
-        Seen::Unproven => Finding::Unproven,
-        Seen::Unreachable => Finding::Retry,
+pub(super) fn finish(receipt: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
+    Box::pin(deliver(receipt))
+}
+
+fn map(finding: Recovery) -> Finding {
+    match finding {
+        Recovery::Published => Finding::Published,
+        Recovery::Finish => Finding::Finish,
+        Recovery::Conflict => Finding::Conflict,
+        Recovery::Unreachable => Finding::Retry,
     }
+}
+
+async fn find(receipt: &Receipt) -> Finding {
+    map(
+        lookup::inspect(
+            &receipt.effect,
+            &receipt.parent,
+            receipt.protected_effect_id.is_some(),
+            &receipt.objects,
+        )
+        .await,
+    )
+}
+
+async fn deliver(receipt: &Receipt) -> Finding {
+    map(
+        lookup::finish(
+            &receipt.effect,
+            &receipt.parent,
+            receipt.protected_effect_id.is_some(),
+            &receipt.objects,
+        )
+        .await,
+    )
 }
 
 pub(super) fn branch(target: &str) -> &str {
