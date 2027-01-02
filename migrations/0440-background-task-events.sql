@@ -78,6 +78,11 @@ END;
 $function$;
 
 DROP TRIGGER IF EXISTS scarlett_background_task_event ON public.scarlett_background_tasks;
-CREATE TRIGGER scarlett_background_task_event
-AFTER INSERT OR UPDATE OF status ON public.scarlett_background_tasks
+DROP TRIGGER IF EXISTS scarlett_background_task_insert_event ON public.scarlett_background_tasks;
+DROP TRIGGER IF EXISTS scarlett_background_task_update_event ON public.scarlett_background_tasks;
+CREATE TRIGGER scarlett_background_task_insert_event
+AFTER INSERT ON public.scarlett_background_tasks
+FOR EACH ROW EXECUTE FUNCTION public.scarlett_background_task_event();
+CREATE TRIGGER scarlett_background_task_update_event
+AFTER UPDATE OF status ON public.scarlett_background_tasks
 FOR EACH ROW EXECUTE FUNCTION public.scarlett_background_task_event();
