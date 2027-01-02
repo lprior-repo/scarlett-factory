@@ -197,6 +197,97 @@ fn managed_inline_review_override(
     Some((summary, payload))
 }
 
+fn signal_metadata(
+    notification: &Notification<'_>,
+    delivery_id: &str,
+    target_url: Option<&str>,
+) -> Map<String, Value> {
+    let mut metadata = Map::new();
+    metadata.insert(
+        "event".to_owned(),
+        Value::from(notification.metadata.event.as_str()),
+    );
+    metadata.insert(
+        "action".to_owned(),
+        Value::from(notification.action.as_str()),
+    );
+    metadata.insert(
+        "repository".to_owned(),
+        notification
+            .metadata
+            .repository
+            .clone()
+            .map_or(Value::Null, Value::from),
+    );
+    if let Some(issue) = notification.metadata.issue_number {
+        metadata.insert("issueNumber".to_owned(), json_number(issue));
+    }
+    metadata.insert(
+        "pullRequestNumber".to_owned(),
+        json_number(notification.target.pull_request_number),
+    );
+    if let Some(url) = target_url {
+        metadata.insert("targetUrl".to_owned(), Value::from(url));
+    }
+    metadata.insert("deliveryId".to_owned(), Value::from(delivery_id));
+    metadata
+}
+
+fn plan_subscription<'a>(
+    notification: &'a Notification<'a>,
+    subscription: &'a PullRequestSubscription,
+    payload: &'a Map<String, Value>,
+    github: Option<&GithubContext<'_>>,
+    delivery_id: &str,
+    target_url: Option<&str>,
+    retire: Option<RetireStatus>,
+) -> Planned<'a> {
+    let action = if is_ignored_factory_app_comment(notification, subscription, payload, github) {
+        Action::SkipIgnoredFactoryComment
+    } else {
+        let (summary, draft_payload) =
+            match managed_inline_review_override(notification, subscription) {
+                Some((summary, payload)) => (Cow::Owned(summary), Cow::Owned(payload)),
+                None => (
+                    Cow::Borrowed(notification.summary.as_str()),
+                    Cow::Borrowed(payload),
+                ),
+            };
+        let metadata = signal_metadata(notification, delivery_id, target_url);
+        let draft = SignalDraft {
+            kind: notification.kind.clone(),
+            summary,
+            priority: notification.priority.as_str(),
+            payload: draft_payload,
+            source_id: delivery_id.to_owned(),
+            dedupe_key: format!(
+                "{delivery_id}:{}:{}",
+                subscription.session_id,
+                match subscription.thread_id.as_deref() {
+                    Some(thread_id) => thread_id,
+                    None => "undefined",
+                }
+            ),
+            coalesce_key: format!(
+                "github:{}:pull-request:{}",
+                subscription.data.repository_external_id, subscription.data.change_request_id
+            ),
+            metadata,
+        };
+        Action::Deliver {
+            draft: Box::new(draft),
+            retire,
+            announce_merged: notification.kind == "pull-request-merged"
+                && is_managed_authoring_subscription(subscription)
+                && subscription.thread_id.is_some(),
+        }
+    };
+    Planned {
+        subscription,
+        action,
+    }
+}
+
 pub fn plan<'a>(
     notification: &'a Notification<'a>,
     event: &str,
@@ -223,79 +314,15 @@ pub fn plan<'a>(
     let planned = subscriptions
         .iter()
         .map(|subscription| {
-            let action =
-                if is_ignored_factory_app_comment(notification, subscription, payload, github) {
-                    Action::SkipIgnoredFactoryComment
-                } else {
-                    let (summary, draft_payload) =
-                        match managed_inline_review_override(notification, subscription) {
-                            Some((summary, payload)) => (Cow::Owned(summary), Cow::Owned(payload)),
-                            None => (
-                                Cow::Borrowed(notification.summary.as_str()),
-                                Cow::Borrowed(payload),
-                            ),
-                        };
-                    let mut metadata = Map::new();
-                    metadata.insert(
-                        "event".to_owned(),
-                        Value::from(notification.metadata.event.as_str()),
-                    );
-                    metadata.insert(
-                        "action".to_owned(),
-                        Value::from(notification.action.as_str()),
-                    );
-                    metadata.insert(
-                        "repository".to_owned(),
-                        notification
-                            .metadata
-                            .repository
-                            .clone()
-                            .map_or(Value::Null, Value::from),
-                    );
-                    if let Some(issue) = notification.metadata.issue_number {
-                        metadata.insert("issueNumber".to_owned(), json_number(issue));
-                    }
-                    metadata.insert(
-                        "pullRequestNumber".to_owned(),
-                        json_number(notification.target.pull_request_number),
-                    );
-                    if let Some(url) = target_url {
-                        metadata.insert("targetUrl".to_owned(), Value::from(url));
-                    }
-                    metadata.insert("deliveryId".to_owned(), Value::from(delivery_id));
-                    let draft = SignalDraft {
-                        kind: notification.kind.clone(),
-                        summary,
-                        priority: notification.priority.as_str(),
-                        payload: draft_payload,
-                        source_id: delivery_id.to_owned(),
-                        dedupe_key: format!(
-                            "{delivery_id}:{}:{}",
-                            subscription.session_id,
-                            match subscription.thread_id.as_deref() {
-                                Some(thread_id) => thread_id,
-                                None => "undefined",
-                            }
-                        ),
-                        coalesce_key: format!(
-                            "github:{}:pull-request:{}",
-                            subscription.data.repository_external_id,
-                            subscription.data.change_request_id
-                        ),
-                        metadata,
-                    };
-                    Action::Deliver {
-                        draft: Box::new(draft),
-                        retire,
-                        announce_merged: notification.kind == "pull-request-merged"
-                            && is_managed_authoring_subscription(subscription)
-                            && subscription.thread_id.is_some(),
-                    }
-                };
-            Planned {
+            plan_subscription(
+                notification,
                 subscription,
-                action,
-            }
+                payload,
+                github,
+                delivery_id,
+                target_url,
+                retire,
+            )
         })
         .collect();
     Plan::Dispatch {
