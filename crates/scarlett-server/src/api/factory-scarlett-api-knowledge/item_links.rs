@@ -1,18 +1,19 @@
 use super::{
     common::*,
-    reads::{Link, all_links, all_pages, labelled_page, link, page_by_id},
+    reads::{labelled_page, page_by_id},
 };
 use axum::{http::StatusCode, response::Response};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct LinkEnd {
     page_id: String,
     item_id: Option<String>,
 }
 
-pub(super) fn end_cmp(left: &LinkEnd, right: &LinkEnd) -> std::cmp::Ordering {
+fn end_cmp(left: &LinkEnd, right: &LinkEnd) -> std::cmp::Ordering {
     left.page_id.cmp(&right.page_id).then_with(|| {
         match (left.item_id.as_deref(), right.item_id.as_deref()) {
             (None, None) => std::cmp::Ordering::Equal,
@@ -23,15 +24,15 @@ pub(super) fn end_cmp(left: &LinkEnd, right: &LinkEnd) -> std::cmp::Ordering {
     })
 }
 
-pub(super) fn end_json(end: &LinkEnd) -> Value {
-    json!({"pageId":end.page_id,"itemId":end.item_id})
-}
-
 #[derive(Clone)]
 struct ItemEdge {
     from: LinkEnd,
     to: LinkEnd,
-    count: i32,
+    count: i64,
+}
+
+fn end_json(end: &LinkEnd) -> Value {
+    json!({"pageId":end.page_id,"itemId":end.item_id})
 }
 
 pub(super) async fn item_links(
@@ -65,30 +66,50 @@ pub(super) async fn item_links_result(
     if page_by_id(pool, tenant, id).await?.is_none() {
         return Err(error(StatusCode::NOT_FOUND, "Knowledge sequence not found"));
     }
-    let sequence=sqlx::query("SELECT 1 FROM scarlett_knowledge_sequences WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).fetch_optional(pool).await
-        .map_err(|cause|internal("Error reading Knowledge item links",cause))?;
+    let sequence = sqlx::query("SELECT 1 FROM scarlett_knowledge_sequences WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND page_id=$4")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id)
+        .fetch_optional(pool).await
+        .map_err(|cause| internal("Error reading Knowledge item links", cause))?;
     if sequence.is_none() {
         return Err(error(StatusCode::NOT_FOUND, "Knowledge sequence not found"));
     }
-    let item_rows=sqlx::query("SELECT * FROM scarlett_knowledge_sequence_items WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND sequence_id=$4 AND id=ANY($5) AND deleted_at IS NULL ORDER BY id LIMIT 20")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).bind(&ids).fetch_all(pool).await
-        .map_err(|cause|internal("Error reading Knowledge item links",cause))?;
+    let item_rows = sqlx::query("SELECT id FROM scarlett_knowledge_sequence_items WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND sequence_id=$4 AND id=ANY($5) AND deleted_at IS NULL")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(id).bind(&ids)
+        .fetch_all(pool).await
+        .map_err(|cause| internal("Error reading Knowledge item links", cause))?;
     let live_items: HashSet<String> = item_rows
         .iter()
         .map(|row| string(row, "id"))
         .collect::<DbResult<_>>()?;
-    let pages = all_pages(pool, tenant).await?;
-    let live_pages: HashMap<String, Page> = pages
-        .into_iter()
-        .map(|page| (page.id.clone(), page))
-        .collect();
-    let links = all_links(pool, tenant).await?;
+    let link_rows = sqlx::query("SELECT l.source_page_id,l.source_item_id,l.to_page_id,l.to_item_id,l.count::bigint AS count FROM scarlett_knowledge_links l WHERE l.org_id=$1 AND l.project_id=$2 AND l.instance_key=$3 AND l.to_page_id IS NOT NULL AND (l.source_item_id=ANY($4) OR l.to_item_id=ANY($4)) AND EXISTS(SELECT 1 FROM scarlett_knowledge_pages s WHERE s.org_id=l.org_id AND s.project_id=l.project_id AND s.instance_key=l.instance_key AND s.id=l.source_page_id AND s.deleted_at IS NULL AND s.merged_into IS NULL) AND EXISTS(SELECT 1 FROM scarlett_knowledge_pages t WHERE t.org_id=l.org_id AND t.project_id=l.project_id AND t.instance_key=l.instance_key AND t.id=l.to_page_id AND t.deleted_at IS NULL AND t.merged_into IS NULL)")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&ids)
+        .fetch_all(pool).await
+        .map_err(|cause| internal("Error reading Knowledge item links", cause))?;
     let requested_set: HashSet<String> = ids.iter().cloned().collect();
     let mut response_items = Vec::new();
     let mut other_pages = HashSet::new();
     let mut end_items = Vec::new();
     let mut end_seen = HashSet::new();
+    let mut edges = Vec::new();
+    for row in &link_rows {
+        let target_page = optional_string(row, "to_page_id")?;
+        let Some(target_page) = target_page else {
+            continue;
+        };
+        edges.push(ItemEdge {
+            from: LinkEnd {
+                page_id: string(row, "source_page_id")?,
+                item_id: optional_string(row, "source_item_id")?,
+            },
+            to: LinkEnd {
+                page_id: target_page,
+                item_id: optional_string(row, "to_item_id")?,
+            },
+            count: row
+                .try_get("count")
+                .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))?,
+        });
+    }
     for item_id in ids {
         if !live_items.contains(&item_id) {
             continue;
@@ -99,57 +120,20 @@ pub(super) async fn item_links_result(
         };
         let mut incoming: Vec<ItemEdge> = Vec::new();
         let mut outgoing: Vec<ItemEdge> = Vec::new();
-        for link in &links {
-            let Some(link_target) = &link.target_page else {
-                continue;
-            };
-            if !live_pages.contains_key(&link.source_page) || !live_pages.contains_key(link_target)
-            {
-                continue;
-            }
-            let from = LinkEnd {
-                page_id: link.source_page.clone(),
-                item_id: link.source_item.clone(),
-            };
-            let to = LinkEnd {
-                page_id: link_target.clone(),
-                item_id: link.target_item.clone(),
-            };
-            let is_in = to == target;
-            let is_out = from == target;
+        for edge in &edges {
+            let is_in = edge.to == target;
+            let is_out = edge.from == target;
             if !is_in && !is_out {
-                continue;
-            }
-            if from.page_id == id
-                && from
-                    .item_id
-                    .as_ref()
-                    .is_some_and(|item| requested_set.contains(item))
-                && from != target
-            {
-                continue;
-            }
-            if to.page_id == id
-                && to
-                    .item_id
-                    .as_ref()
-                    .is_some_and(|item| requested_set.contains(item))
-                && to != target
-            {
                 continue;
             }
             let list = if is_in { &mut incoming } else { &mut outgoing };
             if let Some(existing) = list
                 .iter_mut()
-                .find(|edge| edge.from == from && edge.to == to)
+                .find(|existing| existing.from == edge.from && existing.to == edge.to)
             {
-                existing.count += link.count;
+                existing.count += edge.count;
             } else {
-                list.push(ItemEdge {
-                    from: from.clone(),
-                    to: to.clone(),
-                    count: link.count,
-                });
+                list.push(edge.clone());
             }
         }
         let mut direction = |mut edges: Vec<ItemEdge>, incoming: bool| {
@@ -182,25 +166,24 @@ pub(super) async fn item_links_result(
     }
     let mut page_values = Vec::new();
     for page_id in other_pages {
-        if let Some(page) = live_pages.get(&page_id) {
-            page_values.push(labelled_page(pool, tenant, page).await?);
+        if let Some(page) = page_by_id(pool, tenant, &page_id).await? {
+            page_values.push(labelled_page(pool, tenant, &page).await?);
         }
     }
     page_values.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
-    let end_items = if end_items.len() > 40 {
-        end_items[..40].to_vec()
-    } else {
-        end_items
-    };
+    end_items.sort();
+    end_items.dedup();
+    end_items.truncate(40);
     let mut titles = Vec::new();
     for (page_id, item_id) in end_items {
+        if page_by_id(pool, tenant, &page_id).await?.is_none() {
+            continue;
+        }
         let row=sqlx::query("SELECT title,type FROM scarlett_knowledge_sequence_items WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND sequence_id=$4 AND id=$5 AND deleted_at IS NULL")
             .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).bind(&page_id).bind(&item_id).fetch_optional(pool).await
             .map_err(|cause|internal("Error reading Knowledge item links",cause))?;
         if let Some(row) = row {
-            if live_pages.contains_key(&page_id) {
-                titles.push(json!({"pageId":page_id,"itemId":item_id,"title":optional_string(&row,"title")?,"type":optional_string(&row,"type")?}));
-            }
+            titles.push(json!({"pageId":page_id,"itemId":item_id,"title":optional_string(&row,"title")?,"type":optional_string(&row,"type")?}));
         }
     }
     Ok(json!({"items":response_items,"pages":page_values,"endItems":titles}))

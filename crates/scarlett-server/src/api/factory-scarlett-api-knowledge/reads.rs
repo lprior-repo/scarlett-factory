@@ -2,7 +2,7 @@ use super::common::*;
 use axum::{http::StatusCode, response::Response};
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Row, postgres::PgRow};
+use sqlx::{PgPool, Row};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 pub(super) async fn declarations(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<(String, Value)>> {
@@ -377,36 +377,6 @@ pub(super) async fn page_view_result(
     Ok(body)
 }
 
-#[derive(Clone)]
-pub(super) struct Link {
-    pub(super) source_page: String,
-    pub(super) source_item: Option<String>,
-    pub(super) kind: String,
-    pub(super) target_page: Option<String>,
-    pub(super) target_item: Option<String>,
-    pub(super) count: i32,
-}
-
-pub(super) fn link(row: &PgRow) -> DbResult<Link> {
-    Ok(Link {
-        source_page: string(row, "source_page_id")?,
-        source_item: optional_string(row, "source_item_id")?,
-        kind: string(row, "kind")?,
-        target_page: optional_string(row, "to_page_id")?,
-        target_item: optional_string(row, "to_item_id")?,
-        count: row
-            .try_get("count")
-            .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))?,
-    })
-}
-
-pub(super) async fn all_links(pool: &PgPool, tenant: &Tenant) -> DbResult<Vec<Link>> {
-    let rows = sqlx::query("SELECT * FROM scarlett_knowledge_links WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 ORDER BY source_page_id,source_item_id,kind,to_page_id,to_item_id,id LIMIT 5000")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_all(pool).await
-        .map_err(|cause|internal("Error reading Knowledge links",cause))?;
-    rows.iter().map(link).collect()
-}
-
 pub(super) async fn link_counts(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
     match link_counts_result(pool, tenant, params).await {
         Ok(body) => json_response(StatusCode::OK, body),
@@ -414,93 +384,37 @@ pub(super) async fn link_counts(pool: &PgPool, tenant: &Tenant, params: &Params)
     }
 }
 
-pub(super) fn visible_links(
-    links: &[Link],
-    live: &HashSet<String>,
-    notes: &[Note],
-) -> Vec<(String, String, String, i32)> {
-    let mut edges: HashMap<(String, String, String), i32> = HashMap::new();
-    for link in links {
-        let Some(target) = &link.target_page else {
-            continue;
-        };
-        if !live.contains(&link.source_page)
-            || !live.contains(target)
-            || link.source_page == *target
-        {
-            continue;
-        }
-        *edges
-            .entry((link.source_page.clone(), target.clone(), link.kind.clone()))
-            .or_default() += link.count;
-    }
-    for note in notes {
-        if !live.contains(&note.page_id) {
-            continue;
-        }
-        let mut mentions = note.mentions.clone();
-        mentions.sort();
-        mentions.dedup();
-        for target in mentions {
-            if !live.contains(&target) || note.page_id == target {
-                continue;
-            }
-            *edges
-                .entry((note.page_id.clone(), target, "note".to_owned()))
-                .or_default() += 1;
-        }
-    }
-    let mut edges: Vec<(String, String, String, i32)> = edges
-        .into_iter()
-        .map(|((from, to, kind), count)| (from, to, kind, count))
-        .collect();
-    edges.sort_by(|left, right| {
-        left.0
-            .cmp(&right.0)
-            .then_with(|| left.1.cmp(&right.1))
-            .then_with(|| match (left.2.as_str(), right.2.as_str()) {
-                ("body", "note") => std::cmp::Ordering::Less,
-                ("note", "body") => std::cmp::Ordering::Greater,
-                _ => std::cmp::Ordering::Equal,
-            })
-    });
-    edges
-}
-
 pub(super) async fn link_counts_result(
     pool: &PgPool,
     tenant: &Tenant,
     params: &Params,
 ) -> DbResult<Value> {
-    let ids = identifiers(params, "pageId", 200)?;
-    let mut ids = ids
+    let requested = identifiers(params, "pageId", 200)?;
+    let mut ids = requested
         .into_iter()
         .collect::<HashSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
     ids.sort();
-    let pages = all_pages(pool, tenant).await?;
-    let live: HashSet<String> = pages.iter().map(|page| page.id.clone()).collect();
-    let notes=fetch_notes(pool,tenant,"SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND deleted_at IS NULL").await?;
-    let edges = visible_links(&all_links(pool, tenant).await?, &live, &notes);
+    let rows = sqlx::query(
+        "WITH live AS (SELECT id FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND deleted_at IS NULL AND merged_into IS NULL), edges AS (SELECT l.source_page_id AS from_id,l.to_page_id AS to_id FROM scarlett_knowledge_links l WHERE l.org_id=$1 AND l.project_id=$2 AND l.instance_key=$3 AND l.to_page_id IS NOT NULL AND l.source_page_id<>l.to_page_id AND EXISTS(SELECT 1 FROM live s WHERE s.id=l.source_page_id) AND EXISTS(SELECT 1 FROM live t WHERE t.id=l.to_page_id) UNION ALL SELECT n.page_id,m.mention FROM scarlett_knowledge_notes n CROSS JOIN LATERAL unnest(n.mentions) AS m(mention) WHERE n.org_id=$1 AND n.project_id=$2 AND n.instance_key=$3 AND n.deleted_at IS NULL AND n.page_id<>m.mention AND EXISTS(SELECT 1 FROM live s WHERE s.id=n.page_id) AND EXISTS(SELECT 1 FROM live t WHERE t.id=m.mention)) SELECT r.id,(SELECT COUNT(DISTINCT e.from_id) FROM edges e WHERE e.to_id=r.id) AS incoming,(SELECT COUNT(DISTINCT e.to_id) FROM edges e WHERE e.from_id=r.id) AS outgoing FROM unnest($4::text[]) AS r(id)",
+    )
+    .bind(&tenant.org)
+    .bind(&tenant.project)
+    .bind(&tenant.key)
+    .bind(&ids)
+    .fetch_all(pool)
+    .await
+    .map_err(|cause| internal("Error counting Knowledge page links", cause))?;
     let mut counts = Map::new();
-    for id in &ids {
-        let mut incoming = HashSet::new();
-        let mut outgoing = HashSet::new();
-        if live.contains(id) {
-            for (from, to, _, _) in &edges {
-                if to == id {
-                    incoming.insert(from.clone());
-                }
-                if from == id {
-                    outgoing.insert(to.clone());
-                }
-            }
-        }
-        counts.insert(
-            id.clone(),
-            json!({"in":incoming.len(),"out":outgoing.len()}),
-        );
+    for row in &rows {
+        let incoming: i64 = row
+            .try_get("incoming")
+            .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))?;
+        let outgoing: i64 = row
+            .try_get("outgoing")
+            .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))?;
+        counts.insert(string(row, "id")?, json!({"in":incoming,"out":outgoing}));
     }
     Ok(json!({"counts":counts}))
 }
@@ -527,44 +441,56 @@ pub(super) async fn page_links_result(
     if !["in", "out", "both"].contains(&direction) {
         return Err(bad_query("direction", "Invalid enum value"));
     }
-    let pages = all_pages(pool, tenant).await?;
-    let live: HashMap<String, Page> = pages
-        .into_iter()
-        .map(|page| (page.id.clone(), page))
-        .collect();
-    let live_set: HashSet<String> = live.keys().cloned().collect();
-    if !live_set.contains(id) {
+    if page_by_id(pool, tenant, id).await?.is_none() {
         return Ok(json!({"edges":[],"pages":[],"truncated":false}));
     }
-    let notes=fetch_notes(pool,tenant,"SELECT * FROM scarlett_knowledge_notes WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND deleted_at IS NULL").await?;
-    let mut edges: Vec<(String, String, String, i32)> =
-        visible_links(&all_links(pool, tenant).await?, &live_set, &notes)
-            .into_iter()
-            .filter(|(from, to, _, _)| {
-                (direction != "in" && from == id) || (direction != "out" && to == id)
-            })
-            .collect();
-    let truncated = edges.len() > 200;
-    edges.truncate(200);
+    let rows = sqlx::query(
+        "WITH live AS (SELECT id FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND deleted_at IS NULL AND merged_into IS NULL), raw AS (SELECT l.source_page_id AS from_id,l.to_page_id AS to_id,l.kind AS kind,l.count::bigint AS count FROM scarlett_knowledge_links l WHERE l.org_id=$1 AND l.project_id=$2 AND l.instance_key=$3 AND l.to_page_id IS NOT NULL AND l.source_page_id<>l.to_page_id AND ((l.source_page_id=$4 AND $5<>'in') OR (l.to_page_id=$4 AND $5<>'out')) AND EXISTS(SELECT 1 FROM live s WHERE s.id=l.source_page_id) AND EXISTS(SELECT 1 FROM live t WHERE t.id=l.to_page_id) UNION ALL SELECT n.page_id,m.mention,'note',1::bigint FROM scarlett_knowledge_notes n CROSS JOIN LATERAL unnest(n.mentions) AS m(mention) WHERE n.org_id=$1 AND n.project_id=$2 AND n.instance_key=$3 AND n.deleted_at IS NULL AND n.page_id<>m.mention AND ((n.page_id=$4 AND $5<>'in') OR (m.mention=$4 AND $5<>'out')) AND EXISTS(SELECT 1 FROM live s WHERE s.id=n.page_id) AND EXISTS(SELECT 1 FROM live t WHERE t.id=m.mention)) SELECT from_id,to_id,kind,SUM(count)::bigint AS count FROM raw GROUP BY from_id,to_id,kind ORDER BY from_id,to_id,kind LIMIT 201",
+    )
+    .bind(&tenant.org)
+    .bind(&tenant.project)
+    .bind(&tenant.key)
+    .bind(id)
+    .bind(direction)
+    .fetch_all(pool)
+    .await
+    .map_err(|cause| internal("Error reading Knowledge page links", cause))?;
+    let truncated = rows.len() > 200;
+    let mut edges = Vec::new();
     let mut other = HashSet::new();
-    for (from, to, _, _) in &edges {
+    for row in rows.iter().take(200) {
+        let from = string(row, "from_id")?;
+        let to = string(row, "to_id")?;
+        let kind = string(row, "kind")?;
+        let count: i64 = row
+            .try_get("count")
+            .map_err(|cause| decode_error("Knowledge row could not be decoded", cause))?;
         if from != id {
             other.insert(from.clone());
         }
         if to != id {
             other.insert(to.clone());
         }
+        edges.push(json!({"fromPageId":from,"toPageId":to,"kind":kind,"count":count}));
     }
+    let other_ids = other.into_iter().collect::<Vec<_>>();
     let mut other_pages = Vec::new();
-    for id in other {
-        if let Some(page) = live.get(&id) {
-            other_pages.push(labelled_page(pool, tenant, page).await?);
+    if !other_ids.is_empty() {
+        let page_rows = sqlx::query("SELECT * FROM scarlett_knowledge_pages WHERE org_id=$1 AND project_id=$2 AND instance_key=$3 AND id=ANY($4) AND deleted_at IS NULL AND merged_into IS NULL")
+            .bind(&tenant.org)
+            .bind(&tenant.project)
+            .bind(&tenant.key)
+            .bind(&other_ids)
+            .fetch_all(pool)
+            .await
+            .map_err(|cause| internal("Error reading Knowledge page links", cause))?;
+        for row in &page_rows {
+            let page = page(row)?;
+            other_pages.push(labelled_page(pool, tenant, &page).await?);
         }
     }
     other_pages.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
-    Ok(
-        json!({"edges":edges.iter().map(|(from,to,kind,count)|json!({"fromPageId":from,"toPageId":to,"kind":kind,"count":count})).collect::<Vec<_>>(),"pages":other_pages,"truncated":truncated}),
-    )
+    Ok(json!({"edges":edges,"pages":other_pages,"truncated":truncated}))
 }
 
 pub(super) async fn graph(pool: &PgPool, tenant: &Tenant, params: &Params) -> Response {
