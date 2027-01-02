@@ -50,11 +50,12 @@ async fn seed(
         payload["resourceId"] = json!(resource);
     }
     sqlx::query(
-        "INSERT INTO public.scarlett_observability_events (kind,id,payload) VALUES ($1,$2,$3)",
+        "INSERT INTO public.scarlett_observability_events (kind,id,payload,project_id) VALUES ($1,$2,$3,$4)",
     )
     .bind(kind)
     .bind(id)
     .bind(payload)
+    .bind(crate::units::observability_store::FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())

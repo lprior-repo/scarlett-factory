@@ -63,8 +63,10 @@ impl Fixture {
     }
 
     async fn event(&self, kind: &str, id: &str, timestamp: &str, payload: Value) -> TestResult<()> {
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ($1,$2,$3::text::timestamptz,$4)")
-            .bind(kind).bind(id).bind(timestamp).bind(payload).execute(&self.pool).await?;
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ($1,$2,$3::text::timestamptz,$4,$5)")
+            .bind(kind).bind(id).bind(timestamp).bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
+            .execute(&self.pool).await?;
         Ok(())
     }
 }

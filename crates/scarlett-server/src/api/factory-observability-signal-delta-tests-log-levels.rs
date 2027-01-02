@@ -110,7 +110,7 @@ async fn mounted_log_page_cursor_resumes_native_review_ingestion_without_scope_w
     let started = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
     crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        crate::units::observability_store::FIXTURE_PROJECT,
         "local",
         "local",
         started,
@@ -133,7 +133,7 @@ async fn mounted_log_page_cursor_resumes_native_review_ingestion_without_scope_w
     let next_started = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
     crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        crate::units::observability_store::FIXTURE_PROJECT,
         "local",
         "local",
         next_started,

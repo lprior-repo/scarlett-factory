@@ -20,7 +20,10 @@ struct Fixture {
 
 fn scope() -> ObservabilityScope {
     ObservabilityScope::new(
-        &super::super::parity::ProjectScope::new("local", uuid::Uuid::from_u128(1)),
+        &super::super::parity::ProjectScope::new(
+            "local",
+            crate::units::observability_store::FIXTURE_PROJECT,
+        ),
         "local",
     )
 }
@@ -77,11 +80,12 @@ fn local_payload(id: &str, review_status: &str) -> Value {
 
 async fn seed_feedback(pool: &sqlx::PgPool, id: &str, payload: &Value) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind,id,payload,\"timestamp\")
-         VALUES ('feedback',$1,$2,'2026-01-01T00:00:00Z')",
+        "INSERT INTO scarlett_observability_events (kind,id,payload,\"timestamp\",project_id)
+         VALUES ('feedback',$1,$2,'2026-01-01T00:00:00Z',$3)",
     )
     .bind(id)
     .bind(payload)
+    .bind(crate::units::observability_store::FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())
@@ -313,11 +317,12 @@ async fn older_feedback_gets_project_canonical_timestamp_and_review_status_witho
         let persisted_timestamp =
             chrono::DateTime::parse_from_rfc3339(timestamp)?.with_timezone(&chrono::Utc);
         sqlx::query(
-            "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\") VALUES ('feedback',$1,$2,$3)",
+            "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\",project_id) VALUES ('feedback',$1,$2,$3,$4)",
         )
         .bind(id)
         .bind(payload)
         .bind(persisted_timestamp)
+        .bind(crate::units::observability_store::FIXTURE_PROJECT)
         .execute(&fx.pool)
         .await?;
     }
@@ -483,10 +488,11 @@ async fn feedback_get_review_status_filter_uses_normalized_older_status()
             payload["reviewStatus"] = review_status;
         }
         sqlx::query(
-            "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\") VALUES ('feedback',$1,$2,'2026-03-01T00:00:00Z')",
+            "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\",project_id) VALUES ('feedback',$1,$2,'2026-03-01T00:00:00Z',$3)",
         )
         .bind(id)
         .bind(payload)
+        .bind(crate::units::observability_store::FIXTURE_PROJECT)
         .execute(&fx.pool)
         .await?;
     }

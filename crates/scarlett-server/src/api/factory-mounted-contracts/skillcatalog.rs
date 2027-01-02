@@ -185,7 +185,10 @@ fn published_workspace_skills_sh_paging_schema_is_the_enforced_contract() -> Tes
 
     let (search_openapi, search_manifest) =
         published_query_schemas(&openapi, &manifest, "search", "limit")?;
-    assert_eq!(search_openapi, search_manifest, "search: documents disagree");
+    assert_eq!(
+        search_openapi, search_manifest,
+        "search: documents disagree"
+    );
     assert_eq!(search_openapi["type"], "number", "search limit");
     assert_eq!(search_openapi["default"], 10, "search limit");
     assert!(search_openapi.get("minimum").is_none(), "{search_openapi}");
@@ -193,7 +196,10 @@ fn published_workspace_skills_sh_paging_schema_is_the_enforced_contract() -> Tes
 
     let (popular_openapi, popular_manifest) =
         published_query_schemas(&openapi, &manifest, "popular", "limit")?;
-    assert_eq!(popular_openapi, popular_manifest, "popular: documents disagree");
+    assert_eq!(
+        popular_openapi, popular_manifest,
+        "popular: documents disagree"
+    );
     assert_eq!(popular_openapi["type"], "integer", "popular limit");
     assert_eq!(popular_openapi["default"], 10, "popular limit");
     assert_eq!(popular_openapi["minimum"], 1, "popular limit");

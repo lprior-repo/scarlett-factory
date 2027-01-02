@@ -183,7 +183,7 @@ async fn completed_trace_query_projects_a_real_review() -> TestResult<()> {
     let started = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
     crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        FIXTURE_PROJECT,
         "local",
         "local",
         started,
@@ -426,9 +426,9 @@ async fn seed_child(
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",
-              model,attributes,error,"userId")
+              model,attributes,error,"userId",project_id)
            VALUES ($1,$2,$3,'span',false,$4::text::timestamp,$5::text::timestamp,$4::text::timestamp,$6,
-              $7,$8,$9,$10)"#,
+              $7,$8,$9,$10,$11)"#,
     )
     .bind(trace_id)
     .bind(span_id)
@@ -440,6 +440,7 @@ async fn seed_child(
     .bind(attributes)
     .bind(error)
     .bind(user_id)
+    .bind(FIXTURE_PROJECT)
     .execute(&fx.pool)
     .await?;
     Ok(())

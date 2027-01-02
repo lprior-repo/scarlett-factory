@@ -41,8 +41,10 @@ impl Fixture {
     }
 
     async fn event(&self, id: &str, timestamp: &str, payload: Value) -> TestResult<()> {
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ($1,$2,$3::text::timestamptz,$4)")
-            .bind("metric").bind(id).bind(timestamp).bind(payload).execute(&self.pool).await?;
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ($1,$2,$3::text::timestamptz,$4,$5)")
+            .bind("metric").bind(id).bind(timestamp).bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
+            .execute(&self.pool).await?;
         Ok(())
     }
 }
@@ -465,7 +467,7 @@ async fn top_k_still_works_when_the_unbounded_group_count_is_rejected() -> TestR
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
     let router = f.router();
-    sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) SELECT 'metric','bound-' || n,now(),jsonb_build_object('name','latency','value',n,'provider','provider-' || n) FROM generate_series(1,1025) n")
+    sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) SELECT 'metric','bound-' || n,now(),jsonb_build_object('name','latency','value',n,'provider','provider-' || n),'00000000-0000-4000-8000-000000000001'::uuid FROM generate_series(1,1025) n")
         .execute(&f.pool).await?;
     let mut query = json!({"name":["latency"],"groupBy":["provider"],"aggregation":"sum"});
     let (status, body) = send(&router, Body::from(query.to_string())).await?;

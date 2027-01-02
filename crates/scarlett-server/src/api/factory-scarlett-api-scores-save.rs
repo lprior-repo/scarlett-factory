@@ -1,8 +1,8 @@
 use super::super::factory_scores_json::{JsObject, JsValue, Malformed, parse};
+use super::super::observability_scope::ObservabilityScope;
 use super::{
     ENTITY_TYPES, PROJ_COLS, RequestAuth, ScoreRow, internal_error, native_json, project_row,
 };
-use super::super::observability_scope::ObservabilityScope;
 use axum::{
     body::to_bytes,
     extract::Request,

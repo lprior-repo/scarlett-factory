@@ -1,7 +1,7 @@
+use super::super::observability_scope::ObservabilityScope;
 use super::SpanQueryRequest;
 use super::cursor::Cursor;
 use super::planner::{Planned, PlannedValue};
-use super::super::observability_scope::ObservabilityScope;
 use regex::Regex;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -223,12 +223,20 @@ pub(in crate::units) fn compile_predicate(
         Planned::Boolean { operator, args } => {
             let joiner = if operator == "and" { " AND " } else { " OR " };
             args.iter()
-                .map(|arg| format!("({})", compile_predicate(arg, prefix, params, counter, scope)))
+                .map(|arg| {
+                    format!(
+                        "({})",
+                        compile_predicate(arg, prefix, params, counter, scope)
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(joiner)
         }
         Planned::Not(arg) => {
-            format!("NOT ({})", compile_predicate(arg, prefix, params, counter, scope))
+            format!(
+                "NOT ({})",
+                compile_predicate(arg, prefix, params, counter, scope)
+            )
         }
         Planned::Relation {
             collection,

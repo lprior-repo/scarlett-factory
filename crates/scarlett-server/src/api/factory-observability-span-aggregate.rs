@@ -8,10 +8,10 @@ mod usage;
 #[path = "factory-observability-span-aggregate/validate.rs"]
 mod validate;
 
+use super::observability_scope::ObservabilityScope;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool};
-use super::observability_scope::ObservabilityScope;
 use std::time::Duration;
 
 const QUERY_DEADLINE: Duration = Duration::from_secs(5);
@@ -69,7 +69,11 @@ pub(super) async fn handle(
     }
 }
 
-async fn run(pool: &PgPool, plan: &validate::Plan, scope: &ObservabilityScope) -> Result<Value, sql::Failure> {
+async fn run(
+    pool: &PgPool,
+    plan: &validate::Plan,
+    scope: &ObservabilityScope,
+) -> Result<Value, sql::Failure> {
     let mut connection = pool.acquire().await.map_err(sql::Failure::from)?;
     connection.close_on_drop();
     let mut transaction = connection

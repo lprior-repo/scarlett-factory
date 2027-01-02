@@ -57,8 +57,10 @@ impl Fixture {
     }
 
     async fn event(&self, kind: &str, id: &str, timestamp: &str, payload: Value) -> TestResult<()> {
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ($1,$2,$3::text::timestamptz,$4)")
-            .bind(kind).bind(id).bind(timestamp).bind(payload).execute(&self.pool).await?;
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ($1,$2,$3::text::timestamptz,$4,$5)")
+            .bind(kind).bind(id).bind(timestamp).bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
+            .execute(&self.pool).await?;
         Ok(())
     }
 }
@@ -125,9 +127,10 @@ impl ScopedFeedbackBreakdownFixture {
         if let Some(user_id) = user_id {
             payload["userId"] = json!(user_id);
         }
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ('feedback',$1,'2026-02-10T12:00:00Z',$2)")
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ('feedback',$1,'2026-02-10T12:00:00Z',$2,$3)")
             .bind(id)
             .bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -730,12 +733,13 @@ async fn imported_subnormal_feedback_preserves_zero_group_and_count() -> TestRes
         ("ordinary", "2.5"),
     ] {
         sqlx::query(
-            "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
-             VALUES ('feedback',$1,'2026-02-10T12:00:00Z',jsonb_set($2::jsonb, '{value}', $3::text::jsonb))",
+            "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) \
+             VALUES ('feedback',$1,'2026-02-10T12:00:00Z',jsonb_set($2::jsonb, '{value}', $3::text::jsonb),$4)",
         )
         .bind(id)
         .bind(&payload)
         .bind(measure)
+        .bind(crate::units::observability_store::FIXTURE_PROJECT)
         .execute(&f.pool)
         .await?;
     }

@@ -731,7 +731,11 @@ fn values_query(plan: &Plan, scope: &ObservabilityScope) -> (String, Vec<Value>)
     (sql, binds)
 }
 
-async fn run_fields(pool: &PgPool, plan: &Plan, scope: &ObservabilityScope) -> Result<Value, sqlx::Error> {
+async fn run_fields(
+    pool: &PgPool,
+    plan: &Plan,
+    scope: &ObservabilityScope,
+) -> Result<Value, sqlx::Error> {
     let canonical = canonical_fields(plan.scope, plan.search.as_deref());
     if plan.scope != Scope::Trace {
         return Ok(json!({
@@ -766,7 +770,11 @@ async fn run_fields(pool: &PgPool, plan: &Plan, scope: &ObservabilityScope) -> R
     }))
 }
 
-async fn run_values(pool: &PgPool, plan: &Plan, scope: &ObservabilityScope) -> Result<Value, sqlx::Error> {
+async fn run_values(
+    pool: &PgPool,
+    plan: &Plan,
+    scope: &ObservabilityScope,
+) -> Result<Value, sqlx::Error> {
     let (sql, binds) = values_query(plan, scope);
     let rows = fetch(pool, plan, &sql, &binds).await?;
     let values: Vec<Value> = rows

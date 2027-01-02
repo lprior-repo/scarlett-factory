@@ -5,10 +5,7 @@ use super::offset::js_coerce_offset;
 use super::preview::fill_previews;
 use super::read::{ReadFailure, bind_predicate};
 use super::sql::{compile_root, wire_projection};
-use super::{
-    Issue, MAX_TRACE_BYTES, Plan, Planned, Rejection, invalid_type,
-    predicate_executable,
-};
+use super::{Issue, MAX_TRACE_BYTES, Plan, Planned, Rejection, invalid_type, predicate_executable};
 use futures_util::TryStreamExt;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;

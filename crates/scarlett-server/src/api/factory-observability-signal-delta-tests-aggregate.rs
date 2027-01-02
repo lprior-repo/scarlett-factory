@@ -179,7 +179,7 @@ async fn metric_aggregate_counts_only_matching_production_review_verdicts() -> T
     let now = chrono::Utc::now();
     crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        crate::units::observability_store::FIXTURE_PROJECT,
         "local",
         "local",
         now,
@@ -188,7 +188,7 @@ async fn metric_aggregate_counts_only_matching_production_review_verdicts() -> T
     .await?;
     crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        crate::units::observability_store::FIXTURE_PROJECT,
         "local",
         "local",
         now,

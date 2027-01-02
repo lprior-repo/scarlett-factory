@@ -69,7 +69,11 @@ pub(super) async fn handle(
     }
 }
 
-async fn run(pool: &PgPool, plan: &Plan, scope: &ObservabilityScope) -> Result<Vec<u8>, sql::DbFailure> {
+async fn run(
+    pool: &PgPool,
+    plan: &Plan,
+    scope: &ObservabilityScope,
+) -> Result<Vec<u8>, sql::DbFailure> {
     let mut connection = pool.acquire().await.map_err(sql::DbFailure::from)?;
     connection.close_on_drop();
     let mut transaction = connection

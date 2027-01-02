@@ -317,7 +317,11 @@ pub(super) async fn current_user(request: Request) -> Response {
 }
 pub(super) async fn local_capabilities(request: Request) -> Response {
     if super::factory_request_auth::resolve_request_auth(&request).is_err() {
-        return native_json(StatusCode::NOT_FOUND, json!({"error":"not found"}), request.headers());
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"not found"}),
+            request.headers(),
+        );
     }
     deployer_current_user(request).await
 }

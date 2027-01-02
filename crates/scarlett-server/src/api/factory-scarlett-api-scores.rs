@@ -10,10 +10,10 @@ use sqlx::{PgPool, Row};
 
 use super::factory_hono_query;
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
-use super::observability_scope::{self, ObservabilityScope};
 use super::factory_scarlett_api_agents;
 use super::factory_scarlett_api_stored_agents::get_resolved_in;
 use super::factory_scarlett_api_workflows::workflow_is_registered;
+use super::observability_scope::{self, ObservabilityScope};
 use super::parity::mastra::stored_scope::StoredScope;
 use super::{Original, ProjectReads, hono_decode_component, native_json};
 
@@ -460,7 +460,12 @@ pub(super) async fn list_trace(pool: &PgPool, request: Request, trace: &str) -> 
     .await
 }
 
-pub(super) async fn get_trace_score(pool: &PgPool, request: Request, trace: &str, score_id: &str) -> Response {
+pub(super) async fn get_trace_score(
+    pool: &PgPool,
+    request: Request,
+    trace: &str,
+    score_id: &str,
+) -> Response {
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
         Err(error) => return auth_failure(request.headers(), error),
@@ -473,12 +478,30 @@ pub(super) async fn get_trace_score(pool: &PgPool, request: Request, trace: &str
     let trace_id = hono_decode_component(trace).into_owned();
     let score_id = hono_decode_component(score_id).into_owned();
     let project_id = project.project_id().to_string();
-    let mut tx = match pool.begin().await { Ok(tx) => tx, Err(_) => return internal_error(&headers) };
-    let sql = format!("SELECT {PROJ_COLS} FROM public.scarlett_scorers WHERE \"userId\" IS NOT DISTINCT FROM $1 AND \"organizationId\" IS NOT DISTINCT FROM $2 AND \"id\" = $3 AND \"traceId\" = $4 AND \"projectId\" IS NOT DISTINCT FROM $5", PROJ_COLS = PROJ_COLS);
-    let row = sqlx::query_as::<_, ScoreRow>(&sql).bind(&auth.user_id).bind(&auth.org_id).bind(&score_id).bind(&trace_id).bind(&project_id).fetch_optional(&mut *tx).await;
-    let row = match row { Ok(row) => row, Err(_) => return internal_error(&headers) };
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(_) => return internal_error(&headers),
+    };
+    let sql = format!(
+        "SELECT {PROJ_COLS} FROM public.scarlett_scorers WHERE \"userId\" IS NOT DISTINCT FROM $1 AND \"organizationId\" IS NOT DISTINCT FROM $2 AND \"id\" = $3 AND \"traceId\" = $4 AND \"projectId\" IS NOT DISTINCT FROM $5",
+        PROJ_COLS = PROJ_COLS
+    );
+    let row = sqlx::query_as::<_, ScoreRow>(&sql)
+        .bind(&auth.user_id)
+        .bind(&auth.org_id)
+        .bind(&score_id)
+        .bind(&trace_id)
+        .bind(&project_id)
+        .fetch_optional(&mut *tx)
+        .await;
+    let row = match row {
+        Ok(row) => row,
+        Err(_) => return internal_error(&headers),
+    };
     let _ = tx.rollback().await;
-    let score = row.map(|row| Value::Object(project_row(&row, &auth.org_id))).unwrap_or(Value::Null);
+    let score = row
+        .map(|row| Value::Object(project_row(&row, &auth.org_id)))
+        .unwrap_or(Value::Null);
     native_json(StatusCode::OK, json!({"score": score}), &headers)
 }
 
@@ -529,7 +552,10 @@ async fn list_scoped(
     let by_scorer = matches!(filter, Filter::Scorer(_));
     match filter {
         Filter::Span { trace_id, span_id } => {
-            where_parts.push(format!("\"traceId\" = ${param} AND \"spanId\" = ${}", param + 1));
+            where_parts.push(format!(
+                "\"traceId\" = ${param} AND \"spanId\" = ${}",
+                param + 1
+            ));
             bound_filters.extend([trace_id, span_id]);
             param += 2;
         }

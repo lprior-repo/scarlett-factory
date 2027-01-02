@@ -59,7 +59,11 @@ fn any_tag(condition: &str) -> String {
     )
 }
 
-pub(super) fn compile_where(plan: &Planned, binds: &mut Vec<Value>, scope: &ObservabilityScope) -> Option<String> {
+pub(super) fn compile_where(
+    plan: &Planned,
+    binds: &mut Vec<Value>,
+    scope: &ObservabilityScope,
+) -> Option<String> {
     Some(match plan {
         Planned::Boolean { operator, args } => {
             let parts = args

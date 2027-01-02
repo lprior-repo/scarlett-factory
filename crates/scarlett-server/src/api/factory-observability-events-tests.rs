@@ -30,7 +30,7 @@ const SCHEMA_SQL: &str = "CREATE TABLE IF NOT EXISTS scarlett_observability_even
     id text NOT NULL,
     payload jsonb NOT NULL CHECK (jsonb_typeof(payload)='object'),
     timestamp timestamptz NOT NULL DEFAULT now(),
-    project_id uuid NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+    project_id uuid NOT NULL,
     PRIMARY KEY(kind, id)
 )";
 
@@ -38,14 +38,14 @@ const SCHEMA_SQL: &str = "CREATE TABLE IF NOT EXISTS scarlett_observability_even
 /// organizationId/userId at all), explicit JSON null owner, plain local, and a
 /// foreign tenant. Logs carry EQ-filter fields for containment checks.
 const SEED_SQL: &str = r#"
-INSERT INTO scarlett_observability_events(kind,id,payload,"timestamp") VALUES
- ('metric','ev-local-explicit','{"id":"ev-local-explicit","organizationId":"local","userId":"local","name":"smoke-local","traceId":"t-explicit","tags":["alpha","beta"]}','2026-01-01T00:00:00Z'),
- ('metric','ev-local-orphan','{"id":"ev-local-orphan","name":"smoke-orphan","traceId":"t-orphan","tags":["alpha"]}','2026-01-02T00:00:00Z'),
- ('metric','ev-local-null-org','{"id":"ev-local-null-org","organizationId":null,"userId":null,"name":"smoke-null-org","traceId":"t-null","tags":["beta"]}','2026-01-03T00:00:00Z'),
- ('metric','ev-local-target','{"id":"ev-local-target","organizationId":"local","userId":"local","name":"smoke-target","traceId":"t-target","tags":["gamma"]}','2026-01-04T00:00:00Z'),
- ('metric','ev-foreign','{"id":"ev-foreign","organizationId":"other-org","userId":"other-user","name":"smoke-foreign","traceId":"t-foreign","tags":["alpha"]}','2026-01-05T00:00:00Z'),
- ('log','ev-log-err','{"id":"ev-log-err","organizationId":"local","userId":"local","level":"ERROR","environment":"prod","traceId":"t-err"}','2026-01-01T00:00:00Z'),
- ('log','ev-log-ok','{"id":"ev-log-ok","organizationId":"local","userId":"local","level":"INFO","environment":"staging","traceId":"t-ok"}','2026-01-02T00:00:00Z');
+INSERT INTO scarlett_observability_events(kind,id,payload,"timestamp",project_id) VALUES
+ ('metric','ev-local-explicit','{"id":"ev-local-explicit","organizationId":"local","userId":"local","name":"smoke-local","traceId":"t-explicit","tags":["alpha","beta"]}','2026-01-01T00:00:00Z','00000000-0000-4000-8000-000000000001'),
+ ('metric','ev-local-orphan','{"id":"ev-local-orphan","name":"smoke-orphan","traceId":"t-orphan","tags":["alpha"]}','2026-01-02T00:00:00Z','00000000-0000-4000-8000-000000000001'),
+ ('metric','ev-local-null-org','{"id":"ev-local-null-org","organizationId":null,"userId":null,"name":"smoke-null-org","traceId":"t-null","tags":["beta"]}','2026-01-03T00:00:00Z','00000000-0000-4000-8000-000000000001'),
+ ('metric','ev-local-target','{"id":"ev-local-target","organizationId":"local","userId":"local","name":"smoke-target","traceId":"t-target","tags":["gamma"]}','2026-01-04T00:00:00Z','00000000-0000-4000-8000-000000000001'),
+ ('metric','ev-foreign','{"id":"ev-foreign","organizationId":"other-org","userId":"other-user","name":"smoke-foreign","traceId":"t-foreign","tags":["alpha"]}','2026-01-05T00:00:00Z','00000000-0000-4000-8000-000000000001'),
+ ('log','ev-log-err','{"id":"ev-log-err","organizationId":"local","userId":"local","level":"ERROR","environment":"prod","traceId":"t-err"}','2026-01-01T00:00:00Z','00000000-0000-4000-8000-000000000001'),
+ ('log','ev-log-ok','{"id":"ev-log-ok","organizationId":"local","userId":"local","level":"INFO","environment":"staging","traceId":"t-ok"}','2026-01-02T00:00:00Z','00000000-0000-4000-8000-000000000001');
 "#;
 
 struct Fixture {
@@ -67,7 +67,10 @@ async fn read_timed(
     query: &str,
 ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
     let scope = ObservabilityScope::new(
-        &super::super::parity::ProjectScope::new("local", uuid::Uuid::from_u128(1)),
+        &super::super::parity::ProjectScope::new(
+            "local",
+            crate::units::observability_store::FIXTURE_PROJECT,
+        ),
         "local",
     );
     let result = timeout(QUERY_TIMEOUT, super::read_scoped(pool, &scope, path, query))

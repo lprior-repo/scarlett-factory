@@ -18,7 +18,7 @@ use tower::ServiceExt as _;
 
 use crate::units::{
     factory_stored_judge_runtime::StoredJudgeConfig,
-    observability_store::LocalObservabilityForTest,
+    observability_store::{FIXTURE_PROJECT, LocalObservabilityForTest},
     observability_traces::delta_tests::{fixture, router_for},
 };
 
@@ -100,22 +100,24 @@ fn answer(call: ModelCall) {
 async fn insert_fixture(pool: &PgPool) -> TestResult {
     sqlx::query(
         r#"INSERT INTO public.scarlett_ai_spans
-           ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt",input,output)
-           VALUES ($1,$2,'Trace scoring root','agent_run',false,now(),now(),$3,$4)"#,
+           ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt",input,output,project_id)
+           VALUES ($1,$2,'Trace scoring root','agent_run',false,now(),now(),$3,$4,$5)"#,
     )
     .bind(TRACE)
     .bind(SPAN)
     .bind(json!({"messages":[{"role":"user","content":"Was this answer grounded?"}]}))
     .bind(json!({"text":"The answer cites the supplied evidence."}))
+    .bind(FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     sqlx::query(
         r#"INSERT INTO public.scarlett_scorer_definitions
            (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
-           VALUES ($1,'published',$2,'local','local',NULL,now(),now())"#,
+           VALUES ($1,'published',$2,'local','local',$3,now(),now())"#,
     )
     .bind(SCORER)
     .bind(format!("{SCORER}-v1"))
+    .bind(FIXTURE_PROJECT.to_string())
     .execute(pool)
     .await?;
     sqlx::query(
@@ -134,10 +136,11 @@ async fn insert_fixture(pool: &PgPool) -> TestResult {
     sqlx::query(
         r#"INSERT INTO public.scarlett_scorer_definitions
            (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
-           VALUES ($1,'published',$2,'local','local',NULL,now(),now())"#,
+           VALUES ($1,'published',$2,'local','local',$3,now(),now())"#,
     )
     .bind(RETIRED_SCORER)
     .bind(format!("{RETIRED_SCORER}-v1"))
+    .bind(FIXTURE_PROJECT.to_string())
     .execute(pool)
     .await?;
     sqlx::query(

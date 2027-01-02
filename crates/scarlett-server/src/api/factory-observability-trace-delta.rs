@@ -162,10 +162,9 @@ fn parse_params(q: &HashMap<String, String>) -> Result<DeltaParams, (StatusCode,
 pub(in crate::units) fn root_changes_ctes(scope: &super::ObservabilityScope) -> String {
     let project = super::ObservabilityScope::project_id(scope);
     let org = scope.organization_id().replace('\'', "''");
-    let tenant = format!(
-        "c.organization_id = '{org}' AND c.project_id = '{project}'::uuid"
-    );
-    format!(r#"WITH horizon AS (
+    let tenant = format!("c.organization_id = '{org}' AND c.project_id = '{project}'::uuid");
+    format!(
+        r#"WITH horizon AS (
     SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid
 ),
 candidates AS (
@@ -243,7 +242,8 @@ eff AS (
     WHERE delivery.xact_id < h.xid
       AND (delivery.xact_id, delivery.cursor_id) > ($1::text::xid8, $2::bigint)
 )
-"#)
+"#
+    )
 }
 
 fn delta_sql(scope: &super::ObservabilityScope) -> String {

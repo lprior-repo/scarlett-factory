@@ -115,7 +115,7 @@ async fn metric_label_filter_uses_pg_json_string_conversion() -> TestResult<()> 
     let fx = fixture().await?;
     crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        crate::units::observability_store::FIXTURE_PROJECT,
         "local",
         "local",
         chrono::Utc::now(),

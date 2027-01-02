@@ -134,5 +134,21 @@ async fn a_recorded_review_belongs_to_its_project() -> TestResult {
         };
         assert_eq!(types["entityTypes"], expected);
     }
+    let certificate: Value = sqlx::query_scalar(
+        r#"SELECT output FROM scarlett_ai_spans
+           WHERE name = 'Verification review' AND project_id = $1"#,
+    )
+    .bind(PROJECT_A)
+    .fetch_one(lab.pool())
+    .await?;
+    assert_eq!(certificate["approved"], true);
+    let stored: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM scarlett_scorers
+           WHERE "scorerId" = 'verified-factory' AND "projectId" = $1"#,
+    )
+    .bind(PROJECT_A.to_string())
+    .fetch_one(lab.pool())
+    .await?;
+    assert_eq!(stored, 1, "the review score carries the caller project");
     Ok(())
 }

@@ -75,8 +75,7 @@ pub(super) async fn handle(
     match runtime::status(&storage.pool, &agent_id, &run_id, &auth.user_id).await {
         Ok(Some(_)) if recover => not_durable(headers),
         Ok(Some(_)) => {
-            match approval::resume_uncertain(&storage.pool, &agent_id, &run_id, &auth.user_id)
-                .await
+            match approval::resume_uncertain(&storage.pool, &agent_id, &run_id, &auth.user_id).await
             {
                 Ok(false) => runtime::observe(
                     &storage.pool,

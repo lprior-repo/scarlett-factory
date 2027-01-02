@@ -265,7 +265,10 @@ fn dimension_expression(name: &str, alias: &str) -> Result<String, Failure> {
     })
 }
 
-pub(super) fn build(plan: &Plan, scope: &super::super::observability_scope::ObservabilityScope) -> Result<(String, Vec<Param>), Failure> {
+pub(super) fn build(
+    plan: &Plan,
+    scope: &super::super::observability_scope::ObservabilityScope,
+) -> Result<(String, Vec<Param>), Failure> {
     if plan.measures.len() > MAX_MEASURES {
         return Err(Failure::Resource);
     }
@@ -322,7 +325,7 @@ pub(super) fn build(plan: &Plan, scope: &super::super::observability_scope::Obse
         write!(sql, " AND ({predicate})").map_err(|error| Failure::Other(error.to_string()))?;
     }
     if usage_needed(plan) {
-        super::usage::append(&mut sql);
+        super::usage::append(&mut sql, scope);
     } else {
         sql.push_str("), facts AS MATERIALIZED (SELECT n.* FROM selected n)");
     }

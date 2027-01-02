@@ -10,8 +10,8 @@ pub(super) mod sql;
 use axum::http::HeaderMap;
 use serde_json::{Value, json};
 
-use super::{StatusCode, native_json};
 use super::observability_scope::ObservabilityScope;
+use super::{StatusCode, native_json};
 use cursor::{CursorError, build_binding, decode_cursor};
 use planner::{
     COMPLEXITY_MESSAGE, Issue, Planner, plan_predicate, preprocess_complexity, shape_failures,
@@ -286,12 +286,7 @@ pub(super) async fn spans_query(
         );
     }
 
-    let sql = build_span_query(
-        &request,
-        scope,
-        cursor.as_ref(),
-        planned.as_ref(),
-    );
+    let sql = build_span_query(&request, scope, cursor.as_ref(), planned.as_ref());
 
     let mut tx = match pool.begin().await {
         Ok(tx) => tx,

@@ -121,8 +121,8 @@ async fn insert_signal(
     timestamp: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO public.scarlett_observability_events (kind,id,payload,\"timestamp\")
-         VALUES ($1,$2,$3,$4::timestamptz)",
+        "INSERT INTO public.scarlett_observability_events (kind,id,payload,\"timestamp\",project_id)
+         VALUES ($1,$2,$3,$4::timestamptz,$5)",
     )
     .bind(kind)
     .bind(id)
@@ -132,6 +132,7 @@ async fn insert_signal(
             .parse::<chrono::DateTime<chrono::Utc>>()
             .map_err(|error| sqlx::Error::Encode(Box::new(error)))?,
     )
+    .bind(crate::units::observability_store::FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())
@@ -280,7 +281,7 @@ async fn signal_delta_delivers_verification_metrics_from_the_native_writer()
     let started = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
     crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        crate::units::observability_store::FIXTURE_PROJECT,
         "local",
         "local",
         started,
@@ -313,7 +314,7 @@ async fn review_verdict_matches_the_scoped_span_score_and_rolls_back_on_failure(
     let review = json!({"approved":true,"findings":["private-finding"]});
     crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        crate::units::observability_store::FIXTURE_PROJECT,
         "local",
         "local",
         chrono::Utc::now(),
@@ -346,7 +347,7 @@ async fn review_verdict_matches_the_scoped_span_score_and_rolls_back_on_failure(
     .await?;
     let failure = crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        crate::units::observability_store::FIXTURE_PROJECT,
         "local",
         "local",
         chrono::Utc::now(),
@@ -422,9 +423,9 @@ async fn signal_delta_limit_one_pages_in_exact_change_order_across_fresh_routers
     // Two signals in one transaction: distinct cursor_id, same xact_id.
     let mut tx = fx.pool.begin().await?;
     sqlx::query(
-        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp") VALUES
-             ('score','sig-a','{"score":1,"tag":"a"}','2026-01-01T10:00:00Z'),
-             ('score','sig-b','{"score":2,"tag":"b"}','2026-01-01T11:00:00Z')"#,
+        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp",project_id) VALUES
+            ('score','sig-a','{"score":1,"tag":"a"}','2026-01-01T10:00:00Z','00000000-0000-4000-8000-000000000001'),
+            ('score','sig-b','{"score":2,"tag":"b"}','2026-01-01T11:00:00Z','00000000-0000-4000-8000-000000000001')"#,
     )
     .execute(&mut *tx)
     .await?;
@@ -685,8 +686,8 @@ async fn signal_delta_holds_uncommitted_change_until_transaction_commits()
     let conn_a = PgPool::connect_lazy(&fx.url)?;
     let mut tx_a = conn_a.begin().await?;
     sqlx::query(
-        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp")
-           VALUES ('score','sig-ta','{"score":1,"tag":"ta"}','2026-01-01T10:00:00Z')"#,
+        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp",project_id)
+           VALUES ('score','sig-ta','{"score":1,"tag":"ta"}','2026-01-01T10:00:00Z','00000000-0000-4000-8000-000000000001')"#,
     )
     .execute(&mut *tx_a)
     .await?;
@@ -734,8 +735,8 @@ async fn signal_delta_rollback_erases_signal_row_and_its_change_row() -> Result<
     let conn_c = PgPool::connect_lazy(&fx.url)?;
     let mut tx_c = conn_c.begin().await?;
     sqlx::query(
-        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp")
-           VALUES ('score','sig-tc','{"score":1,"tag":"tc"}','2026-01-01T09:00:00Z')"#,
+        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp",project_id)
+          VALUES ('score','sig-tc','{"score":1,"tag":"tc"}','2026-01-01T09:00:00Z','00000000-0000-4000-8000-000000000001')"#,
     )
     .execute(&mut *tx_c)
     .await?;
@@ -789,16 +790,16 @@ async fn signal_delta_cursor_survives_fresh_router_and_pool_without_gaps()
 
     let mut tx1 = fx.pool.begin().await?;
     sqlx::query(
-        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp")
-           VALUES ('score','sig-f1','{"score":1,"tag":"f1"}','2026-01-01T10:00:00Z')"#,
+        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp",project_id)
+           VALUES ('score','sig-f1','{"score":1,"tag":"f1"}','2026-01-01T10:00:00Z','00000000-0000-4000-8000-000000000001')"#,
     )
     .execute(&mut *tx1)
     .await?;
     tx1.commit().await?;
     let mut tx2 = fx.pool.begin().await?;
     sqlx::query(
-        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp")
-           VALUES ('score','sig-f2','{"score":2,"tag":"f2"}','2026-01-01T11:00:00Z')"#,
+        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp",project_id)
+           VALUES ('score','sig-f2','{"score":2,"tag":"f2"}','2026-01-01T11:00:00Z','00000000-0000-4000-8000-000000000001')"#,
     )
     .execute(&mut *tx2)
     .await?;

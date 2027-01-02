@@ -41,9 +41,9 @@ async fn seed_cascade(pool: &PgPool) -> TestResult<()> {
         ("peer-user", "local", "peer"),
     ] {
         sqlx::query(r#"INSERT INTO public.scarlett_ai_spans
-            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId")
-            VALUES ('expire',$1,'Peer span','agent_run',false,now(),now(),'root',$2,$3)"#)
-            .bind(span).bind(organization).bind(user).execute(pool).await?;
+            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId",project_id)
+            VALUES ('expire',$1,'Peer span','agent_run',false,now(),now(),'root',$2,$3,$4)"#)
+            .bind(span).bind(organization).bind(user).bind(FIXTURE_PROJECT).execute(pool).await?;
     }
     let rows = [
         (
@@ -60,8 +60,8 @@ async fn seed_cascade(pool: &PgPool) -> TestResult<()> {
     ];
     for kind in KINDS {
         for (id, payload) in &rows {
-            sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload) VALUES ($1,$2,$3)")
-                .bind(kind).bind(id).bind(payload).execute(pool).await?;
+            sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload,project_id) VALUES ($1,$2,$3,$4)")
+                .bind(kind).bind(id).bind(payload).bind(FIXTURE_PROJECT).execute(pool).await?;
         }
     }
     Ok(())
@@ -279,11 +279,12 @@ async fn delete_removes_local_owner_and_preserves_unrelated_owner() -> TestResul
     let fx = fixture().await?;
     sqlx::query(
         r#"INSERT INTO public.scarlett_ai_spans
-            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId")
+            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId",project_id)
             VALUES
-                ('shared-trace','local-root','Owned root','agent_run',false,now(),now(),NULL,'local','local'),
-                ('shared-trace','other-root','Other root','agent_run',false,now(),now(),NULL,'other-org','other-user')"#,
+                ('shared-trace','local-root','Owned root','agent_run',false,now(),now(),NULL,'local','local',$1),
+                ('shared-trace','other-root','Other root','agent_run',false,now(),now(),NULL,'other-org','other-user',$1)"#,
     )
+    .bind(FIXTURE_PROJECT)
     .execute(&fx.pool)
     .await?;
     for kind in KINDS {
@@ -291,10 +292,11 @@ async fn delete_removes_local_owner_and_preserves_unrelated_owner() -> TestResul
             (format!("local-{kind}"), "local", "local"),
             (format!("other-{kind}"), "other-org", "other-user"),
         ] {
-            sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload) VALUES ($1,$2,$3)")
+            sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload,project_id) VALUES ($1,$2,$3,$4)")
                 .bind(kind)
                 .bind(id)
                 .bind(json!({"traceId":"shared-trace", "organizationId": organization, "userId": user}))
+                .bind(FIXTURE_PROJECT)
                 .execute(&fx.pool)
                 .await?;
         }

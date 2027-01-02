@@ -1,7 +1,10 @@
 use super::*;
 use crate::units::observability_trace_query;
 
-pub(super) fn parse_rows(root: &Map<String, Value>, scope: &ObservabilityScope) -> Result<RowsPlan, Vec<Value>> {
+pub(super) fn parse_rows(
+    root: &Map<String, Value>,
+    scope: &ObservabilityScope,
+) -> Result<RowsPlan, Vec<Value>> {
     let mut issues = Vec::new();
     strict_keys(
         root,
@@ -54,7 +57,10 @@ pub(super) fn parse_rows(root: &Map<String, Value>, scope: &ObservabilityScope) 
     })
 }
 
-pub(super) fn parse_older(root: &Map<String, Value>, scope: &ObservabilityScope) -> Result<OlderPlan, Vec<Value>> {
+pub(super) fn parse_older(
+    root: &Map<String, Value>,
+    scope: &ObservabilityScope,
+) -> Result<OlderPlan, Vec<Value>> {
     let mut issues = Vec::new();
     strict_keys(root, &["traces", "where", "page"], &[], &mut issues);
     let mut from = String::new();

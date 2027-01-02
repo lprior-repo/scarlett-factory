@@ -61,9 +61,10 @@ async fn seed_signal(
     id: &str,
     payload: Value,
     timestamp: &str,
+    project: Option<uuid::Uuid>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO scarlett_observability_events(kind,id,payload,timestamp) VALUES($1,$2,$3,$4::timestamptz)")
-        .bind(kind).bind(id).bind(payload).bind(timestamp).execute(pool).await?;
+    sqlx::query("INSERT INTO scarlett_observability_events(kind,id,payload,timestamp,project_id) VALUES($1,$2,$3,$4::timestamptz,$5)")
+        .bind(kind).bind(id).bind(payload).bind(timestamp).bind(project).execute(pool).await?;
     Ok(())
 }
 
@@ -94,7 +95,7 @@ async fn score_create_is_atomic_scoped_and_timestamp_idempotent() -> Result<(), 
     assert_eq!(persisted["organizationId"], json!("local"));
     assert_eq!(persisted["userId"], json!("local"));
     assert_eq!(marker_count(&fx.pool, "score", "score-one").await?, 1);
-    seed_signal(&fx.pool, "score", "score-foreign", json!({"scoreId":"score-foreign","traceId":"foreign","timestamp":"2026-01-01T00:00:00Z","scorerId":"quality","score":1,"organizationId":"other"}), "2026-01-01T00:00:00Z").await?;
+    seed_signal(&fx.pool, "score", "score-foreign", json!({"scoreId":"score-foreign","traceId":"foreign","timestamp":"2026-01-01T00:00:00Z","scorerId":"quality","score":1,"organizationId":"other"}), "2026-01-01T00:00:00Z", None).await?;
     let (status, denied) = post(&fx.router, "/api/observability/scores", json!({"score":{"scoreId":"score-foreign","traceId":"foreign","timestamp":"2026-01-01T00:00:00.000Z","scorerId":"quality","score":1}})).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(denied, json!({"error":"Score not found"}));
@@ -173,7 +174,10 @@ async fn feedback_retry_uses_accepted_identity_and_replacement_preserves_it()
     assert_eq!(stored["comment"], json!("replaced"));
     assert_eq!(stored["timestamp"], json!("2026-01-01T00:00:00.000Z"));
     let scope = ObservabilityScope::new(
-        &super::super::parity::ProjectScope::new("local", uuid::Uuid::from_u128(1)),
+        &super::super::parity::ProjectScope::new(
+            "local",
+            crate::units::observability_store::FIXTURE_PROJECT,
+        ),
         "local",
     );
     let (status, delta) = super::super::observability_signal_delta::read_delta_scoped(
@@ -193,7 +197,7 @@ async fn feedback_retry_uses_accepted_identity_and_replacement_preserves_it()
 async fn feedback_replacement_hides_foreign_scope_and_rejects_identity_change()
 -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
-    seed_signal(&fx.pool, "feedback", "fb-foreign", json!({"feedbackId":"fb-foreign","traceId":"t","timestamp":"2026-01-01T00:00:00Z","feedbackType":"rating","value":1,"organizationId":"other","userId":"other"}), "2026-01-01T00:00:00Z").await?;
+    seed_signal(&fx.pool, "feedback", "fb-foreign", json!({"feedbackId":"fb-foreign","traceId":"t","timestamp":"2026-01-01T00:00:00Z","feedbackType":"rating","value":1,"organizationId":"other","userId":"other"}), "2026-01-01T00:00:00Z", Some(crate::units::observability_store::FIXTURE_PROJECT)).await?;
     let body = json!({"feedback":{"feedbackId":"fb-foreign","traceId":"t","timestamp":"2026-01-01T00:00:00Z","feedbackType":"rating","value":2}});
     let (status, response) = request(
         &fx.router,
@@ -221,7 +225,7 @@ async fn feedback_replacement_hides_foreign_scope_and_rejects_identity_change()
 #[tokio::test]
 async fn resolve_context_uses_scoped_persisted_span() -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
-    sqlx::query(r#"INSERT INTO scarlett_ai_spans("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId",tags,metadata) VALUES('t-resolve','root','root','agent_run',false,'2026-01-01','2026-01-01',NULL,'["root-tag"]','{"span":1}'),('t-resolve','child','child','agent_run',false,'2026-01-01','2026-01-01','root','["child-tag"]','{"target":2}')"#)
+    sqlx::query(r#"INSERT INTO scarlett_ai_spans("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId",tags,metadata,project_id) VALUES('t-resolve','root','root','agent_run',false,'2026-01-01','2026-01-01',NULL,'["root-tag"]','{"span":1}','00000000-0000-4000-8000-000000000001'),('t-resolve','child','child','agent_run',false,'2026-01-01','2026-01-01','root','["child-tag"]','{"target":2}','00000000-0000-4000-8000-000000000001')"#)
         .execute(&fx.pool).await?;
     let body = json!({"contextMode":"resolve","feedback":{"feedbackId":"fb-resolve","traceId":"t-resolve","spanId":"child","feedbackType":"rating","value":1,"metadata":{"caller":3}}});
     let (status, _) = post(&fx.router, "/api/observability/feedback", body).await?;

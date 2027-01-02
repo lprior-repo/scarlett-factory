@@ -56,8 +56,10 @@ impl Fixture {
     }
 
     async fn event(&self, kind: &str, id: &str, timestamp: &str, payload: Value) -> TestResult<()> {
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ($1,$2,$3::text::timestamptz,$4)")
-            .bind(kind).bind(id).bind(timestamp).bind(payload).execute(&self.pool).await?;
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ($1,$2,$3::text::timestamptz,$4,$5)")
+            .bind(kind).bind(id).bind(timestamp).bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
+            .execute(&self.pool).await?;
         Ok(())
     }
 }
@@ -1012,9 +1014,10 @@ async fn underflow_rounds_to_zero_and_overflow_never_aborts_other_groups() -> Te
         ("huge", "1e400"),
     ] {
         let payload = format!(r#"{{"scorerId":"judge","score":{number}}}"#);
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ('score',$1,'2026-02-10T12:00:00Z',$2::text::jsonb)")
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ('score',$1,'2026-02-10T12:00:00Z',$2::text::jsonb,$3)")
             .bind(id)
             .bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
             .execute(&f.pool)
             .await?;
     }

@@ -535,7 +535,9 @@ impl Drop for Journal {
         let epoch = self.epoch;
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                if let Err(error) = close_run(&pool, &run_id, &owner, &agent_id, epoch, "aborted").await {
+                if let Err(error) =
+                    close_run(&pool, &run_id, &owner, &agent_id, epoch, "aborted").await
+                {
                     tracing::warn!(%error,"Could not close dropped stream journal");
                 }
             });

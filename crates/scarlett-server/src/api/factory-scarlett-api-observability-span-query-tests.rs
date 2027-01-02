@@ -13,6 +13,10 @@ mod cursor_tests;
 mod related_scope_tests;
 
 const FULL_SCHEMA: &str = r#"
+    CREATE TABLE public.factory_projects (id uuid PRIMARY KEY, org_id text NOT NULL);
+    INSERT INTO public.factory_projects (id, org_id)
+    VALUES ('00000000-0000-4000-8000-000000000001', 'local');
+
     CREATE OR REPLACE FUNCTION public.trigger_set_timestamps() RETURNS trigger
         LANGUAGE plpgsql
         AS $$
@@ -51,6 +55,7 @@ const FULL_SCHEMA: &str = r#"
         "rootEntityName" text,
         "userId" text,
         "organizationId" text,
+        project_id uuid,
         "resourceId" text,
         "runId" text,
         "sessionId" text,
@@ -101,55 +106,59 @@ const FULL_SCHEMA: &str = r#"
     INSERT INTO scarlett_ai_spans
         ("traceId", "spanId", "parentSpanId", name, "spanType", "isEvent",
          "startedAt", "endedAt", "startedAtZ", "endedAtZ",
-         "organizationId", "userId", outcome, model, provider, attributes,
+         "organizationId", "userId", project_id, outcome, model, provider, attributes,
          error, "stopReason", "stopReasonContext", "inputPreview", "outputPreview", "errorPreview",
          input, output)
     VALUES
         ('qa:trace', 'root-span', NULL, 'root-run', 'agent_run', false,
          '2026-01-01 10:00:00+02', '2026-01-01 10:00:05+02',
          '2026-01-01 08:00:00+00', '2026-01-01 08:00:05+00',
-         'local', 'local', 'success', NULL, 'col-provider', '{"model":"attr-model"}',
+         'local', 'local', '00000000-0000-4000-8000-000000000001', 'success', NULL, 'col-provider', '{"model":"attr-model"}',
          NULL, NULL, NULL, NULL, NULL, NULL,
          '{"messages":[{"role":"user","content":"hello fixture world"}]}', '{"result":"done"}'),
         ('qa:trace', 'child-one', 'root-span', 'tool-call', 'tool_call', false,
          '2026-01-01 10:00:01+02', '2026-01-01 10:00:02.500+02',
          '2026-01-01 08:00:01+00', '2026-01-01 08:00:02.5+00',
-         'local', 'local', 'success', 'col-model', 'col-provider', NULL,
+         'local', 'local', '00000000-0000-4000-8000-000000000001', 'success', 'col-model', 'col-provider', NULL,
          NULL, NULL, NULL, repeat('x', 150), NULL, NULL,
          NULL, NULL),
         ('qa:trace', 'child-two', 'root-span', 'second-call', 'tool_call', false,
          '2026-01-01 10:00:03+02', '2026-01-01 10:00:04+02',
          '2026-01-01 08:00:03+00', '2026-01-01 08:00:04+00',
-         'local', 'local', 'error', 'col-model', 'col-provider', NULL,
+         'local', 'local', '00000000-0000-4000-8000-000000000001', 'error', 'col-model', 'col-provider', NULL,
          '{"message":"boom"}', 'error_stop', '{"reason":"timeout"}', NULL, NULL, 'boom',
          NULL, NULL),
         ('qa:trace', 'greek-span', 'other-parent', 'ς-call', 'tool_call', false,
          '2026-01-01 10:00:05+02', '2026-01-01 10:00:06+02',
          '2026-01-01 08:00:05+00', '2026-01-01 08:00:06+00',
-         'local', 'local', 'success', NULL, NULL, NULL,
+         'local', 'local', '00000000-0000-4000-8000-000000000001', 'success', NULL, NULL, NULL,
          NULL, NULL, NULL, NULL, NULL, NULL,
          NULL, NULL),
         ('qa:trace', 'peer-org', 'root-span', 'other-org', 'tool_call', false,
          '2026-01-01 10:00:03+02', '2026-01-01 10:00:04+02',
          '2026-01-01 08:00:03+00', '2026-01-01 08:00:04+00',
-         'peer', 'local', 'success', NULL, NULL, NULL,
+         'peer', 'local', '00000000-0000-4000-8000-000000000001', 'success', NULL, NULL, NULL,
          NULL, NULL, NULL, NULL, NULL, NULL,
          NULL, NULL),
         ('qa:trace', 'peer-user', 'root-span', 'other-user', 'tool_call', false,
          '2026-01-01 10:00:03+02', '2026-01-01 10:00:04+02',
          '2026-01-01 08:00:03+00', '2026-01-01 08:00:04+00',
-         'local', 'peer', 'success', NULL, NULL, NULL,
+         'local', 'peer', '00000000-0000-4000-8000-000000000001', 'success', NULL, NULL, NULL,
          NULL, NULL, NULL, NULL, NULL, NULL,
          NULL, NULL),
         ('qa:trace', 'pending-span', 'root-span', 'pending', 'tool_call', false,
          '2026-01-01 10:00:03+02', NULL,
          '2026-01-01 08:00:03+00', '2026-01-01 08:00:04+00',
-         'local', 'local', 'success', NULL, NULL, NULL,
+         'local', 'local', '00000000-0000-4000-8000-000000000001', 'success', NULL, NULL, NULL,
          NULL, NULL, NULL, NULL, NULL, NULL,
          NULL, NULL);
 "#;
 
 const MINIMAL_SCHEMA: &str = r#"
+    CREATE TABLE public.factory_projects (id uuid PRIMARY KEY, org_id text NOT NULL);
+    INSERT INTO public.factory_projects (id, org_id)
+    VALUES ('00000000-0000-4000-8000-000000000001', 'local');
+
     CREATE TABLE public.scarlett_ai_spans (
         "traceId" text NOT NULL, "spanId" text NOT NULL,
         "organizationId" text, "userId" text,
@@ -183,6 +192,7 @@ async fn post(
         .uri("/api/observability/spans/query")
         .header("host", host)
         .header("origin", "http://localhost:4111")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;
     let res = router.clone().oneshot(req).await?;
@@ -197,28 +207,28 @@ fn sub_ms_schema() -> String {
     INSERT INTO scarlett_ai_spans
         (\"traceId\", \"spanId\", \"parentSpanId\", name, \"spanType\", \"isEvent\",
          \"startedAt\", \"endedAt\", \"startedAtZ\", \"endedAtZ\",
-         \"organizationId\", \"userId\")
+         \"organizationId\", \"userId\", project_id)
     VALUES
         ('qa:trace', 'win-to', 'root-span', 'at-to-boundary', 'tool_call', false,
          '2026-01-01 08:00:03.001000', '2026-01-01 08:00:04.001000',
          '2026-01-01 08:00:03.001000+00', '2026-01-01 08:00:04.001000+00',
-         'local', 'local'),
+         'local', 'local', '00000000-0000-4000-8000-000000000001'),
         ('qa:trace', 'cur-hi', 'root-span', 'hi-start', 'tool_call', false,
          '2026-01-01 08:00:03.000900', '2026-01-01 08:00:04.000900',
          '2026-01-01 08:00:03.000900+00', '2026-01-01 08:00:04.000900+00',
-         'local', 'local'),
+         'local', 'local', '00000000-0000-4000-8000-000000000001'),
         ('qa:trace', 'win-a', 'root-span', 'sub-ms-start', 'tool_call', false,
          '2026-01-01 08:00:03.000500', '2026-01-01 08:00:04.000750',
          '2026-01-01 08:00:03.000500+00', '2026-01-01 08:00:04.000750+00',
-         'local', 'local'),
+         'local', 'local', '00000000-0000-4000-8000-000000000001'),
         ('qa:trace', 'win-b', 'root-span', 'mid-window', 'tool_call', false,
          '2026-01-01 08:00:03.000300', '2026-01-01 08:00:04.000300',
          '2026-01-01 08:00:03.000300+00', '2026-01-01 08:00:04.000300+00',
-         'local', 'local'),
+         'local', 'local', '00000000-0000-4000-8000-000000000001'),
         ('qa:trace', 'cur-lo', 'root-span', 'lo-start', 'tool_call', false,
          '2026-01-01 08:00:03.000100', '2026-01-01 08:00:04.000100',
          '2026-01-01 08:00:03.000100+00', '2026-01-01 08:00:04.000100+00',
-         'local', 'local');"
+         'local', 'local', '00000000-0000-4000-8000-000000000001');"
     )
 }
 
@@ -554,7 +564,17 @@ async fn spans_query_rejects_invalid_contracts_with_422_and_401() -> Result<(), 
 #[tokio::test]
 async fn spans_query_reports_501_when_columns_missing() -> Result<(), Box<dyn Error>> {
     let (_db, router) = fixture_router(MINIMAL_SCHEMA, true).await?;
-    let (status, body) = post(&router, base_body(), "localhost:4111").await?;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/observability/spans/query")
+        .header("host", "localhost:4111")
+        .header("origin", "http://localhost:4111")
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(&base_body())?))?;
+    let res = router.clone().oneshot(req).await?;
+    let status = res.status();
+    let bytes = to_bytes(res.into_body(), 65_536).await?;
+    let body: serde_json::Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, axum::http::StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body["code"], serde_json::json!("SPAN_QUERY_UNSUPPORTED"));
     assert_eq!(

@@ -187,7 +187,7 @@ async fn review_writer_root_appears_in_delta_poll() -> Result<(), Box<dyn Error>
 
     crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        FIXTURE_PROJECT,
         "local",
         "local",
         chrono::Utc::now(),
@@ -202,7 +202,7 @@ async fn review_writer_root_appears_in_delta_poll() -> Result<(), Box<dyn Error>
 
     crate::units::observability_store::record_review_for(
         &fx.pool,
-        uuid::Uuid::from_u128(1),
+        FIXTURE_PROJECT,
         "local",
         "local",
         chrono::Utc::now(),
@@ -247,9 +247,10 @@ async fn delta_hides_a_trace_when_its_latest_root_is_outside_either_owner_scope(
         insert_root(&fx.pool, trace_id, "old", "2026-01-01 10:00:10", None).await?;
     }
     sqlx::query(r#"INSERT INTO public.scarlett_ai_spans
-        ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt", "organizationId", "userId")
-        VALUES ('wrong-org','new','Other org','agent_run',false,now(),now(),'peer','local'),
-               ('wrong-user','new','Other user','agent_run',false,now(),now(),'local','peer')"#)
+        ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt", "organizationId", "userId", project_id)
+        VALUES ('wrong-org','new','Other org','agent_run',false,now(),now(),'peer','local',$1),
+               ('wrong-user','new','Other user','agent_run',false,now(),now(),'local','peer',$1)"#)
+        .bind(FIXTURE_PROJECT)
         .execute(&fx.pool).await?;
     let result = get_delta(&router, &format!("mode=delta&after={after}&limit=1")).await?;
     let spans = result["spans"].as_array().ok_or("spans missing")?;
@@ -266,9 +267,30 @@ async fn backfill_is_ordered_and_idempotent_on_an_existing_schema() -> Result<()
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = &storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    insert_root(pool, "later", "root", "2026-01-02 00:00:00", None).await?;
-    insert_root(pool, "earlier", "root", "2026-01-01 00:00:00", None).await?;
-    insert_child(pool, "earlier", "child", "root", "2026-01-01 00:00:01").await?;
+    for (trace, started) in [
+        ("later", "2026-01-02 00:00:00"),
+        ("earlier", "2026-01-01 00:00:00"),
+    ] {
+        sqlx::query(
+            r#"INSERT INTO scarlett_ai_spans
+               ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+             VALUES ($1,'root','Delta fixture','agent_run',false,$2::text::timestamp,$2::text::timestamp,$2::text::timestamp,NULL,$3)"#,
+        )
+        .bind(trace)
+        .bind(started)
+        .bind(FIXTURE_PROJECT)
+        .execute(pool)
+        .await?;
+    }
+    sqlx::query(
+        r#"INSERT INTO scarlett_ai_spans
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+           VALUES ('earlier','child','Delta child','tool_call',false,
+              '2026-01-01 00:00:01'::timestamp,'2026-01-01 00:00:01'::timestamp,
+              '2026-01-01 00:00:01'::timestamp,'root','00000000-0000-4000-8000-000000000001')"#,
+    )
+    .execute(pool)
+    .await?;
     crate::units::observability_store::install(pool).await?;
     let markers = "SELECT trace_id FROM public.scarlett_span_changes ORDER BY cursor_id";
     let before = sqlx::query_scalar::<_, String>(markers)
@@ -432,9 +454,10 @@ async fn low_xact_horizon_delivers_pair_with_payload_while_intermediate_tx_held(
     let mut tx_m = conn_m.begin().await?;
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
-           VALUES ('TX-M','m-held','Delta fixture','agent_run',false,'2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,'2026-01-01 10:00:00'::timestamp,NULL)"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+           VALUES ('TX-M','m-held','Delta fixture','agent_run',false,'2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,'2026-01-01 10:00:00'::timestamp,NULL,$1)"#,
     )
+    .bind(FIXTURE_PROJECT)
     .execute(&mut *tx_m)
     .await?;
 
@@ -608,9 +631,10 @@ async fn stale_cross_scope_root_never_consumes_a_delta_slot() -> Result<(), Box<
     insert_root(&fx.pool, "TSC-1", "s1", "2026-01-01 10:00:00", None).await?;
     sqlx::query(
         r#"INSERT INTO public.scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId","organizationId")
-           VALUES ('XSCOPE','x1','Foreign org','agent_run',false,'2026-01-01 10:30:00'::timestamp,'2026-01-01 10:30:05'::timestamp,'2026-01-01 10:30:00'::timestamp,NULL,'peer')"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId","organizationId",project_id)
+           VALUES ('XSCOPE','x1','Foreign org','agent_run',false,'2026-01-01 10:30:00'::timestamp,'2026-01-01 10:30:05'::timestamp,'2026-01-01 10:30:00'::timestamp,NULL,'peer',$1)"#,
     )
+    .bind(FIXTURE_PROJECT)
     .execute(&fx.pool)
     .await?;
     insert_root(&fx.pool, "TSC-2", "s2", "2026-01-01 11:00:00", None).await?;

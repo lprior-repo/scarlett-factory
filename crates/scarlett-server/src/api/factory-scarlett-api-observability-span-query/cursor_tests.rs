@@ -44,14 +44,16 @@ async fn span_cursor_preserves_submillisecond_sort_positions() -> Result<(), Box
         r#"
         INSERT INTO public.scarlett_ai_spans
             ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "endedAt",
-             "startedAtZ", "endedAtZ", "organizationId", "userId")
+             "startedAtZ", "endedAtZ", "organizationId", "userId", project_id)
         VALUES
             ('cursor-precision', 'early', 'early', 'cursor_precision', false,
              '2026-01-01 08:00:01.000100', '2026-01-01 08:00:02.000100',
-             '2026-01-01 08:00:01.000100+00', '2026-01-01 08:00:02.000100+00', 'local', 'local'),
+             '2026-01-01 08:00:01.000100+00', '2026-01-01 08:00:02.000100+00', 'local', 'local',
+             '00000000-0000-4000-8000-000000000001'),
             ('cursor-precision', 'late', 'late', 'cursor_precision', false,
              '2026-01-01 08:00:01.000200', '2026-01-01 08:00:02.000200',
-             '2026-01-01 08:00:01.000200+00', '2026-01-01 08:00:02.000200+00', 'local', 'local');
+             '2026-01-01 08:00:01.000200+00', '2026-01-01 08:00:02.000200+00', 'local', 'local',
+             '00000000-0000-4000-8000-000000000001');
         "#,
     )
     .await?;

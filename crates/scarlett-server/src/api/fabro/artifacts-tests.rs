@@ -572,7 +572,11 @@ async fn blob_round_trip_accepts_uppercase_hash_and_validates_input() {
 #[tokio::test]
 async fn listings_merge_sources_with_projection_precedence_and_stage_filter() {
     let fixture = Fixture::new();
-    let hash = fixture.store.write_blob(run(), b"projection").await.unwrap();
+    let hash = fixture
+        .store
+        .write_blob(run(), b"projection")
+        .await
+        .unwrap();
     fixture
         .runs
         .projections

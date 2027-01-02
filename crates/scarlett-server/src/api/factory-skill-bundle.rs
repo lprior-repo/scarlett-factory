@@ -1,5 +1,6 @@
 use super::{
-    StatusCode, UpstreamError, encode_uri_component, preview_content, registry_bytes, skills_sh_bytes,
+    StatusCode, UpstreamError, encode_uri_component, preview_content, registry_bytes,
+    skills_sh_bytes,
 };
 use scarlett_core::domain::js_text::js_units;
 use serde::Deserialize;
@@ -93,9 +94,7 @@ pub(in crate::units) async fn download_skills_sh(
         files: Vec::with_capacity(files.len()),
     };
     for file in files {
-        bundle
-            .files
-            .push((file.path, file.contents.into_bytes()));
+        bundle.files.push((file.path, file.contents.into_bytes()));
     }
     Ok(Some(bundle))
 }
@@ -546,10 +545,7 @@ fn upstream_failure(error: UpstreamError) -> (StatusCode, String) {
             format!("GitHub API error: {}", status.as_u16()),
         ),
         UpstreamError::Timeout => (StatusCode::BAD_GATEWAY, "GitHub request timed out".into()),
-        UpstreamError::Missing => (
-            StatusCode::BAD_GATEWAY,
-            "GitHub API error: 404".into(),
-        ),
+        UpstreamError::Missing => (StatusCode::BAD_GATEWAY, "GitHub API error: 404".into()),
         UpstreamError::Failed(message) => (
             StatusCode::BAD_GATEWAY,
             format!(
@@ -572,7 +568,10 @@ mod tests {
         let frontmatter = "---\r\nname: demo\r\n---";
         assert_eq!(preview_content(frontmatter), frontmatter);
         assert_eq!(preview_content("---\nname: demo\n"), "---\nname: demo");
-        assert_eq!(preview_content("\u{feff}---\nname: demo\n---\nBody"), "Body");
+        assert_eq!(
+            preview_content("\u{feff}---\nname: demo\n---\nBody"),
+            "Body"
+        );
     }
 
     #[test]

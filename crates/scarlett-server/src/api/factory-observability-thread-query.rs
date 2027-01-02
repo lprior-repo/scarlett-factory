@@ -414,7 +414,9 @@ fn build_older_sql(plan: &OlderPlan, scope: &ObservabilityScope) -> (String, Vec
     let trace_filter = plan
         .trace_predicate
         .as_ref()
-        .map(|p| super::observability_trace_query::compile_root(p, "c", &mut idx, &mut binds, scope))
+        .map(|p| {
+            super::observability_trace_query::compile_root(p, "c", &mut idx, &mut binds, scope)
+        })
         .unwrap_or_else(|| "TRUE".to_owned());
     let thread_filter = plan
         .thread_predicate
@@ -453,7 +455,12 @@ fn compile_thread_predicate(
         ThreadPredicate::Boolean { operator, args } => {
             let joiner = if operator == "and" { " AND " } else { " OR " };
             args.iter()
-                .map(|arg| format!("({})", compile_thread_predicate(arg, alias, idx, binds, scope)))
+                .map(|arg| {
+                    format!(
+                        "({})",
+                        compile_thread_predicate(arg, alias, idx, binds, scope)
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(joiner)
         }
@@ -465,7 +472,8 @@ fn compile_thread_predicate(
             quantifier,
             predicate,
         } => {
-            let child = super::observability_trace_query::compile_root(predicate, "s", idx, binds, scope);
+            let child =
+                super::observability_trace_query::compile_root(predicate, "s", idx, binds, scope);
             let exists = format!(
                 "EXISTS (SELECT 1 FROM eligible_roots s WHERE s.\"threadId\" COLLATE \"C\"={alias}.\"threadId\" COLLATE \"C\" AND ({child}))"
             );

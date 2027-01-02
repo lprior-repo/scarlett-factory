@@ -1,4 +1,4 @@
-use super::{Result, fixture, router_for, seed, submit, window};
+use super::{FIXTURE_PROJECT, Result, fixture, router_for, seed, submit, window};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -31,9 +31,9 @@ async fn insert_metrics<'a>(
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
     for (physical_id, seconds, payload) in events {
-        sqlx::query(r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp")
-            VALUES ('metric',$1,$2,timestamptz '2026-02-10T00:00:00Z' + $3::int * interval '1 second')"#)
-            .bind(physical_id).bind(payload).bind(seconds).execute(&mut *tx).await?;
+        sqlx::query(r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp",project_id)
+            VALUES ('metric',$1,$2,timestamptz '2026-02-10T00:00:00Z' + $3::int * interval '1 second',$4)"#)
+            .bind(physical_id).bind(payload).bind(seconds).bind(FIXTURE_PROJECT).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(())

@@ -4,10 +4,15 @@ use super::*;
 async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResult {
     let fx = fixture().await?;
     let unmounted_router = router_for(&fx).await?;
-    let router = in_project(&fx, mount(
+    let router = in_project(
+        &fx,
+        mount(
             unmounted_router.clone(),
             Settings::new(None, ORIGIN, None, false, false),
-        ), PROJECT).await?;
+        ),
+        PROJECT,
+    )
+    .await?;
 
     let (status, listing) = send(&router, Method::GET, "/api/mcp/v0/servers", None).await?;
     assert_eq!(status, StatusCode::OK, "{listing}");
@@ -159,10 +164,15 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
 #[tokio::test]
 async fn registered_server_distinguishes_an_unknown_item_from_an_unknown_server() -> TestResult {
     let fx = fixture().await?;
-    let router = in_project(&fx, mount(
+    let router = in_project(
+        &fx,
+        mount(
             router_for(&fx).await?,
             Settings::new(None, ORIGIN, None, false, false),
-        ), PROJECT).await?;
+        ),
+        PROJECT,
+    )
+    .await?;
     let (status, events) = send(&router, Method::GET, "/api/mcp/scarlett/events", None).await?;
     assert_eq!(status, StatusCode::OK, "{events}");
     assert_eq!(events["events"].as_array().map(Vec::len), Some(5));

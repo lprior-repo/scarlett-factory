@@ -1,10 +1,10 @@
 use super::super::observability_numeric_aggregate::STATEMENT_TIMEOUT_SQL;
+use super::super::observability_scope::ObservabilityScope;
 use super::delta;
 use super::group::build_group_sql;
 use super::offset::OffsetPlan;
 use super::sql::{build_offset_sql, build_sql};
 use super::{MAX_TRACE_BYTES, Plan};
-use super::super::observability_scope::ObservabilityScope;
 use futures_util::TryStreamExt;
 use serde_json::Value;
 use sqlx::{Connection, Postgres, postgres::PgArguments, query::QueryAs};

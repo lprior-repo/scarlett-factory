@@ -66,8 +66,10 @@ impl Fixture {
     }
 
     async fn event(&self, id: &str, timestamp: &str, payload: Value) -> TestResult<()> {
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ('feedback',$1,$2::text::timestamptz,$3)")
-            .bind(id).bind(timestamp).bind(payload).execute(&self.pool).await?;
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ('feedback',$1,$2::text::timestamptz,$3,$4)")
+            .bind(id).bind(timestamp).bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
+            .execute(&self.pool).await?;
         Ok(())
     }
 }
@@ -879,9 +881,10 @@ async fn values_outside_float8_range_are_excluded_before_measure_cast() -> TestR
     let router = f.router(true);
     f.event("finite", "2026-02-10T10:00:00Z", fb(3.0)).await?;
     sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
+        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) \
          SELECT 'feedback', id, '2026-02-10T10:00:00Z'::timestamptz, \
-                jsonb_build_object('feedbackType','judge','value', value::numeric) \
+                jsonb_build_object('feedbackType','judge','value', value::numeric), \
+                '00000000-0000-4000-8000-000000000001'::uuid \
          FROM (VALUES ('too-large-positive','1e400'), ('too-large-negative','-1e400')) AS oversized(id,value)",
     )
     .execute(&f.pool)
