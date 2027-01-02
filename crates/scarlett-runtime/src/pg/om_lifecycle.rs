@@ -1,3 +1,4 @@
+use super::memory_api::MemoryScope;
 use crate::memory::om::record::ObservationalMemoryRecord;
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
@@ -131,6 +132,65 @@ pub(crate) async fn lock_row(
     row.as_ref().map(locked_row_from).transpose()
 }
 
+pub(crate) async fn lock_row_tenant_scoped(
+    conn: &mut PgConnection,
+    scope: &MemoryScope,
+    id: &str,
+) -> Result<Option<LockedRow>, sqlx::Error> {
+    let row = sqlx::query(&format!(
+        "SELECT {LOCKED_COLUMNS} FROM {OM_TABLE} WHERE id = $1 AND org_id = $2 AND project_id = $3 FOR UPDATE"
+    ))
+    .bind(id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_optional(conn)
+    .await?;
+    row.as_ref().map(locked_row_from).transpose()
+}
+
+async fn latest_head_id_tenant_scoped(
+    conn: &mut PgConnection,
+    scope: &MemoryScope,
+    key: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    let row = sqlx::query(&format!(
+        "SELECT id FROM {OM_TABLE} WHERE \"lookupKey\" = $1 AND org_id = $2 AND project_id = $3 ORDER BY {GENERATION_ORDER} LIMIT 1"
+    ))
+    .bind(key)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_optional(conn)
+    .await?;
+    row.map(|row| row.try_get("id")).transpose()
+}
+
+async fn resolve_live_tenant_scoped(
+    conn: &mut PgConnection,
+    scope: &MemoryScope,
+    row: LockedRow,
+) -> Result<LockedRow, OmLifecycleError> {
+    let mut current = row;
+    let mut hop = 0;
+    while current.superseded_by.is_some() {
+        let head = if hop < MAX_HEAD_HOPS {
+            latest_head_id_tenant_scoped(&mut *conn, scope, &current.lookup_key).await?
+        } else {
+            None
+        };
+        let locked = match head {
+            Some(head) if head != current.id => {
+                lock_row_tenant_scoped(&mut *conn, scope, &head).await?
+            }
+            _ => None,
+        };
+        current = locked.ok_or_else(|| OmLifecycleError::NoLiveHead {
+            id: current.id.clone(),
+        })?;
+        hop += 1;
+    }
+    Ok(current)
+}
+
 async fn latest_head_id(conn: &mut PgConnection, key: &str) -> Result<Option<String>, sqlx::Error> {
     let row = sqlx::query(&format!(
         "SELECT id FROM {OM_TABLE} WHERE \"lookupKey\" = $1 ORDER BY {GENERATION_ORDER} LIMIT 1"
@@ -232,6 +292,99 @@ pub async fn commit_active_observations(
     .await?;
     tx.commit().await?;
     Ok(CommitOutcome::Applied)
+}
+
+pub async fn commit_active_observations_tenant_scoped(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    input: CommitInput<'_>,
+    clock: &dyn OmClock,
+) -> Result<CommitOutcome, OmLifecycleError> {
+    let now = clock.now_ms();
+    let observed_ids = input
+        .observed_message_ids
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(OmRecordError::from)?;
+    let mut tx = pool.begin().await?;
+    let row = lock_row_tenant_scoped(&mut tx, scope, input.id)
+        .await?
+        .ok_or_else(|| OmLifecycleError::NotFound {
+            id: input.id.to_owned(),
+        })?;
+    if row.superseded_by.is_some() {
+        return Ok(CommitOutcome::Retired);
+    }
+    let row = resolve_live_tenant_scoped(&mut tx, scope, row).await?;
+    if input
+        .expected_active_observations
+        .is_some_and(|expected| expected != row.active_observations)
+    {
+        return Ok(CommitOutcome::Conflict);
+    }
+    let cursor = row
+        .last_observed_at_ms
+        .map_or(input.last_observed_at_ms, |stored| {
+            stored.max(input.last_observed_at_ms)
+        });
+    sqlx::query(&format!(
+        r#"UPDATE {OM_TABLE} SET
+            "activeObservations" = $1,
+            "lastObservedAt" = {cursor_naive}, "lastObservedAtZ" = {cursor_zoned},
+            "pendingMessageTokens" = 0,
+            "observationTokenCount" = $2,
+            "totalTokensObserved" = "totalTokensObserved" + $2,
+            "observedMessageIds" = $3::jsonb,
+            "updatedAt" = {now_naive}, "updatedAtZ" = {now_zoned}
+          WHERE id = $4 AND org_id = $7 AND project_id = $8"#,
+        cursor_naive = naive_ts(5),
+        cursor_zoned = zoned_ts(5),
+        now_naive = naive_ts(6),
+        now_zoned = zoned_ts(6),
+    ))
+    .bind(input.observations)
+    .bind(js_round(input.token_count))
+    .bind(observed_ids)
+    .bind(&row.id)
+    .bind(cursor)
+    .bind(now)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(CommitOutcome::Applied)
+}
+
+pub async fn set_pending_message_tokens_tenant_scoped(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    clock: &dyn OmClock,
+    id: &str,
+    token_count: f64,
+) -> Result<(), OmLifecycleError> {
+    let now = clock.now_ms();
+    let mut tx = pool.begin().await?;
+    let row = lock_row_tenant_scoped(&mut tx, scope, id)
+        .await?
+        .ok_or_else(|| OmLifecycleError::NotFound { id: id.to_owned() })?;
+    let target = resolve_live_tenant_scoped(&mut tx, scope, row).await?;
+    sqlx::query(&format!(
+        r#"UPDATE {OM_TABLE} SET "pendingMessageTokens" = $1,
+          "updatedAt" = {naive}, "updatedAtZ" = {zoned}
+          WHERE id = $3 AND org_id = $4 AND project_id = $5"#,
+        naive = naive_ts(2),
+        zoned = zoned_ts(2),
+    ))
+    .bind(js_round(token_count))
+    .bind(now)
+    .bind(&target.id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 pub async fn update_active_observations(
