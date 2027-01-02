@@ -7,13 +7,26 @@ pub const DEFAULT_LIMIT_US: u64 = 1_000;
 pub const DEFAULT_SEED: u64 = 20_270_101;
 const MAX_SCALE_PERCENT: usize = 1_000;
 const MIN_SAMPLES: usize = 1_000;
-const OPERATIONS: [&str; 6] = [
+pub const OPERATIONS: &[&str] = &[
     "engine_step",
+    "engine_start",
+    "engine_checkpoint",
+    "engine_cancel",
     "yaml_load",
-    "api_read",
+    "flow_read",
+    "flow_start",
+    "flow_cancel",
     "enqueue",
     "owner_save",
     "full_run",
+    "fdatasync",
+    "pg_commit",
+];
+
+pub const PENDING: &[(&str, &str)] = &[
+    ("flow_resume", "train/flow-runtime"),
+    ("flow_pause", "train/fb05"),
+    ("flow_unpause", "train/fb05"),
 ];
 
 #[derive(Debug)]
@@ -37,7 +50,21 @@ impl Config {
     }
 
     pub fn selected(&self, name: &str) -> bool {
+        if PENDING.iter().any(|(pending, _)| *pending == name) {
+            return false;
+        }
         self.only.as_ref().is_none_or(|only| only == name)
+    }
+
+    pub fn missing<'a>(&self, rows: &'a [crate::sampler::Measured]) -> Vec<&'static str> {
+        if self.only.is_some() {
+            return Vec::new();
+        }
+        OPERATIONS
+            .iter()
+            .copied()
+            .filter(|name| !rows.iter().any(|measured| measured.plan.name == *name))
+            .collect()
     }
 
     pub fn has_own_limit(&self, name: &str) -> bool {
@@ -74,6 +101,11 @@ fn default_server_bin() -> Result<PathBuf> {
 fn operation(name: &str) -> Result<String> {
     if OPERATIONS.contains(&name) {
         return Ok(String::from(name));
+    }
+    if let Some((_, branch)) = PENDING.iter().find(|(pending, _)| *pending == name) {
+        return Err(BenchError::Prerequisite(format!(
+            "operation {name} is implemented but cannot be measured until {branch} is merged"
+        )));
     }
     Err(BenchError::Usage(format!(
         "unknown operation {name}; expected one of {}",
@@ -189,14 +221,14 @@ mod tests {
                 "--storage",
                 "t",
                 "--limit",
-                "api_read=2500",
+                "flow_read=2500",
                 "--limit-us",
                 "900",
             ]),
             Some(String::from("postgres://u@h/d")),
         );
         assert_eq!(
-            config.as_ref().map(|c| c.limit_us("api_read")).ok(),
+            config.as_ref().map(|c| c.limit_us("flow_read")).ok(),
             Some(2_500)
         );
         assert_eq!(

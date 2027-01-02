@@ -1,4 +1,3 @@
-mod api_op;
 mod baseline;
 mod clock;
 mod cluster;
@@ -6,15 +5,18 @@ mod config;
 mod durability;
 mod durable;
 mod engine_op;
+mod engine_ops;
 mod error;
+mod http;
+mod http_ops;
 mod orchestrate;
 mod report;
 mod sampler;
 mod seed;
+mod server;
 mod stats;
 mod yaml_op;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use config::Config;
@@ -56,6 +58,18 @@ async fn pure_rows(config: &Config, seed: &mut Seed, rows: &mut Vec<Measured>) -
         let base = plan("engine_step", 2_000, 200_000, true);
         rows.push(run_one(config, seed, base, &mut engine_op::Engine).await?);
     }
+    if config.selected("engine_start") {
+        let base = plan("engine_start", 2_000, 200_000, true);
+        rows.push(run_one(config, seed, base, &mut engine_ops::EngineStart).await?);
+    }
+    if config.selected("engine_checkpoint") {
+        let base = plan("engine_checkpoint", 2_000, 200_000, true);
+        rows.push(run_one(config, seed, base, &mut engine_ops::EngineCheckpoint).await?);
+    }
+    if config.selected("engine_cancel") {
+        let base = plan("engine_cancel", 2_000, 200_000, true);
+        rows.push(run_one(config, seed, base, &mut engine_ops::EngineCancel).await?);
+    }
     if config.selected("yaml_load") {
         let base = plan("yaml_load", 500, 20_000, true);
         rows.push(run_one(config, seed, base, &mut yaml_op::YamlLoad).await?);
@@ -70,13 +84,52 @@ async fn service_rows(
     rows: &mut Vec<Measured>,
 ) -> Result<()> {
     let url = config.database_url.as_str();
-    if config.selected("api_read") {
-        let home = scratch_dir(label)?;
+    for (name, warmup, samples) in [
+        ("flow_read", 500, 20_000),
+        ("flow_start", 200, 5_000),
+        ("flow_cancel", 200, 5_000),
+    ] {
+        if !config.selected(name) {
+            continue;
+        }
+        let home = server::work_dir(label)?;
         let result = async {
-            let mut api =
-                api_op::ApiRead::start(&config.server_bin, &home, url, label, config.seed).await?;
-            let base = plan("api_read", 500, 20_000, true);
-            rows.push(run_one(config, seed, base, &mut api).await?);
+            let base = plan(name, warmup, samples, true);
+            match name {
+                "flow_read" => {
+                    let mut op = http_ops::FlowRead::start(
+                        &config.server_bin,
+                        &home,
+                        url,
+                        label,
+                        config.seed,
+                    )
+                    .await?;
+                    rows.push(run_one(config, seed, base, &mut op).await?);
+                }
+                "flow_start" => {
+                    let mut op = http_ops::FlowStart::start(
+                        &config.server_bin,
+                        &home,
+                        url,
+                        config.seed,
+                    )
+                    .await?;
+                    rows.push(run_one(config, seed, base, &mut op).await?);
+                }
+                "flow_cancel" => {
+                    let mut op = http_ops::FlowCancel::start(
+                        &config.server_bin,
+                        &home,
+                        url,
+                        label,
+                        config.seed,
+                    )
+                    .await?;
+                    rows.push(run_one(config, seed, base, &mut op).await?);
+                }
+                _ => unreachable!(),
+            }
             Ok::<(), error::BenchError>(())
         }
         .await;
@@ -128,12 +181,6 @@ async fn durable_rows(
         rows.push(run_one(config, seed, base, &mut enqueue).await?);
     }
     Ok(())
-}
-
-fn scratch_dir(label: &str) -> Result<PathBuf> {
-    let dir = std::env::temp_dir().join(format!("scarlett-latency-{label}"));
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
 }
 
 fn verify_identity(found: Option<&str>, expected: &str) -> Result<()> {
@@ -205,6 +252,13 @@ async fn report_run(config: &Config, profile: &str) -> Result<report::Verdict> {
     let load_before = report::MachineLoad::read()?;
     let cpu_before = report::cpu_counters()?;
     let rows = run_all(config, &label).await?;
+    let missing = config.missing(&rows);
+    if !missing.is_empty() {
+        return Err(error::BenchError::Engine(format!(
+            "operations were not measured: {}",
+            missing.join(", ")
+        )));
+    }
     let environment = report::Environment {
         load_before,
         load_after: report::MachineLoad::read()?,
