@@ -4,9 +4,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use super::platform::{PLATFORM_RECORD_KINDS, PlatformRecord};
 use super::store::{
-    BLOB_MAX, LogRecord, OpenAccess, RecordLeaseStore, StoreError, digest_hex, valid_hash,
-    valid_log,
+    BLOB_MAX, LogRecord, OpenAccess, RecordLeaseStore, StoreError, digest_hex, end_lease,
+    valid_hash, valid_log,
 };
 use super::*;
 use crate::fresh_schema::tests::Lab;
@@ -103,6 +104,138 @@ fn record_wire_preserves_the_original_json() {
     assert_eq!(wire["record"], stored.record);
 }
 
+#[test]
+fn platform_kinds_round_trip_through_typed_payloads() {
+    let run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let pair_id = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    let hash = "0".repeat(64);
+    let cases = vec![
+        (
+            "run.created",
+            json!({
+                "spec": {
+                    "run_id": run_id,
+                    "settings": {
+                        "project": {"name": null, "description": null, "metadata": {}},
+                        "workflow": {
+                            "name": null,
+                            "description": null,
+                            "graph": "digraph g {}",
+                            "metadata": {}
+                        },
+                        "run": {}
+                    },
+                    "graph": {"name": "g"},
+                    "provenance": {
+                        "subject": {"kind": "system", "system_kind": "engine"}
+                    },
+                    "admission": {"graph": {"blob": hash, "digest": "graph"}}
+                }
+            }),
+        ),
+        ("run.lifecycle", json!({"transition": "submitted"})),
+        ("run.title", json!({"title": "Renamed"})),
+        ("run.parent", json!({})),
+        ("run.archived", json!({})),
+        ("run.unarchived", json!({})),
+        (
+            "run.superseded",
+            json!({
+                "new_run_id": run_id,
+                "target_checkpoint_ordinal": 1,
+                "target_node_id": "node",
+                "target_visit": 1
+            }),
+        ),
+        (
+            "run.notice",
+            json!({"level": "info", "code": "notice", "message": "message"}),
+        ),
+        ("interview.answered", json!({"question": "question"})),
+        ("run.branch", json!({})),
+        (
+            "git.identity",
+            json!({"name": "Fabro", "email": "noreply@fabro.sh", "source": "default"}),
+        ),
+        ("checkpoint", json!({"execution": 1, "firing": 2})),
+        (
+            "artifact.collected",
+            json!({
+                "execution": 1,
+                "firing": 2,
+                "attempt": 1,
+                "path": "path/to/file",
+                "blob": hash,
+                "digest": hash,
+                "bytes": 1
+            }),
+        ),
+        ("run.diff", json!({})),
+        (
+            "pull_request.requested",
+            json!({"creation_id": run_id, "model": "model"}),
+        ),
+        (
+            "pull_request.created",
+            json!({"number": 1, "owner": "owner", "repo": "repo", "html_url": "url"}),
+        ),
+        ("pull_request.failed", json!({"error": "error"})),
+        (
+            "pull_request.linked",
+            json!({"owner": "owner", "repo": "repo", "number": 1}),
+        ),
+        (
+            "pull_request.unlinked",
+            json!({"owner": "owner", "repo": "repo", "number": 1}),
+        ),
+        (
+            "notification.sent",
+            json!({"route": "route", "event": "event"}),
+        ),
+        (
+            "run.paired",
+            json!({"pair_id": pair_id, "target": {"stage_id": "node@1", "node_label": "label"}}),
+        ),
+    ];
+    assert_eq!(cases.len(), PLATFORM_RECORD_KINDS.len());
+    for (index, (kind, payload)) in cases.into_iter().enumerate() {
+        assert_eq!(PLATFORM_RECORD_KINDS[index].as_str(), kind);
+        let mut record = payload.as_object().cloned().unwrap_or_default();
+        record.insert("kind".to_owned(), Value::from(kind));
+        let parsed: PlatformRecord = serde_json::from_value(Value::Object(record))
+            .unwrap_or_else(|error| panic!("{kind} did not deserialize: {error}"));
+        assert_eq!(parsed.kind().as_str(), kind);
+        let encoded = serde_json::to_value(&parsed)
+            .unwrap_or_else(|error| panic!("{kind} did not serialize: {error}"));
+        assert_eq!(encoded["kind"], Value::from(kind));
+        let reparsed: PlatformRecord = serde_json::from_value(encoded)
+            .unwrap_or_else(|error| panic!("{kind} did not round-trip: {error}"));
+        assert_eq!(reparsed, parsed, "{kind} changed payload");
+    }
+}
+
+#[test]
+fn platform_records_reject_unknown_kinds_and_invalid_payloads() {
+    for invalid in [
+        json!({"kind": "run.unknown"}),
+        json!({"kind": "run.title"}),
+        json!({"kind": "run.notice", "level": "loud", "code": "c", "message": "m"}),
+        json!({"kind": "run.title", "title": 1}),
+        json!({"kind": "run.paired", "pair_id": "not-a-ulid", "target": {"stage_id": "node@1", "node_label": "l"}}),
+        json!({"kind": "checkpoint", "execution": -1, "firing": 2}),
+        json!({"not_kind": "run.title", "title": "t"}),
+    ] {
+        let result = serde_json::from_value::<PlatformRecord>(invalid.clone());
+        assert!(result.is_err(), "accepted {invalid}");
+    }
+    for kind in ["run.unknown", "run.created ", "Run.Created", ""] {
+        assert!(
+            super::platform::PlatformRecordKind::parse(kind).is_none(),
+            "{kind}"
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn store_enforces_leases_atomic_appends_blobs_and_project_scope() -> Result<(), Box<dyn Error>>
@@ -121,15 +254,41 @@ async fn store_enforces_leases_atomic_appends_blobs_and_project_scope() -> Resul
             store
                 .open(&foreign, run_id, OpenAccess::Create("foreign"), 0)
                 .await,
-            Err(StoreError::Exists)
+            Err(StoreError::NotFound)
+        ));
+        assert!(matches!(
+            store
+                .open(&scope, Uuid::new_v4(), OpenAccess::Create("missing"), 0)
+                .await,
+            Err(StoreError::NotFound)
         ));
         assert!(matches!(
             store.open(&foreign, run_id, OpenAccess::Read).await,
             Err(StoreError::NotFound)
         ));
+        let missing_run = Uuid::new_v4();
+        for access in [
+            OpenAccess::Create("owner"),
+            OpenAccess::Write("owner"),
+            OpenAccess::Read,
+        ] {
+            let foreign = store.open(&foreign, run_id, access).await;
+            let missing = store.open(&scope, missing_run, access).await;
+            assert_eq!(
+                foreign, missing,
+                "foreign and missing runs must answer identically for {access:?}"
+            );
+            assert!(matches!(foreign, Err(StoreError::NotFound)), "{access:?}");
+        }
         store
             .open(&scope, run_id, OpenAccess::Create("old"), 0)
             .await?;
+        assert!(matches!(
+            store
+                .open(&scope, run_id, OpenAccess::Create("old"), 0)
+                .await,
+            Err(StoreError::Exists)
+        ));
         assert!(matches!(
             store.open(&scope, run_id, OpenAccess::Write("new"), 1).await,
             Err(StoreError::Leased(owner)) if owner == "old"
@@ -325,6 +484,44 @@ async fn store_enforces_leases_atomic_appends_blobs_and_project_scope() -> Resul
                 .await,
             Err(StoreError::NotFound)
         ));
+        let exit_run = Uuid::new_v4();
+        base_run(&lab.pool, &scope, exit_run).await?;
+        store
+            .open(&scope, exit_run, OpenAccess::Create("exit-owner"), 0)
+            .await?;
+        let mut transaction = lab.pool.begin().await?;
+        end_lease(&mut transaction, &scope, exit_run, "someone-else").await?;
+        transaction.commit().await?;
+        store
+            .open(&scope, exit_run, OpenAccess::Write("exit-owner"), 1)
+            .await?;
+        let mut transaction = lab.pool.begin().await?;
+        end_lease(&mut transaction, &scope, exit_run, "exit-owner").await?;
+        transaction.commit().await?;
+        assert!(matches!(
+            store
+                .append_records(
+                    &scope,
+                    exit_run,
+                    "exit-owner",
+                    "coordinator",
+                    &[record(0, json!({"n": 0}))],
+                )
+                .await,
+            Err(StoreError::StaleOwner)
+        ));
+        store
+            .open(&scope, exit_run, OpenAccess::Write("next-owner"), 2)
+            .await?;
+        store
+            .append_records(
+                &scope,
+                exit_run,
+                "next-owner",
+                "coordinator",
+                &[record(0, json!({"n": 0}))],
+            )
+            .await?;
         Ok::<_, Box<dyn Error>>(())
     }
     .await;

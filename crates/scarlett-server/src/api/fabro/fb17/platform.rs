@@ -5,7 +5,6 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::de::Error as _;
-use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use ulid::Ulid;
@@ -97,7 +96,7 @@ impl PlatformRecordKind {
 #[serde(tag = "kind")]
 pub(super) enum PlatformRecord {
     #[serde(rename = "run.created")]
-    RunCreated(Box<RunCreatedRecord>),
+    RunCreated(RunCreatedRecord),
     #[serde(rename = "run.lifecycle")]
     RunLifecycle(RunLifecycleRecord),
     #[serde(rename = "run.title")]
@@ -465,7 +464,7 @@ pub(super) struct OperationKey {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub(super) enum DecisionRef {
     ExecutionStart,
     AttemptStart { firing: u64, attempt: u32 },
@@ -505,9 +504,24 @@ pub(super) struct RunSpec {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct WorkflowSettings {
-    project: Map<String, Value>,
-    workflow: Map<String, Value>,
+    project: ProjectNamespace,
+    workflow: WorkflowNamespace,
     run: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct ProjectNamespace {
+    name: Option<String>,
+    description: Option<String>,
+    metadata: HashMap<String, String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct WorkflowNamespace {
+    name: Option<String>,
+    description: Option<String>,
+    graph: String,
+    metadata: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -891,9 +905,11 @@ impl<'de> Deserialize<'de> for StageId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum ArtifactSource {
+    #[serde(rename = "blob")]
     SqliteBlob(BlobHash),
+    #[serde(rename = "object")]
     ObjectStore(BlobHash),
 }
 
@@ -905,24 +921,13 @@ impl ArtifactSource {
     }
 }
 
-impl Serialize for ArtifactSource {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(1))?;
-        match self {
-            Self::SqliteBlob(hash) => map.serialize_entry("blob", hash)?,
-            Self::ObjectStore(hash) => map.serialize_entry("object", hash)?,
-        }
-        map.end()
-    }
-}
-
 impl<'de> Deserialize<'de> for ArtifactSource {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Fields {
-            #[serde(default)]
+            #[serde(default, deserialize_with = "present_hash")]
             blob: Option<BlobHash>,
-            #[serde(default)]
+            #[serde(default, deserialize_with = "present_hash")]
             object: Option<BlobHash>,
         }
         let fields = Fields::deserialize(deserializer)?;
@@ -934,6 +939,10 @@ impl<'de> Deserialize<'de> for ArtifactSource {
             )),
         }
     }
+}
+
+fn present_hash<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<BlobHash>, D::Error> {
+    BlobHash::deserialize(deserializer).map(Some)
 }
 
 pub(super) type RunId = UlidId;
