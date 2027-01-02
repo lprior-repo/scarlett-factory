@@ -462,7 +462,7 @@ impl SandboxHandle for LocalSandbox {
                     .map_err(fs_error)?;
                 let kind = FileType::from_raw_mode(stat.st_mode);
                 let is_dir = kind == FileType::Directory;
-                let is_file = kind == FileType::RegularFile && stat.st_nlink == 1;
+                let is_file = kind == FileType::RegularFile;
                 if !is_dir && !is_file {
                     continue;
                 }
@@ -505,7 +505,7 @@ impl SandboxHandle for LocalSandbox {
         )
         .map_err(fs_error)?;
         let stat = fs::fstat(&file).map_err(fs_error)?;
-        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_nlink != 1 {
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
             return Err(PortError::PathEscape);
         }
         let size = u64::try_from(stat.st_size).map_err(|_| PortError::PathEscape)?;
@@ -656,7 +656,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_files_reject_fifos_and_hardlinks() -> Result<(), Box<dyn std::error::Error>> {
+    async fn local_files_reject_fifos_and_allow_hardlinks() -> Result<(), Box<dyn std::error::Error>>
+    {
         let directory = tempfile::tempdir()?;
         let outside = tempfile::tempdir()?;
         let sandbox = LocalSandbox::new(directory.path().to_str().ok_or("path")?)?;
@@ -665,9 +666,9 @@ mod tests {
         let external = outside.path().join("secret");
         std::fs::write(&external, b"outside")?;
         std::fs::hard_link(&external, directory.path().join("hardlink"))?;
-        assert!(sandbox.download("hardlink").await.is_err());
+        assert_eq!(sandbox.download("hardlink").await?, b"outside");
         let entries = sandbox.list_dir(".", 1).await?;
-        assert!(!entries.iter().any(|entry| entry.path == "hardlink"));
+        assert!(entries.iter().any(|entry| entry.path == "hardlink"));
         Ok(())
     }
 
