@@ -38,24 +38,17 @@ pub(super) fn AgentEditor(place: Place) -> Element {
     }
 }
 
-#[component]
-fn Workbench(place: Place) -> Element {
-    let mut session = use_signal(|| Session::create(&place.project));
-    let editor = use_context_provider(|| Editor { session });
-    let agent = use_hook(|| place.agent.clone());
-    let mut phase = use_signal(|| {
-        if agent.is_some() {
-            Phase::Loading
-        } else {
-            Phase::Ready
-        }
-    });
-    let mut request = use_signal(|| 0_u32);
-    let mut attempt = use_signal(|| 0_u32);
-    let loaded_agent = agent.clone();
+fn use_agent_loading(
+    editor: Editor,
+    agent: Option<String>,
+    mut session: Signal<Session>,
+    mut phase: Signal<Phase>,
+    request: Signal<u32>,
+    mut attempt: Signal<u32>,
+) {
     use_effect(move || {
         request();
-        let Some(agent) = loaded_agent.clone() else {
+        let Some(agent) = agent.clone() else {
             return;
         };
         attempt += 1;
@@ -76,7 +69,9 @@ fn Workbench(place: Place) -> Element {
             }
         });
     });
-    let project = place.project.clone();
+}
+
+fn use_project_switch(project: String, mut session: Signal<Session>, mut request: Signal<u32>) {
     use_effect(use_reactive!(|project| {
         let state = session.peek();
         let settled = state.project == project && state.wanted_project.is_none();
@@ -85,18 +80,39 @@ fn Workbench(place: Place) -> Element {
             request += 1;
         }
     }));
-    let mut version_failure = use_signal(|| None::<Failure>);
-    let mut version_request = use_signal(|| 0_u32);
-    let mut version_attempt = use_signal(|| 0_u32);
-    let mut wanted_version = use_signal(|| None::<String>);
-    let wanted = place.version.clone();
-    let viewed_agent = agent.clone();
+}
+
+#[derive(Clone, Copy)]
+struct VersionLoading {
+    editor: Editor,
+    agent: Option<String>,
+    session: Signal<Session>,
+    phase: Signal<Phase>,
+    failure: Signal<Option<Failure>>,
+    request: Signal<u32>,
+    attempt: Signal<u32>,
+    wanted_version: Signal<Option<String>>,
+    agent_attempt: Signal<u32>,
+}
+
+fn use_version_loading(loading: VersionLoading, wanted: Option<String>) {
+    let VersionLoading {
+        editor,
+        agent,
+        mut session,
+        phase,
+        mut failure,
+        request,
+        mut attempt,
+        mut wanted_version,
+        agent_attempt,
+    } = loading;
     use_effect(use_reactive!(|wanted| {
-        version_request();
+        request();
         if phase() != Phase::Ready {
             return;
         }
-        version_failure.set(None);
+        failure.set(None);
         let state = session.peek();
         let wanted = wanted.filter(|wanted| Some(wanted) != state.base.as_ref());
         wanted_version.set(wanted.clone());
@@ -106,17 +122,17 @@ fn Workbench(place: Place) -> Element {
         }
         drop(state);
         session.write().viewing = None;
-        let (Some(version), Some(agent)) = (wanted, viewed_agent.clone()) else {
+        let (Some(version), Some(agent)) = (wanted, agent.clone()) else {
             return;
         };
-        version_attempt += 1;
-        let asked = *version_attempt.peek();
-        let started = *attempt.peek();
+        attempt += 1;
+        let asked = *attempt.peek();
+        let started = *agent_attempt.peek();
         spawn(async move {
             let net = editor.net();
             let result = client::load_version(&net, &agent, &version).await;
-            if *attempt.peek() != started
-                || *version_attempt.peek() != asked
+            if *agent_attempt.peek() != started
+                || *attempt.peek() != asked
                 || wanted_version.peek().as_ref() != Some(&version)
                 || session.peek().project != net.project
             {
@@ -124,11 +140,20 @@ fn Workbench(place: Place) -> Element {
             }
             match result {
                 Ok(draft) => session.write().viewing = Some(Viewing { version, draft }),
-                Err(failure) => version_failure.set(Some(failure)),
+                Err(error) => failure.set(Some(error)),
             }
         });
     }));
-    let body = match phase() {
+}
+
+fn phase_body(
+    place: Place,
+    phase: Phase,
+    mut request: Signal<u32>,
+    version_failure: Signal<Option<Failure>>,
+    mut version_request: Signal<u32>,
+) -> Element {
+    match phase {
         Phase::Loading => {
             rsx! { main { class: "cms-message", p { class: "muted", role: "status", "Loading agent..." } } }
         }
@@ -148,10 +173,53 @@ fn Workbench(place: Place) -> Element {
             }
         },
         Phase::Ready => {
-            rsx! { Editing { place: place.clone(), version_failure,
+            rsx! { Editing { place, version_failure,
             retry_version: move |()| version_request += 1, reload: move |()| request += 1 } }
         }
-    };
+    }
+}
+
+#[component]
+fn Workbench(place: Place) -> Element {
+    let mut session = use_signal(|| Session::create(&place.project));
+    let editor = use_context_provider(|| Editor { session });
+    let agent = use_hook(|| place.agent.clone());
+    let mut phase = use_signal(|| {
+        if agent.is_some() {
+            Phase::Loading
+        } else {
+            Phase::Ready
+        }
+    });
+    let mut request = use_signal(|| 0_u32);
+    let mut attempt = use_signal(|| 0_u32);
+    use_agent_loading(editor, agent.clone(), session, phase, request, attempt);
+    use_project_switch(place.project.clone(), session, request);
+    let mut version_failure = use_signal(|| None::<Failure>);
+    let mut version_request = use_signal(|| 0_u32);
+    let mut version_attempt = use_signal(|| 0_u32);
+    let mut wanted_version = use_signal(|| None::<String>);
+    use_version_loading(
+        VersionLoading {
+            editor,
+            agent: agent.clone(),
+            session,
+            phase,
+            failure: version_failure,
+            request: version_request,
+            attempt: version_attempt,
+            wanted_version,
+            agent_attempt: attempt,
+        },
+        place.version.clone(),
+    );
+    let body = phase_body(
+        place.clone(),
+        phase(),
+        request,
+        version_failure,
+        version_request,
+    );
     let held = session.read().project.clone();
     rsx! {
         {body}
@@ -167,6 +235,66 @@ fn Workbench(place: Place) -> Element {
             }
         }
         Toasts {}
+    }
+}
+
+fn busy_for(action: &Action) -> Busy {
+    match action {
+        Action::Create | Action::Save { .. } => Busy::Saving,
+        Action::Publish => Busy::Publishing,
+        Action::Restore(_) => Busy::Restoring,
+    }
+}
+
+fn agent_name(place: &Place) -> String {
+    match &place.agent {
+        Some(agent) => agent.clone(),
+        None => String::new(),
+    }
+}
+
+async fn perform_action(
+    editor: Editor,
+    place: Place,
+    action: Action,
+    message: Signal<String>,
+    mut busy: Signal<Busy>,
+) {
+    let agent = agent_name(&place);
+    match action {
+        Action::Create => actions::create(editor, place).await,
+        Action::Save { overwrite } => {
+            let note = message.peek().clone();
+            if actions::save(editor, place, agent, note, overwrite).await {
+                message.set(String::new());
+            }
+        }
+        Action::Publish => actions::publish(editor, place, agent).await,
+        Action::Restore(version) => {
+            actions::restore(editor, place, agent, version).await;
+        }
+    }
+    busy.set(Busy::Idle);
+}
+
+#[component]
+fn SectionStatus(
+    place: Place,
+    previous: bool,
+    waiting: bool,
+    version_failure: Signal<Option<Failure>>,
+    retry_version: EventHandler<()>,
+) -> Element {
+    rsx! {
+        if let Some(failure) = version_failure() {
+            Problem { failure, what: "this version", retry: move |()| retry_version.call(()) }
+        } else if waiting {
+            p { class: "muted", role: "status", "Loading version..." }
+        } else {
+            fieldset { class: "cms-plain cms-section", disabled: previous, aria_label: place.section.label(),
+                SectionBody { section: place.section }
+            }
+        }
     }
 }
 
@@ -187,31 +315,8 @@ fn Editing(
             return;
         }
         let place = current.clone();
-        let agent = match &place.agent {
-            Some(agent) => agent.clone(),
-            None => String::new(),
-        };
-        busy.set(match action {
-            Action::Create | Action::Save { .. } => Busy::Saving,
-            Action::Publish => Busy::Publishing,
-            Action::Restore(_) => Busy::Restoring,
-        });
-        spawn(async move {
-            match action {
-                Action::Create => actions::create(editor, place).await,
-                Action::Save { overwrite } => {
-                    let note = message.peek().clone();
-                    if actions::save(editor, place, agent, note, overwrite).await {
-                        message.set(String::new());
-                    }
-                }
-                Action::Publish => actions::publish(editor, place, agent).await,
-                Action::Restore(version) => {
-                    actions::restore(editor, place, agent, version).await;
-                }
-            }
-            busy.set(Busy::Idle);
-        });
+        busy.set(busy_for(&action));
+        spawn(perform_action(editor, place, action, message, busy));
     });
     let state = session.read();
     let previous = place
@@ -227,15 +332,7 @@ fn Editing(
             main { class: "cms-main", id: "cms-main",
                 if previous { PreviousVersion { place: place.clone(), busy, run } }
                 if state.conflict { Conflict { busy, run, reload } }
-                if let Some(failure) = version_failure() {
-                    Problem { failure, what: "this version", retry: move |()| retry_version.call(()) }
-                } else if waiting {
-                    p { class: "muted", role: "status", "Loading version..." }
-                } else {
-                    fieldset { class: "cms-plain cms-section", disabled: previous, aria_label: place.section.label(),
-                        SectionBody { section: place.section }
-                    }
-                }
+                SectionStatus { place: place.clone(), previous, waiting, version_failure, retry_version }
                 BottomBar { place: place.clone(), busy, run }
             }
             if editing { VersionPanel { place: place.clone() } }
