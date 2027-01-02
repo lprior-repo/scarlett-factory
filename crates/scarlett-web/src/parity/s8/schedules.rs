@@ -2,8 +2,8 @@ use dioxus::prelude::*;
 
 use super::api::{self, Schedule, ScheduleTrigger};
 use super::common_ui::{
-    ErrorState, Loading, ScheduleStatus, Toast, access_error, schedule_cron, schedule_path,
-    schedules_path, workflow_path, workflow_run_path,
+    ErrorState, Loading, ScheduleStatus, Toast, access_error, schedule_cron, schedule_kind,
+    schedule_path, schedules_path, workflow_path, workflow_run_path,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -272,7 +272,7 @@ pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> E
                         thead { tr {
                             SortHeader { label: "Target".to_owned(), sort_key: ScheduleSort::Target, active: sort, ascending, path: base.clone() }
                             th { "Schedule ID" }
-                            th { "Cron" }
+                            th { "Schedule" }
                             SortHeader { label: "Status".to_owned(), sort_key: ScheduleSort::Status, active: sort, ascending, path: base.clone() }
                             SortHeader { label: "Next fire".to_owned(), sort_key: ScheduleSort::NextFire, active: sort, ascending, path: base.clone() }
                             SortHeader { label: "Last run".to_owned(), sort_key: ScheduleSort::LastFire, active: sort, ascending, path: base.clone() }
@@ -286,9 +286,11 @@ pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> E
                                     td { ScheduleStatus { status: schedule.status.clone() } }
                                     td { "{optional_timestamp(schedule.next_fire_at)}" }
                                     td {
-                                        if let Some(last_run) = &schedule.last_run {
-                                            "{last_run.status}"
-                                            if let Some(last_fire_at) = schedule.last_fire_at { " {super::common::format_timestamp(last_fire_at)}" }
+                                        if let Some(last_run_id) = &schedule.last_run_id {
+                                            code { "{last_run_id}" }
+                                            if let Some(last_fire_at) = schedule.last_fire_at {
+                                                " {super::common::format_timestamp(last_fire_at)}"
+                                            }
                                         } else if let Some(last_fire_at) = schedule.last_fire_at {
                                             "{super::common::format_timestamp(last_fire_at)}"
                                         } else { "Never" }
@@ -474,11 +476,21 @@ fn ScheduleDetail(
                         p { strong { if record.workflow_id.is_some() { "Workflow" } else { "Agent" } } " "
                             if let Some(workflow_id) = &record.workflow_id { a { href: workflow_path(workflow_id), "{workflow_id}" } }
                             else if let Some(agent_id) = &record.agent_id { "{agent_id}" } else { "—" } }
-                        p { strong { if record.cron.is_some() { "Cron" } else { "Runs at" } } " {schedule_cron_text(&record)}"
+                        p {
+                            strong { "{schedule_kind(&record)}" }
+                            " {schedule_cron_text(&record)}"
                             if let Some(end_at) = record.end_at { " until {super::common::format_timestamp(end_at)}" }
-                            if let Some(timezone) = &record.timezone { " {timezone}" } }
+                            if let Some(timezone) = &record.timezone { " {timezone}" }
+                        }
                         p { strong { "Status" } " " ScheduleStatus { status: record.status.clone() } }
                         p { strong { "Next fire" } " {optional_timestamp(record.next_fire_at)}" }
+                        p {
+                            strong { "Last run" }
+                            if let Some(last_run_id) = &record.last_run_id { " " code { "{last_run_id}" } }
+                            if record.last_run_id.is_some() || record.last_fire_at.is_some() {
+                                " {optional_timestamp(record.last_fire_at)}"
+                            } else { " Never" }
+                        }
                     }
                     section { "data-testid": "schedule-triggers-panel",
                         h2 { "Trigger history" }
