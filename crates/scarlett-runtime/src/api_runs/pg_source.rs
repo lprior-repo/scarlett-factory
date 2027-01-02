@@ -7,9 +7,10 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::follow::{
-    EventSource, EventSubscription, FailureReason, ItemBody, Page, PageRequest, RunStatus,
-    SourceError, StreamItem,
+    EventSource, EventSubscription, ItemBody, SourceError, StreamItem, StreamPage,
+    StreamPageRequest,
 };
+use super::{RunStatus, status};
 use crate::flow::store::codec;
 
 pub struct PgEventSource {
@@ -24,14 +25,7 @@ fn lifecycle_status(body: &Value) -> Option<RunStatus> {
 }
 
 fn parse_run_status(status: &str) -> Result<RunStatus, SourceError> {
-    match status {
-        "running" => Ok(RunStatus::Running),
-        "success" | "succeeded" => Ok(RunStatus::Succeeded),
-        "failed" => Ok(RunStatus::Failed(FailureReason::WorkflowError)),
-        "cancelled" => Ok(RunStatus::Failed(FailureReason::Cancelled)),
-        "halted" | "terminated" => Ok(RunStatus::Failed(FailureReason::Terminated)),
-        other => Err(SourceError::Failed(format!("unknown run status: {other}"))),
-    }
+    status::from_flow(status).map_err(|error| SourceError::Failed(error.to_string()))
 }
 
 fn failed(error: sqlx::Error) -> SourceError {
@@ -181,8 +175,8 @@ impl EventSource for PgEventSource {
 
     fn read_page(
         &self,
-        request: PageRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<Page, SourceError>> + Send + '_>> {
+        request: StreamPageRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<StreamPage, SourceError>> + Send + '_>> {
         Box::pin(async move {
             let status = self.run_status(request.run).await?;
             let (mut items, head) = self
@@ -192,7 +186,7 @@ impl EventSource for PgEventSource {
             items.dedup_by_key(|item| item.seq);
             let has_more = items.len() > request.limit;
             items.truncate(request.limit);
-            Ok(Page {
+            Ok(StreamPage {
                 items,
                 head: head as u64,
                 status,

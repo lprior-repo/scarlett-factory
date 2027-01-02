@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use scarlett_runtime::api_runs::{
-    FollowConfig, FollowFrom, ItemBody, PageRequest, PgEventSource, RunStatus, follow, read_page,
+    FollowConfig, FollowFrom, ItemBody, PgEventSource, RunStatus, StreamPageRequest, follow,
+    read_page,
 };
 use scarlett_runtime::flow::store::{
     inbox, turn,
@@ -29,9 +30,6 @@ async fn save_records(
     count: usize,
 ) -> Result<(), sqlx::Error> {
     let lease = super::lease(pool, run_id, OWNER).await?;
-    // The turn consumes the inbox messages the lease was granted for. Leaving the
-    // seeded `start` message (or a `restart` message) unapplied makes the next
-    // restart or terminal save fail its unapplied-inbox guard.
     let applied = inbox::pending(pool, &lease)
         .await?
         .iter()
@@ -146,7 +144,11 @@ async fn concurrent_writers_allocate_disjoint_dense_ranges() -> Result<(), sqlx:
     match (result_a, result_b) {
         (true, false) => save_records(pool, run_id, "b", 3).await?,
         (false, true) => save_records(pool, run_id, "a", 2).await?,
-        other => panic!("expected one fenced concurrent save, got {other:?}"),
+        _ => {
+            return Err(sqlx::Error::Protocol(
+                "expected one fenced concurrent save".into(),
+            ));
+        }
     }
     let rows = sqlx::query_as::<_, (i64, i32, i64, i32, i64, i32, i32)>(
         "SELECT r.first_seq, r.count, rs.first_stream_seq, rs.count, rs.first_record_seq, r.execution, rs.execution
@@ -311,7 +313,7 @@ async fn terminal_status_without_terminal_item_yields_visible_error() -> Result<
     let source = PgEventSource::new(pool.clone());
     let page = read_page(
         &source,
-        PageRequest {
+        StreamPageRequest {
             run: run_id,
             after: 0,
             limit: 10,
@@ -460,10 +462,6 @@ async fn slow_reader_gets_visible_slow_reader_error() -> Result<(), sqlx::Error>
     let mut following = follow(source, run_id, FollowFrom::After(0), config)
         .await
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
-    // Backpressure only appears if the reader stops draining: park the reader for
-    // longer than `stall` so the producer cannot place the next item in the
-    // one-slot buffer. A reader that keeps draining is never slow, and the
-    // producer correctly keeps tailing the still-running run instead.
     tokio::time::sleep(Duration::from_millis(500)).await;
     let mut end = None;
     for _ in 0..8 {
@@ -474,10 +472,15 @@ async fn slow_reader_gets_visible_slow_reader_error() -> Result<(), sqlx::Error>
                 end = Some(error);
                 break;
             }
-            Err(_) => panic!("follower parked instead of reporting a slow reader"),
+            Err(_) => {
+                return Err(sqlx::Error::Protocol(
+                    "follower parked instead of reporting a slow reader".into(),
+                ));
+            }
         }
     }
-    let end = end.expect("slow reader must surface an error");
+    let end =
+        end.ok_or_else(|| sqlx::Error::Protocol("slow reader must surface an error".into()))?;
     assert!(end.to_string().contains("reader too slow"));
     Ok(())
 }
@@ -494,7 +497,7 @@ async fn page_reads_dense_records_from_storage() -> Result<(), sqlx::Error> {
     let source = PgEventSource::new(pool.clone());
     let page = read_page(
         &source,
-        PageRequest {
+        StreamPageRequest {
             run: run_id,
             after: 0,
             limit: 3,
@@ -509,7 +512,7 @@ async fn page_reads_dense_records_from_storage() -> Result<(), sqlx::Error> {
     assert_eq!(page.items[2].seq, 3);
     let rest = read_page(
         &source,
-        PageRequest {
+        StreamPageRequest {
             run: run_id,
             after: 3,
             limit: 3,
@@ -525,7 +528,11 @@ async fn page_reads_dense_records_from_storage() -> Result<(), sqlx::Error> {
             assert_eq!(origin, "engine");
             assert_eq!(body["tag"], "two");
         }
-        other => panic!("expected record, got {other:?}"),
+        other => {
+            return Err(sqlx::Error::Protocol(format!(
+                "expected record, got {other:?}"
+            )));
+        }
     }
     Ok(())
 }
