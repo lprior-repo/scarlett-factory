@@ -32,6 +32,7 @@ mod new_session;
 mod operations;
 mod overview;
 mod rule_decisions;
+mod s3;
 mod schedules;
 mod sessions;
 mod settings;
@@ -51,13 +52,35 @@ use workflow_runs::{WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegme
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 enum Route {
-    #[layout(AppShell)]
+    #[cfg_attr(not(test), layout(AppShell))]
+    #[cfg_attr(test, layout(NavigateFixture))]
     #[route("/")]
     Home {},
     #[route("/onboarding")]
     Onboarding {},
     #[route("/factories/:project_id")]
     FactoryHome { project_id: String },
+    /// Deep links kept for the UI-S3 design; they render `s3::NotMounted` because
+    /// the endpoints these screens need are not served by this server.
+    #[route("/factories/:project_id/home")]
+    FactoryHomePage { project_id: String },
+    #[route("/factories/:project_id/start/prototype")]
+    StartPrototype { project_id: String },
+    #[route("/factories/:project_id/start?:workflow_id")]
+    Start {
+        project_id: String,
+        workflow_id: Option<String>,
+    },
+    #[route("/factories/:project_id/chats/new")]
+    ChatsNew { project_id: String },
+    #[route("/factories/:project_id/chats/:chat_id")]
+    ChatsDetail { project_id: String, chat_id: String },
+    #[route("/factories/:project_id/ask-fabro?:run_id")]
+    AskFabro { project_id: String, run_id: Option<String> },
+    #[route("/factories/:project_id/runs/:run_id")]
+    RunDetail { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/ask")]
+    RunAskFabro { project_id: String, run_id: String },
     #[route("/factories/:project_id/new-factory")]
     NewFactory { project_id: String },
     #[route("/factories/:project_id/work?:item")]
@@ -506,18 +529,70 @@ fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
     }
 }
 
-#[component]
-fn FactoryHome(project_id: String) -> Element {
-    let child = rsx! {
+fn factory_home_empty(project_id: String) -> Element {
+    rsx! {
         main { class: "center",
             ui::EmptyState {
                 title: "No boards installed.".to_string(),
                 description: None,
-                child: Some(rsx! { Link { to: Route::CreateBoard { project_id: project_id.clone() }, "Create a board" } }),
+                child: Some(rsx! { Link { to: Route::CreateBoard { project_id }, "Create a board" } }),
             }
         }
-    };
+    }
+}
+
+#[component]
+fn FactoryHome(project_id: String) -> Element {
+    let child = factory_home_empty(project_id.clone());
     rsx! { FactoryShell { project_id, active: String::new(), child } }
+}
+
+#[component]
+fn FactoryHomePage(project_id: String) -> Element {
+    rsx! { s3::NotMounted { screen: s3::Screen::Home, scope: project_id } }
+}
+
+#[component]
+fn Start(project_id: String, workflow_id: Option<String>) -> Element {
+    let scope = match workflow_id {
+        Some(workflow_id) => format!("{project_id} / {workflow_id}"),
+        None => project_id,
+    };
+    rsx! { s3::NotMounted { screen: s3::Screen::Start, scope } }
+}
+
+#[component]
+fn StartPrototype(project_id: String) -> Element {
+    rsx! { s3::NotMounted { screen: s3::Screen::StartPrototype, scope: project_id } }
+}
+
+#[component]
+fn ChatsNew(project_id: String) -> Element {
+    rsx! { s3::NotMounted { screen: s3::Screen::ChatsNew, scope: project_id } }
+}
+
+#[component]
+fn ChatsDetail(project_id: String, chat_id: String) -> Element {
+    rsx! { s3::NotMounted { screen: s3::Screen::Chat, scope: format!("{project_id} / {chat_id}") } }
+}
+
+#[component]
+fn AskFabro(project_id: String, run_id: Option<String>) -> Element {
+    let scope = match run_id {
+        Some(run_id) => format!("{project_id} / {run_id}"),
+        None => project_id,
+    };
+    rsx! { s3::NotMounted { screen: s3::Screen::Ask, scope } }
+}
+
+#[component]
+fn RunDetail(project_id: String, run_id: String) -> Element {
+    rsx! { s3::NotMounted { screen: s3::Screen::Run, scope: format!("{project_id} / {run_id}") } }
+}
+
+#[component]
+fn RunAskFabro(project_id: String, run_id: String) -> Element {
+    rsx! { s3::NotMounted { screen: s3::Screen::RunAsk, scope: format!("{project_id} / {run_id}") } }
 }
 
 fn board_route(project_id: &str, board_id: &str, item: Option<String>) -> Route {
@@ -1058,10 +1133,102 @@ fn Review(project_id: String) -> Element {
 }
 
 #[cfg(test)]
+#[component]
+fn NavigateFixture() -> Element {
+    let current = use_route::<Route>();
+    use_effect(move || {
+        if matches!(
+            &current,
+            Route::Start { workflow_id: Some(workflow_id), .. } if workflow_id == "first"
+        ) {
+            router().push(Route::Start {
+                project_id: "f1".to_owned(),
+                workflow_id: Some("second".to_owned()),
+            });
+        }
+    });
+    rsx! { Outlet::<Route> {} }
+}
+
+#[cfg(test)]
 mod tests {
-    use std::str::FromStr;
+    use std::{rc::Rc, str::FromStr};
+
+    use dioxus::{
+        core::{DynamicNode, NoOpMutations, TemplateNode},
+        history::MemoryHistory,
+        prelude::*,
+        router::components::HistoryProvider,
+    };
 
     use super::Route;
+
+    #[derive(Clone, Debug, PartialEq, Props)]
+    struct RoutedFixtureProps {
+        path: String,
+    }
+
+    #[component]
+    fn RoutedFixture(props: RoutedFixtureProps) -> Element {
+        rsx! {
+            HistoryProvider {
+                history: move |_| Rc::new(MemoryHistory::with_initial_path(props.path.clone())) as Rc<dyn History>,
+                Router::<Route> {}
+            }
+        }
+    }
+
+    fn routed_dom(path: &str) -> VirtualDom {
+        let mut dom = VirtualDom::new_with_props(
+            RoutedFixture,
+            RoutedFixtureProps { path: path.to_owned() },
+        );
+        dom.rebuild_in_place();
+        dom
+    }
+
+    fn rendered_strings(dom: &VirtualDom) -> Vec<String> {
+        let root = dom.base_scope().root_node();
+        let mut nodes = root
+            .template
+            .roots
+            .iter()
+            .map(|node| (root, node))
+            .collect::<Vec<_>>();
+        let mut strings = Vec::new();
+        while let Some((vnode, node)) = nodes.pop() {
+            match node {
+                TemplateNode::Text { text } => strings.push((*text).to_owned()),
+                TemplateNode::Element { children, .. } => {
+                    nodes.extend(children.iter().map(|child| (vnode, child)));
+                }
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(text) => strings.push(text.value.clone()),
+                    DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => {
+                        nodes.extend(fragment.iter().flat_map(|child| {
+                            child.template.roots.iter().map(move |node| (child, node))
+                        }));
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(child) = component.mounted_scope(*id, vnode, dom) {
+                            let child = child.root_node();
+                            nodes.extend(child.template.roots.iter().map(|node| (child, node)));
+                        }
+                    }
+                },
+            }
+        }
+        strings
+    }
+
+    fn assert_rendered(dom: &VirtualDom, expected: &str) {
+        let strings = rendered_strings(dom);
+        assert!(
+            strings.iter().any(|text| text.contains(expected)),
+            "missing {expected:?} in {strings:?}"
+        );
+    }
 
     fn route(path: &str) -> Route {
         Route::from_str(path).unwrap_or_else(|error| panic!("{path} should parse: {error}"))
@@ -1154,6 +1321,76 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[derive(Clone, Debug, PartialEq, Routable)]
+    enum HomeFixtureRoute {
+        #[route("/")]
+        HomeFixture {},
+        #[route("/new-board")]
+        NewBoardFixture {},
+    }
+
+    #[component]
+    fn HomeFixture() -> Element {
+        super::factory_home_empty("f1".to_owned())
+    }
+
+    #[component]
+    fn NewBoardFixture() -> Element {
+        rsx! { "New board" }
+    }
+
+    #[test]
+    fn factory_root_keeps_the_board_home_contract() {
+        let mut dom = VirtualDom::new(|| {
+            rsx! {
+                HistoryProvider {
+                    history: move |_| Rc::new(MemoryHistory::default()) as Rc<dyn History>,
+                    Router::<HomeFixtureRoute> {}
+                }
+            }
+        });
+        dom.rebuild_in_place();
+        let strings = rendered_strings(&dom);
+        assert!(strings.iter().any(|text| text == "No boards installed."), "{strings:?}");
+        assert!(strings.iter().any(|text| text == "Create a board"), "{strings:?}");
+        assert!(!strings.iter().any(|text| text.contains("not mounted")), "{strings:?}");
+    }
+
+    #[test]
+    fn s3_deep_links_are_labelled_not_mounted_with_their_scope() {
+        for (path, title) in [
+            ("/factories/f1/home", "Home is not mounted (f1)"),
+            ("/factories/f1/start", "Start is not mounted (f1)"),
+            ("/factories/f1/start/prototype", "Prototype Start is not mounted (f1)"),
+            ("/factories/f1/start?workflow_id=build", "Start is not mounted (f1 / build)"),
+            ("/factories/f1/chats/new", "New chat is not mounted (f1)"),
+            ("/factories/f1/chats/chat%201", "Chat is not mounted (f1 / chat 1)"),
+            ("/factories/f1/ask-fabro", "Ask Fabro is not mounted (f1)"),
+            ("/factories/f1/ask-fabro?run_id=run%201", "Ask Fabro is not mounted (f1 / run 1)"),
+            ("/factories/f1/runs/run%201", "Run is not mounted (f1 / run 1)"),
+            ("/factories/f1/runs/run%201/ask", "Run chat is not mounted (f1 / run 1)"),
+        ] {
+            let dom = routed_dom(path);
+            assert_rendered(&dom, title);
+            assert_rendered(&dom, "Open the mounted run UI");
+            let strings = rendered_strings(&dom);
+            assert!(!strings.iter().any(|text| text.contains("Loading")), "{path}: {strings:?}");
+            assert!(!strings.iter().any(|text| text.contains("Page not found")), "{path}: {strings:?}");
+        }
+        assert!(matches!(route("/start"), Route::NotFound { .. }));
+        assert!(matches!(route("/chats/new"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn navigation_between_s3_links_updates_the_current_props() {
+        let mut dom = routed_dom("/factories/f1/start?workflow_id=first");
+        assert_rendered(&dom, "Start is not mounted (f1 / first)");
+        dom.render_immediate(&mut NoOpMutations);
+        let strings = rendered_strings(&dom);
+        assert!(strings.iter().any(|text| text == "Start is not mounted (f1 / second)"), "{strings:?}");
+        assert!(!strings.iter().any(|text| text == "Start is not mounted (f1 / first)"), "{strings:?}");
     }
 
     #[test]
