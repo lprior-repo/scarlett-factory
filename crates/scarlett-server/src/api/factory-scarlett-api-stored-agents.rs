@@ -51,7 +51,7 @@ mod versions;
 
 const BODY_LIMIT: usize = 4_718_592;
 const SCOPE_MIGRATION: &str = include_str!("../../../../migrations/0340-stored-resource-scope.sql");
-const CONFIG: [&str; 21] = [
+const CONFIG: [&str; 23] = [
     "name",
     "description",
     "instructions",
@@ -73,8 +73,10 @@ const CONFIG: [&str; 21] = [
     "browser",
     "durable",
     "requestContextSchema",
+    "knowledge",
+    "scopes",
 ];
-const VERSION_CONFIG: [&str; 22] = [
+const VERSION_CONFIG: [&str; 24] = [
     "name",
     "description",
     "instructions",
@@ -97,15 +99,22 @@ const VERSION_CONFIG: [&str; 22] = [
     "browser",
     "durable",
     "skillsFormat",
+    "knowledge",
+    "scopes",
 ];
 const CREATE_FAVORITES: &str = "CREATE TABLE IF NOT EXISTS scarlett_favorites (\"userId\" TEXT NOT NULL,\"entityType\" TEXT NOT NULL,\"entityId\" TEXT NOT NULL,\"createdAt\" TIMESTAMP WITHOUT TIME ZONE NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT now(),PRIMARY KEY (\"userId\",\"entityType\",\"entityId\"))";
 const CREATE_AGENTS: &str = "CREATE TABLE IF NOT EXISTS scarlett_agents (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,metadata JSONB,\"favoriteCount\" INTEGER DEFAULT 0,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())";
-const CREATE_AGENT_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS scarlett_agent_versions (id TEXT PRIMARY KEY NOT NULL,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
+const CREATE_AGENT_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS scarlett_agent_versions (id TEXT PRIMARY KEY NOT NULL,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,knowledge JSONB,scopes JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
+const KNOWLEDGE_CONFIG_MIGRATION: &str =
+    include_str!("../../../../migrations/0468-agent-knowledge-config.sql");
 
 pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(CREATE_AGENTS).execute(pool).await?;
     sqlx::query(CREATE_AGENT_VERSIONS).execute(pool).await?;
     sqlx::query(CREATE_FAVORITES).execute(pool).await?;
+    sqlx::raw_sql(KNOWLEDGE_CONFIG_MIGRATION)
+        .execute(pool)
+        .await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_favorites_entity ON scarlett_favorites (\"entityType\", \"entityId\")").execute(pool).await?;
     scope_schema(pool).await
 }
@@ -312,9 +321,7 @@ impl Head {
         published_view: bool,
     ) -> bool {
         scope.allows(
-            StoredResource::Agents,
             action,
-            id,
             self.owner.as_deref(),
             published_view && self.public_and_published(),
         )
@@ -434,7 +441,7 @@ pub(super) fn mark_editor_capabilities(agent: &mut Value) {
     }
 }
 
-const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
+const SNAPSHOT_CONFIG_FIELDS: [&str; 23] = [
     "name",
     "description",
     "instructions",
@@ -456,6 +463,8 @@ const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
     "workspace",
     "browser",
     "durable",
+    "knowledge",
+    "scopes",
 ];
 
 fn js_trim(value: &str) -> &str {
@@ -649,10 +658,11 @@ async fn favorite_agent(
 
 async fn preview_instructions(
     pool: &PgPool,
+    scope: &StoredScope,
     request: Request,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let scope =
+    let resource =
         super::factory_scarlett_api_responses::compose::scope(request.extensions()).to_owned();
     let body = match read_body(request, headers).await {
         Ok(Value::Object(body)) => body,
@@ -709,8 +719,7 @@ async fn preview_instructions(
         .get("context")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    let project = super::factory_scarlett_api_stored_resources::requested_project(headers);
-    match preview::resolve(pool, &scope, project.as_deref(), blocks, context).await {
+    match preview::resolve(pool, scope, &resource, blocks, context).await {
         Ok(result) => native_json(StatusCode::OK, json!({"result":result}), headers),
         Err(()) => response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -798,7 +807,10 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if !request.uri().path().starts_with("/api/stored/agents") {
+    if !super::raw_uri(&request)
+        .path()
+        .starts_with("/api/stored/agents")
+    {
         return super::factory_route_registry::not_found(request.headers());
     }
     let headers = request.headers().clone();
@@ -812,16 +824,20 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    let scope = match StoredScope::require(request.extensions(), &headers) {
+    let scope = match StoredScope::require(&storage.pool, &request, &headers).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
-    let path = hono_routed_path(request.uri().path());
+    let path = super::raw_uri(&request).path();
     let method = request.method().clone();
+    let publish_action = path
+        .rsplit('/')
+        .next()
+        .is_some_and(|operation| matches!(operation, "activate" | "restore"));
     let action = match method {
         Method::GET => "read",
         Method::DELETE => "delete",
-        Method::POST if path.ends_with("/activate") || path.ends_with("/restore") => "publish",
+        Method::POST if publish_action => "publish",
         _ => "write",
     };
     if let Err(refused) = scope.permit(StoredResource::Agents, action, &headers) {
@@ -848,17 +864,18 @@ pub(super) async fn handle(
         .strip_prefix("/api/stored/agents/")
         .map(|tail| tail.split('/').collect::<Vec<_>>())
         .unwrap_or_default();
-    let Some(id) = segments.first().filter(|id| !id.is_empty()) else {
+    if method == Method::POST && segments == ["preview-instructions"] {
+        return preview_instructions(pool, &scope, request, &headers).await;
+    }
+    let Some(raw_id) = segments.first().filter(|id| !id.is_empty()) else {
         return response(StatusCode::NOT_FOUND, "Not Found", &headers);
     };
-    let id = &hono_param(id);
+    let id = hono_param(raw_id);
     if id.contains('\0') {
-        return missing(id, &headers);
+        return missing(&id, &headers);
     }
+    let id = id.as_str();
     match (method.as_str(), &segments[1..]) {
-        ("POST", []) if segments[0] == "preview-instructions" => {
-            preview_instructions(pool, request, &headers).await
-        }
         ("GET", []) => agent(pool, &scope, id, query, &headers).await,
         ("PATCH", []) => mutations::update(pool, &scope, id, request, &headers).await,
         ("DELETE", []) => mutations::agent_delete(pool, &scope, id, &headers).await,

@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use super::api::{
-    self, Automation, AutomationInput, AutomationTrigger, Environment, GitTargetInput,
+    self, Automation, AutomationInput, Environment, GitTargetInput, ScheduleTriggerInput,
     TriggerInput, WorkflowSourceInput,
 };
 
@@ -72,9 +72,6 @@ pub struct AutomationFormValues {
     pub manual_enabled: bool,
     pub schedule_enabled: bool,
     pub cron: String,
-    triggers: Vec<AutomationTrigger>,
-    api_edited: bool,
-    schedule_edited: bool,
 }
 
 impl Default for AutomationFormValues {
@@ -99,9 +96,6 @@ impl Default for AutomationFormValues {
             manual_enabled: true,
             schedule_enabled: false,
             cron: "0 9 * * 1-5".to_owned(),
-            triggers: Vec::new(),
-            api_edited: false,
-            schedule_edited: false,
         }
     }
 }
@@ -110,7 +104,7 @@ impl AutomationFormValues {
     pub fn from_automation(automation: &Automation) -> Self {
         let target = automation.target.git();
         let source = automation.workflow_source.as_ref();
-        let values = Self {
+        let mut values = Self {
             id: automation.id.clone(),
             id_edited: true,
             revision: Some(automation.revision.clone()),
@@ -144,24 +138,23 @@ impl AutomationFormValues {
             workflow_source_sha: source
                 .and_then(|source| source.sha.clone())
                 .unwrap_or_default(),
-            manual_enabled: automation
-                .triggers
-                .iter()
-                .find(|trigger| matches!(trigger, AutomationTrigger::Api { .. }))
-                .is_some_and(AutomationTrigger::enabled),
-            schedule_enabled: automation
-                .schedules()
-                .next()
-                .is_some_and(AutomationTrigger::enabled),
-            cron: automation
-                .schedules()
-                .find_map(AutomationTrigger::schedule)
-                .map(|(_, _, expression)| expression.to_owned())
-                .unwrap_or_else(|| "0 9 * * 1-5".to_owned()),
-            triggers: automation.triggers.clone(),
-            api_edited: false,
-            schedule_edited: false,
+            manual_enabled: false,
+            schedule_enabled: false,
+            cron: "0 9 * * 1-5".to_owned(),
         };
+        for trigger in &automation.triggers {
+            match trigger {
+                api::AutomationTrigger::Api { enabled, .. } => values.manual_enabled = *enabled,
+                api::AutomationTrigger::Schedule {
+                    enabled,
+                    expression,
+                    ..
+                } => {
+                    values.schedule_enabled = *enabled;
+                    values.cron = expression.clone();
+                }
+            }
+        }
         values
     }
 
@@ -173,12 +166,21 @@ impl AutomationFormValues {
     }
 
     pub fn input(&self) -> AutomationInput {
-        let mut triggers = self.triggers.clone();
-        if self.triggers.is_empty() || self.api_edited {
-            update_api_trigger(&mut triggers, self.manual_enabled);
+        let mut triggers = Vec::new();
+        if self.manual_enabled {
+            triggers.push(TriggerInput::Api(api::ApiTriggerInput {
+                id: "manual".to_owned(),
+                kind: "api",
+                enabled: true,
+            }));
         }
-        if self.triggers.is_empty() || self.schedule_edited {
-            update_schedule_trigger(&mut triggers, self.schedule_enabled, &self.cron);
+        if self.schedule_enabled {
+            triggers.push(TriggerInput::Schedule(ScheduleTriggerInput {
+                id: "schedule".to_owned(),
+                kind: "schedule",
+                enabled: true,
+                expression: self.cron.trim().to_owned(),
+            }));
         }
         AutomationInput {
             id: Some(self.id.trim().to_owned()),
@@ -200,42 +202,8 @@ impl AutomationFormValues {
                 tag: optional(&self.workflow_source_tag),
                 sha: optional(&self.workflow_source_sha).map(|sha| sha.to_lowercase()),
             }),
-            triggers: triggers.iter().map(TriggerInput::from).collect(),
+            triggers,
         }
-    }
-}
-
-fn update_api_trigger(triggers: &mut Vec<AutomationTrigger>, enabled: bool) {
-    if let Some(trigger) = triggers
-        .iter_mut()
-        .find(|trigger| matches!(trigger, AutomationTrigger::Api { .. }))
-    {
-        trigger.set_enabled(enabled);
-    } else if enabled {
-        triggers.push(AutomationTrigger::Api {
-            id: "manual".to_owned(),
-            enabled: true,
-        });
-    }
-}
-
-fn update_schedule_trigger(triggers: &mut Vec<AutomationTrigger>, enabled: bool, cron: &str) {
-    if let Some(AutomationTrigger::Schedule {
-        enabled: current,
-        expression,
-        ..
-    }) = triggers
-        .iter_mut()
-        .find(|trigger| matches!(trigger, AutomationTrigger::Schedule { .. }))
-    {
-        *current = enabled;
-        *expression = cron.trim().to_owned();
-    } else if enabled {
-        triggers.push(AutomationTrigger::Schedule {
-            id: "schedule".to_owned(),
-            enabled: true,
-            expression: cron.trim().to_owned(),
-        });
     }
 }
 
@@ -652,20 +620,20 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
             section { class: "form-panel", h2 { "Triggers" }
                 label {
                     input { r#type: "checkbox", checked: snapshot.manual_enabled,
-                        onchange: move |event| { let mut next = values(); next.manual_enabled = event.checked(); next.api_edited = true; change(next); } }
+                        onchange: move |event| { let mut next = values(); next.manual_enabled = event.checked(); change(next); } }
                     " Enable manual and API triggers"
                 }
                 p { "Start a run by clicking Run in the UI or calling the API." }
                 label {
                     input { r#type: "checkbox", checked: snapshot.schedule_enabled,
-                        onchange: move |event| { let mut next = values(); next.schedule_enabled = event.checked(); next.schedule_edited = true; change(next); } }
+                        onchange: move |event| { let mut next = values(); next.schedule_enabled = event.checked(); change(next); } }
                     " Enable scheduled triggers"
                 }
                 p { "Start runs automatically on a recurring cron schedule." }
                 if snapshot.schedule_enabled {
                     label { r#for: "automation-cron", "Cron expression" }
                     input { id: "automation-cron", value: "{snapshot.cron}", aria_invalid: if valid_cron(&snapshot.cron) { "false" } else { "true" },
-                        oninput: move |event| { let mut next = values(); next.cron = event.value(); next.schedule_edited = true; change(next); } }
+                        oninput: move |event| { let mut next = values(); next.cron = event.value(); change(next); } }
                     p { "Five-field POSIX cron in UTC" }
                     p { "Next run: {describe_cron(&snapshot.cron)}" }
                     div { class: "cron-presets",
@@ -674,7 +642,7 @@ pub fn AutomationForm(props: AutomationFormProps) -> Element {
                                 key: "{preset.label()}",
                                 r#type: "button",
                                 aria_pressed: if snapshot.cron == preset.expression().unwrap_or_default() { "true" } else { "false" },
-                                onclick: move |_| { let mut next = values(); next.cron = preset.expression().unwrap_or_default().to_owned(); next.schedule_edited = true; change(next); },
+                                onclick: move |_| { let mut next = values(); next.cron = preset.expression().unwrap_or_default().to_owned(); change(next); },
                                 "{preset.label()}"
                             }
                         }
@@ -763,97 +731,6 @@ mod tests {
                 .unwrap()
                 .get("id")
                 .is_none()
-        );
-    }
-
-    #[test]
-    fn edit_values_preserve_all_triggers_and_only_change_visible_controls() {
-        let automation: Automation = serde_json::from_value(json!({
-            "id": "fix-build", "revision": "r1", "name": "Fix Build", "environment_id": "docker",
-            "target": {"kind": "git", "repo": "acme/orders", "branch": "main"},
-            "workflow": "patch-cves",
-            "triggers": [
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
-                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
-            ]
-        }))
-        .unwrap();
-        let mut values = AutomationFormValues::from_automation(&automation);
-        values.rename("Renamed".into());
-        values.manual_enabled = true;
-        values.schedule_enabled = true;
-        values.cron = "0 10 * * *".into();
-        let untouched = serde_json::to_value(values.input()).unwrap();
-        assert_eq!(
-            untouched["triggers"],
-            json!([
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
-                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
-            ])
-        );
-        values.api_edited = true;
-        values.schedule_edited = true;
-        let body = serde_json::to_value(values.input()).unwrap();
-        assert_eq!(
-            body["triggers"],
-            json!([
-                {"id": "api-custom", "type": "api", "enabled": true},
-                {"id": "nightly", "type": "schedule", "enabled": true, "expression": "0 10 * * *"},
-                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
-            ])
-        );
-    }
-
-    #[test]
-    fn editing_one_trigger_type_leaves_the_other_untouched() {
-        let automation: Automation = serde_json::from_value(json!({
-            "id": "fix-build", "revision": "r1", "name": "Fix Build", "environment_id": "docker",
-            "target": {"kind": "git", "repo": "acme/orders", "branch": "main"},
-            "workflow": "patch-cves",
-            "triggers": [
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"}
-            ]
-        }))
-        .unwrap();
-        let mut values = AutomationFormValues::from_automation(&automation);
-        assert!(!values.manual_enabled);
-        assert!(!values.schedule_enabled);
-        values.cron = "0 10 * * *".into();
-        values.schedule_edited = true;
-        assert_eq!(
-            serde_json::to_value(values.input()).unwrap()["triggers"],
-            json!([
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 10 * * *"}
-            ])
-        );
-    }
-
-    #[test]
-    fn disabled_triggers_survive_a_name_only_edit() {
-        let automation: Automation = serde_json::from_value(json!({
-            "id": "fix-build", "revision": "r1", "name": "Fix Build", "environment_id": "docker",
-            "target": {"kind": "git", "repo": "acme/orders", "branch": "main"},
-            "workflow": "patch-cves",
-            "triggers": [
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
-                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
-            ]
-        }))
-        .unwrap();
-        let mut values = AutomationFormValues::from_automation(&automation);
-        values.rename("Renamed".into());
-        assert_eq!(
-            serde_json::to_value(values.input()).unwrap()["triggers"],
-            json!([
-                {"id": "api-custom", "type": "api", "enabled": false},
-                {"id": "nightly", "type": "schedule", "enabled": false, "expression": "0 9 * * *"},
-                {"id": "weekend", "type": "schedule", "enabled": true, "expression": "0 8 * * 6"}
-            ])
         );
     }
 

@@ -38,7 +38,18 @@ const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by se
 
 const VALID_MODE_IDS: [&str; 2] = ["build", "plan"];
 
-const META_SQL: &str = "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2";
+const META_SQL: &str =
+    "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2";
+
+const META_SCOPED_SQL: &str = r#"SELECT t.metadata FROM scarlett_threads t
+    WHERE t.id = $1 AND t."resourceId" = $2
+      AND ($3::text IS NULL OR (t.org_id = $3 AND t.project_id = $4) OR (t.org_id IS NULL AND EXISTS (
+        SELECT 1 FROM source_control_sessions s
+        LEFT JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid
+        LEFT JOIN factory_project_source_control_connections c
+            ON c.id = pr.connection_id::uuid
+        WHERE s.session_id = t.id AND s.org_id = $3
+            AND COALESCE(s.factory_project_id, c.factory_project_id)::uuid = $4)))"#;
 
 const TASK_STATE_SQL: &str =
     "SELECT value FROM scarlett_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";

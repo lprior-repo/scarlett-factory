@@ -5,7 +5,7 @@ const SIGNAL: &str = "/api/agents/code-agent/signals";
 async fn idle_signal_persist_and_discard_do_not_start_models() -> TestResult {
     let fixture = fixture().await?;
     let thread = "idle-signal-target";
-    seed_thread(&fixture.pool, thread, RESOURCE).await?;
+    seed_thread(&fixture, thread, RESOURCE).await?;
     let provider = Loopback::start(false).await?;
     let router = provider.router(fixture.router.clone());
     for (behavior, transient, contents) in [

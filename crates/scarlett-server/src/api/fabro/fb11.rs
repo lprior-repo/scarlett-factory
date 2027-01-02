@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgPool;
 
+#[path = "fb11_admit.rs"]
+mod admit;
 mod model;
 mod store;
 
@@ -23,6 +25,7 @@ const BODY_LIMIT: usize = 4_718_592;
 
 #[derive(Clone)]
 struct AutomationHttp {
+    pool: PgPool,
     automations: AutomationStore,
     environments: PgConfigurationStore,
     providers: ProviderPolicy,
@@ -150,6 +153,7 @@ where
     let settings = super::configuration::SettingsHostProcessPolicy::from_environment();
     let environments = PgConfigurationStore::new(pool.clone(), settings.local_provider_enabled());
     let state = AutomationHttp {
+        pool: pool.clone(),
         automations: AutomationStore::new(pool.clone()),
         environments,
         providers: ProviderPolicy::from_environment(),
@@ -167,7 +171,10 @@ where
                     .put(replace_automation)
                     .delete(delete_automation),
             )
-            .route("/automations/{id}/runs", get(list_automation_runs))
+            .route(
+                "/automations/{id}/runs",
+                get(list_automation_runs).post(create_automation_run),
+            )
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
             .with_state(state),
     )
@@ -318,6 +325,23 @@ async fn list_automation_runs(
                 StatusCode::OK,
                 &json!({"data": data, "meta": {"has_more": has_more, "total": total}}),
             ))
+        }
+        .await,
+    )
+}
+
+async fn create_automation_run(
+    Extension(scope): Extension<ProjectScope>,
+    Extension(request_id): Extension<RequestId>,
+    State(state): State<AutomationHttp>,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    finish(
+        request_id,
+        async {
+            let run = admit::create_run(&state, &scope, &id, &body).await?;
+            Ok(json_response(StatusCode::CREATED, &run))
         }
         .await,
     )

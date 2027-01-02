@@ -9,7 +9,6 @@ pub mod markets;
 pub mod net;
 pub mod plan;
 pub mod scanner;
-pub mod scrub;
 pub mod serve;
 
 pub const FLOOR: f64 = 35.0;

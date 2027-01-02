@@ -63,6 +63,24 @@ pub async fn all_datasets(project_id: &str) -> Result<Vec<Dataset>, LoadError> {
     .await
 }
 
+pub async fn all_datasets_filtered(
+    project_id: &str,
+    filters: Vec<(&'static str, String)>,
+) -> Result<Vec<Dataset>, LoadError> {
+    let project_id = project_id.to_owned();
+    all_pages(
+        0,
+        |page| {
+            let project_id = project_id.clone();
+            let filters = filters.clone();
+            async move { list_datasets(&project_id, page, 100, &filters).await }
+        },
+        |page| page.datasets,
+        |page| page.pagination.has_more,
+    )
+    .await
+}
+
 pub async fn get_dataset(project_id: &str, id: &str) -> Result<Dataset, LoadError> {
     get(project_id, &dataset_root(id)).await
 }
@@ -178,6 +196,26 @@ pub async fn delete_items(
     .await
 }
 
+pub async fn all_items(
+    project_id: &str,
+    dataset: &str,
+    version: Option<i64>,
+) -> Result<Vec<DatasetItem>, LoadError> {
+    let project_id = project_id.to_owned();
+    let dataset = dataset.to_owned();
+    all_pages(
+        0,
+        |page| {
+            let project_id = project_id.clone();
+            let dataset = dataset.clone();
+            async move { list_items(&project_id, &dataset, page, version, None).await }
+        },
+        |page| page.items,
+        |page| page.pagination.has_more,
+    )
+    .await
+}
+
 pub async fn item_history(
     project_id: &str,
     dataset: &str,
@@ -270,6 +308,14 @@ pub async fn all_experiments(
         },
         |page| page.experiments,
         |page| page.pagination.has_more,
+    )
+    .await
+}
+
+pub async fn get_trace(project_id: &str, id: &str) -> Result<Trace, LoadError> {
+    get(
+        project_id,
+        &format!("/api/observability/traces/{}", encode(id)),
     )
     .await
 }
@@ -432,7 +478,7 @@ pub async fn propose_tags(
     post(project_id, "/api/datasets/cluster-failures", body).await
 }
 
-async fn all_pages<T, P, F, Fut, Items, More>(
+pub(super) async fn all_pages<T, P, F, Fut, Items, More>(
     mut page: i64,
     mut fetch: F,
     items: Items,

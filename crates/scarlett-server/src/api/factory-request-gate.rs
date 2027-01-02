@@ -95,7 +95,9 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     if request.headers().get_all(header::ORIGIN).iter().count() > 1 {
         return Some(bad_request(request.headers()));
     }
-    let path = request.uri().path();
+    if install_path(request.uri().path()) {
+        return install_gate(request);
+    }
     let method = request.method().as_str();
     let (first, allowed) = matching_routes(path, method);
     let Some(first) = first else {
@@ -130,6 +132,80 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         return None;
     }
     Some(not_found(request))
+}
+
+fn install_path(raw: &str) -> bool {
+    let decoded = crate::factory_spa::percent_decode(raw)
+        .map(|path| path.into_owned())
+        .unwrap_or_else(|| raw.to_owned());
+    let normalized = decoded.trim_start_matches('/');
+    let normalized = format!("/{normalized}");
+    let bare = normalized
+        .strip_prefix("/dioxus")
+        .map_or(normalized.as_str(), |rest| {
+            if rest.is_empty() { "/" } else { rest }
+        });
+    bare == "/install" || bare.starts_with("/install/")
+}
+
+fn install_gate(request: &Request) -> Option<Response> {
+    if !browser_mutation_allowed(request) {
+        return Some(bad_request(request.headers()));
+    }
+    let denied = || Some(unauthorized(RouteAuth::Standard, request.headers()));
+    // A remote client must not be able to rebound the installer onto a loopback
+    // Host header. Reads on a configured public install URL remain allowed; the
+    // handler still requires the install token or an unguessable callback state.
+    if rejects_remote_loopback_impersonation(request) {
+        return denied();
+    }
+    let read = matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    );
+    let origin = request.headers().get(header::ORIGIN);
+    let request_origin = request_origin(request);
+    if let Some(value) = origin {
+        let Some(origin) = value
+            .to_str()
+            .ok()
+            .and_then(|origin| url::Url::parse(origin).ok())
+            .filter(valid_origin)
+        else {
+            // Includes Origin: null, non-http schemes and malformed values.
+            return denied();
+        };
+        let same_origin = request_origin.as_ref().is_some_and(|expected| {
+            origin.scheme() == expected.scheme()
+                && origin.host_str() == expected.host_str()
+                && origin.port_or_known_default() == expected.port_or_known_default()
+        });
+        if !same_origin {
+            return denied();
+        }
+        // A loopback Host reached over a remote connection is DNS rebinding, and a
+        // proxied deployment must present x-forwarded-proto so the Origin matches.
+        if !read && local_host(request) && !crate::connection_metadata::local_operator(request) {
+            return denied();
+        }
+    } else if !read {
+        // Origin-less writes must come from same-origin fetch metadata or carry an
+        // explicit credential header. The URL query token is deliberately not enough.
+        let same_origin_fetch = request
+            .headers()
+            .get("Sec-Fetch-Site")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|site| matches!(site, "same-origin" | "none"));
+        let credential = request.headers().contains_key("x-install-token")
+            || request.headers().contains_key(header::AUTHORIZATION);
+        if !same_origin_fetch && !credential {
+            return denied();
+        }
+        if !crate::connection_metadata::local_operator(request) || !local_host(request) {
+            return denied();
+        }
+    }
+    None
 }
 
 fn matching_routes(path: &str, method: &str) -> (Option<&'static Route>, Option<&'static Route>) {
@@ -901,5 +977,212 @@ mod tests {
             );
             assert!(response(&local(method, &path)).is_none());
         }
+    }
+
+    #[test]
+    fn install_routes_allow_browser_navigation_without_origin() {
+        for (method, path) in [
+            ("GET", "/install"),
+            ("GET", "/install/session"),
+            ("GET", "/install/github/app/redirect?state=nonce&code=code"),
+        ] {
+            let mut navigation = local(method, path);
+            navigation.headers_mut().remove("origin");
+            navigation
+                .headers_mut()
+                .insert("sec-fetch-site", "none".parse().expect("valid header"));
+            navigation.headers_mut().insert(
+                "accept",
+                "text/html,application/xhtml+xml"
+                    .parse()
+                    .expect("valid header"),
+            );
+            assert!(
+                response(&navigation).is_none(),
+                "{method} {path} must reach the install handler without Origin"
+            );
+        }
+        let mut session = local("GET", "/install/session");
+        session.headers_mut().remove("origin");
+        session.headers_mut().insert(
+            "sec-fetch-site",
+            "same-origin".parse().expect("valid header"),
+        );
+        assert!(response(&session).is_none());
+    }
+
+    #[test]
+    fn install_routes_allow_same_origin_and_public_canonical_hosts() {
+        let same_origin = local("PUT", "/install/server");
+        assert!(response(&same_origin).is_none());
+        let public = request(
+            "GET",
+            "/install/github/app/redirect?state=nonce&code=code",
+            "install.example.com",
+            "https://install.example.com",
+        );
+        assert!(response(&public).is_none());
+    }
+
+    #[test]
+    fn install_gate_covers_encoded_duplicate_slash_and_dot_segment_paths() {
+        for path in [
+            "/%69nstall/session",
+            "//install/session",
+            "/install/session/",
+            "/install/../web/factory/projects",
+        ] {
+            let request = request("PUT", path, "127.0.0.1:4111", "https://attacker.example");
+            assert!(
+                response(&request).is_some(),
+                "{path} must not bypass the installer gate"
+            );
+        }
+        assert!(!install_path("/web/factory/projects"));
+        assert!(install_path("/%69nstall/session"));
+        assert!(install_path("//install/session"));
+    }
+
+    #[test]
+    fn install_gate_covers_dioxus_prefixed_installer_pages() {
+        for path in [
+            "/dioxus/install",
+            "/dioxus/install/server",
+            "/dioxus/%69nstall/session",
+            "//dioxus/install",
+        ] {
+            assert!(install_path(path), "{path} must reach the installer gate");
+        }
+        assert!(!install_path("/dioxus/web/factory/projects"));
+        assert!(!install_path("/dioxusx/install"));
+        let mut navigation = local("GET", "/dioxus/install?token=secret");
+        navigation.headers_mut().remove("origin");
+        assert!(
+            response(&navigation).is_none(),
+            "installer page navigations must not be redirected to signin"
+        );
+    }
+
+    #[test]
+    fn install_gate_rejects_null_malformed_and_foreign_origins() {
+        for origin in [
+            "null",
+            "file:///etc/passwd",
+            "https://attacker.example/path",
+            "not a url",
+        ] {
+            for (method, path) in [
+                ("GET", "/install"),
+                ("GET", "/install/session"),
+                ("PUT", "/install/server"),
+                ("POST", "/install/llm/test"),
+                ("GET", "/install/github/app/redirect?state=nonce&code=code"),
+            ] {
+                let request = request(method, path, "127.0.0.1:4111", origin);
+                assert_eq!(
+                    response(&request)
+                        .unwrap_or_else(|| panic!(
+                            "{method} {path} Origin {origin} must be rejected"
+                        ))
+                        .status(),
+                    StatusCode::UNAUTHORIZED,
+                    "{method} {path} Origin {origin}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn install_gate_requires_fetch_metadata_or_credential_for_originless_writes() {
+        let mut write = local("PUT", "/install/server");
+        write.headers_mut().remove("origin");
+        assert_eq!(
+            response(&write)
+                .expect("originless write must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        write.headers_mut().insert(
+            "sec-fetch-site",
+            "same-origin".parse().expect("valid header"),
+        );
+        assert!(response(&write).is_none());
+        let mut write = local("POST", "/install/llm/test");
+        write.headers_mut().remove("origin");
+        write
+            .headers_mut()
+            .insert("x-install-token", "secret".parse().expect("valid header"));
+        assert!(response(&write).is_none());
+        let mut query_only = local("PUT", "/install/server?token=secret");
+        query_only.headers_mut().remove("origin");
+        assert_eq!(
+            response(&query_only)
+                .expect("query token must not authorize an originless write")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[test]
+    fn install_gate_rejects_remote_loopback_host_rebinding() {
+        let rebound = |method: Method| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/install/server")
+                .header("host", "127.0.0.1:4111")
+                .header("origin", "http://127.0.0.1:4111")
+                .body(Body::empty())
+                .expect("valid request");
+            request.extensions_mut().insert(ConnectionMetadata::new(
+                SocketAddr::new(IpAddr::from([203, 0, 113, 9]), 12345),
+                SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+            ));
+            request
+        };
+        assert_eq!(
+            response(&rebound(Method::PUT))
+                .expect("remote loopback rebound must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(response(&rebound(Method::GET)).is_none());
+    }
+
+    #[test]
+    fn install_routes_reject_foreign_origins_and_cross_site_mutations() {
+        let foreign = request(
+            "PUT",
+            "/install/server",
+            "127.0.0.1:4111",
+            "https://attacker.example",
+        );
+        assert_eq!(
+            response(&foreign)
+                .expect("foreign Origin must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let mut cross_site = local("PUT", "/install/server");
+        cross_site.headers_mut().insert(
+            "sec-fetch-site",
+            "cross-site".parse().expect("valid header"),
+        );
+        assert_eq!(
+            response(&cross_site)
+                .expect("cross-site mutation must be rejected")
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let mut callback = local("GET", "/install/github/app/redirect?state=nonce&code=code");
+        callback.headers_mut().insert(
+            "origin",
+            "https://attacker.example".parse().expect("valid header"),
+        );
+        assert_eq!(
+            response(&callback)
+                .expect("foreign callback Origin must be rejected")
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 }

@@ -1,17 +1,18 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
+use axum::Extension;
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::diff::{failed, is_object_id, resolve, run};
 use super::git::{GitCommand, GitWorkspace};
-use super::ports::{Access, ArtifactError, RunId};
+use super::ports::{Access, ArtifactError, BaseCommit, RunId};
 use super::{ArtifactState, authenticated, invalid_query};
 
 const COMMIT_LIMIT: u64 = 100;
@@ -72,24 +73,34 @@ pub(super) async fn list_run_commits(
     State(state): State<ArtifactState>,
     Path(id): Path<String>,
     params: Result<Query<ListRunCommitsParams>, QueryRejection>,
-    headers: HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    project_scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
     let run_id = RunId::parse(&id)?;
-    let caller = authenticated(&state, &headers, run_id, Access::UserOnly).await?;
+    let caller = authenticated(principal, project_scope, run_id, Access::UserOnly)?;
     let Query(params) = params.map_err(invalid_query)?;
     let limit = params
         .limit
         .map_or(COMMIT_LIMIT, |limit| limit.get().min(COMMIT_LIMIT));
-    state.runs.projection(caller, run_id).await?;
-    let base_sha = state
-        .bases
-        .base_commit(caller.project, run_id)
-        .await?
-        .ok_or_else(|| ArtifactError::new(StatusCode::CONFLICT, "Run has no base SHA."))?;
+    state.runs.projection(caller.clone(), run_id).await?;
+    let base_sha = match state.bases.base_commit(&caller, run_id).await? {
+        None => {
+            return Err(ArtifactError::new(
+                StatusCode::CONFLICT,
+                "Run has no base SHA.",
+            ));
+        }
+        Some(BaseCommit::Unavailable) => {
+            return Err(ArtifactError::not_available(
+                "Run base commit is not available.",
+            ));
+        }
+        Some(BaseCommit::Captured(base)) => base,
+    };
     if !is_object_id(&base_sha) {
         return Err(ArtifactError::internal("Run base SHA is not valid."));
     }
-    let workspace = state.workspaces.open(caller.project, run_id).await?;
+    let workspace = state.workspaces.open(&caller, run_id).await?;
     let head_sha = resolve(workspace.as_ref(), "HEAD").await?.sha;
     let mut data = history(workspace.as_ref(), &base_sha, &head_sha, limit).await?;
     let kept = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -208,10 +219,7 @@ fn person(name: &str, email: &str, date: &str) -> RunCommitPerson {
     RunCommitPerson {
         name: name.to_owned(),
         email: email.to_owned(),
-        date: date
-            .parse::<Timestamp>()
-            .ok()
-            .map(|date| date.to_string()),
+        date: date.parse::<Timestamp>().ok().map(|date| date.to_string()),
     }
 }
 
@@ -253,7 +261,8 @@ mod tests {
 
     #[test]
     fn trailers_stop_at_the_paragraph_and_ignore_prose() {
-        let found = trailers("Subject: kept out\n\nbody text\n\nRun-Id: 7\nReviewed-by: A B <a@b>\n");
+        let found =
+            trailers("Subject: kept out\n\nbody text\n\nRun-Id: 7\nReviewed-by: A B <a@b>\n");
         assert_eq!(found.len(), 2);
         assert_eq!(found["Run-Id"], "7");
         assert_eq!(found["Reviewed-by"], "A B <a@b>");

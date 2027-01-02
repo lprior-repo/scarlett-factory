@@ -26,11 +26,10 @@ impl PrincipalAccess {
         Self
     }
 
-    fn principal(parts: &Parts) -> Result<ApiPrincipal, SystemError> {
+    fn principal(parts: &Parts) -> Result<&ApiPrincipal, SystemError> {
         let principal = parts
             .extensions
             .get::<ApiPrincipal>()
-            .cloned()
             .ok_or_else(ApiError::unauthorized)?;
         if matches!(principal.kind(), PrincipalKind::Worker { .. }) {
             return Err(ApiError::forbidden().into());

@@ -136,17 +136,62 @@ async fn test_relay(
             subscription: None,
             journal: None,
             builder: None,
-            run_id: STABLE_UUID,
+            run_id: "run-1",
         }),
     )
     .await
+}
+
+async fn stream_message_ids(
+    response: axum::response::Response,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
+    Ok(events(&bytes)?
+        .iter()
+        .filter_map(|event| event.pointer("/payload/messageId").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect())
+}
+
+async fn generated_message_ids(
+    provider: AgentProvider,
+    prefix: &'static str,
+    suffix: &'static str,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let (upstream, release, _server) = gated_provider(prefix, suffix, false).await?;
+    release.notify_one();
+    let response = test_relay(provider, upstream).await?;
+    stream_message_ids(response).await
+}
+
+#[tokio::test]
+async fn each_reply_gets_a_fresh_generated_message_id() -> TestResult {
+    let first = generated_message_ids(
+        AgentProvider::Native(WireKind::Anthropic),
+        ANTHROPIC_DELTA,
+        ANTHROPIC_END,
+    )
+    .await?;
+    let second = generated_message_ids(
+        AgentProvider::Native(WireKind::Anthropic),
+        ANTHROPIC_DELTA,
+        ANTHROPIC_END,
+    )
+    .await?;
+    assert!(!first.is_empty());
+    assert!(first.iter().all(|id| id.len() == 36));
+    assert!(first.iter().all(|id| uuid::Uuid::parse_str(id).is_ok()));
+    assert!(first.iter().all(|id| id == &first[0]));
+    assert!(second.iter().all(|id| id == &second[0]));
+    assert_ne!(first[0], second[0]);
+    Ok(())
 }
 
 async fn check_stream(
     provider: AgentProvider,
     prefix: &'static str,
     suffix: &'static str,
-    id: &str,
+    id: Option<&str>,
 ) -> TestResult {
     let (upstream, release, _server) = gated_provider(prefix, suffix, true).await?;
     let response = test_relay(provider, upstream).await?;
@@ -167,7 +212,19 @@ async fn check_stream(
             .collect::<Vec<_>>(),
         ["start", "step-start", "text-start", "text-delta"]
     );
-    assert_eq!(initial[3]["payload"], json!({"id":id,"text":"hé"}));
+    let start_message = initial[0]["payload"]["messageId"]
+        .as_str()
+        .ok_or("start event is missing messageId")?;
+    assert_eq!(initial[1]["payload"]["messageId"], json!(start_message));
+    assert_eq!(initial[3]["payload"]["text"], "hé");
+    let part_id = initial[2]["payload"]["id"]
+        .as_str()
+        .ok_or("missing text id")?;
+    if let Some(id) = id {
+        assert_eq!(part_id, id);
+    } else {
+        assert_eq!(part_id, start_message);
+    }
 
     release.notify_one();
     let tail = timeout(WAIT, to_bytes(Body::from_stream(body), 64 * 1024)).await??;
@@ -179,7 +236,12 @@ async fn check_stream(
             .collect::<Vec<_>>(),
         ["text-delta", "text-end", "step-finish", "finish"]
     );
-    assert_eq!(terminal[0]["payload"], json!({"id":id,"text":"llo"}));
+    assert_eq!(terminal[0]["payload"]["text"], "llo");
+    assert_eq!(terminal[0]["payload"]["id"], json!(part_id));
+    assert_eq!(terminal[1]["payload"]["id"], json!(part_id));
+    for event in [&terminal[2], &terminal[3]] {
+        assert_eq!(event["payload"]["messageId"], json!(start_message));
+    }
     assert_eq!(terminal[3]["payload"]["output"]["text"], "héllo");
     assert_eq!(terminal[3]["payload"]["stopCause"], "model_finished");
     let usage = &terminal[2]["payload"]["output"]["usage"];
@@ -212,7 +274,7 @@ async fn openai_releases_text_before_eof() -> TestResult {
         AgentProvider::Native(WireKind::OpenAi),
         OPENAI_DELTA,
         OPENAI_END,
-        "msg_1",
+        Some("msg_1"),
     )
     .await
 }
@@ -223,7 +285,7 @@ async fn openai_stream_measured_zero_usage_stays_reported() -> TestResult {
         AgentProvider::Native(WireKind::OpenAi),
         OPENAI_DELTA,
         OPENAI_ZERO_USAGE_END,
-        "msg_1",
+        Some("msg_1"),
     )
     .await
 }
@@ -234,7 +296,7 @@ async fn anthropic_releases_text_before_eof() -> TestResult {
         AgentProvider::Native(WireKind::Anthropic),
         ANTHROPIC_DELTA,
         ANTHROPIC_END,
-        STABLE_UUID,
+        None,
     )
     .await
 }
@@ -245,7 +307,7 @@ async fn mistral_releases_chat_text_before_finish() -> TestResult {
         AgentProvider::Chat(scarlett_runtime::turn::rig_boundary::ChatProvider::Mistral),
         MISTRAL_DELTA,
         MISTRAL_END,
-        STABLE_UUID,
+        None,
     )
     .await
 }

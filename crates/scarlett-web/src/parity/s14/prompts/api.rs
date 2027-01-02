@@ -243,6 +243,30 @@ impl<T: Transport> Client<T> {
         self.write(Verb::Patch, Self::block_url(id), params).await
     }
 
+    pub(super) async fn all_blocks(&self, sort: Option<Direction>) -> Result<PromptPage, Failure> {
+        let first = self.blocks(0, sort).await?;
+        let total = first.total;
+        let mut blocks = first.prompt_blocks;
+        if blocks.len() < PER_PAGE {
+            return Ok(PromptPage {
+                prompt_blocks: blocks,
+                total,
+            });
+        }
+        for page in 1.. {
+            let result = self.blocks(page, sort).await?;
+            let count = result.prompt_blocks.len();
+            blocks.extend(result.prompt_blocks);
+            if count < PER_PAGE {
+                break;
+            }
+        }
+        Ok(PromptPage {
+            prompt_blocks: blocks,
+            total,
+        })
+    }
+
     pub(super) async fn versions(&self, id: &str) -> Result<Vec<Version>, Failure> {
         self.get::<VersionPage>(format!(
             "{}/versions?orderBy%5Bdirection%5D=DESC",

@@ -167,6 +167,7 @@ async fn owner_ticks_skip_unsupported_versions_but_unfiltered_claims_take_them()
         model: None,
         judge: None,
         publish: None,
+        remote: None,
     };
     assert!(!worker.tick(STEP_QUEUE).await?);
     let step_claims = [

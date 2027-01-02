@@ -18,17 +18,16 @@ pub(super) struct Identity<'a> {
 pub(super) struct Selection<'a> {
     judges: Option<(&'a StoredJudgeConfig, &'a Map<String, Value>)>,
     return_data: bool,
-    project: Option<String>,
     thread_scope: Option<(String, String)>,
     trace_id: Option<&'a str>,
     parent_span_id: Option<&'a str>,
+    project_id: Option<String>,
 }
 
 impl<'a> Selection<'a> {
     pub(super) fn new(
         input: &'a Value,
         config: &'a StoredJudgeConfig,
-        project: Option<String>,
         thread_scope: Option<(&str, &str)>,
     ) -> Option<Self> {
         let return_data = input["returnScorerData"].as_bool() == Some(true);
@@ -44,12 +43,17 @@ impl<'a> Selection<'a> {
         Some(Self {
             judges,
             return_data,
-            project,
             thread_scope: thread_scope
                 .map(|(resource, thread)| (resource.to_owned(), thread.to_owned())),
             trace_id: correlation_id(&input["tracingOptions"]["traceId"], 32),
             parent_span_id: correlation_id(&input["tracingOptions"]["parentSpanId"], 16),
+            project_id: None,
         })
+    }
+
+    pub(super) fn with_project_id(mut self, project_id: String) -> Self {
+        self.project_id = Some(project_id);
+        self
     }
 
     pub(super) async fn complete(
@@ -75,10 +79,13 @@ impl<'a> Selection<'a> {
         let output = body["response"]["uiMessages"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
-        if let Some((config, scorers)) = self.judges.filter(|_| can_judge) {
+        if let (Some((config, scorers)), Some(project_id)) = (
+            self.judges.filter(|_| can_judge),
+            self.project_id.as_deref(),
+        ) {
             let run = CompletedRun {
                 auth,
-                project: self.project.as_deref(),
+                project_id,
                 agent_id,
                 agent_name,
                 run_id,

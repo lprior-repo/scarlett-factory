@@ -165,6 +165,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
     let mut pending = use_signal(|| None::<PendingAction>);
     let mut action_error = use_signal(|| None::<String>);
     let mut running = use_signal(|| None::<String>);
+    let mut deleting = use_signal(|| false);
     let mut toggling = use_signal(|| None::<(String, String)>);
     let mut list_state = use_signal(AutomationListState::default);
     let request_project_id = project_id.clone();
@@ -172,11 +173,11 @@ pub fn AutomationsScreen(project_id: String) -> Element {
     let run_project_id = project_id.clone();
     let delete_project_id = project_id.clone();
     let mut automations = use_resource(move || {
-        let request_project_id = request_project_id.clone();
+        let project_id = request_project_id.clone();
         async move {
             refresh();
             let (generation, request) = list_state.write().begin_fetch();
-            let result = api::automations(&request_project_id).await;
+            let result = api::automations(&project_id).await;
             list_state.write().finish_fetch(generation, request, result);
         }
     });
@@ -188,7 +189,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
         main { class: "s8-page", "data-testid": "automations-screen",
             div { class: "s8-page-header",
                 h1 { "Automations" }
-                a { class: "s8-primary", href: "{current_path}/new", "New automation" }
+                Link { class: "s8-primary", to: NavigationTarget::Internal(format!("{current_path}/new")), "New automation" }
             }
             if let Some(error) = &list.error {
                 if let Some(element) = access_error(error) {
@@ -208,6 +209,7 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                     pending: pending(),
                     action_error: action_error(),
                     running: running(),
+                    deleting: deleting(),
                     toggling: toggling(),
                     on_action: move |action| pending.set(Some(action)),
                     on_toggle: move |(automation, schedule_id): (Automation, String)| {
@@ -230,8 +232,9 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                         let generation = list_state.write().begin_mutation(replacement.clone());
                         toggling.set(Some((id.clone(), schedule_id.clone())));
                         action_error.set(None);
+                        let toggle_id = toggle_project_id.clone();
                         spawn(async move {
-                            let result = api::replace_automation(&toggle_project_id, &id, &revision, &replacement.replacement()).await;
+                            let result = api::replace_automation(&toggle_id, &id, &revision, &replacement.replacement()).await;
                             match result {
                                 Ok(updated) => {
                                     list_state.write().mutation_succeeded(generation, &id, updated);
@@ -255,11 +258,12 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                     on_run: move |automation: Automation| {
                         let run_project_id = run_project_id.clone();
                         let id = automation.id.clone();
+                        let run_id_project = run_project_id.clone();
                         running.set(Some(id.clone()));
                         action_error.set(None);
                         spawn(async move {
-                            match api::create_automation_run(&run_project_id, &id).await {
-                                Ok(run_id) => navigate(common_ui::run_path(&run_project_id, &run_id)),
+                            match api::create_automation_run(&run_id_project, &id).await {
+                                Ok(run_id) => navigate(common_ui::run_path(&run_id_project, &run_id)),
                                 Err(error) => action_error.set(Some(request_error(&error, "Could not start the run."))),
                             }
                             running.set(None);
@@ -267,14 +271,17 @@ pub fn AutomationsScreen(project_id: String) -> Element {
                         });
                     },
                     on_delete: move |automation: Automation| {
-                        let delete_project_id = delete_project_id.clone();
+                        if deleting() { return; }
                         let id = automation.id.clone();
                         let revision = automation.revision.clone();
+                        let delete_id_project = delete_project_id.clone();
+                        deleting.set(true);
                         spawn(async move {
-                            match api::delete_automation(&delete_project_id, &id, &revision).await {
+                            match api::delete_automation(&delete_id_project, &id, &revision).await {
                                 Ok(()) => { toast.set(Some(("Automation deleted.".to_owned(), false))); *refresh.write() = refresh().wrapping_add(1); }
                                 Err(error) => action_error.set(Some(request_error(&error, "Could not delete the automation."))),
                             }
+                            deleting.set(false);
                             pending.set(None);
                         });
                     },
@@ -297,6 +304,7 @@ fn AutomationList(
     pending: Option<PendingAction>,
     action_error: Option<String>,
     running: Option<String>,
+    deleting: bool,
     toggling: Option<(String, String)>,
     on_action: EventHandler<PendingAction>,
     on_toggle: EventHandler<(Automation, String)>,
@@ -321,9 +329,9 @@ fn AutomationList(
                 label { r#for: "automation-trigger-filter", "Trigger" }
                 select { id: "automation-trigger-filter", value: "{trigger}",
                     onchange: move |event| replace_query(filter_path.clone(), &common_ui::current_query(), &[("q", Some(filter_query.clone())), ("trigger", Some(event.value()))]),
-                    option { value: "", "All triggers" }
-                    option { value: "manual", "Manual / API" }
-                    option { value: "scheduled", "Scheduled" }
+                    option { value: "", selected: trigger.is_empty(), "All triggers" }
+                    option { value: "manual", selected: trigger == "manual", "Manual / API" }
+                    option { value: "scheduled", selected: trigger == "scheduled", "Scheduled" }
                 }
             }
             if let Some(error) = action_error {
@@ -332,7 +340,7 @@ fn AutomationList(
             if automations.is_empty() {
                 div { class: "s8-empty", h2 { "No automations yet" }
                     p { "Create an automation to run a workflow against a Git repository." }
-                    a { href: "{current_path}/new", "Create automation" } }
+                    Link { to: NavigationTarget::Internal(format!("{current_path}/new")), "Create automation" } }
             } else if filtered.is_empty() {
                 p { class: "s8-empty", "No automations match these filters." }
             } else {
@@ -357,7 +365,7 @@ fn AutomationList(
                 } else { format!("Permanently delete {}? This cannot be undone.", action.automation.name) },
                 confirm_label: (if action.kind == ActionKind::Run { "Run" } else { "Delete" }).to_owned(),
                 pending_label: (if action.kind == ActionKind::Run { "Starting…" } else { "Deleting…" }).to_owned(),
-                pending: running.is_some(),
+                pending: running.is_some() || deleting,
                 on_confirm: move |_| match action.kind {
                     ActionKind::Run => on_run.call(action.automation.clone()),
                     ActionKind::Delete => on_delete.call(action.automation.clone()),
@@ -390,7 +398,7 @@ fn AutomationRow(
     };
     rsx! {
         tr {
-            td { a { href: "{automation_path(&project_id, &id)}", "{automation.name}" } }
+            td { Link { to: NavigationTarget::Internal(automation_path(&project_id, &id)), "{automation.name}" } }
             td { "{automation.workflow}" }
             td { "{automation.repository()}" }
             td { "{automation.environment_id.as_deref().unwrap_or(\"Not configured\")}" }
@@ -408,7 +416,7 @@ fn AutomationRow(
                         onclick: move |_| on_action.call(PendingAction { automation: run_automation.clone(), kind: ActionKind::Run }),
                         if busy { "Starting…" } else { "Run" } }
                 }
-                a { href: "{automation_path(&project_id, &id)}/edit", "Edit" }
+                Link { to: NavigationTarget::Internal(format!("{}/edit", automation_path(&project_id, &id))), "Edit" }
                 button { r#type: "button", disabled: busy,
                     onclick: move |_| on_action.call(PendingAction { automation: delete_automation.clone(), kind: ActionKind::Delete }), "Delete" }
             }

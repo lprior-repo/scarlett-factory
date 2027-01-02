@@ -59,8 +59,7 @@ async fn answer(
     if !local_mutation_request(&request) {
         return Err(Problem::Unauthorized);
     }
-    let requested = scope::Scope::requested(&request)?;
-    let scope = requested.verify(pool).await?;
+    let scope = scope::Scope::requested(&request)?;
     Call { pool, kind, scope }.dispatch(segments, request).await
 }
 

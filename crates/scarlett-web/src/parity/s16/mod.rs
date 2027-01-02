@@ -13,7 +13,7 @@ mod models;
 mod url;
 mod views_datasets;
 mod views_experiments;
-mod views_review;
+pub(crate) mod views_review;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScreenKind {

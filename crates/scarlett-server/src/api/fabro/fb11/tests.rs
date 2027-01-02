@@ -44,7 +44,7 @@ fn environment_settings() -> super::super::configuration::EnvironmentSettings {
 }
 
 #[test]
-fn create_run_remains_the_only_fb11_typed_501() {
+fn every_fb11_operation_is_served() {
     let operations = crate::units::parity::OPERATIONS
         .iter()
         .filter(|operation| operation.slice == "FB11")
@@ -56,16 +56,25 @@ fn create_run_remains_the_only_fb11_typed_501() {
             .iter()
             .filter(|operation| operation.state == State::ExistingSurface)
             .count(),
-        6
+        7
     );
-    let pending = operations
-        .iter()
-        .filter(|operation| operation.state == State::Typed501)
-        .copied()
-        .collect::<Vec<_>>();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].operation, "createAutomationRun");
-    assert_eq!(pending[0].family, Family::Fabro);
+    assert_eq!(
+        operations
+            .iter()
+            .filter(|operation| operation.state == State::Typed501)
+            .count(),
+        0
+    );
+    assert!(
+        operations
+            .iter()
+            .all(|operation| operation.family == Family::Fabro)
+    );
+    assert!(operations.iter().any(|operation| {
+        operation.operation == "createAutomationRun"
+            && operation.method == "POST"
+            && operation.path == "/api/v1/automations/{id}/runs"
+    }));
 }
 
 #[test]
@@ -90,6 +99,7 @@ fn run_summary_uses_nullable_start_and_full_repository_name() {
         automation_name: "Nightly".to_owned(),
         trigger_id: "manual".to_owned(),
         workflow_source: None,
+        provenance_repository: None,
     };
     let body = run_json(&run).unwrap_or_else(|error| panic!("run json: {error}"));
     assert_eq!(body["repository"]["name"], "fabro-sh/fabro");

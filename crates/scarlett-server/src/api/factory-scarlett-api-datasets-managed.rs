@@ -148,10 +148,15 @@ async fn settle_job(
         return Ok(false);
     }
     let started_at = Utc::now();
+    let scope = job
+        .agent
+        .as_ref()
+        .and_then(|agent| agent.scope.as_ref())
+        .map(agent::PersistedScope::to_scope);
     let (outcome, retries) = match &job.agent {
         None => (output_processor::execute(&job.input, &Map::new()), 0),
         Some(agent) => tokio::select! {
-            run = agent.execute(project, &job.input) => run,
+            run = agent.execute(project, &job.input, scope.as_ref()) => run,
             () = hold_lease(pool, job) => return Ok(false),
             () = async { while !stopping(shutdown) { let _ = shutdown.changed().await; } } => {
                 release(pool, &job.id, &job.claim_token).await?;
@@ -291,6 +296,7 @@ pub(super) async fn create_experiment(
     pool: &PgPool,
     request_value: &Value,
     dataset_id: &str,
+    scope: &StoredScope,
     headers: &HeaderMap,
     requested_version: Option<i32>,
     agent: Option<AgentRun>,
@@ -310,8 +316,8 @@ pub(super) async fn create_experiment(
             );
         }
     };
-    let dataset = sqlx::query(r#"SELECT version,"organizationId","projectId","scorerIds" FROM scarlett_datasets WHERE id=$1 FOR UPDATE"#)
-        .bind(dataset_id).fetch_optional(&mut *transaction).await;
+    let dataset = sqlx::query(r#"SELECT version,"organizationId","projectId","scorerIds" FROM scarlett_datasets WHERE id=$1 AND "organizationId"=$2 AND "projectId"=$3 FOR UPDATE"#)
+        .bind(dataset_id).bind(&scope.org_id()).bind(&scope.project_key()).fetch_optional(&mut *transaction).await;
     let Some(dataset) = (match dataset {
         Ok(dataset) => dataset,
         Err(_) => {
@@ -343,8 +349,6 @@ pub(super) async fn create_experiment(
     }
     let dataset_version: i32 = dataset.get("version");
     let version = requested_version.unwrap_or(dataset_version);
-    let organization_id: Option<String> = dataset.get("organizationId");
-    let project_id: Option<String> = dataset.get("projectId");
     let dataset_scorers: Option<Value> = dataset.get("scorerIds");
     let request_scorers_invalid = request_value
         .get("scorerIds")
@@ -493,7 +497,7 @@ pub(super) async fn create_experiment(
         );
     };
     let started_at = Utc::now();
-    let inserted = sqlx::query_scalar::<_, String>(r#"INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,"experimentSetId","comparisonId","variantId","trialIndex","datasetId","datasetVersion","targetType","targetId","scorerIds",status,"totalItems","succeededCount","failedCount","skippedCount","startedAt","startedAtZ","organizationId","projectId","createdAt","createdAtZ","updatedAt","updatedAtZ") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$16,$17,NULL,'running',$12,0,0,0,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$13,$14,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC') RETURNING id"#)
+    let inserted = sqlx::query_scalar::<_, String>(r#"INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,"experimentSetId","comparisonId","variantId","trialIndex","datasetId","datasetVersion","targetType","targetId","scorerIds",status,"totalItems","succeededCount","failedCount","skippedCount","startedAt","startedAtZ","organizationId","projectId","createdAt","createdAtZ","updatedAt","updatedAtZ","requestContext") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$16,$17,NULL,'running',$12,0,0,0,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$13,$14,$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$15::timestamptz AT TIME ZONE 'UTC',$18::jsonb) RETURNING id"#)
         .bind(request_value.get("id").and_then(Value::as_str))
         .bind(request_value.get("name").and_then(Value::as_str))
         .bind(request_value.get("description").and_then(Value::as_str))
@@ -503,8 +507,9 @@ pub(super) async fn create_experiment(
         .bind(request_value.pointer("/grouping/comparisonId").and_then(Value::as_str))
         .bind(request_value.pointer("/grouping/variantId").and_then(Value::as_str))
         .bind(request_value.pointer("/grouping/trialIndex").and_then(Value::as_i64).and_then(|value| i32::try_from(value).ok()))
-        .bind(dataset_id).bind(version).bind(total_items).bind(organization_id).bind(project_id).bind(started_at)
+        .bind(dataset_id).bind(version).bind(total_items).bind(&scope.org_id()).bind(&scope.project_key()).bind(started_at)
         .bind(target_type).bind(target_id)
+        .bind(request_value.get("requestContext").filter(|value| value.is_object()).map(Json))
         .fetch_one(&mut *transaction).await;
     if inserted.is_err() {
         transaction.rollback().await.ok();
@@ -525,6 +530,9 @@ pub(super) async fn create_experiment(
             );
         }
     };
+    let experiment_context = request_value
+        .get("requestContext")
+        .filter(|value| value.is_object());
     for batch in items.chunks(1_000) {
         let mut builder = QueryBuilder::<Postgres>::new(
             r#"INSERT INTO scarlett_dataset_run_jobs("experimentId","datasetId","itemId","itemDatasetVersion",input,"groundTruth",metadata,"requestContext","agentRun") "#,
@@ -537,7 +545,7 @@ pub(super) async fn create_experiment(
                 .push_bind(Json(&item.input))
                 .push_bind(item.ground_truth.as_ref().map(Json))
                 .push_bind(item.metadata.as_ref().map(Json))
-                .push_bind(item.request_context.as_ref().map(Json))
+                .push_bind(merged_request_context(experiment_context, item.request_context.as_ref()))
                 .push_bind(agent.as_ref().map(Json));
         });
         if builder.build().execute(&mut *transaction).await.is_err() {
@@ -561,6 +569,29 @@ pub(super) async fn create_experiment(
         json!({"experimentId":experiment_id,"status":"running","totalItems":items.len(),"datasetVersion":version,"succeededCount":0,"failedCount":0,"startedAt":started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),"completedAt":null,"results":[]}),
         headers,
     )
+}
+
+/// Experiment-level context is the default; item-level keys override it.
+fn merged_request_context(
+    experiment: Option<&Value>,
+    item: Option<&Value>,
+) -> Option<Json<Value>> {
+    let item = item.filter(|value| value.is_object());
+    let experiment = experiment.filter(|value| value.is_object());
+    match (experiment, item) {
+        (None, None) => None,
+        (Some(_), None) => experiment.map(|value| Json(value.clone())),
+        (None, Some(_)) => item.map(|value| Json(value.clone())),
+        (Some(experiment), Some(item)) => {
+            let mut merged = experiment
+                .as_object()
+                .map_or_else(serde_json::Map::new, Clone::clone);
+            if let Some(entries) = item.as_object() {
+                merged.extend(entries.clone());
+            }
+            Some(Json(Value::Object(merged)))
+        }
+    }
 }
 
 fn has_scorers(value: Option<&Value>) -> bool {

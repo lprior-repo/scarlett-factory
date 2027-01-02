@@ -39,7 +39,7 @@ impl Listing {
             status: reader.status().unwrap_or("published"),
             page: reader.page(PAGE_SIZE),
             order: reader.order(&["createdAt", "updatedAt"], "createdAt", false),
-            filter: scope.author_filter(StoredResource::Agents, author.as_deref(), public_only),
+            filter: scope.author_filter(author.as_deref(), public_only),
             metadata: reader.metadata(),
             favorited_only: reader.flag("favoritedOnly"),
             favorite_subject: reader.text("pinFavoritedFor"),

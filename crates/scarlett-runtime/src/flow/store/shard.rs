@@ -292,9 +292,7 @@ pub(super) async fn for_version(
             .fetch_optional(&mut **tx)
             .await?;
     match shard {
-        Some(id) => {
-            Ok(id)
-        }
+        Some(id) => Ok(id),
         None => {
             if slot < 0 || slot >= 64 {
                 return Err(sqlx::Error::Protocol("shard slot out of range".into()));
@@ -347,6 +345,8 @@ pub async fn live(pool: &PgPool, lease: &ShardLease) -> Result<Vec<Lease>, sqlx:
          WHERE r.shard = $1 AND r.status = 'running'
            AND s.lease_no = $2 AND s.lease_owner = $3
            AND COALESCE(s.lease_until > clock_timestamp(), false)
+           AND NOT (r.execution = 0 AND r.next_seq = 0
+                    AND EXISTS (SELECT 1 FROM flow.hold p WHERE p.run_id = r.run_id))
          ORDER BY r.run_id",
     )
     .bind(lease.shard)

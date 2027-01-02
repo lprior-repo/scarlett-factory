@@ -117,29 +117,53 @@ async fn verification_reports_disabled_service_without_starting_review() -> Test
         "error": null
     });
 
-    let (status, headers, body) =
-        raw_project(&router, Method::GET, "/web/verification", Some(project), None).await?;
+    let (status, headers, body) = raw_project(
+        &router,
+        Method::GET,
+        "/web/verification",
+        Some(project),
+        None,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(serde_json::from_slice::<Value>(&body)?, expected);
 
     let disabled = router_without_local_store(&fx);
-    let (status, headers, body) =
-        raw_project(&disabled, Method::POST, "/web/verification/review", Some(project), None).await?;
+    let (status, headers, body) = raw_project(
+        &disabled,
+        Method::POST,
+        "/web/verification/review",
+        Some(project),
+        None,
+    )
+    .await?;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body:?}");
     assert_eq!(
         serde_json::from_slice::<Value>(&body)?,
         json!({"error":"Observability storage domain is not available"})
     );
 
-    let (status, headers, body) =
-        raw_project(&router, Method::POST, "/web/verification/review", Some(project), None).await?;
+    let (status, headers, body) = raw_project(
+        &router,
+        Method::POST,
+        "/web/verification/review",
+        Some(project),
+        None,
+    )
+    .await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body:?}");
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(serde_json::from_slice::<Value>(&body)?, expected);
 
-    let (status, headers, body) =
-        raw_project(&router, Method::GET, "/web/verification", Some(project), None).await?;
+    let (status, headers, body) = raw_project(
+        &router,
+        Method::GET,
+        "/web/verification",
+        Some(project),
+        None,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(serde_json::from_slice::<Value>(&body)?, expected);

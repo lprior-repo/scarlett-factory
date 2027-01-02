@@ -1,3 +1,7 @@
+use std::fmt::Write as _;
+
+use super::super::observability_scope::ObservabilityScope;
+
 const INPUT_METRIC: &str = "scarlett_model_total_input_tokens";
 const OUTPUT_METRIC: &str = "scarlett_model_total_output_tokens";
 const REASONING_METRIC: &str = "scarlett_model_output_reasoning_tokens";
@@ -6,7 +10,8 @@ const COST_METRICS: &str =
     "'scarlett_model_total_input_tokens', 'scarlett_model_total_output_tokens'";
 const USAGE_METRICS: &str = "'scarlett_model_total_input_tokens', 'scarlett_model_total_output_tokens', 'scarlett_model_output_reasoning_tokens', 'scarlett_model_input_cache_read_tokens'";
 
-pub(super) fn append(sql: &mut String) {
+pub(super) fn append(sql: &mut String, scope: &ObservabilityScope) {
+    let event_scope = scope.event_predicate("m.");
     sql.push_str(r#"), metric_rows AS MATERIALIZED (
         SELECT DISTINCT ON ((m.payload->>'metricId') COLLATE "C")
             m.payload->>'traceId' AS trace_id,m.payload->>'spanId' AS span_id,
@@ -14,11 +19,14 @@ pub(super) fn append(sql: &mut String) {
             CASE WHEN jsonb_typeof(m.payload->'value')='number' THEN (m.payload->>'value')::float8 END AS sample
         FROM public.scarlett_observability_events m
         WHERE m.kind='metric' AND m."timestamp">=$1::timestamptz
-          AND COALESCE(m.payload->>'organizationId','local')='local'
-          AND COALESCE(m.payload->>'userId','local')='local'
+          AND "#);
+    let _ = write!(sql, "{event_scope}");
+    sql.push_str(
+        r#"
           AND jsonb_typeof(m.payload->'metricId')='string'
           AND jsonb_typeof(m.payload->'value')='number'
-          AND m.payload->>'name' IN ("#);
+          AND m.payload->>'name' IN ("#,
+    );
     sql.push_str(USAGE_METRICS);
     sql.push_str(r#")
           AND EXISTS (SELECT 1 FROM selected x WHERE x."traceId"=m.payload->>'traceId' AND x."spanId"=m.payload->>'spanId')

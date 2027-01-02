@@ -2,6 +2,7 @@ use super::super::super::factory_scarlett_api_agent_subscribe::ThreadRunGuard;
 use super::super::ProjectReads;
 use super::{Cursor, MAX_SNAPSHOT_BYTES, WORKFLOW};
 use axum::{http::HeaderMap, response::Response};
+use scarlett_runtime::pg::memory_api::MemoryScope;
 use scarlett_runtime::pg::workflow_history_import::NATIVE_AGENT_STREAM;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -24,14 +25,51 @@ pub(in crate::units) enum ClaimError {
     Database(#[from] sqlx::Error),
 }
 
+pub(in crate::units) async fn abort_approval(
+    pool: &PgPool,
+    owner: &str,
+    agent: &str,
+    run_id: Option<&str>,
+    thread_id: Option<&str>,
+    resource_id: Option<&str>,
+    tenant: &MemoryScope,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE public.scarlett_workflow_snapshot
+           SET snapshot=(snapshot - 'claimExpiresAt' - 'executionOwner')
+                       || '{"status":"aborted","claim":null}'::jsonb,
+               "updatedAt"=now(),"updatedAtZ"=now()
+           WHERE workflow_name=$1 AND snapshot->>'owner'=$2 AND snapshot->>'agentId'=$3
+             AND snapshot->>'status' IN ('suspended','resuming','retryable')
+             AND NOT snapshot ? 'executionStarted'
+             AND ($4::text IS NULL OR run_id=$4)
+             AND ($5::text IS NULL OR COALESCE(snapshot#>>'{input,memory,thread,id}',
+                   snapshot#>>'{input,memory,thread}')=$5)
+             AND ($6::text IS NULL OR "resourceId"=$6)
+             AND snapshot->>'orgId'=$7 AND snapshot->>'projectId'=$8"#,
+    )
+    .bind(WORKFLOW)
+    .bind(owner)
+    .bind(agent)
+    .bind(run_id)
+    .bind(thread_id)
+    .bind(resource_id)
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub(in crate::units) async fn claim(
     pool: &PgPool,
     owner: &str,
     agent: &str,
     body: &Value,
     approved: bool,
+    tenant: &MemoryScope,
 ) -> Result<Cursor, ClaimError> {
-    claim_for(pool, owner, agent, body, approved, None)
+    claim_for(pool, owner, agent, body, approved, None, tenant)
         .await
         .map(|(state, _)| state)
 }
@@ -43,6 +81,7 @@ pub(super) async fn claim_for(
     body: &Value,
     approved: bool,
     native: Option<(bool, &ProjectReads, &HeaderMap)>,
+    tenant: &MemoryScope,
 ) -> Result<(Cursor, Option<ThreadRunGuard>), ClaimError> {
     let run_id = body["runId"].as_str();
     let thread = body["threadId"]
@@ -56,9 +95,11 @@ pub(super) async fn claim_for(
     let mut tx = pool.begin().await?;
     if thread.is_some() && resource.is_some() {
         let current = sqlx::query_scalar::<_, String>(
-            r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR SHARE"#,
+            r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR SHARE"#,
         )
         .bind(thread)
+        .bind(tenant.org_id())
+        .bind(tenant.project_id())
         .fetch_optional(&mut *tx)
         .await?;
         if current.as_deref().is_some_and(|id| Some(id) != resource) {
@@ -70,7 +111,8 @@ pub(super) async fn claim_for(
  AND ($4::text IS NULL OR run_id=$4) AND ($5::text IS NULL OR COALESCE(snapshot#>>'{input,memory,thread,id}',snapshot#>>'{input,memory,thread}')=$5)
  AND ($6::text IS NULL OR "resourceId"=$6)
  AND ($4 IS NOT NULL OR snapshot->'calls' @> jsonb_build_array(jsonb_build_object('toolCallId',$7::text)))
- ORDER BY run_id LIMIT 2 FOR UPDATE"#).bind(WORKFLOW).bind(owner).bind(agent).bind(run_id).bind(thread).bind(resource).bind(call_id).fetch_all(&mut *tx).await?;
+ AND snapshot->>'orgId'=$8 AND snapshot->>'projectId'=$9
+ ORDER BY run_id LIMIT 2 FOR UPDATE"#).bind(WORKFLOW).bind(owner).bind(agent).bind(run_id).bind(thread).bind(resource).bind(call_id).bind(tenant.org_id()).bind(tenant.project_id().to_string()).fetch_all(&mut *tx).await?;
     let mut state = rows.pop().ok_or(ClaimError::Missing)?.0;
     let mode_matches = match native {
         Some((stream, _, _)) => state.network.is_none() && state.stream == stream,
@@ -80,10 +122,10 @@ pub(super) async fn claim_for(
         return Err(ClaimError::Conflict);
     }
     if native.is_some() {
-        check_native_thread(&mut tx, &state).await?;
+        check_native_thread(&mut tx, &state, tenant).await?;
     }
     if state.status == "resuming" {
-        state = take_over(&mut tx, &state).await?;
+        state = take_over(&mut tx, &state, tenant).await?;
     }
     if state.status != "suspended" {
         return Err(ClaimError::Conflict);
@@ -116,21 +158,24 @@ pub(super) async fn claim_for(
         if let Some((_, storage, headers)) = native {
             let model = state.input["model"].as_str().ok_or(ClaimError::Conflict)?;
             reservation = Some(
-                super::super::queue::direct(
+                super::super::queue::direct_in(
                     storage,
+                    &mut tx,
+                    tenant,
                     agent,
                     &state.input,
                     &state.run_id,
                     model,
                     headers,
                 )
+                .await
                 .map_err(|response| ClaimError::Admission(Box::new(response)))?,
             );
         }
         state.status = "resuming".into();
         state.claim = Some(uuid::Uuid::new_v4().to_string());
     }
-    let snapshot = state.snapshot()?;
+    let snapshot = state.snapshot_in(tenant)?;
     let rollback_index = state.claim.is_some().then(|| index.to_string());
     let changed = sqlx::query(
         r#"UPDATE public.scarlett_workflow_snapshot
@@ -139,13 +184,16 @@ pub(super) async fn claim_for(
                  'rollbackCall',snapshot#>ARRAY['calls',$4::text],'claimExpiresAt',
                  floor(extract(epoch FROM clock_timestamp())*1000)::bigint+$5::bigint) END,
                "updatedAt"=now(),"updatedAtZ"=now()
-           WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'status'='suspended'"#,
+           WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'status'='suspended'
+             AND snapshot->>'orgId'=$6 AND snapshot->>'projectId'=$7"#,
     )
     .bind(WORKFLOW)
     .bind(&state.run_id)
     .bind(sqlx::types::Json(snapshot))
     .bind(rollback_index)
     .bind(LEASE_MS)
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
     .execute(&mut *tx)
     .await?;
     if changed.rows_affected() != 1 {
@@ -159,6 +207,7 @@ pub(super) async fn restore_before_execution(
     pool: &PgPool,
     run_id: &str,
     claim: Option<&str>,
+    tenant: &MemoryScope,
 ) -> Result<(), sqlx::Error> {
     let changed = sqlx::query(
         r#"UPDATE public.scarlett_workflow_snapshot
@@ -168,11 +217,14 @@ pub(super) async fn restore_before_execution(
                "updatedAt"=now(),"updatedAtZ"=now()
            WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3
              AND snapshot->>'status'='resuming' AND snapshot ? 'rollbackCall'
-             AND NOT snapshot ? 'executionStarted'"#,
+             AND NOT snapshot ? 'executionStarted'
+             AND snapshot->>'orgId'=$4 AND snapshot->>'projectId'=$5"#,
     )
     .bind(WORKFLOW)
     .bind(run_id)
     .bind(claim)
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
     .execute(pool)
     .await?;
     if changed.rows_affected() != 1 {
@@ -186,6 +238,7 @@ pub(super) async fn restore_before_execution(
 async fn check_native_thread(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     state: &Cursor,
+    tenant: &MemoryScope,
 ) -> Result<(), ClaimError> {
     let thread = state
         .input
@@ -205,9 +258,11 @@ async fn check_native_thread(
         return Ok(());
     };
     let owner = sqlx::query_scalar::<_, Option<String>>(
-        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR SHARE"#,
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR SHARE"#,
     )
     .bind(thread)
+    .bind(tenant.org_id())
+    .bind(tenant.project_id())
     .fetch_optional(&mut **tx)
     .await?;
     match owner {
@@ -227,6 +282,7 @@ pub(in crate::units) async fn resume_uncertain(
     agent_id: &str,
     run_id: &str,
     owner: &str,
+    tenant: &MemoryScope,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         r#"SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot
@@ -235,12 +291,15 @@ pub(in crate::units) async fn resume_uncertain(
              AND (jsonb_typeof(snapshot->'network')='object'
                OR NOT snapshot ? 'claimExpiresAt'
                OR (snapshot ? 'executionStarted' AND (snapshot->>'claimExpiresAt')::bigint
-                 <= floor(extract(epoch FROM clock_timestamp())*1000)::bigint)))"#,
+                 <= floor(extract(epoch FROM clock_timestamp())*1000)::bigint))
+             AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6)"#,
     )
     .bind(WORKFLOW)
     .bind(run_id)
     .bind(agent_id)
     .bind(owner)
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
     .fetch_one(pool)
     .await
 }
@@ -252,6 +311,7 @@ pub(in crate::units) async fn mark_execution_started(
     pool: &PgPool,
     run_id: &str,
     token: &str,
+    tenant: &MemoryScope,
 ) -> Result<String, sqlx::Error> {
     let execution_token = uuid::Uuid::new_v4().to_string();
     let changed = sqlx::query_scalar::<_, String>(
@@ -265,6 +325,7 @@ pub(in crate::units) async fn mark_execution_started(
              AND snapshot->>'status'='resuming'
              AND NOT snapshot ? 'executionStarted'
              AND NOT snapshot ? 'executionOwner'
+             AND snapshot->>'orgId'=$6 AND snapshot->>'projectId'=$7
            RETURNING snapshot->>'claim'"#,
     )
     .bind(WORKFLOW)
@@ -272,6 +333,8 @@ pub(in crate::units) async fn mark_execution_started(
     .bind(token)
     .bind(&execution_token)
     .bind(LEASE_MS)
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| {
@@ -282,30 +345,99 @@ pub(in crate::units) async fn mark_execution_started(
     Ok(changed)
 }
 
-/// Returns an expired claim to its pending decision, if no tool started under it. The caller holds
-/// the row lock. A claim without an expiry was written before claims expired: its tool may have
-/// run, so it stays uncertain.
+pub(in crate::units) async fn renew_execution(
+    pool: &PgPool,
+    run_id: &str,
+    token: &str,
+    tenant: &MemoryScope,
+) -> Result<(), sqlx::Error> {
+    let changed = sqlx::query(
+        r#"UPDATE public.scarlett_workflow_snapshot
+           SET snapshot=jsonb_set(snapshot,'{claimExpiresAt}',
+                 to_jsonb(floor(extract(epoch FROM clock_timestamp())*1000)::bigint+$4::bigint)),
+               "updatedAt"=now(),"updatedAtZ"=now()
+           WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3
+             AND snapshot->>'status'='resuming' AND snapshot->>'executionOwner'=$3
+             AND snapshot->>'executionStarted'='true'
+             AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6"#,
+    )
+    .bind(WORKFLOW)
+    .bind(run_id)
+    .bind(token)
+    .bind(LEASE_MS)
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
+    .execute(pool)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(sqlx::Error::Protocol(
+            "Approval execution lease is no longer owned by this run".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TakeOver {
+    Restore { execution_uncertain: bool },
+    Uncertain,
+    Live,
+}
+
+fn take_over_decision(
+    execution_started: bool,
+    has_execution_result: bool,
+    has_expiry: bool,
+    has_rollback: bool,
+    live: bool,
+) -> TakeOver {
+    if !has_expiry || !has_rollback || (execution_started && has_execution_result) {
+        return TakeOver::Uncertain;
+    }
+    if live {
+        return TakeOver::Live;
+    }
+    TakeOver::Restore {
+        execution_uncertain: execution_started,
+    }
+}
+
 async fn take_over(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     state: &Cursor,
+    tenant: &MemoryScope,
 ) -> Result<Cursor, ClaimError> {
-    let (uncertain, live) = sqlx::query_as::<_, (bool, bool)>(
-        r#"SELECT snapshot ? 'executionStarted' OR NOT snapshot ? 'claimExpiresAt'
-                    OR NOT snapshot ? 'rollbackCall',
-                  COALESCE((snapshot->>'claimExpiresAt')::bigint
-                    > floor(extract(epoch FROM clock_timestamp())*1000)::bigint,false)
-           FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2"#,
-    )
-    .bind(WORKFLOW)
-    .bind(&state.run_id)
-    .fetch_one(&mut **tx)
-    .await?;
-    if uncertain {
-        return Err(ClaimError::ResumeUncertain);
-    }
-    if live {
-        return Err(ClaimError::Conflict);
-    }
+    let (execution_started, has_result, has_expiry, has_rollback, live) =
+        sqlx::query_as::<_, (bool, bool, bool, bool, bool)>(
+            r#"SELECT snapshot ? 'executionStarted',
+                      EXISTS (SELECT 1 FROM jsonb_array_elements(snapshot->'calls') AS call
+                              WHERE call ? 'executionResult'),
+                      snapshot ? 'claimExpiresAt',
+                      snapshot ? 'rollbackCall',
+                      COALESCE((snapshot->>'claimExpiresAt')::bigint
+                        > floor(extract(epoch FROM clock_timestamp())*1000)::bigint,false)
+               FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2
+                 AND snapshot->>'orgId'=$3 AND snapshot->>'projectId'=$4"#,
+        )
+        .bind(WORKFLOW)
+        .bind(&state.run_id)
+        .bind(tenant.org_id())
+        .bind(tenant.project_id().to_string())
+        .fetch_one(&mut **tx)
+        .await?;
+    let execution_uncertain = match take_over_decision(
+        execution_started,
+        has_result,
+        has_expiry,
+        has_rollback,
+        live,
+    ) {
+        TakeOver::Uncertain => return Err(ClaimError::ResumeUncertain),
+        TakeOver::Live => return Err(ClaimError::Conflict),
+        TakeOver::Restore {
+            execution_uncertain,
+        } => execution_uncertain,
+    };
     let journal = sqlx::query(
         r#"UPDATE public.scarlett_workflow_snapshot
            SET snapshot=jsonb_set(snapshot || jsonb_build_object(
@@ -314,12 +446,15 @@ async fn take_over(
                "updatedAt"=now(),"updatedAtZ"=now()
            WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3
              AND snapshot->>'agentId'=$4
-             AND snapshot->>'status' IN ('running','suspended','aborted')"#,
+             AND snapshot->>'status' IN ('running','suspended','aborted','resuming')
+             AND snapshot->>'orgId'=$5 AND snapshot->>'projectId'=$6"#,
     )
     .bind(NATIVE_AGENT_STREAM)
     .bind(&state.run_id)
     .bind(&state.owner)
     .bind(&state.agent_id)
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
     .execute(&mut **tx)
     .await?;
     if journal.rows_affected() != 1 {
@@ -327,18 +462,28 @@ async fn take_over(
     }
     let restored = sqlx::query_scalar::<_, sqlx::types::Json<Cursor>>(
         r#"UPDATE public.scarlett_workflow_snapshot
-           SET snapshot=jsonb_set(snapshot - 'rollbackIndex' - 'rollbackCall' - 'claimExpiresAt'
+           SET snapshot=CASE WHEN $6::bool THEN
+                 jsonb_set(jsonb_set(snapshot - 'rollbackIndex' - 'rollbackCall' - 'claimExpiresAt'
+                                      - 'executionStarted' - 'executionOwner',
+                       ARRAY['calls',snapshot->>'rollbackIndex'],snapshot->'rollbackCall'),
+                       ARRAY['calls',snapshot->>'rollbackIndex','executionUncertain'],'true'::jsonb)
+               ELSE
+                 jsonb_set(snapshot - 'rollbackIndex' - 'rollbackCall' - 'claimExpiresAt'
                                       - 'executionStarted' - 'executionOwner',
                        ARRAY['calls',snapshot->>'rollbackIndex'],snapshot->'rollbackCall')
-                       || '{"status":"suspended","claim":null}'::jsonb,
+               END || '{"status":"suspended","claim":null}'::jsonb,
                "updatedAt"=now(),"updatedAtZ"=now()
            WHERE workflow_name=$1 AND run_id=$2
              AND snapshot->>'claim'=$3 AND snapshot->>'status'='resuming'
+             AND snapshot->>'orgId'=$4 AND snapshot->>'projectId'=$5
            RETURNING snapshot"#,
     )
     .bind(WORKFLOW)
     .bind(&state.run_id)
     .bind(state.claim.as_deref())
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
+    .bind(execution_uncertain)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ClaimError::Conflict)?;
@@ -352,6 +497,7 @@ pub(in crate::units) async fn persist_network_executed(
     call_id: &str,
     tool_name: &str,
     result: &Result<Value, String>,
+    tenant: &MemoryScope,
 ) -> Result<(), sqlx::Error> {
     let result = match result {
         Ok(value) => json!({"ok":true,"value":value}),
@@ -365,7 +511,8 @@ pub(in crate::units) async fn persist_network_executed(
              AND snapshot->>'status'='resuming' AND snapshot->>'executionOwner'=$3
              AND snapshot#>>'{calls,0,toolCallId}'=$4 AND snapshot#>>'{calls,0,toolName}'=$5
              AND snapshot#>'{calls,0,executionResult}' IS NULL
-             AND octet_length(jsonb_set(snapshot,'{calls,0,executionResult}',$6::jsonb)::text) <= $7"#,
+             AND octet_length(jsonb_set(snapshot,'{calls,0,executionResult}',$6::jsonb)::text) <= $7
+             AND snapshot->>'orgId'=$8 AND snapshot->>'projectId'=$9"#,
     )
     .bind(WORKFLOW)
     .bind(run_id)
@@ -374,6 +521,8 @@ pub(in crate::units) async fn persist_network_executed(
     .bind(tool_name)
     .bind(result)
     .bind(MAX_SNAPSHOT_BYTES as i64)
+    .bind(tenant.org_id())
+    .bind(tenant.project_id().to_string())
     .execute(pool)
     .await?;
     if changed.rows_affected() != 1 {
@@ -388,8 +537,9 @@ pub(in crate::units) async fn release<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     run_id: &str,
     token: &str,
+    tenant: &MemoryScope,
 ) -> Result<(), sqlx::Error> {
-    let changed = sqlx::query("DELETE FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3 AND snapshot->>'status'='resuming'").bind(WORKFLOW).bind(run_id).bind(token).execute(executor).await?;
+    let changed = sqlx::query("DELETE FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3 AND snapshot->>'status'='resuming' AND snapshot->>'orgId'=$4 AND snapshot->>'projectId'=$5").bind(WORKFLOW).bind(run_id).bind(token).bind(tenant.org_id()).bind(tenant.project_id().to_string()).execute(executor).await?;
     if changed.rows_affected() != 1 {
         return Err(sqlx::Error::Protocol(
             "Active approval checkpoint no longer matches the claim".into(),
@@ -397,3 +547,56 @@ pub(in crate::units) async fn release<'e>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{TakeOver, take_over_decision};
+
+    #[test]
+    fn expired_claim_without_execution_restores_pending() {
+        assert_eq!(
+            take_over_decision(false, false, true, true, false),
+            TakeOver::Restore {
+                execution_uncertain: false
+            }
+        );
+    }
+
+    #[test]
+    fn expired_claim_after_restart_with_started_tool_restores_flagged() {
+        assert_eq!(
+            take_over_decision(true, false, true, true, false),
+            TakeOver::Restore {
+                execution_uncertain: true
+            }
+        );
+    }
+
+    #[test]
+    fn live_claim_stays_conflict() {
+        assert_eq!(
+            take_over_decision(false, false, true, true, true),
+            TakeOver::Live
+        );
+    }
+
+    #[test]
+    fn persisted_execution_result_stays_uncertain() {
+        assert_eq!(
+            take_over_decision(true, true, true, true, false),
+            TakeOver::Uncertain
+        );
+    }
+
+    #[test]
+    fn claim_without_expiry_stays_uncertain() {
+        assert_eq!(
+            take_over_decision(false, false, false, true, false),
+            TakeOver::Uncertain
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "claims-tests.rs"]
+mod db_tests;

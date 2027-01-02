@@ -18,15 +18,11 @@ pub(super) async fn recover_in(
             "shard expired during takeover".into(),
         ));
     }
-    assert!(
-        limit <= 0
-            || page.0
-                <= match u64::try_from(limit) {
-                    Ok(v) => v,
-                    Err(_) => panic!("limit exceeds u64 range"),
-                },
-        "recovered pages respect the limit"
-    );
+    if limit > 0 {
+        let limit = u64::try_from(limit)
+            .map_err(|_| sqlx::Error::Protocol("limit exceeds u64 range".into()))?;
+        assert!(page.0 <= limit, "recovered pages respect the limit");
+    }
     Ok(page)
 }
 
@@ -38,20 +34,15 @@ pub async fn recover(pool: &PgPool, lease: &ShardLease, limit: i64) -> Result<u6
         return Ok(0);
     }
     assert!(limit > 0, "takeover limit is positive after the guard");
+    let limit_u64 = u64::try_from(limit)
+        .map_err(|_| sqlx::Error::Protocol("limit exceeds u64 range".into()))?;
     let mut tx = pool.begin().await?;
     if !shard::fence(&mut tx, lease).await? {
         tx.rollback().await?;
         return Ok(0);
     }
     let (count, _) = recover_in(&mut tx, lease, limit).await?;
-    assert!(
-        count
-            <= match u64::try_from(limit) {
-                Ok(v) => v,
-                Err(_) => panic!("limit exceeds u64 range"),
-            },
-        "takeover count respects the limit"
-    );
+    assert!(count <= limit_u64, "takeover count respects the limit");
     tx.commit().await?;
     Ok(count)
 }

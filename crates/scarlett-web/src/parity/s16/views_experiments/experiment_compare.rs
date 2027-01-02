@@ -41,7 +41,7 @@ fn timestamp_millis(value: &str) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-pub(super) fn result_duration(results: &[ExperimentResult]) -> Option<String> {
+pub(crate) fn result_duration(results: &[ExperimentResult]) -> Option<String> {
     let durations = results
         .iter()
         .filter_map(|result| {

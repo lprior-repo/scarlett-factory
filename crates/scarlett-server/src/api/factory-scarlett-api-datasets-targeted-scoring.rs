@@ -165,6 +165,7 @@ pub(super) async fn install(connection: &mut PgConnection) -> sqlx::Result<()> {
 
 pub(super) struct Admission<'a> {
     pub auth: &'a RequestAuth,
+    pub project_id: &'a str,
     pub judges: ExperimentJudges,
     pub target_id: &'a str,
 }
@@ -220,6 +221,7 @@ fn fingerprint(spec: &Admission<'_>, result: &Value) -> sqlx::Result<String> {
             &spec.judges.versions,
             spec.target_id,
             &spec.auth.org_id,
+            spec.project_id,
             &spec.auth.user_id,
         ),
     )
@@ -250,8 +252,8 @@ async fn insert(
     sqlx::query_scalar(
         r#"INSERT INTO scarlett_experiment_scorer_jobs
            (id,"experimentId","itemId",attempt,"resultId","datasetId","targetId","scorerIds",
-            "scorerVersions","organizationId","userId",fingerprint)
-           VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id"#,
+            "scorerVersions","organizationId","projectId","userId",fingerprint)
+           VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id"#,
     )
     .bind(key.experiment)
     .bind(key.item)
@@ -262,6 +264,7 @@ async fn insert(
     .bind(Json(&spec.judges.ids))
     .bind(Json(&spec.judges.versions))
     .bind(&spec.auth.org_id)
+    .bind(spec.project_id)
     .bind(&spec.auth.user_id)
     .bind(fingerprint)
     .fetch_one(tx)
@@ -325,7 +328,7 @@ struct Claimed {
     target_id: String,
     user_id: String,
     org_id: String,
-    project_id: Option<String>,
+    project_id: String,
     attempt: i32,
     scorer_ids: Json<Vec<String>>,
     scorer_versions: Option<Json<BTreeMap<String, String>>>,
@@ -338,8 +341,8 @@ impl Claimed {
     fn experiment(&self) -> ExperimentScore<'_> {
         ExperimentScore {
             org_id: &self.org_id,
-            project_id: self.project_id.as_deref(),
             user_id: &self.user_id,
+            project_id: &self.project_id,
             experiment_id: &self.experiment_id,
             item_id: &self.item_id,
             dataset_id: &self.dataset_id,
@@ -378,6 +381,10 @@ async fn claim(pool: &PgPool, token: &str) -> sqlx::Result<Option<Claimed>> {
         r#"WITH next AS (SELECT id FROM scarlett_experiment_scorer_jobs
              WHERE (status='pending' OR (status='running' AND "leaseUntil"<=statement_timestamp()))
                AND "createdAt">statement_timestamp()-make_interval(secs=>$2::integer)
+               AND EXISTS(SELECT 1 FROM scarlett_experiments e
+                 WHERE e.id=scarlett_experiment_scorer_jobs."experimentId"
+                   AND e."projectId"=scarlett_experiment_scorer_jobs."projectId"
+                   AND e."organizationId"=scarlett_experiment_scorer_jobs."organizationId")
              ORDER BY "createdAt",id LIMIT 1 FOR UPDATE SKIP LOCKED),
            claimed AS (UPDATE scarlett_experiment_scorer_jobs j
              SET status='running',"claimToken"=$1,"updatedAt"=statement_timestamp(),
@@ -385,12 +392,16 @@ async fn claim(pool: &PgPool, token: &str) -> sqlx::Result<Option<Claimed>> {
              FROM next WHERE j.id=next.id RETURNING j.*)
            SELECT j.id,j."experimentId" AS experiment_id,j."itemId" AS item_id,j.attempt,
              j."datasetId" AS dataset_id,j."targetId" AS target_id,j."userId" AS user_id,
-             j."organizationId" AS org_id,j."scorerIds" AS scorer_ids,j."scorerVersions" AS scorer_versions,
-             r.input,r.output,j."leaseUntil" AS expires_at,
-             (SELECT COALESCE(e."projectId",d."projectId") FROM scarlett_experiments e
-                JOIN scarlett_datasets d ON d.id=e."datasetId" WHERE e.id=j."experimentId") AS project_id
+             j."organizationId" AS org_id,j."projectId" AS project_id,
+             j."scorerIds" AS scorer_ids,j."scorerVersions" AS scorer_versions,
+             r.input,r.output,j."leaseUntil" AS expires_at
            FROM claimed j JOIN scarlett_experiment_results r ON r.id=j."resultId""#,
-    ).bind(token).bind(MAX_AGE_SECONDS).bind(LEASE_SECONDS).fetch_optional(&mut *tx).await?;
+    )
+    .bind(token)
+    .bind(MAX_AGE_SECONDS)
+    .bind(LEASE_SECONDS)
+    .fetch_optional(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(job)
 }

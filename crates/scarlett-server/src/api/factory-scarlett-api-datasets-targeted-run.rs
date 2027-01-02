@@ -2,8 +2,7 @@ use chrono::Utc;
 use serde_json::Map;
 
 use super::super::super::{
-    factory_request_auth::{RequestAuth, resolve_request_auth},
-    factory_scarlett_api_agents::agent_is_registered,
+    factory_request_auth::RequestAuth, factory_scarlett_api_agents::agent_is_registered,
     factory_scarlett_api_scores::scorer_is_registered,
     factory_scarlett_api_workflows::workflow_is_registered,
 };
@@ -20,16 +19,21 @@ pub(in super::super) async fn run_experiment_item(
     dataset_id: &str,
     experiment_id: &str,
     item_id: &str,
+    scope: &StoredScope,
 ) -> Response {
     let headers = request.headers().clone();
     let scoring = request.extensions().get::<ScoringRuntime>().cloned();
     let auth = scoring
         .as_ref()
         .filter(|runtime| runtime.enabled())
-        .and_then(|_| resolve_request_auth(&request).ok());
+        .map(|_| RequestAuth {
+            user_id: scope.user_id().clone(),
+            org_id: scope.org_id().clone(),
+        });
     let Some(RunOptions {
         attempt,
         mut context,
+        agent_model,
     }) = RunOptions::parse(request).await
     else {
         return failure(&headers, StatusCode::BAD_REQUEST, "Invalid request body");
@@ -44,7 +48,7 @@ pub(in super::super) async fn run_experiment_item(
         Ok(Err(rejection)) => return rejected(&headers, key, rejection),
         Err(error) => return storage_error(&headers, error),
     };
-    if let Err((status, message)) = admit(&capture, auth.as_ref()) {
+    if let Err((status, message)) = admit(&capture, agent_model, auth.as_ref()) {
         return failure(&headers, status, message);
     }
     let started_at = Utc::now();
@@ -65,7 +69,9 @@ pub(in super::super) async fn run_experiment_item(
         hook.captured.notify_one();
         hook.resume.notified().await;
     }
-    match targeted_results::settle(pool, key, attempt, capture, execution, auth.as_ref()).await {
+    match targeted_results::settle(pool, key, attempt, capture, execution, scope, auth.as_ref())
+        .await
+    {
         Ok(Ok(settled)) => respond(pool, &headers, scoring.as_ref(), settled).await,
         Ok(Err(rejection)) => rejected(&headers, key, rejection),
         Err(error) => storage_error(&headers, error),
@@ -122,6 +128,7 @@ tokio::task_local! {
 struct RunOptions {
     attempt: i32,
     context: Map<String, Value>,
+    agent_model: bool,
 }
 
 impl RunOptions {
@@ -142,7 +149,26 @@ impl RunOptions {
             Some(value) => parse_attempt(value)?,
             None => 0,
         };
-        Some(Self { attempt, context })
+        let agent_model = match fields.get("agentModel") {
+            None => false,
+            Some(model) => {
+                let named = |field: &str| {
+                    model
+                        .get(field)
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| !name.is_empty())
+                };
+                if !named("provider") || !named("modelId") {
+                    return None;
+                }
+                true
+            }
+        };
+        Some(Self {
+            attempt,
+            context,
+            agent_model,
+        })
     }
 }
 
@@ -155,7 +181,11 @@ fn parse_attempt(value: &Value) -> Option<i32> {
     }
 }
 
-fn admit(capture: &Capture, auth: Option<&RequestAuth>) -> Result<(), (StatusCode, String)> {
+fn admit(
+    capture: &Capture,
+    agent_model: bool,
+    auth: Option<&RequestAuth>,
+) -> Result<(), (StatusCode, String)> {
     let (Some(target_type), Some(target_id)) = (
         capture.binding.target_type.as_deref(),
         capture.binding.target_id.as_deref(),
@@ -165,9 +195,16 @@ fn admit(capture: &Capture, auth: Option<&RequestAuth>) -> Result<(), (StatusCod
             "Targeted experiment binding is incomplete".to_owned(),
         ));
     };
+    if agent_model && !matches!(target_type, "agent" | "agent-controller") {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "agentModel is only supported for agent and agent-controller targets".to_owned(),
+        ));
+    }
     let registered = match target_type {
         "workflow" => workflow_is_registered(target_id),
         "agent" => agent_is_registered(target_id),
+        "agent-controller" => super::experiments::input::agent_controller_is_registered(target_id),
         "scorer" => scorer_is_registered(target_id),
         _ => false,
     };

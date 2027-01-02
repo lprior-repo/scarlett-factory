@@ -6,6 +6,13 @@ use super::sql::build_offset_sql;
 use super::{CHUNK_SORT_UNSUPPORTED, Rejection, TOKEN_SORT_UNSUPPORTED, parse_query};
 use serde_json::{Value, json};
 
+fn scope() -> super::super::observability_scope::ObservabilityScope {
+    super::super::observability_scope::ObservabilityScope::new(
+        &super::super::parity::ProjectScope::new("org", uuid::Uuid::nil()),
+        "user",
+    )
+}
+
 fn offset_body(pagination: Value) -> Value {
     json!({
         "rootSource": "legacy",
@@ -198,7 +205,8 @@ fn offset_sql_orders_by_sort_column_nulls_last_with_offset_window() {
     });
     let plan = parse_query(Some(&body)).unwrap();
     let offset = plan.offset.as_ref().unwrap();
-    let (count_sql, data_sql, _, per_page_idx, offset_idx) = build_offset_sql(&plan, offset);
+    let (count_sql, data_sql, _, per_page_idx, offset_idx) =
+        build_offset_sql(&plan, offset, &scope());
     assert!(count_sql.contains("COUNT(*)::bigint"));
     assert!(data_sql.contains(r#"ORDER BY "endedAt" ASC NULLS LAST, "traceId" ASC"#));
     assert!(data_sql.contains("LIMIT $3::bigint OFFSET $4::bigint"));
@@ -212,6 +220,6 @@ fn offset_sql_defaults_to_started_at_desc_nulls_last() {
     let body = offset_body(json!({"page": 0, "perPage": 10}));
     let plan = parse_query(Some(&body)).unwrap();
     let offset = plan.offset.as_ref().unwrap();
-    let (_, data_sql, _, _, _) = build_offset_sql(&plan, offset);
+    let (_, data_sql, _, _, _) = build_offset_sql(&plan, offset, &scope());
     assert!(data_sql.contains(r#"ORDER BY "startedAt" DESC NULLS LAST, "traceId" ASC"#));
 }

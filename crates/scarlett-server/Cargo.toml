@@ -12,6 +12,7 @@ name = "dev"
 path = "src/main.rs"
 
 [dependencies]
+scarlett-scrub = { path = "../scarlett-scrub" }
 aes-gcm = "0.10.3"
 async-trait = "0.1"
 anyhow = "1"
@@ -29,6 +30,7 @@ form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink", "io"] }
 gitlab = { version = "=0.1907.0", default-features = false, features = ["client_api"] }
 globset = "0.4"
+hex = "0.4"
 hkdf = "0.12"
 hmac = "0.12"
 http-body-util = "0.1"
@@ -50,6 +52,9 @@ rustix = { version = "1", features = ["fs", "process"] }
 ryu-js = "=1.0.4"
 saphyr = "=0.0.6"
 saphyr-parser = "=0.0.6"
+sandbox-driver = { git = "https://github.com/lithoscomputer/sandbox-driver", rev = "2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7", default-features = false }
+sandbox-driver-docker = { git = "https://github.com/lithoscomputer/sandbox-driver", rev = "2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7", default-features = false }
+sandbox-driver-daytona = { git = "https://github.com/lithoscomputer/sandbox-driver", rev = "2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7", default-features = false }
 scarlett-core = { path = "../scarlett-core" }
 scarlett-flow = { path = "../scarlett-flow" }
 scarlett-ma18-schedules = { path = "../scarlett-ma18-schedules" }
@@ -58,6 +63,7 @@ scarlett-runtime = { path = "../scarlett-runtime" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
 sha2 = "0.10"
+sqlparser = { version = "=0.61.0", default-features = false, features = ["std"] }
 subtle = "2.6"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio", "uuid"] }
 quote = "1"
@@ -74,9 +80,12 @@ toml_edit = "0.25"
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-subscriber = { workspace = true }
-ulid = "1"
+ulid = { version = "1", features = ["serde"] }
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
+
+[features]
+e2e-lab = []
 
 [build-dependencies]
 scarlett-build-assets = { path = "../scarlett-build-assets" }

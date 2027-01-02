@@ -325,15 +325,18 @@ fn case_map(value: &Value, what: &str, upper: bool) -> Result<String, String> {
 
 fn get(value: &Value, key: &Value) -> Result<Value, String> {
     if let (Value::Object(map), Value::String(k)) = (value, key) {
-        return Ok(map.get(k).map(duplicate_value).unwrap_or(Value::Null));
+        return Ok(match map.get(k) {
+            Some(found) => duplicate_value(found),
+            None => Value::Null,
+        });
     }
     if let (Value::Array(items), Value::Number(n)) = (value, key) {
         if let Some(index) = n.as_u64() {
             let converted = usize::try_from(index).map_err(|_| "get index overflow".to_string())?;
-            return Ok(items
-                .get(converted)
-                .map(duplicate_value)
-                .unwrap_or(Value::Null));
+            return Ok(match items.get(converted) {
+                Some(found) => duplicate_value(found),
+                None => Value::Null,
+            });
         }
     }
     Ok(Value::Null)
@@ -379,7 +382,10 @@ fn sort_by_key(value: &Value, field: &Value, numbers: SortOrder) -> Result<Value
     }
     let keys: Vec<&Value> = items
         .iter()
-        .map(|item| item.get(field).unwrap_or(&Value::Null))
+        .map(|item| match item.get(field) {
+            Some(found) => found,
+            None => &Value::Null,
+        })
         .collect();
     let mut order: Vec<usize> = (0..items.len()).collect();
     if keys.iter().any(|key| key.is_array() || key.is_object()) {
@@ -390,7 +396,10 @@ fn sort_by_key(value: &Value, field: &Value, numbers: SortOrder) -> Result<Value
     }
     let sorted: Vec<Value> = order
         .iter()
-        .map(|idx| duplicate_value(&items[*idx]))
+        .map(|idx| match items.get(*idx) {
+            Some(item) => duplicate_value(item),
+            None => Value::Null,
+        })
         .collect();
     bounded(&sorted)?;
     Ok(Value::Array(sorted))
@@ -400,7 +409,10 @@ fn serialize_keys(keys: &[&Value]) -> Vec<Option<String>> {
     keys.iter()
         .map(|key| {
             if key.is_array() || key.is_object() {
-                Some(stringify(key).unwrap_or_default())
+                Some(match stringify(key) {
+                    Ok(text) => text,
+                    Err(_) => String::new(),
+                })
             } else {
                 None
             }
@@ -415,8 +427,9 @@ fn sort_complex(
     numbers: SortOrder,
 ) {
     order.sort_by(|a, b| {
-        let left = keys[*a];
-        let right = keys[*b];
+        let (Some(left), Some(right)) = (keys.get(*a), keys.get(*b)) else {
+            return a.cmp(b);
+        };
         let left_serialized = serialized.get(*a).and_then(Option::as_deref);
         let right_serialized = serialized.get(*b).and_then(Option::as_deref);
         compare_sort_key_cached(left, right, left_serialized, right_serialized, numbers)
@@ -426,8 +439,9 @@ fn sort_complex(
 
 fn sort_simple(order: &mut [usize], keys: &[&Value], numbers: SortOrder) {
     order.sort_by(|a, b| {
-        let left = keys[*a];
-        let right = keys[*b];
+        let (Some(left), Some(right)) = (keys.get(*a), keys.get(*b)) else {
+            return a.cmp(b);
+        };
         compare_sort_key_cached(left, right, None, None, numbers).then_with(|| a.cmp(b))
     });
 }
@@ -459,13 +473,25 @@ fn compare_sort_key_cached(
         return left_bool.cmp(right_bool);
     }
     if left.is_array() || left.is_object() {
-        return left_serialized
-            .unwrap_or_default()
-            .cmp(right_serialized.unwrap_or_default());
+        let left_text = match left_serialized {
+            Some(text) => text,
+            None => "",
+        };
+        let right_text = match right_serialized {
+            Some(text) => text,
+            None => "",
+        };
+        return left_text.cmp(right_text);
     }
-    stringify(left)
-        .unwrap_or_default()
-        .cmp(&stringify(right).unwrap_or_default())
+    let left_text = match stringify(left) {
+        Ok(text) => text,
+        Err(_) => String::new(),
+    };
+    let right_text = match stringify(right) {
+        Ok(text) => text,
+        Err(_) => String::new(),
+    };
+    left_text.cmp(&right_text)
 }
 
 fn rank(value: &Value) -> usize {
@@ -518,10 +544,10 @@ fn pluck(value: &Value, field: &Value) -> Result<Value, String> {
             let object = item
                 .as_object()
                 .ok_or_else(|| "pluck expects list items to be objects".to_string())?;
-            Ok(object
-                .get(field)
-                .map(duplicate_value)
-                .unwrap_or(Value::Null))
+            Ok(match object.get(field) {
+                Some(found) => duplicate_value(found),
+                None => Value::Null,
+            })
         })
         .collect::<Result<Vec<Value>, String>>()?;
     bounded(&out)?;

@@ -22,6 +22,7 @@ async fn mounted_delete(
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(serde_json::to_vec(&body)?))?;
     let response = timeout(LIMIT, router.clone().oneshot(request)).await??;
@@ -49,11 +50,12 @@ async fn seed(
         payload["resourceId"] = json!(resource);
     }
     sqlx::query(
-        "INSERT INTO public.scarlett_observability_events (kind,id,payload) VALUES ($1,$2,$3)",
+        "INSERT INTO public.scarlett_observability_events (kind,id,payload,project_id) VALUES ($1,$2,$3,$4)",
     )
     .bind(kind)
     .bind(id)
     .bind(payload)
+    .bind(crate::units::observability_store::FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())

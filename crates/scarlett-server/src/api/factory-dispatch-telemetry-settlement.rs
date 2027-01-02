@@ -262,7 +262,7 @@ pub(super) async fn settle(
         .audit_usage
         .clone()
         .unwrap_or_else(|| json!({"status": "unreported"}));
-    if run.org_id != LOCAL || evidence.audit_only {
+    if evidence.audit_only {
         return Ok(usage);
     }
     if !enabled {
@@ -281,8 +281,9 @@ pub(super) async fn settle(
         .and_then(DateTime::<Utc>::from_timestamp_millis);
     emit(
         tx,
+        &staged.org_id,
         &trace,
-        project_uuid(&staged.factory_project_id),
+        project_uuid(&staged.factory_project_id)?,
         started,
         ended,
         receipt.end().outcome,
@@ -389,9 +390,8 @@ pub(super) async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
     let rows = sqlx::query_as::<_, DrainRow>(
         "SELECT run_id, org_id, factory_project_id, attempt, started_at_ms, at_ms, evidence, outcome
          FROM scarlett.kickoff_telemetry_drain
-         WHERE org_id = $1 ORDER BY at_ms, run_id LIMIT 16 FOR UPDATE SKIP LOCKED",
+         ORDER BY at_ms, run_id LIMIT 16 FOR UPDATE SKIP LOCKED",
     )
-    .bind(LOCAL)
     .fetch_all(&mut *tx)
     .await?;
     if rows.is_empty() {
@@ -446,8 +446,9 @@ pub(super) async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
         );
         emit(
             &mut tx,
+            &row.org_id,
             &trace,
-            project_uuid(&row.factory_project_id),
+            project_uuid(&row.factory_project_id)?,
             started,
             ended,
             outcome,
@@ -511,14 +512,15 @@ fn span_id(trace: &str, index: usize) -> String {
     id
 }
 
-fn project_uuid(id: &str) -> Option<uuid::Uuid> {
-    uuid::Uuid::parse_str(id).ok()
+fn project_uuid(id: &str) -> Result<uuid::Uuid, sqlx::Error> {
+    uuid::Uuid::parse_str(id).map_err(|_| invalid_receipt())
 }
 
 async fn emit(
     tx: &mut Tx<'_>,
+    org: &str,
     trace: &str,
-    project: Option<uuid::Uuid>,
+    project: uuid::Uuid,
     started: Option<DateTime<Utc>>,
     ended: DateTime<Utc>,
     outcome: RunOutcome,
@@ -554,7 +556,7 @@ async fn emit(
         model: None,
         attributes: evidence.incomplete.then(|| json!({"usageIncomplete":true})),
     }
-    .insert(tx, trace, project)
+    .insert(tx, org, trace, project)
     .await?;
     let complete_offset = evidence.calls.len();
     for (index, call) in evidence.interrupted_calls.iter().enumerate() {
@@ -579,9 +581,9 @@ async fn emit(
             model: call.model.as_deref(),
             attributes: Some(json!({"usageIncomplete":true})),
         }
-        .insert(tx, trace, project)
+        .insert(tx, org, trace, project)
         .await?;
-        call.emit_metrics(tx, trace, project, &id, interrupted)
+        call.emit_metrics(tx, org, trace, project, &id, interrupted)
             .await?;
     }
     for (index, call) in evidence.calls.iter().enumerate() {
@@ -606,7 +608,7 @@ async fn emit(
             model: call.model.as_deref(),
             attributes: None,
         }
-        .insert(tx, trace, project)
+        .insert(tx, org, trace, project)
         .await?;
         call.emit_metrics(tx, trace, project, &id, ended, evidence.incomplete)
             .await?;
@@ -632,19 +634,20 @@ impl Span<'_> {
     async fn insert(
         self,
         tx: &mut Tx<'_>,
+        org: &str,
         trace: &str,
-        project: Option<uuid::Uuid>,
+        project: uuid::Uuid,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(r#"INSERT INTO public.scarlett_ai_spans
             ("traceId","spanId","parentSpanId",name,"spanType","isEvent",
              "startedAt","endedAt","createdAt","startedAtZ","endedAtZ","createdAtZ",
              "organizationId","userId","serviceName",environment,provider,model,outcome,error,attributes,project_id)
-             VALUES ($1,$2,$3,$4,$5,false,$6,$7,$7,$8,$9,$9,'local','local','scarlett','local',$10,$11,$12,$13,$14,$15)"#)
+             VALUES ($1,$2,$3,$4,$5,false,$6,$7,$7,$8,$9,$9,$16,$16,'scarlett','local',$10,$11,$12,$13,$14,$15)"#)
             .bind(trace).bind(self.id).bind(self.parent).bind(self.name).bind(self.kind)
             .bind(self.started.naive_utc()).bind(self.ended.naive_utc())
             .bind(self.started).bind(self.ended)
             .bind(self.provider.map(Provider::name)).bind(self.model)
-            .bind(self.outcome).bind(self.error).bind(self.attributes).bind(project)
+            .bind(self.outcome).bind(self.error).bind(self.attributes).bind(project).bind(org)
             .execute(&mut **tx).await?;
         Ok(())
     }
@@ -676,8 +679,9 @@ impl InterruptedCall {
     async fn emit_metrics(
         &self,
         tx: &mut Tx<'_>,
+        org: &str,
         trace: &str,
-        project: Option<uuid::Uuid>,
+        project: uuid::Uuid,
         span: &str,
         ended: DateTime<Utc>,
     ) -> Result<(), sqlx::Error> {
@@ -687,7 +691,7 @@ impl InterruptedCall {
             let mut payload = json!({
                 "metricId": id, "usageId": usage_id, "traceId": trace, "spanId": span,
                 "name": name, "value": value, "timestamp": ended.to_rfc3339(),
-                "organizationId": LOCAL, "userId": LOCAL, "environment": LOCAL,
+                "organizationId": org, "userId": org, "environment": LOCAL,
                 "serviceName": "scarlett",
             });
             if let Some(provider) = self.provider {
@@ -733,8 +737,9 @@ impl Call {
     async fn emit_metrics(
         &self,
         tx: &mut Tx<'_>,
+        org: &str,
         trace: &str,
-        project: Option<uuid::Uuid>,
+        project: uuid::Uuid,
         span: &str,
         ended: DateTime<Utc>,
         incomplete: bool,
@@ -745,7 +750,7 @@ impl Call {
             let mut payload = json!({
                 "metricId": id, "usageId": usage_id, "traceId": trace, "spanId": span,
                 "name": name, "value": value, "timestamp": ended.to_rfc3339(),
-                "organizationId": LOCAL, "userId": LOCAL, "environment": LOCAL,
+                "organizationId": org, "userId": org, "environment": LOCAL,
                 "serviceName": "scarlett",
             });
             if let Some(provider) = self.provider {

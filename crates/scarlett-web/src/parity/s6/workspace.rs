@@ -35,6 +35,7 @@ pub struct WorkspaceCapabilities {
     pub has_filesystem: bool,
     pub has_dynamic_filesystem: bool,
     pub has_skills: bool,
+    #[serde(rename = "canBM25")]
     pub can_bm25: bool,
     pub can_vector: bool,
 }

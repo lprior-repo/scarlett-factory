@@ -507,6 +507,7 @@ impl ActionFlightLedger {
         loop {
             let store = ArtifactStore {
                 root: store.root.clone(),
+                remote: store.remote.clone(),
                 #[cfg(unix)]
                 root_dir: Arc::clone(&store.root_dir),
             };
@@ -1306,6 +1307,7 @@ mod tests {
                 let first_digest_for_publish = first_digest.clone();
                 let first_store = ArtifactStore {
                     root: store.root.clone(),
+                    remote: store.remote.clone(),
                     #[cfg(unix)]
                     root_dir: Arc::clone(&store.root_dir),
                 };
@@ -1331,6 +1333,7 @@ mod tests {
                 let same_ledger = fixture.ledger.clone();
                 let same_store = ArtifactStore {
                     root: store.root.clone(),
+                    remote: store.remote.clone(),
                     #[cfg(unix)]
                     root_dir: Arc::clone(&store.root_dir),
                 };
@@ -1346,6 +1349,7 @@ mod tests {
                 let other_ledger = fixture.ledger.clone().with_blocked_observer(other_blocked);
                 let other_store = ArtifactStore {
                     root: store.root.clone(),
+                    remote: store.remote.clone(),
                     #[cfg(unix)]
                     root_dir: Arc::clone(&store.root_dir),
                 };
@@ -1423,6 +1427,7 @@ mod tests {
             let worker_digest = digest.clone();
             let worker_store = ArtifactStore {
                 root: store.root.clone(),
+                remote: store.remote.clone(),
                 #[cfg(unix)]
                 root_dir: Arc::clone(&store.root_dir),
             };

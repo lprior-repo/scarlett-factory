@@ -1,4 +1,5 @@
 use super::super::observability_numeric_aggregate::STATEMENT_TIMEOUT_SQL;
+use super::super::observability_scope::ObservabilityScope;
 use super::delta;
 use super::group::build_group_sql;
 use super::offset::OffsetPlan;
@@ -41,6 +42,7 @@ pub(super) async fn run_query(
     pool: &sqlx::PgPool,
     plan: &Plan,
     delta: Option<delta::Selection>,
+    scope: &ObservabilityScope,
 ) -> Result<QueryOutcome, ReadFailure> {
     let mut connection = pool.acquire().await?;
     connection.close_on_drop();
@@ -55,13 +57,13 @@ pub(super) async fn run_query(
             .execute(&mut *transaction)
             .await?;
         match (delta, &plan.offset) {
-            (Some(delta), _) => delta::fetch(&mut transaction, plan, delta)
+            (Some(delta), _) => delta::fetch(&mut transaction, plan, delta, scope)
                 .await
                 .map(QueryOutcome::Delta),
-            (None, Some(offset)) => fetch_offset(&mut transaction, plan, offset)
+            (None, Some(offset)) => fetch_offset(&mut transaction, plan, offset, scope)
                 .await
                 .map(QueryOutcome::Offset),
-            (None, None) => fetch_query(&mut transaction, plan)
+            (None, None) => fetch_query(&mut transaction, plan, scope)
                 .await
                 .map(QueryOutcome::Keyset),
         }
@@ -81,9 +83,10 @@ async fn fetch_offset(
     connection: &mut sqlx::postgres::PgConnection,
     plan: &Plan,
     offset: &OffsetPlan,
+    scope: &ObservabilityScope,
 ) -> Result<OffsetPage, ReadFailure> {
     let horizon = delta::read_horizon(connection).await?;
-    let (count_sql, data_sql, binds, _, _) = build_offset_sql(plan, offset);
+    let (count_sql, data_sql, binds, _, _) = build_offset_sql(plan, offset, scope);
     let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql);
     count_query = count_query.bind(&plan.from_iso).bind(&plan.to_iso);
     for value in &binds {
@@ -141,11 +144,12 @@ pub(super) fn bind_predicate<'q, O>(
 async fn fetch_query(
     connection: &mut sqlx::postgres::PgConnection,
     plan: &Plan,
+    scope: &ObservabilityScope,
 ) -> Result<TracePage, ReadFailure> {
     let (sql, plan_binds) = if plan.grouped {
-        build_group_sql(plan)
+        build_group_sql(plan, scope)
     } else {
-        build_sql(plan)
+        build_sql(plan, scope)
     };
     let mut query = sqlx::query_as::<_, (bool, Option<String>)>(&sql);
     query = query.bind(&plan.from_iso).bind(&plan.to_iso);

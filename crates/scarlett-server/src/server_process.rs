@@ -4,9 +4,15 @@ use std::time::Instant;
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
 static LISTENING: OnceLock<SocketAddr> = OnceLock::new();
+static OWNER: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| uuid::Uuid::new_v4().to_string());
 
 pub(crate) fn mark_started() {
     STARTED.get_or_init(Instant::now);
+}
+
+pub(crate) fn owner_id() -> &'static str {
+    OWNER.as_str()
 }
 
 pub(crate) fn started_at() -> Option<Instant> {

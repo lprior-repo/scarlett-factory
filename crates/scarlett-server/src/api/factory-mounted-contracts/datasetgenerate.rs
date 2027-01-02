@@ -1,11 +1,75 @@
 use super::*;
+use axum::{
+    body::{Body, to_bytes},
+    http::{Request, header},
+};
+use tower::ServiceExt as _;
 
 const DATASET_ID: &str = "mounted-dataset-generation";
 const INVALID_MODEL: &str = "Attempted to parse provider/model";
+const PROJECT_ID: &str = "b2100000-0000-4000-8000-000000000001";
+
+async fn send(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", PROJECT_ID);
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(serde_json::to_vec(&value)?)
+        }
+        None => Body::empty(),
+    };
+    let response = router.clone().oneshot(builder.body(body)?).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    Ok((status, body))
+}
+
+async fn seed_project(pool: &sqlx::PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Mounted dataset generation', now(), now())",
+    )
+    .bind(PROJECT_ID)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn seed_dataset(pool: &sqlx::PgPool, id: &str) -> TestResult {
+    crate::units::factory_scarlett_api_datasets::ensure_schema(pool)
+        .await
+        .map_err(|error| -> Box<dyn std::error::Error> { error })?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_datasets (id,name,version,"organizationId","projectId","createdAt","updatedAt")
+           VALUES ($1,$2,0,'local',$3,now(),now())"#,
+    )
+    .bind(id)
+    .bind(format!("{id} dataset"))
+    .bind(PROJECT_ID)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
 
 #[tokio::test]
 async fn dataset_generate_items_is_mounted_and_validates_dataset_and_model_inputs() -> TestResult {
     let fx = fixture().await?;
+    seed_project(&fx.pool).await?;
+    seed_dataset(&fx.pool, DATASET_ID).await?;
     let router = router_for(&fx).await?;
 
     let (status, missing) = send(
@@ -99,6 +163,7 @@ async fn dataset_generate_items_is_mounted_and_validates_dataset_and_model_input
 async fn dataset_cluster_failures_is_mounted_and_checks_item_contract_before_model_dispatch()
 -> TestResult {
     let fx = fixture().await?;
+    seed_project(&fx.pool).await?;
     let router = router_for(&fx).await?;
 
     let (status, missing) = send(

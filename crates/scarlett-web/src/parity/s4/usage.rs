@@ -1,6 +1,8 @@
 use dioxus::prelude::*;
 
-use super::model::{ModelUsage, RunUsage, UsageStage, cost, duration, tokens, usage_empty};
+use super::model::{
+    ModelUsage, RunUsage, UsageStage, cost, timing_duration, tokens, usage_empty,
+};
 
 #[component]
 pub fn UsageView(usage: RunUsage) -> Element {
@@ -32,7 +34,7 @@ pub fn UsageView(usage: RunUsage) -> Element {
                             th { scope: "row", "Total" }
                             td { "All models" }
                             td { title: "Tokens in / out", {tokens(&usage.totals.usage)} }
-                            td { {duration(usage.totals.timing.wall_time_ms)} }
+                            td { {timing_duration(usage.totals.timing.wall_time_ms)} }
                             td { {cost(&usage.totals.usage)} }
                         } }
                     }
@@ -73,7 +75,7 @@ fn UsageRow(stage: UsageStage) -> Element {
             th { scope: "row", "{stage.stage.name}" }
             td { {stage.model.as_ref().map_or_else(|| "—".to_owned(), |model| model.label())} }
             td { title: "Tokens in / out", {tokens(&stage.usage)} }
-            td { {duration(stage.timing.wall_time_ms)} }
+            td { {timing_duration(stage.timing.wall_time_ms)} }
             td { {if stage.model.is_some() { cost(&stage.usage) } else { "—".to_owned() }} }
         }
     }

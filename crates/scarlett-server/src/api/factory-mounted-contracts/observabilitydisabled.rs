@@ -5,8 +5,8 @@ use crate::units::observability_traces::delta_tests::router_without_local_store;
 async fn unavailable_store_refuses_mutations_without_touching_events_or_spans() -> TestResult {
     let fx = fixture().await?;
     let router = router_without_local_store(&fx);
-    sqlx::query(r#"INSERT INTO scarlett_ai_spans ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt") VALUES ('keep','root','keep','agent_run',false,now(),now())"#).execute(&fx.pool).await?;
-    sqlx::query(r#"INSERT INTO scarlett_observability_events(kind,id,payload,timestamp) VALUES ('feedback','prior','{"feedbackId":"prior","traceId":"keep","feedbackType":"rating","value":1}',now()),('score','old','{"scoreId":"old","traceId":"keep","score":1}',now())"#).execute(&fx.pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_ai_spans ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt",project_id) VALUES ('keep','root','keep','agent_run',false,now(),now(),'00000000-0000-4000-8000-000000000001')"#).execute(&fx.pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_observability_events(kind,id,payload,timestamp,project_id) VALUES ('feedback','prior','{"feedbackId":"prior","traceId":"keep","feedbackType":"rating","value":1}',now(),'00000000-0000-4000-8000-000000000001'),('score','old','{"scoreId":"old","traceId":"keep","score":1}',now(),'00000000-0000-4000-8000-000000000001')"#).execute(&fx.pool).await?;
     let domain = json!({"error":"Observability storage domain is not available"});
     for (method, route, body) in [
         (

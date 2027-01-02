@@ -11,7 +11,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "PUT",
         path: "/api/v1/runs/{id}/artifacts/content/{digest}",
         slice: "FB07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 10485760,
     },
@@ -21,7 +21,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/v1/runs/{id}/blobs",
         slice: "FB07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -31,7 +31,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/blobs/{blobHash}",
         slice: "FB07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -41,7 +41,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/artifacts",
         slice: "FB07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -51,7 +51,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/artifacts/download",
         slice: "FB07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -61,7 +61,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/files",
         slice: "FB07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -71,7 +71,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/commits",
         slice: "FB07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -81,7 +81,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/stages/{stageId}/artifacts",
         slice: "FB07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -91,7 +91,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/v1/runs/{id}/stages/{stageId}/artifacts/download",
         slice: "FB07",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::ExistingSurface,
         public: false,
         body_limit: 4718592,
     },
@@ -109,37 +109,14 @@ where
 
 #[cfg(test)]
 mod tests {
-    use axum::{
-        body::Body,
-        http::{Request, StatusCode},
-    };
-    use tower::ServiceExt;
-
     use super::OPERATIONS;
-    use crate::units::parity::{sample_path, typed501_router_for};
+    use crate::units::parity::State;
 
-    #[tokio::test]
-    async fn every_fb07_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
-    {
+    #[test]
+    fn every_fb07_operation_is_an_existing_surface() {
         assert_eq!(OPERATIONS.len(), 9);
-        let app = typed501_router_for(OPERATIONS);
-        for operation in OPERATIONS
-            .iter()
-            .filter(|operation| operation.state == crate::units::parity::State::Typed501)
-        {
-            let request = Request::builder()
-                .method(operation.method)
-                .uri(sample_path(operation.path))
-                .body(Body::empty())?;
-            let response = app.clone().oneshot(request).await?;
-            assert_eq!(
-                response.status(),
-                StatusCode::NOT_IMPLEMENTED,
-                "{} {}",
-                operation.method,
-                operation.path
-            );
-        }
-        Ok(())
+        assert!(OPERATIONS.iter().all(|operation| {
+            operation.slice == "FB07" && operation.state == State::ExistingSurface
+        }));
     }
 }

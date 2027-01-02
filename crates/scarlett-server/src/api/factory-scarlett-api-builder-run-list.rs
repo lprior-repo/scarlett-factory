@@ -207,20 +207,24 @@ fn parse_field(
 ) {
     let text = value.as_str();
     match field {
-        "page" => {
-            params.page =
-                pagination_number(text, issue).map_or(PageSelection::Missing, PageSelection::Page)
+        "page" | "offset" => {
+            let number = pagination_number(text, issue);
+            if field == "page" || matches!(params.page, PageSelection::Missing) {
+                params.page = number.map_or(PageSelection::Missing, |number| {
+                    if field == "page" {
+                        PageSelection::Page(number)
+                    } else {
+                        PageSelection::Offset(number)
+                    }
+                });
+            }
         }
         "perPage" | "limit" => {
             let limit = pagination_number(text, issue);
-            if field == "perPage" || params.limit.is_none() {
+            if field == "perPage" && limit.is_some_and(|limit| limit > 100) {
+                issue("Too big: expected number to be <=100");
+            } else if field == "perPage" || params.limit.is_none() {
                 params.limit = limit;
-            }
-        }
-        "offset" => {
-            let offset = pagination_number(text, issue);
-            if matches!(params.page, PageSelection::Missing) {
-                params.page = offset.map_or(PageSelection::Missing, PageSelection::Offset);
             }
         }
         "fromDate" | "toDate" => match parse_js_date(text) {
@@ -272,10 +276,11 @@ pub(super) async fn list(
     workflow: &str,
     params: RunList,
     owner: Option<&str>,
+    project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
     match params.pagination(headers) {
-        Ok(page) => read_scoped(pool, workflow, params, page, owner, headers).await,
+        Ok(page) => read_scoped(pool, workflow, params, page, owner, project_id, headers).await,
         Err(response) => response,
     }
 }
@@ -285,9 +290,10 @@ pub(in super::super) async fn read(
     workflow: &str,
     params: RunList,
     page: Option<(i64, i64)>,
+    project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
-    read_scoped(pool, workflow, params, page, None, headers).await
+    read_scoped(pool, workflow, params, page, None, project_id, headers).await
 }
 
 async fn read_scoped(
@@ -296,10 +302,12 @@ async fn read_scoped(
     params: RunList,
     page: Option<(i64, i64)>,
     owner: Option<&str>,
+    project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
     let filter = PublicWorkflowRunFilter {
         workflow_name: workflow,
+        project_id,
         from_ms: params.from_date.map(local_wall_time),
         to_ms: params.to_date.map(local_wall_time),
         resource_id: params.resource_id.as_deref(),

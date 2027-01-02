@@ -318,7 +318,7 @@ impl ScorerForm {
         let rate = Self::number(&self.rate);
         super::api::ScorerPayload {
             name: self.name.clone(),
-            description: (!self.description.is_empty()).then(|| self.description.clone()),
+            description: Some(self.description.clone()),
             scorer_type: "llm-judge".to_owned(),
             model: super::models::ModelConfig {
                 provider: self.provider.clone(),
@@ -416,7 +416,7 @@ pub fn ResourceError(
             h2 { "{title}" }
             p { "{message}" }
             if error.status() == Some(401) {
-                a { class: "s15-button", href: "/signin", "Log in" }
+                a { class: "s15-button", href: "/dioxus/signin", "Log in" }
             }
             button { r#type: "button", onclick: move |_| onretry.call(()), "Retry" }
         }
@@ -538,6 +538,18 @@ mod tests {
             }
         }
         text
+    }
+
+    #[test]
+    fn payload_preserves_an_intentionally_cleared_description() {
+        let form = ScorerForm {
+            name: "Tone".to_owned(),
+            provider: "openai".to_owned(),
+            model: "gpt".to_owned(),
+            instructions: "Judge tone".to_owned(),
+            ..ScorerForm::new()
+        };
+        assert_eq!(form.payload().description.as_deref(), Some(""));
     }
 
     #[test]

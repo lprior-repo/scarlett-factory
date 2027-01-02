@@ -68,6 +68,9 @@ async fn mounted_tool_provider_usage_lists_only_resolved_agent_pins_in_requested
     .execute(&storage.pool)
     .await
     .expect("seed owned provider connection");
+    crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(&storage.pool)
+        .await
+        .expect("scope seeded rows");
     sqlx::query(
         r#"INSERT INTO scarlett_agents
            (id, status, "activeVersionId", "authorId", "createdAt", "updatedAt") VALUES

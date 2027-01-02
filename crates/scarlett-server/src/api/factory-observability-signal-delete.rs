@@ -3,7 +3,6 @@ use serde_json::{Value, json};
 use sqlx::{Connection as _, PgPool};
 
 use super::factory_js_text::json_type as received;
-use super::factory_scarlett_api_observability::DOMAIN_UNAVAILABLE;
 use super::observability_scope::ObservabilityScope;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,7 +32,8 @@ const DELETE_SQL: &str = "DELETE FROM public.scarlett_observability_events
      WHERE kind = $2
        AND id = ANY($1::text[])
        AND ($3::text IS NULL OR payload->>'organizationId' = $3)
-       AND ($4::text IS NULL OR payload->>'resourceId' = $4)";
+       AND ($4::text IS NULL OR payload->>'resourceId' = $4)
+       AND COALESCE(payload->>'userId', 'local') = $5";
 const SET_DEADLINE: &str = "SET LOCAL statement_timeout = '4s'";
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -152,6 +152,7 @@ async fn delete(
         .bind(kind.name())
         .bind(args.organization_id.as_deref())
         .bind(args.resource_id.as_deref())
+        .bind(scope.user_id())
         .execute(&mut *transaction)
         .await
         .map_err(|error| error.to_string())?;
@@ -164,18 +165,12 @@ async fn delete(
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    scope: Option<&ObservabilityScope>,
+    scope: &ObservabilityScope,
     kind: Kind,
 ) -> Result<(StatusCode, Value), String> {
     let args = match validate(body, kind) {
         Ok(args) => args,
         Err(response) => return Ok(response),
-    };
-    let Some(scope) = scope else {
-        return Ok((
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": DOMAIN_UNAVAILABLE}),
-        ));
     };
     if args.ids.is_empty() {
         return Ok((StatusCode::OK, json!({"success": true})));

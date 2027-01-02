@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::task::JoinHandle;
 
-use super::{fixture, score_body, send};
+use super::{LOCAL_PROJECT_ID, OTHER_PROJECT_ID, fixture, score_body, send, send_for_project};
 use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
 use crate::units::factory_scarlett_api_stored_resources::test_support::PROJECT;
 use crate::units::factory_stored_judge_runtime::StoredJudgeConfig;
@@ -203,12 +203,18 @@ async fn seed(pool: &PgPool, active_version: &str) -> Result<(), sqlx::Error> {
     sqlx::query(r#"INSERT INTO scarlett_scorer_definitions (id, status, "activeVersionId", "authorId", "organizationId", "projectId", "createdAt", "updatedAt") VALUES
         ('judge-mismatched-version', 'published', $1, 'local', 'local', $2, now(), now()),
         ('judge-draft', 'draft', 'ver-draft', 'local', 'local', $2, now(), now()),
+        ('judge-invalid-type', 'published', 'ver-invalid-type', 'local', 'local', $2, now(), now()),
+        ('judge-empty-instructions', 'published', 'ver-empty-instructions', 'local', 'local', $2, now(), now()),
+        ('judge-missing-model', 'published', 'ver-missing-model', 'local', 'local', $2, now(), now()),
         ('judge-foreign', 'published', 'ver-foreign', 'local', 'other-org', $2, now(), now()),
         ('judge-project', 'published', 'ver-project', 'local', 'local', 'other-project', now(), now())"#)
         .bind(active_version).bind(PROJECT).execute(pool).await?;
     sqlx::query(r#"INSERT INTO scarlett_scorer_definition_versions (id, "scorerDefinitionId", "versionNumber", name, type, model, instructions, "createdAt") VALUES
         ('ver-unpublished-edit', 'judge-live', 2, $1, 'llm-judge', $2, 'Do not use this edit.', now()),
         ('ver-draft', 'judge-draft', 1, 'Draft judge', 'llm-judge', $2, $3, now()),
+        ('ver-invalid-type', 'judge-invalid-type', 1, 'Invalid type', 'code', $2, $3, now()),
+        ('ver-empty-instructions', 'judge-empty-instructions', 1, 'Empty instructions', 'llm-judge', $2, '', now()),
+        ('ver-missing-model', 'judge-missing-model', 1, 'Missing model', 'llm-judge', NULL, $3, now()),
         ('ver-foreign', 'judge-foreign', 1, 'Foreign judge', 'llm-judge', $2, $3, now()),
         ('ver-project', 'judge-project', 1, 'Project judge', 'llm-judge', $2, $3, now())"#)
         .bind(JUDGE_NAME).bind(json!({"provider":"openai", "name":JUDGE_MODEL})).bind(INSTRUCTIONS)
@@ -243,7 +249,22 @@ fn request(run: &str, judge: Value) -> Value {
 }
 
 async fn read_run(router: &Router, run: &str) -> Result<Value, Box<dyn Error>> {
-    let (status, body) = send(router, Method::GET, &format!("/api/scores/run/{run}"), None).await?;
+    read_run_for_project(router, LOCAL_PROJECT_ID, run).await
+}
+
+async fn read_run_for_project(
+    router: &Router,
+    project_id: &str,
+    run: &str,
+) -> Result<Value, Box<dyn Error>> {
+    let (status, body) = send_for_project(
+        router,
+        Method::GET,
+        &format!("/api/scores/run/{run}"),
+        None,
+        project_id,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["scores"].is_array(), "{body}");
     Ok(body["scores"].clone())
@@ -335,12 +356,12 @@ async fn mounted_generate_scores_only_the_completed_run_and_reads_the_durable_ro
         score["metadata"]["judgeUsage"],
         json!({"prompt_tokens":21,"completion_tokens":11,"total_tokens":32})
     );
-    let owner: String =
-        sqlx::query_scalar(r#"SELECT "userId" FROM scarlett_scorers WHERE id = $1"#)
+    let owner: (String, Option<String>) =
+        sqlx::query_as(r#"SELECT "userId", "projectId" FROM scarlett_scorers WHERE id = $1"#)
             .bind(score["id"].as_str().ok_or("missing score ID")?)
             .fetch_one(&pool)
             .await?;
-    assert_eq!(owner, "local");
+    assert_eq!(owner, ("local".to_owned(), Some(PROJECT.to_owned())));
 
     let (status, _) = send(&on, Method::POST, GENERATE, Some(post)).await?;
     assert_eq!(
@@ -391,16 +412,49 @@ async fn assert_skips(on: &Router, off: &Router, model: &Loopback) -> Result<(),
     assert!(body.get("scoringData").is_none());
     assert_eq!(read_run(on, "agent-failed").await?, json!([]));
     assert_eq!(model.judge_calls(), 1);
-    for (path, expected) in [
-        ("/api/scores/scorers/judge-live", Value::Null),
-        ("/api/scores/scorers", json!({})),
+    let (status, live) = send(on, Method::GET, "/api/scores/scorers/judge-live", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(live["source"], "stored");
+    assert_eq!(live["isRegistered"], true);
+    assert_eq!(live["scorer"]["config"]["id"], JUDGE);
+    assert_eq!(live["scorer"]["config"]["name"], JUDGE_NAME);
+    assert_eq!(live["scorer"]["config"]["type"], "agent");
+    assert_eq!(
+        live["scorer"]["config"]["description"],
+        format!("Custom LLM judge scorer: {JUDGE_NAME}")
+    );
+    assert_eq!(live["agentIds"], json!([]));
+    assert_eq!(live["agentNames"], json!([]));
+    assert_eq!(live["workflowIds"], json!([]));
+    assert_eq!(
+        live["scorer"]["config"]["judge"],
+        json!({
+            "model":format!("openai/{JUDGE_MODEL}"),
+            "instructions":INSTRUCTIONS,
+        })
+    );
+    let (status, registry) = send(on, Method::GET, "/api/scores/scorers", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    let stored = registry
+        .as_object()
+        .ok_or("registry is not an object")?
+        .values()
+        .filter(|entry| entry["source"] == "stored")
+        .collect::<Vec<_>>();
+    assert_eq!(stored.len(), 3, "{registry}");
+    for id in [JUDGE, "judge-draft", "judge-retired"] {
+        assert_eq!(registry[id]["source"], "stored", "{registry}");
+        assert_eq!(registry[id]["isRegistered"], true, "{registry}");
+    }
+    for id in [
+        "judge-foreign",
+        "judge-project",
+        "judge-mismatched-version",
+        "judge-invalid-type",
+        "judge-empty-instructions",
+        "judge-missing-model",
     ] {
-        let (status, body) = send(on, Method::GET, path, None).await?;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            body, expected,
-            "generate-only support is not registry membership"
-        );
+        assert!(registry.get(id).is_none(), "{registry}");
     }
     Ok(())
 }
@@ -509,6 +563,57 @@ async fn assert_lock_timeout(
     );
     lock.rollback().await?;
     assert_eq!(read_run(on, run).await?, json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_generate_scopes_judge_cache_and_scores_by_project() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    publish_judge(&router, &pool).await?;
+    let model = Loopback::start().await?;
+    let off = model.generation_only(router);
+    let on = off.clone().layer(Extension(StoredJudgeConfig::gateway(
+        &model.base,
+        "fixture-judge-key",
+    )?));
+
+    let mut keys = Vec::new();
+    for (project_id, run) in [
+        (LOCAL_PROJECT_ID, "project-scope-local"),
+        (OTHER_PROJECT_ID, "project-scope-other"),
+    ] {
+        let (status, body) = send_for_project(
+            &on,
+            Method::POST,
+            GENERATE,
+            Some(request(run, live_override())),
+            project_id,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["text"], ANSWER);
+        let rows = read_run_for_project(&on, project_id, run).await?;
+        assert_eq!(rows.as_array().map(Vec::len), Some(1), "{rows}");
+        assert_eq!(rows[0]["projectId"], project_id);
+        keys.push(rows[0]["id"].as_str().ok_or("missing score ID")?.to_owned());
+    }
+    assert_eq!(model.judge_calls(), 2);
+    let requests = model.capture.lock().unwrap();
+    assert_ne!(
+        requests.judge[0]["prompt_cache_key"], requests.judge[1]["prompt_cache_key"],
+        "an identical judge prompt in another project must not share the gateway cache key"
+    );
+    assert_ne!(keys[0], keys[1]);
+    drop(requests);
+    for (key, project_id) in keys.iter().zip([LOCAL_PROJECT_ID, OTHER_PROJECT_ID]) {
+        let stored_project: Option<String> =
+            sqlx::query_scalar(r#"SELECT "projectId" FROM scarlett_scorers WHERE id = $1"#)
+                .bind(key)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(stored_project.as_deref(), Some(project_id));
+    }
     Ok(())
 }
 

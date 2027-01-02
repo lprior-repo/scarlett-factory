@@ -280,6 +280,7 @@ async fn seed_network_root(pool: &sqlx::PgPool, agents: Value) -> TestResult {
     crate::boot::initialize(pool)
         .await
         .map_err(std::io::Error::other)?;
+    crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(pool).await?;
     sqlx::query("INSERT INTO scarlett_agents (id,status,\"activeVersionId\",\"authorId\",visibility,\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,'local','private',now(),now())")
         .bind(STORED_ROOT)
         .bind(format!("{STORED_ROOT}-v1"))
@@ -732,7 +733,8 @@ async fn seed_suspended_network_approval(pool: &sqlx::PgPool, run_id: &str) -> T
     seed_network_root(pool, json!({})).await?;
     let call = json!({"toolCallId":"mounted-approval-call","toolName":"list-available-workflows","args":{},"requiresApproval":true});
     let decision = json!({"primitiveId":"catalog","primitiveType":"tool","prompt":"{}","selectionReason":"list workflows"});
-    let input = json!({"runId":run_id,"model":"gpt-4o-mini","memory":{"thread":run_id,"resource":"local"}});
+    let input =
+        json!({"runId":run_id,"model":"gpt-4o-mini","memory":{"thread":run_id,"resource":"local"}});
     sqlx::query(
         r#"INSERT INTO public.scarlett_workflow_snapshot
            (workflow_name,run_id,"resourceId",snapshot,"createdAt","updatedAt","updatedAtZ")
@@ -742,7 +744,7 @@ async fn seed_suspended_network_approval(pool: &sqlx::PgPool, run_id: &str) -> T
     .bind(sqlx::types::Json(json!({
         "owner":"local","agentId":STORED_ROOT,"runId":run_id,"input":input,"stream":true,
         "round":1,"wire":null,"response":null,"calls":[call],"text":"","positions":[],
-        "protected":[],"status":"suspended","claim":null,
+        "protected":[],"status":"suspended","claim":null,"orgId":"local","projectId":uuid::Uuid::nil().to_string(),
         "network":{"decision":decision,"results":[],"tool":"list-available-workflows"}
     })))
     .execute(pool)
@@ -755,10 +757,44 @@ async fn seed_suspended_network_approval(pool: &sqlx::PgPool, run_id: &str) -> T
     .bind(run_id)
     .bind(sqlx::types::Json(json!({
         "agentId":STORED_ROOT,"owner":"local","status":"suspended","threadId":run_id,
-        "resourceId":"local","count":0,"bytes":0,"epoch":0
+        "resourceId":"local","count":0,"bytes":0,"epoch":0,
+        "orgId":"local","projectId":uuid::Uuid::nil().to_string()
     })))
     .execute(pool)
     .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreign_project_cannot_claim_or_change_network_approval() -> TestResult {
+    let fx = fixture().await?;
+    let run_id = "network-foreign-project-approval";
+    seed_suspended_network_approval(&fx.pool, run_id).await?;
+    let input = approval_input(run_id);
+    let foreign =
+        scarlett_runtime::pg::memory_api::MemoryScope::new("local", uuid::Uuid::from_u128(2));
+    let result = crate::units::factory_scarlett_api_agent_generate::approval::claim(
+        &fx.pool,
+        "local",
+        STORED_ROOT,
+        &input,
+        true,
+        &foreign,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(crate::units::factory_scarlett_api_agent_generate::approval::ClaimError::Missing)
+    ));
+    let saved: Value = sqlx::query_scalar(
+        "SELECT snapshot FROM public.scarlett_workflow_snapshot WHERE workflow_name='native-agent-generate-approval' AND run_id=$1",
+    )
+    .bind(run_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(saved["status"], json!("suspended"));
+    assert_eq!(saved["claim"], Value::Null);
+    assert_eq!(saved["calls"][0]["approved"], Value::Null);
     Ok(())
 }
 
@@ -809,8 +845,16 @@ async fn concurrent_network_approvals_dispatch_the_tool_exactly_once() -> TestRe
     );
     let (first, second) = (first?, second?);
     server.abort();
-    assert_eq!([first.0, second.0].into_iter().filter(|status| status.is_success()).count(), 1,
-        "first={} second={}", String::from_utf8_lossy(&first.2), String::from_utf8_lossy(&second.2));
+    assert_eq!(
+        [first.0, second.0]
+            .into_iter()
+            .filter(|status| status.is_success())
+            .count(),
+        1,
+        "first={} second={}",
+        String::from_utf8_lossy(&first.2),
+        String::from_utf8_lossy(&second.2)
+    );
     let execution_starts: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM public.scarlett_workflow_run_entries
            WHERE workflow_name='native-agent-stream' AND run_id=$1 AND kind='agent-event'
@@ -838,8 +882,14 @@ async fn takeover_fences_stale_claim_and_journal_epoch() -> TestResult {
     let run_id = "network-stale-holder";
     seed_suspended_network_approval(&fx.pool, run_id).await?;
     let input = approval_input(run_id);
+    let tenant = scarlett_runtime::pg::memory_api::MemoryScope::new("local", uuid::Uuid::nil());
     let stale = crate::units::factory_scarlett_api_agent_generate::approval::claim(
-        &fx.pool, "local", STORED_ROOT, &input, true,
+        &fx.pool,
+        "local",
+        STORED_ROOT,
+        &input,
+        true,
+        &tenant,
     )
     .await
     .map_err(|error| format!("initial claim: {error}"))?;
@@ -851,6 +901,7 @@ async fn takeover_fences_stale_claim_and_journal_epoch() -> TestResult {
         run_id,
         "local",
         Some(("local", run_id)),
+        &tenant,
         &HeaderMap::new(),
     )
     .await
@@ -864,7 +915,12 @@ async fn takeover_fences_stale_claim_and_journal_epoch() -> TestResult {
     .execute(&fx.pool)
     .await?;
     let current = crate::units::factory_scarlett_api_agent_generate::approval::claim(
-        &fx.pool, "local", STORED_ROOT, &input, true,
+        &fx.pool,
+        "local",
+        STORED_ROOT,
+        &input,
+        true,
+        &tenant,
     )
     .await
     .map_err(|error| format!("takeover claim: {error}"))?;
@@ -877,19 +933,28 @@ async fn takeover_fences_stale_claim_and_journal_epoch() -> TestResult {
         run_id,
         "local",
         Some(("local", run_id)),
+        &tenant,
         &HeaderMap::new(),
     )
     .await
     .map_err(|_| "open current journal")?;
     assert!(
         crate::units::factory_scarlett_api_agent_generate::approval::mark_execution_started(
-            &fx.pool, run_id, &stale_claim,
+            &fx.pool,
+            run_id,
+            &stale_claim,
+            &tenant,
         )
         .await
         .is_err()
     );
     let mut stale_chunk = String::from("data: {\"type\":\"stale\"}\n\n");
-    assert!(stale_journal.append(&mut stale_chunk, "running").await.is_err());
+    assert!(
+        stale_journal
+            .append(&mut stale_chunk, "running")
+            .await
+            .is_err()
+    );
     let stale_events: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM public.scarlett_workflow_run_entries WHERE workflow_name='native-agent-stream' AND run_id=$1",
     )
@@ -897,13 +962,19 @@ async fn takeover_fences_stale_claim_and_journal_epoch() -> TestResult {
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(stale_events, 0);
-    let execution_claim = crate::units::factory_scarlett_api_agent_generate::approval::mark_execution_started(
-        &fx.pool, run_id, &current_claim,
-    )
-    .await?;
+    let execution_claim =
+        crate::units::factory_scarlett_api_agent_generate::approval::mark_execution_started(
+            &fx.pool,
+            run_id,
+            &current_claim,
+            &tenant,
+        )
+        .await?;
     assert_ne!(execution_claim, current_claim);
     let mut current_chunk = String::from("data: {\"type\":\"current\"}\n\n");
-    current_journal.append(&mut current_chunk, "running").await?;
+    current_journal
+        .append(&mut current_chunk, "running")
+        .await?;
     Ok(())
 }
 
@@ -913,18 +984,24 @@ async fn concurrent_execution_claims_allow_only_one_holder() -> TestResult {
     let run_id = "network-concurrent-execution-claims";
     seed_suspended_network_approval(&fx.pool, run_id).await?;
     let input = approval_input(run_id);
+    let tenant = scarlett_runtime::pg::memory_api::MemoryScope::new("local", uuid::Uuid::nil());
     let state = crate::units::factory_scarlett_api_agent_generate::approval::claim(
-        &fx.pool, "local", STORED_ROOT, &input, true,
+        &fx.pool,
+        "local",
+        STORED_ROOT,
+        &input,
+        true,
+        &tenant,
     )
     .await
     .map_err(|error| format!("initial claim: {error}"))?;
     let claim = state.claim.ok_or("missing initial claim")?;
     let (first, second) = tokio::join!(
         crate::units::factory_scarlett_api_agent_generate::approval::mark_execution_started(
-            &fx.pool, run_id, &claim,
+            &fx.pool, run_id, &claim, &tenant,
         ),
         crate::units::factory_scarlett_api_agent_generate::approval::mark_execution_started(
-            &fx.pool, run_id, &claim,
+            &fx.pool, run_id, &claim, &tenant,
         )
     );
     let outcomes = [first, second];

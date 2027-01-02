@@ -1,4 +1,3 @@
-use super::STABLE_UUID;
 use super::completion::provider_headers;
 use super::openai_diagnostic as diagnostic;
 use super::request::{Turn, stored_message};
@@ -22,6 +21,7 @@ pub(super) fn generate_body(
     let item_id = item_id.unwrap_or_default();
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let message_id = uuid::Uuid::new_v4().to_string();
     let usage = usage(provider_response);
     let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"openai"});
     let provider_meta = json!({"openai":{"responseId":response_id}});
@@ -43,8 +43,8 @@ pub(super) fn generate_body(
         "headers":provider_headers(response_headers),
         "body":provider_response,
         "messages":[{"role":"assistant","content":ai_parts}],
-        "uiMessages":[{"id":STABLE_UUID,"role":"assistant","metadata":{"modelId":model_id,"provider":"openai","createdAt":timestamp},"parts":ui_parts}],
-        "dbMessages":[{"id":STABLE_UUID,"role":"assistant","content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"openai"}},"createdAt":created_at}]
+        "uiMessages":[{"id":message_id,"role":"assistant","metadata":{"modelId":model_id,"provider":"openai","createdAt":timestamp},"parts":ui_parts}],
+        "dbMessages":[{"id":message_id,"role":"assistant","content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"openai"}},"createdAt":created_at}]
     });
     let step = json!({
         "stepType":"initial",
@@ -63,7 +63,7 @@ pub(super) fn generate_body(
         messages.pop();
     }
     messages.push(json!({
-        "id":STABLE_UUID,
+        "id":message_id,
         "role":"assistant",
         "createdAt":timestamp,
         "content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"openai"}}
@@ -134,7 +134,7 @@ fn stream_step(
     metadata["headers"] = ctx.provider_headers.clone();
     metadata["modelMetadata"] = model_metadata;
     json!({
-        "messageId":STABLE_UUID,
+        "messageId":ctx.message_id,
         "stepResult":step_result,
         "metadata":metadata,
         "output":output,

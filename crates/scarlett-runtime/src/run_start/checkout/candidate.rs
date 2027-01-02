@@ -62,12 +62,24 @@ fn wildcard_match<P, T>(
     matches: impl Fn(&P, &T) -> bool,
 ) -> bool {
     let mut row = vec![false; input.len() + 1];
-    row[0] = true;
+    let Some(first) = row.first_mut() else {
+        return false;
+    };
+    *first = true;
     for token in pattern {
         let wildcard = star(token);
-        let mut previous = row[0];
-        row[0] &= wildcard;
-        let mut left = row[0];
+        let mut previous = match row.first() {
+            Some(first) => *first,
+            None => return false,
+        };
+        match row.first_mut() {
+            Some(first) => *first &= wildcard,
+            None => return false,
+        }
+        let mut left = match row.first() {
+            Some(first) => *first,
+            None => return false,
+        };
         for (cell, item) in row.iter_mut().skip(1).zip(input) {
             let next = if wildcard {
                 *cell || left
@@ -145,10 +157,16 @@ impl FixedPaths {
                 fixed.package_roots.insert(parent(path).to_lowercase());
             }
             if attributes.starts_with("120000 ") {
-                let target = root.join(path).canonicalize().ok();
-                let Some((target, real)) =
-                    target.and_then(|target| Some((relative(&root, &target)?, target)))
-                else {
+                let real = match root.join(path).canonicalize() {
+                    Ok(real) => real,
+                    Err(_) => {
+                        return Err(format!(
+                            "the link {} on the trusted branch leads nowhere or out of the repository, so no candidate can be approved until the operator fixes it",
+                            shown(path)
+                        ));
+                    }
+                };
+                let Some(target) = relative(&root, &real) else {
                     return Err(format!(
                         "the link {} on the trusted branch leads nowhere or out of the repository, so no candidate can be approved until the operator fixes it",
                         shown(path)
@@ -169,7 +187,7 @@ impl FixedPaths {
     /// are protected when they are fixed, part of a test, or in a build-time
     /// package.
     fn follow_links(&mut self, build_time: impl Fn(&str) -> bool) {
-        loop {
+        for _ in 0..=self.links.len() {
             let known = self.files.len() + self.directories.len();
             for link in self.links.clone() {
                 let path = link.path.to_lowercase();
@@ -268,6 +286,72 @@ struct Dependency {
     normal: bool,
 }
 
+fn cargo_metadata_command(
+    root: &Path,
+    home: &Path,
+    toolchain: &Path,
+    mounts: Vec<OsString>,
+) -> Command {
+    let mut command = Command::new("/usr/bin/timeout");
+    command
+        .args(["--kill-after=5s", "60s", "/usr/bin/bwrap"])
+        .args(["--unshare-all", "--die-with-parent", "--clearenv"])
+        .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
+        .args(["--ro-bind", "/usr", "/usr"])
+        .args(
+            merged_usr_symlinks()
+                .into_iter()
+                .flat_map(|(target, link)| ["--symlink".into(), target, link]),
+        )
+        .args(mounts)
+        .arg("--ro-bind")
+        .arg(toolchain)
+        .arg("/toolchain")
+        .arg("--bind")
+        .arg(home)
+        .arg("/cargo")
+        .arg("--ro-bind")
+        .arg(root)
+        .args([WORKSPACE, "--chdir", WORKSPACE])
+        .args(["--setenv", "PATH", "/toolchain/bin:/usr/bin"])
+        .args(["--setenv", "HOME", "/cargo"])
+        .args(["--setenv", "CARGO_HOME", "/cargo"])
+        .args(["--setenv", "RUSTC", "/toolchain/bin/rustc"])
+        .args(["--setenv", "RUSTC_WRAPPER", ""])
+        .args(["--setenv", "RUSTC_WORKSPACE_WRAPPER", ""])
+        .args([
+            "--",
+            "/toolchain/bin/cargo",
+            "metadata",
+            "--offline",
+            "--locked",
+        ])
+        .args(["--all-features", "--format-version", "1"])
+        .env_clear()
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    command
+}
+
+fn vendor_mounts(root: &Path, home: &Path) -> Result<Vec<OsString>, String> {
+    let mut mounts = Vec::new();
+    if let Some(vendor) =
+        std::env::var_os("SCARLETT_CARGO_VENDOR").filter(|value| !value.is_empty())
+    {
+        fs::write(
+            home.join("config.toml"),
+            LockedSources::parse(&match fs::read_to_string(root.join("Cargo.lock")) {
+                Ok(lock) => lock,
+                Err(_) => String::new(),
+            })
+            .cargo_config("/vendor"),
+        )
+        .map_err(|_| "could not configure vendored dependencies")?;
+        mounts.extend(["--ro-bind".into(), vendor, "/vendor".into()]);
+    }
+    Ok(mounts)
+}
+
 impl TrustedBuild {
     /// Asks Cargo about the trusted checkout. Cargo sees what a sandboxed build
     /// sees and nothing else, so no configuration of the user reaches it.
@@ -288,63 +372,13 @@ impl TrustedBuild {
         if cancel.cancelled() {
             return Err("Reading trusted packages was cancelled".into());
         }
-        let mut mounts: Vec<OsString> = Vec::new();
-        if let Some(vendor) =
-            std::env::var_os("SCARLETT_CARGO_VENDOR").filter(|value| !value.is_empty())
-        {
-            fs::write(
-                home.path().join("config.toml"),
-                LockedSources::parse(
-                    &fs::read_to_string(root.join("Cargo.lock")).unwrap_or_default(),
-                )
-                .cargo_config("/vendor"),
-            )
-            .map_err(|_| "could not configure vendored dependencies")?;
-            mounts.extend(["--ro-bind".into(), vendor, "/vendor".into()]);
-        }
+        let mounts = vendor_mounts(&root, home.path())?;
         let toolchain = Toolchain {
             cargo: cargo.to_owned(),
             rustc: rustc.to_owned(),
         };
         let toolchain = toolchain_root(&toolchain).map_err(|error| error.to_string())?;
-        let mut command = Command::new("/usr/bin/timeout");
-        command
-            .args(["--kill-after=5s", "60s", "/usr/bin/bwrap"])
-            .args(["--unshare-all", "--die-with-parent", "--clearenv"])
-            .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
-            .args(["--ro-bind", "/usr", "/usr"])
-            .args(
-                merged_usr_symlinks()
-                    .into_iter()
-                    .flat_map(|(target, link)| ["--symlink".into(), target, link]),
-            )
-            .args(mounts)
-            .arg("--ro-bind")
-            .arg(toolchain)
-            .arg("/toolchain")
-            .arg("--bind")
-            .arg(home.path())
-            .arg("/cargo")
-            .arg("--ro-bind")
-            .arg(&root)
-            .args([WORKSPACE, "--chdir", WORKSPACE])
-            .args(["--setenv", "PATH", "/toolchain/bin:/usr/bin"])
-            .args(["--setenv", "HOME", "/cargo"])
-            .args(["--setenv", "CARGO_HOME", "/cargo"])
-            .args(["--setenv", "RUSTC", "/toolchain/bin/rustc"])
-            .args(["--setenv", "RUSTC_WRAPPER", ""])
-            .args(["--setenv", "RUSTC_WORKSPACE_WRAPPER", ""])
-            .args([
-                "--",
-                "/toolchain/bin/cargo",
-                "metadata",
-                "--offline",
-                "--locked",
-            ])
-            .args(["--all-features", "--format-version", "1"])
-            .env_clear()
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
+        let mut command = cargo_metadata_command(&root, home.path(), toolchain, mounts);
         let output = tokio::select! {
             biased;
             _ = cancel.wait() => return Err("Reading trusted packages was cancelled".into()),
@@ -367,20 +401,22 @@ impl TrustedBuild {
 
     fn parse(root: &Path, mut fixed: FixedPaths, metadata: &Value) -> Result<Self, String> {
         const UNKNOWN: &str = "Cargo described the trusted packages in an unknown format";
-        let list = |value: &Value| value.as_array().cloned().ok_or(UNKNOWN);
-        let text = |value: &Value| value.as_str().map(str::to_owned).ok_or(UNKNOWN);
-        let members = list(&metadata["workspace_members"])?;
+        let text = |value: &Value| match value.as_str() {
+            Some(value) => Ok(value.to_owned()),
+            None => Err(UNKNOWN),
+        };
+        let members = metadata_list(json_field(metadata, "workspace_members"))?;
         let mut packages = BTreeMap::new();
-        for package in list(&metadata["packages"])? {
-            let id = text(&package["id"])?;
-            let manifest = text(&package["manifest_path"])?;
+        for package in metadata_list(json_field(metadata, "packages"))? {
+            let id = text(json_field(package, "id"))?;
+            let manifest = text(json_field(package, "manifest_path"))?;
             let location = Path::new(&manifest).parent().ok_or(UNKNOWN)?;
             let directory = real_path(root, location)?;
             let mut macros = false;
             let mut elsewhere = Vec::new();
-            for target in list(&package["targets"])? {
-                let source = text(&target["src_path"])?;
-                let kinds = list(&target["kind"])?;
+            for target in metadata_list(json_field(package, "targets"))? {
+                let source = text(json_field(target, "src_path"))?;
+                let kinds = metadata_list(json_field(target, "kind"))?;
                 macros |= kinds.iter().any(|kind| kind == "proc-macro");
                 let Some(source) = real_path(root, Path::new(&source))? else {
                     continue;
@@ -395,11 +431,12 @@ impl TrustedBuild {
                     elsewhere.push(parent(&source).to_lowercase());
                 }
             }
+            let member = members.iter().any(|member| member.as_str() == Some(&id));
             packages.insert(
-                id.clone(),
+                id,
                 Package {
-                    name: text(&package["name"])?,
-                    member: members.iter().any(|member| member.as_str() == Some(&id)),
+                    name: text(json_field(package, "name"))?,
+                    member,
                     directory,
                     macros,
                     elsewhere,
@@ -407,17 +444,17 @@ impl TrustedBuild {
             );
         }
         let mut dependencies = BTreeMap::new();
-        for node in list(&metadata["resolve"]["nodes"])? {
+        for node in metadata_list(json_field(json_field(metadata, "resolve"), "nodes"))? {
             let mut edges = Vec::new();
-            for dependency in list(&node["deps"])? {
-                let kinds = list(&dependency["dep_kinds"])?;
+            for dependency in metadata_list(json_field(node, "deps"))? {
+                let kinds = metadata_list(json_field(dependency, "dep_kinds"))?;
                 edges.push(Dependency {
-                    package: text(&dependency["pkg"])?,
-                    build: kinds.iter().any(|kind| kind["kind"] == "build"),
-                    normal: kinds.iter().any(|kind| kind["kind"].is_null()),
+                    package: text(json_field(dependency, "pkg"))?,
+                    build: kinds.iter().any(|kind| json_field(kind, "kind") == "build"),
+                    normal: kinds.iter().any(|kind| json_field(kind, "kind").is_null()),
                 });
             }
-            dependencies.insert(text(&node["id"])?, edges);
+            dependencies.insert(text(json_field(node, "id"))?, edges);
         }
         fixed.follow_links(|_| false);
         Ok(Self {
@@ -566,6 +603,20 @@ impl EditRules {
     }
 }
 
+fn metadata_list(value: &Value) -> Result<&[Value], &'static str> {
+    match value.as_array() {
+        Some(value) => Ok(value),
+        None => Err("Cargo described the trusted packages in an unknown format"),
+    }
+}
+
+fn json_field<'a>(value: &'a Value, name: &str) -> &'a Value {
+    match value.get(name) {
+        Some(value) => value,
+        None => &Value::Null,
+    }
+}
+
 fn never_allowed(path: &str, reason: &str) -> String {
     format!(
         "{} {reason}, so no verifier policy can allow a candidate to change it. The operator has to change it on the trusted branch",
@@ -626,7 +677,10 @@ fn canonical(checkout: &Path) -> Result<PathBuf, String> {
 
 /// The repository path of a resolved `path`, or `None` outside of it.
 fn relative(root: &Path, path: &Path) -> Option<String> {
-    path.strip_prefix(root).ok()?.to_str().map(str::to_owned)
+    match path.strip_prefix(root) {
+        Ok(path) => path.to_str().map(str::to_owned),
+        Err(_) => None,
+    }
 }
 
 /// Follows every link in a path that Cargo reported. `None` means outside the
@@ -637,17 +691,23 @@ fn real_path(root: &Path, reported: &Path) -> Result<Option<String>, String> {
         return Ok(None);
     };
     let path = root.join(path);
-    path.canonicalize()
+    let path = match path
+        .canonicalize()
         .or_else(|error| match (path.parent(), path.file_name()) {
             (Some(parent), Some(name)) => Ok(parent.canonicalize()?.join(name)),
             _ => Err(error),
-        })
-        .ok()
-        .and_then(|path| relative(root, &path))
-        .map(Some)
-        .ok_or_else(|| {
-            "a trusted manifest names a path that leads out of the repository".to_owned()
-        })
+        }) {
+        Ok(path) => path,
+        Err(_) => {
+            return Err(
+                "a trusted manifest names a path that leads out of the repository".to_owned(),
+            );
+        }
+    };
+    match relative(root, &path) {
+        Some(path) => Ok(Some(path)),
+        None => Err("a trusted manifest names a path that leads out of the repository".to_owned()),
+    }
 }
 
 /// Every directory above `path`, deepest first, ending with the root `""`.

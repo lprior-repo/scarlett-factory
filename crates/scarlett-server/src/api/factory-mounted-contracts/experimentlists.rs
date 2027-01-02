@@ -1,11 +1,66 @@
 use super::*;
+use axum::{
+    body::{Body, to_bytes},
+    http::{Request, header},
+};
+use tower::ServiceExt as _;
 
-async fn seed_dataset(pool: &sqlx::PgPool, id: &str) -> TestResult {
+const PROJECT_ID: &str = "b2100000-0000-4000-8000-000000000041";
+const FOREIGN_PROJECT_ID: &str = "b2100000-0000-4000-8000-000000000042";
+
+async fn send(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", PROJECT_ID);
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(serde_json::to_vec(&value)?)
+        }
+        None => Body::empty(),
+    };
+    let response = router.clone().oneshot(builder.body(body)?).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    Ok((status, body))
+}
+
+async fn seed_projects(pool: &sqlx::PgPool) -> TestResult {
+    for (id, name) in [
+        (PROJECT_ID, "Mounted experiment lists"),
+        (FOREIGN_PROJECT_ID, "Mounted experiment lists foreign"),
+    ] {
+        sqlx::query(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', $2, now(), now())",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn seed_dataset(pool: &sqlx::PgPool, id: &str, project_id: &str) -> TestResult {
     sqlx::query(
-        "INSERT INTO scarlett_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES($1,$2,0,now(),now())",
+        "INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES($1,$2,0,'local',$3,now(),now())",
     )
     .bind(id)
     .bind(format!("{id} dataset"))
+    .bind(project_id)
     .execute(pool)
     .await?;
     Ok(())
@@ -20,7 +75,7 @@ async fn seed_experiment(
     created_at: &str,
 ) -> TestResult {
     sqlx::query(
-        "INSERT INTO scarlett_experiments(id,name,description,metadata,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES($1,$2,$3,$4::jsonb,'completed',3,2,1,0,$5,0,'org-test',$6,$7::timestamp,now())",
+        "INSERT INTO scarlett_experiments(id,name,description,metadata,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES($1,$2,$3,$4::jsonb,'completed',3,2,1,0,$5,0,'local',$6,$7::timestamp,now())",
     )
     .bind(id)
     .bind(name)
@@ -40,14 +95,16 @@ async fn seed_result(
     experiment_id: &str,
     item_id: &str,
     status: &str,
+    project_id: &str,
 ) -> TestResult {
     sqlx::query(
-        "INSERT INTO scarlett_experiment_results(id,\"experimentId\",\"itemId\",input,\"startedAt\",\"completedAt\",\"retryCount\",status,\"createdAt\") VALUES($1,$2,$3,'{}'::jsonb,now(),now(),0,$4,now())",
+        "INSERT INTO scarlett_experiment_results(id,\"experimentId\",\"itemId\",input,\"startedAt\",\"completedAt\",\"retryCount\",status,\"organizationId\",\"projectId\",\"createdAt\") VALUES($1,$2,$3,'{}'::jsonb,now(),now(),0,$4,'local',$5,now())",
     )
     .bind(id)
     .bind(experiment_id)
     .bind(item_id)
     .bind(status)
+    .bind(project_id)
     .execute(pool)
     .await?;
     Ok(())
@@ -59,15 +116,21 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
     crate::units::factory_scarlett_api_datasets::ensure_schema(&fx.pool)
         .await
         .map_err(|error| -> Box<dyn std::error::Error> { error })?;
+    seed_projects(&fx.pool).await?;
     let router = router_for(&fx).await?;
-    seed_dataset(&fx.pool, "dataset-experiments").await?;
-    seed_dataset(&fx.pool, "other-dataset-experiments").await?;
+    seed_dataset(&fx.pool, "dataset-experiments", PROJECT_ID).await?;
+    seed_dataset(
+        &fx.pool,
+        "other-dataset-experiments",
+        FOREIGN_PROJECT_ID,
+    )
+    .await?;
     seed_experiment(
         &fx.pool,
         "exp-delete",
         Some("dataset-experiments"),
         "Delete target",
-        Some("project-a"),
+        Some(PROJECT_ID),
         "2026-01-01 00:00:00",
     )
     .await?;
@@ -76,7 +139,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
         "exp-keep",
         Some("dataset-experiments"),
         "Keep target",
-        Some("project-a"),
+        Some(PROJECT_ID),
         "2026-01-02 00:00:00",
     )
     .await?;
@@ -85,7 +148,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
         "exp-other-dataset",
         Some("other-dataset-experiments"),
         "Other dataset target",
-        Some("project-b"),
+        Some(FOREIGN_PROJECT_ID),
         "2026-01-04 00:00:00",
     )
     .await?;
@@ -94,8 +157,8 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
         "exp-unattached",
         None,
         "Unattached target",
-        None,
-        "2026-01-04 00:00:00",
+        Some(PROJECT_ID),
+        "2026-01-03 00:00:00",
     )
     .await?;
     seed_result(
@@ -104,6 +167,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
         "exp-delete",
         "item-delete",
         "needs-review",
+        PROJECT_ID,
     )
     .await?;
     seed_result(
@@ -112,6 +176,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
         "exp-keep",
         "item-reviewed",
         "reviewed",
+        PROJECT_ID,
     )
     .await?;
     seed_result(
@@ -120,6 +185,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
         "exp-keep",
         "item-complete",
         "complete",
+        PROJECT_ID,
     )
     .await?;
 
@@ -167,7 +233,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(all_experiments["pagination"]["total"], json!(4));
+    assert_eq!(all_experiments["pagination"]["total"], json!(3));
     let all_rows = all_experiments["experiments"]
         .as_array()
         .ok_or("global experiment list must be an array")?;
@@ -175,15 +241,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
         .iter()
         .map(|entry| entry["id"].as_str().unwrap_or_default())
         .collect();
-    assert_eq!(
-        all_ids,
-        [
-            "exp-other-dataset",
-            "exp-unattached",
-            "exp-keep",
-            "exp-delete"
-        ]
-    );
+    assert_eq!(all_ids, ["exp-unattached", "exp-keep", "exp-delete"]);
     let (status, empty_global_page) = send(
         &router,
         Method::GET,
@@ -193,7 +251,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
     .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(empty_global_page["pagination"]["perPage"], json!(0));
-    assert_eq!(empty_global_page["pagination"]["total"], json!(4));
+    assert_eq!(empty_global_page["pagination"]["total"], json!(3));
     assert_eq!(empty_global_page["pagination"]["hasMore"], json!(true));
     assert_eq!(empty_global_page["experiments"], json!([]));
     let unattached = all_rows
@@ -210,7 +268,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(global_list["pagination"]["total"], json!(4));
+    assert_eq!(global_list["pagination"]["total"], json!(3));
     assert_eq!(global_list["pagination"]["perPage"], json!(2));
     assert_eq!(global_list["pagination"]["hasMore"], json!(true));
     let paged_ids: Vec<_> = global_list["experiments"]
@@ -219,7 +277,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
         .iter()
         .map(|entry| entry["id"].as_str().unwrap_or_default())
         .collect();
-    assert_eq!(paged_ids, ["exp-other-dataset", "exp-unattached"]);
+    assert_eq!(paged_ids, ["exp-unattached", "exp-keep"]);
     let (status, second_page) = send(
         &router,
         Method::GET,
@@ -228,7 +286,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(second_page["pagination"]["total"], json!(4));
+    assert_eq!(second_page["pagination"]["total"], json!(3));
     assert_eq!(second_page["pagination"]["hasMore"], json!(false));
     let second_ids: Vec<_> = second_page["experiments"]
         .as_array()
@@ -236,7 +294,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
         .iter()
         .map(|entry| entry["id"].as_str().unwrap_or_default())
         .collect();
-    assert_eq!(second_ids, ["exp-keep", "exp-delete"]);
+    assert_eq!(second_ids, ["exp-delete"]);
 
     let (status, detail) = send(&router, Method::GET, "/api/experiments/exp-delete", None).await?;
     assert_eq!(status, StatusCode::OK);
@@ -279,12 +337,12 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
     let (status, mismatch) = send(
         &router,
         Method::DELETE,
-        "/api/experiments/exp-delete?projectId=project-b",
+        &format!("/api/experiments/exp-delete?projectId={FOREIGN_PROJECT_ID}"),
         None,
     )
     .await?;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(mismatch["error"], json!("Experiment not found: exp-delete"));
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(mismatch, json!({"success":true}));
     let still_present: i64 =
         sqlx::query_scalar("SELECT count(*) FROM scarlett_experiments WHERE id='exp-delete'")
             .fetch_one(&fx.pool)
@@ -294,7 +352,7 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
     let (status, deleted) = send(
         &router,
         Method::DELETE,
-        "/api/experiments/exp-delete?organizationId=org-test&projectId=project-a",
+        &format!("/api/experiments/exp-delete?organizationId=local&projectId={PROJECT_ID}"),
         None,
     )
     .await?;

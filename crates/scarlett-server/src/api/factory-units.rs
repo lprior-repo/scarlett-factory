@@ -18,6 +18,8 @@ use scarlett_runtime::adapters::{
     skill_overrides_write as factory_skill_overrides_write,
     source_control_settings_write as factory_source_control_settings_write,
 };
+#[path = "factory-background-tasks.rs"]
+pub(crate) mod background_tasks;
 #[path = "fabro/definitions.rs"]
 pub mod fabro_definitions;
 #[cfg(test)]
@@ -225,6 +227,21 @@ mod factory_integration_readiness;
 use scarlett_core::domain::js_text as factory_js_text;
 #[path = "factory-browser.rs"]
 pub(crate) mod browser;
+#[path = "factory-agent-knowledge-context.rs"]
+mod factory_agent_knowledge_context;
+#[path = "factory-knowledge-binding.rs"]
+pub(in crate::units) mod factory_knowledge_binding;
+#[path = "factory-knowledge-tools"]
+pub(in crate::units) mod factory_knowledge_tools;
+#[cfg(test)]
+#[path = "factory-knowledge-tools-tests.rs"]
+mod factory_knowledge_tools_tests;
+#[cfg(test)]
+#[path = "factory-agent-knowledge-context-tests.rs"]
+mod factory_agent_knowledge_context_tests;
+#[cfg(test)]
+#[path = "factory-knowledge-binding-tests.rs"]
+mod factory_knowledge_binding_tests;
 #[path = "factory-agent-lifecycle-routes.rs"]
 mod factory_agent_lifecycle_routes;
 #[path = "factory-agent-lifecycle-runtime.rs"]
@@ -234,6 +251,8 @@ mod factory_agent_queue_input;
 #[cfg(test)]
 #[path = "factory-agent-queue-mounted-tests.rs"]
 mod factory_agent_queue_mounted_tests;
+#[path = "factory-agent-thread-subscription.rs"]
+mod factory_agent_thread_subscription;
 #[cfg(test)]
 pub(crate) use factory_agent_queue_mounted_tests::Loopback as FleetLoopback;
 #[path = "factory-manual-run-preflight.rs"]
@@ -262,6 +281,9 @@ mod factory_observability_trace_aggregate;
 pub(crate) mod factory_scarlett_api_gate;
 #[path = "factory-scarlett-api-knowledge.rs"]
 mod factory_scarlett_api_knowledge;
+#[cfg(test)]
+#[path = "factory-scarlett-api-knowledge-tests.rs"]
+mod factory_scarlett_api_knowledge_tests;
 #[path = "factory-scarlett-api-logs.rs"]
 mod factory_scarlett_api_logs;
 #[path = "factory-scarlett-api-mcp.rs"]
@@ -369,7 +391,7 @@ mod observability_trace_field_discovery;
 #[path = "factory-observability-trace-query.rs"]
 mod observability_trace_query;
 #[path = "factory-observability-trace-score.rs"]
-mod observability_trace_score;
+pub(crate) mod observability_trace_score;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
 #[cfg(test)]
@@ -384,6 +406,69 @@ pub(crate) async fn run_workflow_recovery(
     stop: tokio::sync::watch::Receiver<bool>,
 ) {
     factory_scarlett_api_workflows::dynamic::recovery::supervise(storage, stop).await
+}
+
+const LEASE_RECOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+
+pub(crate) async fn recover_start_leases(pool: &sqlx::PgPool) -> (u64, u64) {
+    let tasks = match scarlett_runtime::pg::mcp_server::recover_expired(pool).await {
+        Ok(failed) => {
+            if failed > 0 {
+                eprintln!(
+                    "MCP task recovery failed {failed} accepted task(s) whose start lease expired"
+                );
+            }
+            failed
+        }
+        Err(error) => {
+            eprintln!("MCP task recovery failed: {error}");
+            0
+        }
+    };
+    let scores = match observability_trace_score::recover_interrupted(pool).await {
+        Ok(failed) => {
+            if failed > 0 {
+                eprintln!(
+                    "trace score recovery failed {failed} accepted job(s) whose lease expired"
+                );
+            }
+            failed
+        }
+        Err(error) => {
+            eprintln!("trace score recovery failed: {error}");
+            0
+        }
+    };
+    (tasks, scores)
+}
+
+pub(crate) async fn run_agent_queue_recovery(
+    storage: ProjectReads,
+    stop: tokio::sync::watch::Receiver<bool>,
+) {
+    factory_scarlett_api_agent_generate::run_queue_recovery(storage, stop).await
+}
+
+pub(crate) async fn run_lease_recovery(
+    storage: ProjectReads,
+    stop: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut stop = stop;
+    let mut tick = tokio::time::interval(LEASE_RECOVERY_INTERVAL);
+    loop {
+        tokio::select! {
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
+            }
+            _ = tick.tick() => {}
+        }
+        if *stop.borrow() {
+            return;
+        }
+        recover_start_leases(&storage.pool).await;
+    }
 }
 #[path = "factory-scarlett-api-scores.rs"]
 mod factory_scarlett_api_scores;
@@ -430,6 +515,8 @@ mod factory_workflow_dynamic_invoke;
 #[path = "factory-workflow-live-catalog.rs"]
 mod factory_workflow_live_catalog;
 
+#[path = "factory-cost-reads.rs"]
+mod factory_cost_reads;
 #[path = "factory-goals-route.rs"]
 mod factory_goals_route;
 #[path = "factory-metrics-route.rs"]
@@ -492,11 +579,11 @@ mod factory_project_delete;
 #[path = "factory-project-delete-tests.rs"]
 mod factory_project_delete_tests;
 #[path = "factory-project-patch.rs"]
-mod factory_project_patch;
+pub(crate) mod factory_project_patch;
 #[path = "factory-project-source-control-routes.rs"]
 mod factory_project_source_control_routes;
 #[path = "factory-projects.rs"]
-mod factory_projects;
+pub(crate) mod factory_projects;
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
 #[path = "factory-provider-listing.rs"]
@@ -513,6 +600,8 @@ mod factory_route_dispatch_supervisor;
 mod factory_route_registry;
 #[path = "factory-router.rs"]
 pub(crate) mod factory_router;
+#[path = "factory-publication-receipt.rs"]
+mod factory_publication_receipt;
 #[path = "factory-run-outcome.rs"]
 mod factory_run_outcome;
 #[path = "factory-run-queue.rs"]
@@ -700,8 +789,30 @@ pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
         Original::Disabled,
         runtime,
     )
-    .layer(axum::Extension(
-        parity::mastra::stored_scope::test_support::scope(),
+    .layer(axum::middleware::from_fn(
+        async |mut request: axum::extract::Request, next: axum::middleware::Next| {
+            if parity::mastra::stored_scope::StoredScope::of(request.extensions()).is_none() {
+                let project = request
+                    .headers()
+                    .get("x-scarlett-project")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| uuid::Uuid::parse_str(value).ok());
+                let (org, user, project) = match project {
+                    Some(project) => ("local", "local", project),
+                    None => (
+                        parity::mastra::stored_scope::test_support::ORG,
+                        crate::units::factory_request_auth::LOCAL_USER_ID,
+                        parity::mastra::stored_scope::test_support::PROJECT,
+                    ),
+                };
+                request
+                    .extensions_mut()
+                    .insert(parity::mastra::stored_scope::StoredScope::new(
+                        org, project, user,
+                    ));
+            }
+            next.run(request).await
+        },
     ))
     .layer(axum::middleware::map_request(loopback_peer))
 }
@@ -775,19 +886,35 @@ pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 
 #[path = "factory-builtin-mcp.rs"]
 pub(crate) mod builtin_mcp;
-#[path = "factory-mcp-metadata.rs"]
-pub(crate) mod mcp_metadata;
 #[path = "fabro/sandboxes.rs"]
 pub(crate) mod fabro_sandboxes;
 #[path = "fabro/sandboxes-production.rs"]
 pub(crate) mod fabro_sandboxes_production;
+#[path = "fabro/sandboxes-cleanup.rs"]
+pub(crate) mod fabro_sandboxes_cleanup;
+#[path = "fabro/sandboxes-driver.rs"]
+pub(crate) mod fabro_sandboxes_driver;
+#[path = "fabro/sandboxes-launch.rs"]
+pub(crate) mod fabro_sandboxes_launch;
+#[path = "fabro/sandboxes-trusted-worker.rs"]
+pub(crate) mod fabro_sandboxes_trusted_worker;
+#[path = "fabro/sandboxes-provision.rs"]
+pub(crate) mod fabro_sandboxes_provision;
+#[path = "fabro/sandboxes-remote.rs"]
+pub(crate) mod fabro_sandboxes_remote;
 #[cfg(test)]
 #[path = "fabro/sandboxes-tests.rs"]
 mod fabro_sandboxes_tests;
+#[path = "factory-mcp-metadata.rs"]
+pub(crate) mod mcp_metadata;
+#[cfg(test)]
+#[path = "fabro/sandboxes-provision-migration-tests.rs"]
+mod fabro_sandboxes_provision_migration_tests;
 
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
+    pub run_identity: Option<Arc<crate::run_identity::RunIdentity>>,
     pub fleet_config: Option<Arc<scarlett_runtime::fleet_config::FleetConfig>>,
     pub sessions: Arc<scarlett_runtime::session_runtime::SessionRegistry>,
     pub integrations: &'static [&'static str],

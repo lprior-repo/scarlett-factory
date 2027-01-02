@@ -9,6 +9,7 @@ async fn submit(router: &Router, body: &Value, expected: StatusCode) -> TestResu
         .method(Method::POST)
         .uri(QUERY)
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::ORIGIN, "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;
@@ -38,13 +39,14 @@ async fn seed_grouped(
 ) -> TestResult<()> {
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId","environment","threadId")
-           VALUES ($1,'root','Grouped fixture','agent_run',false,$2::text::timestamp,$2::text::timestamp,$2::text::timestamp,NULL,$3,$4)"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId","environment","threadId",project_id)
+           VALUES ($1,'root','Grouped fixture','agent_run',false,$2::text::timestamp,$2::text::timestamp,$2::text::timestamp,NULL,$3,$4,$5)"#,
     )
     .bind(trace_id)
     .bind(started)
     .bind(environment)
     .bind(thread_id)
+    .bind(FIXTURE_PROJECT)
     .execute(&fx.pool)
     .await?;
     Ok(())

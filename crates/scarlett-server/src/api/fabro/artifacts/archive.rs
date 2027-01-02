@@ -15,7 +15,7 @@ use tokio_util::io::{CopyToBytes, SinkWriter};
 use tokio_util::sync::PollSender;
 
 use super::ports::{
-    Artifact, ArtifactError, ArtifactSource, ArtifactStorePort, CaptureSource, RunId,
+    Artifact, ArtifactError, ArtifactSource, ArtifactStorePort, Caller, CaptureSource, RunId,
     RunProjection, archive_name_allowed,
 };
 
@@ -84,17 +84,21 @@ enum ArchiveError {
 
 pub(super) async fn read_artifact(
     store: &Arc<dyn ArtifactStorePort>,
+    caller: &Caller,
     run_id: RunId,
     artifact: &Artifact,
 ) -> Result<Option<Vec<u8>>, ArtifactError> {
     match &artifact.source {
-        ArtifactSource::Capture(CaptureSource::Blob, hash) => store.read_blob(run_id, hash).await,
+        ArtifactSource::Capture(CaptureSource::Blob, hash) => {
+            store.read_blob(caller, run_id, hash).await
+        }
         ArtifactSource::Capture(CaptureSource::Object, hash) => {
-            store.read_capture(run_id, hash).await
+            store.read_capture(caller, run_id, hash).await
         }
         ArtifactSource::Historical => {
             store
                 .read_historical(
+                    caller,
                     run_id,
                     &artifact.stage_id,
                     artifact.retry,
@@ -118,6 +122,7 @@ impl ArchiveError {
 async fn write_artifact_archive<W>(
     writer: W,
     store: Arc<dyn ArtifactStorePort>,
+    caller: Caller,
     run_id: RunId,
     artifacts: Vec<Artifact>,
 ) -> Result<(), ArchiveError>
@@ -126,7 +131,7 @@ where
 {
     let mut archive = ZipFileWriter::with_tokio(writer);
     for artifact in artifacts {
-        let Some(bytes) = read_artifact(&store, run_id, &artifact).await? else {
+        let Some(bytes) = read_artifact(&store, &caller, run_id, &artifact).await? else {
             continue;
         };
         let entry = ZipEntryBuilder::new(artifact.relative_path.into(), Compression::Deflate);
@@ -141,6 +146,7 @@ where
 
 pub(super) fn artifact_archive_body(
     store: Arc<dyn ArtifactStorePort>,
+    caller: Caller,
     run_id: RunId,
     artifacts: Vec<Artifact>,
 ) -> Body {
@@ -157,7 +163,7 @@ pub(super) fn artifact_archive_body(
         SinkWriter::new(CopyToBytes::new(sink)),
     );
     tokio::spawn(async move {
-        if let Err(error) = write_artifact_archive(writer, store, run_id, artifacts).await {
+        if let Err(error) = write_artifact_archive(writer, store, caller, run_id, artifacts).await {
             tracing::error!(%run_id, stage = error.stage(), "Artifact archive stream failed");
             let _ = error_sender
                 .send(Err(io::Error::other("artifact archive stream failed")))

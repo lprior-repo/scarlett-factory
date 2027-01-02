@@ -366,6 +366,8 @@ CREATE TABLE IF NOT EXISTS public.scarlett_agent_versions (
     "skillsFormat" text,
     durable jsonb,
     browser jsonb,
+    knowledge jsonb,
+    scopes jsonb,
     "changedFields" jsonb,
     "changeMessage" text,
     "createdAt" timestamp without time zone NOT NULL,

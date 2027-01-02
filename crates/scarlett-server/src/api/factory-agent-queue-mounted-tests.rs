@@ -20,6 +20,7 @@ use tokio::{
     task::JoinHandle,
 };
 use tower::ServiceExt;
+use uuid::Uuid;
 
 use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
 
@@ -29,7 +30,14 @@ const MODEL_NAME: &str = "gpt-4o-mini";
 const KEY: &str = "queue-mounted-provider-key";
 const WAIT: Duration = Duration::from_secs(10);
 const SIGNAL_PATH: &str = "/api/agents/code-agent/signals";
+const QUEUE_MESSAGE_PATH: &str = "/api/agents/code-agent/queue-message";
 const MODEL_PATH: &str = "/api/agents/code-agent/generate";
+const ORG: &str = "local";
+const PROJECT: Uuid = Uuid::from_u128(0x0461_0000_0000_4000_8000_0000_0000_0001);
+
+fn scope() -> scarlett_runtime::pg::memory_api::MemoryScope {
+    scarlett_runtime::pg::memory_api::MemoryScope::new(ORG, PROJECT)
+}
 
 #[path = "factory-agent-mail-mounted-tests.rs"]
 mod mail;
@@ -39,6 +47,7 @@ type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 struct Fixture {
     router: Router,
     pool: PgPool,
+    url: String,
     _stop: watch::Sender<bool>,
     _db: ReplayDb,
 }
@@ -48,6 +57,14 @@ async fn fixture() -> TestResult<Fixture> {
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1, $2, $2, 'Queue mounted fixture', now(), now())",
+    )
+    .bind(PROJECT)
+    .bind(ORG)
+    .execute(&storage.pool)
+    .await?;
     let (stop, stopped) = watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
     let router = crate::units::router(
@@ -60,13 +77,20 @@ async fn fixture() -> TestResult<Fixture> {
     Ok(Fixture {
         router,
         pool: storage.pool,
+        url: db.url(),
         _stop: stop,
         _db: db,
     })
 }
 
-async fn seed_thread(pool: &PgPool, thread_id: &str, resource_id: &str) -> TestResult {
-    scarlett_runtime::pg::scarlett_memory::ensure_thread(pool, thread_id, resource_id).await?;
+async fn seed_thread(fixture: &Fixture, thread_id: &str, resource_id: &str) -> TestResult {
+    scarlett_runtime::pg::memory_api::ensure_thread(
+        &fixture.pool,
+        &scope(),
+        thread_id,
+        resource_id,
+    )
+    .await?;
     Ok(())
 }
 
@@ -76,6 +100,7 @@ async fn send(router: &Router, path: &str, body: Value) -> TestResult<(StatusCod
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", PROJECT.to_string())
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;
     let response = router.clone().oneshot(request).await?;
@@ -350,7 +375,7 @@ fn contains_provider_text(request: &Value, text: &str) -> bool {
 async fn mounted_queue_message_wakes_an_idle_memory_thread() -> TestResult {
     let fixture = fixture().await?;
     let thread = "queue-mounted-idle-message";
-    seed_thread(&fixture.pool, thread, RESOURCE).await?;
+    seed_thread(&fixture, thread, RESOURCE).await?;
     let mut provider = Loopback::start(false).await?;
     let router = provider.router(fixture.router.clone());
     let message = "Wake this idle thread with the mounted queued message.";
@@ -386,7 +411,7 @@ async fn mounted_queue_message_wakes_an_idle_memory_thread() -> TestResult {
 async fn mounted_queue_message_holds_active_run_until_follow_up_is_released() -> TestResult {
     let fixture = fixture().await?;
     let thread = "queue-mounted-active-message";
-    seed_thread(&fixture.pool, thread, RESOURCE).await?;
+    seed_thread(&fixture, thread, RESOURCE).await?;
     let mut provider = Loopback::start(true).await?;
     let router = provider.router(fixture.router.clone());
     let first_run = "queue-mounted-active-first-run";
@@ -475,7 +500,7 @@ async fn mounted_queue_message_holds_active_run_until_follow_up_is_released() ->
 async fn mounted_queue_signal_preserves_typed_fields_and_model_visible_content() -> TestResult {
     let fixture = fixture().await?;
     let thread = "queue-mounted-idle-signal";
-    seed_thread(&fixture.pool, thread, RESOURCE).await?;
+    seed_thread(&fixture, thread, RESOURCE).await?;
     let mut provider = Loopback::start(false).await?;
     let router = provider.router(fixture.router.clone());
     let contents = "Triage the mounted work item.";
@@ -526,12 +551,7 @@ async fn mounted_queue_signal_preserves_typed_fields_and_model_visible_content()
 #[tokio::test]
 async fn mounted_queue_rejects_foreign_thread_resource_and_invalid_target() -> TestResult {
     let fixture = fixture().await?;
-    seed_thread(
-        &fixture.pool,
-        "queue-mounted-foreign-thread",
-        "other-resource",
-    )
-    .await?;
+    seed_thread(&fixture, "queue-mounted-foreign-thread", "other-resource").await?;
     let provider = Loopback::start(false).await?;
     let router = provider.router(fixture.router.clone());
 
@@ -560,6 +580,236 @@ async fn mounted_queue_rejects_foreign_thread_resource_and_invalid_target() -> T
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(provider.requests().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_queue_recovery_redispatches_expired_work() -> TestResult {
+    let fixture = fixture().await?;
+    let thread = "queue-mounted-recovery-thread";
+    seed_thread(&fixture, thread, RESOURCE).await?;
+    let mut provider = Loopback::start(true).await?;
+    let router = provider.router(fixture.router.clone());
+    let first_run = "queue-mounted-recovery-first-run";
+    let first_message = "First turn held so the follow-up stays durable.";
+    let queued_message = "Recovered follow-up must reach the model after the crash.";
+    let first_request = send_task(
+        &router,
+        MODEL_PATH,
+        json!({
+            "runId":first_run,
+            "messages":[{"role":"user","content":first_message}],
+            "model":MODEL,
+            "activeTools":[],
+            "memory":{"resource":RESOURCE,"thread":thread}
+        }),
+    );
+    let held_request = provider.next_request().await?;
+    assert!(
+        contains_provider_text(&held_request, first_message),
+        "{held_request}"
+    );
+
+    let (status, queued) = tokio::time::timeout(
+        WAIT,
+        send(
+            &router,
+            QUEUE_MESSAGE_PATH,
+            json!({
+                "resourceId":RESOURCE,
+                "threadId":thread,
+                "message":queued_message,
+                "ifIdle":idle_options()
+            }),
+        ),
+    )
+    .await??;
+    assert_eq!(status, StatusCode::OK, "{queued}");
+    assert_eq!(queued["accepted"], true, "{queued}");
+    let durable_run = queued["runId"]
+        .as_str()
+        .filter(|run_id| !run_id.is_empty())
+        .ok_or_else(|| format!("unexpected durable run id: {queued}"))?
+        .to_owned();
+
+    let (org_id, project_id, stored_status): (String, Uuid, String) = sqlx::query_as(
+        "SELECT org_id,project_id,status FROM public.scarlett_agent_queue WHERE run_id=$1",
+    )
+    .bind(&durable_run)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(org_id, ORG);
+    assert_eq!(project_id, PROJECT);
+    assert_eq!(stored_status, "running");
+    let scope = scope();
+
+    let crashed =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fixture.url);
+    crate::units::factory_scarlett_api_agent_generate::expire_agent_queue(
+        &fixture.pool,
+        &scope,
+        &durable_run,
+    )
+    .await?;
+    let claimed = crate::units::factory_scarlett_api_agent_generate::recover_agent_queue_due(
+        &crashed,
+        Some(Extension(ProviderEndpointOverride {
+            base: provider.base().to_owned(),
+            key: provider.key().to_owned(),
+        })),
+    )
+    .await?;
+    assert_eq!(claimed, 1);
+
+    let recovered = provider.next_request().await?;
+    assert!(
+        contains_provider_text(&recovered, queued_message),
+        "{recovered}"
+    );
+    assert_eq!(provider.requests().len(), 2);
+
+    let settled = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(status) =
+                crate::units::factory_scarlett_api_agent_generate::agent_queue_status(
+                    &fixture.pool,
+                    &scope,
+                    &durable_run,
+                )
+                .await?
+            {
+                if status == "done" {
+                    return Ok::<_, sqlx::Error>(status);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await??;
+    assert_eq!(settled, "done");
+    assert_eq!(
+        crate::units::factory_scarlett_api_agent_generate::recover_agent_queue_due(&crashed, None)
+            .await?,
+        0
+    );
+    drop(first_request);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_queue_recovery_rotates_run_id_with_a_suspended_approval() -> TestResult {
+    let fixture = fixture().await?;
+    let thread = "queue-mounted-recovery-approval-thread";
+    seed_thread(&fixture, thread, RESOURCE).await?;
+    let mut provider = Loopback::start(true).await?;
+    let router = provider.router(fixture.router.clone());
+    let first_run = "queue-mounted-recovery-approval-first-run";
+    let queued_message = "Recovered approval work needs a fresh run identity.";
+    let first_request = send_task(
+        &router,
+        MODEL_PATH,
+        json!({
+            "runId":first_run,
+            "messages":[{"role":"user","content":"Hold the active turn."}],
+            "model":MODEL,
+            "activeTools":[],
+            "memory":{"resource":RESOURCE,"thread":thread}
+        }),
+    );
+    provider.next_request().await?;
+    let (status, queued) = tokio::time::timeout(
+        WAIT,
+        send(
+            &router,
+            QUEUE_MESSAGE_PATH,
+            json!({
+                "resourceId":RESOURCE,
+                "threadId":thread,
+                "message":queued_message,
+                "ifIdle":idle_options()
+            }),
+        ),
+    )
+    .await??;
+    assert_eq!(status, StatusCode::OK, "{queued}");
+    let durable_run = queued["runId"]
+        .as_str()
+        .filter(|run_id| !run_id.is_empty())
+        .ok_or_else(|| format!("unexpected durable run id: {queued}"))?
+        .to_owned();
+    sqlx::query(
+        "INSERT INTO public.scarlett_workflow_snapshot \
+         (workflow_name,run_id,\"resourceId\",snapshot,\"createdAt\",\"updatedAt\") \
+         VALUES ('native-agent-generate-approval',$1,$2,$3,now(),now())",
+    )
+    .bind(&durable_run)
+    .bind(RESOURCE)
+    .bind(json!({
+        "owner":ORG,
+        "agentId":"code-agent",
+        "runId":durable_run,
+        "orgId":ORG,
+        "projectId":PROJECT.to_string(),
+        "status":"suspended"
+    }))
+    .execute(&fixture.pool)
+    .await?;
+
+    let crashed =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fixture.url);
+    crate::units::factory_scarlett_api_agent_generate::expire_agent_queue(
+        &fixture.pool,
+        &scope(),
+        &durable_run,
+    )
+    .await?;
+    let claimed = crate::units::factory_scarlett_api_agent_generate::recover_agent_queue_due(
+        &crashed,
+        Some(Extension(ProviderEndpointOverride {
+            base: provider.base().to_owned(),
+            key: provider.key().to_owned(),
+        })),
+    )
+    .await?;
+    assert_eq!(claimed, 1);
+
+    let recovered = provider.next_request().await?;
+    assert!(
+        contains_provider_text(&recovered, queued_message),
+        "{recovered}"
+    );
+    let recovered_run = tokio::time::timeout(WAIT, async {
+        loop {
+            let row: Option<(String, String)> = sqlx::query_as(
+                "SELECT run_id,status FROM public.scarlett_agent_queue \
+                 WHERE org_id=$1 AND project_id=$2 AND thread_id=$3 AND run_id<>$4",
+            )
+            .bind(ORG)
+            .bind(PROJECT)
+            .bind(thread)
+            .bind(first_run)
+            .fetch_optional(&fixture.pool)
+            .await?;
+            if let Some((run_id, status)) = row
+                && status == "done"
+            {
+                return Ok::<_, sqlx::Error>(run_id);
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await??;
+    assert_ne!(recovered_run, durable_run);
+    assert_eq!(
+        crate::units::factory_scarlett_api_agent_generate::agent_queue_status(
+            &fixture.pool,
+            &scope(),
+            &durable_run,
+        )
+        .await?,
+        None
+    );
+    drop(first_request);
     Ok(())
 }
 

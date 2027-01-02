@@ -29,6 +29,21 @@ pub(in super::super) async fn mount(pool: &PgPool, router: Router) -> Result<Rou
                 .headers_mut()
                 .entry("x-scarlett-project")
                 .or_insert(HeaderValue::from_static(PROJECT));
+            if super::super::parity::mastra::stored_scope::StoredScope::of(request.extensions())
+                .is_none()
+            {
+                let project = request
+                    .headers()
+                    .get("x-scarlett-project")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| uuid::Uuid::parse_str(value).ok())
+                    .unwrap_or_else(|_| uuid::Uuid::nil());
+                request.extensions_mut().insert(
+                    super::super::parity::mastra::stored_scope::StoredScope::new(
+                        "local", project, "local",
+                    ),
+                );
+            }
             next.run(request).await
         },
     )))

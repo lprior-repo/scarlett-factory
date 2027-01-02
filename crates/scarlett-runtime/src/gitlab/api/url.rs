@@ -20,9 +20,11 @@ pub(super) fn validate_base_url(base_url: &str) -> Result<(), &'static str> {
     if has_credentials || has_query || has_fragment {
         return Err(NO_CREDENTIALS);
     }
-    let hostname = parsed
-        .host_str()
-        .unwrap_or_default()
+    let hostname = match parsed.host_str() {
+        Some(hostname) => hostname,
+        None => "",
+    };
+    let hostname = hostname
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_ascii_lowercase();
@@ -38,10 +40,12 @@ fn is_loopback(hostname: &str) -> bool {
     }
     let parts: Vec<&str> = hostname.split('.').collect();
     parts.len() == 4
-        && parts[0] == "127"
-        && parts[1..]
-            .iter()
-            .all(|part| (1..=3).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()))
+        && parts.first() == Some(&"127")
+        && parts.get(1..).is_some_and(|parts| {
+            parts.iter().all(|part| {
+                (1..=3).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
 }
 
 #[cfg(test)]

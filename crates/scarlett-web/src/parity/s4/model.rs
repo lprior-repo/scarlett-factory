@@ -184,13 +184,13 @@ pub struct Timestamps {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Timing {
     #[serde(default)]
-    pub wall_time_ms: u64,
+    pub wall_time_ms: Option<u64>,
     #[serde(default)]
-    pub inference_time_ms: u64,
+    pub inference_time_ms: Option<u64>,
     #[serde(default)]
-    pub tool_time_ms: u64,
+    pub tool_time_ms: Option<u64>,
     #[serde(default)]
-    pub active_time_ms: u64,
+    pub active_time_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -204,17 +204,17 @@ pub struct Usage {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Tokens {
     #[serde(default)]
-    pub input: u64,
+    pub input: Option<u64>,
     #[serde(default)]
-    pub output: u64,
+    pub output: Option<u64>,
     #[serde(default)]
-    pub reasoning: u64,
+    pub reasoning: Option<u64>,
     #[serde(default)]
-    pub cache_read: u64,
+    pub cache_read: Option<u64>,
     #[serde(default)]
-    pub cache_write: u64,
+    pub cache_write: Option<u64>,
     #[serde(default)]
-    pub long_cache_write: u64,
+    pub long_cache_write: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -719,8 +719,8 @@ pub fn now_millis() -> i64 {
 
 pub fn run_duration_at(run: &Run, now_ms: i64) -> Option<u64> {
     if run.terminal() {
-        if let Some(timing) = &run.timing {
-            return Some(timing.wall_time_ms);
+        if let Some(wall_time_ms) = run.timing.as_ref().and_then(|timing| timing.wall_time_ms) {
+            return Some(wall_time_ms);
         }
         let start = run
             .timestamps
@@ -770,8 +770,24 @@ pub fn duration(milliseconds: u64) -> String {
     }
 }
 
+pub fn optional_number(value: Option<u64>) -> String {
+    value.map_or_else(|| "unknown".to_owned(), |value| value.to_string())
+}
+
+pub fn optional_duration(value: Option<u64>) -> String {
+    value.map_or_else(|| "unknown".to_owned(), duration)
+}
+
+pub fn timing_duration(milliseconds: Option<u64>) -> String {
+    milliseconds.map_or_else(|| "—".to_owned(), duration)
+}
+
 pub fn tokens(usage: &Usage) -> String {
-    format!("{} / {}", usage.tokens.input, usage.tokens.output)
+    format!(
+        "{} / {}",
+        optional_number(usage.tokens.input),
+        optional_number(usage.tokens.output)
+    )
 }
 
 pub fn cost(usage: &Usage) -> String {
@@ -852,7 +868,7 @@ pub fn timeline_entry(stage: &Stage) -> (&'static str, String) {
         }
         "succeeded" => (
             "",
-            format!("Finished in {}.", duration(stage.wall_time_ms.unwrap_or(0))),
+            format!("Finished in {}.", optional_duration(stage.wall_time_ms)),
         ),
         _ => ("", stage_status_label(&stage.status).to_owned()),
     }
@@ -916,10 +932,77 @@ mod tests {
         );
         let mut timed = run("dead", true);
         timed.timing = Some(Timing {
-            wall_time_ms: 1234,
+            wall_time_ms: Some(1234),
             ..Timing::default()
         });
         assert_eq!(run_duration_at(&timed, 90_000), Some(1234));
+    }
+
+    #[test]
+    fn nullable_usage_fields_decode_null_as_unknown() {
+        let usage: Usage = serde_json::from_value(json!({
+            "tokens": {
+                "input": null,
+                "output": 12,
+                "reasoning": null,
+                "cache_read": null,
+                "cache_write": null,
+                "long_cache_write": null
+            },
+            "cost": null
+        }))
+        .unwrap();
+        assert_eq!(usage.tokens.input, None);
+        assert_eq!(usage.tokens.output, Some(12));
+        assert_eq!(usage.tokens.reasoning, None);
+        assert_eq!(usage.tokens.cache_read, None);
+        assert_eq!(usage.tokens.cache_write, None);
+        assert_eq!(usage.tokens.long_cache_write, None);
+        assert_eq!(tokens(&usage), "unknown / 12");
+        let timing: Timing = serde_json::from_value(json!({
+            "wall_time_ms": null,
+            "inference_time_ms": null,
+            "tool_time_ms": null,
+            "active_time_ms": null
+        }))
+        .unwrap();
+        assert_eq!(timing.wall_time_ms, None);
+        assert_eq!(timing.inference_time_ms, None);
+        assert_eq!(timing.tool_time_ms, None);
+        assert_eq!(timing.active_time_ms, None);
+        assert_eq!(optional_duration(timing.wall_time_ms), "unknown");
+    }
+
+    #[test]
+    fn null_timing_fields_decode_as_unavailable() {
+        let usage: RunUsage = serde_json::from_value(json!({
+            "stages": [{
+                "stage": {"id": "queued", "name": "Queued"},
+                "timing": {
+                    "wall_time_ms": null,
+                    "inference_time_ms": null,
+                    "tool_time_ms": null,
+                    "active_time_ms": null
+                }
+            }],
+            "totals": {"timing": {"wall_time_ms": null}},
+            "by_model": []
+        }))
+        .unwrap();
+        assert_eq!(usage.totals.timing.wall_time_ms, None);
+        assert_eq!(usage.stages[0].timing.inference_time_ms, None);
+        assert_eq!(usage.stages[0].timing.tool_time_ms, None);
+        assert_eq!(usage.stages[0].timing.active_time_ms, None);
+        assert_eq!(timing_duration(usage.totals.timing.wall_time_ms), "—");
+        assert_eq!(timing_duration(Some(1_500)), "1s");
+
+        let queued: Run = serde_json::from_value(json!({
+            "id": "run",
+            "lifecycle": {"status": {"kind": "queued"}},
+            "timing": {"wall_time_ms": null, "inference_time_ms": null}
+        }))
+        .unwrap();
+        assert_eq!(queued.timing.unwrap().wall_time_ms, None);
     }
 
     #[test]

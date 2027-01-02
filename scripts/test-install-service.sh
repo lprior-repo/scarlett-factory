@@ -15,6 +15,8 @@ make_release() {
   mkdir -p -- "$root/$name/systemd"
   printf '#!/bin/sh\nexit 0\n' > "$root/$name/scarlett-native"
   chmod 0755 "$root/$name/scarlett-native"
+  printf '#!/bin/sh\nexit 0\n' > "$root/$name/scarlett-safe-git"
+  chmod 0755 "$root/$name/scarlett-safe-git"
   printf '[Service]\nExecStart=%s\n' "$root/$name/scarlett-native" > "$root/$name/systemd/scarlett-native.service"
   mkdir -p -- "$root/$name/ui"
   printf 'test\n' > "$root/$name/ui/index.html"

@@ -12,6 +12,12 @@ use tokio::time::timeout;
 use tower::ServiceExt as _;
 
 const REQUEST_LIMIT: Duration = Duration::from_secs(5);
+const CONCURRENT_CHILD: &str = "SCARLETT_CONCURRENT_CREATE_CHILD";
+const CONCURRENT_URL: &str = "SCARLETT_CONCURRENT_CREATE_URL";
+const CONCURRENT_PROJECT: &str = "SCARLETT_CONCURRENT_CREATE_PROJECT";
+const CONCURRENT_TITLE: &str = "SCARLETT_CONCURRENT_CREATE_TITLE";
+const BARRIER_CLASS: i32 = 1465;
+const BARRIER_OBJECT: i32 = 1466;
 
 async fn get(router: &Router, path: &str) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
@@ -279,6 +285,142 @@ async fn mounted_create_rolls_back_filing_when_intake_route_stamping_fails()
     // Then: the request fails and the filed card leaves nothing durable.
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_rolled_back(&pool).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_concurrent_creates_get_distinct_card_numbers() -> Result<(), Box<dyn Error>> {
+    if std::env::var_os(CONCURRENT_CHILD).is_some() {
+        return concurrent_create_child().await;
+    }
+    let (_router, pool, _db, project) = mounted("create-concurrent").await?;
+    let mut barrier = pool.acquire().await?;
+    sqlx::query("SELECT pg_advisory_lock($1, $2)")
+        .bind(BARRIER_CLASS)
+        .bind(BARRIER_OBJECT)
+        .execute(&mut *barrier)
+        .await?;
+    let name = std::thread::current()
+        .name()
+        .ok_or("test harness thread is unnamed")?
+        .to_owned();
+    let url = _db.url();
+    let mut children = Vec::new();
+    for title in ["Concurrent one", "Concurrent two"] {
+        children.push(
+            tokio::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", name.as_str(), "--nocapture"])
+                .env(CONCURRENT_CHILD, "yes")
+                .env(CONCURRENT_URL, &url)
+                .env(CONCURRENT_PROJECT, &project)
+                .env(CONCURRENT_TITLE, title)
+                .kill_on_drop(true)
+                .spawn()?,
+        );
+    }
+    timeout(Duration::from_secs(60), async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' \
+                 AND classid = $1 AND objid = $2 AND objsubid = 2 AND NOT granted",
+            )
+            .bind(BARRIER_CLASS)
+            .bind(BARRIER_OBJECT)
+            .fetch_one(&pool)
+            .await?;
+            if waiting == 2 {
+                return Ok::<(), Box<dyn Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    sqlx::query("SELECT pg_advisory_unlock($1, $2)")
+        .bind(BARRIER_CLASS)
+        .bind(BARRIER_OBJECT)
+        .execute(&mut *barrier)
+        .await?;
+    drop(barrier);
+    for mut child in children {
+        let status = child.wait().await?;
+        assert!(status.success(), "concurrent create child failed: {status}");
+    }
+    let numbers: Vec<i32> = sqlx::query_scalar(
+        "SELECT (metadata->>'cardNumber')::int FROM factory_board_items \
+         WHERE org_id = 'local' AND factory_project_id = $1 ORDER BY 1",
+    )
+    .bind(&project)
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(numbers, [1, 2]);
+    Ok(())
+}
+
+async fn concurrent_create_child() -> Result<(), Box<dyn Error>> {
+    let url = std::env::var(CONCURRENT_URL)?;
+    let project = std::env::var(CONCURRENT_PROJECT)?;
+    let title = std::env::var(CONCURRENT_TITLE)?;
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
+    let pool = storage.pool.clone();
+    let router = crate::units::test_app(storage);
+    let mut barrier = pool.acquire().await?;
+    sqlx::query("SELECT pg_advisory_lock_shared($1, $2)")
+        .bind(BARRIER_CLASS)
+        .bind(BARRIER_OBJECT)
+        .execute(&mut *barrier)
+        .await?;
+    let response = post(
+        &router,
+        &format!("/web/factory/projects/{project}/work-items"),
+        json!({"title":title, "board":"work"}),
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    sqlx::query("SELECT pg_advisory_unlock_shared($1, $2)")
+        .bind(BARRIER_CLASS)
+        .bind(BARRIER_OBJECT)
+        .execute(&mut *barrier)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_create_retries_serialization_failure_at_commit() -> Result<(), Box<dyn Error>> {
+    let (router, pool, _db, project) = mounted("create-commit-retry").await?;
+    sqlx::query("CREATE SEQUENCE scarlett_create_commit_attempts")
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "CREATE FUNCTION scarlett_fail_first_commit() RETURNS trigger AS $$ \
+         BEGIN \
+         IF nextval('scarlett_create_commit_attempts') = 1 THEN \
+         RAISE EXCEPTION 'serialization failure' USING ERRCODE = '40001'; \
+         END IF; \
+         RETURN NULL; \
+         END $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "CREATE CONSTRAINT TRIGGER fail_first_create_commit AFTER INSERT ON factory_board_items \
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION scarlett_fail_first_commit()",
+    )
+    .execute(&pool)
+    .await?;
+    let response = post(
+        &router,
+        &format!("/web/factory/projects/{project}/work-items"),
+        json!({"title":"Commit retry card", "board":"work"}),
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(rows(&pool, "factory_work_items").await?, 1);
+    assert_eq!(rows(&pool, "factory_board_items").await?, 1);
+    let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM scarlett_create_commit_attempts")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(attempts, 2);
     Ok(())
 }
 

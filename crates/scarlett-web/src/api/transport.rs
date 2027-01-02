@@ -67,14 +67,34 @@ pub(crate) async fn decode<T: DeserializeOwned>(response: Response) -> Result<T,
     Err(ApiError::Http { status, message })
 }
 
-pub(crate) async fn get<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
+fn scoped(request: RequestBuilder, project: Option<&str>) -> RequestBuilder {
+    match project {
+        Some(project) => request.header("x-scarlett-project", project),
+        None => request,
+    }
+}
+
+async fn send<T: DeserializeOwned>(
+    request: RequestBuilder,
+    project: Option<&str>,
+) -> Result<T, ApiError> {
     decode(
-        Request::get(url)
-            .header("accept", "application/json")
+        scoped(request.header("accept", "application/json"), project)
             .send()
             .await?,
     )
     .await
+}
+
+pub(crate) async fn get<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
+    get_for_project(url, None).await
+}
+
+pub(crate) async fn get_for_project<T: DeserializeOwned>(
+    url: &str,
+    project: Option<&str>,
+) -> Result<T, ApiError> {
+    send(Request::get(url), project).await
 }
 
 pub(crate) fn project_header(project_id: &str) -> Result<(&'static str, &str), ApiError> {
@@ -123,14 +143,20 @@ pub(crate) async fn post<T: DeserializeOwned>(
     url: &str,
     data: &impl Serialize,
 ) -> Result<T, ApiError> {
-    decode(
-        Request::post(url)
-            .header("accept", "application/json")
-            .json(data)?
-            .send()
-            .await?,
+    post_for_project(url, data, None).await
+}
+
+pub(crate) async fn post_for_project<T: DeserializeOwned>(
+    url: &str,
+    data: &impl Serialize,
+    project: Option<&str>,
+) -> Result<T, ApiError> {
+    let request = scoped(
+        Request::post(url).header("accept", "application/json"),
+        project,
     )
-    .await
+    .json(data)?;
+    decode(request.send().await?).await
 }
 
 pub(crate) async fn thread_request<T: DeserializeOwned>(
@@ -149,13 +175,14 @@ pub(crate) async fn thread_request<T: DeserializeOwned>(
 }
 
 pub(crate) async fn post_bare<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
-    decode(
-        Request::post(url)
-            .header("accept", "application/json")
-            .send()
-            .await?,
-    )
-    .await
+    post_bare_for_project(url, None).await
+}
+
+pub(crate) async fn post_bare_for_project<T: DeserializeOwned>(
+    url: &str,
+    project: Option<&str>,
+) -> Result<T, ApiError> {
+    send(Request::post(url), project).await
 }
 
 pub(crate) async fn put<T: DeserializeOwned>(
@@ -187,13 +214,14 @@ pub(crate) async fn patch<T: DeserializeOwned>(
 }
 
 pub(crate) async fn delete<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
-    decode(
-        Request::delete(url)
-            .header("accept", "application/json")
-            .send()
-            .await?,
-    )
-    .await
+    delete_for_project(url, None).await
+}
+
+pub(crate) async fn delete_for_project<T: DeserializeOwned>(
+    url: &str,
+    project: Option<&str>,
+) -> Result<T, ApiError> {
+    send(Request::delete(url), project).await
 }
 
 pub(crate) fn encode(value: &str) -> impl Display + '_ {

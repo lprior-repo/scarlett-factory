@@ -55,6 +55,7 @@ pub struct AutomationRun {
     pub automation_name: String,
     pub trigger_id: String,
     pub workflow_source: Option<Value>,
+    pub provenance_repository: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -184,6 +185,28 @@ impl AutomationStore {
         transaction.commit().await.map_err(|_| StoreError::Database)
     }
 
+    pub async fn get_run(
+        &self,
+        scope: &ProjectScope,
+        id: &str,
+        run_id: Uuid,
+    ) -> Result<Value, StoreError> {
+        self.get(scope, id).await?;
+        let row = sqlx::query(&format!(
+            "{} WHERE ar.org = $1 AND ar.project = $2 AND ar.automation_id = $3 AND ar.run_id = $4",
+            run_select_sql()
+        ))
+        .bind(scope.org_id())
+        .bind(scope.project_id().to_string())
+        .bind(id)
+        .bind(run_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| StoreError::Database)?
+        .ok_or_else(|| StoreError::NotFound(run_id.to_string()))?;
+        run_json(&decode_run(&row)?)
+    }
+
     pub async fn list_runs(
         &self,
         scope: &ProjectScope,
@@ -200,9 +223,10 @@ impl AutomationStore {
         .fetch_one(&self.pool)
         .await
         .map_err(|_| StoreError::Database)?;
-        let rows = sqlx::query(
-            "SELECT ar.automation_id, ar.trigger_id, ar.automation_name, ar.workflow_source_json, m.run_id, m.parent_run, m.title, m.workflow, m.context, m.labels, m.archived_at, m.created_at, f.status, f.created_at AS started_at, f.finished_at AS completed_at, (SELECT count(*) FROM public.scarlett_api_runs c WHERE c.org = m.org AND c.project_id = m.project_id AND c.parent_run = m.run_id) AS children FROM public.scarlett_api_automation_runs ar JOIN public.scarlett_api_runs m ON m.org = ar.org AND m.project_id = ar.project AND m.run_id = ar.run_id JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id WHERE ar.org = $1 AND ar.project = $2 AND ar.automation_id = $3 ORDER BY m.created_at DESC, m.run_id DESC LIMIT $4 OFFSET $5",
-        )
+        let rows = sqlx::query(&format!(
+            "{} WHERE ar.org = $1 AND ar.project = $2 AND ar.automation_id = $3 ORDER BY m.created_at DESC, m.run_id DESC LIMIT $4 OFFSET $5",
+            run_select_sql()
+        ))
         .bind(scope.org_id())
         .bind(scope.project_id().to_string())
         .bind(id)
@@ -221,6 +245,10 @@ impl AutomationStore {
             .collect::<Result<Vec<_>, _>>()?;
         Ok((runs, total, has_more))
     }
+}
+
+fn run_select_sql() -> &'static str {
+    "SELECT ar.automation_id, ar.trigger_id, ar.automation_name, ar.workflow_source_json, m.run_id, m.parent_run, m.title, m.workflow, m.context, m.labels, m.archived_at, m.created_at, f.status, f.created_at AS started_at, f.finished_at AS completed_at, pr.repository AS provenance_repository, (SELECT count(*) FROM public.scarlett_api_runs c WHERE c.org = m.org AND c.project_id = m.project_id AND c.parent_run = m.run_id) AS children FROM public.scarlett_api_automation_runs ar JOIN public.scarlett_api_runs m ON m.org = ar.org AND m.project_id = ar.project AND m.run_id = ar.run_id JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id LEFT JOIN public.scarlett_api_run_provenance pr ON pr.org = ar.org AND pr.project = ar.project AND pr.run_id = ar.run_id"
 }
 
 fn select_sql() -> &'static str {
@@ -552,6 +580,9 @@ fn decode_run(row: &sqlx::postgres::PgRow) -> Result<AutomationRun, StoreError> 
         workflow_source: row
             .try_get("workflow_source_json")
             .map_err(|_| StoreError::Database)?,
+        provenance_repository: row
+            .try_get("provenance_repository")
+            .map_err(|_| StoreError::Database)?,
     })
 }
 
@@ -663,7 +694,10 @@ pub fn run_json(run: &AutomationRun) -> Result<Value, StoreError> {
             "trigger_id": run.trigger_id,
             "workflow_source": run.workflow_source,
         },
-        "repository": repository(run.context.as_ref()),
+        "repository": run.provenance_repository.as_deref().map_or_else(
+            || repository(run.context.as_ref()),
+            |origin| repository(Some(&json!({"repository_origin_url": origin}))),
+        ),
         "created_by": {"kind": "system", "system_kind": "engine"},
         "origin": {"kind": "api"},
         "labels": run.labels,

@@ -27,7 +27,6 @@ mod workflow_management;
 #[cfg(target_os = "linux")]
 #[path = "factory-agent-workspace-reads.rs"]
 mod workspace_reads;
-use super::browser;
 use super::factory_request_gate;
 use super::factory_scarlett_task_tools;
 use super::{ProjectReads, native_json};
@@ -38,6 +37,7 @@ use detail::agent_detail;
 pub(super) use detail::{get_agent, get_agent_plan};
 pub(super) use listing::{list_agents, list_agents_light};
 pub(super) use provider_listing::list_agent_providers;
+pub(in crate::units) use provider_listing::provider_listing;
 pub(super) use tool_calls::{
     BuilderResolver, BuilderStore, builder_name, execute_agent_tool, execute_tool, get_agent_tool,
     get_tool, list_tools, listing_name,
@@ -831,7 +831,7 @@ pub(super) async fn enhance_instructions(
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
     }
-    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+    let scope = match StoredScope::require(&storage.pool, &request, request.headers()).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
@@ -900,6 +900,8 @@ pub(super) async fn enhance_instructions(
         object["comment"].as_str().unwrap_or_default(),
         request.headers(),
         &tenant,
+        request.extensions().get::<super::parity::ProjectScope>(),
+        &agent_id,
     )
     .await
     {

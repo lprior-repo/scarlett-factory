@@ -6,9 +6,11 @@ use sqlx::{PgConnection, PgPool};
 use super::factory_audit_write::{self, Event};
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_order_routes::OrderError;
-use super::factory_intake_route_again::{LOCAL, Resolution, Source, SourceOwnership, resolve};
+use super::factory_intake_route_again::{
+    LOCAL, Placement, Resolution, Source, SourceOwnership, resolve,
+};
 use super::factory_intake_route_again_arrival::normalize;
-use super::factory_intake_route_again_file::{Filing, file};
+use super::factory_intake_route_again_file::{Filed, Filing, file};
 use super::factory_intake_route_again_queue::{self as queue, DISPATCHER, Receipt};
 use super::factory_sandbox_env_read::project_exists;
 
@@ -28,8 +30,8 @@ pub(super) async fn step(pool: &PgPool, feed: &Feed, scan: &mut RouteScan) -> Re
         scan.cutoff = None;
         return Ok(0);
     }
-    for receipt in &page {
-        let settled = settle(pool, feed, receipt)
+    for receipt in page {
+        let settled = settle(pool, feed, &receipt)
             .await
             .map_err(|error| error.to_string())?;
         scan.after = Some(queue::cursor(receipt));
@@ -58,6 +60,19 @@ async fn settle(pool: &PgPool, feed: &Feed, receipt: &Receipt) -> Result<bool, O
     } else {
         None
     };
+    commit_resolution(pool, feed, receipt, arrival, source, exists, resolution).await
+}
+
+async fn commit_resolution(
+    pool: &PgPool,
+    feed: &Feed,
+    receipt: &Receipt,
+    arrival: &Value,
+    source: Source,
+    exists: bool,
+    resolution: Option<Resolution>,
+) -> Result<bool, OrderError> {
+    let project = &receipt.project;
     let mut tx = pool.begin().await?;
     source.lock(&mut tx, LOCAL, project).await?;
     let ownership = if exists {
@@ -79,19 +94,46 @@ async fn settle(pool: &PgPool, feed: &Feed, receipt: &Receipt) -> Result<bool, O
     let Some(claim) = queue::claim(&mut tx, receipt, now).await? else {
         return Ok(false);
     };
-    let mut movement = None;
+    let movement = apply_resolution(
+        &mut tx, receipt, arrival, source, project, ownership, resolution, now,
+    )
+    .await?;
+    queue::complete(&mut tx, receipt, &claim, now).await?;
+    tx.commit().await?;
+    if let Some((site, filed)) = movement {
+        if let Err(error) = bump_board_version(pool, LOCAL, project).await {
+            tracing::error!("Native Route Again board invalidation failed: {error}");
+        }
+        audit_movement(pool, LOCAL, project, arrival, &site, filed).await;
+    }
+    feed.touch(project);
+    Ok(true)
+}
+
+async fn apply_resolution(
+    tx: &mut PgConnection,
+    receipt: &Receipt,
+    arrival: &Value,
+    source: Source,
+    project: &str,
+    ownership: SourceOwnership,
+    resolution: Option<Resolution>,
+    now: DateTime<Utc>,
+) -> Result<Option<(Placement, Filed)>, OrderError> {
     match resolution {
         _ if ownership == SourceOwnership::Linked => {
-            queue::resolve_source(&mut tx, LOCAL, project, source.key, now).await?;
+            queue::resolve_source(tx, LOCAL, project, source.key, now).await?;
+            Ok(None)
         }
-        None => {}
+        None => Ok(None),
         Some(Resolution::NotRouted(reason)) => {
-            queue::record_history(&mut tx, receipt, arrival, Err(&reason), now).await?;
+            queue::record_history(tx, receipt, arrival, Err(&reason), now).await?;
+            Ok(None)
         }
         Some(Resolution::Placed(site)) => {
-            queue::record_history(&mut tx, receipt, arrival, Ok(&site), now).await?;
+            queue::record_history(tx, receipt, arrival, Ok(&site), now).await?;
             let filed = file(
-                &mut tx,
+                tx,
                 &Filing {
                     org: LOCAL,
                     project,
@@ -106,20 +148,10 @@ async fn settle(pool: &PgPool, feed: &Feed, receipt: &Receipt) -> Result<bool, O
                 now,
             )
             .await?;
-            queue::resolve_source(&mut tx, LOCAL, project, source.key, now).await?;
-            movement = Some((site, filed));
+            queue::resolve_source(tx, LOCAL, project, source.key, now).await?;
+            Ok(Some((site, filed)))
         }
     }
-    queue::complete(&mut tx, receipt, &claim, now).await?;
-    tx.commit().await?;
-    if let Some((site, filed)) = movement {
-        if let Err(error) = bump_board_version(pool, LOCAL, project).await {
-            tracing::error!("Native Route Again board invalidation failed: {error}");
-        }
-        audit_movement(pool, LOCAL, project, arrival, &site, filed).await;
-    }
-    feed.touch(project);
-    Ok(true)
 }
 
 pub(super) async fn audit_movement(
@@ -182,7 +214,7 @@ async fn same_filing(
     )
     .bind(LOCAL)
     .bind(&receipt.project)
-    .bind(arrival["sourceKey"].as_str())
+    .bind(arrival.get("sourceKey").and_then(Value::as_str))
     .bind(&receipt.attempt)
     .bind(arrival)
     .fetch_one(connection)

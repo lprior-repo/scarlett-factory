@@ -198,8 +198,7 @@ fn sha256_hex(input: &str) -> String {
 pub(super) fn build_binding(
     request: &SpanQueryRequest,
     planned: Option<&Planned>,
-    org: &str,
-    user_id: &str,
+    scope: &super::super::observability_scope::ObservabilityScope,
 ) -> String {
     let mut map = serde_json::Map::new();
     map.insert("authorization".to_owned(), json!({}));
@@ -210,7 +209,7 @@ pub(super) fn build_binding(
     map.insert("result".to_owned(), json!("spans"));
     map.insert(
         "scope".to_owned(),
-        json!({"organizationId": org, "userId": user_id}),
+        json!({"organizationId": scope.organization_id(), "userId": scope.user_id(), "projectId": scope.project_id()}),
     );
     map.insert(
         "timeRange".to_owned(),

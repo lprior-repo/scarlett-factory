@@ -209,6 +209,7 @@ async fn mounted_stored_agent_detail_projects_resolved_public_fields() -> TestRe
     assert_eq!(response["hasBrowser"], false);
     assert!(response.get("id").is_none() && response.get("model").is_none());
 
+    crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(&pool).await?;
     sqlx::raw_sql(r#"
         INSERT INTO scarlett_skills (id,status,"activeVersionId","authorId","createdAt","updatedAt")
         VALUES ('reads-skill','published','reads-skill-v1','local',now(),now());

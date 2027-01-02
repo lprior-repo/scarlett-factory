@@ -1,8 +1,56 @@
 use super::*;
+use axum::{
+    body::{Body, to_bytes},
+    http::{Request, header},
+};
+use tower::ServiceExt as _;
+
+const PROJECT_ID: &str = "b2100000-0000-4000-8000-000000000011";
+
+async fn send(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", PROJECT_ID);
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(serde_json::to_vec(&value)?)
+        }
+        None => Body::empty(),
+    };
+    let response = router.clone().oneshot(builder.body(body)?).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    Ok((status, body))
+}
+
+async fn seed_project(pool: &sqlx::PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Mounted dataset lifecycle', now(), now())",
+    )
+    .bind(PROJECT_ID)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
 
 #[tokio::test]
 async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestResult {
     let fx = fixture().await?;
+    seed_project(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let (status, created) = send(
         &router,
@@ -70,6 +118,31 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
         json!({"origin":"patched-route-test","revision":2})
     );
 
+    let (status, cleared) = send(
+        &router,
+        Method::PATCH,
+        &path,
+        Some(json!({"description":null})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared.get("description").is_none(), "{cleared}");
+    let persisted: Option<String> =
+        sqlx::query_scalar("SELECT description FROM scarlett_datasets WHERE id=$1")
+            .bind(dataset_id)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(persisted, None);
+    let (status, preserved_clear) = send(
+        &router,
+        Method::PATCH,
+        &path,
+        Some(json!({"name":"Renamed again"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{preserved_clear}");
+    assert!(preserved_clear.get("description").is_none());
+
     let attributes = json!({
         "inputSchema":{"type":"object","properties":{"prompt":{"type":"string"}}},
         "groundTruthSchema":{"type":"object","properties":{"answer":{"type":"string"}}},
@@ -120,11 +193,8 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
     let (status, fetched_after_clear) = send(&router, Method::GET, &path, None).await?;
     assert_eq!(status, StatusCode::OK, "{fetched_after_clear}");
     assert_eq!(fetched_after_clear["id"], dataset_id);
-    assert_eq!(fetched_after_clear["name"], "Renamed Mounted Dataset");
-    assert_eq!(
-        fetched_after_clear["description"],
-        "created through the mounted route"
-    );
+    assert_eq!(fetched_after_clear["name"], "Renamed again");
+    assert!(fetched_after_clear.get("description").is_none());
     assert_eq!(
         fetched_after_clear["metadata"],
         json!({"origin":"patched-route-test","revision":2})
@@ -223,6 +293,7 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
 #[tokio::test]
 async fn mounted_dataset_item_and_version_lists_reflect_written_item() -> TestResult {
     let fx = fixture().await?;
+    seed_project(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let (status, dataset) = send(
         &router,

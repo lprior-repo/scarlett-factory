@@ -36,7 +36,10 @@ const fn unaccented(letter: char) -> char {
 pub(super) fn matches(query: &str, name: &str, description: Option<&str>) -> bool {
     let query = fold(query);
     let name = fold(name);
-    let description = description.map(fold).unwrap_or_default();
+    let description = match description {
+        Some(description) => fold(description),
+        None => String::new(),
+    };
     query
         .split_whitespace()
         .all(|term| name.contains(term) || description.contains(term))

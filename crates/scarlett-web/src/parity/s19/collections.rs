@@ -142,7 +142,7 @@ fn collection(client: BuilderClient, context: ScreenContext, kind: CollectionKin
                 CollectionFilters::Skills(filters) => client
                     .list_skills(filters)
                     .await
-                    .map(CollectionData::Skills),
+                    .map(|skills| CollectionData::Skills(visible_skills(kind, skills))),
             }
         }
     });
@@ -152,7 +152,11 @@ fn collection(client: BuilderClient, context: ScreenContext, kind: CollectionKin
     let current_content = content(kind, current_tab);
     let resource = current_tab.resource();
     let access = context.access.clone();
-    let data = loaded.read().clone();
+    let data = if loaded.state()() == UseResourceState::Pending {
+        None
+    } else {
+        loaded.read().clone()
+    };
     let favorite_failure = mutation_error.read().clone();
     let favorite_client = client.clone();
 
@@ -318,10 +322,16 @@ fn collection_filters(kind: CollectionKind, tab: CollectionTab) -> CollectionFil
             })
         }
         (CollectionKind::Favorites, CollectionTab::Skills) => {
-            CollectionFilters::Skills(SkillFilters::default())
+            CollectionFilters::Skills(SkillFilters {
+                favorited_only: true,
+                ..Default::default()
+            })
         }
         (CollectionKind::Library, CollectionTab::Skills) => {
-            CollectionFilters::Skills(SkillFilters::default())
+            CollectionFilters::Skills(SkillFilters {
+                visibility: Some("public".into()),
+                ..Default::default()
+            })
         }
     }
 }
@@ -336,6 +346,19 @@ fn visible_agents(kind: CollectionKind, agents: Vec<StoredAgent>) -> Vec<StoredA
     }
 }
 
+fn visible_skills(kind: CollectionKind, skills: Vec<StoredSkill>) -> Vec<StoredSkill> {
+    match kind {
+        CollectionKind::Favorites => skills
+            .into_iter()
+            .filter(|skill| skill.is_favorited)
+            .collect(),
+        CollectionKind::Library => skills
+            .into_iter()
+            .filter(|skill| skill.visibility.as_deref() == Some("public"))
+            .collect(),
+    }
+}
+
 fn next_tab(current: CollectionTab, _forward: bool) -> CollectionTab {
     match current {
         CollectionTab::Agents => CollectionTab::Skills,
@@ -344,13 +367,16 @@ fn next_tab(current: CollectionTab, _forward: bool) -> CollectionTab {
 }
 
 fn focus_tab(tab: CollectionTab) {
-    spawn(async move {
-        let script = format!(
-            "document.getElementById('collection-tab-{}')?.focus()",
-            tab.id()
-        );
-        let _ = dioxus::document::eval(&script).await;
-    });
+    use wasm_bindgen::JsCast;
+    let Some(element) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id(&format!("collection-tab-{}", tab.id())))
+    else {
+        return;
+    };
+    if let Ok(element) = element.dyn_into::<web_sys::HtmlElement>() {
+        let _ = element.focus();
+    }
 }
 
 impl CollectionKind {
@@ -542,13 +568,53 @@ mod tests {
         };
         assert_eq!(agents.visibility.as_deref(), Some("public"));
         assert!(!agents.favorited_only);
-        for kind in [CollectionKind::Favorites, CollectionKind::Library] {
-            let CollectionFilters::Skills(skills) = collection_filters(kind, CollectionTab::Skills)
-            else {
-                panic!("expected skills")
-            };
-            assert_eq!(skills, SkillFilters::default());
-        }
+        let CollectionFilters::Skills(favorites) =
+            collection_filters(CollectionKind::Favorites, CollectionTab::Skills)
+        else {
+            panic!("expected skills")
+        };
+        assert!(favorites.favorited_only);
+        let CollectionFilters::Skills(library) =
+            collection_filters(CollectionKind::Library, CollectionTab::Skills)
+        else {
+            panic!("expected skills")
+        };
+        assert_eq!(library.visibility.as_deref(), Some("public"));
+        assert!(!library.favorited_only);
+    }
+
+    #[test]
+    fn favorite_skills_apply_a_client_side_fallback_and_library_stays_public() {
+        let skills = vec![
+            StoredSkill {
+                id: "favorite".into(),
+                is_favorited: true,
+                visibility: Some("private".into()),
+                ..Default::default()
+            },
+            StoredSkill {
+                id: "public".into(),
+                is_favorited: false,
+                visibility: Some("public".into()),
+                ..Default::default()
+            },
+        ];
+        let favorites = visible_skills(CollectionKind::Favorites, skills.clone());
+        assert_eq!(
+            favorites
+                .iter()
+                .map(|skill| skill.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["favorite"]
+        );
+        let library = visible_skills(CollectionKind::Library, skills);
+        assert_eq!(
+            library
+                .iter()
+                .map(|skill| skill.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["public"]
+        );
     }
 
     #[test]

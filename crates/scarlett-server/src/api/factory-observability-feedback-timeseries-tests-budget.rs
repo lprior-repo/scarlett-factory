@@ -8,9 +8,10 @@ async fn budget_excess_fails_explicitly_after_valid_schema() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
     sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
+        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) \
          SELECT 'feedback', 'bulk-'||g, '2026-01-01T00:00:00Z'::timestamptz + make_interval(days => g::int), \
-               jsonb_build_object('feedbackType','judge','value', g::float8) \
+               jsonb_build_object('feedbackType','judge','value', g::float8), \
+               '00000000-0000-4000-8000-000000000001'::uuid \
         FROM generate_series(1, 100002) g",
     )
     .execute(&f.pool)
@@ -84,9 +85,10 @@ async fn repeated_dimension_names_can_exceed_database_transfer_budget() -> TestR
     let f = Fixture::start().await?;
     let router = f.router(true);
     sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
+        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) \
          SELECT 'feedback', 'rep-'||g, '2026-02-10T10:00:00Z'::timestamptz + make_interval(mins => g), \
-               jsonb_build_object('feedbackType','judge','value', g::float8, 'entityName', repeat('x', 4000)) \
+               jsonb_build_object('feedbackType','judge','value', g::float8, 'entityName', repeat('x', 4000)), \
+               '00000000-0000-4000-8000-000000000001'::uuid \
         FROM generate_series(1, 3000) g",
     )
     .execute(&f.pool)
@@ -106,9 +108,10 @@ async fn moderate_repeated_dimensions_stay_under_response_budget() -> TestResult
     let f = Fixture::start().await?;
     let router = f.router(true);
     sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
+        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) \
          SELECT 'feedback', 'mod-'||g, '2026-02-10T10:00:00Z'::timestamptz + make_interval(mins => g), \
-               jsonb_build_object('feedbackType','judge','value', g::float8, 'entityName', repeat('x', 4000)) \
+               jsonb_build_object('feedbackType','judge','value', g::float8, 'entityName', repeat('x', 4000)), \
+               '00000000-0000-4000-8000-000000000001'::uuid \
         FROM generate_series(1, 100) g",
     )
     .execute(&f.pool)

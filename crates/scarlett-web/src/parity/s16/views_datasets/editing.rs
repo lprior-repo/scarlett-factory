@@ -23,6 +23,11 @@ pub fn CsvImport(
                     import.write().error = Some("Choose a CSV file to import.".to_owned());
                     return;
                 };
+                if file.size() > super::super::csv::MAX_CSV_BYTES as u64 {
+                    table.set(None);
+                    import.write().error = Some(format!("CSV file must be at most {} bytes", super::super::csv::MAX_CSV_BYTES));
+                    return;
+                }
                 match file.read_string().await {
                     Ok(text) => match parse_csv(&text) {
                         Ok(parsed) => { fields.set(initial_csv_fields(&parsed)); table.set(Some(parsed)); },
@@ -34,22 +39,26 @@ pub fn CsvImport(
             if let Some(parsed) = parsed {
                 div { class: "csv-column-mapping", role: "group", aria_label: "Map Columns",
                     for (index, header) in parsed.headers.iter().enumerate() {
-                        div { key: "{header}",
+                        div { key: "{index}",
                             label { r#for: "csv-map-{index}", "{header}" }
-                            select { id: "csv-map-{index}", value: fields.read().get(index).copied().unwrap_or(CsvField::Ignore).value(), onchange: move |event| {
+                            select { id: "csv-map-{index}", onchange: move |event| {
                                 fields.write()[index] = CsvField::parse(&event.value());
                                 import.write().error = None;
                             },
-                                option { value: "ignore", "Ignore" }
-                                option { value: "input", "Input" }
-                                option { value: "groundTruth", "Ground Truth" }
-                                option { value: "metadata", "Metadata" }
+                                for field in [CsvField::Ignore, CsvField::Input, CsvField::GroundTruth, CsvField::Metadata] {
+                                    option {
+                                        key: field.value(),
+                                        value: field.value(),
+                                        selected: fields.read().get(index).copied().unwrap_or(CsvField::Ignore) == field,
+                                        "{field.label()}"
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                p { role: "status", "Preview Data: {parsed.rows.len()} rows" }
-                button { r#type: "button", disabled: importing() || import.read().uncertain, onclick: {
+            p { role: "status", "Preview Data: {parsed.rows.len()} rows" }
+            button { r#type: "button", disabled: importing() || import.read().uncertain || import.read().consumed(), onclick: {
                     let parsed = parsed.clone();
                     move |_| {
                         importing.set(true);
@@ -61,12 +70,17 @@ pub fn CsvImport(
                             match items {
                                 Err(message) => import.write().error = Some(message),
                                 Ok(items) => {
-                                    match batch_add_items(&project_id, &dataset_id, &items).await {
-                                        Ok(imported) => {
-                                            import.write().confirmed(imported);
+                                    let total_rows = items.len();
+                                    match import_items(&project_id, &dataset_id, &items).await {
+                                        ImportProgress::Complete { confirmed_rows } => {
+                                            import.write().confirmed(confirmed_rows);
                                             *refresh.write() += 1;
                                         },
-                                        Err(message) => import.write().unknown_outcome(&message),
+                                        ImportProgress::Invalid { message } => import.write().error = Some(message),
+                                        ImportProgress::Failed { chunk, confirmed_rows, message } => {
+                                            import.write().unknown_outcome(&message, confirmed_rows, total_rows, chunk);
+                                            *refresh.write() += 1;
+                                        },
                                     }
                                 },
                             }

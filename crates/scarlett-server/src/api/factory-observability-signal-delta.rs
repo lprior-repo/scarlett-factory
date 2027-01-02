@@ -48,15 +48,6 @@ struct DeltaCursor {
     cursor: i64,
 }
 
-#[cfg(test)]
-pub(super) async fn read_delta(
-    pool: &PgPool,
-    path: &str,
-    query: &str,
-) -> Result<(StatusCode, Value), String> {
-    read_delta_scoped(pool, &ObservabilityScope::unscoped_for_test(), path, query).await
-}
-
 pub(super) async fn read_delta_scoped(
     pool: &PgPool,
     scope: &ObservabilityScope,
@@ -163,8 +154,10 @@ pub(super) async fn read_delta_scoped(
             } else {
                 "e.payload".to_owned()
             };
+            let changes = scope.change_predicate("c.");
+            let join = scope.event_change_join("c", "e");
             let sql = format!(
-                "WITH horizon AS (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid), cand AS (SELECT c.kind, c.id, c.xact_id, c.cursor_id FROM scarlett_signal_changes c WHERE c.kind = $1 AND c.xact_id < (SELECT xid FROM horizon) AND (c.xact_id, c.cursor_id) > ($2::text::xid8, $3::bigint) AND NOT EXISTS (SELECT 1 FROM scarlett_signal_changes newer WHERE newer.kind = c.kind AND newer.id = c.id AND newer.cursor_id > c.cursor_id)), page AS (SELECT {projection} AS payload, c.xact_id, c.cursor_id FROM cand c JOIN scarlett_observability_events e ON e.kind = c.kind AND e.id = c.id WHERE {} ORDER BY c.xact_id ASC, c.cursor_id ASC LIMIT ${}) SELECT COALESCE(jsonb_agg(jsonb_build_object('item', payload, 'xact', xact_id::text, 'cursor', cursor_id::text) ORDER BY xact_id, cursor_id), '[]'::jsonb) AS items, (SELECT xid::text FROM horizon) AS horizon FROM page",
+                "WITH horizon AS (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid), cand AS (SELECT c.kind, c.id, c.xact_id, c.cursor_id FROM scarlett_signal_changes c WHERE c.kind = $1 AND {changes} AND c.xact_id < (SELECT xid FROM horizon) AND (c.xact_id, c.cursor_id) > ($2::text::xid8, $3::bigint) AND NOT EXISTS (SELECT 1 FROM scarlett_signal_changes newer WHERE newer.kind = c.kind AND newer.id = c.id AND newer.organization_id = c.organization_id AND newer.project_id = c.project_id AND newer.cursor_id > c.cursor_id)), page AS (SELECT {projection} AS payload, c.xact_id, c.cursor_id FROM cand c JOIN scarlett_observability_events e ON e.kind = c.kind AND e.id = c.id AND {join} WHERE {} ORDER BY c.xact_id ASC, c.cursor_id ASC LIMIT ${}) SELECT COALESCE(jsonb_agg(jsonb_build_object('item', payload, 'xact', xact_id::text, 'cursor', cursor_id::text) ORDER BY xact_id, cursor_id), '[]'::jsonb) AS items, (SELECT xid::text FROM horizon) AS horizon FROM page",
                 shared.join(" AND "),
                 next,
             );

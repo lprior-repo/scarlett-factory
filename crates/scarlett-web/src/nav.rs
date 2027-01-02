@@ -61,6 +61,7 @@ impl Gate {
 pub(crate) struct PaletteEntry {
     pub label: &'static str,
     pub to: fn(String) -> Route,
+    pub project_query: bool,
 }
 
 pub(crate) struct NavEntry {
@@ -71,6 +72,16 @@ pub(crate) struct NavEntry {
     pub to: fn(String) -> Route,
     pub selected: fn(&Route) -> bool,
     pub palette: Option<PaletteEntry>,
+    pub project_query: bool,
+}
+
+pub(crate) fn path(to: fn(String) -> Route, project_query: bool, project_id: &str) -> String {
+    let path = to(project_id.to_owned()).to_string();
+    if project_query {
+        crate::routes::with_project(&path, project_id)
+    } else {
+        path
+    }
 }
 
 const fn entry(
@@ -88,11 +99,21 @@ const fn entry(
         to,
         selected,
         palette: None,
+        project_query: false,
     }
 }
 
 const fn palette(mut entry: NavEntry, label: &'static str, to: fn(String) -> Route) -> NavEntry {
-    entry.palette = Some(PaletteEntry { label, to });
+    entry.palette = Some(PaletteEntry {
+        label,
+        to,
+        project_query: entry.project_query,
+    });
+    entry
+}
+
+const fn project_scoped(mut entry: NavEntry) -> NavEntry {
+    entry.project_query = true;
     entry
 }
 
@@ -180,18 +201,30 @@ pub(crate) static NAV: &[NavEntry] = &[
         Group::Build,
         "Workflows",
         Some(Icon::Workflow),
-        |project_id| Route::FactoryWorkflows { project_id },
+        |project_id| Route::FactoryWorkflows {
+            project_id,
+            source: None,
+            workflow_id: None,
+        },
         |route| {
             matches!(
                 route,
-                Route::Workflows {}
+                Route::Workflows { .. }
                     | Route::WorkflowDefinition { .. }
                     | Route::WorkflowRuns { .. }
                     | Route::WorkflowRun { .. }
+                    | Route::FabroWorkflowDefinition { .. }
+                    | Route::MastraWorkflowDefinition { .. }
+                    | Route::ObservabilityTraces { .. }
+                    | Route::ObservabilityTrace { .. }
                     | Route::FactoryWorkflows { .. }
                     | Route::FactoryWorkflowDefinition { .. }
                     | Route::FactoryWorkflowRuns { .. }
                     | Route::FactoryWorkflowRun { .. }
+                    | Route::FactoryFabroWorkflowDefinition { .. }
+                    | Route::FactoryMastraWorkflowDefinition { .. }
+                    | Route::FactoryObservabilityTraces { .. }
+                    | Route::FactoryObservabilityTrace { .. }
             )
         },
     ),
@@ -275,6 +308,54 @@ pub(crate) static NAV: &[NavEntry] = &[
         Some(Icon::Agent),
         |_| Route::StoredAgents {},
         |route| matches!(route, Route::StoredAgents {}),
+    ),
+    palette(
+        project_scoped(entry(
+            Group::Build,
+            "Agent builder",
+            Some(Icon::Agent),
+            |_| Route::S19BuilderRoot {},
+            |route| {
+                matches!(
+                    route,
+                    Route::S19BuilderRoot {}
+                        | Route::S19Agents {}
+                        | Route::S19CreateAgent {}
+                        | Route::S19EditAgent { .. }
+                        | Route::S19ViewAgent { .. }
+                        | Route::S19Skills {}
+                        | Route::S19CreateSkill {}
+                        | Route::S19EditSkill { .. }
+                        | Route::S19ViewSkill { .. }
+                        | Route::S19Favorites {}
+                        | Route::S19Infrastructure {}
+                )
+            },
+        )),
+        "Go to Agent builder",
+        |_| Route::S19BuilderRoot {},
+    ),
+    palette(
+        project_scoped(entry(
+            Group::Build,
+            "Library",
+            Some(Icon::Book),
+            |_| Route::S19Library {},
+            |route| matches!(route, Route::S19Library {}),
+        )),
+        "Go to Library",
+        |_| Route::S19Library {},
+    ),
+    palette(
+        project_scoped(entry(
+            Group::Build,
+            "Templates",
+            Some(Icon::Data),
+            |_| Route::S19Templates {},
+            |route| matches!(route, Route::S19Templates {} | Route::S19Template { .. }),
+        )),
+        "Go to Templates",
+        |_| Route::S19Templates {},
     ),
     palette(
         gated(

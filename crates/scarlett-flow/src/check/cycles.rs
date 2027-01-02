@@ -12,11 +12,17 @@ use crate::graph::{Graph, Join};
 use crate::ids::{EdgeId, NodeId};
 
 fn node_id(index: usize) -> Option<NodeId> {
-    u32::try_from(index).ok().map(NodeId::new)
+    match u32::try_from(index) {
+        Ok(value) => Some(NodeId::new(value)),
+        Err(_) => None,
+    }
 }
 
 fn cell(buffer: &[usize], index: usize) -> usize {
-    match buffer.get(index) {Some(value) => *value, None => usize::MAX}
+    match buffer.get(index) {
+        Some(value) => *value,
+        None => usize::MAX,
+    }
 }
 
 fn flag(buffer: &[bool], index: usize) -> bool {
@@ -304,7 +310,8 @@ impl Analyzer<'_> {
         assert!(index < self.graph.nodes.len());
         assert!(from_loop.len() > index);
         assert!(from_outside.len() > index);
-        let mut has_loop_input = false;        let mut has_external_input = false;
+        let mut has_loop_input = false;
+        let mut has_external_input = false;
         let node = NodeIndex::new(index);
         for edge in self
             .network

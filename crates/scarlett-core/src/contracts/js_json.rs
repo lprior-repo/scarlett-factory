@@ -1,7 +1,7 @@
+use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::iter::Peekable;
 use std::str::CharIndices;
-use serde_json::{Map, Value};
 const STAND_IN_BASE: u32 = 0xF0000;
 const STAND_IN_LAST: u32 = STAND_IN_BASE + 0x7FF;
 const ESCAPE: char = '\u{10FFFF}';
@@ -70,7 +70,7 @@ pub fn js_utf16_units(text: &str) -> impl Iterator<Item = u16> + '_ {
         let mut buf = [0u16; 2];
         let len = match glyph {
             Glyph::Lone(unit) => {
-                buf[0] = unit;
+                buf = [unit, 0];
                 1
             }
             Glyph::Char(ch) => ch.encode_utf16(&mut buf).len(),
@@ -80,9 +80,13 @@ pub fn js_utf16_units(text: &str) -> impl Iterator<Item = u16> + '_ {
 }
 fn lone_surrogate_unit(ch: char) -> Option<u16> {
     let code = u32::from(ch);
-    (STAND_IN_BASE..=STAND_IN_LAST)
-        .contains(&code)
-        .then(|| 0xD800 + u16::try_from(code - STAND_IN_BASE).unwrap_or_default())
+    if !(STAND_IN_BASE..=STAND_IN_LAST).contains(&code) {
+        return None;
+    }
+    match u16::try_from(code - STAND_IN_BASE) {
+        Ok(offset) => Some(0xD800 + offset),
+        Err(_) => None,
+    }
 }
 fn stand_in_char(unit: u16) -> Option<char> {
     (0xD800..=0xDFFF)
@@ -133,7 +137,9 @@ fn store_string_literals(text: &str) -> Cow<'_, str> {
     match out {
         None => Cow::Borrowed(text),
         Some(mut buf) => {
-            buf.push_str(&text[copied..]);
+            if let Some(rest) = text.get(copied..) {
+                buf.push_str(rest);
+            }
             Cow::Owned(buf)
         }
     }
@@ -145,7 +151,9 @@ fn flush<'a>(
     upto: usize,
 ) -> &'a mut String {
     let buf = out.get_or_insert_with(|| String::with_capacity(text.len() + 8));
-    buf.push_str(&text[*copied..upto]);
+    if let Some(pending) = text.get(*copied..upto) {
+        buf.push_str(pending);
+    }
     *copied = upto;
     buf
 }
@@ -165,8 +173,14 @@ fn escape_unit(bytes: &[u8], at: usize) -> Option<u16> {
     if !digits.iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
-    let text = std::str::from_utf8(digits).ok()?;
-    u16::from_str_radix(text, 16).ok()
+    let text = match std::str::from_utf8(digits) {
+        Ok(text) => text,
+        Err(_) => return None,
+    };
+    match u16::from_str_radix(text, 16) {
+        Ok(unit) => Some(unit),
+        Err(_) => None,
+    }
 }
 fn low_escape_at(bytes: &[u8], at: usize) -> bool {
     bytes.get(at) == Some(&b'\\')
@@ -224,7 +238,10 @@ pub fn array_index(key: &str) -> Option<u32> {
     if !matches!(first, b'1'..=b'9') || key.len() > 10 {
         return None;
     }
-    key.parse().ok().filter(|index| *index != u32::MAX)
+    match key.parse() {
+        Ok(index) if index != u32::MAX => Some(index),
+        _ => None,
+    }
 }
 pub fn js_number(raw: Option<&str>) -> f64 {
     let Some(raw) = raw else {
@@ -262,10 +279,10 @@ fn radix_value(digits: &str, radix: u32) -> f64 {
     value
 }
 fn decimal_value(text: &str) -> f64 {
-    let body = text
-        .strip_prefix('+')
-        .or_else(|| text.strip_prefix('-'))
-        .unwrap_or(text);
+    let body = match text.strip_prefix('+').or_else(|| text.strip_prefix('-')) {
+        Some(body) => body,
+        None => text,
+    };
     if body == "Infinity" {
         return if text.starts_with('-') {
             f64::NEG_INFINITY
@@ -276,22 +293,34 @@ fn decimal_value(text: &str) -> f64 {
     if !is_decimal_literal(body) {
         return f64::NAN;
     }
-    text.parse::<f64>().unwrap_or(f64::NAN)
+    match text.parse::<f64>() {
+        Ok(number) => number,
+        Err(_) => f64::NAN,
+    }
 }
 fn is_decimal_literal(body: &str) -> bool {
     let (mantissa, exponent) = match body.find(['e', 'E']) {
-        Some(index) => (&body[..index], Some(&body[index + 1..])),
+        Some(index) => match (body.get(..index), body.get(index + 1..)) {
+            (Some(mantissa), Some(exponent)) => (mantissa, Some(exponent)),
+            _ => (body, None),
+        },
         None => (body, None),
     };
-    let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let (int_part, frac_part) = match mantissa.split_once('.') {
+        Some(parts) => parts,
+        None => (mantissa, ""),
+    };
     let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
     let mantissa_ok =
         (!int_part.is_empty() || !frac_part.is_empty()) && digits(int_part) && digits(frac_part);
     let exponent_ok = exponent.is_none_or(|exponent| {
-        let digits = exponent
+        let digits = match exponent
             .strip_prefix('+')
             .or_else(|| exponent.strip_prefix('-'))
-            .unwrap_or(exponent);
+        {
+            Some(digits) => digits,
+            None => exponent,
+        };
         !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
     });
     mantissa_ok && exponent_ok
@@ -370,15 +399,25 @@ pub fn write_js_value(value: &Value, out: &mut String) {
         }
     }
 }
-pub fn write_js_string(text: &str, out: &mut String) {
+fn hex_digit(index: u32) -> Option<char> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
+    let index = match usize::try_from(index) {
+        Ok(index) => index,
+        Err(_) => return None,
+    };
+    HEX.get(index).copied().map(char::from)
+}
+
+pub fn write_js_string(text: &str, out: &mut String) {
     out.push('"');
     for glyph in glyphs(text) {
         match glyph {
             Glyph::Lone(unit) => {
                 out.push_str("\\u");
-                for shift in [12, 8, 4, 0] {
-                    out.push(char::from(HEX[usize::from((unit >> shift) & 0xf)]));
+                for shift in [12u32, 8, 4, 0] {
+                    if let Some(digit) = hex_digit(u32::from((unit >> shift) & 0xf)) {
+                        out.push(digit);
+                    }
                 }
             }
             Glyph::Char(ch) => match ch {
@@ -390,10 +429,14 @@ pub fn write_js_string(text: &str, out: &mut String) {
                 '\r' => out.push_str("\\r"),
                 '\t' => out.push_str("\\t"),
                 ch if ch < ' ' => {
-                    let byte = ch as usize;
+                    let code = u32::from(ch);
                     out.push_str("\\u00");
-                    out.push(char::from(HEX[byte >> 4]));
-                    out.push(char::from(HEX[byte & 0xf]));
+                    if let Some(digit) = hex_digit(code >> 4) {
+                        out.push(digit);
+                    }
+                    if let Some(digit) = hex_digit(code & 0xf) {
+                        out.push(digit);
+                    }
                 }
                 ch => out.push(ch),
             },

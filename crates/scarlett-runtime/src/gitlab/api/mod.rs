@@ -207,9 +207,13 @@ fn platform_request(
         .proxy(connection_id, &request)
         .map_err(|error| {
             GitLabClientError::Api(match error.status {
-                Some(status) => {
-                    GitLabApiError::new(error.detail.unwrap_or(error.message), Some(status))
-                }
+                Some(status) => GitLabApiError::new(
+                    match error.detail {
+                        Some(detail) => detail,
+                        None => error.message,
+                    },
+                    Some(status),
+                ),
                 None => GitLabApiError::new(error.message, None),
             })
         })?

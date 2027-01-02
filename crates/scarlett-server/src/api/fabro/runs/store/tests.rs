@@ -16,7 +16,14 @@ use super::super::shape::RunStatus;
 use super::{PgRunStore, RunStore as _};
 
 const SOURCE: &str = "finish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n";
-const MIGRATION: &str = include_str!("../../../../../../../migrations/0100-api-runs.sql");
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../../../../../../migrations/0100-api-runs.sql"),
+    include_str!("../../../../../../../migrations/0120-api-workflow-versions.sql"),
+    include_str!("../../../../../../../migrations/0170-fb12-catalog.sql"),
+    include_str!("../../../../../../../migrations/0456-run-admission.sql"),
+    include_str!("../../../../../../../migrations/0454-fb11-automations.sql"),
+    include_str!("../../../../../../../migrations/0457-fb11-automation-provenance.sql"),
+];
 
 async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
     assert_eq!(
@@ -40,7 +47,9 @@ async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
         .connect_with(base.database(&database))
         .await?;
     scarlett_runtime::flow::owner::install(&pool).await?;
-    sqlx::raw_sql(MIGRATION).execute(&pool).await?;
+    for migration in MIGRATIONS {
+        sqlx::raw_sql(migration).execute(&pool).await?;
+    }
     Ok(pool)
 }
 
@@ -221,5 +230,199 @@ async fn postgres_store_enforces_scope_and_run_lifecycle() -> Result<(), Box<dyn
         store.settings(&scope, id(&first)).await.unwrap_err(),
         StoreError::NotFound
     );
+    Ok(())
+}
+
+async fn insert_definition(
+    pool: &PgPool,
+    scope: &Scope,
+    run: &api_runs::Run,
+    version: &[u8; 32],
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_workflow_versions
+         (org, project_id, workflow_version_id, entrypoint, workflow_name, workflow_slug,
+          canonical_bytes, dependencies)
+         VALUES ($1, $2, $3, 'workflows/release.yaml', 'Release', 'release', $4, '{}')",
+    )
+    .bind(scope.org())
+    .bind(scope.project())
+    .bind(version.as_slice())
+    .bind(b"finish: done\nnodes:\n  done:\n    step: noop\n".as_slice())
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_run_definitions
+         (org, project_id, run_id, workflow_version_id, workflow_name, workflow_slug,
+          entrypoint, source, graph_name, node_count, edge_count, title, goal, target,
+          environment_id, labels, created_by, native_run_id)
+         VALUES ($1, $2, $3, $4, 'Release', 'release', 'workflows/release.yaml', $5,
+                 'release-graph', 3, 2, $6, 'ship it', '{}', 'production',
+                 '{\"team\":\"release\"}', $7, $8)",
+    )
+    .bind(scope.org())
+    .bind(scope.project())
+    .bind(id(run).to_string())
+    .bind(version.as_slice())
+    .bind(SOURCE)
+    .bind(&run.title)
+    .bind(json!({"kind": "user", "login": "octocat"}))
+    .bind(run.id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn postgres_store_reads_scoped_definition_automation_and_events()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
+    let store = PgRunStore::new(pool.clone());
+    let project = Uuid::new_v4();
+    let scope = scope("org", project);
+    let foreign = scope("org", Uuid::new_v4());
+    let run = start(&pool, &scope, "metadata", "metadata").await;
+    let legacy = start(&pool, &scope, "legacy", "legacy").await;
+    let version = [7_u8; 32];
+    insert_definition(&pool, &scope, &run, &version).await?;
+    insert_definition(&pool, &foreign, &run, &[8_u8; 32]).await?;
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_automation_runs
+         (org, project, automation_id, run_id, trigger_id, automation_name,
+          workflow_source_json, workflow_source_resolved_sha)
+         VALUES ($1, $2, 'nightly', $3, 'trigger-1', 'Nightly',
+                 '{\"repo\":\"acme/widgets\",\"branch\":\"main\",\"tag\":\"v1\"}', $4)",
+    )
+    .bind(scope.org())
+    .bind(scope.project().to_string())
+    .bind(run.id)
+    .bind("a".repeat(40))
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO public.scarlett_api_automation_runs
+         (org, project, automation_id, run_id, trigger_id, automation_name,
+          workflow_source_json, workflow_source_resolved_sha)
+         VALUES ($1, $2, 'incomplete', $3, 'trigger-2', 'Incomplete',
+                 '{\"repo\":\"acme/widgets\"}', $4)",
+    )
+    .bind(scope.org())
+    .bind(scope.project().to_string())
+    .bind(legacy.id)
+    .bind("b".repeat(40))
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO flow.record (run_id, execution, first_seq, count, body, recorded_at)
+         VALUES ($1, 0, 1, 1, '\\x00', '2027-01-02T03:04:05Z')",
+    )
+    .bind(run.id)
+    .execute(&pool)
+    .await?;
+
+    let view = store.get(&scope, id(&run)).await?;
+    assert_eq!(view.run.workflow_name.as_deref(), Some("Release"));
+    assert_eq!(view.run.workflow_slug.as_deref(), Some("release"));
+    assert_eq!(view.run.graph_name.as_deref(), Some("release-graph"));
+    assert_eq!(view.run.node_count, Some(3));
+    assert_eq!(view.run.edge_count, Some(2));
+    assert_eq!(view.run.goal, "ship it");
+    assert_eq!(view.run.labels, json!({"team": "release"}));
+    assert_eq!(
+        view.run.created_by,
+        Some(json!({"kind": "user", "login": "octocat"}))
+    );
+    assert_eq!(
+        view.run.automation,
+        Some(json!({
+            "id": "nightly",
+            "name": "Nightly",
+            "trigger_id": "trigger-1",
+            "workflow_source": {
+                "repo": "acme/widgets",
+                "branch": "main",
+                "tag": "v1",
+                "resolved_sha": "a".repeat(40),
+            }
+        }))
+    );
+    assert_eq!(
+        view.run.last_event_at,
+        Some(jiff::Timestamp::from_str("2027-01-02T03:04:05Z")?)
+    );
+
+    let legacy = store.get(&scope, id(&legacy)).await?;
+    assert_eq!(legacy.run.created_by, None);
+    assert_eq!(legacy.run.node_count, Some(1));
+    assert_eq!(legacy.run.edge_count, Some(0));
+    assert_eq!(legacy.run.graph_name, None);
+    assert_eq!(legacy.run.last_event_at, None);
+    assert_eq!(
+        legacy
+            .run
+            .automation
+            .and_then(|automation| { automation.get("workflow_source").cloned() }),
+        Some(serde_json::Value::Null)
+    );
+
+    let page = store.list(&scope, &ListQuery::default()).await?;
+    assert_eq!(page.total, 2);
+    let listed = page
+        .runs
+        .iter()
+        .find(|view| view.run.id == id(&run))
+        .ok_or("missing listed run")?;
+    assert_eq!(listed.run.workflow_slug.as_deref(), Some("release"));
+    assert_eq!(listed.run.created_by, view.run.created_by);
+
+    assert_eq!(
+        store.get(&foreign, id(&run)).await.unwrap_err(),
+        StoreError::NotFound
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn postgres_store_reads_direct_run_principal_and_settings()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
+    let store = PgRunStore::new(pool.clone());
+    let scope = scope("org", Uuid::new_v4());
+    let principal = api_runs::definitions::Principal::user(
+        "https://issuer.example".to_owned(),
+        "subject".to_owned(),
+        "octocat".to_owned(),
+        api_runs::definitions::AuthMethod::Github,
+    );
+    let run = api_runs::start_with_principal(
+        &pool,
+        &runtime_scope(&scope),
+        Start {
+            identity: RuntimeIdentity::Key("principal".to_owned()),
+            source: SOURCE.to_owned(),
+            context: json!({}),
+            title: "principal".to_owned(),
+            parent: None,
+            labels: json!({}),
+            settings: json!({
+                "workflow_name": "Stored name",
+                "workflow_slug": "stored-slug",
+                "graph_name": "stored-graph",
+                "node_count": 99,
+                "edge_count": 99
+            }),
+            alias: None,
+        },
+        Some(&principal),
+    )
+    .await?;
+    let view = store.get(&scope, id(&run)).await?;
+    assert_eq!(view.run.created_by, Some(serde_json::to_value(principal)?));
+    assert_eq!(view.run.workflow_name.as_deref(), Some("Stored name"));
+    assert_eq!(view.run.graph_name.as_deref(), Some("stored-graph"));
+    assert_eq!(view.run.node_count, Some(1));
+    assert_eq!(view.run.edge_count, Some(0));
     Ok(())
 }

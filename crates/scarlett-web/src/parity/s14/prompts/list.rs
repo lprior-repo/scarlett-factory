@@ -49,11 +49,17 @@ pub(super) fn PromptList(project_id: String, direction: Option<Direction>) -> El
     let search = use_signal(String::new);
     let mut page = use_signal(|| 0usize);
     let mut active = use_signal(|| 0usize);
-    let blocks = use_query((page(), direction), true, {
+    let blocks = use_query((page(), direction, search.read().clone()), true, {
         let client = client.clone();
-        move |(page, direction)| {
+        move |(page, direction, search)| {
             let client = client.clone();
-            async move { client.blocks(page, direction).await }
+            async move {
+                if search.trim().is_empty() {
+                    client.blocks(page, direction).await
+                } else {
+                    client.all_blocks(direction).await
+                }
+            }
         }
     });
     let cms = use_query((), false, move |()| {
@@ -99,7 +105,7 @@ pub(super) fn PromptList(project_id: String, direction: Option<Direction>) -> El
     });
     let refresh = blocks.refresher();
     let query = search.read();
-    let is_empty = empty_collection(page(), data.as_deref());
+    let is_empty = empty_collection(page(), &query, data.as_deref());
     let shows_tools = !is_failed && (!is_empty || !query.trim().is_empty());
     rsx! {
         main { class: "prompt-page", "data-testid": "prompts-page",
@@ -134,8 +140,8 @@ pub(super) fn PromptList(project_id: String, direction: Option<Direction>) -> El
     }
 }
 
-pub(super) fn empty_collection(page: usize, data: Option<&PromptPage>) -> bool {
-    page == 0 && data.is_some_and(|data| data.prompt_blocks.is_empty())
+pub(super) fn empty_collection(page: usize, query: &str, data: Option<&PromptPage>) -> bool {
+    page == 0 && query.trim().is_empty() && data.is_some_and(|data| data.prompt_blocks.is_empty())
 }
 
 fn visible<'a>(data: &'a PromptPage, search: &'a str) -> impl Iterator<Item = &'a PromptBlock> {
@@ -219,7 +225,11 @@ fn Blocks(
     };
     let sorted = address::list(&project_id, Some(next));
     let navigator = use_navigator();
-    let pages = data.total.div_ceil(PER_PAGE);
+    let pages = if query.trim().is_empty() {
+        data.total.div_ceil(PER_PAGE)
+    } else {
+        1
+    };
     rsx! {
         div { class: "prompt-table-frame", aria_busy: is_previous.to_string(),
             table { class: "prompt-table", aria_label: "Prompts",
@@ -288,7 +298,7 @@ fn Blocks(
                 }
             }
         }
-        if pages > 1 || page() > 0 {
+        if pages > 1 {
             Pagination { page, pages, is_previous, onturn: move |()| active.set(0) }
         }
     }

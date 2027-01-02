@@ -59,7 +59,9 @@ pub(super) fn typed_prefix(before: &str) -> Option<&str> {
             .rev()
             .take_while(|byte| names_a_path(*byte))
             .count();
-    before[..start].ends_with("{{").then(|| &before[start..])
+    let prefix = before.get(..start)?;
+    let typed = before.get(start..)?;
+    prefix.ends_with("{{").then_some(typed)
 }
 
 pub(super) fn matching<'a>(all: &'a [Suggestion], prefix: &str) -> Vec<&'a Suggestion> {
@@ -73,13 +75,14 @@ pub(super) fn complete(text: &str, caret: usize, path: &str) -> Option<(String, 
     let (before, after) = (text.get(..caret)?, text.get(caret..)?);
     let start = caret - typed_prefix(before)?.len();
     let rest = after.bytes().take_while(|byte| names_a_path(*byte)).count();
-    let tail = if after[rest..].starts_with("}}") {
-        &after[rest..]
+    let remainder = after.get(rest..)?;
+    let tail = if remainder.starts_with("}}") {
+        remainder
     } else {
         after
     };
     let closing = if tail.starts_with("}}") { "" } else { "}}" };
-    let completed = [&text[..start], path, closing, tail].concat();
+    let completed = [text.get(..start)?, path, closing, tail].concat();
     Some((completed, start + path.len() + closing.len()))
 }
 

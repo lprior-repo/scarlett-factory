@@ -51,7 +51,9 @@ impl LinearError {
         match self {
             Self::Graphql { path, .. } => match path {
                 None => true,
-                Some(parts) => parts.len() == 1 && parts[0].as_str() == Some(field),
+                Some(parts) => {
+                    parts.len() == 1 && parts.first().and_then(Value::as_str) == Some(field)
+                }
             },
             _ => false,
         }

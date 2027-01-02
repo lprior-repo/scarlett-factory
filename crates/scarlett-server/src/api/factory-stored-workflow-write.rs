@@ -1,3 +1,4 @@
+use super::parity::mastra::stored_scope::StoredScope;
 use super::{PgPool, StatusCode, Value, json};
 
 fn err(status: StatusCode, message: impl Into<String>) -> (StatusCode, Value) {
@@ -7,11 +8,12 @@ fn err(status: StatusCode, message: impl Into<String>) -> (StatusCode, Value) {
 const UPDATE_ACTIVE: &str = r#"UPDATE scarlett_workflow_definitions SET description=$2, metadata=$3,
     "inputSchema"=$4, "outputSchema"=$5, "stateSchema"=$6,
     "requestContextSchema"=$7, graph=$8, schedule=$9, status='active',
-    "updatedAt"=now(), "updatedAtZ"=now() WHERE id=$1 AND status='active'"#;
+    "updatedAt"=now(), "updatedAtZ"=now()
+    WHERE id=$1 AND status='active' AND org_id=$10 AND project_id=$11::uuid"#;
 const INSERT_IF_ABSENT: &str = r#"INSERT INTO scarlett_workflow_definitions
-    (id,description,metadata,"inputSchema","outputSchema","stateSchema","requestContextSchema",graph,schedule,status,source,"authorId","createdAt","updatedAt")
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active','storage',$10,now(),now())
-    ON CONFLICT (id) DO NOTHING"#;
+    (id,description,metadata,"inputSchema","outputSchema","stateSchema","requestContextSchema",graph,schedule,status,source,"authorId","createdAt","updatedAt",org_id,project_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active','storage',$10,now(),now(),$11,$12::uuid)
+    ON CONFLICT (org_id,project_id,id) DO NOTHING"#;
 
 fn save_query<'q>(
     definition: &'q Value,
@@ -32,13 +34,16 @@ fn save_query<'q>(
 fn save_query_with_author<'q>(
     definition: &'q Value,
     statement: &'static str,
+    scope: &'q StoredScope,
 ) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
-    save_query(definition, statement).bind(definition["authorId"].as_str())
+    save_query(definition, statement)
+        .bind(definition["authorId"].as_str())
+        .bind(scope.org_id())
+        .bind(scope.project_key())
 }
 
 const ROOT_FIELDS: &[&str] = &[
     "id",
-    "authorId",
     "description",
     "metadata",
     "inputSchema",
@@ -51,7 +56,6 @@ const ROOT_FIELDS: &[&str] = &[
 ];
 const DEPENDENCY_FIELDS: &[&str] = &[
     "id",
-    "authorId",
     "description",
     "metadata",
     "inputSchema",
@@ -74,7 +78,6 @@ fn definition_valid(definition: &Value, root: bool) -> bool {
     let fields = if root { ROOT_FIELDS } else { DEPENDENCY_FIELDS };
     object.keys().all(|key| fields.contains(&key.as_str()))
         && definition["id"].as_str().is_some_and(workflow_id_valid)
-        && definition.get("authorId").is_none_or(Value::is_string)
         && definition.get("description").is_none_or(Value::is_string)
         && definition.get("metadata").is_none_or(Value::is_object)
         && definition["inputSchema"].is_object()
@@ -94,12 +97,16 @@ fn definition_valid(definition: &Value, root: bool) -> bool {
 }
 
 const SAVE: &str = r#"INSERT INTO scarlett_workflow_definitions
-    (id,description,metadata,"inputSchema","outputSchema","stateSchema","requestContextSchema",graph,schedule,status,source,"authorId","createdAt","updatedAt")
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active','storage',$10,now(),now())
-    ON CONFLICT (id) DO UPDATE SET description=EXCLUDED.description, metadata=EXCLUDED.metadata,
+    (id,description,metadata,"inputSchema","outputSchema","stateSchema","requestContextSchema",graph,schedule,status,source,"authorId","createdAt","updatedAt",org_id,project_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active','storage',$10,now(),now(),$11,$12::uuid)
+    ON CONFLICT (org_id,project_id,id) DO UPDATE SET description=EXCLUDED.description, metadata=EXCLUDED.metadata,
         "inputSchema"=EXCLUDED."inputSchema", "outputSchema"=EXCLUDED."outputSchema",
         "stateSchema"=EXCLUDED."stateSchema", "requestContextSchema"=EXCLUDED."requestContextSchema",
-        graph=EXCLUDED.graph, schedule=EXCLUDED.schedule, "updatedAt"=now()"#;
+        graph=EXCLUDED.graph, schedule=EXCLUDED.schedule,
+        "authorId"=EXCLUDED."authorId", org_id=EXCLUDED.org_id,
+        project_id=EXCLUDED.project_id, "updatedAt"=now()
+        WHERE scarlett_workflow_definitions.org_id=$11
+          AND scarlett_workflow_definitions.project_id=$12::uuid"#;
 
 fn prepare(config: &Value, strict_structure: bool) -> Result<Vec<usize>, (StatusCode, Value)> {
     let dependencies = match config.get("dependencies") {
@@ -164,6 +171,7 @@ fn success(config: &Value) -> (StatusCode, Value) {
 
 pub(in crate::units) async fn save_workflow_definition_if_unchanged(
     pool: &PgPool,
+    scope: &StoredScope,
     config: &Value,
     expected: Option<&Value>,
 ) -> (StatusCode, Value) {
@@ -174,7 +182,7 @@ pub(in crate::units) async fn save_workflow_definition_if_unchanged(
         return response;
     }
     let root_id = config["id"].as_str().unwrap_or_default();
-    match persist_if_unchanged(pool, config, root_id, expected).await {
+    match persist_if_unchanged(pool, scope, config, root_id, expected).await {
         Ok(()) => success(config),
         Err(GuardedSaveError::Conflict) => {
             err(StatusCode::CONFLICT, "Workflow changed since planning")
@@ -188,15 +196,27 @@ pub(in crate::units) async fn save_workflow_definition_if_unchanged(
 
 pub(in crate::units) async fn save_workflow_definition(
     pool: &PgPool,
+    scope: &StoredScope,
     config: &Value,
 ) -> (StatusCode, Value) {
     let order = match prepare(config, false) {
         Ok(order) => order,
         Err(response) => return response,
     };
-    if let Err(error) = persist(pool, ordered_definitions(config, order)).await {
-        tracing::error!(%error, "Workflow definition transaction failed");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
+
+    match persist(pool, scope, ordered_definitions(config, order)).await {
+        Ok(()) => {}
+        Err(PersistError::Conflict) => {
+            return err(
+                StatusCode::CONFLICT,
+                "Workflow id belongs to another project",
+            );
+        }
+        Err(PersistError::Store(error)) => {
+            tracing::error!(%error, "Workflow definition transaction failed");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
+        }
+
     }
     success(config)
 }
@@ -208,33 +228,56 @@ enum GuardedSaveError {
 
 async fn persist_if_unchanged(
     pool: &PgPool,
+    scope: &StoredScope,
     definition: &Value,
     root_id: &str,
     expected: Option<&Value>,
 ) -> Result<(), GuardedSaveError> {
     let mut tx = pool.begin().await.map_err(GuardedSaveError::Store)?;
     let current = sqlx::query_as::<_, (Value, String)>(
-        "SELECT to_jsonb(w), w.status FROM scarlett_workflow_definitions w WHERE w.id=$1 FOR UPDATE",
+
+        "SELECT to_jsonb(w), w.status FROM scarlett_workflow_definitions w \
+         WHERE w.id=$1 AND w.org_id=$2 AND w.project_id=$3::uuid FOR UPDATE",
     )
     .bind(root_id)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
     .fetch_optional(&mut *tx)
     .await
     .map_err(GuardedSaveError::Store)?;
     let current_active = current
         .as_ref()
         .filter(|(_, status)| status == "active")
-        .map(|(record, _)| record);
-    if current_active != expected || (expected.is_none() && current.is_some()) {
+        .map(|(record, _)| {
+            let mut record = record.clone();
+            super::super::factory_scarlett_api_stored_extra::strip(
+                &mut record,
+                &["org_id", "project_id"],
+            );
+            record
+        });
+    let expected = expected.map(|expected| {
+        let mut expected = expected.clone();
+        super::super::factory_scarlett_api_stored_extra::strip(
+            &mut expected,
+            &["org_id", "project_id"],
+        );
+        expected
+    });
+    if current_active.as_ref() != expected.as_ref() || (expected.is_none() && current.is_some()) {
         return Err(GuardedSaveError::Conflict);
     }
     let affected = if current.is_some() {
+
         save_query(definition, UPDATE_ACTIVE)
+            .bind(scope.org_id())
+            .bind(scope.project_key())
             .execute(&mut *tx)
             .await
             .map_err(GuardedSaveError::Store)?
             .rows_affected()
     } else {
-        save_query_with_author(definition, INSERT_IF_ABSENT)
+        save_query_with_author(definition, INSERT_IF_ABSENT, scope)
             .execute(&mut *tx)
             .await
             .map_err(GuardedSaveError::Store)?
@@ -246,15 +289,34 @@ async fn persist_if_unchanged(
     tx.commit().await.map_err(GuardedSaveError::Store)
 }
 
+enum PersistError {
+    Conflict,
+    Store(sqlx::Error),
+}
+
+impl From<sqlx::Error> for PersistError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Store(error)
+    }
+}
+
 async fn persist<'a>(
     pool: &PgPool,
+    scope: &StoredScope,
     definitions: impl Iterator<Item = &'a Value>,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), PersistError> {
     let mut tx = pool.begin().await?;
     for definition in definitions {
-        save_query_with_author(definition, SAVE)
+
+        let affected = save_query_with_author(definition, SAVE, scope)
+
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected();
+        if affected != 1 {
+            return Err(PersistError::Conflict);
+        }
     }
-    tx.commit().await
+    tx.commit().await?;
+    Ok(())
 }

@@ -124,16 +124,25 @@ impl Choice<'_> {
     }
 }
 
+fn card_of(cards: &[Card; 2], g: Gpu) -> Option<&Card> {
+    cards.get(g.index())
+}
+
+fn card_of_mut(cards: &mut [Card; 2], g: Gpu) -> Option<&mut Card> {
+    cards.get_mut(g.index())
+}
+
 fn usable_fields(cards: &[Card; 2], no_local: bool, now: Millis, req: &Request, g: Gpu) -> bool {
     !no_local
         && req.only.is_none()
         && !matches!(req.lane, Lane::Pinned(pin) if pin != g)
         && req.gpus & g.bit() == 0
-        && cards[g.index()].down_until <= now
+        && card_of(cards, g).is_some_and(|card| card.down_until <= now)
 }
 
 fn available_fields(cards: &[Card; 2], no_local: bool, now: Millis, req: &Request, g: Gpu) -> bool {
-    cards[g.index()].busy < Gpu::SLOTS && usable_fields(cards, no_local, now, req, g)
+    card_of(cards, g).is_some_and(|card| card.busy < Gpu::SLOTS)
+        && usable_fields(cards, no_local, now, req, g)
 }
 
 fn is_ejected_fields(ejected: &BTreeMap<ModelId, Millis>, model: &ModelId, now: Millis) -> bool {
@@ -326,10 +335,13 @@ struct Sessions(hashlink::LruCache<SessionId, Affinity, Hasher>);
 
 impl Default for Sessions {
     fn default() -> Self {
-        Self(hashlink::LruCache::with_hasher(
-            MAX_SESSIONS,
-            Hasher::default(),
-        ))
+        Self::new()
+    }
+}
+
+impl Sessions {
+    fn new() -> Self {
+        Self(hashlink::LruCache::with_hasher(MAX_SESSIONS, Hasher::new()))
     }
 }
 
@@ -338,7 +350,10 @@ impl Sessions {
         if let Some(a) = self.0.get_mut(&id) {
             change(a);
         } else {
-            let mut a = Affinity::default();
+            let mut a = Affinity {
+                cloud: None,
+                fallback_gpu: None,
+            };
             change(&mut a);
             self.0.insert(id, a);
         }
@@ -473,7 +488,10 @@ impl Core {
     }
 
     fn cloud_cap(&self) -> usize {
-        self.cloud_cap.unwrap_or(MAX_CLOUD)
+        match self.cloud_cap {
+            Some(cap) => cap,
+            None => MAX_CLOUD,
+        }
     }
 
     pub fn needs_permit(&self) -> bool {
@@ -497,7 +515,12 @@ impl Core {
         retry_ms: u64,
         out: &mut Vec<Effect>,
     ) {
-        let until = now.after(retry_ms.clamp(1_000, pacing::MAX_PAUSE_MS) as i64);
+        let clamped = retry_ms.clamp(1_000, pacing::MAX_PAUSE_MS);
+        let delay = match i64::try_from(clamped) {
+            Ok(delay) => delay,
+            Err(_) => i64::MAX,
+        };
+        let until = now.after(delay);
         self.arm(until);
         if matches!(self.recovery, Recovery::Normal) {
             self.recovery = Recovery::Probe;
@@ -866,8 +889,9 @@ impl Core {
             }
             Attempt::Local(g) => {
                 req.gpus |= g.bit();
-                let card = &mut self.cards[g.index()];
-                card.busy = card.busy.saturating_add(1);
+                if let Some(card) = card_of_mut(&mut self.cards, *g) {
+                    card.busy = card.busy.saturating_add(1);
+                }
                 self.ledger.local = self.ledger.local.saturating_add(1);
             }
         }
@@ -894,15 +918,11 @@ impl Core {
     }
 
     fn usable(&self, now: Millis, req: &Request, g: Gpu) -> bool {
-        !self.no_local
-            && req.only.is_none()
-            && !matches!(req.lane, Lane::Pinned(pin) if pin != g)
-            && req.gpus & g.bit() == 0
-            && self.cards[g.index()].down_until <= now
+        usable_fields(&self.cards, self.no_local, now, req, g)
     }
 
     fn available(&self, now: Millis, req: &Request, g: Gpu) -> bool {
-        self.cards[g.index()].busy < Gpu::SLOTS && self.usable(now, req, g)
+        available_fields(&self.cards, self.no_local, now, req, g)
     }
 
     fn could_wait(&self, now: Millis, req: &Request) -> bool {
@@ -922,9 +942,11 @@ impl Core {
 
     fn release(&mut self, gpu: Option<Gpu>) {
         if let Some(g) = gpu {
-            self.cards[g.index()].busy -= 1;
+            if let Some(card) = card_of_mut(&mut self.cards, g) {
+                card.busy = card.busy.saturating_sub(1);
+            }
         } else {
-            self.cloud_busy -= 1;
+            self.cloud_busy = self.cloud_busy.saturating_sub(1);
         }
     }
 
@@ -956,19 +978,31 @@ impl Core {
         let mut card_open = [0u8; Gpu::ALL.len()];
         if !self.no_local {
             for (g, open) in Gpu::ALL.into_iter().zip(card_open.iter_mut()) {
-                let c = &self.cards[g.index()];
-                *open = if c.busy < Gpu::SLOTS && c.down_until <= now {
-                    Gpu::SLOTS - c.busy
-                } else {
-                    0
+                *open = match card_of(&self.cards, g) {
+                    Some(c) if c.busy < Gpu::SLOTS && c.down_until <= now => {
+                        Gpu::SLOTS.saturating_sub(c.busy)
+                    }
+                    _ => 0,
                 };
             }
         }
         let mut dead_roots = 0usize;
-        while cloud_open > 0 || card_open.iter().any(|&o| o > 0) {
+        for _ in 0..=MAX_INFLIGHT {
+            if cloud_open == 0 && !card_open.iter().any(|&o| o > 0) {
+                break;
+            }
             let free = card_open.iter().enumerate().fold(
                 if cloud_open > 0 { CLOUD } else { 0 },
-                |mask, (i, &open)| mask | (u8::from(open > 0) << (i + 1)),
+                |mask, (i, &open)| {
+                    let shift = match u32::try_from(i + 1) {
+                        Ok(shift) => shift,
+                        Err(_) => return mask,
+                    };
+                    match u8::from(open > 0).checked_shl(shift) {
+                        Some(bit) => mask | bit,
+                        None => mask,
+                    }
+                },
             );
             let Self {
                 waiting,
@@ -988,13 +1022,21 @@ impl Core {
             let (found, dead) = waiting.sweep_select(dead_roots, free, |id| {
                 let req = requests.get(&id)?;
                 req.phase.eligible(now)?;
+                let open_of = |g: Gpu| match card_open.get(g.index()) {
+                    Some(open) => *open,
+                    None => 0,
+                };
                 match &req.lane {
-                    Lane::Pinned(g) => (card_open[g.index()] > 0
+                    Lane::Pinned(g) => (open_of(*g) > 0
                         && available_fields(cards, *no_local, now, req, *g))
                     .then_some(Attempt::Local(*g)),
                     _ => {
+                        let limit = match *cap {
+                            Some(cap) => cap,
+                            None => MAX_CLOUD,
+                        };
                         if now >= *paused_until
-                            && *cloud_busy < cap.unwrap_or(MAX_CLOUD)
+                            && *cloud_busy < limit
                             && let Some(choice) =
                                 cloud_choice_fields(now, req, sessions, ejected, beat, supply)
                         {
@@ -1006,7 +1048,7 @@ impl Core {
                         }
                         let cached = req.session.as_ref().and_then(|id| sessions.0.peek(id));
                         if let Some(g) = cached.and_then(|a| a.fallback_gpu)
-                            && card_open[g.index()] > 0
+                            && open_of(g) > 0
                             && usable_fields(cards, *no_local, now, req, g)
                         {
                             return Some(Attempt::Local(g));
@@ -1014,8 +1056,7 @@ impl Core {
                         Gpu::ALL
                             .into_iter()
                             .find(|&g| {
-                                card_open[g.index()] > 0
-                                    && usable_fields(cards, *no_local, now, req, g)
+                                open_of(g) > 0 && usable_fields(cards, *no_local, now, req, g)
                             })
                             .map(Attempt::Local)
                     }
@@ -1026,10 +1067,17 @@ impl Core {
                 break;
             };
             match attempt {
-                Attempt::Local(g) => card_open[g.index()] -= 1,
-                Attempt::Cloud(_) => cloud_open -= 1,
+                Attempt::Local(g) => {
+                    if let Some(open) = card_open.get_mut(g.index()) {
+                        *open = open.saturating_sub(1);
+                    }
+                }
+                Attempt::Cloud(_) => cloud_open = cloud_open.saturating_sub(1),
             }
-            let root = self.requests[&id].root.clone();
+            let root = match self.requests.get(&id) {
+                Some(req) => req.root.clone(),
+                None => break,
+            };
             self.waiting.sweep_grant(&root, index);
             self.launch(id, attempt, out);
         }
@@ -1146,7 +1194,9 @@ impl Core {
             Attempt::Local(g) => {
                 self.release(Some(g));
                 if matches!(cause, Cause::Connect | Cause::Timeout) {
-                    self.cards[g.index()].down_until = now.after(GPU_DOWN_MS);
+                    if let Some(card) = card_of_mut(&mut self.cards, g) {
+                        card.down_until = now.after(GPU_DOWN_MS);
+                    }
                     self.arm(now.after(GPU_DOWN_MS));
                 }
             }
@@ -1232,24 +1282,22 @@ impl Core {
             Attempt::Local(_) => None,
         };
         if let Some(session) = req.session.take() {
-            self.sessions.touch(session, |a| {
-                match attempt {
-                    Attempt::Cloud(route) => {
-                        let previous = a
-                            .cloud
-                            .take()
-                            .filter(|(old, _)| old == &route.model)
-                            .and_then(|(_, prior)| prior);
-                        a.cloud = Some((route.model.clone(), seller.clone().or(previous)));
-                    }
-                    Attempt::Local(g) => a.fallback_gpu = Some(*g),
+            self.sessions.touch(session, |a| match attempt {
+                Attempt::Cloud(route) => {
+                    let previous = a
+                        .cloud
+                        .take()
+                        .filter(|(old, _)| old == &route.model)
+                        .and_then(|(_, prior)| prior);
+                    a.cloud = Some((route.model.clone(), seller.clone().or(previous)));
                 }
+                Attempt::Local(g) => a.fallback_gpu = Some(*g),
             });
         }
         let Phase::Trying(attempt) = std::mem::replace(
             &mut req.phase,
             Phase::Waiting {
-                since: Millis::default(),
+                since: Millis::new(0),
                 ready: true,
             },
         ) else {
@@ -1383,7 +1431,7 @@ impl Core {
                 .values()
                 .filter(|r| r.phase.gpu() == Some(g))
                 .count();
-            let busy = self.cards[g.index()].busy;
+            let busy = card_of(&self.cards, g).map_or(0, |card| card.busy);
             if usize::from(busy) != holders || busy > Gpu::SLOTS {
                 return Err(Violation::Slots(g.name(), busy, holders));
             }
@@ -3144,7 +3192,6 @@ mod tests {
         assert_eq!(s.0.len(), MAX_SESSIONS);
         assert!(s.0.peek(&id(0)).is_some() && s.0.peek(&id(1)).is_none());
     }
-
 
     fn make_queue(roots: &[(&str, &[u64])]) -> Queue {
         let mut q = Queue::default();

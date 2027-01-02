@@ -20,6 +20,8 @@ async fn fixture() -> Result<Fixture, Box<dyn Error + Send + Sync>> {
     let mut storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(&storage.pool)
+        .await?;
     sqlx::raw_sql(
         r#"INSERT INTO scarlett_agents
            (id, status, "activeVersionId", "authorId", visibility, "createdAt", "updatedAt")

@@ -10,6 +10,8 @@ use super::{
 #[cfg(target_os = "linux")]
 use super::workspace_reads;
 
+use scarlett_runtime::knowledge_context::KnowledgeExecutionContext;
+
 pub(in crate::units) fn listing_name(tool_id: &str) -> Option<&'static str> {
     [
         "list-available-agents",
@@ -43,11 +45,31 @@ pub(in crate::units) async fn execute_tool(
     ) {
         return workspace_reads::execute(&storage, &tool_id, request).await;
     }
+    let scope = if matches!(
+        tool_id.as_str(),
+        "save-workflow" | "list-available-workflows"
+    ) {
+        match StoredScope::resolve_for(&request, &storage.pool).await {
+            Ok(scope) => Some(scope),
+            Err(response) => return response,
+        }
+    } else {
+        None
+    };
     let (data, headers) = match read_tool_call(request).await {
         Ok(call) => call,
         Err(response) => return response,
     };
-    dispatch_tool(&tool_id, &data, &headers, &storage, &auth, None).await
+    dispatch_tool(
+        &tool_id,
+        &data,
+        &headers,
+        &storage,
+        &auth,
+        None,
+        scope.as_ref(),
+    )
+    .await
 }
 
 pub(super) async fn read_tool_call(request: Request) -> Result<(Value, HeaderMap), Response> {
@@ -111,12 +133,13 @@ async fn dispatch_tool(
     storage: &ProjectReads,
     auth: &RequestAuth,
     agent_id: Option<&str>,
+    scope: Option<&StoredScope>,
 ) -> Response {
     if tool_id == "notification-inbox" {
         return direct_inbox::execute(storage, auth, agent_id, data, headers).await;
     }
     if builder_name(tool_id).is_some() {
-        let (status, body) = builder_call(tool_id, data, &storage.pool).await;
+        let (status, body) = builder_call(tool_id, data, &storage.pool, scope).await;
         return native_json(status, body, headers);
     }
     if let Some(task_tool) = factory_scarlett_task_tools::TaskTool::parse(tool_id) {
@@ -143,22 +166,40 @@ pub(in crate::units) fn builder_name(tool_id: &str) -> Option<&'static str> {
     }
 }
 
-async fn builder_call(name: &str, data: &Value, pool: &sqlx::PgPool) -> (StatusCode, Value) {
+async fn builder_call(
+    name: &str,
+    data: &Value,
+    pool: &sqlx::PgPool,
+    scope: Option<&StoredScope>,
+) -> (StatusCode, Value) {
     match name {
-        "save-workflow" => save_workflow::execute(data, pool).await,
-        "list-available-workflows" => {
-            let result = crate::units::factory_workflow_live_catalog::builder_listing(pool).await;
-            match result {
-                Ok(value) => (StatusCode::OK, value),
-                Err(cause) => {
-                    tracing::error!(%cause, "workflow tool discovery failed");
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":"Error getting workflows"}),
-                    )
+        "save-workflow" => match scope {
+            Some(scope) => save_workflow::execute(data, pool, scope).await,
+            None => (
+                StatusCode::FORBIDDEN,
+                json!({"error":"project scope required"}),
+            ),
+        },
+        "list-available-workflows" => match scope {
+            Some(scope) => {
+                let result =
+                    crate::units::factory_workflow_live_catalog::builder_listing(pool, scope).await;
+                match result {
+                    Ok(value) => (StatusCode::OK, value),
+                    Err(cause) => {
+                        tracing::error!(%cause, "workflow tool discovery failed");
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error":"Error getting workflows"}),
+                        )
+                    }
                 }
             }
-        }
+            None => (
+                StatusCode::FORBIDDEN,
+                json!({"error":"project scope required"}),
+            ),
+        },
         _ => match tool_listing(name) {
             Some(value) => (StatusCode::OK, value),
             None => (
@@ -172,6 +213,7 @@ async fn builder_call(name: &str, data: &Value, pool: &sqlx::PgPool) -> (StatusC
 pub(in crate::units) struct BuilderStore {
     pub pool: sqlx::PgPool,
     pub browser: Option<browser::Tools>,
+    pub scope: Option<StoredScope>,
 }
 
 pub(in crate::units) struct BuilderResolver<'a> {
@@ -181,6 +223,7 @@ pub(in crate::units) struct BuilderResolver<'a> {
     pub task_tools: bool,
     pub task_thread: Option<&'a str>,
     pub task_read_only: bool,
+    pub knowledge: &'a KnowledgeExecutionContext,
 }
 
 impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
@@ -218,6 +261,11 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
         if let Some(verdict) = gate.call_decision(round, call_id, name) {
             return match verdict {
                 Ok(()) => {
+                    gate.start_tool().await.map_err(|error| {
+                        scarlett_runtime::turn::FactoryError::new(format!(
+                            "Could not start approved tool: {error}"
+                        ))
+                    })?;
                     let result = match self.resolve(name, arguments).await {
                         Ok(Some(result)) => result,
                         Ok(None) => return Ok(None),
@@ -291,14 +339,31 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
                 Ok(result)
             }));
         }
+        let Ok(args) = serde_json::from_str::<Value>(arguments) else {
+            return Ok(Some(Err("Invalid JSON tool arguments".to_owned())));
+        };
+        if crate::units::factory_knowledge_tools::is_write_tool(name) {
+            if self.knowledge.instance_key.is_empty() {
+                return Ok(Some(Err(
+                    "Knowledge tools are not bound to this agent run.".to_owned(),
+                )));
+            }
+            return Ok(Some(
+                crate::units::factory_knowledge_tools::execute(
+                    &self.builder.pool,
+                    self.knowledge,
+                    name,
+                    &args,
+                )
+                .await
+                .map_err(|error| error.0),
+            ));
+        }
         if builder_name(name).is_none() && browser::tool_name(name).is_none() {
             return Err(scarlett_runtime::turn::FactoryError::new(
                 "No handler for this registered tool",
             ));
         }
-        let Ok(args) = serde_json::from_str::<Value>(arguments) else {
-            return Ok(Some(Err("Invalid JSON tool arguments".to_owned())));
-        };
         Ok(Some(self.builder.call(name, &args).await))
     }
 }
@@ -310,7 +375,7 @@ impl BuilderStore {
         {
             return tools.call(name, args).await;
         }
-        let (status, body) = builder_call(name, args, &self.pool).await;
+        let (status, body) = builder_call(name, args, &self.pool, self.scope.as_ref()).await;
         if status.is_success() {
             Ok(body)
         } else {
@@ -544,7 +609,8 @@ pub(in crate::units) async fn execute_agent_tool(
             extensions: request.extensions(),
             headers: request.headers(),
         };
-        return workflow_management::run(&services, data, object.remove("requestContext")).await;
+        return workflow_management::run(&services, &scope, data, object.remove("requestContext"))
+            .await;
     }
     if tool_id == "create-workflow" {
         return create_workflow::execute(storage, request, data, object.remove("requestContext"))
@@ -554,7 +620,8 @@ pub(in crate::units) async fn execute_agent_tool(
         tool_id.as_str(),
         "list-workflows" | "get-workflow" | "delete-workflow"
     ) {
-        return workflow_management::execute(&storage, &tool_id, &data, request.headers()).await;
+        return workflow_management::execute(&storage, &scope, &tool_id, &data, request.headers())
+            .await;
     }
     dispatch_tool(
         &tool_id,
@@ -563,6 +630,7 @@ pub(in crate::units) async fn execute_agent_tool(
         &storage,
         &auth,
         Some(&agent_id),
+        Some(&scope),
     )
     .await
 }

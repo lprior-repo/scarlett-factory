@@ -3,6 +3,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 use super::{ClientError, Registration, empty_state, error_state, loading_state};
+use crate::{routes::Route, workflow_runs::WorkflowSegment};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SandboxMode {
@@ -390,9 +391,19 @@ pub fn SandboxScreen(
         let navigator = navigator;
         let workflow_id = workflow_id.clone();
         let run_id = run_id.clone();
+        let project_id = project_id.clone();
         rsx! {
             ModeToggle { selected, provider: provider.clone(), onchange: EventHandler::new(move |mode| {
-                navigator.replace(super::routes::sandbox_path(&workflow_id, &run_id, mode));
+                let route = Route::RunSandbox {
+                    workflow_id: WorkflowSegment(workflow_id.clone()),
+                    run_id: WorkflowSegment(run_id.clone()),
+                    mode: mode.query().map(str::to_owned),
+                };
+                let route = match project_id.as_deref() {
+                    Some(project_id) => route.in_project(project_id),
+                    None => route,
+                };
+                navigator.replace(route);
             }) }
         }
     };

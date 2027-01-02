@@ -60,12 +60,13 @@ async fn insert_metric(
     age_days: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp")
-           VALUES ('metric',$1,$2, now() - make_interval(days => $3::int))"#,
+        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp",project_id)
+           VALUES ('metric',$1,$2, now() - make_interval(days => $3::int), $4)"#,
     )
     .bind(id)
     .bind(payload)
     .bind(age_days)
+    .bind(crate::units::observability_store::FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())
@@ -228,11 +229,12 @@ async fn mounted_metric_names_absent_limit_delivers_all_1200_distinct_rows_and_e
     // Given 1200 distinct deterministic names via generate_series, plus a
     // duplicate-name row that DISTINCT must collapse.
     sqlx::query(
-        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp")
+        r#"INSERT INTO public.scarlett_observability_events (kind,id,payload,"timestamp",project_id)
            SELECT 'metric',
                   'bulk-' || lpad(i::text, 4, '0'),
                   jsonb_build_object('name', 'bulk-' || lpad(i::text, 4, '0')),
-                  now() - make_interval(secs => i)
+                  now() - make_interval(secs => i),
+                  '00000000-0000-4000-8000-000000000001'
            FROM generate_series(1, 1200) AS i"#,
     )
     .execute(&fx.pool)

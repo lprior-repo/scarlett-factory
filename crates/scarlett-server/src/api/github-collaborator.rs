@@ -35,6 +35,47 @@ fn github_get(client: &reqwest::Client, token: &str, path: &str) -> reqwest::Req
     github_get_at(client, token, API_BASE, path)
 }
 
+#[cfg(feature = "e2e-lab")]
+pub(crate) fn github_lab_base() -> Result<String, String> {
+    if !crate::launch_root::lab_mode() {
+        return Err("GitHub fixture base requires SCARLETT_LAB_MODE=yes".to_owned());
+    }
+    let value = std::env::var("SCARLETT_E2E_GITHUB_BASE")
+        .map_err(|_| "SCARLETT_E2E_GITHUB_BASE is required".to_owned())?;
+    let parsed = url::Url::parse(&value).map_err(|error| error.to_string())?;
+    if parsed.scheme() != "http"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.host().is_some_and(|host| match host {
+            url::Host::Ipv4(address) => address.is_loopback(),
+            url::Host::Ipv6(address) => address.is_loopback(),
+            url::Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+        })
+    {
+        return Err("SCARLETT_E2E_GITHUB_BASE must be a loopback http URL".to_owned());
+    }
+    let mut base = parsed.to_string();
+    while base.ends_with('/') {
+        base.pop();
+    }
+    Ok(base)
+}
+
+#[cfg(feature = "e2e-lab")]
+pub(crate) fn github_lab_client(api_base: &str) -> Result<GithubTokenAuth, reqwest::Error> {
+    Ok(GithubTokenAuth {
+        token: "**redacted**".to_owned(),
+        client: reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .build()?,
+        api_base: api_base.to_owned(),
+    })
+}
+
 fn github_get_at(
     client: &reqwest::Client,
     token: &str,
@@ -60,7 +101,7 @@ pub(crate) struct GithubAppAuth {
 pub(crate) struct GithubTokenAuth {
     token: String,
     client: reqwest::Client,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "e2e-lab"))]
     api_base: String,
 }
 
@@ -94,15 +135,15 @@ impl GithubTokenAuth {
         Ok(Self {
             token,
             client: builder.build()?,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "e2e-lab"))]
             api_base: API_BASE.to_owned(),
         })
     }
 
     fn get(&self, path: &str) -> reqwest::RequestBuilder {
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "e2e-lab")))]
         let api_base = API_BASE;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "e2e-lab"))]
         let api_base = self.api_base.as_str();
         github_get_at(&self.client, &self.token, api_base, path)
     }

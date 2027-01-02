@@ -3,19 +3,31 @@ pub mod access;
 #[path = "runs/batch.rs"]
 mod batch;
 #[path = "runs/codec.rs"]
-mod codec;
+pub(crate) mod codec;
 #[path = "runs/error.rs"]
 mod error;
 #[path = "runs/port.rs"]
 pub mod port;
+#[path = "runs/production.rs"]
+mod production;
+#[cfg(test)]
+#[path = "runs/production-router-tests.rs"]
+mod production_router_tests;
 #[path = "runs/query.rs"]
 mod query;
 #[path = "runs/request.rs"]
 mod request;
 #[path = "runs/shape.rs"]
-mod shape;
+pub(crate) mod shape;
 #[path = "runs/store.rs"]
 pub(crate) mod store;
+
+pub fn production_state(pool: sqlx::PgPool) -> RunsState {
+    RunsState {
+        access: Arc::new(production::ProductionAccess),
+        store: Arc::new(store::PgRunStore::new(pool)),
+    }
+}
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -47,20 +59,24 @@ pub struct RunsState {
 
 pub fn router(state: RunsState) -> Router {
     Router::new()
-        .route("/runs", get(list_runs))
-        .route("/runs/resolve", get(resolve_run))
-        .route("/runs/archive", post(batch::archive))
-        .route("/runs/unarchive", post(batch::unarchive))
-        .route("/runs/delete", post(batch::delete))
-        .route(
-            "/runs/{id}",
-            get(retrieve_run).patch(update_run).delete(delete_run),
+        .nest(
+            "/api/v1",
+            Router::new()
+                .route("/runs", get(list_runs))
+                .route("/runs/resolve", get(resolve_run))
+                .route("/runs/archive", post(batch::archive))
+                .route("/runs/unarchive", post(batch::unarchive))
+                .route("/runs/delete", post(batch::delete))
+                .route(
+                    "/runs/{id}",
+                    get(retrieve_run).patch(update_run).delete(delete_run),
+                )
+                .route("/runs/{id}/parent", put(link_parent).delete(unlink_parent))
+                .route("/runs/{id}/archive", post(archive_run))
+                .route("/runs/{id}/unarchive", post(unarchive_run))
+                .route("/runs/{id}/settings", get(run_settings))
+                .layer(DefaultBodyLimit::max(MAX_BODY_BYTES)),
         )
-        .route("/runs/{id}/parent", put(link_parent).delete(unlink_parent))
-        .route("/runs/{id}/archive", post(archive_run))
-        .route("/runs/{id}/unarchive", post(unarchive_run))
-        .route("/runs/{id}/settings", get(run_settings))
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }
 
@@ -73,6 +89,9 @@ fn store_error(error: StoreError) -> ApiError {
         StoreError::Active(_) => ApiError::conflict("run is not in a terminal state"),
         StoreError::HasChildren => ApiError::conflict("run has engine children"),
         StoreError::Releasing => ApiError::conflict("run sandbox is still being released"),
+        StoreError::CleanupPending => ApiError::conflict(
+            "Run deleted, but remote sandbox cleanup is pending; retry deletion to check cleanup.",
+        ),
         StoreError::Budget => {
             ApiError::conflict("run budget could not be settled; retry the request")
                 .with_code("run_budget_unsettled")

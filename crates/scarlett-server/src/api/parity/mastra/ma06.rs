@@ -362,7 +362,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "DELETE",
         path: "/api/agent-controller/:controllerId/sessions/:sessionId/permissions/grants/categories/:category",
         slice: "MA06",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },

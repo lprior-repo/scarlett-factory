@@ -177,7 +177,11 @@ impl ItemGroup {
         }
     }
     pub(super) fn read(value: Option<&Value>) -> Option<Self> {
-        value.and_then(|value| Self::deserialize(value).ok())
+        let value = value?;
+        match Self::deserialize(value) {
+            Ok(group) => Some(group),
+            Err(_) => None,
+        }
     }
 
     pub(super) fn starting(items: Option<&Value>) -> Self {
@@ -188,7 +192,10 @@ impl ItemGroup {
     }
 
     pub(super) fn into_value(self) -> Option<Value> {
-        serde_json::to_value(self).ok()
+        match serde_json::to_value(self) {
+            Ok(value) => Some(value),
+            Err(_) => None,
+        }
     }
 }
 
@@ -214,9 +221,10 @@ impl Rule {
         let value = if operator.checks_existence() {
             None
         } else if operator.quantifies() {
-            item_group
-                .unwrap_or_else(|| ItemGroup::starting(items))
-                .into_value()
+            match item_group {
+                Some(group) => group.into_value(),
+                None => ItemGroup::starting(items).into_value(),
+            }
         } else {
             let value = value.filter(|_| item_group.is_none());
             match (operator.takes_list(), previous.takes_list()) {
@@ -283,12 +291,11 @@ impl Node {
         match self {
             Self::Rule(_) => 0,
             Self::Group(group) => {
-                1 + group
-                    .conditions
-                    .iter()
-                    .map(Self::height)
-                    .max()
-                    .unwrap_or_default()
+                let tallest = match group.conditions.iter().map(Self::height).max() {
+                    Some(height) => height,
+                    None => 0,
+                };
+                1 + tallest
             }
         }
     }
@@ -376,11 +383,11 @@ impl Group {
     fn prune(&mut self, landed: Option<&mut Vec<usize>>) {
         let mut landed = landed;
         let mut index = 0;
-        while index < self.conditions.len() {
+        while let Some(node) = self.conditions.get_mut(index) {
             let on_path = landed
                 .as_deref()
                 .is_some_and(|path| path.first() == Some(&index));
-            let empty = match &mut self.conditions[index] {
+            let empty = match node {
                 Node::Rule(_) => false,
                 Node::Group(group) => {
                     if on_path && let Some(path) = landed.as_deref_mut() {
@@ -430,9 +437,12 @@ impl Group {
             return None;
         }
         let mut target = target.to_vec();
-        if target.len() > parent.len() && target.starts_with(parent) && target[parent.len()] > *from
+        if target.len() > parent.len()
+            && target.starts_with(parent)
+            && let Some(slot) = target.get_mut(parent.len())
+            && *slot > *from
         {
-            target[parent.len()] -= 1;
+            *slot -= 1;
         }
         let at = if same_group && index > *from {
             index - 1
@@ -550,36 +560,97 @@ pub(super) fn parse_value(text: &str) -> Value {
     {
         return Value::String(trimmed.to_owned());
     }
-    parse_number(trimmed).unwrap_or_else(|| Value::String(text.to_owned()))
+    match parse_number(trimmed) {
+        Some(value) => value,
+        None => Value::String(text.to_owned()),
+    }
+}
+
+pub(super) fn value_problem(kind: &str, value: Option<&Value>) -> Option<&'static str> {
+    let value = value?;
+    if value.is_null() {
+        return None;
+    }
+    let all = |fits: fn(&Value) -> bool| match value {
+        Value::Array(list) => list.iter().all(fits),
+        value => fits(value),
+    };
+    match kind {
+        "number" | "integer" if !all(Value::is_number) => Some("Enter a valid number"),
+        "boolean" if !all(Value::is_boolean) => Some("Enter true or false"),
+        _ => None,
+    }
+}
+
+pub(super) fn invalid_rule(group: &Group, schema: &Value) -> Option<String> {
+    group.conditions.iter().find_map(|node| match node {
+        Node::Rule(rule) => invalid_rule_at(rule, schema),
+        Node::Group(group) => invalid_rule(group, schema),
+    })
+}
+
+fn invalid_rule_at(rule: &Rule, schema: &Value) -> Option<String> {
+    if rule.operator.checks_existence() {
+        return None;
+    }
+    let field = schema::field_at(schema, &rule.field)?;
+    if rule.operator.quantifies() {
+        let items = field.items.as_ref()?;
+        let group = ItemGroup::read(rule.value.as_ref())?;
+        return invalid_items(&group, items);
+    }
+    value_problem(&field.kind, rule.value.as_ref())
+        .map(|problem| format!("{problem} for {}", field.label))
+}
+
+fn invalid_items(group: &ItemGroup, items: &Value) -> Option<String> {
+    group.conditions.iter().find_map(|rule| {
+        if rule.operator.checks_existence() || rule.operator.quantifies() {
+            return None;
+        }
+        let (kind, label) = if schema::primary_type(items) == "object" {
+            let field = schema::field_at(items, &rule.field)?;
+            (field.kind, field.label)
+        } else {
+            (schema::primary_type(items).to_owned(), "item".to_owned())
+        };
+        value_problem(&kind, rule.value.as_ref()).map(|problem| format!("{problem} for {label}"))
+    })
+}
+
+pub(super) fn parse_number_input(text: &str) -> Value {
+    parse_number(text).unwrap_or_else(|| Value::String(text.to_owned()))
 }
 
 pub(super) fn parse_number(text: &str) -> Option<Value> {
     const EXACT: f64 = 9_007_199_254_740_991.0;
-    let number = text
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|number| number.is_finite())?;
+    let number = match text.trim().parse::<f64>() {
+        Ok(number) if number.is_finite() => number,
+        _ => return None,
+    };
     if number.fract() == 0.0 && number.abs() <= EXACT {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "the value is a whole number within range"
-        )]
-        let whole = number as i64;
+        let whole = match number.to_string().parse::<i64>() {
+            Ok(whole) => whole,
+            Err(_) => return None,
+        };
         return Some(Value::from(whole));
     }
     serde_json::Number::from_f64(number).map(Value::Number)
 }
 
 pub(super) fn parse_list(text: &str) -> Value {
+    parse_list_with(text, parse_value)
+}
+
+pub(super) fn parse_string_list(text: &str) -> Value {
+    parse_list_with(text, |item| Value::String(item.to_owned()))
+}
+
+fn parse_list_with(text: &str, parse: impl Fn(&str) -> Value) -> Value {
     if text.trim().is_empty() {
         return Value::Array(Vec::new());
     }
-    Value::Array(
-        text.split(',')
-            .map(|item| parse_value(item.trim()))
-            .collect(),
-    )
+    Value::Array(text.split(',').map(|item| parse(item.trim())).collect())
 }
 
 pub(super) fn show_value(value: Option<&Value>) -> String {

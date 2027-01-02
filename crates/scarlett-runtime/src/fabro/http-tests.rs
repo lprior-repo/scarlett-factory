@@ -3,14 +3,18 @@ use std::sync::Mutex;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use futures_util::future::BoxFuture;
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2_modern::Sha256;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::fabro::github::{GithubError, PullRequestDetails, RepositoryDetails};
+use crate::fabro::github::{
+    CreatePullRequest, GithubError, PullRequest, PullRequestDetails, RepositoryDetails,
+};
 use crate::fabro::store::{CreateValidationError, RunFacade, RunPullRequestInputs};
+use crate::fabro::webhook::{GithubWebhookPorts, GithubWebhookProject, WebhookError};
 
 #[derive(Clone)]
 struct FakeRuns {
@@ -116,6 +120,63 @@ impl GithubClient for FakeGithub {
     ) -> impl Future<Output = Result<RepositoryDetails, GithubError>> + Send {
         async move { Err(GithubError::NotFound) }
     }
+
+    fn create_pull_request(
+        &self,
+        _owner: &str,
+        _repo: &str,
+        _request: CreatePullRequest<'_>,
+    ) -> impl Future<Output = Result<PullRequest, GithubError>> + Send {
+        async move { Err(GithubError::Unavailable("unused".to_owned())) }
+    }
+
+    fn find_open_pull_request(
+        &self,
+        _owner: &str,
+        _repo: &str,
+        _head_branch: &str,
+    ) -> impl Future<Output = Result<Option<PullRequest>, GithubError>> + Send {
+        async move { Ok(None) }
+    }
+}
+
+#[derive(Default)]
+struct FakePorts {
+    deliveries: Mutex<Vec<(GithubWebhookProject, String)>>,
+}
+
+impl GithubWebhookPorts for FakePorts {
+    fn project_for_repository<'a>(
+        &'a self,
+        _owner: &'a str,
+        _repo: &'a str,
+    ) -> BoxFuture<'a, Result<Option<GithubWebhookProject>, WebhookError>> {
+        Box::pin(async move {
+            Ok(Some(GithubWebhookProject {
+                org_id: "org".to_owned(),
+                project_id: "project".to_owned(),
+            }))
+        })
+    }
+
+    fn record_delivery<'a>(
+        &'a self,
+        project: &'a GithubWebhookProject,
+        delivery_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, WebhookError>> {
+        let recorded = {
+            let mut deliveries = self.deliveries.lock().unwrap();
+            if deliveries.iter().any(|(recorded_project, recorded_id)| {
+                recorded_project == project && recorded_id == delivery_id
+            }) {
+                false
+            } else {
+                deliveries.push((project.clone(), delivery_id.to_owned()));
+                true
+            }
+        };
+        Box::pin(async move { Ok(recorded) })
+    }
 }
 
 async fn app(project_id: &str) -> axum::Router {
@@ -132,8 +193,14 @@ async fn app(project_id: &str) -> axum::Router {
         scope.run_id = uuid::Uuid::new_v4();
     }
     router(
-        FabroHttp::new(runs, store, Some(FakeGithub), "secret")
-            .with_clock(|| Timestamp::from_second(1_700_000_000).unwrap()),
+        FabroHttp::new(
+            runs,
+            store,
+            Some(FakeGithub),
+            "secret",
+            Arc::new(FakePorts::default()),
+        )
+        .with_clock(|| Timestamp::from_second(1_700_000_000).unwrap()),
     )
 }
 
@@ -174,7 +241,7 @@ async fn malformed_run_id_is_a_bad_request_before_run_lookup() {
     let value = body(response).await;
     assert_eq!(value["errors"][0]["detail"], "Invalid run ID.");
 
-    let response = app
+    let response = app.clone()
         .oneshot(request(
             "GET",
             "/api/v1/runs/not-a-ulid/pull_request",
@@ -236,7 +303,10 @@ async fn request_id_preserves_success_and_non_envelope_json() {
     for (status, bytes) in [
         (StatusCode::OK, &br#"{"status":"pending"}"#[..]),
         (StatusCode::OK, &br#"[{"status":"pending"}]"#[..]),
-        (StatusCode::BAD_REQUEST, &br#"["not-an-error-envelope"]"#[..]),
+        (
+            StatusCode::BAD_REQUEST,
+            &br#"["not-an-error-envelope"]"#[..],
+        ),
         (StatusCode::BAD_REQUEST, &br#"null"#[..]),
     ] {
         let response = Response::builder()
@@ -368,7 +438,7 @@ async fn errors_carry_matching_request_ids() {
 #[tokio::test]
 async fn webhook_uses_raw_signature_and_empty_status_bodies() {
     let app = app("project").await;
-    let payload = br#"{"action":"opened"}"#;
+    let payload = br#"{"repository":{"full_name":"acme/widgets"}}"#;
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"secret").unwrap();
     mac.update(payload);
     let digest = mac.finalize().into_bytes();
@@ -387,6 +457,7 @@ async fn webhook_uses_raw_signature_and_empty_status_bodies() {
                 .uri("/api/v1/webhooks/github")
                 .header("content-type", "application/json")
                 .header("x-hub-signature-256", signature)
+                .header("x-github-delivery", "delivery-1")
                 .body(Body::from(&payload[..]))
                 .unwrap(),
         )
@@ -405,6 +476,7 @@ async fn webhook_uses_raw_signature_and_empty_status_bodies() {
                 .method("POST")
                 .uri("/api/v1/webhooks/github")
                 .header("content-type", "application/json")
+                .header("x-github-delivery", "delivery-1")
                 .body(Body::from(&payload[..]))
                 .unwrap(),
         )
@@ -463,7 +535,7 @@ fn webhook_request(payload: &[u8], secret: &[u8], delivery: Option<&str>) -> Req
 #[tokio::test]
 async fn webhook_rejects_a_wrong_secret_and_accepts_repeated_deliveries() {
     let app = app("project").await;
-    let payload = br#"{"action":"opened"}"#;
+    let payload = br#"{"repository":{"full_name":"acme/widgets"}}"#;
     let response = app
         .clone()
         .oneshot(webhook_request(payload, b"wrong-secret", Some("d-1")))
@@ -493,14 +565,25 @@ async fn webhook_rejects_a_wrong_secret_and_accepts_repeated_deliveries() {
 }
 
 #[tokio::test]
-async fn webhook_rejects_bodies_over_ten_mebibytes() {
+async fn webhook_rejects_bodies_over_the_size_limit() {
     let app = app("project").await;
-    let payload = vec![b' '; 10 * 1024 * 1024 + 1];
+    let payload = vec![b' '; webhook::MAX_WEBHOOK_BODY_BYTES + 1];
     let response = app
-        .oneshot(webhook_request(&payload, b"secret", None))
+        .oneshot(webhook_request(&payload, b"secret", Some("d-1")))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn webhook_requires_a_delivery_id() {
+    let app = app("project").await;
+    let payload = br#"{"repository":{"full_name":"acme/widgets"}}"#;
+    let response = app
+        .oneshot(webhook_request(payload, b"secret", None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

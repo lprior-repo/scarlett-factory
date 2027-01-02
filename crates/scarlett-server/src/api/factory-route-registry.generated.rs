@@ -465,6 +465,50 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/knowledge",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/activity",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/events",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/graph",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/link-counts",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/pages/:pageId",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/pages/:pageId/item-links",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/pages/:pageId/links",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/pages/:pageId/sequence",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/search",
+    },
+    Route {
+        method: "GET",
+        path: "/api/knowledge/:knowledgeKey/tree",
+    },
+    Route {
+        method: "GET",
         path: "/api/logs",
     },
     Route {
@@ -2370,6 +2414,50 @@ const ROUTES: &[Route] = &[
     Route {
         method: "PUT",
         path: "/web/voice/settings",
+    },
+    Route {
+        method: "DELETE",
+        path: "/web/factory/projects/:id/cost-budgets/:budgetId",
+    },
+    Route {
+        method: "GET",
+        path: "/web/factory/projects/:id/cost-approvals",
+    },
+    Route {
+        method: "GET",
+        path: "/web/factory/projects/:id/cost-budgets",
+    },
+    Route {
+        method: "GET",
+        path: "/web/factory/projects/:id/cost-routing",
+    },
+    Route {
+        method: "GET",
+        path: "/web/factory/projects/:id/routing-recommendations",
+    },
+    Route {
+        method: "POST",
+        path: "/web/factory/projects/:id/cost-approvals/:approvalId/approve",
+    },
+    Route {
+        method: "POST",
+        path: "/web/factory/projects/:id/cost-approvals/:approvalId/dismiss",
+    },
+    Route {
+        method: "POST",
+        path: "/web/factory/projects/:id/cost-budgets",
+    },
+    Route {
+        method: "POST",
+        path: "/web/factory/projects/:id/routing-recommendations/:recommendationId/approve",
+    },
+    Route {
+        method: "POST",
+        path: "/web/factory/projects/:id/routing-recommendations/:recommendationId/dismiss",
+    },
+    Route {
+        method: "PUT",
+        path: "/web/factory/projects/:id/cost-budgets/:budgetId",
     },
 ];
 const GITLAB_ROUTES: &[Route] = &[

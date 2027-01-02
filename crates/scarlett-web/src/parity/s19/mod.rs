@@ -6,6 +6,7 @@ mod agents;
 mod api;
 mod collections;
 mod common;
+mod http;
 mod infrastructure;
 mod model;
 mod skills;
@@ -17,8 +18,10 @@ pub use collections::{favorites, library};
 pub use common::{Load, parse_query};
 
 #[component]
-pub fn ProjectPicker(projects: Vec<crate::api::Project>) -> Element {
-    let selected_project = use_context::<super::SelectedProject>();
+pub fn ProjectPicker(
+    projects: Vec<crate::api::Project>,
+    on_select: EventHandler<String>,
+) -> Element {
     rsx! {
         main { class: "builder-root",
             section { class: "builder-empty", aria_labelledby: "builder-project-heading",
@@ -29,7 +32,7 @@ pub fn ProjectPicker(projects: Vec<crate::api::Project>) -> Element {
                     onchange: move |event| {
                         let value = event.value();
                         if !value.is_empty() {
-                            selected_project.choose(Some(value));
+                            on_select.call(value);
                         }
                     },
                     option { value: "", "Choose a project" }
@@ -48,6 +51,32 @@ pub use infrastructure::infrastructure;
 pub use model::*;
 pub use skills::{create_skill, edit_skill, skills_list, view_skill};
 pub use templates::{template_detail, templates_list};
+
+#[component]
+pub fn ProjectSwitcher(
+    projects: Vec<crate::api::Project>,
+    project_id: String,
+    on_select: EventHandler<String>,
+) -> Element {
+    rsx! {
+        div { class: "builder-project-switcher",
+            label { r#for: "builder-project-switcher", "Factory project" }
+            select {
+                id: "builder-project-switcher",
+                value: "{project_id}",
+                onchange: move |event| {
+                    let value = event.value();
+                    if !value.is_empty() && value != project_id {
+                        on_select.call(value);
+                    }
+                },
+                for project in projects {
+                    option { key: "{project.id}", value: "{project.id}", "{project.name}" }
+                }
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScreenKind {
@@ -106,13 +135,13 @@ impl ScreenContext {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScreenDescriptor {
     pub kind: ScreenKind,
     pub path: &'static str,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Registration {
     pub screens: [ScreenDescriptor; 14],
     pub client: BuilderClient,
@@ -181,6 +210,15 @@ pub fn registration(client: BuilderClient) -> Registration {
         ],
         client,
     }
+}
+
+#[component]
+pub fn ProjectScreen(
+    registration: Registration,
+    kind: ScreenKind,
+    context: ScreenContext,
+) -> Element {
+    render(&registration, kind, context)
 }
 
 pub fn render(registration: &Registration, kind: ScreenKind, context: ScreenContext) -> Element {

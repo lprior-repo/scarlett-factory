@@ -69,7 +69,10 @@ async fn project_caller(
     let project_id = request
         .headers()
         .get(PROJECT_HEADER)
-        .and_then(|value| value.to_str().ok())
+        .and_then(|value| match value.to_str() {
+            Ok(value) => Some(value),
+            Err(_) => None,
+        })
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
@@ -91,10 +94,16 @@ async fn project_caller(
             );
         }
     }
+    let Ok(project_uuid) = uuid::Uuid::parse_str(&project_id) else {
+        return error_response(StatusCode::BAD_REQUEST, "Invalid project id.");
+    };
+    let scope = super::super::parity::ProjectScope::new(auth.org_id.clone(), project_uuid);
+    request.extensions_mut().insert(scope.clone());
     request.extensions_mut().insert(Caller {
         org_id: auth.org_id,
         user_id: auth.user_id,
         project_id,
+        scope,
     });
     next.run(request).await
 }

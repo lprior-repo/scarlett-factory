@@ -7,9 +7,10 @@ async fn mounted_discovery_scopes_sorts_and_filters_distinct_span_dimensions()
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
             ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt",
-             "entityType", "entityName", "serviceName", environment, tags, "organizationId", "userId")
+             "entityType", "entityName", "serviceName", environment, tags, "organizationId", "userId", project_id)
            SELECT id, 'root', 'Discovery fixture', 'agent_run', false, now(), now(),
-                  kind, entity, service, env, tags::jsonb, org, owner_id
+                  kind, entity, service, env, tags::jsonb, org, owner_id,
+                  '00000000-0000-4000-8000-000000000001'::uuid
            FROM (VALUES
              ('disc-1','agent','alpha-agent','svc-zeta','production','["alpha","zeta"]','local','local'),
              ('disc-2','agent','alpha-agent','svc-alpha','staging','["alpha","beta"]',NULL,NULL),

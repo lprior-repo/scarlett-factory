@@ -263,10 +263,19 @@ async fn feedback_replace_is_limited_to_its_project() -> TestResult {
 async fn deletes(signal: &str, kind: &str) -> TestResult {
     let lab = Lab::seeded().await?;
     let path = format!("/api/observability/{signal}");
-    let ids: Vec<String> = ["a", "b", "n"]
+    let ids: Vec<String> = ["a", "b", "n", "foreign-user"]
         .iter()
         .map(|prefix| format!("{prefix}-{kind}-1"))
         .collect();
+    insert_signal(
+        lab.pool(),
+        Some(PROJECT_A),
+        kind,
+        &format!("foreign-user-{kind}-1"),
+        HOUR_0,
+        json!({"userId":"another-user"}),
+    )
+    .await?;
     let response = lab
         .send(
             Method::DELETE,
@@ -284,8 +293,15 @@ async fn deletes(signal: &str, kind: &str) -> TestResult {
     .fetch_all(lab.pool())
     .await?;
     remaining.sort();
-    assert_eq!(remaining, ids[1..]);
+    let mut expected = ids[1..].to_vec();
+    expected.sort();
+    assert_eq!(remaining, expected);
     assert!(stored(&lab, kind, &format!("a-{kind}-2")).await?.is_some());
+    assert!(
+        stored(&lab, kind, &format!("foreign-user-{kind}-1"))
+            .await?
+            .is_some()
+    );
     Ok(())
 }
 
@@ -367,9 +383,7 @@ async fn one_transaction_delivers_each_signal_once_across_pages_and_a_restart() 
             (&["second"][..], false),
             (&[][..], false),
         ] {
-            let router = router_for(&lab.fixture)
-                .await?
-                .layer(Extension(RequireProjectForTest));
+            let router = router_for(&lab.fixture).await?;
             let page = ok(send(
                 &router,
                 Method::GET,

@@ -30,6 +30,18 @@ async fn upgraded() -> TestResult<Upgraded> {
     ] {
         sqlx::raw_sql(sql).execute(&pool).await?;
     }
+    sqlx::query(
+        r#"UPDATE mastra_datasets SET "organizationId"='local',"projectId"=$1 WHERE id='dataset'"#,
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"UPDATE mastra_dataset_items SET "organizationId"='local',"projectId"=$1 WHERE "datasetId"='dataset'"#,
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
         "UPDATE public.scarlett_threads SET project_id = $1::uuid WHERE project_id IS NULL",
@@ -154,13 +166,17 @@ async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
     assert_eq!(block["content"], "Be brief.");
     assert_eq!(block["metadata"]["tag"], "kept");
 
-    let (status, replayed) = send(
-        &old.router,
-        Method::POST,
-        "/api/datasets/dataset/items",
-        Some(json!({"externalId":"case-1","input":{"prompt":"refund"}})),
-    )
-    .await?;
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/datasets/dataset/items")
+        .header("origin", "http://localhost")
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-scarlett-project", PROJECT)
+        .body(Body::from(
+            json!({"externalId":"case-1","input":{"prompt":"refund"}}).to_string(),
+        ))?;
+    let (status, replayed) = send_request(&old.router, request).await?;
     assert_eq!(status, StatusCode::OK, "{replayed}");
     assert_eq!(replayed["id"], "item");
 
@@ -183,20 +199,32 @@ async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
     Ok(())
 }
 
+async fn send_request(
+    router: &Router,
+    request: Request<Body>,
+) -> TestResult<(StatusCode, Value)> {
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    Ok((status, serde_json::from_slice(&bytes)?))
+}
+
 #[tokio::test]
 async fn imported_workflows_remain_readable_without_remote_dispatch_and_schedules_still_run()
 -> TestResult {
     let old = upgraded().await?;
-    let (status, step) = send(
+    let (status, _, step) = raw_project(
         &old.router,
         Method::POST,
         "/api/workflows/owner-report/runs/waiting/steps/execute",
+        Some(PROJECT),
         Some(
             json!({"stepId":"owner","executionPath":[0],"stepResults":{"input":{}},"state":{},
             "requestContext":{},"input":{},"format":"vnext","perStep":true}),
         ),
     )
     .await?;
+    let step: Value = serde_json::from_slice(&step)?;
     assert_eq!(status, StatusCode::CONFLICT, "{step}");
     let graph: String = sqlx::query_scalar("SELECT graph::text FROM scarlett_workflow_definitions")
         .fetch_one(&old.pool)
@@ -206,13 +234,15 @@ async fn imported_workflows_remain_readable_without_remote_dispatch_and_schedule
         "{graph}"
     );
 
-    let (status, replay) = send(
+    let (status, _, replay) = raw_project(
         &old.router,
         Method::POST,
         "/api/workflows/code-agent-input-processor/time-travel?runId=processed",
+        Some(PROJECT),
         Some(json!({"step":"processor:scarlettcode-account-start-notice"})),
     )
     .await?;
+    let replay: Value = serde_json::from_slice(&replay)?;
     assert_eq!(status, StatusCode::OK, "{replay}");
     assert_eq!(
         replay,

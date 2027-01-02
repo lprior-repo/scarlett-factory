@@ -1,4 +1,5 @@
-use super::super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE;
+use super::super::observability_scope::ObservabilityScope;
+use super::super::observability_traces::completed_current_roots_where;
 use super::predicate::{compile_where, metadata_string_sql};
 use super::validate::{
     Dim, DistinctTarget, DurationStat, Measure, Order, Plan, TokenKind, TokenStat, UsageStat,
@@ -118,8 +119,8 @@ fn usage_aggregation(stat: UsageStat) -> &'static str {
     }
 }
 
-fn usage_facts(sql: &mut String, reduce_prices: bool) {
-    usage_samples(sql);
+fn usage_facts(sql: &mut String, reduce_prices: bool, scope: &ObservabilityScope) {
+    usage_samples(sql, scope);
     let source = if reduce_prices {
         priced_samples(sql);
         "priced_samples"
@@ -158,7 +159,8 @@ fn usage_facts(sql: &mut String, reduce_prices: bool) {
     sql.push_str(" FROM candidates c LEFT JOIN usage u USING (trace_id)");
 }
 
-fn usage_samples(sql: &mut String) {
+fn usage_samples(sql: &mut String, scope: &ObservabilityScope) {
+    let event_scope = scope.event_predicate("m.");
     let _ = write!(
         sql,
         r#"),
@@ -167,8 +169,7 @@ fn usage_samples(sql: &mut String) {
                 m.payload->>'traceId' AS trace_id, m.payload->>'name' AS name, m.payload
             FROM public.scarlett_observability_events m
             WHERE m.kind = 'metric' AND m.timestamp >= $1::timestamptz
-              AND COALESCE(m.payload->>'organizationId', 'local') = 'local'
-              AND COALESCE(m.payload->>'userId', 'local') = 'local'
+              AND {event_scope}
               AND jsonb_typeof(m.payload->'traceId') = 'string'
               AND jsonb_typeof(m.payload->'metricId') = 'string'
               AND jsonb_typeof(m.payload->'value') = 'number'
@@ -302,7 +303,7 @@ fn instant(millis: i64) -> Result<Value, DbFailure> {
     ))
 }
 
-fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
+fn build(plan: &Plan, scope: &ObservabilityScope) -> Result<(String, Vec<Value>), DbFailure> {
     if plan.measures.len() > MAX_MEASURES {
         return Err(DbFailure::Resource);
     }
@@ -365,16 +366,17 @@ fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
         facts.push("1 AS root".into());
     }
     let population = if usage { "candidates" } else { "facts" };
+    let roots = completed_current_roots_where(scope);
     let mut sql = format!(
-        "WITH {population} AS (SELECT {} FROM public.scarlett_ai_spans c WHERE {COMPLETED_CURRENT_ROOTS_WHERE}",
+        "WITH {population} AS (SELECT {} FROM public.scarlett_ai_spans c WHERE {roots}",
         facts.join(", ")
     );
     if let Some(tree) = &plan.where_tree {
-        let where_sql = compile_where(tree, &mut binds).ok_or_else(invalid_plan)?;
+        let where_sql = compile_where(tree, &mut binds, scope).ok_or_else(invalid_plan)?;
         let _ = write!(sql, " AND ({where_sql})");
     }
     if usage {
-        usage_facts(&mut sql, cost || plan.width_s.is_some());
+        usage_facts(&mut sql, cost || plan.width_s.is_some(), scope);
     }
     let measures: Vec<_> = plan
         .measures
@@ -499,8 +501,9 @@ fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
 pub(super) async fn fetch(
     connection: &mut sqlx::PgConnection,
     plan: &Plan,
+    scope: &ObservabilityScope,
 ) -> Result<Vec<u8>, DbFailure> {
-    let (sql, binds) = build(plan)?;
+    let (sql, binds) = build(plan, scope)?;
     let mut query = sqlx::query(&sql);
     for value in binds {
         query = match value {

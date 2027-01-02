@@ -28,11 +28,11 @@ impl From<PlanFailure> for WriteFailure {
 }
 
 impl WriteFailure {
-    fn response(self, dataset_id: &str, message: &str, headers: &HeaderMap) -> Response {
+    fn response(self, message: &str, headers: &HeaderMap) -> Response {
         match self {
             Self::MissingDataset => native_json(
                 StatusCode::NOT_FOUND,
-                json!({"error":format!("Dataset not found: {dataset_id}")}),
+                json!({"error":"Dataset not found"}),
                 headers,
             ),
             Self::Plan(PlanFailure::Corrupt(external_id)) => {
@@ -85,11 +85,15 @@ impl DatasetOwner {
 async fn lock_owner(
     tx: &mut Transaction<'_, Postgres>,
     dataset_id: &str,
+    scope: &StoredScope,
 ) -> Result<DatasetOwner, WriteFailure> {
     let (organization_id, project_id) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
-        r#"SELECT "organizationId","projectId" FROM scarlett_datasets WHERE id=$1 FOR UPDATE"#,
+        r#"SELECT "organizationId","projectId" FROM scarlett_datasets
+           WHERE id=$1 AND "organizationId"=$2 AND "projectId"=$3 FOR UPDATE"#,
     )
     .bind(dataset_id)
+    .bind(&scope.org_id())
+    .bind(&scope.project_key())
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(WriteFailure::MissingDataset)?;
@@ -143,7 +147,12 @@ fn replay_projection(groups: &[HistoryGroup], index: usize) -> Result<&str, Writ
         .ok_or(WriteFailure::InconsistentPlan)
 }
 
-pub(super) async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) -> Response {
+pub(super) async fn add_item(
+    pool: &PgPool,
+    request: Request,
+    dataset_id: &str,
+    scope: &StoredScope,
+) -> Response {
     let query_context = request
         .uri()
         .query()
@@ -159,9 +168,9 @@ pub(super) async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) 
     if has_nonfinite_number(&context) {
         return item_rejection_response(ItemRejection::NonFinitePayload, &headers);
     }
-    match write_single(pool, dataset_id, &item, &context).await {
+    match write_single(pool, dataset_id, &item, &context, scope).await {
         Ok(body) => native_raw_json(StatusCode::OK, body, &headers),
-        Err(failure) => failure.response(dataset_id, SINGLE_ERROR, &headers),
+        Err(failure) => failure.response(SINGLE_ERROR, &headers),
     }
 }
 
@@ -170,9 +179,10 @@ async fn write_single(
     dataset_id: &str,
     item: &Value,
     context: &Value,
+    scope: &StoredScope,
 ) -> Result<String, WriteFailure> {
     let mut tx = pool.begin().await?;
-    let owner = lock_owner(&mut tx, dataset_id).await?;
+    let owner = lock_owner(&mut tx, dataset_id, scope).await?;
     ItemSchemas::load(&mut tx, dataset_id)
         .await?
         .check(item)
@@ -216,7 +226,12 @@ async fn write_single(
     Ok(body)
 }
 
-pub(super) async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> Response {
+pub(super) async fn batch_add_items(
+    pool: &PgPool,
+    request: Request,
+    dataset_id: &str,
+    scope: &StoredScope,
+) -> Response {
     let (headers, value) = match parse_body(request).await {
         Ok(parsed) => parsed,
         Err(response) => return response,
@@ -224,27 +239,30 @@ pub(super) async fn batch_add_items(pool: &PgPool, request: Request, dataset_id:
     let Some(items) = value.get("items").and_then(Value::as_array) else {
         return native_json(
             StatusCode::BAD_REQUEST,
-            json!({"error":"items is required"}),
+            json!({
+                "error":"Invalid request body",
+                "issues":[validation_issue(&value, "items", "array")]
+            }),
             &headers,
         );
-    };
-    if items.is_empty() {
-        return native_json(StatusCode::OK, json!({"items":[],"count":0}), &headers);
-    }
-    let mut tx = match pool.begin().await {
-        Ok(tx) => tx,
-        Err(error) => return WriteFailure::from(error).response(dataset_id, BATCH_ERROR, &headers),
-    };
-    let owner = match lock_owner(&mut tx, dataset_id).await {
-        Ok(owner) => owner,
-        Err(failure) => return failure.response(dataset_id, BATCH_ERROR, &headers),
     };
     if let Some(rejection) = items.iter().find_map(reject_item) {
         return item_rejection_response(rejection, &headers);
     }
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(error) => return WriteFailure::from(error).response(BATCH_ERROR, &headers),
+    };
+    let owner = match lock_owner(&mut tx, dataset_id, scope).await {
+        Ok(owner) => owner,
+        Err(failure) => return failure.response(BATCH_ERROR, &headers),
+    };
+    if items.is_empty() {
+        return native_json(StatusCode::OK, json!({"items":[],"count":0}), &headers);
+    }
     match write_batch(tx, dataset_id, items, &owner).await {
         Ok(body) => native_raw_json(StatusCode::OK, body, &headers),
-        Err(failure) => failure.response(dataset_id, BATCH_ERROR, &headers),
+        Err(failure) => failure.response(BATCH_ERROR, &headers),
     }
 }
 

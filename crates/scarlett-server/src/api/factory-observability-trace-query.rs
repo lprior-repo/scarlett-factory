@@ -31,7 +31,8 @@ mod sql;
 #[path = "factory-observability-trace-query/tests.rs"]
 mod tests;
 
-use super::{factory_js_text::is_whitespace, factory_request_auth::RequestAuth};
+use super::factory_js_text::is_whitespace;
+use super::observability_scope::ObservabilityScope;
 use axum::http::StatusCode;
 use chrono::{DateTime, SecondsFormat, Utc};
 use cursor::{CursorKind, decode_cursor, sha256_hex, stable_stringify};
@@ -119,7 +120,6 @@ pub(super) fn plan_aggregate_where(predicate: &Value) -> Result<AggregateWhere, 
 
 pub(super) use predicate::normalize_path;
 pub(super) use predicate::valid_leaf as valid_predicate_leaf;
-pub(crate) use sql::RELATED_SCOPE;
 pub(crate) use sql::compile_root;
 
 #[derive(Debug)]
@@ -313,10 +313,10 @@ pub(super) async fn handle(
     pool: &sqlx::PgPool,
     parsed: Option<Value>,
     local: bool,
-    auth: &RequestAuth,
+    scope: &ObservabilityScope,
 ) -> Result<Reply, String> {
     let plan = parse_query(parsed.as_ref()).and_then(|plan| {
-        let delta = delta::prepare(&plan, auth, local)?;
+        let delta = delta::prepare(&plan, scope, local)?;
         Ok((plan, delta))
     });
     match plan {
@@ -357,7 +357,7 @@ pub(super) async fn handle(
                     json!({"error":"Trace query is busy"}),
                 ));
             };
-            match tokio::time::timeout_at(deadline, run_query(pool, &plan, delta)).await {
+            match tokio::time::timeout_at(deadline, run_query(pool, &plan, delta, scope)).await {
                 Ok(Ok(outcome)) => {
                     let rendered = match outcome {
                         QueryOutcome::Offset(offset_page) => {
@@ -373,7 +373,7 @@ pub(super) async fn handle(
                                 per_page,
                             )?;
                             response["deltaCursor"] = json!(cursor::encode_delta(
-                                &delta::binding(&plan, auth),
+                                &delta::binding(&plan, scope),
                                 &format!("{}:0", offset_page.horizon),
                             ));
                             response

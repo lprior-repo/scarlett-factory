@@ -34,7 +34,10 @@ pub fn normalize_issue(response: Value) -> Result<Map<String, Value>, &'static s
             Value::String(_) => names.push(label),
             Value::Null => return Err("Cannot read properties of null (reading 'name')"),
             detail => {
-                names.push(detail.get("name").cloned().unwrap_or(Value::Null));
+                names.push(match detail.get("name") {
+                    Some(name) => name.clone(),
+                    None => Value::Null,
+                });
                 details.push(detail);
             }
         }

@@ -9,16 +9,20 @@ pub const MAX_INTERACTIVE_IN_FLIGHT: usize = 2;
 pub const BOOKKEEPING_MAX_IN_FLIGHT: usize = 4;
 pub const POSTPONE_MS: i64 = 10_000;
 
+fn saturated_usize(value: f64) -> usize {
+    value as usize
+}
+
 pub fn max_in_flight(requested: Option<f64>) -> usize {
     match requested {
-        Some(value) if value.is_finite() && value > 0.0 => value.floor() as usize,
+        Some(value) if value.is_finite() && value > 0.0 => saturated_usize(value.floor()),
         _ => DEFAULT_MAX_IN_FLIGHT,
     }
 }
 
 pub fn max_interactive_in_flight(requested: Option<f64>) -> usize {
     match requested {
-        Some(value) if value.is_finite() && value >= 0.0 => value.floor() as usize,
+        Some(value) if value.is_finite() && value >= 0.0 => saturated_usize(value.floor()),
         _ => MAX_INTERACTIVE_IN_FLIGHT,
     }
 }
@@ -178,7 +182,10 @@ pub fn advances_delivery_generation(settlement: Settlement, execution_completed:
 }
 
 pub fn postpone_until_ms(now_ms: i64, requested_ms: Option<i64>) -> i64 {
-    requested_ms.unwrap_or(now_ms.saturating_add(POSTPONE_MS))
+    match requested_ms {
+        Some(requested_ms) => requested_ms,
+        None => now_ms.saturating_add(POSTPONE_MS),
+    }
 }
 
 #[cfg(test)]

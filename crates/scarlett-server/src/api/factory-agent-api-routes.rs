@@ -80,6 +80,10 @@ fn scoped_router() -> Router<Original> {
             post(factory_scarlett_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/threads/subscribe",
+            post(factory_agent_thread_subscription::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/send-message",
             post(factory_scarlett_api_agent_generate::handle),
         )
@@ -94,6 +98,10 @@ fn scoped_router() -> Router<Original> {
         .route(
             "/api/agents/{agent_id}/stream",
             any(factory_scarlett_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream-until-idle",
+            post(factory_scarlett_api_agent_generate::handle),
         )
         .route(
             "/api/agents/{agent_id}/stream/ui",

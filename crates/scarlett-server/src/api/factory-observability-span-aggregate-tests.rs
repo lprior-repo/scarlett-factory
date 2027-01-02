@@ -18,6 +18,7 @@ async fn submit(app: &axum::Router, body: Value, expected: StatusCode) -> TestRe
     let request = Request::post(PATH)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;
     let _saturation =
@@ -41,12 +42,13 @@ async fn seed(pool: &sqlx::PgPool, entries: Value) -> TestResult<()> {
         INSERT INTO public.scarlett_ai_spans
             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
              "parentSpanId","organizationId","userId",environment,"serviceName","threadId",
-             "timeToFirstTokenMs","timeToFirstChunkMs",error,metadata,tags,"source")
+             "timeToFirstTokenMs","timeToFirstChunkMs",error,metadata,tags,"source",project_id)
         SELECT id,COALESCE(span,'s'),'Span aggregate fixture','model_generation',false,
             timestamp '2026-02-10 00:00:10' + minute * interval '1 minute',
             timestamp '2026-02-10 00:00:10' + minute * interval '1 minute' + elapsed * interval '1 millisecond',
             timestamp '2026-02-10 00:00:10',parent,org,uid,env,svc,thread,token,chunk,
-            CASE WHEN failed THEN '{"message":"failed"}'::jsonb END,metadata,tags,source
+            CASE WHEN failed THEN '{"message":"failed"}'::jsonb END,metadata,tags,source,
+            '00000000-0000-4000-8000-000000000001'::uuid
         FROM jsonb_to_recordset($1::jsonb) AS f(id text,span text,parent text,org text,uid text,
             minute int,elapsed int,env text,svc text,thread text,token float8,chunk float8,
             failed boolean,metadata jsonb,tags jsonb,source text)"#)
@@ -67,10 +69,11 @@ async fn insert_metric(
     minute: i32,
 ) -> TestResult<()> {
     let payload = json!({"metricId":metric_id,"traceId":trace,"spanId":span,"name":name,"value":value,"timestamp":"2026-02-10T00:00:00Z","organizationId":"local","userId":"local","estimatedCost":value / 100.0,"costUnit":"USD"});
-    sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload,\"timestamp\") VALUES ('metric',$1,$2,$3)")
+    sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload,\"timestamp\",project_id) VALUES ('metric',$1,$2,$3,$4)")
         .bind(event_id)
         .bind(payload)
         .bind(chrono::DateTime::parse_from_rfc3339("2026-02-10T00:00:00Z")?.with_timezone(&chrono::Utc) + chrono::Duration::minutes(i64::from(minute)))
+        .bind(crate::units::observability_store::FIXTURE_PROJECT)
         .execute(pool)
         .await?;
     Ok(())

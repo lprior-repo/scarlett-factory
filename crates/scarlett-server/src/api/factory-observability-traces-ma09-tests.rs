@@ -23,6 +23,7 @@ async fn request(router: &Router, method: Method, path: &str) -> Result<Response
         .uri(path)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .body(Body::empty())?;
     Ok(timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??)
 }
@@ -47,7 +48,7 @@ pub async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    crate::units::observability_store::install(&pool).await?;
+    crate::units::observability_store::install_for_test(&pool).await?;
     Ok(Fixture { _db: db, pool, url })
 }
 
@@ -84,13 +85,14 @@ async fn insert_root(
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
-           VALUES ($1,$2,'MA09 fixture','agent_run',false,$3::text::timestamp,$4::text::timestamp,$3::text::timestamp,NULL)"#,
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
+           VALUES ($1,$2,'MA09 fixture','agent_run',false,$3::text::timestamp,$4::text::timestamp,$3::text::timestamp,NULL,$5)"#,
     )
     .bind(trace_id)
     .bind(span_id)
     .bind(started)
     .bind(ended)
+    .bind(crate::units::observability_store::FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())
@@ -106,14 +108,15 @@ async fn insert_score(
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
         r#"INSERT INTO public.scarlett_scorers
-             (id,"userId","organizationId","scorerId","entityId","runId","traceId","spanId",scorer,score,input,output,source,"createdAt","updatedAt")
-           VALUES ($1,$2,$3,'scorer-1','entity-1','run-1',$4,$5,'{}'::jsonb,1.0,'{}'::jsonb,'{}'::jsonb,'local','2026-01-01 10:00:00','2026-01-01 10:00:00')"#,
+             (id,"userId","organizationId","scorerId","entityId","runId","traceId","spanId",scorer,score,input,output,source,"createdAt","updatedAt","projectId")
+           VALUES ($1,$2,$3,'scorer-1','entity-1','run-1',$4,$5,'{}'::jsonb,1.0,'{}'::jsonb,'{}'::jsonb,'local','2026-01-01 10:00:00','2026-01-01 10:00:00',$6)"#,
     )
     .bind(id)
     .bind(user)
     .bind(org)
     .bind(trace_id)
     .bind(span_id)
+    .bind(crate::units::observability_store::FIXTURE_PROJECT.to_string())
     .execute(pool)
     .await?;
     Ok(())
@@ -142,8 +145,16 @@ async fn ma09_traces_orderby_both_fields_both_directions_stable() -> Result<(), 
         vec!["ma09-t1", "ma09-t2", "ma09-t3", "ma09-t4"]
     );
     for (direction, first, second) in [
-        ("ASC", vec!["ma09-t1", "ma09-t4", "ma09-t2"], vec!["ma09-t3"]),
-        ("DESC", vec!["ma09-t3", "ma09-t2", "ma09-t1"], vec!["ma09-t4"]),
+        (
+            "ASC",
+            vec!["ma09-t1", "ma09-t4", "ma09-t2"],
+            vec!["ma09-t3"],
+        ),
+        (
+            "DESC",
+            vec!["ma09-t3", "ma09-t2", "ma09-t1"],
+            vec!["ma09-t4"],
+        ),
     ] {
         let (status, body) = get_json(
             &router,
@@ -155,7 +166,9 @@ async fn ma09_traces_orderby_both_fields_both_directions_stable() -> Result<(), 
         assert_eq!(body["pagination"]["hasMore"], json!(true));
         let (status, body) = get_json(
             &router,
-            &format!("/api/observability/traces?field=endedAt&direction={direction}&perPage=3&page=1"),
+            &format!(
+                "/api/observability/traces?field=endedAt&direction={direction}&perPage=3&page=1"
+            ),
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "{}", body);
@@ -190,14 +203,15 @@ async fn insert_span_of_type(
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
-             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",project_id)
            VALUES ($1,$2,'MA09 branch fixture',$3,false,
               '2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,
-              '2026-01-01 10:00:00'::timestamp,NULL)"#,
+              '2026-01-01 10:00:00'::timestamp,NULL,$4)"#,
     )
     .bind(trace_id)
     .bind(span_id)
     .bind(span_type)
+    .bind(crate::units::observability_store::FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())
@@ -412,8 +426,8 @@ async fn ma09_trace_score_routes_require_enabled_observability() -> Result<(), B
 }
 
 #[tokio::test]
-async fn ma09_branch_migration_is_installed_only_by_enabled_observability_startup(
-) -> Result<(), Box<dyn Error>> {
+async fn ma09_branch_migration_is_installed_only_by_enabled_observability_startup()
+-> Result<(), Box<dyn Error>> {
     if let Ok(mode) = std::env::var(STARTUP_CHILD) {
         let url = std::env::var("SCARLETT_MA09_STARTUP_DB")?;
         let pool = PgPool::connect(&url).await?;
@@ -445,11 +459,10 @@ async fn ma09_branch_migration_is_installed_only_by_enabled_observability_startu
             .fetch_one(&pool)
             .await?;
             assert!(!body.contains("TG_OP"));
-            let outbox: Option<String> = sqlx::query_scalar(
-                "SELECT to_regclass('public.scarlett_branch_changes')::text",
-            )
-            .fetch_one(&pool)
-            .await?;
+            let outbox: Option<String> =
+                sqlx::query_scalar("SELECT to_regclass('public.scarlett_branch_changes')::text")
+                    .fetch_one(&pool)
+                    .await?;
             assert_eq!(outbox, None);
         }
         pool.close().await;

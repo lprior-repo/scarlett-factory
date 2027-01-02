@@ -8,6 +8,25 @@ use std::error::Error;
 use tower::ServiceExt;
 
 const INJECT_FAILURE: &str = "CREATE OR REPLACE FUNCTION fail_dataset_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected insert failure'; END $$";
+const PROJECT_ID: &str = "a1000000-0000-4000-8000-000000000011";
+const FOREIGN_PROJECT_ID: &str = "a1000000-0000-4000-8000-000000000012";
+
+async fn seed_projects(pool: &PgPool) -> Result<(), Box<dyn Error>> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS public.factory_projects (id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, name text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)",
+    )
+    .execute(pool)
+    .await?;
+    for id in [PROJECT_ID, FOREIGN_PROJECT_ID] {
+        sqlx::query(
+            "INSERT INTO public.factory_projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Dataset fixture',now(),now()) ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(id)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
 
 async fn request(
     router: &Router,
@@ -21,6 +40,7 @@ async fn request(
         .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
+        .header("x-scarlett-project", PROJECT_ID)
         .body(Body::from(body.to_string()))?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
@@ -40,6 +60,7 @@ async fn request_dataset(
         .header("origin", "http://localhost")
         .header("host", "localhost")
         .header("content-type", "application/json")
+        .header("x-scarlett-project", PROJECT_ID)
         .body(Body::from(body.to_string()))?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
@@ -98,8 +119,10 @@ async fn mounted_fixture_with_zone(
     crate::units::factory_scarlett_api_datasets::ensure_schema(&pool)
         .await
         .map_err(std::io::Error::other)?;
+    seed_projects(&pool).await?;
     let router = crate::units::test_app(storage);
-    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES('ds','d',0,now(),now())")
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('ds','d',0,'local',$1,now(),now())")
+        .bind(PROJECT_ID)
         .execute(&pool)
         .await?;
     sqlx::query(INJECT_FAILURE).execute(&pool).await?;
@@ -216,6 +239,7 @@ async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), 
         .uri("/api/datasets")
         .header("origin", "http://localhost")
         .header("host", "localhost")
+        .header("x-scarlett-project", PROJECT_ID)
         .body(Body::empty())?;
     let list_response = router.clone().oneshot(list_request).await?;
     let list_status = list_response.status();
@@ -237,9 +261,6 @@ async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), 
 async fn mounted_item_operations_hide_storage_ownership() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
-    sqlx::query(r#"UPDATE scarlett_datasets SET "organizationId"='org',"projectId"='project' WHERE id='ds'"#)
-        .execute(&pool)
-        .await?;
     let input = json!({"nested":null});
     let created = item_request(&router, Method::POST, "", json!({"input":input})).await?;
     let item_path = format!("/{}", created["id"].as_str().ok_or("item ID missing")?);
@@ -288,7 +309,7 @@ async fn mounted_item_operations_hide_storage_ownership() -> Result<(), Box<dyn 
     let owner = sqlx::query_as::<_, (String, String)>(
         r#"SELECT "organizationId","projectId" FROM scarlett_dataset_items WHERE id=$1 AND "validTo" IS NULL"#,
     ).bind(created["id"].as_str()).fetch_one(&pool).await?;
-    assert_eq!(owner, ("org".to_owned(), "project".to_owned()));
+    assert_eq!(owner, ("local".to_owned(), PROJECT_ID.to_owned()));
     Ok(())
 }
 
@@ -499,6 +520,7 @@ async fn dataset_listing_clamps_page_size_and_preserves_invalid_query_errors()
                 .uri(format!("/api/datasets?{query}"))
                 .header("origin", "http://localhost")
                 .header("host", "localhost")
+                .header("x-scarlett-project", PROJECT_ID)
                 .body(Body::empty())?;
             let response = router.oneshot(request).await?;
             let status = response.status();
@@ -557,6 +579,7 @@ async fn versioned_item_listing_filters_snapshot_before_search_and_pagination()
                 .uri(format!("/api/datasets/ds/items?{query}"))
                 .header("origin", "http://localhost")
                 .header("host", "localhost")
+                .header("x-scarlett-project", PROJECT_ID)
                 .body(Body::empty())?;
             let response = router.oneshot(request).await?;
             let status = response.status();
@@ -784,6 +807,7 @@ async fn single_and_batch_deletes_preserve_versioned_item_history() -> Result<()
         .uri("/api/datasets/ds/versions?perPage=10")
         .header("origin", "http://localhost")
         .header("host", "localhost")
+        .header("x-scarlett-project", PROJECT_ID)
         .body(Body::empty())?;
     let versions_response = router.clone().oneshot(versions_request).await?;
     assert_eq!(versions_response.status(), StatusCode::OK);
@@ -798,6 +822,7 @@ async fn single_and_batch_deletes_preserve_versioned_item_history() -> Result<()
         .uri("/api/datasets/ds/versions?perPage=0")
         .header("origin", "http://localhost")
         .header("host", "localhost")
+        .header("x-scarlett-project", PROJECT_ID)
         .body(Body::empty())?;
     let zero_page_response = router.clone().oneshot(zero_page_request).await?;
     assert_eq!(zero_page_response.status(), StatusCode::OK);
@@ -871,3 +896,396 @@ mod experiments_tests;
 mod managed_tests;
 #[path = "factory-scarlett-api-datasets-targeted-run-tests.rs"]
 mod targeted_run_tests;
+#[path = "factory-scarlett-api-datasets-tenancy-tests.rs"]
+mod tenancy_tests;
+
+#[tokio::test]
+async fn add_item_missing_dataset_is_404_before_body_validation() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = fixture(&db).await?;
+    // Scope is checked before body parsing: even a malformed body for a
+    // missing dataset is a 404, not a 400.
+    for invalid in [json!({}), json!({"input":null})] {
+        let (status, body) = request_dataset(
+            &router,
+            Method::POST,
+            "/api/datasets/missing-ds/items",
+            invalid,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"], "Dataset not found");
+    }
+    // Authorized malformed requests still get the handler's 400.
+    for invalid in [json!({}), json!({"input":null})] {
+        let (status, body) =
+            request_dataset(&router, Method::POST, "/api/datasets/ds/items", invalid).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "input is required");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_add_missing_dataset_is_404_before_body_validation() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = fixture(&db).await?;
+    let (status, body) = request_dataset(
+        &router,
+        Method::POST,
+        "/api/datasets/missing-ds/items/batch",
+        json!({}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"], "Dataset not found");
+    // Authorized malformed requests still get the handler's 400.
+    let (status, body) = request_dataset(
+        &router,
+        Method::POST,
+        "/api/datasets/ds/items/batch",
+        json!({}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "Invalid request body");
+    Ok(())
+}
+
+#[tokio::test]
+async fn cross_project_item_post_malformed_body_is_404_and_does_not_mutate()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('foreign-ds','f',0,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    // Malformed and well-formed bodies alike are rejected by scope first.
+    for (uri, body) in [
+        ("/api/datasets/foreign-ds/items", json!({})),
+        ("/api/datasets/foreign-ds/items", json!({"input":{"q":1}})),
+        ("/api/datasets/foreign-ds/items/batch", json!({})),
+        (
+            "/api/datasets/foreign-ds/items/batch",
+            json!({"items":[{"input":{"q":1}}]}),
+        ),
+    ] {
+        let (status, response) = request_dataset(&router, Method::POST, uri, body).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri} {response}");
+        assert_eq!(response["error"], "Dataset not found");
+    }
+    let (version, items): (i32, i64) = sqlx::query_as(
+        "SELECT version,(SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"='foreign-ds') FROM scarlett_datasets WHERE id='foreign-ds'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((version, items), (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_dataset_scoped_miss_is_404_without_leak_and_managed_is_conflict()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    let missing = request_dataset(
+        &router,
+        Method::DELETE,
+        "/api/datasets/missing-ds",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(
+        missing,
+        (StatusCode::NOT_FOUND, json!({"error":"Dataset not found"}))
+    );
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('foreign-ds','f',0,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    // Identical response for a real foreign dataset: no existence leak,
+    // and the foreign dataset is not deleted.
+    let foreign = request_dataset(
+        &router,
+        Method::DELETE,
+        "/api/datasets/foreign-ds",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(foreign, missing);
+    let foreign_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_datasets WHERE id='foreign-ds'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(foreign_count, 1);
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('managed-ds','m',0,'local',$1,now(),now())")
+        .bind(PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"startedAt\",\"updatedAt\") VALUES('managed-exp','managed-exp','running',1,0,0,0,'managed-ds',0,'local',$1,now(),now(),now())")
+        .bind(PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query(r#"INSERT INTO scarlett_dataset_run_jobs("experimentId","datasetId","itemId","itemDatasetVersion",input,status,"claimToken","leaseUntil") VALUES('managed-exp','managed-ds','managed-item',0,'{"q":1}','running','token',now()+interval '1 hour')"#)
+        .execute(&pool)
+        .await?;
+    let (status, body) = request_dataset(
+        &router,
+        Method::DELETE,
+        "/api/datasets/managed-ds",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "Dataset has managed experiments that are still running"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_dataset_removes_experiment_results_and_detaches_experiment()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('completed-ds','completed',0,'local',$1,now(),now())")
+        .bind(PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"completedAt\",\"updatedAt\") VALUES('completed-exp','completed-exp','completed',1,1,0,0,'completed-ds',0,'local',$1,now(),now(),now())")
+        .bind(PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query(r#"INSERT INTO scarlett_experiment_results(id,"experimentId","itemId",input,output,"startedAt","completedAt","retryCount",attempt,"organizationId","projectId","createdAt") VALUES('completed-result','completed-exp','completed-item','{"question":42}','{"answer":42}',now(),now(),0,0,'local',$1,now())"#)
+        .bind(PROJECT_ID)
+        .execute(&pool)
+        .await?;
+
+    let (status, body) = request_dataset(
+        &router,
+        Method::DELETE,
+        "/api/datasets/completed-ds",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"success":true}));
+    let result_count: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM scarlett_experiment_results WHERE id='completed-result'"#,
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(result_count, 0);
+    let attachment: (String, Option<String>, Option<i32>) = sqlx::query_as(
+        r#"SELECT status,"datasetId","datasetVersion" FROM scarlett_experiments WHERE id='completed-exp'"#,
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(attachment, ("completed".to_owned(), None, None));
+    Ok(())
+}
+
+async fn request_project(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    body: Value,
+    project_id: &str,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("origin", "http://localhost")
+        .header("host", "localhost")
+        .header("content-type", "application/json")
+        .header("x-scarlett-project", project_id)
+        .body(Body::from(body.to_string()))?;
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let data = to_bytes(response.into_body(), 65_536).await?;
+    Ok((status, serde_json::from_slice(&data)?))
+}
+
+#[tokio::test]
+async fn foreign_dataset_reads_and_patch_match_missing_and_preserve_data()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('foreign-ds','original',0,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('owned-ds','owned',0,'local',$1,now(),now())")
+        .bind(PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('foreign-exp','foreign-exp','completed',1,0,0,0,'owned-ds',0,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    for (method, uri, body) in [
+        (Method::GET, "/api/datasets/foreign-ds", Value::Null),
+        (
+            Method::PATCH,
+            "/api/datasets/foreign-ds",
+            json!({"name":"stolen"}),
+        ),
+        (Method::GET, "/api/datasets/missing-ds", Value::Null),
+        (
+            Method::PATCH,
+            "/api/datasets/missing-ds",
+            json!({"name":"stolen"}),
+        ),
+    ] {
+        let response = request_project(&router, method, uri, body, PROJECT_ID).await?;
+        assert_eq!(
+            response,
+            (StatusCode::NOT_FOUND, json!({"error":"Dataset not found"})),
+            "{uri}"
+        );
+    }
+    let (status, body) = request_project(
+        &router,
+        Method::GET,
+        "/api/datasets",
+        Value::Null,
+        PROJECT_ID,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["pagination"]["total"], json!(1));
+    assert_eq!(body["datasets"][0]["id"], json!("owned-ds"));
+    for suffix in ["", "/results"] {
+        let uri = format!("/api/datasets/owned-ds/experiments/foreign-exp{suffix}");
+        let (foreign, missing) = tokio::try_join!(
+            request_project(&router, Method::GET, &uri, Value::Null, PROJECT_ID),
+            request_project(
+                &router,
+                Method::GET,
+                &format!("/api/datasets/owned-ds/experiments/missing-exp{suffix}"),
+                Value::Null,
+                PROJECT_ID,
+            ),
+        )?;
+        assert_eq!(foreign, missing, "{uri}");
+        assert_eq!(foreign.0, StatusCode::NOT_FOUND, "{uri}");
+    }
+    let name: String =
+        sqlx::query_scalar("SELECT name FROM scarlett_datasets WHERE id='foreign-ds'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(name, "original");
+    let (status, body) = request_project(
+        &router,
+        Method::GET,
+        "/api/datasets/foreign-ds",
+        Value::Null,
+        FOREIGN_PROJECT_ID,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], json!("original"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreign_item_and_global_experiment_deletes_match_missing_and_preserve_data()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('foreign-ds','original',0,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_dataset_items(id,\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",input,\"createdAt\",\"updatedAt\") VALUES('foreign-item','foreign-ds',1,'local',$1,'{\"q\":1}',now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('foreign-exp','foreign-exp','completed',1,1,0,0,'foreign-ds',1,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    for (method, uri, body) in [
+        (Method::GET, "/api/datasets/foreign-ds/items", Value::Null),
+        (
+            Method::GET,
+            "/api/datasets/foreign-ds/items/foreign-item",
+            Value::Null,
+        ),
+        (
+            Method::DELETE,
+            "/api/datasets/foreign-ds/items/foreign-item",
+            Value::Null,
+        ),
+        (
+            Method::DELETE,
+            "/api/datasets/foreign-ds/items/foreign-item/purge",
+            Value::Null,
+        ),
+        (
+            Method::DELETE,
+            "/api/datasets/foreign-ds/items/batch",
+            json!({"itemIds":["foreign-item"]}),
+        ),
+        (
+            Method::GET,
+            "/api/datasets/foreign-ds/items/foreign-item/history",
+            Value::Null,
+        ),
+        (
+            Method::GET,
+            "/api/datasets/foreign-ds/versions",
+            Value::Null,
+        ),
+        (Method::GET, "/api/experiments/foreign-exp", Value::Null),
+        (Method::DELETE, "/api/experiments/foreign-exp", Value::Null),
+        (
+            Method::DELETE,
+            "/api/experiments/foreign-exp?organizationId=other",
+            Value::Null,
+        ),
+        (Method::DELETE, "/api/datasets/foreign-ds", Value::Null),
+    ] {
+        let foreign =
+            request_project(&router, method.clone(), uri, body.clone(), PROJECT_ID).await?;
+        let missing_uri = uri
+            .replace("foreign-ds", "missing-ds")
+            .replace("foreign-item", "missing-item")
+            .replace("foreign-exp", "missing-exp");
+        let missing =
+            request_project(&router, method.clone(), &missing_uri, body, PROJECT_ID).await?;
+        assert_eq!(foreign.0, StatusCode::NOT_FOUND, "{method} {uri}");
+        assert_eq!(missing.0, StatusCode::NOT_FOUND, "{method} {missing_uri}");
+        assert_eq!(
+            foreign.1["error"].as_str().map(str::to_owned),
+            missing.1["error"]
+                .as_str()
+                .map(|error| error.replace("missing", "foreign")),
+            "{method} {uri}"
+        );
+    }
+    let items: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_dataset_items WHERE id='foreign-item'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(items, 1);
+    let experiments: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_experiments WHERE id='foreign-exp'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(experiments, 1);
+    let datasets: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_datasets WHERE id='foreign-ds'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(datasets, 1);
+    let input: Value = sqlx::query_scalar(
+        "SELECT input FROM scarlett_dataset_items WHERE id='foreign-item' AND \"datasetVersion\"=1",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(input, json!({"q":1}));
+    Ok(())
+}

@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::model::{
-    Answer, CommandLog, ControlAcknowledgement, EventPage, ListQuery, Page, PageMeta, Question, Run,
-    RunFile, RunUsage, Stage,
+    Answer, CommandLog, ControlAcknowledgement, EventPage, ListQuery, Page, PageMeta, Question,
+    Run, RunFile, RunUsage, Stage,
 };
 
 const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
@@ -49,7 +49,6 @@ impl ApiError {
     pub fn unsupported() -> Self {
         Self::transport("This operation is not available in the test transport.")
     }
-
 }
 
 impl Display for ApiError {
@@ -237,7 +236,8 @@ impl Api {
     }
 
     pub async fn graph_source(&self, project: &str, id: &str) -> Result<String, ApiError> {
-        let mut request = RequestSpec::new(RequestMethod::Get, run_url(id, "/graph/source"), project);
+        let mut request =
+            RequestSpec::new(RequestMethod::Get, run_url(id, "/graph/source"), project);
         request.accept = "text/vnd.graphviz".to_owned();
         let response = self.send(request).await?;
         decode_text(response, "text/vnd.graphviz")
@@ -251,7 +251,10 @@ impl Api {
             let page: Page<Stage> = self
                 .json(RequestSpec::new(
                     RequestMethod::Get,
-                    run_url(id, &format!("/stages?page[limit]=100&page[offset]={offset}")),
+                    run_url(
+                        id,
+                        &format!("/stages?page[limit]=100&page[offset]={offset}"),
+                    ),
                     project,
                 ))
                 .await?;

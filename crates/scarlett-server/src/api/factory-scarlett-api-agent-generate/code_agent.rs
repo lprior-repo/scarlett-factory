@@ -1,5 +1,5 @@
+use super::native_raw_json;
 use super::request::Turn;
-use super::{STABLE_UUID, native_raw_json};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -11,6 +11,7 @@ pub(super) fn code_agent_stream_error(
     run_id: &str,
     headers: &HeaderMap,
 ) -> Response {
+    let message_id = uuid::Uuid::new_v4().to_string();
     let messages: Vec<Value> = turns
         .iter()
         .filter(|turn| turn.role != "system")
@@ -22,7 +23,7 @@ pub(super) fn code_agent_stream_error(
         })
         .collect();
     let events = [
-        json!({"type":"start","runId":run_id,"from":"AGENT","payload":{"id":"code-agent","messageId":STABLE_UUID}}),
+        json!({"type":"start","runId":run_id,"from":"AGENT","payload":{"id":"code-agent","messageId":message_id}}),
         json!({
             "type": "error",
             "runId": run_id,
@@ -44,7 +45,7 @@ pub(super) fn code_agent_stream_error(
                 }
             }
         }),
-        json!({"type":"step-finish","runId":run_id,"from":"AGENT","payload":{"messageId":STABLE_UUID,"stepResult":{"reason":"error","isContinued":false,"warnings":[]},"metadata":{},"output":{"text":"","toolCalls":[],"usage":{"inputTokens":0,"outputTokens":0,"totalTokens":0},"steps":[]},"messages":{"all":messages,"user":messages,"nonUser":[]}}}),
+        json!({"type":"step-finish","runId":run_id,"from":"AGENT","payload":{"messageId":message_id,"stepResult":{"reason":"error","isContinued":false,"warnings":[]},"metadata":{},"output":{"text":"","toolCalls":[],"usage":{"inputTokens":0,"outputTokens":0,"totalTokens":0},"steps":[]},"messages":{"all":messages,"user":messages,"nonUser":[]}}}),
     ];
     let mut body = String::new();
     for event in events {

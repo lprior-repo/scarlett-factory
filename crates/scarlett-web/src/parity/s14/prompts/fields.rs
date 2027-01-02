@@ -15,8 +15,12 @@ const DESCRIPTION: &str = "prompt-description";
 pub(super) fn submit(mut draft: Signal<Draft>) -> Option<Form> {
     let form = draft.write().submit();
     if form.is_none() {
-        toast_error("Please fill in all required fields".into());
         let errors = draft.peek().errors();
+        if let Some(error) = &errors.rules {
+            toast_error(error.clone());
+        } else {
+            toast_error("Please fill in all required fields".into());
+        }
         let first = if errors.name.is_some() {
             NAME
         } else if errors.description.is_some() {
@@ -30,7 +34,10 @@ pub(super) fn submit(mut draft: Signal<Draft>) -> Option<Form> {
 }
 
 pub(super) fn use_schema(draft: Signal<Draft>) -> Memo<Value> {
-    use_memo(move || draft.read().form.schema().unwrap_or_default())
+    use_memo(move || match draft.read().form.schema() {
+        Some(schema) => schema,
+        None => Value::Null,
+    })
 }
 
 #[component]

@@ -194,16 +194,10 @@ struct Signal {
 pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
-    scope: Option<&ObservabilityScope>,
+    scope: &ObservabilityScope,
     kind: Kind,
     replacement: Option<&str>,
 ) -> Result<(StatusCode, Value), String> {
-    let Some(scope) = scope else {
-        return Ok((
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"Observability storage domain is not available"}),
-        ));
-    };
     let Some(body) = body else {
         return Ok(root_issue("undefined"));
     };
@@ -478,19 +472,28 @@ async fn persist(
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
-    lock_identity(&mut tx, signal.kind, &signal.id).await?;
+    if !lock_trace(&mut tx, scope, &signal.trace_id).await? {
+        return Ok(not_found(match signal.kind {
+            Kind::Score => "Score",
+            Kind::Feedback => "Feedback",
+        }));
+    }
+    if identity_is_foreign(&mut tx, scope, signal.kind, &signal.id).await? {
+        return Ok(not_found(match signal.kind {
+            Kind::Score => "Score",
+            Kind::Feedback => "Feedback",
+        }));
+    }
+    lock_identity(&mut tx, scope, signal.kind, &signal.id).await?;
     let mut existing = load_existing(&mut tx, scope, signal.kind, &signal.id).await?;
     if existing.is_none() && !write_payload(&mut tx, scope, &signal).await? {
         existing = load_existing(&mut tx, scope, signal.kind, &signal.id).await?;
         if existing.is_none() {
-            let operation = match (signal.kind, replacement) {
-                (Kind::Score, _) => "score",
-                (Kind::Feedback, false) => "feedback",
-                (Kind::Feedback, true) => "feedback replacement",
-            };
-            return Err(format!(
-                "{operation} conflict disappeared during reconciliation"
-            ));
+            return Ok(not_found(match (signal.kind, replacement) {
+                (Kind::Score, _) => "Score",
+                (Kind::Feedback, false) => "Feedback",
+                (Kind::Feedback, true) => "Feedback",
+            }));
         }
     }
     let response = match (signal.kind, replacement, existing) {
@@ -499,7 +502,7 @@ async fn persist(
                 tx.rollback().await.map_err(db_error)?;
                 return Ok(not_found("Score"));
             }
-            replace_payload(&mut tx, &signal).await?;
+            replace_payload(&mut tx, scope, &signal).await?;
             score_response(&signal)
         }
         (Kind::Score, _, None) => score_response(&signal),
@@ -525,7 +528,7 @@ async fn persist(
                 tx.rollback().await.map_err(db_error)?;
                 return Ok(response);
             }
-            replace_payload(&mut tx, &signal).await?;
+            replace_payload(&mut tx, scope, &signal).await?;
             feedback_response(&signal, &signal.payload, signal.timestamp)
         }
     };
@@ -539,12 +542,63 @@ struct Existing {
     owned: bool,
 }
 
+async fn lock_trace(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &ObservabilityScope,
+    trace_id: &str,
+) -> Result<bool, String> {
+    let key = serde_json::to_string(&(
+        scope.organization_id(),
+        scope.project_id(),
+        "trace",
+        trace_id,
+    ))
+    .map_err(|error| error.to_string())?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(key)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+    let foreign = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM scarlett_observability_events WHERE payload->>'traceId'=$1 AND (COALESCE(payload->>'organizationId','local') <> $2 OR (project_id IS NOT NULL AND project_id <> $3)))
+            OR EXISTS (SELECT 1 FROM scarlett_ai_spans WHERE \"traceId\"=$1 AND (COALESCE(\"organizationId\",'local') <> $2 OR (project_id IS NOT NULL AND project_id <> $3)))",
+    )
+    .bind(trace_id)
+    .bind(scope.organization_id())
+    .bind(scope.project_id())
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    Ok(!foreign)
+}
+
+async fn identity_is_foreign(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &ObservabilityScope,
+    kind: Kind,
+    id: &str,
+) -> Result<bool, String> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM scarlett_observability_events WHERE kind=$1 AND id=$2 AND (COALESCE(payload->>'organizationId','local') <> $3 OR (project_id IS NOT NULL AND project_id <> $4)))",
+    )
+    .bind(kind.name())
+    .bind(id)
+    .bind(scope.organization_id())
+    .bind(scope.project_id())
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)
+}
+
 async fn lock_identity(
     tx: &mut Transaction<'_, Postgres>,
+    scope: &ObservabilityScope,
     kind: Kind,
     id: &str,
 ) -> Result<(), String> {
-    let key = serde_json::to_string(&(kind.name(), id)).map_err(|error| error.to_string())?;
+    let key =
+        serde_json::to_string(&(scope.organization_id(), scope.project_id(), kind.name(), id))
+            .map_err(|error| error.to_string())?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(key)
         .execute(&mut **tx)
@@ -581,7 +635,7 @@ async fn write_payload(
     signal: &Signal,
 ) -> Result<bool, String> {
     let result = sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind,id,payload,timestamp,project_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (kind,id) DO NOTHING",
+        "INSERT INTO scarlett_observability_events (kind,id,payload,timestamp,project_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
     )
     .bind(signal.kind.name())
     .bind(&signal.id)
@@ -596,18 +650,21 @@ async fn write_payload(
 
 async fn replace_payload(
     tx: &mut Transaction<'_, Postgres>,
+    scope: &ObservabilityScope,
     signal: &Signal,
 ) -> Result<(), String> {
-    sqlx::query(
-        "UPDATE scarlett_observability_events SET payload=$3, timestamp=$4 WHERE kind=$1 AND id=$2",
-    )
-    .bind(signal.kind.name())
-    .bind(&signal.id)
-    .bind(&signal.payload)
-    .bind(signal.timestamp)
-    .execute(&mut **tx)
-    .await
-    .map_err(db_error)?;
+    let update = format!(
+        "UPDATE scarlett_observability_events SET payload=$3, timestamp=$4 WHERE kind=$1 AND id=$2 AND {}",
+        scope.event_predicate("")
+    );
+    sqlx::query(&update)
+        .bind(signal.kind.name())
+        .bind(&signal.id)
+        .bind(&signal.payload)
+        .bind(signal.timestamp)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
     Ok(())
 }
 

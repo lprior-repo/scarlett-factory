@@ -159,13 +159,25 @@ fn parse_params(q: &HashMap<String, String>) -> Result<DeltaParams, (StatusCode,
 
 /// The candidate window only prunes traces. Canonical root and effective
 /// delivery tuple must consider markers outside that window in the same snapshot.
-pub(in crate::units) const ROOT_CHANGES_CTES: &str = r#"WITH horizon AS (
+pub(in crate::units) fn root_changes_ctes(scope: &super::ObservabilityScope) -> String {
+    let project = super::ObservabilityScope::project_id(scope);
+    let org = scope.organization_id().replace('\'', "''");
+    let tenant = format!("c.organization_id = '{org}' AND c.project_id = '{project}'::uuid");
+    format!(
+        r#"WITH horizon AS (
     SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid
 ),
 candidates AS (
     SELECT DISTINCT c.trace_id
-    FROM public.scarlett_span_changes c CROSS JOIN horizon h
-    WHERE c.xact_id < h.xid
+    FROM public.scarlett_span_changes c
+    JOIN public.scarlett_ai_spans candidate
+      ON candidate."traceId" = c.trace_id AND candidate."spanId" = c.span_id
+       AND candidate.project_id = c.project_id
+       AND c.organization_id = COALESCE(candidate."organizationId",'local')
+       AND candidate.project_id = '{project}'::uuid
+    CROSS JOIN horizon h
+    WHERE {tenant}
+      AND c.xact_id < h.xid
       AND (c.xact_id, c.cursor_id) > ($1::text::xid8, $2::bigint)
 ),
 eff AS (
@@ -178,9 +190,13 @@ eff AS (
             SELECT event.xact_id, event.cursor_id
             FROM public.scarlett_span_changes event
             WHERE event.trace_id = root."traceId" AND event.span_id = root."spanId"
+              AND event.organization_id = COALESCE(root."organizationId",'local')
+              AND event.project_id = root.project_id
             ORDER BY event.cursor_id DESC LIMIT 1
         ) marker
         WHERE root."traceId" = c.trace_id AND root."parentSpanId" IS NULL
+          AND root.project_id = '{project}'::uuid
+          AND COALESCE(root."organizationId",'local') = '{org}'
         ORDER BY marker.cursor_id DESC, root."spanId" LIMIT 1
     ) s
     CROSS JOIN LATERAL (
@@ -194,14 +210,20 @@ eff AS (
                 SELECT prev.cursor_id, prev.removed
                 FROM public.scarlett_span_changes prev
                 WHERE prev.trace_id = lost.trace_id AND prev.span_id = lost.span_id
+                  AND prev.organization_id = lost.organization_id
+                  AND prev.project_id = lost.project_id
                   AND prev.cursor_id < lost.cursor_id
                 ORDER BY prev.cursor_id DESC LIMIT 1
             ) prior
             WHERE lost.trace_id = c.trace_id AND lost.cursor_id > s.root_cursor
+              AND lost.organization_id = '{org}'
+              AND lost.project_id = '{project}'::uuid
               AND prior.cursor_id > s.root_cursor AND NOT prior.removed
               AND NOT EXISTS (
                   SELECT 1 FROM public.scarlett_span_changes newer
                   WHERE newer.trace_id = lost.trace_id AND newer.span_id = lost.span_id
+                    AND newer.organization_id = lost.organization_id
+                    AND newer.project_id = lost.project_id
                     AND newer.cursor_id > lost.cursor_id
               )
               -- Existing v1 markers have no removed flag. The latest marker
@@ -210,6 +232,8 @@ eff AS (
                   SELECT 1 FROM public.scarlett_ai_spans live
                   WHERE live."traceId" = lost.trace_id AND live."spanId" = lost.span_id
                     AND live."parentSpanId" IS NULL
+                    AND lost.organization_id = COALESCE(live."organizationId",'local')
+                    AND lost.project_id = live.project_id
               )
         ) m
         ORDER BY m.xact_id DESC, m.cursor_id DESC LIMIT 1
@@ -217,17 +241,26 @@ eff AS (
     CROSS JOIN horizon h
     WHERE delivery.xact_id < h.xid
       AND (delivery.xact_id, delivery.cursor_id) > ($1::text::xid8, $2::bigint)
-)"#;
+)
+"#
+    )
+}
 
-fn delta_sql() -> String {
+fn delta_sql(scope: &super::ObservabilityScope) -> String {
+    let changes = root_changes_ctes(scope);
     let fields = super::FIELDS;
-    let scope = super::SCOPE;
+    let org = scope.organization_id().replace('\'', "''");
+    let project = scope.project_id();
+    let scope = scope.span_predicate("s.");
     format!(
-        r#"{ROOT_CHANGES_CTES},
+        r#"{changes},
 page AS (
     SELECT {fields} AS item, e.eff_xact AS xact_id, e.eff_cursor AS cursor_id
     FROM eff e
-    JOIN public.scarlett_ai_spans s USING ("traceId", "spanId")
+    JOIN public.scarlett_ai_spans s
+      ON s."traceId" = e."traceId" AND s."spanId" = e."spanId"
+     AND s.project_id = '{project}'::uuid
+     AND COALESCE(s."organizationId",'local') = '{org}'
     WHERE {scope}
       AND ({fields}) @> $3::jsonb
       AND ($4::text IS NULL OR CASE WHEN s.error IS NOT NULL THEN 'error' WHEN s."endedAt" IS NULL THEN 'running' ELSE 'success' END = $4)
@@ -276,6 +309,7 @@ async fn bootstrap(pool: &PgPool, limit: i64) -> Result<(StatusCode, Value), Str
 
 async fn poll(
     pool: &PgPool,
+    scope: &super::ObservabilityScope,
     params: &DeltaParams,
     after: (i64, i64),
     light: bool,
@@ -291,7 +325,7 @@ async fn poll(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-    let result = sqlx::query_as::<_, (Value, String)>(&delta_sql())
+    let result = sqlx::query_as::<_, (Value, String)>(&delta_sql(scope))
         .bind(after.0.to_string())
         .bind(after.1)
         .bind(&params.filters)
@@ -349,6 +383,7 @@ async fn poll(
 /// raw query string; the dispatcher only reaches here with mode=delta.
 pub(super) async fn read(
     pool: &PgPool,
+    scope: &super::ObservabilityScope,
     query: &str,
     light: bool,
 ) -> Result<(StatusCode, Value), String> {
@@ -361,6 +396,6 @@ pub(super) async fn read(
     };
     match params.after {
         None => bootstrap(pool, params.limit).await,
-        Some(after) => poll(pool, &params, after, light).await,
+        Some(after) => poll(pool, scope, &params, after, light).await,
     }
 }

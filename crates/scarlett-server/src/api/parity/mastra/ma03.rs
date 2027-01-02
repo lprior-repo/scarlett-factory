@@ -122,7 +122,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/agents/:agentId/threads/subscribe",
         slice: "MA03",
-        state: crate::units::parity::State::Typed501,
+        state: crate::units::parity::State::Legacy,
         public: false,
         body_limit: 4718592,
     },
@@ -142,28 +142,14 @@ mod tests {
     use tower::ServiceExt;
 
     use super::{OPERATIONS, router};
-    use crate::units::parity::{State, sample_path};
-
-    #[test]
-    fn only_subscribe_remains_typed() {
-        assert_eq!(OPERATIONS.len(), 12);
-        for operation in OPERATIONS {
-            let expected = if operation.operation == "SUBSCRIBE_AGENT_THREAD_ROUTE" {
-                State::Typed501
-            } else {
-                State::Legacy
-            };
-            assert_eq!(operation.state, expected, "{}", operation.operation);
-        }
-    }
+    use crate::units::parity::sample_path;
 
     #[tokio::test]
-    async fn typed_operations_return_not_implemented() -> Result<(), Box<dyn std::error::Error>> {
+    async fn implemented_operations_remain_on_their_existing_handlers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(OPERATIONS.len(), 12);
         let app = router();
-        for operation in OPERATIONS
-            .iter()
-            .filter(|operation| operation.state == State::Typed501)
-        {
+        for operation in OPERATIONS {
             let request = Request::builder()
                 .method(operation.method)
                 .uri(sample_path(operation.path))
@@ -171,7 +157,7 @@ mod tests {
             let response = app.clone().oneshot(request).await?;
             assert_eq!(
                 response.status(),
-                StatusCode::NOT_IMPLEMENTED,
+                StatusCode::NOT_FOUND,
                 "{} {}",
                 operation.method,
                 operation.path

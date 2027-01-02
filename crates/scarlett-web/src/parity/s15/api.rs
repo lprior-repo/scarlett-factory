@@ -1,6 +1,7 @@
 use std::fmt::{self, Display};
 
 use gloo_net::http::{Request, Response};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::models::{
@@ -100,8 +101,14 @@ fn stored_path(id: &str) -> String {
     format!("/api/stored/scorers/{}", encode(id))
 }
 
+const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
 pub fn encode(value: &str) -> String {
-    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
+    percent_encoding::utf8_percent_encode(value, URI_COMPONENT).to_string()
 }
 
 pub fn query(pairs: &[(&str, String)]) -> String {
@@ -276,6 +283,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn path_encoding_preserves_unreserved_characters_and_round_trips_reserved_input() {
+        assert_eq!(encode("my-scorer.v2_test~"), "my-scorer.v2_test~");
+        assert_eq!(encode("space % ✓"), "space%20%25%20%E2%9C%93");
+    }
+
+    #[test]
     fn query_percent_encodes_and_omits_empty_values() {
         assert_eq!(
             query(&[
@@ -319,10 +332,10 @@ mod tests {
     }
 
     #[test]
-    fn payload_omits_empty_optional_fields() {
+    fn payload_serializes_an_empty_description_and_omits_empty_instructions() {
         let payload = ScorerPayload {
             name: "Tone".to_owned(),
-            description: None,
+            description: Some(String::new()),
             scorer_type: "llm-judge".to_owned(),
             model: ModelConfig {
                 provider: "openai".to_owned(),
@@ -333,7 +346,8 @@ mod tests {
             default_sampling: super::super::models::Sampling::None,
         };
         let value = serde_json::to_value(payload).unwrap();
-        assert!(value.get("description").is_none());
+        assert_eq!(value["description"], serde_json::json!(""));
+        assert!(value.get("instructions").is_none());
         assert_eq!(
             value["defaultSampling"],
             serde_json::json!({"type": "none"})

@@ -10,7 +10,6 @@ use super::super::factory_scarlett_api_stored_agents::{
     models::Selections,
     tool_policy::{ToolPolicy, ToolSupport},
 };
-use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::super::parity::mastra::stored_scope::StoredScope;
 use super::{
     Create, body_issue, compose, empty_container, error, internal, plain_memory, unsupported,
@@ -33,7 +32,7 @@ pub(super) fn visible(author: Option<&str>, visibility: Option<&str>, caller: &s
 
 pub(super) async fn resolve(
     pool: &PgPool,
-    scope: Option<&StoredScope>,
+    scope: &StoredScope,
     selections: Option<&Selections>,
     id: &str,
     input: &Create<'_>,
@@ -42,9 +41,9 @@ pub(super) async fn resolve(
     query: Option<&str>,
 ) -> Result<Agent, Response> {
     if agent_is_registered(id) {
-        return registered(pool, selections, scope, id, input.model, headers).await;
+        return registered(pool, selections, Some(scope), id, input.model, headers).await;
     }
-    let config = get_resolved_in(pool, scope, id, "published")
+    let config = get_resolved_in(pool, Some(scope), id, "published")
         .await
         .map_err(|source| internal(headers, &source))?;
     let mut config = config
@@ -76,7 +75,8 @@ pub(super) async fn resolve(
         &mut config["instructions"],
         compose::Inputs {
             scope: caller,
-            project: requested_project(headers),
+            organization: scope.org_id(),
+            project: scope.project_key(),
             body: input.request_context,
             query,
         },
@@ -173,7 +173,10 @@ pub(super) async fn registered(
             match selected {
                 Some(model) => Some(model),
                 None => {
-                    factory_personal_models::get(pool, "local", "local")
+                    let (org, user) = scope.map_or(("local", "local"), |scope| {
+                        (scope.org_id(), scope.user_id())
+                    });
+                    factory_personal_models::get(pool, org, user)
                         .await
                         .map_err(|source| internal(headers, &source))?
                         .model_id

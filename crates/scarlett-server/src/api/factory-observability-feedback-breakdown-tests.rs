@@ -29,7 +29,7 @@ impl Fixture {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&db.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        crate::units::observability_store::install(&pool).await?;
+        crate::units::observability_store::install_for_test(&pool).await?;
         Ok(Self { db, pool })
     }
 
@@ -57,8 +57,10 @@ impl Fixture {
     }
 
     async fn event(&self, kind: &str, id: &str, timestamp: &str, payload: Value) -> TestResult<()> {
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ($1,$2,$3::text::timestamptz,$4)")
-            .bind(kind).bind(id).bind(timestamp).bind(payload).execute(&self.pool).await?;
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ($1,$2,$3::text::timestamptz,$4,$5)")
+            .bind(kind).bind(id).bind(timestamp).bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
+            .execute(&self.pool).await?;
         Ok(())
     }
 }
@@ -69,6 +71,7 @@ async fn send(router: &Router, raw: Body) -> TestResult<(StatusCode, Value)> {
         .uri(PATH)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(raw)?;
     let response = timeout(LIMIT, router.clone().oneshot(request)).await??;
@@ -95,7 +98,7 @@ impl ScopedFeedbackBreakdownFixture {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&db.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        crate::units::observability_store::install(&pool).await?;
+        crate::units::observability_store::install_for_test(&pool).await?;
         Ok(Self { db, pool })
     }
 
@@ -124,9 +127,10 @@ impl ScopedFeedbackBreakdownFixture {
         if let Some(user_id) = user_id {
             payload["userId"] = json!(user_id);
         }
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ('feedback',$1,'2026-02-10T12:00:00Z',$2)")
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ('feedback',$1,'2026-02-10T12:00:00Z',$2,$3)")
             .bind(id)
             .bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -729,12 +733,13 @@ async fn imported_subnormal_feedback_preserves_zero_group_and_count() -> TestRes
         ("ordinary", "2.5"),
     ] {
         sqlx::query(
-            "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
-             VALUES ('feedback',$1,'2026-02-10T12:00:00Z',jsonb_set($2::jsonb, '{value}', $3::text::jsonb))",
+            "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) \
+             VALUES ('feedback',$1,'2026-02-10T12:00:00Z',jsonb_set($2::jsonb, '{value}', $3::text::jsonb),$4)",
         )
         .bind(id)
         .bind(&payload)
         .bind(measure)
+        .bind(crate::units::observability_store::FIXTURE_PROJECT)
         .execute(&f.pool)
         .await?;
     }

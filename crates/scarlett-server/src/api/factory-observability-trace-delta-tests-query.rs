@@ -20,6 +20,7 @@ async fn submit_with_type(
         .method(Method::POST)
         .uri(QUERY)
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::ORIGIN, "http://localhost")
         .header(header::CONTENT_TYPE, content_type)
         .body(Body::from(raw))?;
@@ -180,8 +181,15 @@ async fn completed_trace_query_cannot_resume_a_different_normalized_selection() 
 async fn completed_trace_query_projects_a_real_review() -> TestResult<()> {
     let fx = fixture().await?;
     let started = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
-    crate::units::observability_store::record_review(&fx.pool, started, &json!({"approved":true}))
-        .await?;
+    crate::units::observability_store::record_review_for(
+        &fx.pool,
+        FIXTURE_PROJECT,
+        "local",
+        "local",
+        started,
+        &json!({"approved":true}),
+    )
+    .await?;
     let router = router_for(&fx).await?;
     let request = json!({
         "rootSource":"legacy",
@@ -418,9 +426,9 @@ async fn seed_child(
     sqlx::query(
         r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",
-              model,attributes,error,"userId")
+              model,attributes,error,"userId",project_id)
            VALUES ($1,$2,$3,'span',false,$4::text::timestamp,$5::text::timestamp,$4::text::timestamp,$6,
-              $7,$8,$9,$10)"#,
+              $7,$8,$9,$10,$11)"#,
     )
     .bind(trace_id)
     .bind(span_id)
@@ -432,6 +440,7 @@ async fn seed_child(
     .bind(attributes)
     .bind(error)
     .bind(user_id)
+    .bind(FIXTURE_PROJECT)
     .execute(&fx.pool)
     .await?;
     Ok(())

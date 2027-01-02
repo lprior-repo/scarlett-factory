@@ -82,7 +82,7 @@ pub(super) fn encode(record: &Record) -> Result<Stored, Error> {
     })
 }
 
-pub(super) fn decode(record: &Stored) -> Result<Record, Error> {
+pub(crate) fn decode(record: &Stored) -> Result<Record, Error> {
     match record.origin.as_str() {
         "host" => canonical(&record.body).map(Record::Host),
         "engine" => match canonical(&record.body)? {
@@ -389,6 +389,12 @@ pub(super) fn inbox(
         None
     } else if let Some(value) = key.strip_prefix("external:cancel:") {
         Some(execution_cancel(value, execution, body)?)
+    } else if let Some(value) = key.strip_prefix("external:release:") {
+        if Uuid::try_parse(value).is_err() || body != "{}" {
+            return Err(invalid());
+        }
+        ready.released = true;
+        None
     } else if let Some(value) = key.strip_prefix("external:recheck:") {
         let (version, request) = component(value)?;
         let (firing, attempt): (FiringId, u32) = canonical(body)?;
@@ -564,15 +570,39 @@ mod tests {
     #[test]
     fn leftover_messages_from_an_earlier_execution_are_stale_not_malformed() {
         use crate::flow::store::rejections::Reason;
-        assert_eq!(external_rejection("external:control:0:ask", 1), Some(Reason::Stale));
-        assert_eq!(external_rejection("external:cancel:0", 2), Some(Reason::Stale));
-        assert_eq!(external_rejection("external:recheck:1:x", 2), Some(Reason::Stale));
-        assert_eq!(external_rejection("external:control:1:ask", 1), Some(Reason::Malformed));
-        assert_eq!(external_rejection("external:control:2:ask", 1), Some(Reason::Malformed));
-        assert_eq!(external_rejection("external:control:nope", 1), Some(Reason::Malformed));
-        assert_eq!(external_rejection("external:approve", 1), Some(Reason::UnknownKey));
+        assert_eq!(
+            external_rejection("external:control:0:ask", 1),
+            Some(Reason::Stale)
+        );
+        assert_eq!(
+            external_rejection("external:cancel:0", 2),
+            Some(Reason::Stale)
+        );
+        assert_eq!(
+            external_rejection("external:recheck:1:x", 2),
+            Some(Reason::Stale)
+        );
+        assert_eq!(
+            external_rejection("external:control:1:ask", 1),
+            Some(Reason::Malformed)
+        );
+        assert_eq!(
+            external_rejection("external:control:2:ask", 1),
+            Some(Reason::Malformed)
+        );
+        assert_eq!(
+            external_rejection("external:control:nope", 1),
+            Some(Reason::Malformed)
+        );
+        assert_eq!(
+            external_rejection("external:approve", 1),
+            Some(Reason::UnknownKey)
+        );
         assert_eq!(external_rejection("approve", 0), Some(Reason::UnknownKey));
-        assert_eq!(external_rejection("approve:again", 0), Some(Reason::UnknownKey));
+        assert_eq!(
+            external_rejection("approve:again", 0),
+            Some(Reason::UnknownKey)
+        );
         assert_eq!(external_rejection("step:0:9:1", 0), None);
         assert_eq!(external_rejection("internal:x", 0), None);
         assert_eq!(external_rejection("start", 0), None);
@@ -597,15 +627,29 @@ mod tests {
     }
 }
 
-pub(super) fn external_rejection(key: &str, execution: u32) -> Option<crate::flow::store::rejections::Reason> {
+pub(super) fn external_rejection(
+    key: &str,
+    execution: u32,
+) -> Option<crate::flow::store::rejections::Reason> {
     use crate::flow::store::rejections::Reason;
     let Some(subkind) = key.strip_prefix("external:") else {
         let owner_written = key == "start"
-            || ["step:", "scope:", "child:", "restart:", "control:", "internal:", "machine:"]
-                .iter()
-                .any(|prefix| key.starts_with(prefix));
+            || [
+                "step:",
+                "scope:",
+                "child:",
+                "restart:",
+                "control:",
+                "internal:",
+                "machine:",
+            ]
+            .iter()
+            .any(|prefix| key.starts_with(prefix));
         return (!owner_written).then_some(Reason::UnknownKey);
     };
+    if subkind.starts_with("release:") {
+        return Some(Reason::Malformed);
+    }
     for prefix in ["control:", "cancel:", "recheck:"] {
         if let Some(rest) = subkind.strip_prefix(prefix) {
             let earlier = rest
@@ -613,7 +657,11 @@ pub(super) fn external_rejection(key: &str, execution: u32) -> Option<crate::flo
                 .next()
                 .map(str::parse::<u32>)
                 .is_some_and(|parsed| matches!(parsed, Ok(value) if value < execution));
-            return Some(if earlier { Reason::Stale } else { Reason::Malformed });
+            return Some(if earlier {
+                Reason::Stale
+            } else {
+                Reason::Malformed
+            });
         }
     }
     Some(Reason::UnknownKey)

@@ -3,6 +3,7 @@ use sqlx::{Postgres, Transaction, types::Json};
 
 use super::super::super::{
     factory_request_auth::RequestAuth, factory_stored_judge_runtime::resolve_experiment_judges,
+    parity::mastra::stored_scope::StoredScope,
 };
 use super::super::lock_dataset;
 use super::super::targeted_scoring::{self, Admission, ItemAttempt};
@@ -304,6 +305,7 @@ pub(super) async fn settle(
     attempt: i32,
     captured: Capture,
     execution: Execution,
+    scope: &StoredScope,
     auth: Option<&RequestAuth>,
 ) -> Inspection<Settled> {
     let mut tx = pool.begin().await?;
@@ -346,12 +348,7 @@ pub(super) async fn settle(
         };
         let judges = resolve_experiment_judges(
             &mut tx,
-            &auth.org_id,
-            current
-                .binding
-                .project_id
-                .as_deref()
-                .or(current.binding.dataset_project_id.as_deref()),
+            scope,
             references,
             current.binding.scorer_versions.as_ref(),
         )
@@ -362,6 +359,7 @@ pub(super) async fn settle(
         };
         Some(Admission {
             auth,
+            project_id: scope.project_key(),
             judges,
             target_id,
         })

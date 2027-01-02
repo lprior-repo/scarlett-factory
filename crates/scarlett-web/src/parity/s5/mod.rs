@@ -139,13 +139,35 @@ mod tests {
         assert_eq!(
             paths,
             [
-                "/factories/factory%20one/runs/run%2F1/files",
-                "/factories/factory%20one/runs/run%2F1/artifacts",
-                "/factories/factory%20one/runs/run%2F1/logs",
-                "/factories/factory%20one/runs/run%2F1/events",
-                "/factories/factory%20one/runs/run%2F1/source",
-                "/factories/factory%20one/runs/run%2F1/settings",
+                "/dioxus/factories/factory%20one/runs/run%2F1/files",
+                "/dioxus/factories/factory%20one/runs/run%2F1/artifacts",
+                "/dioxus/factories/factory%20one/runs/run%2F1/logs",
+                "/dioxus/factories/factory%20one/runs/run%2F1/events",
+                "/dioxus/factories/factory%20one/runs/run%2F1/source",
+                "/dioxus/factories/factory%20one/runs/run%2F1/settings",
             ]
         );
+    }
+
+    #[test]
+    fn evidence_nav_targets_stay_inside_the_app_for_special_ids() {
+        use std::str::FromStr;
+
+        let context = shell::ScreenContext::new(
+            "factory one".to_owned(),
+            "run/1".to_owned(),
+            client::Api::new("factory one".to_owned()),
+        );
+        for tab in [None].into_iter().chain(shell::TABS.map(Some)) {
+            let route = shell::evidence_route(&context, tab);
+            let target = NavigationTarget::from(route.clone());
+            let NavigationTarget::Internal(path) = target else {
+                panic!("evidence link for {route:?} must stay an in-app route");
+            };
+            assert!(path.starts_with("/factories/factory%20one/runs/run/1/"), "{path}");
+            let parsed = crate::routes::Route::from_str(&path)
+                .unwrap_or_else(|error| panic!("{path} should parse: {error}"));
+            assert_eq!(parsed, route, "evidence link for {route:?}");
+        }
     }
 }

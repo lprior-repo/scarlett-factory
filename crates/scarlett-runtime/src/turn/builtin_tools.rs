@@ -3,8 +3,13 @@ use serde_json::{Value, json};
 const BUILTIN_TOOLS: &str = include_str!(concat!(env!("OUT_DIR"), "/builtin-tools.json"));
 
 pub fn controller_tool_schema(name: &str) -> Option<Value> {
-    let mut tools: Vec<Value> = serde_json::from_str(BUILTIN_TOOLS).ok()?;
-    let mut tool = tools.drain(..).find(|tool| tool["name"] == name)?;
+    let mut tools: Vec<Value> = match serde_json::from_str(BUILTIN_TOOLS) {
+        Ok(tools) => tools,
+        Err(_) => return None,
+    };
+    let mut tool = tools
+        .drain(..)
+        .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))?;
     let tool = tool.as_object_mut()?;
     Some(json!({"type":"function","function":{
         "name":tool.remove("name")?,

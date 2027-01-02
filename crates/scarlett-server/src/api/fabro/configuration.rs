@@ -28,6 +28,7 @@ mod configuration_tests;
 pub use crate::units::parity::ProjectScope as Scope;
 pub use configuration_service::ConfigurationService;
 pub(super) use configuration_store::lock_environment_for_automation_reference_check;
+pub(crate) use configuration_store::seed_default_environment;
 pub use configuration_store::{EnvironmentStore, McpServerStore, PgConfigurationStore};
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -736,6 +737,8 @@ impl Default for LifecycleSettings {
 pub struct EnvironmentSettings {
     #[serde(deserialize_with = "deserialize_provider")]
     pub provider: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_local: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     pub image: ImageSettings,
@@ -752,6 +755,8 @@ pub struct EnvironmentCreateRequest {
     pub id: String,
     #[serde(deserialize_with = "deserialize_provider")]
     pub provider: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_local: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     pub image: ImageSettings,
@@ -766,6 +771,7 @@ impl EnvironmentCreateRequest {
     pub fn settings(&self) -> EnvironmentSettings {
         EnvironmentSettings {
             provider: self.provider.clone(),
+            allow_local: self.allow_local,
             cwd: self.cwd.clone(),
             image: self.image.clone(),
             resources: self.resources.clone(),
@@ -791,6 +797,10 @@ fn deserialize_port<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D
         return Err(serde::de::Error::custom("port must be between 1 and 65535"));
     }
     Ok(port)
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn normalize_provider(value: &str) -> Result<String, String> {

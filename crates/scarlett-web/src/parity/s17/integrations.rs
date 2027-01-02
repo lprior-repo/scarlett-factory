@@ -1,8 +1,7 @@
 use dioxus::prelude::*;
 use serde_json::Value;
 
-use super::api::connection_id;
-use super::api::{AuthorizeInput, display_name, text};
+use super::api::{AuthorizeInput, ClientError, StudioClient, connection_id, connection_label, display_name, text};
 use super::common::{
     ConfirmAction, ErrorNotice, Loading, ScreenContext, author_key, author_label,
     group_connections, open_popup, owner_labels, sleep,
@@ -14,6 +13,124 @@ enum Load {
     Loading,
     Ready(Vec<Value>),
     Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PinnedDisconnect {
+    connection_id: String,
+    message: String,
+    agents: Vec<String>,
+}
+
+impl PinnedDisconnect {
+    fn from_error(connection_id: &str, error: &ClientError) -> Option<Self> {
+        if error.status != Some(409)
+            || !error.message.contains("still pinned by")
+            || !error.message.contains("force=true")
+        {
+            return None;
+        }
+        let body = error.body.as_ref()?;
+        let agents = body
+            .get("agents")
+            .or_else(|| body.get("pinnedAgents"))
+            .and_then(Value::as_array)
+            .map(|agents| {
+                agents
+                    .iter()
+                    .filter_map(|agent| {
+                        if let Some(name) = agent.as_str() {
+                            return Some(name.to_owned());
+                        }
+                        ["name", "displayName", "label", "agentName", "id", "agentId"]
+                            .into_iter()
+                            .find_map(|key| agent.get(key)?.as_str())
+                            .map(str::to_owned)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Self {
+            connection_id: connection_id.to_owned(),
+            message: error.message.clone(),
+            agents,
+        })
+    }
+
+    fn description(&self) -> String {
+        if self.agents.is_empty() {
+            self.message.clone()
+        } else {
+            format!(
+                "{} Agents using this connection: {}.",
+                self.message,
+                self.agents.join(", ")
+            )
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum DisconnectOutcome {
+    Disconnected,
+    Pinned(PinnedDisconnect),
+    Failed(String),
+}
+
+fn disconnect_result(connection_id: &str, result: Result<Value, ClientError>) -> DisconnectOutcome {
+    match result {
+        Ok(_) => DisconnectOutcome::Disconnected,
+        Err(error) => PinnedDisconnect::from_error(connection_id, &error)
+            .map(DisconnectOutcome::Pinned)
+            .unwrap_or_else(|| DisconnectOutcome::Failed(error.to_string())),
+    }
+}
+
+fn start_disconnect(
+    client: StudioClient,
+    provider: String,
+    connection_id: String,
+    force: bool,
+    mut confirming: Signal<Option<String>>,
+    mut disconnecting: Signal<Option<String>>,
+    mut disconnect_generation: Signal<u64>,
+    mut disconnect_error: Signal<Option<String>>,
+    mut pinned: Signal<Option<PinnedDisconnect>>,
+    onchanged: EventHandler<()>,
+) {
+    if disconnecting.peek().is_some() {
+        return;
+    }
+    disconnect_generation += 1;
+    let generation = disconnect_generation();
+    disconnecting.set(Some(connection_id.clone()));
+    disconnect_error.set(None);
+    if !force {
+        pinned.set(None);
+    }
+    spawn(async move {
+        let outcome = disconnect_result(
+            &connection_id,
+            client.disconnect(&provider, &connection_id, force).await,
+        );
+        if disconnect_generation() != generation {
+            return;
+        }
+        disconnecting.set(None);
+        match outcome {
+            DisconnectOutcome::Disconnected => {
+                confirming.set(None);
+                pinned.set(None);
+                onchanged.call(());
+            }
+            DisconnectOutcome::Pinned(disconnect) => pinned.set(Some(disconnect)),
+            DisconnectOutcome::Failed(error) => {
+                confirming.set(None);
+                pinned.set(None);
+                disconnect_error.set(Some(error));
+            }
+        }
+    });
 }
 
 #[component]
@@ -242,14 +359,16 @@ fn ConnectionRows(
     items: Vec<Value>,
     labels: Vec<(String, String)>,
     context: ScreenContext,
-    mut disconnecting: Signal<Option<String>>,
-    mut disconnect_generation: Signal<u64>,
-    mut disconnect_error: Signal<Option<String>>,
+    disconnecting: Signal<Option<String>>,
+    disconnect_generation: Signal<u64>,
+    disconnect_error: Signal<Option<String>>,
     provider: String,
     onchanged: EventHandler<()>,
 ) -> Element {
     let admin = context.tool_provider_admin();
     let mut confirming = use_signal(|| None::<String>);
+    let mut pinned = use_signal(|| None::<PinnedDisconnect>);
+    let pinned_disconnect = pinned();
     let rows = items.iter().map(|item| {
         let id = connection_id(item).to_owned();
         let confirm_id = id.clone();
@@ -257,35 +376,48 @@ fn ConnectionRows(
         let owner = labels.iter().find(|(key, _)| *key == author_key(item)).map(|(_, label)| label.clone()).unwrap_or_else(|| author_label(item));
         let client = context.client.clone();
         let provider = provider.clone();
+        let row_pinned = pinned_disconnect
+            .as_ref()
+            .filter(|disconnect| disconnect.connection_id == disconnect_id)
+            .cloned();
         rsx! { li { key: "{id}",
-            span { "{display_name(item)}" }
+            span { "{connection_label(item)}" }
             if admin { span { "{owner}" } }
             span { "{text(item, \"status\")}" }
             button { r#type: "button", disabled: disconnecting().is_some(), onclick: move |_| {
                 if disconnecting.peek().is_some() { return; }
+                pinned.set(None);
+                disconnect_error.set(None);
                 confirming.set(Some(confirm_id.clone()));
             }, "Disconnect" }
             if confirming().as_deref() == Some(disconnect_id.as_str()) {
+                let (title, description, confirm_label, force) = match row_pinned {
+                    Some(disconnect) => (
+                        "Disconnect pinned connection?".to_owned(),
+                        disconnect.description(),
+                        "Disconnect anyway",
+                        true,
+                    ),
+                    None => (
+                        "Disconnect connection?".to_owned(),
+                        format!("Disconnect {}? Agents will no longer be able to use this connection.", display_name(item)),
+                        "Disconnect",
+                        false,
+                    ),
+                };
                 ConfirmAction {
-                    title: "Disconnect connection?".to_owned(),
-                    description: format!("Disconnect {}? Agents will no longer be able to use this connection.", display_name(item)),
-                    confirm_label: "Disconnect",
+                    title,
+                    description,
+                    confirm_label,
                     pending: disconnecting().is_some(),
-                    oncancel: move |_| confirming.set(None),
-                    onconfirm: move |_| {
-                        if disconnecting.peek().is_some() { return; }
-                        let client = client.clone(); let provider = provider.clone(); let connection_id = disconnect_id.clone(); let row = disconnect_id.clone();
-                        disconnect_generation += 1;
-                        let generation = disconnect_generation();
-                        disconnecting.set(Some(row)); disconnect_error.set(None);
-                        spawn(async move {
-                            let result = client.disconnect(&provider, &connection_id).await.map_err(|error| error.to_string());
-                            if disconnect_generation() != generation { return; }
-                            disconnecting.set(None);
-                            confirming.set(None);
-                            match result { Ok(_) => onchanged.call(()), Err(error) => disconnect_error.set(Some(error)) }
-                        });
+                    oncancel: move |_| {
+                        confirming.set(None);
+                        pinned.set(None);
                     },
+                    onconfirm: move |_| start_disconnect(
+                        client.clone(), provider.clone(), disconnect_id.clone(), force,
+                        confirming, disconnecting, disconnect_generation, disconnect_error, pinned, onchanged,
+                    ),
                 }
             }
         } }
@@ -300,6 +432,76 @@ mod tests {
     use super::*;
     use crate::parity::s17::common::{group_connections, owner_labels};
     use serde_json::json;
+
+    fn pinned_error(status: u16, message: &str) -> ClientError {
+        ClientError {
+            status: Some(status),
+            message: message.to_owned(),
+            body: Some(json!({"error": message})),
+        }
+    }
+
+    #[test]
+    fn plain_disconnect_success_only_reports_completion() {
+        assert_eq!(
+            disconnect_result("connection", Ok(json!({"ok": true}))),
+            DisconnectOutcome::Disconnected
+        );
+    }
+
+    #[test]
+    fn pinned_disconnect_requires_the_exact_server_conflict() {
+        let message = "Connection connection is still pinned by 2 agent(s). Pass ?force=true to disconnect anyway.";
+        let mut error = pinned_error(409, message);
+        error.body = Some(json!({
+            "error": message,
+            "agents": [
+                {"id": "agent-1", "name": "Researcher"},
+                {"agentId": "agent-2", "displayName": "Writer"}
+            ]
+        }));
+        let pinned = PinnedDisconnect::from_error("connection", &error).unwrap();
+        assert_eq!(pinned.agents, vec!["Researcher", "Writer"]);
+        assert!(pinned.description().contains("Researcher, Writer"));
+        assert_eq!(
+            disconnect_result("connection", Err(error)),
+            DisconnectOutcome::Pinned(pinned)
+        );
+
+        let without_agents = pinned_error(409, message);
+        assert!(
+            PinnedDisconnect::from_error("connection", &without_agents)
+                .unwrap()
+                .agents
+                .is_empty()
+        );
+        assert_ne!(
+            disconnect_result("connection", Err(pinned_error(409, "Permission denied"))),
+            DisconnectOutcome::Disconnected
+        );
+        assert!(matches!(
+            disconnect_result("connection", Err(pinned_error(409, "Permission denied"))),
+            DisconnectOutcome::Failed(_)
+        ));
+        assert!(matches!(
+            disconnect_result(
+                "connection",
+                Err(pinned_error(
+                    500,
+                    "Connection is still pinned by 1 agent(s). Pass ?force=true"
+                ))
+            ),
+            DisconnectOutcome::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn failed_disconnect_is_not_completion_or_a_pin_confirmation() {
+        assert_eq!(
+            disconnect_result("connection", Err(pinned_error(403, "denied"))),
+            DisconnectOutcome::Failed("denied".to_owned())
+        );
+    }
 
     #[test]
     fn admin_groups_are_ordered_and_same_named_owners_are_disambiguated() {

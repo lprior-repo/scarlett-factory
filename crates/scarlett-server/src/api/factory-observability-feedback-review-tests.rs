@@ -10,8 +10,7 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-const BLOCKED_FEEDBACK_LOCK_QUERY: &str =
-    "SELECT payload FROM scarlett_observability_events%";
+const BLOCKED_FEEDBACK_LOCK_QUERY: &str = "SELECT payload FROM scarlett_observability_events%";
 
 struct Fixture {
     pool: sqlx::PgPool,
@@ -19,11 +18,21 @@ struct Fixture {
     _db: ReplayDb,
 }
 
+fn scope() -> ObservabilityScope {
+    ObservabilityScope::new(
+        &super::super::parity::ProjectScope::new(
+            "local",
+            crate::units::observability_store::FIXTURE_PROJECT,
+        ),
+        "local",
+    )
+}
+
 async fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    crate::units::observability_store::install(&pool).await?;
+    crate::units::observability_store::install_for_test(&pool).await?;
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let router = crate::units::test_app(storage).layer(Extension(
@@ -47,6 +56,7 @@ async fn mounted_request(
         .uri(uri)
         .header("origin", "http://localhost:4111")
         .header("host", "localhost:4111")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header("content-type", "application/json")
         .body(Body::from(body.to_vec()))?;
     let response = router.clone().oneshot(request).await?;
@@ -70,11 +80,12 @@ fn local_payload(id: &str, review_status: &str) -> Value {
 
 async fn seed_feedback(pool: &sqlx::PgPool, id: &str, payload: &Value) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO scarlett_observability_events (kind,id,payload,\"timestamp\")
-         VALUES ('feedback',$1,$2,'2026-01-01T00:00:00Z')",
+        "INSERT INTO scarlett_observability_events (kind,id,payload,\"timestamp\",project_id)
+         VALUES ('feedback',$1,$2,'2026-01-01T00:00:00Z',$3)",
     )
     .bind(id)
     .bind(payload)
+    .bind(crate::units::observability_store::FIXTURE_PROJECT)
     .execute(pool)
     .await?;
     Ok(())
@@ -85,9 +96,12 @@ async fn patch(
     id: &str,
     body: &[u8],
 ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
-    let result = timeout(REQUEST_TIMEOUT, super::handle(pool, id, body))
-        .await
-        .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+    let result = timeout(
+        REQUEST_TIMEOUT,
+        super::handle_scoped(pool, &scope(), id, body),
+    )
+    .await
+    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
     result.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
 }
 
@@ -98,7 +112,7 @@ async fn detail_payload(
     let path = format!("/api/observability/feedback/{id}");
     let (status, body) = timeout(
         REQUEST_TIMEOUT,
-        super::super::observability_events::read(pool, &path, ""),
+        super::super::observability_events::read_scoped(pool, &scope(), &path, ""),
     )
     .await
     .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?
@@ -219,8 +233,9 @@ async fn real_update_drives_existing_outbox_trigger_with_exactly_one_new_marker(
     assert_eq!(outbox_count(&fx.pool, "fb-delta").await?, 2);
     let (delta_status, delta) = timeout(
         REQUEST_TIMEOUT,
-        super::super::observability_signal_delta::read_delta(
+        super::super::observability_signal_delta::read_delta_scoped(
             &fx.pool,
+            &scope(),
             "/api/observability/feedback",
             "mode=delta&after=0:0",
         ),
@@ -252,8 +267,9 @@ async fn real_update_drives_existing_outbox_trigger_with_exactly_one_new_marker(
     assert_eq!(outbox_count(&fx.pool, "fb-delta").await?, 2);
     let (replay_status, replay) = timeout(
         REQUEST_TIMEOUT,
-        super::super::observability_signal_delta::read_delta(
+        super::super::observability_signal_delta::read_delta_scoped(
             &fx.pool,
+            &scope(),
             "/api/observability/feedback",
             &format!("mode=delta&after={held_cursor}"),
         ),
@@ -301,11 +317,12 @@ async fn older_feedback_gets_project_canonical_timestamp_and_review_status_witho
         let persisted_timestamp =
             chrono::DateTime::parse_from_rfc3339(timestamp)?.with_timezone(&chrono::Utc);
         sqlx::query(
-            "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\") VALUES ('feedback',$1,$2,$3)",
+            "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\",project_id) VALUES ('feedback',$1,$2,$3,$4)",
         )
         .bind(id)
         .bind(payload)
         .bind(persisted_timestamp)
+        .bind(crate::units::observability_store::FIXTURE_PROJECT)
         .execute(&fx.pool)
         .await?;
     }
@@ -471,10 +488,11 @@ async fn feedback_get_review_status_filter_uses_normalized_older_status()
             payload["reviewStatus"] = review_status;
         }
         sqlx::query(
-            "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\") VALUES ('feedback',$1,$2,'2026-03-01T00:00:00Z')",
+            "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\",project_id) VALUES ('feedback',$1,$2,'2026-03-01T00:00:00Z',$3)",
         )
         .bind(id)
         .bind(payload)
+        .bind(crate::units::observability_store::FIXTURE_PROJECT)
         .execute(&fx.pool)
         .await?;
     }

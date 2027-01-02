@@ -1,6 +1,7 @@
 use super::registry::{ID, VERSION};
 use super::{
-    Arc, HeaderValue, Method, Request, Response, Server, StatusCode, header, json, native_json,
+    Arc, HeaderValue, Method, Request, Response, Server, StatusCode, Value, header, json,
+    native_json,
 };
 use axum::body::Body;
 use sha2::{Digest, Sha256};
@@ -22,7 +23,10 @@ fn clean(text: &str, allowed: &[char]) -> String {
 }
 
 fn card_name(endpoint: &url::Url, id: &str) -> String {
-    let host = endpoint.host_str().unwrap_or_default();
+    let host = match endpoint.host_str() {
+        Some(host) => host,
+        None => "",
+    };
     let namespace = match endpoint.host() {
         Some(url::Host::Ipv4(_)) => host.to_owned(),
         Some(url::Host::Domain(_)) => host.rsplit('.').collect::<Vec<_>>().join("."),
@@ -34,11 +38,22 @@ fn card_name(endpoint: &url::Url, id: &str) -> String {
     if name.len() <= MAX_NAME {
         return name;
     }
-    let mut hash = hex(format!("{host}/{id}").as_bytes());
-    hash.truncate(16);
-    let namespace = &namespace[..namespace.len().min(100)];
+    short_card_name(host, id, &namespace, &slug)
+}
+
+fn short_card_name(host: &str, id: &str, namespace: &str, slug: &str) -> String {
+    let hash = hex(format!("{host}/{id}").as_bytes());
+    let Some(hash) = hash.get(..16) else {
+        return format!("{namespace}/{slug}");
+    };
+    let Some(namespace) = namespace.get(..namespace.len().min(100)) else {
+        return format!("{namespace}/{slug}");
+    };
     let room = MAX_NAME - namespace.len() - hash.len() - 2;
-    format!("{namespace}/{}-{hash}", &slug[..slug.len().min(room)])
+    let Some(slug) = slug.get(..slug.len().min(room)) else {
+        return format!("{namespace}/{slug}");
+    };
+    format!("{namespace}/{slug}-{hash}")
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -49,14 +64,23 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn names_tag(header: Option<&HeaderValue>, etag: &str) -> bool {
-    header
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value
-                .split(',')
-                .map(str::trim)
-                .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag)
-        })
+    let value = match header {
+        Some(value) => match value.to_str() {
+            Ok(value) => value,
+            Err(_) => return false,
+        },
+        None => return false,
+    };
+    value.split(',').map(str::trim).any(|tag| {
+        if tag == "*" {
+            return true;
+        }
+        let tag = match tag.strip_prefix("W/") {
+            Some(tag) => tag,
+            None => tag,
+        };
+        tag == etag
+    })
 }
 
 pub(in crate::units) async fn handle(request: Request) -> Response {
@@ -77,15 +101,17 @@ pub(in crate::units) async fn handle(request: Request) -> Response {
         .settings
         .protection
         .as_ref()
-        .and_then(|protection| protection.metadata["resource"].as_str());
+        .and_then(|protection| protection.metadata.get("resource").and_then(Value::as_str));
     let endpoint = match pinned {
         Some(resource) => resource.to_owned(),
         None => {
-            let host = request
-                .headers()
-                .get(header::HOST)
-                .and_then(|host| host.to_str().ok())
-                .unwrap_or("localhost");
+            let host = match request.headers().get(header::HOST) {
+                Some(host) => match host.to_str() {
+                    Ok(host) => host,
+                    Err(_) => "localhost",
+                },
+                None => "localhost",
+            };
             format!("http://{host}/api/mcp")
         }
     };
@@ -95,44 +121,44 @@ pub(in crate::units) async fn handle(request: Request) -> Response {
     render(&request, &endpoint, pinned.is_some())
 }
 
-fn render(request: &Request, endpoint: &url::Url, pinned: bool) -> Response {
-    let respond = |status: StatusCode, headers: &[(header::HeaderName, &str)], body: Body| {
-        let mut response = Response::new(body);
-        *response.status_mut() = status;
-        let shared = [
-            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
-            (header::ACCESS_CONTROL_ALLOW_METHODS, "GET"),
-            (
-                header::ACCESS_CONTROL_ALLOW_HEADERS,
-                "Content-Type, If-None-Match",
-            ),
-            (header::ACCESS_CONTROL_EXPOSE_HEADERS, "ETag"),
-        ];
-        for (name, value) in shared.iter().chain(headers) {
-            if let Ok(value) = HeaderValue::from_str(value) {
-                response.headers_mut().insert(name.clone(), value);
-            }
-        }
-        response
-    };
-    match *request.method() {
-        Method::OPTIONS => {
-            return respond(
-                StatusCode::NO_CONTENT,
-                &[(header::ACCESS_CONTROL_MAX_AGE, "3600")],
-                Body::empty(),
-            );
-        }
-        Method::GET | Method::HEAD => {}
-        _ => {
-            return respond(
-                StatusCode::METHOD_NOT_ALLOWED,
-                &[(header::ALLOW, "GET, HEAD, OPTIONS")],
-                Body::empty(),
-            );
+fn respond(status: StatusCode, headers: &[(header::HeaderName, &str)], body: Body) -> Response {
+    let mut response = Response::new(body);
+    *response.status_mut() = status;
+    let shared = [
+        (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        (header::ACCESS_CONTROL_ALLOW_METHODS, "GET"),
+        (
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            "Content-Type, If-None-Match",
+        ),
+        (header::ACCESS_CONTROL_EXPOSE_HEADERS, "ETag"),
+    ];
+    for (name, value) in shared.iter().chain(headers) {
+        if let Ok(value) = HeaderValue::from_str(value) {
+            response.headers_mut().insert(name.clone(), value);
         }
     }
-    let body = json!({
+    response
+}
+
+fn method_response(request: &Request) -> Option<Response> {
+    match *request.method() {
+        Method::OPTIONS => Some(respond(
+            StatusCode::NO_CONTENT,
+            &[(header::ACCESS_CONTROL_MAX_AGE, "3600")],
+            Body::empty(),
+        )),
+        Method::GET | Method::HEAD => None,
+        _ => Some(respond(
+            StatusCode::METHOD_NOT_ALLOWED,
+            &[(header::ALLOW, "GET, HEAD, OPTIONS")],
+            Body::empty(),
+        )),
+    }
+}
+
+fn card_body(endpoint: &url::Url) -> String {
+    json!({
         "$schema":SCHEMA,
         "name":card_name(endpoint, ID),
         "version":VERSION,
@@ -144,21 +170,37 @@ fn render(request: &Request, endpoint: &url::Url, pinned: bool) -> Response {
             "supportedProtocolVersions":super::protocol::versions().collect::<Vec<_>>()
         }]
     })
-    .to_string();
-    let etag = format!("\"{}\"", &hex(body.as_bytes())[..32]);
+    .to_string()
+}
+
+fn render(request: &Request, endpoint: &url::Url, pinned: bool) -> Response {
+    if let Some(response) = method_response(request) {
+        return response;
+    }
+    let body = card_body(endpoint);
+    let hash = hex(body.as_bytes());
+    let digest = match hash.get(..32) {
+        Some(digest) => digest,
+        None => hash.as_str(),
+    };
+    let etag = format!("\"{digest}\"");
     let cache = if pinned {
         "public, max-age=3600"
     } else {
         "no-cache"
     };
+    let identity = [
+        (header::CACHE_CONTROL, cache),
+        (header::ETAG, etag.as_str()),
+    ];
+    if names_tag(request.headers().get(header::IF_NONE_MATCH), &etag) {
+        return respond(StatusCode::NOT_MODIFIED, &identity, Body::empty());
+    }
     let caching = [
         (header::CACHE_CONTROL, cache),
         (header::ETAG, etag.as_str()),
         (header::CONTENT_TYPE, "application/mcp-server-card+json"),
     ];
-    if names_tag(request.headers().get(header::IF_NONE_MATCH), &etag) {
-        return respond(StatusCode::NOT_MODIFIED, &caching[..2], Body::empty());
-    }
     let body = if request.method() == Method::HEAD {
         Body::empty()
     } else {

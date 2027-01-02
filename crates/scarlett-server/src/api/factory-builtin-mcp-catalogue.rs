@@ -1,3 +1,4 @@
+use super::super::parity::{ApiPrincipal, ProjectScope};
 use super::{
     Server, flag,
     project::{McpProject, Scope},
@@ -239,6 +240,8 @@ impl Catalogue {
             invoker: Invoker {
                 routes: server.routes.clone(),
                 project: Scope::requested(request).ok().map(|scope| scope.project),
+                principal: request.extensions().get::<ApiPrincipal>().cloned(),
+                scope: request.extensions().get::<ProjectScope>().cloned(),
             },
             groups,
             read_only,
@@ -462,6 +465,8 @@ impl Catalogue {
 pub(super) struct Invoker {
     routes: Router,
     project: Option<McpProject>,
+    principal: Option<ApiPrincipal>,
+    scope: Option<ProjectScope>,
 }
 
 impl Invoker {
@@ -484,9 +489,15 @@ impl Invoker {
         if let Some(project) = &self.project {
             request = request.header("x-scarlett-project", &project.project_id);
         }
-        let request = request
+        let mut request = request
             .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
             .map_err(|_| invalid())?;
+        if let Some(principal) = &self.principal {
+            request.extensions_mut().insert(principal.clone());
+        }
+        if let Some(scope) = &self.scope {
+            request.extensions_mut().insert(scope.clone());
+        }
         let response = self
             .routes
             .clone()

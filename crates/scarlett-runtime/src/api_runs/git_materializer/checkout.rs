@@ -1,0 +1,267 @@
+mod confined;
+
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use sqlx::PgPool;
+
+use super::super::Scope;
+use super::resolve::{MirrorSource, trusted_mirror_for_pin};
+use super::{MaterializeError, PinnedProvenance, validate_ref, validate_sha};
+use confined::{Limits, run_git};
+
+pub(crate) async fn checkout_pinned(
+    pool: &PgPool,
+    scope: &Scope,
+    pin: &PinnedProvenance,
+    workspace: &Path,
+) -> Result<(), MaterializeError> {
+    validate_sha(&pin.base_commit)?;
+    validate_ref("run branch", &pin.run_branch)?;
+    let trusted = trusted_mirror_for_pin(pool, scope, pin).await?;
+    let MirrorSource::Mirror(mirror) = trusted.source()? else {
+        return Err(MaterializeError::CloneUrlUnavailable);
+    };
+    let workspace = validate_workspace(workspace)?;
+    let mirror = validate_mirror(mirror, &workspace)?;
+    run_sequence(&mirror, &workspace, pin).await
+}
+
+fn validate_workspace(path: &Path) -> Result<PathBuf, MaterializeError> {
+    if !path.is_absolute() || path.parent().is_none() || path.components().count() > 64 {
+        return Err(destination("workspace must be a bounded absolute path"));
+    }
+    let metadata =
+        fs::symlink_metadata(path).map_err(|error| io_error("workspace metadata", error))?;
+    let empty = fs::read_dir(path)
+        .map_err(|error| io_error("workspace read", error))?
+        .next()
+        .is_none();
+    if !metadata.is_dir()
+        || metadata.permissions().mode() & 0o777 != 0o700
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || fs::canonicalize(path).as_deref().ok() != Some(path)
+        || !empty
+    {
+        return Err(destination(
+            "workspace must be an empty private canonical directory",
+        ));
+    }
+    Ok(path.to_owned())
+}
+
+fn validate_mirror(path: &Path, workspace: &Path) -> Result<PathBuf, MaterializeError> {
+    if !path.is_absolute() || path.parent().is_none() {
+        return Err(destination("trusted mirror must be absolute"));
+    }
+    let mirror = path
+        .canonicalize()
+        .map_err(|error| io_error("trusted mirror", error))?;
+    if mirror == Path::new("/")
+        || mirror.starts_with(workspace)
+        || workspace.starts_with(&mirror)
+        || !mirror.join("HEAD").is_file()
+        || !mirror.join("objects").is_dir()
+    {
+        return Err(destination(
+            "trusted mirror must be a separate bare Git repository",
+        ));
+    }
+    Ok(mirror)
+}
+
+async fn run_sequence(
+    mirror: &Path,
+    workspace: &Path,
+    pin: &PinnedProvenance,
+) -> Result<(), MaterializeError> {
+    let limits = Limits::new()?;
+    clone_mirror(mirror, workspace, &limits).await?;
+    let base = format!("{}^{{commit}}", pin.base_commit);
+    verify_revision(mirror, workspace, &limits, &base, &pin.base_commit).await?;
+    let branch = format!("refs/heads/{}", pin.run_branch);
+    let zero = "0".repeat(pin.base_commit.len());
+    run_git(
+        mirror,
+        workspace,
+        &limits,
+        &[
+            "-C",
+            "/workspace",
+            "update-ref",
+            &branch,
+            &pin.base_commit,
+            &zero,
+        ],
+    )
+    .await?;
+    run_git(
+        mirror,
+        workspace,
+        &limits,
+        &[
+            "-C",
+            "/workspace",
+            "checkout",
+            "--quiet",
+            "--detach",
+            &pin.base_commit,
+        ],
+    )
+    .await?;
+    verify_revision(mirror, workspace, &limits, "HEAD", &pin.base_commit).await?;
+    verify_revision(mirror, workspace, &limits, &branch, &pin.base_commit).await?;
+    run_git(
+        mirror,
+        workspace,
+        &limits,
+        &["-C", "/workspace", "remote", "remove", "origin"],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn clone_mirror(
+    mirror: &Path,
+    workspace: &Path,
+    limits: &Limits,
+) -> Result<(), MaterializeError> {
+    run_git(
+        mirror,
+        workspace,
+        limits,
+        &[
+            "clone",
+            "--quiet",
+            "--no-local",
+            "--no-hardlinks",
+            "--no-checkout",
+            "--no-tags",
+            "--template=",
+            "/mirror",
+            "/workspace",
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn verify_revision(
+    mirror: &Path,
+    workspace: &Path,
+    limits: &Limits,
+    revision: &str,
+    expected: &str,
+) -> Result<(), MaterializeError> {
+    let bytes = run_git(
+        mirror,
+        workspace,
+        limits,
+        &["-C", "/workspace", "rev-parse", "--verify", revision],
+    )
+    .await?;
+    let resolved = output_string(bytes)?;
+    if resolved.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(MaterializeError::PinMismatch {
+            requested: expected.to_owned(),
+            resolved: resolved.chars().take(128).collect(),
+        })
+    }
+}
+
+fn output_string(bytes: Vec<u8>) -> Result<String, MaterializeError> {
+    let value = String::from_utf8(bytes).map_err(|_| git_error("Git output is not UTF-8"))?;
+    let value = value.trim();
+    if value.len() > 256 || value.bytes().any(|byte| byte.is_ascii_control()) {
+        return Err(git_error("Git returned an invalid revision"));
+    }
+    Ok(value.to_owned())
+}
+
+fn destination(message: &str) -> MaterializeError {
+    MaterializeError::Destination(message.to_owned())
+}
+
+fn git_error(message: &str) -> MaterializeError {
+    MaterializeError::Git(message.to_owned())
+}
+
+pub(crate) fn io_error(context: &str, error: impl std::fmt::Display) -> MaterializeError {
+    MaterializeError::Git(format!("{context}: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn confined_clone_verifies_the_pinned_commit() {
+        if !Path::new("/usr/bin/git").is_file()
+            || crate::sandbox::bwrap::ensure_isolated_root().is_err()
+        {
+            return;
+        }
+        let root = tempfile::tempdir().expect("temporary directory");
+        let seed = root.path().join("seed");
+        let mirror = root.path().join("mirror.git");
+        let workspace = root.path().join("workspace");
+        fs::create_dir(&seed).expect("seed");
+        fs::create_dir(&workspace).expect("workspace");
+        fs::set_permissions(&workspace, fs::Permissions::from_mode(0o700)).expect("permissions");
+        let seed = seed.to_str().expect("seed path");
+        let mirror_text = mirror.to_str().expect("mirror path");
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("/usr/bin/git")
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .status()
+                .expect("git fixture");
+            assert!(status.success());
+        };
+        git(&["init", "-q", seed]);
+        git(&["-C", seed, "config", "user.name", "Fixture"]);
+        git(&[
+            "-C",
+            seed,
+            "config",
+            "user.email",
+            "fixture@example.invalid",
+        ]);
+        fs::write(root.path().join("seed/source.txt"), b"pinned\n").expect("source");
+        git(&["-C", seed, "add", "source.txt"]);
+        git(&["-C", seed, "commit", "-qm", "fixture"]);
+        let output = std::process::Command::new("/usr/bin/git")
+            .args(["-C", seed, "rev-parse", "HEAD"])
+            .output()
+            .expect("revision");
+        assert!(output.status.success());
+        let sha = String::from_utf8(output.stdout).expect("revision UTF-8");
+        let sha = sha.trim();
+        git(&["clone", "-q", "--bare", seed, mirror_text]);
+        let limits = Limits::new().expect("limits");
+        clone_mirror(&mirror, &workspace, &limits)
+            .await
+            .expect("confined clone");
+        verify_revision(&mirror, &workspace, &limits, "HEAD", sha)
+            .await
+            .expect("pinned revision");
+        assert_eq!(
+            fs::read(workspace.join("source.txt")).expect("checked out source"),
+            b"pinned\n"
+        );
+    }
+
+    #[test]
+    fn rejects_nonempty_workspace() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let workspace = root.path().join("workspace");
+        fs::create_dir(&workspace).expect("workspace");
+        fs::set_permissions(&workspace, fs::Permissions::from_mode(0o700)).expect("permissions");
+        fs::write(workspace.join("occupied"), b"x").expect("fixture");
+        assert!(validate_workspace(&workspace).is_err());
+    }
+}

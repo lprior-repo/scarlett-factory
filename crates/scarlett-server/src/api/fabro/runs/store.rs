@@ -1,8 +1,11 @@
+use std::collections::HashMap;
+use std::future::Future;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use jiff::Timestamp;
-use scarlett_runtime::api_runs::{self, ApiRunError, StoredSettings};
-use serde_json::Value;
+use scarlett_runtime::api_runs::{self, ApiRunError};
+use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder, Row, postgres::PgRow};
 use uuid::Uuid;
 
@@ -13,19 +16,42 @@ use super::port::{
     RunStore, RunView, Settings, Sort, StoreError,
 };
 use super::shape::{FailureReason, RunRecord, RunStatus};
+use crate::units::fabro_sandboxes_cleanup::{CleanupOutcome, RemoteCleanup};
+use crate::units::fabro_sandboxes_driver::DriverProviders;
+use crate::units::parity::ProjectScope;
 
 #[cfg(test)]
 #[path = "store/tests.rs"]
 mod tests;
 
+const MAX_ENRICHMENT_BATCH: usize = 100;
+
 #[derive(Clone)]
 pub struct PgRunStore {
     pool: PgPool,
+    cleanup: RemoteCleanup,
+}
+
+struct SandboxDeleteHook;
+
+impl api_runs::DeleteHook for SandboxDeleteHook {
+    fn before_commit<'a>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'_, sqlx::Postgres>,
+        scope: &'a api_runs::Scope,
+        run: Uuid,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), ApiRunError>> + Send + 'a>> {
+        Box::pin(RemoteCleanup::request(tx, scope, run))
+    }
 }
 
 impl PgRunStore {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        let drivers = DriverProviders::new(pool.clone());
+        Self {
+            cleanup: RemoteCleanup::new(pool.clone(), drivers),
+            pool,
+        }
     }
 
     fn runtime_scope(scope: &Scope) -> Result<api_runs::Scope, StoreError> {
@@ -36,161 +62,333 @@ impl PgRunStore {
         Uuid::from_u128(id.as_u128())
     }
 
-    async fn children(&self, scope: &Scope, id: RunId) -> Result<u64, StoreError> {
-        let count = sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM public.scarlett_api_runs
-             WHERE org = $1 AND project_id = $2 AND parent_run = $3",
-        )
-        .bind(scope.org())
-        .bind(scope.project().to_string())
-        .bind(Self::uuid(id))
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|_| StoreError::Database)?;
-        u64::try_from(count).map_err(|_| StoreError::Database)
-    }
-
-    async fn view(&self, scope: &Scope, run: api_runs::Run) -> Result<RunView, StoreError> {
-        let runtime_scope = Self::runtime_scope(scope)?;
-        let timing = api_runs::timing(&self.pool, &runtime_scope, run.id)
-            .await
-            .map_err(map_error)?;
-        let id = RunId::from_u128(run.id.as_u128());
-        let context = run.context.as_ref();
-        let goal = context
-            .and_then(|context| context.get("goal"))
-            .and_then(|goal| match goal {
-                Value::String(goal) => Some(goal.clone()),
-                Value::Object(goal) => goal.get("value").and_then(Value::as_str).map(str::to_owned),
-                _ => None,
-            })
-            .unwrap_or_default();
-        let repository_origin_url = context
-            .and_then(|context| {
-                context
-                    .get("repository_origin_url")
-                    .or_else(|| context.get("origin_url"))
-            })
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let record = RunRecord {
-            id,
-            title: run.title,
-            status: status(run.lifecycle),
-            parent_id: run.parent.map(|parent| RunId::from_u128(parent.as_u128())),
-            archived_at: run.archived_at.map(timestamp).transpose()?,
-            labels: run.labels,
-            workflow_slug: run.workflow.clone(),
-            workflow_name: run.workflow.clone(),
-            repository_origin_url,
-            goal,
-            created_at: timestamp(run.created_at)?,
-            started_at: Some(timestamp(timing.started_at)?),
-            completed_at: timing.finished_at.map(timestamp).transpose()?,
-        };
-        let children = self.children(scope, id).await?;
-        Ok(RunView {
-            run: record,
-            children,
-            observed_at: Timestamp::now(),
-        })
-    }
-
     async fn get_runtime(&self, scope: &Scope, id: RunId) -> Result<api_runs::Run, StoreError> {
         api_runs::get(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id))
             .await
             .map_err(map_error)
     }
 
-    async fn row_view(&self, scope: &Scope, row: &PgRow) -> Result<RunView, StoreError> {
-        let id = row
-            .try_get::<Uuid, _>("run_id")
-            .map_err(|_| StoreError::Database)?;
-        let run_id = RunId::from_u128(id.as_u128());
-        let workflow = row
-            .try_get::<Option<String>, _>("workflow")
-            .map_err(|_| StoreError::Database)?;
-        let context = row
-            .try_get::<Option<Value>, _>("context")
-            .map_err(|_| StoreError::Database)?;
-        let goal = context
-            .as_ref()
-            .and_then(|context| context.get("goal"))
-            .and_then(|goal| match goal {
-                Value::String(goal) => Some(goal.clone()),
-                Value::Object(goal) => goal.get("value").and_then(Value::as_str).map(str::to_owned),
-                _ => None,
-            })
-            .unwrap_or_default();
-        let repository_origin_url = context
-            .as_ref()
-            .and_then(|context| {
-                context
-                    .get("repository_origin_url")
-                    .or_else(|| context.get("origin_url"))
-            })
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let status = row
-            .try_get::<String, _>("status")
-            .map_err(|_| StoreError::Database)?;
-        let record = RunRecord {
-            id: run_id,
-            title: row.try_get("title").map_err(|_| StoreError::Database)?,
-            status: flow_status(&status)?,
-            parent_id: row
-                .try_get::<Option<Uuid>, _>("parent_run")
-                .map_err(|_| StoreError::Database)?
-                .map(|parent| RunId::from_u128(parent.as_u128())),
-            archived_at: row
-                .try_get::<Option<DateTime<Utc>>, _>("archived_at")
-                .map_err(|_| StoreError::Database)?
-                .map(timestamp)
-                .transpose()?,
-            labels: row.try_get("labels").map_err(|_| StoreError::Database)?,
-            workflow_slug: workflow.clone(),
-            workflow_name: workflow.clone(),
-            repository_origin_url,
-            goal,
-            created_at: timestamp(
-                row.try_get("created_at")
-                    .map_err(|_| StoreError::Database)?,
-            )?,
-            started_at: Some(timestamp(
-                row.try_get("started_at")
-                    .map_err(|_| StoreError::Database)?,
-            )?),
-            completed_at: row
-                .try_get::<Option<DateTime<Utc>>, _>("finished_at")
-                .map_err(|_| StoreError::Database)?
-                .map(timestamp)
-                .transpose()?,
-        };
+    async fn table_exists(&self, table: &str) -> Result<bool, StoreError> {
+        sqlx::query_scalar::<_, bool>("SELECT to_regclass($1) IS NOT NULL")
+            .bind(table)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|_| StoreError::Database)
+    }
+
+    async fn column_exists(&self, table: &str, column: &str) -> Result<bool, StoreError> {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2)",
+        )
+        .bind(table)
+        .bind(column)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| StoreError::Database)
+    }
+
+    async fn get_row(&self, scope: &Scope, id: RunId) -> Result<PgRow, StoreError> {
+        let mut query = QueryBuilder::<Postgres>::new(SELECT);
+        query.push(" WHERE m.org = ").push_bind(scope.org());
+        query
+            .push(" AND m.project_id = ")
+            .push_bind(scope.project().to_string());
+        query.push(" AND m.run_id = ").push_bind(Self::uuid(id));
+        query
+            .build()
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|_| StoreError::Database)?
+            .ok_or(StoreError::NotFound)
+    }
+
+    fn row_view(&self, row: &PgRow) -> Result<RunView, StoreError> {
         let children = row
             .try_get::<i64, _>("children")
             .map_err(|_| StoreError::Database)?;
         Ok(RunView {
-            run: record,
+            run: record_of(row)?,
             children: u64::try_from(children).map_err(|_| StoreError::Database)?,
             observed_at: Timestamp::now(),
         })
     }
+
+    async fn found(&self, scope: &Scope, row: &PgRow) -> Result<RunView, StoreError> {
+        let mut view = self.row_view(row)?;
+        self.enrich(scope, std::slice::from_mut(&mut view)).await?;
+        Ok(view)
+    }
+
+    async fn enrich(&self, scope: &Scope, runs: &mut [RunView]) -> Result<(), StoreError> {
+        for batch in runs.chunks_mut(MAX_ENRICHMENT_BATCH) {
+            self.enrich_batch(scope, batch).await?;
+        }
+        Ok(())
+    }
+
+    async fn enrich_batch(&self, scope: &Scope, runs: &mut [RunView]) -> Result<(), StoreError> {
+        if runs.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = runs.iter().map(|view| Self::uuid(view.run.id)).collect();
+        let index: HashMap<Uuid, usize> = runs
+            .iter()
+            .enumerate()
+            .map(|(position, view)| (Self::uuid(view.run.id), position))
+            .collect();
+        if self
+            .table_exists("public.scarlett_api_run_definitions")
+            .await?
+        {
+            self.apply_definitions(scope, &ids, &index, runs).await?;
+        }
+        if self
+            .table_exists("public.scarlett_api_automation_runs")
+            .await?
+        {
+            self.apply_automations(scope, &ids, &index, runs).await?;
+        }
+        Ok(())
+    }
+
+    async fn apply_definitions(
+        &self,
+        scope: &Scope,
+        ids: &[Uuid],
+        index: &HashMap<Uuid, usize>,
+        runs: &mut [RunView],
+    ) -> Result<(), StoreError> {
+        let mut query = QueryBuilder::<Postgres>::new(
+            "SELECT DISTINCT ON (native_run_id) native_run_id, workflow_name, workflow_slug,
+                    graph_name, node_count, edge_count, created_by, goal, labels
+             FROM public.scarlett_api_run_definitions WHERE org = ",
+        );
+        query.push_bind(scope.org());
+        query.push(" AND project_id = ").push_bind(scope.project());
+        query
+            .push(" AND native_run_id = ANY(")
+            .push_bind(ids.to_vec());
+        query.push(") ORDER BY native_run_id, created_at DESC");
+        let rows = query
+            .build()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|_| StoreError::Database)?;
+        for row in &rows {
+            let id = row
+                .try_get::<Option<Uuid>, _>("native_run_id")
+                .map_err(|_| StoreError::Database)?
+                .ok_or(StoreError::Database)?;
+            let Some(position) = index.get(&id).copied() else {
+                continue;
+            };
+            let Some(view) = runs.get_mut(position) else {
+                continue;
+            };
+            apply_definition(&mut view.run, row)?;
+        }
+        Ok(())
+    }
+
+    async fn apply_automations(
+        &self,
+        scope: &Scope,
+        ids: &[Uuid],
+        index: &HashMap<Uuid, usize>,
+        runs: &mut [RunView],
+    ) -> Result<(), StoreError> {
+        let resolved_column = self
+            .column_exists(
+                "scarlett_api_automation_runs",
+                "workflow_source_resolved_sha",
+            )
+            .await?;
+        let mut query = QueryBuilder::<Postgres>::new(
+            "SELECT run_id, automation_id, automation_name, trigger_id, workflow_source_json",
+        );
+        if resolved_column {
+            query.push(", workflow_source_resolved_sha");
+        }
+        query.push(" FROM public.scarlett_api_automation_runs WHERE org = ");
+        query.push_bind(scope.org());
+        query
+            .push(" AND project = ")
+            .push_bind(scope.project().to_string());
+        query.push(" AND run_id = ANY(").push_bind(ids.to_vec());
+        query.push(")");
+        let rows = query
+            .build()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|_| StoreError::Database)?;
+        for row in &rows {
+            let id = row
+                .try_get::<Uuid, _>("run_id")
+                .map_err(|_| StoreError::Database)?;
+            let Some(position) = index.get(&id).copied() else {
+                continue;
+            };
+            let Some(view) = runs.get_mut(position) else {
+                continue;
+            };
+            let snapshot = row
+                .try_get::<Option<Value>, _>("workflow_source_json")
+                .map_err(|_| StoreError::Database)?;
+            let resolved = if resolved_column {
+                row.try_get::<Option<String>, _>("workflow_source_resolved_sha")
+                    .map_err(|_| StoreError::Database)?
+            } else {
+                None
+            };
+            view.run.automation = Some(json!({
+                "id": row.try_get::<String, _>("automation_id").map_err(|_| StoreError::Database)?,
+                "name": row.try_get::<String, _>("automation_name").map_err(|_| StoreError::Database)?,
+                "trigger_id": row.try_get::<String, _>("trigger_id").map_err(|_| StoreError::Database)?,
+                "workflow_source": automation_source(snapshot, resolved),
+            }));
+        }
+        Ok(())
+    }
+}
+
+fn apply_definition(run: &mut RunRecord, row: &PgRow) -> Result<(), StoreError> {
+    run.workflow_name = Some(
+        row.try_get("workflow_name")
+            .map_err(|_| StoreError::Database)?,
+    );
+    run.workflow_slug = Some(
+        row.try_get("workflow_slug")
+            .map_err(|_| StoreError::Database)?,
+    );
+    run.graph_name = Some(
+        row.try_get("graph_name")
+            .map_err(|_| StoreError::Database)?,
+    );
+    run.node_count = Some(
+        row.try_get("node_count")
+            .map_err(|_| StoreError::Database)?,
+    );
+    run.edge_count = Some(
+        row.try_get("edge_count")
+            .map_err(|_| StoreError::Database)?,
+    );
+    run.created_by = Some(
+        row.try_get("created_by")
+            .map_err(|_| StoreError::Database)?,
+    );
+    run.goal = row.try_get("goal").map_err(|_| StoreError::Database)?;
+    run.labels = row.try_get("labels").map_err(|_| StoreError::Database)?;
+    Ok(())
+}
+
+fn automation_source(snapshot: Option<Value>, resolved: Option<String>) -> Option<Value> {
+    let object = snapshot?.as_object()?;
+    let mut source = serde_json::Map::new();
+    for key in ["repo", "branch"] {
+        let value = object.get(key)?.as_str()?;
+        source.insert(key.to_owned(), Value::String(value.to_owned()));
+    }
+    for key in ["tag", "sha"] {
+        if let Some(value) = object.get(key).and_then(Value::as_str) {
+            source.insert(key.to_owned(), Value::String(value.to_owned()));
+        }
+    }
+    source.insert("resolved_sha".to_owned(), Value::String(resolved?));
+    Some(Value::Object(source))
+}
+
+fn goal_of(context: Option<&Value>) -> String {
+    context
+        .and_then(|context| context.get("goal"))
+        .and_then(|goal| match goal {
+            Value::String(goal) => Some(goal.clone()),
+            Value::Object(goal) => goal.get("value").and_then(Value::as_str).map(str::to_owned),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn repository_of(context: Option<&Value>) -> Option<String> {
+    context
+        .and_then(|context| {
+            context
+                .get("repository_origin_url")
+                .or_else(|| context.get("origin_url"))
+        })
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+fn setting<'a>(settings: &'a Value, key: &str) -> Option<&'a str> {
+    settings.get(key).and_then(Value::as_str)
+}
+
+fn graph_counts(source: &str) -> (Option<i64>, Option<i64>) {
+    if source.len() > scarlett_flow::yaml_guard::MAX_SOURCE_BYTES {
+        return (None, None);
+    }
+    let Ok(checked) = scarlett_flow::yaml::load(source) else {
+        return (None, None);
+    };
+    let graph = checked.graph();
+    (
+        i64::try_from(graph.nodes.len()).ok(),
+        i64::try_from(graph.edges.len()).ok(),
+    )
+}
+
+fn column<T>(row: &PgRow, name: &str) -> Result<T, StoreError>
+where
+    T: for<'r> sqlx::Decode<'r, Postgres> + sqlx::Type<Postgres>,
+{
+    row.try_get(name).map_err(|_| StoreError::Database)
+}
+
+fn optional_timestamp(row: &PgRow, name: &str) -> Result<Option<Timestamp>, StoreError> {
+    column::<Option<DateTime<Utc>>>(row, name)?
+        .map(timestamp)
+        .transpose()
+}
+
+fn record_of(row: &PgRow) -> Result<RunRecord, StoreError> {
+    let id = column::<Uuid>(row, "run_id")?;
+    let workflow = column::<Option<String>>(row, "workflow")?;
+    let context = column::<Option<Value>>(row, "context")?;
+    let settings = column::<Value>(row, "settings")?;
+    let (node_count, edge_count) = graph_counts(&column::<String>(row, "graph_source")?);
+    let slug = setting(&settings, "workflow_slug")
+        .map(str::to_owned)
+        .or_else(|| workflow.clone());
+    Ok(RunRecord {
+        id: RunId::from_u128(id.as_u128()),
+        title: column(row, "title")?,
+        status: flow_status(&column::<String>(row, "status")?)?,
+        parent_id: column::<Option<Uuid>>(row, "parent_run")?
+            .map(|parent| RunId::from_u128(parent.as_u128())),
+        archived_at: optional_timestamp(row, "archived_at")?,
+        labels: column(row, "labels")?,
+        workflow_slug: slug,
+        workflow_name: setting(&settings, "workflow_name")
+            .map(str::to_owned)
+            .or(workflow),
+        graph_name: setting(&settings, "graph_name").map(str::to_owned),
+        node_count,
+        edge_count,
+        automation: None,
+        created_by: column(row, "started_by")?,
+        repository_origin_url: repository_of(context.as_ref()),
+        goal: goal_of(context.as_ref()),
+        created_at: timestamp(column(row, "created_at")?)?,
+        started_at: Some(timestamp(column(row, "started_at")?)?),
+        last_event_at: optional_timestamp(row, "last_event_at")?,
+        completed_at: optional_timestamp(row, "finished_at")?,
+        lifecycle_error: None,
+    })
 }
 
 fn timestamp(value: DateTime<Utc>) -> Result<Timestamp, StoreError> {
     Timestamp::from_microsecond(value.timestamp_micros()).map_err(|_| StoreError::Database)
-}
-
-fn status(value: api_runs::RunStatus) -> RunStatus {
-    match value {
-        api_runs::RunStatus::Running => RunStatus::Running,
-        api_runs::RunStatus::Succeeded => RunStatus::Succeeded,
-        api_runs::RunStatus::Failed(reason) => RunStatus::Failed(match reason {
-            api_runs::FailureReason::WorkflowError => FailureReason::WorkflowError,
-            api_runs::FailureReason::Cancelled => FailureReason::Cancelled,
-            api_runs::FailureReason::Terminated => FailureReason::Terminated,
-        }),
-    }
 }
 
 fn flow_status(value: &str) -> Result<RunStatus, StoreError> {
@@ -218,12 +416,14 @@ fn map_error(error: ApiRunError) -> StoreError {
 }
 
 const SELECT: &str = "SELECT m.run_id, m.title, m.parent_run, m.archived_at, m.labels,
-    m.workflow, m.context, m.created_at, f.status, f.created_at AS started_at,
-    f.finished_at,
+    m.settings, m.started_by, m.workflow, m.context, m.created_at,
+    f.status, f.created_at AS started_at, f.finished_at, g.source AS graph_source,
+    (SELECT max(r.recorded_at) FROM flow.record r WHERE r.run_id = f.run_id) AS last_event_at,
     (SELECT count(*) FROM public.scarlett_api_runs c
       WHERE c.org = m.org AND c.project_id = m.project_id AND c.parent_run = m.run_id) AS children
   FROM public.scarlett_api_runs m
-  JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id";
+  JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id
+  JOIN flow.graph g ON g.digest = f.graph_digest";
 
 fn push_filters<'a>(
     builder: &mut QueryBuilder<'a, Postgres>,
@@ -322,10 +522,11 @@ impl RunStore for PgRunStore {
             .fetch_all(&self.pool)
             .await
             .map_err(|_| StoreError::Database)?;
-        let mut runs = Vec::with_capacity(rows.len());
-        for row in &rows {
-            runs.push(self.row_view(scope, row).await?);
-        }
+        let mut runs = rows
+            .iter()
+            .map(|row| self.row_view(row))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.enrich(scope, &mut runs).await?;
         Ok(ListPage {
             runs,
             total: u64::try_from(total).map_err(|_| StoreError::Database)?,
@@ -333,8 +534,8 @@ impl RunStore for PgRunStore {
     }
 
     async fn get(&self, scope: &Scope, id: RunId) -> Result<RunView, StoreError> {
-        let run = self.get_runtime(scope, id).await?;
-        self.view(scope, run).await
+        let row = self.get_row(scope, id).await?;
+        self.found(scope, &row).await
     }
 
     async fn resolve(&self, scope: &Scope, selector: &str) -> Result<Resolution, StoreError> {
@@ -354,9 +555,10 @@ impl RunStore for PgRunStore {
                 .await
                 .map_err(|_| StoreError::Database)?;
             if matches.len() == 1 {
-                return Ok(Resolution::Found(Box::new(
-                    self.row_view(scope, &matches[0]).await?,
-                )));
+                let Some(row) = matches.first() else {
+                    return Err(StoreError::Database);
+                };
+                return Ok(Resolution::Found(Box::new(self.found(scope, row).await?)));
             }
             if !matches.is_empty() {
                 let mut count = QueryBuilder::<Postgres>::new(
@@ -390,17 +592,11 @@ impl RunStore for PgRunStore {
                         workflow_name: row
                             .try_get::<Option<String>, _>("workflow")
                             .map_err(|_| StoreError::Database)?,
-                        repository_origin_url: row
-                            .try_get::<Option<Value>, _>("context")
-                            .map_err(|_| StoreError::Database)?
-                            .as_ref()
-                            .and_then(|context| {
-                                context
-                                    .get("repository_origin_url")
-                                    .or_else(|| context.get("origin_url"))
-                            })
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
+                        repository_origin_url: repository_of(
+                            row.try_get::<Option<Value>, _>("context")
+                                .map_err(|_| StoreError::Database)?
+                                .as_ref(),
+                        ),
                     });
                 }
                 return Ok(Resolution::Ambiguous {
@@ -433,9 +629,7 @@ impl RunStore for PgRunStore {
                 .await
                 .map_err(|_| StoreError::Database)?;
             if let Some(row) = found {
-                return Ok(Resolution::Found(Box::new(
-                    self.row_view(scope, &row).await?,
-                )));
+                return Ok(Resolution::Found(Box::new(self.found(scope, &row).await?)));
             }
         }
         Ok(Resolution::Missing)
@@ -447,7 +641,7 @@ impl RunStore for PgRunStore {
         id: RunId,
         title: &str,
     ) -> Result<RunView, StoreError> {
-        let run = api_runs::set_title(
+        api_runs::set_title(
             &self.pool,
             &Self::runtime_scope(scope)?,
             Self::uuid(id),
@@ -455,7 +649,7 @@ impl RunStore for PgRunStore {
         )
         .await
         .map_err(map_error)?;
-        self.view(scope, run).await
+        self.get(scope, id).await
     }
 
     async fn link_parent(
@@ -475,7 +669,7 @@ impl RunStore for PgRunStore {
                 error
             }
         })?;
-        let run = api_runs::link_parent(
+        api_runs::link_parent(
             &self.pool,
             &Self::runtime_scope(scope)?,
             Self::uuid(id),
@@ -486,14 +680,14 @@ impl RunStore for PgRunStore {
             ApiRunError::NotFound => StoreError::ParentNotFound,
             other => map_error(other),
         })?;
-        self.view(scope, run).await
+        self.get(scope, id).await
     }
 
     async fn unlink_parent(&self, scope: &Scope, id: RunId) -> Result<RunView, StoreError> {
-        let run = api_runs::unlink_parent(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id))
+        api_runs::unlink_parent(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id))
             .await
             .map_err(map_error)?;
-        self.view(scope, run).await
+        self.get(scope, id).await
     }
 
     async fn archive(
@@ -501,14 +695,15 @@ impl RunStore for PgRunStore {
         scope: &Scope,
         id: RunId,
     ) -> Result<(ArchiveOutcome, RunView), StoreError> {
-        let previous = self.get(scope, id).await?;
-        let outcome = if previous.run.archived_at.is_some() {
-            ArchiveOutcome::AlreadyArchived
-        } else {
-            ArchiveOutcome::Archived
-        };
         match api_runs::archive(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id)).await {
-            Ok(run) => Ok((outcome, self.view(scope, run).await?)),
+            Ok(transition) => {
+                let outcome = if transition.changed {
+                    ArchiveOutcome::Archived
+                } else {
+                    ArchiveOutcome::AlreadyArchived
+                };
+                Ok((outcome, self.get(scope, id).await?))
+            }
             Err(ApiRunError::Active) => {
                 Err(StoreError::Active(self.get(scope, id).await?.run.status))
             }
@@ -521,14 +716,15 @@ impl RunStore for PgRunStore {
         scope: &Scope,
         id: RunId,
     ) -> Result<(ArchiveOutcome, RunView), StoreError> {
-        let previous = self.get(scope, id).await?;
-        let outcome = if previous.run.archived_at.is_some() {
-            ArchiveOutcome::Unarchived
-        } else {
-            ArchiveOutcome::NotArchived
-        };
         match api_runs::unarchive(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id)).await {
-            Ok(run) => Ok((outcome, self.view(scope, run).await?)),
+            Ok(transition) => {
+                let outcome = if transition.changed {
+                    ArchiveOutcome::Unarchived
+                } else {
+                    ArchiveOutcome::NotArchived
+                };
+                Ok((outcome, self.get(scope, id).await?))
+            }
             Err(ApiRunError::Active) => {
                 Err(StoreError::Active(self.get(scope, id).await?.run.status))
             }
@@ -537,28 +733,46 @@ impl RunStore for PgRunStore {
     }
 
     async fn delete(&self, scope: &Scope, id: RunId, force: bool) -> Result<Deletion, StoreError> {
-        match api_runs::delete(
+        let runtime_scope = Self::runtime_scope(scope)?;
+        let run_uuid = Self::uuid(id);
+        let project_id = Uuid::parse_str(runtime_scope.project()).map_err(|_| StoreError::Database)?;
+        let project_scope = ProjectScope::new(scope.org(), project_id);
+        match api_runs::delete_with_hooks(
             &self.pool,
-            &Self::runtime_scope(scope)?,
-            Self::uuid(id),
+            &runtime_scope,
+            run_uuid,
             force,
+            &[&SandboxDeleteHook],
         )
         .await
         {
-            Ok(api_runs::Deletion::Deleted) => Ok(Deletion::Deleted),
-            Ok(api_runs::Deletion::AlreadyAbsent) => Ok(Deletion::AlreadyAbsent),
+            Ok(api_runs::Deletion::Deleted) => {
+                match self.cleanup.process_run(&project_scope, run_uuid).await {
+                    Ok(CleanupOutcome::Complete) => Ok(Deletion::Deleted),
+                    Ok(CleanupOutcome::Pending) => Err(StoreError::CleanupPending),
+                    Err(_) => Err(StoreError::CleanupPending),
+                }
+            }
+            Ok(api_runs::Deletion::AlreadyAbsent) => {
+                let mut tx = self.pool.begin().await.map_err(|_| StoreError::Database)?;
+                RemoteCleanup::request(&mut tx, &runtime_scope, run_uuid)
+                    .await
+                    .map_err(map_error)?;
+                tx.commit().await.map_err(|_| StoreError::Database)?;
+                match self.cleanup.process_run(&project_scope, run_uuid).await {
+                    Ok(CleanupOutcome::Pending) | Err(_) => Err(StoreError::CleanupPending),
+                    Ok(CleanupOutcome::Complete) => Ok(Deletion::AlreadyAbsent),
+                }
+            }
             Ok(api_runs::Deletion::Releasing) => Err(StoreError::Releasing),
             Err(error) => Err(map_error(error)),
         }
     }
 
     async fn settings(&self, scope: &Scope, id: RunId) -> Result<Settings, StoreError> {
-        match api_runs::settings(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id))
+        let settings = api_runs::settings(&self.pool, &Self::runtime_scope(scope)?, Self::uuid(id))
             .await
-            .map_err(map_error)?
-        {
-            StoredSettings::Stored(settings) => Ok(Settings::Stored(settings)),
-            StoredSettings::NotStored => Ok(Settings::NotStored),
-        }
+            .map_err(map_error)?;
+        Ok(Settings::Stored(settings))
     }
 }

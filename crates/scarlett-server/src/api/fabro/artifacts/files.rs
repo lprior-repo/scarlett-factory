@@ -3,10 +3,11 @@ use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use axum::Extension;
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use futures_util::FutureExt as _;
 use jiff::Timestamp;
@@ -19,7 +20,10 @@ use super::diff::{
 };
 use super::git::GitWorkspace;
 use super::patch::{PatchEntry, parse_section, split_sections};
-use super::ports::{Access, ArtifactError, FinalDiff, ProjectId, RunId, StoredPatch};
+use super::ports::{
+    Access, ArtifactError, BaseCommit, Caller, FinalDiff, FinalDiffResult, ProjectId, RunId,
+    StoredPatch,
+};
 use super::{ArtifactState, authenticated, invalid_query};
 
 const FILE_BYTES_CAP: u64 = 256 * 1024;
@@ -202,6 +206,8 @@ struct RunFilesMeta {
     degraded: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     degraded_reason: Option<DegradedReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ignored_content_present: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -216,6 +222,8 @@ struct Origin {
     to_sha: Option<String>,
     to_sha_committed_at: Option<Timestamp>,
     degraded_reason: Option<DegradedReason>,
+    patch_truncated: bool,
+    ignored_content_present: Option<bool>,
 }
 
 impl Origin {
@@ -226,6 +234,8 @@ impl Origin {
             to_sha: Some(head.sha),
             to_sha_committed_at: head.committed_at,
             degraded_reason: None,
+            patch_truncated: false,
+            ignored_content_present: None,
         }
     }
 
@@ -236,7 +246,8 @@ impl Origin {
         omitted: usize,
         stats: DiffStats,
     ) -> RunFileList {
-        let truncated = total_changed > data.len()
+        let truncated = self.patch_truncated
+            || total_changed > data.len()
             || data.iter().any(|file| file.truncated.unwrap_or_default());
         RunFileList {
             data,
@@ -251,20 +262,10 @@ impl Origin {
                 to_sha_committed_at: self.to_sha_committed_at.map(|time| time.to_string()),
                 degraded: self.degraded_reason.is_some(),
                 degraded_reason: self.degraded_reason,
+                ignored_content_present: self.ignored_content_present.filter(|present| *present),
             },
         }
     }
-}
-
-fn empty() -> RunFileList {
-    Origin {
-        source: Source::FinalPatch,
-        scope: Scope::Committed,
-        to_sha: None,
-        to_sha_committed_at: None,
-        degraded_reason: None,
-    }
-    .respond(Vec::new(), 0, 0, DiffStats::default())
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -328,17 +329,18 @@ pub(super) async fn list_run_files(
     State(state): State<ArtifactState>,
     Path(id): Path<String>,
     params: Result<Query<ListRunFilesParams>, QueryRejection>,
-    headers: HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    project_scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
     let run_id = RunId::parse(&id)?;
-    let caller = authenticated(&state, &headers, run_id, Access::UserOnly).await?;
+    let caller = authenticated(principal, project_scope, run_id, Access::UserOnly)?;
     let Query(params) = params.map_err(invalid_query)?;
     let selection = params.selection()?;
-    state.runs.projection(caller, run_id).await?;
+    state.runs.projection(caller.clone(), run_id).await?;
     let project = caller.project;
     match selection {
         Selection::Range { from, to } => {
-            let workspace = state.workspaces.open(project, run_id).await?;
+            let workspace = state.workspaces.open(&caller, run_id).await?;
             let head = resolve(workspace.as_ref(), &to).await?;
             match committed(workspace.as_ref(), &from, &head.sha).await {
                 Ok(listing) => {
@@ -365,7 +367,7 @@ pub(super) async fn list_run_files(
             let shared = state
                 .files_in_flight
                 .share(key, async move {
-                    materialize(&owned, project, run_id, scope).await
+                    materialize(&owned, caller, run_id, scope).await
                 })
                 .await;
             match shared.as_ref() {
@@ -378,18 +380,28 @@ pub(super) async fn list_run_files(
 
 async fn materialize(
     state: &ArtifactState,
-    project: ProjectId,
+    caller: Caller,
     run_id: RunId,
     scope: QueryScope,
 ) -> Result<RunFileList, ArtifactError> {
-    let Some(base) = state.bases.base_commit(project, run_id).await? else {
-        return Ok(empty());
+    let base = match state.bases.base_commit(&caller, run_id).await? {
+        None => {
+            return Err(ArtifactError::not_available(
+                "Run base commit is not captured.",
+            ));
+        }
+        Some(BaseCommit::Unavailable) => {
+            return Err(ArtifactError::not_available(
+                "Run base commit is not available.",
+            ));
+        }
+        Some(BaseCommit::Captured(base)) => base,
     };
     if !is_object_id(&base) {
         return Err(ArtifactError::internal("Run base SHA is not valid."));
     }
     let result = async {
-        let workspace = state.workspaces.open(project, run_id).await?;
+        let workspace = state.workspaces.open(&caller, run_id).await?;
         from_workspace(workspace.as_ref(), &base, scope).await
     }
     .await;
@@ -405,10 +417,16 @@ async fn materialize(
         result => return result,
     };
     tracing::warn!(%run_id, status = error.status.as_u16(), "Run workspace was not readable");
-    match state.final_diffs.final_diff(project, run_id).await? {
-        Some(stored) => from_stored(state, run_id, stored).await,
-        None if error.status == StatusCode::CONFLICT => Ok(empty()),
-        None => Err(error),
+    match state.final_diffs.final_diff(&caller, run_id).await? {
+        None => Err(ArtifactError::not_available(
+            "Run final diff is not captured yet.",
+        )),
+        Some(FinalDiffResult::Unavailable) => Err(ArtifactError::not_available(
+            "Run final diff is not available.",
+        )),
+        Some(FinalDiffResult::Captured(stored)) => {
+            from_stored(state, &caller, run_id, stored).await
+        }
     }
 }
 
@@ -444,6 +462,7 @@ async fn from_workspace(
 
 async fn from_stored(
     state: &ArtifactState,
+    caller: &Caller,
     run_id: RunId,
     stored: FinalDiff,
 ) -> Result<RunFileList, ArtifactError> {
@@ -452,21 +471,21 @@ async fn from_stored(
         StoredPatch::Blob(hash) => {
             let bytes = state
                 .store
-                .read_blob(run_id, &hash)
+                .read_blob(caller, run_id, &hash)
                 .await
                 .map_err(|_| {
                     tracing::error!(%run_id, "Final patch blob could not be read");
                     ArtifactError::internal("The saved final patch could not be read.")
                 })?
                 .ok_or_else(|| ArtifactError::internal("The saved final patch is missing."))?;
-            String::from_utf8(bytes)
-                .map_err(|_| ArtifactError::internal("The saved final patch is not valid UTF-8."))?
+            String::from_utf8_lossy(&bytes).into_owned()
         }
     };
     let entries = split_sections(&patch)
         .into_iter()
         .map(parse_section)
         .collect();
+    let cut_last = stored.patch_cut == Some(true);
     Ok(patch_backed(
         entries,
         Origin {
@@ -475,16 +494,25 @@ async fn from_stored(
             to_sha: stored.final_sha,
             to_sha_committed_at: Some(stored.concluded_at),
             degraded_reason: Some(DegradedReason::SandboxGone),
+            patch_truncated: stored.truncated,
+            ignored_content_present: stored.ignored_content_present,
         },
+        cut_last,
     ))
 }
 
-fn patch_backed(entries: Vec<PatchEntry<'_>>, origin: Origin) -> RunFileList {
+fn patch_backed(
+    entries: Vec<PatchEntry<'_>>,
+    origin: Origin,
+    incomplete_last: bool,
+) -> RunFileList {
     let total = entries.len();
+    let last = total.saturating_sub(1);
     let mut stats = DiffStats::default();
     let mut data = Vec::with_capacity(total.min(FILE_COUNT_CAP));
     let (mut bytes, mut omitted, mut exhausted) = (0_u64, 0_usize, false);
-    for entry in entries {
+    for (index, entry) in entries.into_iter().enumerate() {
+        let cut = incomplete_last && index == last;
         let sensitive = entry.sensitive();
         let special = matches!(entry.kind, ChangeKind::Symlink | ChangeKind::Submodule);
         let textual = !sensitive && !entry.binary && !special;
@@ -513,9 +541,102 @@ fn patch_backed(entries: Vec<PatchEntry<'_>>, origin: Origin) -> RunFileList {
                 file.unified_patch = entry.text.map(str::to_owned);
             }
         }
+        if cut {
+            file.unified_patch = None;
+            file.truncate(TruncationReason::BudgetExhausted);
+        }
         data.push(file);
     }
     origin.respond(data, total, omitted, stats)
+}
+
+#[cfg(test)]
+mod capture_budget_tests {
+    use super::{Origin, patch_backed};
+    use crate::api::fabro::artifacts::patch::{parse_section, split_sections};
+    use crate::api::fabro::artifacts::ports::{Scope, Source};
+
+    const COMPLETE: &str = "diff --git a/f.txt b/f.txt\nnew file mode 100644\n--- /dev/null\n+++ b/f.txt\n@@ -0,0 +1 @@\n+hello\n";
+    const NEWLINE_CUT: &str = "diff --git a/f.txt b/f.txt\nnew file mode 100644\nxxxxxxxxxxxxxxx\n";
+    const MID_LINE_CUT: &str = "diff --git a/f.txt b/f.txt\nnew file mode 100644\nyyyyyyyyyyyyyyyy";
+
+    fn origin(truncated: bool) -> Origin {
+        Origin {
+            source: Source::FinalPatch,
+            scope: Scope::Committed,
+            to_sha: None,
+            to_sha_committed_at: None,
+            degraded_reason: None,
+            patch_truncated: truncated,
+            ignored_content_present: None,
+        }
+    }
+
+    fn parse(patch: &str, truncated: bool, incomplete_last: bool) -> super::RunFileList {
+        let entries = split_sections(patch)
+            .into_iter()
+            .map(parse_section)
+            .collect();
+        patch_backed(entries, origin(truncated), incomplete_last)
+    }
+
+    #[test]
+    fn an_exact_budget_cut_at_a_newline_marks_the_last_file() {
+        assert_eq!(NEWLINE_CUT.len(), 64);
+        let list = parse(NEWLINE_CUT, true, true);
+        let file = list.data.last().expect("one parsed file");
+        assert_eq!(file.truncated, Some(true));
+        assert_eq!(
+            file.truncation_reason,
+            Some(super::TruncationReason::BudgetExhausted)
+        );
+        assert!(file.unified_patch.is_none());
+        assert!(list.meta.truncated);
+    }
+
+    #[test]
+    fn an_exact_budget_cut_mid_line_marks_the_last_file() {
+        assert_eq!(MID_LINE_CUT.len(), 64);
+        assert!(!MID_LINE_CUT.ends_with('\n'));
+        let list = parse(MID_LINE_CUT, true, true);
+        let file = list.data.last().expect("one parsed file");
+        assert_eq!(file.truncated, Some(true));
+        assert_eq!(
+            file.truncation_reason,
+            Some(super::TruncationReason::BudgetExhausted)
+        );
+        assert!(file.unified_patch.is_none());
+        assert!(list.meta.truncated);
+    }
+
+    #[test]
+    fn a_complete_patch_at_the_same_budget_is_not_cut() {
+        let patch = "diff --git a/aa b/aa\n--- a/aa\n+++ b/aa\n@@ -1 +1 @@\n-a\n+bbbbbbbb\n";
+        assert_eq!(patch.len(), 64);
+        let list = parse(patch, false, false);
+        let file = list.data.last().expect("one parsed file");
+        assert_eq!(file.truncated, None);
+        assert!(file.unified_patch.is_some());
+        assert!(!list.meta.truncated);
+    }
+
+    #[test]
+    fn a_complete_patch_below_the_budget_is_not_cut() {
+        let list = parse(COMPLETE, false, false);
+        let file = list.data.last().expect("one parsed file");
+        assert_eq!(file.truncated, None);
+        assert_eq!(file.unified_patch.as_deref(), Some(COMPLETE));
+        assert!(!list.meta.truncated);
+    }
+
+    #[test]
+    fn unrelated_truncation_does_not_mark_a_complete_file() {
+        let list = parse(COMPLETE, true, false);
+        let file = list.data.last().expect("one parsed file");
+        assert_eq!(file.truncated, None);
+        assert_eq!(file.unified_patch.as_deref(), Some(COMPLETE));
+        assert!(list.meta.truncated);
+    }
 }
 
 enum Side {

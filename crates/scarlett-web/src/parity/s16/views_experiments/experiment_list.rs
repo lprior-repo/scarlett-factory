@@ -14,6 +14,7 @@ fn ExperimentsList(context: ScreenContext) -> Element {
     let mut selected = use_signal(Vec::<String>::new);
     let mut delete_candidate = use_signal(|| None::<String>);
     let mut mutation_error = use_signal(|| None::<String>);
+    let mut delete_pending = use_signal(|| false);
     let resource_context = context.clone();
     let resource_project_id = context.project_id.clone();
     let experiments = use_resource({
@@ -92,7 +93,6 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                 label { r#for: "experiment-dataset-filter", "Dataset" }
                 select {
                     id: "experiment-dataset-filter",
-                    value: dataset_filter.clone(),
                     onchange: {
                         let context = context.clone();
                         let navigator = navigator.clone();
@@ -100,17 +100,26 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                         let query = changed_query(&context, &[("dataset", Some(event.value())), ("page", None)]);
                         navigator.push(experiments_path(&context.project_id, "", query));
                     } },
-                    option { value: "", "All datasets" }
+                    option { value: "", selected: dataset_filter.is_empty(), "All datasets" }
                     if let Some(Ok(data)) = experiments_snapshot.as_ref() {
                         for dataset in &data.datasets {
-                            option { key: "{dataset.id}", value: "{dataset.id}", "{dataset.name}" }
+                            option {
+                                key: "{dataset.id}",
+                                value: "{dataset.id}",
+                                selected: dataset.id == dataset_filter,
+                                "{dataset.name}"
+                            }
+                        }
+                        if !dataset_filter.is_empty()
+                            && !data.datasets.iter().any(|dataset| dataset.id == dataset_filter)
+                        {
+                            option { value: "{dataset_filter}", selected: true, "{dataset_filter}" }
                         }
                     }
                 }
                 label { r#for: "experiment-target-type-filter", "Target type" }
                 select {
                     id: "experiment-target-type-filter",
-                    value: target_type_filter.clone(),
                     onchange: {
                         let context = context.clone();
                         let navigator = navigator.clone();
@@ -118,11 +127,16 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                         let query = changed_query(&context, &[("targetType", Some(event.value())), ("targetId", None), ("page", None)]);
                         navigator.push(experiments_path(&context.project_id, "", query));
                     } },
-                    option { value: "", "All target types" }
+                    option { value: "", selected: target_type_filter.is_empty(), "All target types" }
                     for (value, label) in TARGET_TYPES {
-                        option { key: "{value}", value: "{value}", "{label}" }
+                        option {
+                            key: "{value}",
+                            value: "{value}",
+                            selected: target_type_filter == value,
+                            "{label}"
+                        }
                     }
-                    option { value: "processor", "Processor" }
+                    option { value: "processor", selected: target_type_filter == "processor", "Processor" }
                 }
                 label { r#for: "experiment-target-id-filter", "Target" }
                 input {
@@ -139,7 +153,6 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                 label { r#for: "experiment-sort", "Sort" }
                 select {
                     id: "experiment-sort",
-                    value: sort_filter.clone(),
                     onchange: {
                         let context = context.clone();
                         let navigator = navigator.clone();
@@ -147,13 +160,12 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                         let query = changed_query(&context, &[("sort", Some(event.value())), ("page", None)]);
                         navigator.push(experiments_path(&context.project_id, "", query));
                     } },
-                    option { value: "createdAt", "Date" }
-                    option { value: "status", "Status" }
+                    option { value: "createdAt", selected: sort_filter == "createdAt", "Date" }
+                    option { value: "status", selected: sort_filter == "status", "Status" }
                 }
                 label { r#for: "experiment-direction", "Direction" }
                 select {
                     id: "experiment-direction",
-                    value: direction_filter.clone(),
                     onchange: {
                         let context = context.clone();
                         let navigator = navigator.clone();
@@ -161,8 +173,8 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                         let query = changed_query(&context, &[("dir", Some(event.value())), ("page", None)]);
                         navigator.push(experiments_path(&context.project_id, "", query));
                     } },
-                    option { value: "DESC", "Descending" }
-                    option { value: "ASC", "Ascending" }
+                    option { value: "DESC", selected: direction_filter == "DESC", "Descending" }
+                    option { value: "ASC", selected: direction_filter == "ASC", "Ascending" }
                 }
             }
             if let Some(message) = mutation_error.read().as_ref() {
@@ -325,17 +337,32 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                     if let Some(message) = mutation_error.read().as_ref() {
                         p { class: "parity-error", role: "alert", "{message}" }
                     }
-                    button { r#type: "button", onclick: move |_| { delete_candidate.set(None); mutation_error.set(None); }, "Cancel" }
                     button {
                         r#type: "button",
+                        disabled: *delete_pending.read(),
+                        onclick: move |_| {
+                            delete_candidate.set(None);
+                            mutation_error.set(None);
+                        },
+                        "Cancel"
+                    }
+                    button {
+                        r#type: "button",
+                        disabled: *delete_pending.read(),
                         onclick: {
                             let project_id = context.project_id.clone();
                             move |_| {
+                            if *delete_pending.read() {
+                                return;
+                            }
+                            delete_pending.set(true);
                             let id = id.clone();
                             let project_id = project_id.clone();
                             mutation_error.set(None);
                             spawn(async move {
-                                match api::delete_experiment(&project_id, &id).await {
+                                let result = api::delete_experiment(&project_id, &id).await;
+                                delete_pending.set(false);
+                                match result {
                                     Ok(()) => {
                                         delete_candidate.set(None);
                                         selected.write().retain(|selected| selected != &id);
@@ -346,7 +373,13 @@ fn ExperimentsList(context: ScreenContext) -> Element {
                             });
                             }
                         },
-                        if mutation_error.read().is_some() { "Retry delete" } else { "Delete experiment" }
+                        if *delete_pending.read() {
+                            "Deleting…"
+                        } else if mutation_error.read().is_some() {
+                            "Retry delete"
+                        } else {
+                            "Delete experiment"
+                        }
                     }
                 }
             }

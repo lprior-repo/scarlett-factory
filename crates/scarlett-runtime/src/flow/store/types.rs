@@ -127,6 +127,7 @@ pub struct Save {
     pub finish: Option<(String, String)>,
     pub restart: Option<String>,
     pub reserve: i64,
+    pub reservations: Vec<(i64, i32, i64)>,
     pub snapshot: Option<Vec<u8>>,
     pub local: Vec<(i64, i32)>,
     pub completed: Vec<(StepKey, i64)>,

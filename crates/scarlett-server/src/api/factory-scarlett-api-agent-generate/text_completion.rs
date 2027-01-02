@@ -1,4 +1,3 @@
-use super::STABLE_UUID;
 use super::completion::provider_headers;
 use super::request::{Turn, stored_message};
 use super::stream::StreamContext;
@@ -8,7 +7,7 @@ use axum::http::HeaderMap;
 use scarlett_runtime::turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
-pub(super) use scarlett_runtime::turn::complete_text::anthropic_content as anthropic_text;
+pub(super) use scarlett_runtime::turn::provider_reply::anthropic_content as anthropic_text;
 
 pub(super) fn generated_parts(
     turns: &[Turn<'_>],
@@ -76,6 +75,7 @@ pub(super) fn generate_body(
         _ => (anthropic_text(provider_response), "stop"),
     };
     let response_id = provider_response["id"].as_str().unwrap_or_default();
+    let message_id = uuid::Uuid::new_v4().to_string();
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let usage = result_usage(provider, provider_response);
@@ -119,8 +119,8 @@ pub(super) fn generate_body(
         "headers":provider_headers(response_headers),
         "body":provider_response,
         "messages":[{"role":"assistant","content":ai_parts}],
-        "uiMessages":[{"id":STABLE_UUID,"role":"assistant","metadata":{"modelId":model_id,"provider":provider_name,"createdAt":timestamp},"parts":ui_parts}],
-        "dbMessages":[{"id":STABLE_UUID,"role":"assistant","content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":provider_name}},"createdAt":created_at}]
+        "uiMessages":[{"id":message_id,"role":"assistant","metadata":{"modelId":model_id,"provider":provider_name,"createdAt":timestamp},"parts":ui_parts}],
+        "dbMessages":[{"id":message_id,"role":"assistant","content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":provider_name}},"createdAt":created_at}]
     });
     let mut step = json!({
         "stepType":"initial",
@@ -142,7 +142,7 @@ pub(super) fn generate_body(
         messages.pop();
     }
     messages.push(json!({
-        "id":STABLE_UUID,
+        "id":message_id,
         "role":"assistant",
         "createdAt":timestamp,
         "content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":provider_name}}
@@ -297,7 +297,7 @@ pub(super) fn anthropic_warnings(model_id: &str, mut warnings: Vec<Value>) -> Ve
     if scarlett_runtime::turn::rig_boundary::anthropic_max_output_tokens(model_id).is_some() {
         return warnings;
     }
-    let limit = scarlett_runtime::turn::complete_text::anthropic_output_cap(model_id);
+    let limit = scarlett_runtime::turn::provider_reply::anthropic_output_cap(model_id);
     warnings.insert(0, json!({
         "type":"compatibility",
         "feature":"maxOutputTokens",
@@ -314,7 +314,9 @@ pub(super) fn stream_payload(
     provider_response: &Value,
     text: &str,
 ) -> Value {
-    let response_id = provider_response["id"].as_str().unwrap_or(STABLE_UUID);
+    let response_id = provider_response["id"]
+        .as_str()
+        .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
     let terminal = match provider {
         AgentProvider::Chat(_) => provider_response["choices"][0]["finish_reason"].as_str(),
         _ => provider_response["stop_reason"].as_str(),
@@ -336,7 +338,7 @@ pub(super) fn stream_payload(
         vec![json!({"role":"assistant","content":content})]
     };
     let mut response_data = json!({
-        "id":response_id,
+        "id":response_id.as_str(),
         "timestamp":ctx.timestamp_string,
         "modelId":ctx.model_id,
         "headers":ctx.provider_headers,
@@ -382,7 +384,7 @@ pub(super) fn stream_payload(
     });
     let messages = ctx.messages(&assistant_messages);
     let mut metadata = json!({
-        "id":response_id,
+        "id":response_id.as_str(),
         "timestamp":ctx.timestamp_string,
         "modelId":ctx.model_id,
         "headers":ctx.provider_headers,
@@ -401,7 +403,7 @@ pub(super) fn stream_payload(
         metadata["modelProvider"] = json!(model_provider);
     }
     json!({
-        "messageId":STABLE_UUID,
+        "messageId":ctx.message_id,
         "stepResult":step_result,
         "metadata":metadata,
         "output":output,

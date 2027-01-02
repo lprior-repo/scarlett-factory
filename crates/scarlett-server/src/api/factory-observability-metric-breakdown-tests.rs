@@ -27,7 +27,7 @@ impl Fixture {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&db.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        crate::units::observability_store::install(&pool).await?;
+        crate::units::observability_store::install_for_test(&pool).await?;
         Ok(Self { db, pool })
     }
 
@@ -41,8 +41,10 @@ impl Fixture {
     }
 
     async fn event(&self, id: &str, timestamp: &str, payload: Value) -> TestResult<()> {
-        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ($1,$2,$3::text::timestamptz,$4)")
-            .bind("metric").bind(id).bind(timestamp).bind(payload).execute(&self.pool).await?;
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) VALUES ($1,$2,$3::text::timestamptz,$4,$5)")
+            .bind("metric").bind(id).bind(timestamp).bind(payload)
+            .bind(crate::units::observability_store::FIXTURE_PROJECT)
+            .execute(&self.pool).await?;
         Ok(())
     }
 }
@@ -53,6 +55,7 @@ async fn send(router: &Router, raw: Body) -> TestResult<(StatusCode, Value)> {
         .uri(PATH)
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::CONTENT_TYPE, "application/json")
         .body(raw)?;
     let response = timeout(LIMIT, router.clone().oneshot(request)).await??;
@@ -464,7 +467,7 @@ async fn top_k_still_works_when_the_unbounded_group_count_is_rejected() -> TestR
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
     let router = f.router();
-    sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) SELECT 'metric','bound-' || n,now(),jsonb_build_object('name','latency','value',n,'provider','provider-' || n) FROM generate_series(1,1025) n")
+    sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload,project_id) SELECT 'metric','bound-' || n,now(),jsonb_build_object('name','latency','value',n,'provider','provider-' || n),'00000000-0000-4000-8000-000000000001'::uuid FROM generate_series(1,1025) n")
         .execute(&f.pool).await?;
     let mut query = json!({"name":["latency"],"groupBy":["provider"],"aggregation":"sum"});
     let (status, body) = send(&router, Body::from(query.to_string())).await?;

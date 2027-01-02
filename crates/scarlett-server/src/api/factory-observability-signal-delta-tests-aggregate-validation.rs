@@ -23,6 +23,7 @@ async fn send(router: &Router, path: &str, body: String) -> TestResult<Response>
         .method(Method::POST)
         .uri(path)
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", "00000000-0000-4000-8000-000000000001")
         .header(header::ORIGIN, "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))?;

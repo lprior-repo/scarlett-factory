@@ -31,46 +31,21 @@ pub enum LeasedWorkflowRun<T> {
     LostOwnership(T),
 }
 
-pub async fn with_workflow_run_lease<T>(
-    pool: &PgPool,
-    request: WorkflowLeaseRequest<'_>,
-    run: impl for<'f> AsyncFnOnce(RunWriteFence<'f>) -> T,
-) -> Result<LeasedWorkflowRun<T>, WorkflowOwnerLeaseError> {
-    match with_workflow_run_lease_inner(pool, request, run, false).await? {
-        LeaseExecution::Contended(record) => Ok(LeasedWorkflowRun::Contended(record)),
-        LeaseExecution::Completed(result, true) => Ok(LeasedWorkflowRun::LostOwnership(result)),
-        LeaseExecution::Completed(result, false) => Ok(LeasedWorkflowRun::Settled(result)),
-        LeaseExecution::Canceled => unreachable!(),
-    }
+struct ClaimedLease {
+    record: RunOwnershipRecord,
+    lease_ms: i64,
+    claimed_at: Instant,
 }
 
-enum LeaseExecution<T> {
+enum LeaseClaim {
     Contended(Option<RunOwnershipRecord>),
-    Completed(T, bool),
-    Canceled,
+    Claimed(ClaimedLease),
 }
 
-pub async fn with_cancelable_workflow_run_lease<T>(
+async fn claim_lease(
     pool: &PgPool,
-    request: WorkflowLeaseRequest<'_>,
-    run: impl for<'f> AsyncFnOnce(RunWriteFence<'f>) -> T,
-) -> Result<LeasedWorkflowRun<Option<T>>, WorkflowOwnerLeaseError> {
-    match with_workflow_run_lease_inner(pool, request, run, true).await? {
-        LeaseExecution::Contended(record) => Ok(LeasedWorkflowRun::Contended(record)),
-        LeaseExecution::Completed(result, true) => {
-            Ok(LeasedWorkflowRun::LostOwnership(Some(result)))
-        }
-        LeaseExecution::Completed(result, false) => Ok(LeasedWorkflowRun::Settled(Some(result))),
-        LeaseExecution::Canceled => Ok(LeasedWorkflowRun::LostOwnership(None)),
-    }
-}
-
-async fn with_workflow_run_lease_inner<T>(
-    pool: &PgPool,
-    request: WorkflowLeaseRequest<'_>,
-    run: impl for<'f> AsyncFnOnce(RunWriteFence<'f>) -> T,
-    cancel_on_loss: bool,
-) -> Result<LeaseExecution<T>, WorkflowOwnerLeaseError> {
+    request: &WorkflowLeaseRequest<'_>,
+) -> Result<LeaseClaim, WorkflowOwnerLeaseError> {
     let previous = if request.back_off {
         match get_run_ownership(pool, request.run_id).await {
             Ok(previous) => previous,
@@ -101,8 +76,11 @@ async fn with_workflow_run_lease_inner<T>(
         None,
     )
     .await?;
-    let (true, Some(record)) = (claim.acquired, claim.record.as_ref()) else {
-        return Ok(LeaseExecution::Contended(claim.record));
+    if !claim.acquired {
+        return Ok(LeaseClaim::Contended(claim.record));
+    }
+    let Some(record) = claim.record else {
+        return Ok(LeaseClaim::Contended(None));
     };
     if previous.is_some_and(|owner| owner.lease_expires_at.is_some() && !owner.live) {
         log::warn!(
@@ -112,32 +90,83 @@ async fn with_workflow_run_lease_inner<T>(
             lease.lease_ms
         );
     }
+    Ok(LeaseClaim::Claimed(ClaimedLease {
+        record,
+        lease_ms: lease.lease_ms,
+        claimed_at,
+    }))
+}
+
+async fn execute_lease<T>(
+    pool: &PgPool,
+    claimed: &ClaimedLease,
+    run: impl for<'f> AsyncFnOnce(RunWriteFence<'f>) -> T,
+) -> Result<(T, bool), WorkflowOwnerLeaseError> {
     let fence = RunWriteFence {
-        run_id: &record.run_id,
-        generation: record.generation,
-        owner_id: &record.owner_id,
+        run_id: &claimed.record.run_id,
+        generation: claimed.record.generation,
+        owner_id: &claimed.record.owner_id,
     };
-    let execution = if cancel_on_loss {
-        tokio::select! {
-            result = run(fence) => LeaseExecution::Completed(result, false),
-            () = renew_until_lost(pool, fence, lease.lease_ms, claimed_at) => LeaseExecution::Canceled,
-        }
-    } else {
-        let operation = run(fence);
-        tokio::pin!(operation);
-        tokio::select! {
-            result = &mut operation => LeaseExecution::Completed(result, false),
-            () = renew_until_lost(pool, fence, lease.lease_ms, claimed_at) => LeaseExecution::Completed(operation.await, true),
-        }
+    let operation = run(fence);
+    tokio::pin!(operation);
+    let (result, lost) = tokio::select! {
+        result = &mut operation => (result, false),
+        () = renew_until_lost(pool, fence, claimed.lease_ms, claimed.claimed_at) => (operation.await, true),
     };
     let released =
         release_live_run_ownership(pool, fence.run_id, fence.generation, fence.owner_id).await?;
-    Ok(match execution {
-        LeaseExecution::Canceled => LeaseExecution::Canceled,
-        LeaseExecution::Completed(result, lost) => {
-            LeaseExecution::Completed(result, lost || !released)
-        }
-        LeaseExecution::Contended(_) => unreachable!(),
+    Ok((result, lost || !released))
+}
+
+async fn execute_lease_cancelable<T>(
+    pool: &PgPool,
+    claimed: &ClaimedLease,
+    run: impl for<'f> AsyncFnOnce(RunWriteFence<'f>) -> T,
+) -> Result<Option<(T, bool)>, WorkflowOwnerLeaseError> {
+    let fence = RunWriteFence {
+        run_id: &claimed.record.run_id,
+        generation: claimed.record.generation,
+        owner_id: &claimed.record.owner_id,
+    };
+    let execution = tokio::select! {
+        result = run(fence) => Some((result, false)),
+        () = renew_until_lost(pool, fence, claimed.lease_ms, claimed.claimed_at) => None,
+    };
+    let released =
+        release_live_run_ownership(pool, fence.run_id, fence.generation, fence.owner_id).await?;
+    Ok(execution.map(|(result, lost)| (result, lost || !released)))
+}
+
+pub async fn with_workflow_run_lease<T>(
+    pool: &PgPool,
+    request: WorkflowLeaseRequest<'_>,
+    run: impl for<'f> AsyncFnOnce(RunWriteFence<'f>) -> T,
+) -> Result<LeasedWorkflowRun<T>, WorkflowOwnerLeaseError> {
+    let claimed = match claim_lease(pool, &request).await? {
+        LeaseClaim::Claimed(claimed) => claimed,
+        LeaseClaim::Contended(record) => return Ok(LeasedWorkflowRun::Contended(record)),
+    };
+    let (result, lost) = execute_lease(pool, &claimed, run).await?;
+    Ok(if lost {
+        LeasedWorkflowRun::LostOwnership(result)
+    } else {
+        LeasedWorkflowRun::Settled(result)
+    })
+}
+
+pub async fn with_cancelable_workflow_run_lease<T>(
+    pool: &PgPool,
+    request: WorkflowLeaseRequest<'_>,
+    run: impl for<'f> AsyncFnOnce(RunWriteFence<'f>) -> T,
+) -> Result<LeasedWorkflowRun<Option<T>>, WorkflowOwnerLeaseError> {
+    let claimed = match claim_lease(pool, &request).await? {
+        LeaseClaim::Claimed(claimed) => claimed,
+        LeaseClaim::Contended(record) => return Ok(LeasedWorkflowRun::Contended(record)),
+    };
+    Ok(match execute_lease_cancelable(pool, &claimed, run).await? {
+        Some((result, true)) => LeasedWorkflowRun::LostOwnership(Some(result)),
+        Some((result, false)) => LeasedWorkflowRun::Settled(Some(result)),
+        None => LeasedWorkflowRun::LostOwnership(None),
     })
 }
 

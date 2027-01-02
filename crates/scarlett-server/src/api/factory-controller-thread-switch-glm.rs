@@ -10,7 +10,8 @@ use super::{
     ProjectReads, Registry, controller_not_found, native_json, session_not_started, stream,
 };
 use crate::units::{
-    factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
+    factory_session_reads::{ProjectScope, guarded_session_resource_for_request},
+    hono_decode_component,
 };
 
 const SCOPED_THREAD_SQL: &str = r#"SELECT 1 FROM scarlett_threads WHERE "resourceId" = $1
@@ -24,6 +25,7 @@ pub(in crate::units) async fn handle(
     session_id: &str,
     body: Option<&Value>,
     headers: &HeaderMap,
+    scope: Option<&ProjectScope>,
 ) -> Response {
     let thread_id = body
         .and_then(|value| value.get("threadId"))
@@ -45,7 +47,7 @@ pub(in crate::units) async fn handle(
     }
     let session_id = hono_decode_component(session_id);
     let _transition = registry.transition_guard(&session_id).await;
-    match session_started(registry, &storage.pool, &session_id).await {
+    match session_started(registry, &storage.pool, &session_id, scope).await {
         Ok(true) => {}
         Ok(false) => {
             return native_json(
@@ -57,11 +59,12 @@ pub(in crate::units) async fn handle(
         Err(_) => return storage_failure(headers),
     }
     let live_resource = registry.resource_for(&session_id).await;
-    let authorized_resource = match guarded_session_resource_with_live(
+    let authorized_resource = match guarded_session_resource_for_request(
         &storage.pool,
         &session_id,
         storage.integrations,
         live_resource.as_deref(),
+        scope,
     )
     .await
     {
@@ -78,7 +81,9 @@ pub(in crate::units) async fn handle(
     if headers.contains_key(super::THREAD_HEADER) {
         let mut sessions = registry.shard(&session_id).lock().await;
         if !sessions.contains_key(&*session_id) {
-            match super::lifecycle::resume_session(&mut sessions, storage, &session_id).await {
+            match super::lifecycle::resume_session_in(&mut sessions, storage, &session_id, scope)
+                .await
+            {
                 Ok(Some(_)) => {}
                 Ok(None) | Err(CreateError::Denied | CreateError::Policy(_)) => {
                     return native_json(
@@ -102,12 +107,13 @@ pub(in crate::units) async fn handle(
         Err(_) => return storage_failure(headers),
     };
     let prepared = match registry
-        .prepare_thread_binding(
+        .prepare_thread_binding_in(
             storage,
             &session_id,
             &authorized_resource,
             thread_id,
             &mut target_guard,
+            scope,
         )
         .await
     {
@@ -158,18 +164,49 @@ async fn session_started(
     registry: &Registry,
     pool: &PgPool,
     session_id: &str,
+    scope: Option<&ProjectScope>,
 ) -> Result<bool, sqlx::Error> {
     if registry.resource_for(session_id).await.is_some() {
         return Ok(true);
     }
-    let bound = super::thread_owner::stored_thread_resource(pool, session_id).await?;
+    let Some(scope) = scope else {
+        let bound = super::thread_owner::stored_thread_resource(pool, session_id).await?;
+        return match bound {
+            Some(resource) => Ok(resource.is_some()),
+            None => Ok(sqlx::query_scalar::<_, i32>(SCOPED_THREAD_SQL)
+                .bind(session_id)
+                .fetch_optional(pool)
+                .await?
+                .is_some()),
+        };
+    };
+    let predicate = super::lifecycle::thread_scope_predicate("$2", "$3");
+    let bound_sql = format!(
+        "SELECT t.\"resourceId\" FROM scarlett_threads t \
+         WHERE t.id = $1 AND {predicate}"
+    );
+    let bound = sqlx::query_scalar::<_, Option<String>>(&bound_sql)
+        .bind(session_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(pool)
+        .await?;
     match bound {
         Some(resource) => Ok(resource.is_some()),
-        None => Ok(sqlx::query_scalar::<_, i32>(SCOPED_THREAD_SQL)
-            .bind(session_id)
-            .fetch_optional(pool)
-            .await?
-            .is_some()),
+        None => {
+            let sql = format!(
+                "SELECT 1 FROM scarlett_threads t WHERE t.\"resourceId\" = $1 \
+                 AND NOT COALESCE(t.metadata @> '{{\"forkedSubagent\":true}}'::jsonb, false) \
+                 AND {predicate} LIMIT 1"
+            );
+            Ok(sqlx::query_scalar::<_, i32>(&sql)
+                .bind(session_id)
+                .bind(scope.org_id())
+                .bind(scope.project_id())
+                .fetch_optional(pool)
+                .await?
+                .is_some())
+        }
     }
 }
 

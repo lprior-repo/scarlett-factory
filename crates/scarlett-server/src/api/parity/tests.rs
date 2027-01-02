@@ -60,6 +60,16 @@ impl Fixture {
         ))
         .execute(&pool)
         .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/0455-remote-sandboxes.sql"
+        ))
+        .execute(&pool)
+        .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/0479-remote-sandbox-provisioning.sql"
+        ))
+        .execute(&pool)
+        .await?;
         sqlx::query(
             "CREATE TABLE factory_projects (\
              id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
@@ -456,7 +466,7 @@ async fn loopback_request_resolves_local_principal_without_a_token() -> Result<(
     let principal = ApiPrincipal::resolve(&fixture.pool, &request, Timestamp::now()).await?;
     assert_eq!(principal.org_id(), "local");
     assert_eq!(principal.user_id(), "local");
-    assert_eq!(principal.projects(), &[local_project]);
+    assert!(principal.projects().is_empty());
     assert!(matches!(principal.kind(), PrincipalKind::Local));
     assert_eq!(
         ProjectScope::resolve(&fixture.pool, &principal, None)
@@ -526,6 +536,123 @@ async fn loopback_request_resolves_local_principal_without_a_token() -> Result<(
             .status(),
         StatusCode::NOT_FOUND
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_and_credential_access_is_rechecked_on_every_request()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let local_project = Uuid::new_v4();
+    let insert_local = "INSERT INTO factory_projects \
+         (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1, 'local', 'local', 'local fixture', now(), now())";
+    sqlx::query(insert_local)
+        .bind(local_project)
+        .execute(&fixture.pool)
+        .await?;
+    let mut request = Request::builder()
+        .uri("/api/v1/user")
+        .header("host", "localhost:4111")
+        .header("origin", "http://localhost:4111")
+        .body(Body::empty())?;
+    request.extensions_mut().insert(ConnectionMetadata::new(
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+    ));
+    let principal = ApiPrincipal::resolve(&fixture.pool, &request, Timestamp::now()).await?;
+    assert_eq!(
+        ProjectScope::resolve(
+            &fixture.pool,
+            &principal,
+            Some(&local_project.to_string())
+        )
+        .await?
+        .project_id(),
+        local_project
+    );
+    let unknown = Uuid::new_v4();
+    let unknown_error =
+        ProjectScope::resolve(&fixture.pool, &principal, Some(&unknown.to_string()))
+            .await
+            .unwrap_err();
+    assert_eq!(unknown_error.status(), StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&unknown_error), Some("project_not_found"));
+    sqlx::query("DELETE FROM factory_projects WHERE id = $1")
+        .bind(local_project)
+        .execute(&fixture.pool)
+        .await?;
+    let deleted = ProjectScope::resolve(
+        &fixture.pool,
+        &principal,
+        Some(&local_project.to_string()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(deleted.status(), StatusCode::NOT_FOUND);
+    sqlx::query(insert_local)
+        .bind(local_project)
+        .execute(&fixture.pool)
+        .await?;
+    assert!(
+        ProjectScope::resolve(
+            &fixture.pool,
+            &principal,
+            Some(&local_project.to_string())
+        )
+        .await
+        .is_ok()
+    );
+
+    let now = Timestamp::now();
+    let store = CredentialStore::new(fixture.pool.clone());
+    let credential = fixture
+        .insert(
+            "rechecked-session",
+            CredentialKind::Session,
+            &[fixture.project],
+            None,
+            now.checked_add(1.hours())?,
+        )
+        .await?;
+    let token_principal = store.authenticate_session("rechecked-session", now).await?;
+    assert_eq!(
+        ProjectScope::resolve(
+            &fixture.pool,
+            &token_principal,
+            Some(&fixture.project.to_string())
+        )
+        .await?
+        .project_id(),
+        fixture.project
+    );
+    let foreign = ProjectScope::resolve(
+        &fixture.pool,
+        &token_principal,
+        Some(&fixture.other_project.to_string()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    sqlx::query("DELETE FROM factory_projects WHERE id = $1")
+        .bind(fixture.project)
+        .execute(&fixture.pool)
+        .await?;
+    let deleted = ProjectScope::resolve(
+        &fixture.pool,
+        &token_principal,
+        Some(&fixture.project.to_string()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(deleted.status(), StatusCode::NOT_FOUND);
+    assert!(store.revoke_session(credential, "org", "user", now).await?);
+    let revoked = store
+        .authenticate_session("rechecked-session", now)
+        .await
+        .unwrap_err();
+    assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(error_code(&revoked), Some("access_token_invalid"));
     Ok(())
 }
 
@@ -1132,6 +1259,59 @@ async fn full_router_enforces_credentials_projects_and_worker_confinement()
 
     pool.close().await;
     db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_gate_scopes_stored_routes_to_credential_projects() -> Result<(), Box<dyn Error>>
+{
+    let fixture = Fixture::new().await?;
+    fixture
+        .insert(
+            "valid",
+            CredentialKind::Token,
+            &[fixture.project],
+            None,
+            Timestamp::now().checked_add(1.hours())?,
+        )
+        .await?;
+    crate::units::factory_scarlett_api_stored_agents::ensure_schema(&fixture.pool).await?;
+    let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+        &std::env::var("DATABASE_URL")?,
+    );
+    storage.pool = fixture.pool.clone();
+    let runtime = crate::units::DispatchRuntime::new(
+        storage.pool.clone(),
+        tokio::sync::watch::channel(false).1,
+    );
+    let app = crate::units::factory_router::router_with_provider_registry(
+        storage,
+        std::sync::Arc::default(),
+        std::sync::Arc::new(tokio::sync::Notify::new()),
+        crate::units::Original::Disabled,
+        runtime,
+        crate::units::factory_scarlett_api_providers::ProviderRegistryConfig::default(),
+    );
+    for (project, expected) in [
+        (fixture.project, StatusCode::OK),
+        (fixture.other_project, StatusCode::NOT_FOUND),
+    ] {
+        let mut request = Request::builder()
+            .method("GET")
+            .uri("/api/stored/agents")
+            .header(header::HOST, "localhost:4111")
+            .header(header::ORIGIN, "http://localhost:4111")
+            .header(header::AUTHORIZATION, "Bearer valid")
+            .header(ProjectScope::HEADER, project.to_string())
+            .body(Body::empty())?;
+        request.extensions_mut().insert(ConnectionMetadata::new(
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 12345),
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), 4111),
+        ));
+        let response = app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), expected, "project {project}");
+    }
+    fixture.pool.close().await;
     Ok(())
 }
 
