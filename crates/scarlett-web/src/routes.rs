@@ -3,6 +3,7 @@ use std::str::FromStr;
 
 use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
 use crate::pages::*;
+use crate::parity::{RunSandbox, RunTerminal, RunWorkspace, RunWorkspaces};
 use crate::shell::AppShell;
 use crate::workflow_runs::{
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
@@ -227,6 +228,28 @@ pub(crate) enum Route {
     WorkflowRun {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/sandbox?:mode")]
+    RunSandbox {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+        mode: Option<String>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id/terminal")]
+    RunTerminal {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
+    #[route("/factories/:project_id/workspaces?:file")]
+    RunWorkspaces {
+        project_id: String,
+        file: Option<String>,
+    },
+    #[route("/factories/:project_id/workspaces/:workspace_id?:file")]
+    RunWorkspace {
+        project_id: String,
+        workspace_id: String,
+        file: Option<String>,
     },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },

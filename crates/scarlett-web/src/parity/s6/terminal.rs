@@ -149,6 +149,114 @@ pub fn initialization_error(message: Option<&str>) -> TerminalFailure {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Utf8Decoder {
+    pending: Vec<u8>,
+}
+
+impl Utf8Decoder {
+    pub fn push(&mut self, bytes: &[u8]) -> String {
+        self.pending.extend_from_slice(bytes);
+        let mut text = String::new();
+        loop {
+            match std::str::from_utf8(&self.pending) {
+                Ok(valid) => {
+                    text.push_str(valid);
+                    self.pending.clear();
+                    break;
+                }
+                Err(error) => {
+                    let valid_up_to = error.valid_up_to();
+                    if valid_up_to > 0 {
+                        let valid = std::str::from_utf8(&self.pending[..valid_up_to])
+                            .unwrap_or_default();
+                        text.push_str(valid);
+                        self.pending.drain(..valid_up_to);
+                    }
+                    match error.error_len() {
+                        Some(invalid) => {
+                            text.push('\u{FFFD}');
+                            self.pending.drain(..invalid);
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+        text
+    }
+}
+
+pub const TERMINAL_CELL_WIDTH: f64 = 8.0;
+pub const TERMINAL_CELL_HEIGHT: f64 = 16.0;
+
+pub fn terminal_dimensions(width_px: f64, height_px: f64) -> (u16, u16) {
+    fn cells(pixels: f64, cell: f64) -> u16 {
+        if !pixels.is_finite() || pixels <= 0.0 {
+            return 1;
+        }
+        (pixels / cell).floor().clamp(1.0, f64::from(u16::MAX)) as u16
+    }
+    (
+        cells(width_px, TERMINAL_CELL_WIDTH),
+        cells(height_px, TERMINAL_CELL_HEIGHT),
+    )
+}
+
+pub fn window_dimensions() -> Option<(u16, u16)> {
+    let window = web_sys::window()?;
+    let width = window.inner_width().ok()?.as_f64()?;
+    let height = window.inner_height().ok()?.as_f64()?;
+    Some(terminal_dimensions(width, height))
+}
+
+pub fn close_socket(socket: &TerminalSocketBox) {
+    let mut socket = socket.0.borrow_mut();
+    let _ = socket.send(TerminalFrame::Close);
+    socket.close();
+}
+
+struct WindowResizeListener {
+    window: web_sys::Window,
+    callback: Rc<Closure<dyn FnMut(JsValue)>>,
+}
+
+impl WindowResizeListener {
+    fn new(mut on_resize: impl FnMut() + 'static) -> Result<Self, ClientError> {
+        let window = web_sys::window()
+            .ok_or_else(|| ClientError::transport("Browser window is unavailable.".to_owned()))?;
+        let callback = Rc::new(Closure::<dyn FnMut(JsValue)>::new(move |_| on_resize()));
+        let add = function(window.as_ref(), "addEventListener").map_err(ClientError::transport)?;
+        add.call2(
+            window.as_ref(),
+            &JsValue::from_str("resize"),
+            AsRef::<JsValue>::as_ref(callback.as_ref()),
+        )
+        .map_err(|error| ClientError::transport(js_error(error)))?;
+        Ok(Self { window, callback })
+    }
+}
+
+impl Drop for WindowResizeListener {
+    fn drop(&mut self) {
+        if let Ok(remove) = function(self.window.as_ref(), "removeEventListener") {
+            let _ = remove.call2(
+                self.window.as_ref(),
+                &JsValue::from_str("resize"),
+                AsRef::<JsValue>::as_ref(self.callback.as_ref()),
+            );
+        }
+    }
+}
+
+pub fn set_document_title(title: &str) -> Result<(), ClientError> {
+    let document = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or_else(|| ClientError::transport("Browser document is unavailable.".to_owned()))?;
+    document.set_title(title);
+    Ok(())
+}
+
 pub fn key_bytes(key: &str) -> Option<Vec<u8>> {
     match key {
         "Enter" => Some(vec![b'\r']),
@@ -496,6 +604,40 @@ pub fn TerminalScreen(
     let api = registration.terminal.clone();
     let selected_project = project_id.or_else(|| registration.project_id.clone());
     let mut generation = use_signal(|| 0_u64);
+    let mut decoder = use_signal(Utf8Decoder::default);
+    let mut resize_error = use_signal(|| None::<String>);
+    let resize_active = active;
+    let resize_status = status;
+    let send_resize = Rc::new(move || {
+        if *resize_status.peek() != TerminalStatus::Connected {
+            return;
+        }
+        let Some((cols, rows)) = window_dimensions() else {
+            return;
+        };
+        if let Some(socket) = resize_active.read().as_ref() {
+            let _ = socket
+                .0
+                .borrow_mut()
+                .send(TerminalFrame::Resize { cols, rows });
+        }
+    });
+    let listener_resize = send_resize.clone();
+    let resize_listener = use_memo(move || {
+        let on_resize = listener_resize.clone();
+        WindowResizeListener::new(move || on_resize())
+            .map(Rc::new)
+            .map_err(|error| error.description("Could not watch terminal size."))
+    });
+    if let Some(Err(error)) = &*resize_listener.read() {
+        resize_error.set(Some(error.clone()));
+    }
+    let mut active_drop = active;
+    use_drop(move || {
+        if let Some(socket) = active_drop.write().take() {
+            close_socket(&socket);
+        }
+    });
     let reactive_project = selected_project.clone();
     let reactive_run_id = run_id.clone();
     use_effect(use_reactive!(|reactive_project, reactive_run_id| {
@@ -509,9 +651,10 @@ pub fn TerminalScreen(
         let project_id = reactive_project.clone();
         let id = reactive_run_id.clone();
         if let Some(socket) = active.write().take() {
-            socket.0.borrow_mut().close();
+            close_socket(&socket);
         }
         output.set(String::new());
+        decoder.set(Utf8Decoder::default());
         failure.set(None);
         if super::api::required_project(project_id.as_deref()).is_err() {
             status.set(TerminalStatus::Error);
@@ -525,7 +668,8 @@ pub fn TerminalScreen(
             }
             match message {
                 TerminalEvent::Binary(bytes) => {
-                    output.write().push_str(&String::from_utf8_lossy(&bytes))
+                    let text = decoder.write().push(&bytes);
+                    output.write().push_str(&text);
                 }
                 TerminalEvent::Text(text) => {
                     if let Some(message) = parse_server_message(&text) {
@@ -548,6 +692,7 @@ pub fn TerminalScreen(
             match api.connect(&id, project_id.as_deref(), events).await {
                 Ok(socket) => {
                     if *generation.peek() != current_generation {
+                        close_socket(&socket);
                         return;
                     }
                     active.set(Some(socket));
@@ -571,7 +716,13 @@ pub fn TerminalScreen(
     }));
     let terminal_path = workflow_id
         .as_deref()
-        .map(|workflow| super::routes::terminal_path(workflow, &run_id));
+        .map(|workflow| super::routes::terminal_full_path(workflow, &run_id));
+    let connected_resize = send_resize.clone();
+    use_effect(move || {
+        if *status.read() == TerminalStatus::Connected {
+            connected_resize();
+        }
+    });
     rsx! {
         section { class: if chromeless { "h-screen w-screen overflow-hidden bg-[#05080F]" } else { "flex min-h-0 flex-1 flex-col" }, aria_label: "Terminal",
             h2 { class: "sr-only", "Terminal" }
@@ -625,6 +776,9 @@ pub fn TerminalScreen(
                 output { role: "status", class: "text-sm text-teal-500", "{message}" }
             }
             if let Some(error) = copy_error.read().as_ref() {
+                p { role: "alert", class: "text-sm text-coral", "{error}" }
+            }
+            if let Some(error) = resize_error.read().as_ref() {
                 p { role: "alert", class: "text-sm text-coral", "{error}" }
             }
             if let Some(message) = failure.read().as_ref() {

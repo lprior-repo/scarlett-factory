@@ -61,14 +61,6 @@ pub fn terminal_ws_url(host: &str, https: bool, run_id: &str) -> String {
     )
 }
 
-pub fn sandbox_file_url(run_id: &str, path: &str) -> String {
-    format!(
-        "/api/v1/runs/{}/sandbox/file?path={}",
-        super::api::encode(run_id),
-        super::api::encode(path)
-    )
-}
-
 pub fn access_label(provider: Option<&str>) -> Option<&'static str> {
     match provider {
         Some("daytona") => Some("SSH"),
@@ -423,7 +415,7 @@ pub fn SandboxScreen(
                             registration: registration.clone(),
                             project_id: project_id.clone(),
                             run_id: run_id.clone(),
-                            workflow_id: None,
+                            workflow_id: Some(workflow_id.clone()),
                             leading: Some(toggle()),
                             chromeless: false,
                         }
@@ -801,6 +793,8 @@ fn FilePreviewPane(registration: Registration, run_id: String, entry: SandboxFil
             }
         }
     });
+    let mut downloading = use_signal(|| false);
+    let mut download_error = use_signal(|| None::<String>);
     let preview = if let Some(preview) = declared {
         preview
     } else {
@@ -815,7 +809,32 @@ fn FilePreviewPane(registration: Registration, run_id: String, entry: SandboxFil
             div { class: "flex flex-wrap items-center gap-3 border-b border-line pb-2",
                 h3 { class: "min-w-0 flex-1 truncate font-mono text-sm", title: full_path.clone(), "{entry.name}" }
                 if let Some(size) = entry.size { span { class: "text-xs text-fg-3", "{format_bytes(size)}" } }
-                a { aria_label: "Download {entry.name}", href: sandbox_file_url(&run_id, &full_path), download: entry.name.clone(), target: "_blank", class: "rounded border px-2 py-1 text-xs", "Download" }
+                button {
+                    r#type: "button",
+                    aria_label: "Download {entry.name}",
+                    class: "rounded border px-2 py-1 text-xs",
+                    disabled: *downloading.read(),
+                    onclick: move |_| {
+                        if *downloading.peek() { return; }
+                        downloading.set(true);
+                        download_error.set(None);
+                        let api = registration.sandbox.clone();
+                        let id = run_id.clone();
+                        let path = full_path.clone();
+                        let name = entry.name.clone();
+                        spawn(async move {
+                            let result = match api.file(&id, &path).await {
+                                Ok(bytes) => download_bytes(&bytes, &name),
+                                Err(error) => Err(error),
+                            };
+                            downloading.set(false);
+                            if let Err(error) = result {
+                                download_error.set(Some(error.description("Could not download file.")));
+                            }
+                        });
+                    },
+                    "Download"
+                }
             }
             match preview {
                 FilePreview::Loading => rsx! { {loading_state("Loading file…")} },
@@ -825,8 +844,46 @@ fn FilePreviewPane(registration: Registration, run_id: String, entry: SandboxFil
                 FilePreview::TooLarge(size) => rsx! { {empty_state("File too large to preview", &format!("{size} exceeds the inline preview limit. Use the Download button to fetch the raw file."))} },
                 FilePreview::Error(message) => rsx! { {error_state("File unavailable", &message, None::<fn(Event<MouseData>)>)} },
             }
+            if let Some(message) = download_error.read().as_ref() {
+                p { role: "alert", class: "text-sm text-coral", "{message}" }
+            }
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn download_bytes(bytes: &[u8], name: &str) -> Result<(), super::ClientError> {
+    use wasm_bindgen::JsCast;
+    let array = js_sys::Uint8Array::from(bytes);
+    let parts = js_sys::Array::new();
+    parts.push(array.as_ref());
+    let blob = web_sys::Blob::new_with_u8_array_sequence(&parts)
+        .map_err(|error| super::ClientError::transport(format!("{error:?}")))?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)
+        .map_err(|error| super::ClientError::transport(format!("{error:?}")))?;
+    let result = (|| {
+        let document = web_sys::window()
+            .and_then(|window| window.document())
+            .ok_or_else(|| super::ClientError::transport("Browser document is unavailable.".to_owned()))?;
+        let anchor = document
+            .create_element("a")
+            .map_err(|error| super::ClientError::transport(format!("{error:?}")))?
+            .dyn_into::<web_sys::HtmlAnchorElement>()
+            .map_err(|error| super::ClientError::transport(format!("{error:?}")))?;
+        anchor.set_href(&url);
+        anchor.set_download(name);
+        anchor.click();
+        Ok(())
+    })();
+    let _ = web_sys::Url::revoke_object_url(&url);
+    result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn download_bytes(_bytes: &[u8], _name: &str) -> Result<(), super::ClientError> {
+    Err(super::ClientError::transport(
+        "Downloads are only available in the browser.".to_owned(),
+    ))
 }
 
 #[component]

@@ -1,8 +1,10 @@
 pub mod api;
 mod common;
 pub mod sandbox;
+pub mod skills;
 pub mod terminal;
 pub mod workspace;
+pub mod workspace_actions;
 
 #[cfg(test)]
 mod tests;
@@ -111,6 +113,7 @@ pub fn project_registration(
 pub mod routes {
     pub const SANDBOX: &str = "/workflows/:workflow_id/runs/:run_id/sandbox?:mode";
     pub const TERMINAL: &str = "/workflows/:workflow_id/runs/:run_id/terminal";
+    pub const TERMINAL_FULL: &str = "/workflows/:workflow_id/runs/:run_id/terminal/full";
     pub const WORKSPACES: &str = "/factories/:project_id/workspaces?:file";
     pub const WORKSPACE: &str = "/factories/:project_id/workspaces/:workspace_id?:file";
 
@@ -130,6 +133,14 @@ pub mod routes {
     pub fn terminal_path(workflow_id: &str, run_id: &str) -> String {
         format!(
             "/workflows/{}/runs/{}/terminal",
+            super::api::encode(workflow_id),
+            super::api::encode(run_id)
+        )
+    }
+
+    pub fn terminal_full_path(workflow_id: &str, run_id: &str) -> String {
+        format!(
+            "/workflows/{}/runs/{}/terminal/full",
             super::api::encode(workflow_id),
             super::api::encode(run_id)
         )

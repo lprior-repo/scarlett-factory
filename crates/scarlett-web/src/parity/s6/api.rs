@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::sandbox::{SandboxDetails, SandboxFileEntry, SandboxService, VncPreview};
+use super::skills::{
+    RegistrySkills, SkillInstallResult, SkillUpdates, WorkspaceSkills,
+};
 use super::{ClientError, Workspace, WorkspaceInfo, WorkspaceItem};
 
 pub trait SandboxApi: Send + Sync {
@@ -59,6 +62,46 @@ pub trait WorkspaceApi: Send + Sync {
         id: &'a str,
         query: &'a str,
     ) -> BoxFuture<'a, Result<Vec<SkillSearchResult>, ClientError>>;
+    fn skills<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<WorkspaceSkills, ClientError>>;
+    fn skills_sh_search<'a>(
+        &'a self,
+        id: &'a str,
+        query: &'a str,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<RegistrySkills, ClientError>>;
+    fn skills_sh_popular<'a>(
+        &'a self,
+        id: &'a str,
+        limit: u32,
+        offset: u32,
+    ) -> BoxFuture<'a, Result<RegistrySkills, ClientError>>;
+    fn skills_sh_preview<'a>(
+        &'a self,
+        id: &'a str,
+        owner: &'a str,
+        repo: &'a str,
+        path: &'a str,
+    ) -> BoxFuture<'a, Result<String, ClientError>>;
+    fn skills_sh_install<'a>(
+        &'a self,
+        id: &'a str,
+        owner: &'a str,
+        repo: &'a str,
+        skill_name: &'a str,
+    ) -> BoxFuture<'a, Result<SkillInstallResult, ClientError>>;
+    fn skills_sh_update<'a>(
+        &'a self,
+        id: &'a str,
+        skill_name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<SkillUpdates, ClientError>>;
+    fn skills_sh_remove<'a>(
+        &'a self,
+        id: &'a str,
+        skill_name: &'a str,
+    ) -> BoxFuture<'a, Result<SkillInstallResult, ClientError>>;
 }
 
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + 'a>>;
@@ -242,6 +285,11 @@ struct Entries {
 #[derive(Deserialize)]
 struct SearchResults<T> {
     results: Vec<T>,
+}
+
+#[derive(Deserialize)]
+struct PreviewContent {
+    content: String,
 }
 
 #[derive(Serialize)]
@@ -532,6 +580,101 @@ impl HttpWorkspaceApi {
         .await
         .map(|response| response.results)
     }
+
+    async fn skills(&self, id: &str) -> Result<WorkspaceSkills, ClientError> {
+        get(&workspace_url(id, "/skills"), &self.project_id).await
+    }
+
+    async fn skills_sh_search(
+        &self,
+        id: &str,
+        query: &str,
+        limit: u32,
+    ) -> Result<RegistrySkills, ClientError> {
+        get(
+            &workspace_url(
+                id,
+                &format!("/skills-sh/search?q={}&limit={limit}", encode(query)),
+            ),
+            &self.project_id,
+        )
+        .await
+    }
+
+    async fn skills_sh_popular(
+        &self,
+        id: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<RegistrySkills, ClientError> {
+        get(
+            &workspace_url(
+                id,
+                &format!("/skills-sh/popular?limit={limit}&offset={offset}"),
+            ),
+            &self.project_id,
+        )
+        .await
+    }
+
+    async fn skills_sh_preview(
+        &self,
+        id: &str,
+        owner: &str,
+        repo: &str,
+        path: &str,
+    ) -> Result<String, ClientError> {
+        get::<PreviewContent>(
+            &workspace_url(
+                id,
+                &format!(
+                    "/skills-sh/preview?owner={}&repo={}&path={}",
+                    encode(owner),
+                    encode(repo),
+                    encode(path)
+                ),
+            ),
+            &self.project_id,
+        )
+        .await
+        .map(|response| response.content)
+    }
+
+    async fn skills_sh_install(
+        &self,
+        id: &str,
+        owner: &str,
+        repo: &str,
+        skill_name: &str,
+    ) -> Result<SkillInstallResult, ClientError> {
+        let body = serde_json::json!({
+            "owner": owner,
+            "repo": repo,
+            "skillName": skill_name,
+        });
+        post(&workspace_url(id, "/skills-sh/install"), &self.project_id, &body).await
+    }
+
+    async fn skills_sh_update(
+        &self,
+        id: &str,
+        skill_name: Option<&str>,
+    ) -> Result<SkillUpdates, ClientError> {
+        let body = match skill_name {
+            Some(skill_name) => serde_json::json!({"skillName": skill_name}),
+            None => serde_json::json!({}),
+        };
+        post(&workspace_url(id, "/skills-sh/update"), &self.project_id, &body).await
+    }
+
+    async fn skills_sh_remove(
+        &self,
+        id: &str,
+        skill_name: &str,
+    ) -> Result<SkillInstallResult, ClientError> {
+        let body = serde_json::json!({"skillName": skill_name});
+        post(&workspace_url(id, "/skills-sh/remove"), &self.project_id, &body).await
+    }
 }
 
 macro_rules! sandbox_delegate {
@@ -571,4 +714,11 @@ impl WorkspaceApi for HttpWorkspaceApi {
     workspace_delegate!(delete(id: &'a str, path: &'a str) -> Result<(), ClientError>);
     workspace_delegate!(search(id: &'a str, query: &'a str) -> Result<Vec<WorkspaceSearchResult>, ClientError>);
     workspace_delegate!(search_skills(id: &'a str, query: &'a str) -> Result<Vec<SkillSearchResult>, ClientError>);
+    workspace_delegate!(skills(id: &'a str) -> Result<WorkspaceSkills, ClientError>);
+    workspace_delegate!(skills_sh_search(id: &'a str, query: &'a str, limit: u32) -> Result<RegistrySkills, ClientError>);
+    workspace_delegate!(skills_sh_popular(id: &'a str, limit: u32, offset: u32) -> Result<RegistrySkills, ClientError>);
+    workspace_delegate!(skills_sh_preview(id: &'a str, owner: &'a str, repo: &'a str, path: &'a str) -> Result<String, ClientError>);
+    workspace_delegate!(skills_sh_install(id: &'a str, owner: &'a str, repo: &'a str, skill_name: &'a str) -> Result<SkillInstallResult, ClientError>);
+    workspace_delegate!(skills_sh_update(id: &'a str, skill_name: Option<&'a str>) -> Result<SkillUpdates, ClientError>);
+    workspace_delegate!(skills_sh_remove(id: &'a str, skill_name: &'a str) -> Result<SkillInstallResult, ClientError>);
 }

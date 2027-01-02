@@ -355,6 +355,67 @@ impl api::WorkspaceApi for UnavailableWorkspace {
     ) -> api::BoxFuture<'a, Result<Vec<SkillSearchResult>, ClientError>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+
+    fn skills<'a>(
+        &'a self,
+        _id: &'a str,
+    ) -> api::BoxFuture<'a, Result<super::skills::WorkspaceSkills, ClientError>> {
+        Box::pin(async { Ok(super::skills::WorkspaceSkills::default()) })
+    }
+
+    fn skills_sh_search<'a>(
+        &'a self,
+        _id: &'a str,
+        _query: &'a str,
+        _limit: u32,
+    ) -> api::BoxFuture<'a, Result<super::skills::RegistrySkills, ClientError>> {
+        Box::pin(async { Ok(super::skills::RegistrySkills::default()) })
+    }
+
+    fn skills_sh_popular<'a>(
+        &'a self,
+        _id: &'a str,
+        _limit: u32,
+        _offset: u32,
+    ) -> api::BoxFuture<'a, Result<super::skills::RegistrySkills, ClientError>> {
+        Box::pin(async { Ok(super::skills::RegistrySkills::default()) })
+    }
+
+    fn skills_sh_preview<'a>(
+        &'a self,
+        _id: &'a str,
+        _owner: &'a str,
+        _repo: &'a str,
+        _path: &'a str,
+    ) -> api::BoxFuture<'a, Result<String, ClientError>> {
+        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
+    }
+
+    fn skills_sh_install<'a>(
+        &'a self,
+        _id: &'a str,
+        _owner: &'a str,
+        _repo: &'a str,
+        _skill_name: &'a str,
+    ) -> api::BoxFuture<'a, Result<super::skills::SkillInstallResult, ClientError>> {
+        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
+    }
+
+    fn skills_sh_update<'a>(
+        &'a self,
+        _id: &'a str,
+        _skill_name: Option<&'a str>,
+    ) -> api::BoxFuture<'a, Result<super::skills::SkillUpdates, ClientError>> {
+        Box::pin(async { Ok(super::skills::SkillUpdates::default()) })
+    }
+
+    fn skills_sh_remove<'a>(
+        &'a self,
+        _id: &'a str,
+        _skill_name: &'a str,
+    ) -> api::BoxFuture<'a, Result<super::skills::SkillInstallResult, ClientError>> {
+        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
+    }
 }
 
 #[component]

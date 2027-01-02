@@ -363,6 +363,12 @@ fn WorkspaceBrowser(
         .as_ref()
         .and_then(|result| result.as_ref().ok())
         .cloned();
+    let mut search_open = use_signal(|| false);
+    let mut folder_dialog = use_signal(|| None::<Option<String>>);
+    let mut add_skill_open = use_signal(|| false);
+    let mut revision = use_signal(|| 0_u64);
+    let active_id = selected_id.read().clone();
+    let tree_revision = revision;
     let Some(info) = info else {
         return match &*info_resource.read() {
             None => rsx! { {loading_state("Loading workspace…")} },
@@ -384,6 +390,16 @@ fn WorkspaceBrowser(
         return rsx! { {empty_state("No filesystem or skills configured", "Add a filesystem or skills to this workspace to browse its files here.")} };
     }
     let permissions = workspace_permissions(&info, true, true, true);
+    let open_project_id = project_id.clone();
+    let open_workspace_id = active_id.clone();
+    let open_file = EventHandler::new(move |path: String| {
+        selected_file.set(Some(path.clone()));
+        navigator.push(super::routes::workspace_path(
+            &open_project_id,
+            Some(&open_workspace_id),
+            Some(&path),
+        ));
+    });
     rsx! {
         div { class: "flex min-h-0 flex-1 flex-col gap-4",
             div { class: "flex flex-wrap items-center gap-3",
@@ -414,17 +430,30 @@ fn WorkspaceBrowser(
                     div { class: "flex items-center justify-between border-b border-line p-3",
                         h2 { class: "text-sm font-medium", "Files" }
                         div { class: "flex gap-1",
-                            if permissions.can_search { button { r#type: "button", aria_label: "Search files and skills", aria_pressed: "false", class: "rounded border px-2 py-1 text-xs", "Search files and skills" } }
-                            if permissions.can_write { button { r#type: "button", aria_label: "New folder", class: "rounded border px-2 py-1 text-xs", "New folder" } }
-                            if permissions.can_manage_skills { button { r#type: "button", aria_label: "Add skill", class: "rounded border px-2 py-1 text-xs", "Add skill" } }
+                            if permissions.can_search { button { r#type: "button", aria_label: "Search files and skills", aria_pressed: if *search_open.read() { "true" } else { "false" }, class: "rounded border px-2 py-1 text-xs", onclick: move |_| *search_open.write() = !*search_open.peek(), "Search files and skills" } }
+                            if permissions.can_write { button { r#type: "button", aria_label: "New folder", class: "rounded border px-2 py-1 text-xs", onclick: move |_| folder_dialog.set(Some(None)), "New folder" } }
+                            if permissions.can_manage_skills { button { r#type: "button", aria_label: "Add skill", class: "rounded border px-2 py-1 text-xs", onclick: move |_| add_skill_open.set(true), "Add skill" } }
+                            if permissions.can_manage_skills { super::workspace_actions::UpdateSkillsButton { registration: registration.clone(), workspace_id: active_id.clone(), onupdated: EventHandler::new(move |_| *revision.write() += 1) } }
+                        }
+                    }
+                    if *search_open.read() {
+                        super::workspace_actions::WorkspaceSearch {
+                            registration: registration.clone(),
+                            workspace_id: active_id.clone(),
+                            onopen: EventHandler::new(move |path: String| {
+                                open_file.call(path);
+                                search_open.set(false);
+                            }),
+                            onclose: EventHandler::new(move |_| search_open.set(false)),
                         }
                     }
                     WorkspaceTree {
+                        key: "{active_id}/{revision}",
                         registration: registration.clone(),
-                        project_id: project_id.clone(),
-                        workspace_id: selected_id.read().clone(),
+                        workspace_id: active_id.clone(),
                         selected_file: selected_file.read().clone(),
-                        onopen: EventHandler::new(move |path: String| selected_file.set(Some(path))),
+                        onopen: open_file,
+                        onrevision: EventHandler::new(move |_| *tree_revision.write() += 1),
                         can_remove: permissions.can_remove,
                         can_write: permissions.can_write,
                     }
@@ -437,6 +466,23 @@ fn WorkspaceBrowser(
                     }
                 }
             }
+            if let Some(parent) = folder_dialog.read().clone() {
+                super::workspace_actions::NewFolderDialog {
+                    registration: registration.clone(),
+                    workspace_id: active_id.clone(),
+                    parent,
+                    onclose: EventHandler::new(move |_| folder_dialog.set(None)),
+                    oncreated: EventHandler::new(move |_| *revision.write() += 1),
+                }
+            }
+            if *add_skill_open.read() {
+                super::workspace_actions::AddSkillDialog {
+                    registration: registration.clone(),
+                    workspace_id: active_id.clone(),
+                    onclose: EventHandler::new(move |_| add_skill_open.set(false)),
+                    oninstalled: EventHandler::new(move |_| *revision.write() += 1),
+                }
+            }
         }
     }
 }
@@ -444,10 +490,10 @@ fn WorkspaceBrowser(
 #[component]
 fn WorkspaceTree(
     registration: super::Registration,
-    project_id: String,
     workspace_id: String,
     selected_file: Option<String>,
     onopen: EventHandler<String>,
+    onrevision: EventHandler<()>,
     can_remove: bool,
     can_write: bool,
 ) -> Element {
@@ -455,18 +501,10 @@ fn WorkspaceTree(
     let mut cursor = use_signal(|| 0_usize);
     let mut listings = use_signal(std::collections::BTreeMap::<String, Vec<WorkspaceItem>>::new);
     let mut selected = use_signal(|| selected_file);
-    let navigator = use_navigator();
-    let open_project_id = project_id.clone();
-    let open_workspace_id = workspace_id.clone();
-    let open_file = EventHandler::new(move |path: String| {
-        selected.set(Some(path.clone()));
-        onopen.call(path.clone());
-        navigator.push(super::routes::workspace_path(
-            &open_project_id,
-            Some(&open_workspace_id),
-            Some(&path),
-        ));
-    });
+    let mut listing_errors = use_signal(std::collections::BTreeMap::<String, String>::new);
+    let mut folder_dialog = use_signal(|| None::<String>);
+    let mut delete_target = use_signal(|| None::<(String, String, bool)>);
+    let open_file = onopen;
     let revision = use_signal(|| 0_u64);
     let api = registration.workspace.clone();
     let id = workspace_id.clone();
@@ -485,6 +523,21 @@ fn WorkspaceTree(
     let rows = visible_rows(&root_items, &expanded.read(), &listings.read());
     let key_rows = rows.clone();
     let tree_id = workspace_id.clone();
+    let fetch_directory = |path: String| {
+        let api = registration.workspace.clone();
+        let id = tree_id.clone();
+        spawn(async move {
+            match api.directory(&id, &path).await {
+                Ok(items) => {
+                    listings.write().insert(path.clone(), items);
+                    listing_errors.write().remove(&path);
+                }
+                Err(error) => {
+                    listing_errors.write().insert(path, describe_workspace_error(&error, "Could not load folder."));
+                }
+            }
+        });
+    };
     rsx! {
         div {
             role: "tree",
@@ -495,25 +548,23 @@ fn WorkspaceTree(
                 let key = event.key().to_string();
                 if key == "Enter" || key == " " {
                     if let Some(row) = key_rows.get(cursor.read().min(key_rows.len().saturating_sub(1))) {
-                        if !row.is_dir {
+                        if row.is_dir {
+                            toggle_directory(row, &mut expanded, &mut listings, &fetch_directory);
+                        } else {
                             open_file.call(row.path.clone());
                         }
                     }
                     return;
                 }
+                let was_expanded = key_rows
+                    .get(*cursor.read())
+                    .is_some_and(|row| row.is_dir && row.expanded);
                 let next = move_tree_cursor(&key_rows, *cursor.read(), &key, &mut expanded.write());
                 if let Some(next) = next {
                     cursor.set(next);
                     let row = &key_rows[next];
-                    if key == "ArrowRight" && row.is_dir && !listings.read().contains_key(&row.path) {
-                        let api = registration.workspace.clone();
-                        let id = tree_id.clone();
-                        let path = row.path.clone();
-                        spawn(async move {
-                            if let Ok(items) = api.directory(&id, &path).await {
-                                listings.write().insert(path, items);
-                            }
-                        });
+                    if key == "ArrowRight" && row.is_dir && !was_expanded {
+                        fetch_directory(row.path.clone());
                     }
                 }
             },
@@ -533,31 +584,77 @@ fn WorkspaceTree(
                             expanded,
                             selected_file: selected,
                             onopen: open_file,
+                            onexpand: EventHandler::new(fetch_directory),
+                            listings_signal: listings,
+                            onnewfolder: EventHandler::new(move |path| folder_dialog.set(Some(path))),
+                            ondelete: EventHandler::new(move |target| delete_target.set(Some(target))),
+                            listing_error: listing_errors.read().get(&row.path).cloned(),
                             can_write,
                             can_remove,
                         }
                     }
                 },
             }
+            if let Some(parent) = folder_dialog.read().clone() {
+                super::workspace_actions::NewFolderDialog {
+                    registration: registration.clone(),
+                    workspace_id: workspace_id.clone(),
+                    parent: Some(parent),
+                    onclose: EventHandler::new(move |_| folder_dialog.set(None)),
+                    oncreated: EventHandler::new(move |_| { onrevision.call(()); root.restart(); }),
+                }
+            }
+            if let Some((path, name, is_dir)) = delete_target.read().clone() {
+                super::workspace_actions::DeleteDialog {
+                    registration: registration.clone(),
+                    workspace_id: workspace_id.clone(),
+                    path,
+                    name,
+                    is_dir,
+                    onclose: EventHandler::new(move |_| delete_target.set(None)),
+                    ondeleted: EventHandler::new(move |_| { onrevision.call(()); root.restart(); listings.write().clear(); }),
+                }
+            }
         }
+    }
+}
+
+fn toggle_directory(
+    row: &TreeRow,
+    expanded: &mut Signal<std::collections::BTreeSet<String>>,
+    listings: &mut Signal<std::collections::BTreeMap<String, Vec<WorkspaceItem>>>,
+    fetch_directory: &impl Fn(String),
+) {
+    let path = row.path.clone();
+    if expanded.write().remove(&path) {
+        listings.write().remove(&path);
+    } else {
+        expanded.write().insert(path.clone());
+        fetch_directory(path);
     }
 }
 
 #[component]
 fn WorkspaceTreeRow(
     row: TreeRow,
+    mut listings_signal: Signal<std::collections::BTreeMap<String, Vec<WorkspaceItem>>>,
     index: usize,
     focused: bool,
     selected: bool,
     mut cursor: Signal<usize>,
     mut expanded: Signal<std::collections::BTreeSet<String>>,
-    mut selected_file: Signal<Option<String>>,
+    mut     selected_file: Signal<Option<String>>,
     onopen: EventHandler<String>,
+    onexpand: EventHandler<String>,
+    onnewfolder: EventHandler<String>,
+    ondelete: EventHandler<(String, String, bool)>,
+    listing_error: Option<String>,
     can_write: bool,
     can_remove: bool,
 ) -> Element {
     let action_path = row.path.clone();
     let action_is_dir = row.is_dir;
+    let expand_path = row.path.clone();
     rsx! {
         div {
             role: "treeitem",
@@ -570,10 +667,11 @@ fn WorkspaceTreeRow(
             onclick: move |_| {
                 cursor.set(index);
                 if action_is_dir {
-                    if expanded.read().contains(&action_path) {
-                        expanded.write().remove(&action_path);
+                    if expanded.write().remove(&action_path) {
+                        listings_signal.write().remove(&action_path);
                     } else {
                         expanded.write().insert(action_path.clone());
+                        onexpand.call(action_path.clone());
                     }
                 } else {
                     selected_file.set(Some(action_path.clone()));
@@ -582,9 +680,18 @@ fn WorkspaceTreeRow(
             },
             span { class: "min-w-0 flex-1 truncate", "{row.name}" if row.is_dir { "/" } }
             if let Some(size) = row.size { span { class: "text-xs text-fg-3", "{format_file_size(size)}" } }
-            if can_write && row.is_dir { button { r#type: "button", aria_label: "New folder in {row.name}", class: "text-xs opacity-60 focus:opacity-100 hover:opacity-100", "New folder" } }
-            if can_remove { button { r#type: "button", aria_label: "Delete {row.name}", class: "text-xs text-coral opacity-60 focus:opacity-100 hover:opacity-100", "Delete" } }
+            if can_write && row.is_dir { button { r#type: "button", aria_label: "New folder in {row.name}", class: "text-xs opacity-60 focus:opacity-100 hover:opacity-100", onclick: {
+                let path = expand_path.clone();
+                move |event| { event.stop_propagation(); onnewfolder.call(path.clone()); }
+            }, "New folder" } }
+            if can_remove { button { r#type: "button", aria_label: "Delete {row.name}", class: "text-xs text-coral opacity-60 focus:opacity-100 hover:opacity-100", onclick: {
+                let path = expand_path.clone();
+                let name = row.name.clone();
+                let is_dir = row.is_dir;
+                move |event| { event.stop_propagation(); ondelete.call((path.clone(), name.clone(), is_dir)); }
+            }, "Delete" } }
         }
+        if let Some(message) = listing_error { p { role: "alert", class: "px-2 text-xs text-coral", "{message}" } }
     }
 }
 

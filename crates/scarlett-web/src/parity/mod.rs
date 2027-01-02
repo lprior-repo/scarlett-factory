@@ -46,7 +46,7 @@ impl PartialEq for RunScreens {
 }
 
 impl RunScreens {
-    fn production() -> Self {
+    pub(crate) fn production() -> Self {
         Self {
             registration: Arc::new(production_registration),
             projects: Arc::new(|| Box::pin(api::projects())),
@@ -430,6 +430,67 @@ mod tests {
             _query: &'a str,
         ) -> s6::api::BoxFuture<'a, Result<Vec<s6::SkillSearchResult>, ClientError>> {
             Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn skills<'a>(
+            &'a self,
+            _id: &'a str,
+        ) -> s6::api::BoxFuture<'a, Result<s6::skills::WorkspaceSkills, ClientError>> {
+            Box::pin(async { Ok(s6::skills::WorkspaceSkills::default()) })
+        }
+
+        fn skills_sh_search<'a>(
+            &'a self,
+            _id: &'a str,
+            _query: &'a str,
+            _limit: u32,
+        ) -> s6::api::BoxFuture<'a, Result<s6::skills::RegistrySkills, ClientError>> {
+            Box::pin(async { Ok(s6::skills::RegistrySkills::default()) })
+        }
+
+        fn skills_sh_popular<'a>(
+            &'a self,
+            _id: &'a str,
+            _limit: u32,
+            _offset: u32,
+        ) -> s6::api::BoxFuture<'a, Result<s6::skills::RegistrySkills, ClientError>> {
+            Box::pin(async { Ok(s6::skills::RegistrySkills::default()) })
+        }
+
+        fn skills_sh_preview<'a>(
+            &'a self,
+            _id: &'a str,
+            _owner: &'a str,
+            _repo: &'a str,
+            _path: &'a str,
+        ) -> s6::api::BoxFuture<'a, Result<String, ClientError>> {
+            Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
+        }
+
+        fn skills_sh_install<'a>(
+            &'a self,
+            _id: &'a str,
+            _owner: &'a str,
+            _repo: &'a str,
+            _skill_name: &'a str,
+        ) -> s6::api::BoxFuture<'a, Result<s6::skills::SkillInstallResult, ClientError>> {
+            Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
+        }
+
+        fn skills_sh_update<'a>(
+            &'a self,
+            _id: &'a str,
+            _skill_name: Option<&'a str>,
+        ) -> s6::api::BoxFuture<'a, Result<s6::skills::SkillUpdates, ClientError>> {
+            Box::pin(async { Ok(s6::skills::SkillUpdates::default()) })
+        }
+
+        fn skills_sh_remove<'a>(
+            &'a self,
+            _id: &'a str,
+            _skill_name: &'a str,
+        ) -> s6::api::BoxFuture<'a, Result<s6::skills::SkillInstallResult, ClientError>> {
+            Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
         }
     }
 

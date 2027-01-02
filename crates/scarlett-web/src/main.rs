@@ -40,6 +40,8 @@ mod rule_decisions;
 mod schedules;
 mod sessions;
 mod settings;
+pub(crate) use routes::Route;
+pub(crate) use shell::ErrorNotice;
 mod shell;
 mod stored_agents;
 mod ui;
