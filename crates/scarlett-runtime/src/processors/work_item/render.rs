@@ -233,3 +233,76 @@ pub fn render_work_item(input: &RenderInput<'_>) -> Result<String, Thrown> {
         .collect::<Vec<_>>()
         .join("\n\n"))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use serde_json::{Value, json};
+
+    use super::{RenderInput, render_work_item};
+    use crate::processors::js::Thrown;
+    use crate::processors::work_item::WorkItemRunBinding;
+
+    fn binding() -> WorkItemRunBinding {
+        WorkItemRunBinding {
+            id: "run-1".to_owned(),
+            org_id: "org-1".to_owned(),
+            work_item_id: "card-1".to_owned(),
+            session_id: "session-1".to_owned(),
+            thread_id: "thread-1".to_owned(),
+            factory_project_id: "project-1".to_owned(),
+            branch: "factory/card-1".to_owned(),
+            active: true,
+        }
+    }
+
+    fn render(item: &Value) -> Result<String, Thrown> {
+        render_work_item(&RenderInput {
+            item,
+            binding: &binding(),
+            boards: &HashMap::new(),
+            public_origin: None,
+            verdict_recorded_this_run: false,
+        })
+    }
+
+    fn valid_card() -> Value {
+        json!({
+            "id": "card-1",
+            "title": "Review this change",
+            "board": "work",
+            "stages": ["review"],
+            "metadata": {"authorTrusted": true},
+            "workItem": {
+                "sources": [{
+                    "sourceType": "pull-request",
+                    "provider": "github",
+                    "integrationId": "github",
+                    "externalId": "pull-request:github:9901:pull-request:12",
+                    "state": "open",
+                    "metadata": {"githubPullRequestNumber": 12}
+                }]
+            }
+        })
+    }
+
+    #[test]
+    fn malformed_cards_error_without_suppressing_an_independent_valid_card() {
+        for malformed in [json!("bad"), json!(42), json!(["bad"])] {
+            assert_eq!(render(&malformed), Err(Thrown));
+        }
+
+        let rendered = render(&valid_card()).expect("valid card renders independently");
+        assert!(rendered.contains("Work item: Review this change"));
+        assert!(rendered.contains("PR review (for the session that reviews it):"));
+        assert!(rendered.contains("Covers: GitHub pull request #12"));
+    }
+
+    #[test]
+    fn null_card_keeps_empty_review_behavior() {
+        let rendered = render(&Value::Null).expect("null remains accepted");
+        assert!(!rendered.contains("PR review (for the session that reviews it):"));
+        assert!(rendered.contains("Factory state:"));
+    }
+}

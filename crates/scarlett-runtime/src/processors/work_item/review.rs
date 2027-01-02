@@ -125,7 +125,7 @@ pub fn review_block(item: &Value, verdict_recorded_this_run: bool) -> Result<Str
             Some(fields) => {
                 fields.insert("source".into(), source);
             }
-            None => return Ok(String::new()),
+            None => return Err(Thrown),
         }
     }
     let Some(change) = reviewed_change_request(card.as_ref()) else {
