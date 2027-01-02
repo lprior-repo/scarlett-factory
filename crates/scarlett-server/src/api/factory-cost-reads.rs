@@ -1,5 +1,8 @@
+#[path = "factory-cost-reads/cursor.rs"]
 mod cursor;
+#[path = "factory-cost-reads/query.rs"]
 mod query;
+#[path = "factory-cost-reads/store.rs"]
 mod store;
 
 use axum::{
@@ -119,8 +122,8 @@ fn error(headers: &HeaderMap, status: StatusCode, code: &str, message: &str) -> 
     native_json(status, json!({"error": code, "message": message}), headers)
 }
 
-fn auth_error(headers: &HeaderMap, error: parity::ApiError) -> Response {
-    let status = error.status();
+fn auth_error(headers: &HeaderMap, cause: parity::ApiError) -> Response {
+    let status = cause.status();
     let (status, code, message) = match status {
         StatusCode::UNAUTHORIZED => (status, "unauthorized", "Authentication required."),
         StatusCode::FORBIDDEN => (status, "forbidden", "Access denied."),
@@ -168,7 +171,7 @@ async fn scope(
     request: &Request,
     id: &str,
 ) -> Result<(String, Uuid), Response> {
-    let headers = request.headers();
+    let headers = &request.headers().clone();
     let (_, scope) = parity::authorize_request(&storage.pool, request)
         .await
         .map_err(|cause| auth_error(headers, cause))?;
@@ -200,7 +203,7 @@ pub(super) async fn summary(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let headers = request.headers();
+    let headers = &request.headers().clone();
     if request.method() != Method::GET {
         return error(headers, StatusCode::METHOD_NOT_ALLOWED, "invalid_query", "GET required.");
     }
@@ -243,7 +246,7 @@ pub(super) async fn models(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let headers = request.headers();
+    let headers = &request.headers().clone();
     if request.method() != Method::GET {
         return error(headers, StatusCode::METHOD_NOT_ALLOWED, "invalid_query", "GET required.");
     }
@@ -328,7 +331,7 @@ pub(super) async fn runs(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let headers = request.headers();
+    let headers = &request.headers().clone();
     if request.method() != Method::GET {
         return error(headers, StatusCode::METHOD_NOT_ALLOWED, "invalid_query", "GET required.");
     }
@@ -480,7 +483,7 @@ mod tests {
         )
         .unwrap();
         let mut expected: Value = serde_json::from_str(include_str!(
-            "../../../../scarlett-native/fixtures/cost-runs.json"
+            "../../../scarlett-native/fixtures/cost-runs.json"
         ))
         .unwrap();
         expected["asOf"] = actual["asOf"].clone();

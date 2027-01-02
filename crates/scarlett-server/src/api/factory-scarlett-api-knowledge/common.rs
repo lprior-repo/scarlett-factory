@@ -5,7 +5,7 @@ use axum::{
 use jiff::Timestamp;
 use scarlett_runtime::knowledge::valid_offset_cursor;
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, postgres::PgRow};
+use sqlx::{PgPool, Row, postgres::PgRow};
 use std::collections::HashMap;
 use url::form_urlencoded;
 
@@ -23,11 +23,11 @@ pub(super) struct DbTimestamp(pub(super) Timestamp);
 
 impl sqlx::Type<sqlx::Postgres> for DbTimestamp {
     fn type_info() -> sqlx::postgres::PgTypeInfo {
-        sqlx::postgres::PgTypeInfo::TIMESTAMPTZ
+        sqlx::postgres::PgTypeInfo::with_name("TIMESTAMPTZ")
     }
 
     fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
-        *ty == sqlx::postgres::PgTypeInfo::TIMESTAMPTZ
+        *ty == sqlx::postgres::PgTypeInfo::with_name("TIMESTAMPTZ")
     }
 }
 
@@ -513,6 +513,13 @@ pub(super) fn note(row: &PgRow) -> DbResult<Note> {
         updated_at: required_date(row, "updated_at")?,
         json: note_json(row)?,
     })
+}
+
+pub(super) async fn instance_exists(pool: &PgPool, tenant: &Tenant) -> DbResult<bool> {
+    let row = sqlx::query("SELECT 1 FROM scarlett_knowledge_instances WHERE org_id=$1 AND project_id=$2 AND knowledge_key=$3")
+        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_optional(pool).await
+        .map_err(|cause| internal("Error resolving Knowledge instance", cause))?;
+    Ok(row.is_some())
 }
 
 pub(super) async fn page_by_id(pool: &PgPool, tenant: &Tenant, id: &str) -> DbResult<Option<Page>> {

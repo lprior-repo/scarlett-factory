@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sandbox_driver::{FileKind as DriverFileKind, Filesystem, Sandbox};
+use sandbox_driver::{FileKind as DriverFileKind, Filesystem, Sandbox, Services};
 
 use super::fabro_sandboxes::{
     FileEntry, ListeningPort, PortError, PreviewResult, SandboxHandle, SandboxStatus,

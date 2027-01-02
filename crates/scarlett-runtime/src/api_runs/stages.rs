@@ -162,6 +162,22 @@ pub async fn load(
     if expected != next_seq || bytes != log_bytes || stored.len() > 100_000 {
         return Err(invalid("run log bounds mismatch"));
     }
+    let projection = rebuild(checked, &graph, &stored, &times)?;
+    tx.commit().await?;
+    Ok(Some(Loaded {
+        graph_source,
+        graph_digest: crate::api_runs::blobs::BlobHash::of(&compiled).to_string(),
+        graph,
+        projection,
+    }))
+}
+
+fn rebuild(
+    checked: scarlett_flow::CheckedGraph,
+    graph: &scarlett_flow::graph::Graph,
+    stored: &[types::Record],
+    times: &[DateTime<Utc>],
+) -> Result<Projection, ApiRunError> {
     let decoded = stored
         .iter()
         .map(wire::decode)
@@ -184,14 +200,7 @@ pub async fn load(
         })
         .collect::<Result<Vec<_>, ApiRunError>>()?;
     let last_event_at = times.last().copied().unwrap_or_else(Utc::now);
-    let projection = project(&state, &graph, &timed, last_event_at);
-    tx.commit().await?;
-    Ok(Some(Loaded {
-        graph_source,
-        graph_digest: crate::api_runs::blobs::BlobHash::of(&compiled).to_string(),
-        graph,
-        projection,
-    }))
+    Ok(project(&state, graph, &timed, last_event_at))
 }
 
 pub struct TimedRecord<'a> {

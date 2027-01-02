@@ -161,8 +161,9 @@ where
             )
             .route(
                 "/runs/{id}/petri/logs/{log}/records",
-                get(list_records)
-                    .post(append_records.layer(DefaultBodyLimit::max(RECORD_BATCH_BODY_LIMIT))),
+                post(append_records)
+                    .layer(DefaultBodyLimit::max(RECORD_BATCH_BODY_LIMIT))
+                    .get(list_records),
             )
             .route(
                 "/runs/{id}/petri/blobs",
@@ -171,9 +172,9 @@ where
             .route("/runs/{id}/petri/blobs/{blobHash}", get(read_blob))
             .route(
                 "/runs/{id}/petri/platform-records",
-                get(list_platform_records).post(
-                    append_platform_record.layer(DefaultBodyLimit::max(RECORD_BATCH_BODY_LIMIT)),
-                ),
+                post(append_platform_record)
+                    .layer(DefaultBodyLimit::max(RECORD_BATCH_BODY_LIMIT))
+                    .get(list_platform_records),
             )
             .with_state(RecordLeaseStore::new(pool)),
     )
@@ -190,9 +191,9 @@ async fn open_run(
     finish(request_id, async {
         principal.require_worker_run(run_id)?;
         let Json(request) = payload.map_err(json_error)?;
-        let access = match (request.access, request.owner) {
-            (Access::Create, Some(owner)) => OpenAccess::Create(checked_owner(&owner)?),
-            (Access::Write, Some(owner)) => OpenAccess::Write(checked_owner(&owner)?),
+        let access = match (request.access, request.owner.as_ref()) {
+            (Access::Create, Some(owner)) => OpenAccess::Create(checked_owner(owner)?),
+            (Access::Write, Some(owner)) => OpenAccess::Write(checked_owner(owner)?),
             (Access::Read, _) => OpenAccess::Read,
             (Access::Create | Access::Write, None) => {
                 return Err(ApiError::bad_request(

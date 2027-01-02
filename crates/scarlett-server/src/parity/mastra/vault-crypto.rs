@@ -635,7 +635,8 @@ mod tests {
         assert!(opened.expires_at.is_some());
 
         let mut parts = ticket.split('.').map(str::to_owned).collect::<Vec<_>>();
-        parts[2].replace_range(..1, if parts[2].starts_with('A') { "B" } else { "A" });
+        let replacement = if parts[2].starts_with('A') { "B" } else { "A" };
+        parts[2].replace_range(..1, replacement);
         assert!(config.keys.open_ticket(&parts.join(".")).is_none());
         assert!(config.keys.open_ticket("not-a-ticket").is_none());
     }
@@ -674,10 +675,10 @@ mod tests {
             ("username".to_owned(), "octo".to_owned()),
             ("password".to_owned(), secret()),
         ]);
-        let secret = parse_field_values(&values, None, None).expect("secret");
-        assert_eq!(secret.fields, ["username", "password"]);
-        assert!(secret.header.is_none());
-        assert_eq!(secret.values["username"], "octo");
+        let parsed = parse_field_values(&values, None, None).expect("secret");
+        assert_eq!(parsed.fields, ["username", "password"]);
+        assert!(parsed.header.is_none());
+        assert_eq!(parsed.values["username"], "octo");
 
         let invalid = VaultValues::new(vec![("9bad".to_owned(), "x".to_owned())]);
         assert!(parse_field_values(&invalid, None, None).is_err());

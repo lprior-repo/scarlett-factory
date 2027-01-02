@@ -308,7 +308,7 @@ fn scrub_response(
 }
 
 fn scrub_text(text: &str, headers: &axum::http::HeaderMap) -> String {
-    use scarlett_router::scrub::{Policy, Redactor};
+    use scarlett_scrub::{Policy, Redactor};
     use std::sync::{Mutex, OnceLock};
     static REDACTOR: OnceLock<Mutex<Option<Redactor>>> = OnceLock::new();
     let cell = REDACTOR.get_or_init(|| Mutex::new(Redactor::from_env(Policy::Secrets).ok()));

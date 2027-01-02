@@ -339,7 +339,7 @@ where
     let projection = fb14_wire::StreamProjection::new(provider, model);
     let pending = std::collections::VecDeque::new();
     Box::pin(futures_util::stream::unfold(
-        (stream, projection, pending, false),
+        (Box::pin(stream), projection, pending, false),
         |(mut stream, mut projection, mut pending, mut done)| async move {
             loop {
                 if let Some(event) = pending.pop_front() {

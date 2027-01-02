@@ -1,6 +1,6 @@
 use super::{
     common::*,
-    reads::{labelled_page, page_by_id},
+    reads::labelled_page,
 };
 use axum::{http::StatusCode, response::Response};
 use serde_json::{Value, json};

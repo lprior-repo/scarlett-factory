@@ -537,6 +537,7 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     let workflow_id = workflow_id.to_owned();
     let workflow = workflow.clone();
     let run_id = run_id.to_owned();
+    let failure_headers = headers;
     let headers = headers.clone();
     let project_id = scope.project_key().to_owned();
     let task = spawn_detached(async move {
@@ -576,7 +577,7 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
             error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Error starting workflow run",
-                &headers,
+                failure_headers,
             )
         }
     }

@@ -57,11 +57,11 @@ impl AgentRun {
     pub(in super::super) async fn admit(
         pool: &PgPool,
         selections: Option<&Selections>,
-        scope: Option<&StoredScope>,
+        stored_scope: Option<&StoredScope>,
         id: &str,
         request: &Value,
         headers: &HeaderMap,
-        scope: Option<&super::parity::ProjectScope>,
+        project_scope: Option<&super::parity::ProjectScope>,
     ) -> Result<Self, Response> {
         if request
             .get("agentVersion")
@@ -88,11 +88,11 @@ impl AgentRun {
             whole_number(request, "maxConcurrency", 1..=i64::MAX as u64, headers)?;
         Ok(Self {
             id: id.to_owned(),
-            model: turn_model(pool, selections, scope, id, requested.as_deref(), headers).await?,
+            model: turn_model(pool, selections, stored_scope, id, requested.as_deref(), headers).await?,
             item_timeout_ms,
             max_retries,
             max_concurrency,
-            scope: scope.map(|scope| PersistedScope {
+            scope: project_scope.map(|scope| PersistedScope {
                 org_id: scope.org_id().to_owned(),
                 project_id: scope.project_id(),
             }),

@@ -51,7 +51,7 @@ impl Refusal {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Compiled {
     pub sql: String,
     pub reads_runs: bool,

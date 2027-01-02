@@ -1,4 +1,4 @@
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 
 use crate::request_view::RequestView;
 
@@ -44,16 +44,18 @@ pub fn local_operator<'a>(view: impl Into<RequestView<'a>>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::IpAddr;
+
     use axum::body::Body;
     use axum::extract::Request;
 
     fn request(peer: IpAddr, local: IpAddr) -> Request {
-        let mut request = Request::new(Body::empty());
-        request.extensions_mut().insert(ConnectionMetadata::new(
+        let mut built = Request::new(Body::empty());
+        built.extensions_mut().insert(ConnectionMetadata::new(
             SocketAddr::new(peer, 12345),
             SocketAddr::new(local, 4111),
         ));
-        request
+        built
     }
 
     #[test]

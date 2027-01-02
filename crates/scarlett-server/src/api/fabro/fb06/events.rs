@@ -6,8 +6,8 @@ use scarlett_runtime::api_runs::{
 use serde_json::json;
 
 use super::{Context, attach, json, redactor, run_id, runtime};
-use crate::api::parity::{ApiError, ApiPrincipal, PrincipalKind};
-use crate::parity::stream::{Encoding, fabro_page, follow_response};
+use crate::units::parity::stream::{Encoding, fabro_page, follow_response};
+use crate::units::parity::{ApiError, ApiPrincipal, PrincipalKind};
 
 pub(super) async fn list(
     request: &Request,

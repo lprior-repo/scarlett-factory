@@ -320,6 +320,7 @@ async fn fire_workflow(
     // The run id IS the claim id, so a reclaimed/retried claim resumes the same
     // durable workflow run instead of starting a duplicate (the global
     // (workflow_name, run_id) primary key makes a second insert fail loudly).
+    let project_key = schedule.project.to_string();
     let start = WorkflowRunStart {
         workflow_id: &target.workflow_id,
         run_id: &fire.claim_id,
@@ -327,6 +328,7 @@ async fn fire_workflow(
         initial_state: target.initial_state.clone(),
         request_context: target.request_context.clone(),
         resource_id: target.resource_id.as_deref(),
+        project_id: Some(project_key.as_str()),
         schedule_trigger: Some(serde_json::json!({
             "scheduleId": schedule.id,
             "scheduledFireAt": fire.scheduled_fire_at,

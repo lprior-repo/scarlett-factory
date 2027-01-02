@@ -194,12 +194,8 @@ fn dev_principal() -> AccessPrincipal {
     }
 }
 
-fn bearer_token(request: &Request) -> Option<&str> {
-    let value = request
-        .headers()
-        .get(header::AUTHORIZATION)?
-        .to_str()
-        .ok()?;
+fn bearer_token<B>(request: &Request<B>) -> Option<&str> {
+    let value = request.headers().get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
         return None;
@@ -230,9 +226,12 @@ impl CredentialResolver for ScarlettCredentials {
         &'a self,
         request: &'a AccessRequest,
     ) -> AccessFuture<'a, Result<AccessPrincipal, AuthError>> {
-        let token = bearer_token(request);
+        let token = bearer_token(request).map(str::to_owned);
         let unauthorized = request.headers().contains_key(header::AUTHORIZATION);
         let local = factory_request_gate::local_request(request);
+        let explicit = super::parity::principal::has_explicit_credential(request);
+        let operator = crate::connection_metadata::local_operator(request);
+        let input = super::parity::principal::ResolveInput::extract(request);
         let dev_token = self.dev_token.clone();
         let pool = self.pool.clone();
         Box::pin(async move {
@@ -240,8 +239,8 @@ impl CredentialResolver for ScarlettCredentials {
                 let Some(expected) = dev_token.as_deref() else {
                     return Err(AuthError::Invalid);
                 };
-                if !access::valid_dev_token_format(token)
-                    || !access::dev_token_matches(token, expected)
+                if !access::valid_dev_token_format(&token)
+                    || !access::dev_token_matches(&token, expected)
                 {
                     return Err(AuthError::Invalid);
                 }
@@ -250,15 +249,12 @@ impl CredentialResolver for ScarlettCredentials {
             if unauthorized {
                 return Err(AuthError::Invalid);
             }
-            if !super::parity::principal::has_explicit_credential(request)
-                && crate::connection_metadata::local_operator(request)
-                && local
-            {
+            if !explicit && operator && local {
                 return Ok(local_principal());
             }
-            match super::parity::principal::ApiPrincipal::resolve(
+            match super::parity::principal::ApiPrincipal::resolve_input(
                 &pool,
-                request,
+                input,
                 jiff::Timestamp::now(),
             )
             .await
@@ -347,7 +343,7 @@ pub(crate) mod artifacts;
 pub(crate) mod configuration;
 pub(crate) mod control;
 #[path = "control-presenter.rs"]
-mod control_presenter;
+pub(crate) mod control_presenter;
 pub(crate) mod fb02;
 pub(crate) mod fb04;
 pub(crate) mod fb05;

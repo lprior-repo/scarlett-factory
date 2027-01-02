@@ -732,7 +732,7 @@ impl Effects {
             }
             Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::CredentialUnavailable(message))) => {
                 return match attempt.refuse_before_provider(
-                    pool, SystemClock::now_ms(), FailureCode::RunCredentialsUnavailable, message,
+                    pool, SystemClock::now_ms(), FailureCode::RunCredentialsUnavailable, &message,
                 ).await {
                     Ok(()) => Ok(PendingStartDisposition::Settled),
                     Err(error) => settlement_failure(attempt.record, error),

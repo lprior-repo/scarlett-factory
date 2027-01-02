@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use super::events::query;
 use super::{Context, database, internal, json, redactor, run_id, runtime};
-use crate::api::parity::ApiError;
+use crate::units::parity::ApiError;
 
 const DEFAULT_LIMIT: usize = 64 * 1024;
 const MAX_LIMIT: usize = 1024 * 1024;

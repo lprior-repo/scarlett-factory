@@ -522,20 +522,15 @@ pub(super) async fn handle_stream(
     if run.run_id.is_empty() {
         return invalid_query("runId", "Run ID must not be empty", headers);
     }
+    let Some(project_id) = run.project_id else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Select a project with X-Scarlett-Project.",
+            headers,
+        );
+    };
     {
-        match run_status(
-            run.pool,
-            run.workflow_id,
-            run.run_id,
-            run.project_id.ok_or_else(|| {
-                error(
-                    StatusCode::BAD_REQUEST,
-                    "Select a project with X-Scarlett-Project.",
-                    headers,
-                )
-            })?,
-        )
-        .await
+        match run_status(run.pool, run.workflow_id, run.run_id, project_id).await
         {
             Ok(Some(status)) if final_stream_status(&status) => {
                 return finished_stream(run.run_id, &status, headers);

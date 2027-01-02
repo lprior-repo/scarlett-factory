@@ -369,11 +369,11 @@ async fn stored_workflows_are_isolated_by_org_and_project() -> TestResult {
     use crate::units::parity::mastra::stored_scope::StoredScope;
 
     let fx = fixture().await?;
-    let project = |id: &str| uuid::Uuid::parse_str(id).expect("valid project id");
+    let project_id = |id: &str| uuid::Uuid::parse_str(id).expect("valid project id");
     let router_for_scope = |org: &str, project: &str| {
         integration_router(&fx, &[]).layer(axum::Extension(StoredScope::new(
             org,
-            project(project),
+            project_id(project),
             "local",
         )))
     };

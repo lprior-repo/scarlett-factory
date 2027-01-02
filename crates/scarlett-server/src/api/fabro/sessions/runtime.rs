@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -86,7 +87,7 @@ impl Drop for TurnLease {
             let active = self.active.clone();
             let turn_id = self.turn_id.clone();
             handle.spawn(async move {
-                release_turn(&active, &turn_id).await;
+                release_turn_owned(active, turn_id).await;
             });
         }
     }
@@ -100,6 +101,10 @@ impl TurnLease {
     pub async fn release(self) {
         release_turn(&self.active, &self.turn_id).await;
     }
+}
+
+async fn release_turn_owned(active: ActiveSlot, turn_id: Ulid) {
+    release_turn(&active, &turn_id).await;
 }
 
 async fn release_turn(active: &ActiveSlot, turn_id: &Ulid) {
@@ -252,14 +257,15 @@ impl TurnRuntimes {
     }
 
     pub async fn finish(&self, scope: &Scope, session_id: &Ulid, turn_id: &Ulid) {
-        let mut cancellations = self.cancellations();
-        if cancellations
-            .get(&Self::key(scope, session_id))
-            .is_some_and(|registered| registered.turn_id == *turn_id)
         {
-            cancellations.remove(&Self::key(scope, session_id));
+            let mut cancellations = self.cancellations();
+            if cancellations
+                .get(&Self::key(scope, session_id))
+                .is_some_and(|registered| registered.turn_id == *turn_id)
+            {
+                cancellations.remove(&Self::key(scope, session_id));
+            }
         }
-        drop(cancellations);
         let active = self
             .entries
             .lock()

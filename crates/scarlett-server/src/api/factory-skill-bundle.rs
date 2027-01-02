@@ -188,6 +188,10 @@ fn registry_failure(error: UpstreamError, timeout: Duration) -> (StatusCode, Str
                 String::from_utf16_lossy(&message)
             ),
         ),
+        UpstreamError::Missing => (
+            StatusCode::NOT_FOUND,
+            "Skills API resource not found".to_string(),
+        ),
     }
 }
 

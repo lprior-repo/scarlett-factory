@@ -24,7 +24,11 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-async fn authorize(request: &Request, state: &AppState, id: &str) -> Result<Ulid, Response> {
+async fn authorize(
+    request: crate::request_view::RequestView<'_>,
+    state: &AppState,
+    id: &str,
+) -> Result<Ulid, Response> {
     let run_id = id
         .parse()
         .map_err(|_| ApiError::bad_request("Invalid run ID."))
@@ -39,10 +43,10 @@ async fn authorize(request: &Request, state: &AppState, id: &str) -> Result<Ulid
 
 async fn status(
     State(state): State<AppState>,
-    request: Request,
     Path(id): Path<String>,
+    request: Request,
 ) -> Response {
-    match authorize(&request, &state, &id).await {
+    match authorize(crate::request_view::RequestView::from(&request), &state, &id).await {
         Ok(run_id) => {
             Json(json!({ "run_id": run_id, "current_pair": null, "targets": [] })).into_response()
         }
@@ -52,21 +56,25 @@ async fn status(
 
 async fn unsupported_pair(
     State(state): State<AppState>,
-    request: Request,
     Path((id, _pair_id)): Path<(String, String)>,
+    request: Request,
 ) -> Response {
-    unsupported_inner(&state, &request, &id).await
+    unsupported_inner(&state, crate::request_view::RequestView::from(&request), &id).await
 }
 
 async fn unsupported(
     State(state): State<AppState>,
-    request: Request,
     Path(id): Path<String>,
+    request: Request,
 ) -> Response {
-    unsupported_inner(&state, &request, &id).await
+    unsupported_inner(&state, crate::request_view::RequestView::from(&request), &id).await
 }
 
-async fn unsupported_inner(state: &AppState, request: &Request, id: &str) -> Response {
+async fn unsupported_inner(
+    state: &AppState,
+    request: crate::request_view::RequestView<'_>,
+    id: &str,
+) -> Response {
     match authorize(request, state, id).await {
         Ok(_) => ApiError::with_code(
             axum::http::StatusCode::NOT_IMPLEMENTED,

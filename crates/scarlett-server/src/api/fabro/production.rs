@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::Request;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -14,7 +13,7 @@ use super::models::{Caller, CredentialStore};
 use super::router as session_router;
 use super::sessions::{
     AccessControl, AccessKind, ApiError, ModelDirectory, PgSessionStore, RunDirectory, Scope,
-    SessionService, StoreError, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest,
+    SessionService, SessionStore, StoreError, TurnEngine, TurnEventSink, TurnFailure, TurnOutcome, TurnRequest,
     TurnRunFuture, TurnRuntimes, Ulid,
 };
 use crate::units::factory_scarlett_api_agent_controller::{
@@ -23,7 +22,7 @@ use crate::units::factory_scarlett_api_agent_controller::{
 use crate::units::parity::principal::ApiPrincipal;
 use crate::units::{ProjectReads, SandboxEnvKey, factory_catalog_custom_reads, factory_projects};
 
-pub(super) fn router(
+pub(crate) fn router(
     projects: ProjectReads,
     registry: Arc<Registry>,
     runtime: Arc<ControllerTurnRuntime>,
@@ -59,7 +58,7 @@ pub(super) fn router(
         store: store.clone(),
         runs: Arc::new(SqlRuns { pool: pool.clone() }),
         models,
-        runtimes: Arc::new(TurnRuntimes::new()),
+        runtimes: TurnRuntimes::new(),
         engine: Arc::new(ControllerTurnEngine {
             registry,
             runtime,
@@ -75,15 +74,23 @@ struct SqlAccess {
 
 #[async_trait::async_trait]
 impl AccessControl for SqlAccess {
-    async fn authorize(&self, request: &Request, kind: AccessKind) -> Result<Scope, ApiError> {
-        let principal = match request.extensions().get::<ApiPrincipal>() {
+    async fn authorize(
+        &self,
+        request: crate::request_view::RequestView<'_>,
+        kind: AccessKind,
+    ) -> Result<Scope, ApiError> {
+        let principal = match request.extensions.get::<ApiPrincipal>() {
             Some(principal) => principal.clone(),
-            None => ApiPrincipal::resolve(&self.pool, request, jiff::Timestamp::now())
-                .await
-                .map_err(principal_error)?,
+            None => {
+                let input =
+                    crate::units::parity::principal::ResolveInput::extract_view(request);
+                ApiPrincipal::resolve_input(&self.pool, input, jiff::Timestamp::now())
+                    .await
+                    .map_err(principal_error)?
+            }
         };
         let project = request
-            .headers()
+            .headers
             .get("x-scarlett-project")
             .and_then(|value| value.to_str().ok())
             .map(str::trim)
@@ -166,7 +173,14 @@ struct SqlCatalog {
 #[async_trait::async_trait]
 impl ModelDirectory for SqlCatalog {
     async fn resolve(&self, scope: &Scope) -> Result<(ModelCatalog, HashSet<String>), ApiError> {
+        let Ok(project_uuid) = uuid::Uuid::parse_str(&scope.project_id) else {
+            return Err(ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Session scope project id is not a uuid",
+            ));
+        };
         let caller = Caller {
+            scope: crate::units::parity::ProjectScope::new(scope.org_id.to_string(), project_uuid),
             org_id: scope.org_id.to_string(),
             user_id: scope.user_id.to_string(),
             project_id: scope.project_id.to_string(),

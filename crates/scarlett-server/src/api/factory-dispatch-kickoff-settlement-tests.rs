@@ -461,7 +461,7 @@ async fn kickoff_history_has_one_start_and_end_after_replay() -> TestResult {
         (RunOutcome::Error, "error"),
         (RunOutcome::Interrupted, "aborted"),
     ] {
-        let fixture = Fixture::start().await?;
+        let mut fixture = Fixture::start().await?;
         fixture.stage(bare_end(outcome)).await?;
         sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT reject_history CHECK(action <> 'factory.run.ended')")
             .execute(&fixture.pool)
@@ -522,7 +522,7 @@ async fn kickoff_history_has_one_start_and_end_after_replay() -> TestResult {
 
 #[tokio::test]
 async fn kickoff_settlement_releases_its_claim_lock_if_the_audit_table_is_blocked() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.stage(bare_end(RunOutcome::Complete)).await?;
     let owner = OWNER;
     let mut blocker = fixture.pool.begin().await?;
@@ -680,7 +680,7 @@ async fn kickoff_settlement_leaves_unknown_older_end_untouched() -> TestResult {
 
 #[tokio::test]
 async fn kickoff_settlement_does_not_relaunch_an_open_attempt_with_unknown_outcome() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     sqlx::query("UPDATE factory_pending_starts SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id=$1::uuid")
         .bind(ID).execute(&fixture.pool).await?;
     let now = chrono::Utc::now().timestamp_millis();
@@ -893,7 +893,7 @@ async fn card_stage(pool: &PgPool) -> Result<Value, sqlx::Error> {
 
 #[tokio::test]
 async fn closed_run_needs_a_committed_phase_move_to_replay_after_revocation() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.stage(bare_end(RunOutcome::Complete)).await?;
     assert_eq!(
         fixture.recover(OWNER).await?,
@@ -1219,7 +1219,7 @@ async fn kickoff_settlement_leaves_matching_ownerless_completion_unchanged() -> 
 
 #[tokio::test]
 async fn kickoff_settlement_keeps_receipt_if_the_caller_rolls_back_the_transaction() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.stage(bare_end(RunOutcome::Complete)).await?;
     let owner = OWNER;
     let (tx, disposition) = fixture
@@ -1295,7 +1295,7 @@ async fn kickoff_settlement_publishes_terminal_failure_using_the_recovered_run_a
 
 #[tokio::test]
 async fn kickoff_settlement_terminalizes_consumed_manual_consent_with_receipt() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.stage(bare_end(RunOutcome::Error)).await?;
     seed_consumed_manual_consent(&fixture).await?;
 
@@ -1327,7 +1327,7 @@ async fn kickoff_settlement_terminalizes_consumed_manual_consent_with_receipt() 
 
 #[tokio::test]
 async fn kickoff_settlement_terminalizes_consumed_manual_consent_without_receipt() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     sqlx::query("UPDATE factory_open_runs SET end_reason='error', ended_at=$2 WHERE kickoff_id=$1")
         .bind(FIRST)
         .bind(ENDED)
@@ -1347,7 +1347,7 @@ async fn kickoff_settlement_terminalizes_consumed_manual_consent_without_receipt
 
 #[tokio::test]
 async fn kickoff_settlement_retries_statement_timeout_inside_the_owned_claim() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     sqlx::raw_sql(
         "CREATE SEQUENCE scarlett.receipt_write_attempt;
          CREATE FUNCTION scarlett.slow_once() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1388,7 +1388,7 @@ async fn kickoff_settlement_retries_statement_timeout_inside_the_owned_claim() -
 #[tokio::test]
 async fn kickoff_settlement_audits_run_end_for_matching_native_owner_without_receipt() -> TestResult
 {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     sqlx::query(
         "UPDATE factory_open_runs SET end_reason='complete', ended_at=$2 WHERE kickoff_id=$1",
     )
@@ -1427,7 +1427,7 @@ async fn kickoff_settlement_audits_run_end_for_matching_native_owner_without_rec
 #[tokio::test]
 async fn kickoff_settlement_rejects_run_end_from_a_different_native_owner_generation() -> TestResult
 {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     let different_generation_owner = owner_token(1, 2);
     sqlx::query(
         "UPDATE factory_open_runs
@@ -1453,7 +1453,7 @@ async fn kickoff_settlement_rejects_run_end_from_a_different_native_owner_genera
 
 #[tokio::test]
 async fn kickoff_settlement_retries_lock_timeout_inside_the_owned_claim() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     sqlx::raw_sql(
         "CREATE SEQUENCE scarlett.receipt_write_attempt;
          CREATE FUNCTION scarlett.lock_once() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1498,7 +1498,7 @@ async fn kickoff_settlement_retries_lock_timeout_inside_the_owned_claim() -> Tes
 
 #[tokio::test]
 async fn kickoff_settlement_classifies_transient_database_failures_for_retry() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     let mut blocker = fixture.pool.acquire().await?;
     sqlx::query("BEGIN").execute(&mut *blocker).await?;
     sqlx::query("LOCK TABLE scarlett.kickoff_completion IN ACCESS EXCLUSIVE MODE")
@@ -1536,7 +1536,7 @@ async fn kickoff_settlement_classifies_transient_database_failures_for_retry() -
 
 #[tokio::test]
 async fn kickoff_settlement_cascades_staged_telemetry_when_receipt_is_deleted() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     let meter = super::super::TurnMeter::default();
     let end = super::super::metered_end(&meter, RunOutcome::Complete);
     fixture.stage(end).await?;
@@ -1746,7 +1746,7 @@ async fn stop_before_open_retires_the_marked_binding() -> TestResult {
 
 #[tokio::test]
 async fn stop_during_setup_does_not_blame_the_environment() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture
         .attempt(OWNER)
         .stop_before_provider(&fixture.pool, ENDED, "work1")
@@ -1898,7 +1898,7 @@ async fn nonretryable_setup_failure_closes_open_run_exactly_once() -> TestResult
 
 #[tokio::test]
 async fn kickoff_settlement_never_retries_a_run_that_spent_its_allowance() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     let mut meter = TurnMeter::default();
     meter.failure = Some(FailureClass::ModelCapability);
     meter.allowance_spent = true;
@@ -1998,7 +1998,7 @@ async fn paused_dispatcher_settles_a_deferred_run_and_starts_nothing() -> TestRe
         }
     }
 
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.stage(bare_end(RunOutcome::Complete)).await?;
     let pool = &fixture.pool;
     for sql in [
@@ -2134,7 +2134,7 @@ async fn publication_events(fixture: &Fixture) -> Result<Vec<Value>, sqlx::Error
 
 #[tokio::test]
 async fn publication_recovery_without_a_seal_settles_the_interrupted_attempt() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     assert_eq!(fixture.recover_with(OWNER, published).await?, Recovery::Settled);
     assert_eq!(fixture.pending().await?, ("failed".into(), 1, None));
     let (run, ends, receipt) = fixture.stored().await?;
@@ -2151,7 +2151,7 @@ async fn publication_recovery_without_a_seal_settles_the_interrupted_attempt() -
 
 #[tokio::test]
 async fn publication_recovery_replays_an_accepted_push_exactly_once() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     fixture.stage(bare_end(RunOutcome::Error)).await?;
     assert_eq!(
@@ -2187,7 +2187,7 @@ async fn publication_recovery_replays_an_accepted_push_exactly_once() -> TestRes
 
 #[tokio::test]
 async fn protected_publication_recovery_acknowledges_the_sealed_effect() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     let effect_id = "a".repeat(64);
     let parent = "3333333333333333333333333333333333333333";
     sqlx::query(
@@ -2261,7 +2261,7 @@ async fn protected_publication_recovery_acknowledges_the_sealed_effect() -> Test
 
 #[tokio::test]
 async fn unconfirmed_provider_recovers_a_sealed_publication() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     fixture.stage(bare_end(RunOutcome::Error)).await?;
     assert_eq!(
@@ -2286,7 +2286,7 @@ async fn unconfirmed_provider_recovers_a_sealed_publication() -> TestResult {
 
 #[tokio::test]
 async fn publication_recovery_defers_an_unreachable_remote_without_settling() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     fixture.stage(bare_end(RunOutcome::Complete)).await?;
     assert!(matches!(
@@ -2311,12 +2311,11 @@ async fn publication_recovery_defers_an_unreachable_remote_without_settling() ->
 
 #[tokio::test]
 async fn publication_probe_runs_outside_the_claim_transaction() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     let started = std::time::Instant::now();
-    let recovery = fixture
-        .attempt(OWNER)
-        .resume_with(&fixture.pool, RESUMED, false, slow_published, published);
+    let attempt = fixture.attempt(OWNER);
+    let recovery = attempt.resume_with(&fixture.pool, RESUMED, false, slow_published, published);
     tokio::pin!(recovery);
     tokio::select! {
         _ = &mut recovery => panic!("recovery finished before the slow probe started"),
@@ -2339,13 +2338,12 @@ async fn publication_probe_runs_outside_the_claim_transaction() -> TestResult {
 
 #[tokio::test]
 async fn publication_recovery_revalidates_a_receipt_changed_during_the_probe() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     fixture.stage(bare_end(RunOutcome::Error)).await?;
     let snapshot = fixture.stored().await?;
-    let recovery = fixture
-        .attempt(OWNER)
-        .resume_with(&fixture.pool, RESUMED, false, changing_published, published);
+    let attempt = fixture.attempt(OWNER);
+    let recovery = attempt.resume_with(&fixture.pool, RESUMED, false, changing_published, published);
     tokio::pin!(recovery);
     tokio::select! {
         _ = &mut recovery => panic!("recovery finished before the probe started"),
@@ -2484,7 +2482,7 @@ async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestRe
 
 #[tokio::test]
 async fn publication_recovery_finishes_a_target_absent_publication() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     fixture.stage(bare_end(RunOutcome::Error)).await?;
     assert_eq!(
@@ -2503,7 +2501,7 @@ async fn publication_recovery_finishes_a_target_absent_publication() -> TestResu
 
 #[tokio::test]
 async fn publication_recovery_refuses_a_conflicting_target() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     fixture.stage(bare_end(RunOutcome::Error)).await?;
     let snapshot = fixture.stored().await?;
@@ -2518,7 +2516,7 @@ async fn publication_recovery_refuses_a_conflicting_target() -> TestResult {
 
 #[tokio::test]
 async fn publication_recovery_refuses_a_conflict_reported_before_the_finish() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     fixture.stage(bare_end(RunOutcome::Error)).await?;
     let snapshot = fixture.stored().await?;
@@ -2533,7 +2531,7 @@ async fn publication_recovery_refuses_a_conflict_reported_before_the_finish() ->
 
 #[tokio::test]
 async fn publication_recovery_defers_an_unreachable_finish() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     fixture.stage(bare_end(RunOutcome::Error)).await?;
     let snapshot = fixture.stored().await?;
@@ -2549,13 +2547,12 @@ async fn publication_recovery_defers_an_unreachable_finish() -> TestResult {
 
 #[tokio::test]
 async fn publication_recovery_revalidates_a_receipt_changed_during_the_finish() -> TestResult {
-    let fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     fixture.stage(bare_end(RunOutcome::Error)).await?;
     let snapshot = fixture.stored().await?;
-    let recovery = fixture
-        .attempt(OWNER)
-        .resume_with(&fixture.pool, RESUMED, false, finish, changing_finished);
+    let attempt = fixture.attempt(OWNER);
+    let recovery = attempt.resume_with(&fixture.pool, RESUMED, false, finish, changing_finished);
     tokio::pin!(recovery);
     tokio::select! {
         _ = &mut recovery => panic!("recovery finished before the finish started"),

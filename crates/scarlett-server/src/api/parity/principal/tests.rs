@@ -19,13 +19,13 @@ fn request(headers: &[(&str, &str)], host: &str, origin: Option<&str>) -> Reques
 fn bearer_and_session_tokens_are_parsed_without_retaining_them() {
     let authorization = format!("Bearer {}", "test-token");
     let bearer = request(&[("authorization", &authorization)], "localhost", None);
-    assert_eq!(bearer_token(&bearer), Some("test-token"));
+    assert_eq!(bearer_token(&bearer.headers()), Some("test-token"));
     let session = request(
         &[("cookie", "other=x; scarlett_session=session-token")],
         "localhost",
         None,
     );
-    assert_eq!(session_token(&session), Some("session-token"));
+    assert_eq!(session_token(&session.headers()), Some("session-token"));
     assert_eq!(hash_token("test-token").len(), 32);
     assert!(tokens_equal("test-token", "test-token"));
     assert!(!tokens_equal("test-token", "other-token"));
@@ -39,7 +39,7 @@ fn malformed_or_wrong_kind_credentials_are_not_local_fallbacks() {
             "localhost:4111",
             Some("http://localhost:4111"),
         );
-        assert!(bearer_token(&request).is_none(), "{authorization}");
+        assert!(bearer_token(&request.headers()).is_none(), "{authorization}");
         assert!(ResolveInput::extract(&request).malformed_credential);
     }
     let unrelated_cookie = request(

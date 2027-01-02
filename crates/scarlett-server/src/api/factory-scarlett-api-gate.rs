@@ -30,9 +30,10 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
     if !is_api_path(request.uri().path()) || request.uri().path() == "/api/mcp/server-card" {
         return next.run(request).await;
     }
-    request.extensions_mut().insert(super::parity::DecodedPath::new(
+    let decoded = super::parity::DecodedPath::new(
         super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path()),
-    ));
+    );
+    request.extensions_mut().insert(decoded);
     let request_id = RequestId::new();
     request.extensions_mut().insert(request_id);
     let is_head = request.method() == Method::HEAD;
@@ -156,57 +157,66 @@ fn request_pool(request: &Request) -> Result<PgPool, ApiError> {
         .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Project lookup failed"))
 }
 
-pub(crate) fn authenticate_with_pool<'a>(
-    request: &'a mut Request,
+pub(crate) async fn authenticate_with_pool(
+    request: &mut Request,
     pool: &PgPool,
     method: &Method,
     path: &str,
     public: bool,
     host_global: bool,
-
-) -> impl Future<Output = Result<(), ApiError>> + Send + 'a {
-    let pool = pool.clone();
+) -> Result<(), ApiError> {
     let method = method.clone();
     let path = path.to_owned();
-    async move {
-        if mcp_path(&path) {
-            let configured = super::builtin_mcp::configured(request);
-            let principal = if operator_transport_path(&path) {
-                match super::builtin_mcp::operator_principal(request, &pool).await? {
+    let headers = request.headers().clone();
+    let view = crate::request_view::RequestView::from(&*request);
+    let input = super::parity::principal::ResolveInput::extract_view(view);
+    let configured = super::builtin_mcp::configured(view);
+    let operator_server = request
+        .extensions()
+        .get::<std::sync::Arc<super::builtin_mcp::Server>>()
+        .cloned();
+    let terminal_websocket = super::fabro::terminal::registered(&method, &path)
+        && !super::fabro::terminal::preflight(request);
+    let now = Timestamp::now();
+    if mcp_path(&path) {
+        let principal = if operator_transport_path(&path) {
+            match operator_server.map(|server| {
+                super::builtin_mcp::operator_principal(headers, server, pool)
+            }) {
+                Some(future) => match future.await? {
                     Some(principal) => principal,
-                    None => resolve_mcp_principal(&pool, request, !configured).await?,
-                }
-            } else {
-                resolve_mcp_principal(&pool, request, false).await?
-            };
-            principal.confine_worker_dispatch(&method, &path)?;
-            request.extensions_mut().insert(principal);
-            return Ok(());
-        }
-        if !public && !host_global {
-            let (principal, scope) = if super::fabro::terminal::registered(&method, &path)
-                && !super::fabro::terminal::preflight(request)
-            {
-                super::parity::authorize_websocket_request(&pool, request).await?
-            } else {
-                super::parity::authorize_request(&pool, request).await?
-            };
-            request
-                .extensions_mut()
-                .insert(super::parity::mastra::stored_scope::StoredScope::new(
-                    scope.org_id(),
-                    scope.project_id(),
-                    principal.user_id(),
-                ));
-            request.extensions_mut().insert(scope);
-            request.extensions_mut().insert(principal);
-            return Ok(());
-        }
-        let principal = ApiPrincipal::resolve(&pool, request, Timestamp::now()).await?;
+                    None => resolve_mcp_principal(pool, input, !configured).await?,
+                },
+                None => resolve_mcp_principal(pool, input, !configured).await?,
+            }
+        } else {
+            resolve_mcp_principal(pool, input, false).await?
+        };
         principal.confine_worker_dispatch(&method, &path)?;
         request.extensions_mut().insert(principal);
-        Ok(())
+        return Ok(());
     }
+    if !public && !host_global {
+        let (principal, scope) = if terminal_websocket {
+            super::parity::authorize_websocket_with(pool, input, now, method.clone(), path.clone(), headers).await?
+        } else {
+            super::parity::authorize_with(pool, input, now, method.clone(), path.clone(), headers).await?
+        };
+        request
+            .extensions_mut()
+            .insert(super::parity::mastra::stored_scope::StoredScope::new(
+                scope.org_id(),
+                scope.project_id(),
+                principal.user_id(),
+            ));
+        request.extensions_mut().insert(scope);
+        request.extensions_mut().insert(principal);
+        return Ok(());
+    }
+    let principal = ApiPrincipal::resolve_input(pool, input, now).await?;
+    principal.confine_worker_dispatch(&method, &path)?;
+    request.extensions_mut().insert(principal);
+    Ok(())
 }
 
 fn has_explicit_credential(request: &Request) -> bool {
@@ -225,12 +235,12 @@ fn operator_transport_path(path: &str) -> bool {
 
 async fn resolve_mcp_principal(
     pool: &PgPool,
-    request: &Request,
+    input: super::parity::principal::ResolveInput,
     allow_loopback: bool,
 ) -> Result<ApiPrincipal, ApiError> {
     use super::parity::principal::PrincipalKind;
 
-    let principal = ApiPrincipal::resolve(pool, request, Timestamp::now()).await?;
+    let principal = ApiPrincipal::resolve_input(pool, input, Timestamp::now()).await?;
     let allowed = match principal.kind() {
         PrincipalKind::Session { .. }
         | PrincipalKind::Token { .. }

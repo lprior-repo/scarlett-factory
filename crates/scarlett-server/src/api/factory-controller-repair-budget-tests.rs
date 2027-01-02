@@ -107,7 +107,7 @@ async fn exercise(root: &Path) -> RoleTestResult {
     let mut tools = AuthorizedTools { provider:&guarded, tools:TurnTools {
         interactive:interactive::InteractiveTools::new(None, None, false),
         policies:tool_permissions::Scoped { pool:pool.clone(), hub:Arc::new(ApprovalHub::default()), thread:THREAD.into(), resource:PROJECT.into(), session:None, origin:tool_permissions::Origin::Dispatched },
-        cancel:Arc::clone(&cancel), sandbox:Some(sandbox), outcome:None, repository:Some(repository), review:None,
+        cancel:Arc::clone(&cancel), sandbox:Some(sandbox), outcome:None, repository:Some(repository), review:None, read_tools:None,
     }};
     let check = json!({"package":PACKAGE});
     let provider = FixtureProvider::new(vec![

@@ -139,7 +139,17 @@ async fn handle(
             .fetch_optional(&storage.pool)
             .await
         {
-            Ok(Some(scope)) => Some(scope),
+            Ok(Some((project_id, side, repository))) => {
+                let Ok(project_uuid) = uuid::Uuid::parse_str(&project_id) else {
+                    tracing::error!("skill session project id is not a uuid");
+                    return internal();
+                };
+                Some((
+                    super::parity::ProjectScope::new(auth.org_id.clone(), project_uuid),
+                    side,
+                    repository,
+                ))
+            }
             Ok(None) => {
                 return denied(
                     StatusCode::FORBIDDEN,
@@ -153,8 +163,11 @@ async fn handle(
             }
         }
     };
-    let thread = match registry
-        .active_thread(storage, session_id, scope.as_ref())
+    let thread = match registry.active_thread(
+        storage,
+        session_id,
+        scope.as_ref().map(|(scope, _, _)| scope),
+    )
         .await
     {
         Ok(Some(thread)) => thread,
@@ -179,9 +192,10 @@ async fn handle(
         )
     };
     if super::factory_boards::REVIEW_ONLY_SKILLS.contains(&name) {
-        let Some((project, side, _)) = &scope else {
+        let Some((scope, side, _)) = &scope else {
             return missing();
         };
+        let project = scope.project_id().to_string();
         let allowed = sqlx::query_scalar::<_, bool>(
             "SELECT (count(*)=0 AND $5) OR
                 (count(*) FILTER (WHERE status='active')=1 AND
@@ -189,7 +203,7 @@ async fn handle(
              FROM factory_run_bindings WHERE org_id=$1 AND factory_project_id=$2 AND session_id=$3",
         )
         .bind(&auth.org_id)
-        .bind(project)
+        .bind(&project)
         .bind(session_id)
         .bind(&thread)
         .bind(side)
@@ -203,7 +217,10 @@ async fn handle(
         storage,
         &auth,
         session_id,
-        scope.as_ref().map(|s| s.0.as_str()),
+        scope
+            .as_ref()
+            .map(|(scope, _, _)| scope.project_id().to_string())
+            .as_deref(),
         name,
         &parts.headers,
     )
@@ -228,8 +245,9 @@ async fn handle(
     if let Some(runtime) = runtime {
         use scarlett_runtime::run_start::checkout::{BUILD_SKILL, check_build_repository};
         if name == BUILD_SKILL {
-            if let Some((project, false, repository)) = &scope {
-                return match check_build_repository(&auth.org_id, project, Some(repository)).await {
+            if let Some((scope, false, repository)) = &scope {
+                let project = scope.project_id().to_string();
+                return match check_build_repository(&auth.org_id, &project, Some(repository)).await {
                     Err(reason) => {
                         denied(StatusCode::CONFLICT, "repository_setup_required", &reason)
                     }

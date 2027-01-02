@@ -8,27 +8,25 @@ use sqlx::{PgPool, Row};
 
 use super::Original;
 use crate::units::ProjectReads;
-use common::{Tenant, error, instance_exists, list_instances, query_params};
+use common::{DbResult, Tenant, error, instance_exists, internal, list_instances, query_params};
 use events::events;
 use item_links::item_links;
 use queries::{activity, search, sequence};
 use reads::{graph, link_counts, page_links, page_view, resolve_page, tree};
 
+#[path = "factory-scarlett-api-knowledge/common.rs"]
 mod common;
+#[path = "factory-scarlett-api-knowledge/events.rs"]
 mod events;
+#[path = "factory-scarlett-api-knowledge/item_links.rs"]
 mod item_links;
+#[path = "factory-scarlett-api-knowledge/queries.rs"]
 mod queries;
+#[path = "factory-scarlett-api-knowledge/reads.rs"]
 mod reads;
 
 fn decode_path(value: &str) -> Option<String> {
     crate::factory_spa::percent_decode(value).map(|value| value.into_owned())
-}
-
-async fn instance_exists(pool: &PgPool, tenant: &Tenant) -> DbResult<bool> {
-    let row=sqlx::query("SELECT 1 FROM scarlett_knowledge_instances WHERE org_id=$1 AND project_id=$2 AND knowledge_key=$3")
-        .bind(&tenant.org).bind(&tenant.project).bind(&tenant.key).fetch_optional(pool).await
-        .map_err(|cause|internal("Error resolving Knowledge instance",cause))?;
-    Ok(row.is_some())
 }
 
 pub(crate) async fn handle(

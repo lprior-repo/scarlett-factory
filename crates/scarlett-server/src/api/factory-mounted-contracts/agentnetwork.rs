@@ -281,15 +281,19 @@ async fn seed_network_root(pool: &sqlx::PgPool, agents: Value) -> TestResult {
         .await
         .map_err(std::io::Error::other)?;
     crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(pool).await?;
-    sqlx::query("INSERT INTO scarlett_agents (id,status,\"activeVersionId\",\"authorId\",visibility,\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,'local','private',now(),now())")
+    sqlx::query("INSERT INTO scarlett_agents (id,status,\"activeVersionId\",\"authorId\",visibility,\"createdAt\",\"updatedAt\",org_id,project_id) VALUES ($1,'published',$2,'local','private',now(),now(),$3,$4::uuid)")
         .bind(STORED_ROOT)
         .bind(format!("{STORED_ROOT}-v1"))
+        .bind(crate::units::parity::mastra::stored_scope::test_support::ORG)
+        .bind(crate::units::parity::mastra::stored_scope::test_support::PROJECT.to_string())
         .execute(pool)
         .await?;
-    sqlx::query("INSERT INTO scarlett_agent_versions (id,\"agentId\",\"versionNumber\",name,instructions,model,tools,agents,workflows,memory,\"createdAt\") VALUES ($1,$2,1,'Network root','Route the task','{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"}','{}',$3,'{}','{}',now())")
+    sqlx::query("INSERT INTO scarlett_agent_versions (id,\"agentId\",\"versionNumber\",name,instructions,model,tools,agents,workflows,memory,\"createdAt\",org_id,project_id) VALUES ($1,$2,1,'Network root','Route the task','{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"}','{}',$3,'{}','{}',now(),$4,$5::uuid)")
         .bind(format!("{STORED_ROOT}-v1"))
         .bind(STORED_ROOT)
         .bind(agents)
+        .bind(crate::units::parity::mastra::stored_scope::test_support::ORG)
+        .bind(crate::units::parity::mastra::stored_scope::test_support::PROJECT.to_string())
         .execute(pool)
         .await?;
     Ok(())

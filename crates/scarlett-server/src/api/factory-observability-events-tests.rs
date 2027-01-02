@@ -600,6 +600,15 @@ async fn detail_route_scope_and_missing_ids() -> Result<(), Box<dyn std::error::
 }
 
 #[tokio::test]
+async fn unknown_resource_returns_not_found() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = fixture().await?;
+    let (status, body) = read_timed(&fixture.pool, "/api/observability/bogus", "").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, json!({"error":"Not found"}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn combined_filters_single_row_snapshot() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = fixture().await?;
     let (status, body) = read_timed(

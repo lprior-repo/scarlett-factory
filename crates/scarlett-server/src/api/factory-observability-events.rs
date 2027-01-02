@@ -131,10 +131,30 @@ pub(super) async fn read_scoped(
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["api", "observability", resource] => (kind_for(resource)?, None),
-        ["api", "observability", resource, id] => (kind_for(resource)?, Some(*id)),
-        ["observability", resource] => (kind_for(resource)?, None),
-        ["observability", resource, id] => (kind_for(resource)?, Some(*id)),
+        ["api", "observability", resource] => {
+            let Ok(kind) = kind_for(resource) else {
+                return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"})))
+            };
+            (kind, None)
+        }
+        ["api", "observability", resource, id] => {
+            let Ok(kind) = kind_for(resource) else {
+                return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"})))
+            };
+            (kind, Some(*id))
+        }
+        ["observability", resource] => {
+            let Ok(kind) = kind_for(resource) else {
+                return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"})))
+            };
+            (kind, None)
+        }
+        ["observability", resource, id] => {
+            let Ok(kind) = kind_for(resource) else {
+                return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"})))
+            };
+            (kind, Some(*id))
+        }
         _ => return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"}))),
     };
     let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())

@@ -334,6 +334,7 @@ mod tests {
             Body::from("{}"),
             &HeaderMap::new(),
             Some(&runtime),
+            None,
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -355,6 +356,7 @@ mod tests {
             Body::from("{}"),
             &HeaderMap::new(),
             Some(&runtime),
+            None,
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);

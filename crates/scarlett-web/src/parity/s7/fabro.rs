@@ -284,6 +284,7 @@ pub fn FabroStart(workflow_id: Option<String>) -> Element {
                 }) {
                     Ok(selected) => selected.cloned(),
                     Err(()) => {
+                        let workflow_id = workflow_id.as_deref().unwrap_or_default();
                         return rsx! { main { class: "s7-start-page",
                             h1 { "Start a workflow" }
                             h2 { "Not found" }

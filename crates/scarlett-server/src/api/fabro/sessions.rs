@@ -24,8 +24,8 @@ pub use types::{
 use std::fmt;
 use std::sync::Arc;
 
-use axum::extract::Request;
 use axum::http::StatusCode;
+use crate::request_view::RequestView;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
@@ -37,7 +37,11 @@ pub enum AccessKind {
 
 #[async_trait::async_trait]
 pub trait AccessControl: Send + Sync {
-    async fn authorize(&self, request: &Request, kind: AccessKind) -> Result<Scope, ApiError>;
+    async fn authorize(
+        &self,
+        request: RequestView<'_>,
+        kind: AccessKind,
+    ) -> Result<Scope, ApiError>;
 }
 
 #[async_trait::async_trait]

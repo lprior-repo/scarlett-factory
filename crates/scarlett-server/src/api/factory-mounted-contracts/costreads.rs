@@ -1,11 +1,11 @@
 use super::*;
 
-const PROJECT: &str = "ab100000-0000-4000-8000-000000000001";
-const OTHER_PROJECT: &str = "ab100000-0000-4000-8000-000000000002";
-const PENDING: &str = "ab100000-0000-4000-8000-000000000011";
-const BINDING: &str = "ab100000-0000-4000-8000-000000000012";
-const FROM: &str = "2026-01-01T00%3A00%3A00Z";
-const TO: &str = "2026-01-02T00%3A00%3A00Z";
+const COST_PROJECT: &str = "ab100000-0000-4000-8000-000000000001";
+const COST_OTHER_PROJECT: &str = "ab100000-0000-4000-8000-000000000002";
+const COST_PENDING: &str = "ab100000-0000-4000-8000-000000000011";
+const COST_BINDING: &str = "ab100000-0000-4000-8000-000000000012";
+const FROM_DATE: &str = "2026-01-01T00%3A00%3A00Z";
+const TO_DATE: &str = "2026-01-02T00%3A00%3A00Z";
 
 async fn cost_fixture() -> TestResult<Fixture> {
     let fx = fixture().await?;
@@ -191,12 +191,12 @@ async fn get(router: &Router, project: &str, suffix: &str) -> TestResult<(Status
 #[tokio::test]
 async fn cost_summary_and_models_expose_unresolved_spend_and_unknown_usage() -> TestResult<()> {
     let fx = cost_fixture().await?;
-    project(&fx.pool, PROJECT).await?;
+    project(&fx.pool, COST_PROJECT).await?;
     seed_run(
         &fx.pool,
-        PROJECT,
-        PENDING,
-        BINDING,
+        COST_PROJECT,
+        COST_PENDING,
+        COST_BINDING,
         "work-item",
         1,
         1_767_225_600_000,
@@ -204,8 +204,8 @@ async fn cost_summary_and_models_expose_unresolved_spend_and_unknown_usage() -> 
     .await?;
     ticket(
         &fx.pool,
-        PROJECT,
-        PENDING,
+        COST_PROJECT,
+        COST_PENDING,
         "work-item",
         1,
         1,
@@ -217,8 +217,8 @@ async fn cost_summary_and_models_expose_unresolved_spend_and_unknown_usage() -> 
     .await?;
     ticket(
         &fx.pool,
-        PROJECT,
-        PENDING,
+        COST_PROJECT,
+        COST_PENDING,
         "work-item",
         1,
         2,
@@ -231,8 +231,8 @@ async fn cost_summary_and_models_expose_unresolved_spend_and_unknown_usage() -> 
     let router = integration_router(&fx, &[]);
     let (status, body) = get(
         &router,
-        PROJECT,
-        &format!("summary?from={FROM}&to={TO}"),
+        COST_PROJECT,
+        &format!("summary?from={FROM_DATE}&to={TO_DATE}"),
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
@@ -244,8 +244,8 @@ async fn cost_summary_and_models_expose_unresolved_spend_and_unknown_usage() -> 
 
     let (status, body) = get(
         &router,
-        PROJECT,
-        &format!("models?from={FROM}&to={TO}"),
+        COST_PROJECT,
+        &format!("models?from={FROM_DATE}&to={TO_DATE}"),
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
@@ -259,12 +259,12 @@ async fn cost_summary_and_models_expose_unresolved_spend_and_unknown_usage() -> 
 
     let (status, body) = get(
         &router,
-        PROJECT,
-        &format!("runs?from={FROM}&to={TO}"),
+        COST_PROJECT,
+        &format!("runs?from={FROM_DATE}&to={TO_DATE}"),
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["runs"][0]["runId"], format!("factory-kickoff:{PENDING}:1"));
+    assert_eq!(body["runs"][0]["runId"], format!("factory-kickoff:{COST_PENDING}:1"));
     assert_eq!(body["runs"][0]["status"], "success");
     assert_eq!(body["runs"][0]["spend"], Value::Null);
     assert_eq!(body["runs"][0]["coverage"]["complete"], false);
@@ -275,12 +275,12 @@ async fn cost_summary_and_models_expose_unresolved_spend_and_unknown_usage() -> 
 #[tokio::test]
 async fn empty_cost_window_is_zero_and_ticketless_run_is_not_zero_spend() -> TestResult<()> {
     let fx = cost_fixture().await?;
-    project(&fx.pool, PROJECT).await?;
+    project(&fx.pool, COST_PROJECT).await?;
     seed_run(
         &fx.pool,
-        PROJECT,
-        PENDING,
-        BINDING,
+        COST_PROJECT,
+        COST_PENDING,
+        COST_BINDING,
         "work-item",
         1,
         1_767_225_600_000,
@@ -289,7 +289,7 @@ async fn empty_cost_window_is_zero_and_ticketless_run_is_not_zero_spend() -> Tes
     let router = integration_router(&fx, &[]);
     let (status, body) = get(
         &router,
-        PROJECT,
+        COST_PROJECT,
         &format!("summary?from=2025-01-01T00%3A00%3A00Z&to=2025-01-02T00%3A00%3A00Z"),
     )
     .await?;
@@ -299,8 +299,8 @@ async fn empty_cost_window_is_zero_and_ticketless_run_is_not_zero_spend() -> Tes
 
     let (status, body) = get(
         &router,
-        PROJECT,
-        &format!("runs?from={FROM}&to={TO}"),
+        COST_PROJECT,
+        &format!("runs?from={FROM_DATE}&to={TO_DATE}"),
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
@@ -313,13 +313,13 @@ async fn empty_cost_window_is_zero_and_ticketless_run_is_not_zero_spend() -> Tes
 #[tokio::test]
 async fn model_and_run_cursors_page_equal_timestamps_without_duplicates() -> TestResult<()> {
     let fx = cost_fixture().await?;
-    project(&fx.pool, PROJECT).await?;
+    project(&fx.pool, COST_PROJECT).await?;
     let first = "ab100000-0000-4000-8000-000000000021";
     let second = "ab100000-0000-4000-8000-000000000022";
     let binding_one = "ab100000-0000-4000-8000-000000000023";
     let binding_two = "ab100000-0000-4000-8000-000000000024";
-    seed_run(&fx.pool, PROJECT, first, binding_one, "one", 1, 1_767_225_600_000).await?;
-    seed_run(&fx.pool, PROJECT, second, binding_two, "two", 1, 1_767_225_600_000).await?;
+    seed_run(&fx.pool, COST_PROJECT, first, binding_one, "one", 1, 1_767_225_600_000).await?;
+    seed_run(&fx.pool, COST_PROJECT, second, binding_two, "two", 1, 1_767_225_600_000).await?;
     for (pending, work, call, model) in [
         (first, "one", 1, "model-a"),
         (first, "one", 2, "model-b"),
@@ -327,7 +327,7 @@ async fn model_and_run_cursors_page_equal_timestamps_without_duplicates() -> Tes
     ] {
         ticket(
             &fx.pool,
-            PROJECT,
+            COST_PROJECT,
             pending,
             work,
             1,
@@ -342,8 +342,8 @@ async fn model_and_run_cursors_page_equal_timestamps_without_duplicates() -> Tes
     let router = integration_router(&fx, &[]);
     let (status, first_page) = get(
         &router,
-        PROJECT,
-        &format!("models?from={FROM}&to={TO}&limit=1"),
+        COST_PROJECT,
+        &format!("models?from={FROM_DATE}&to={TO_DATE}&limit=1"),
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
@@ -351,8 +351,8 @@ async fn model_and_run_cursors_page_equal_timestamps_without_duplicates() -> Tes
     let cursor = first_page["nextCursor"].as_str().ok_or("missing model cursor")?;
     let (status, second_page) = get(
         &router,
-        PROJECT,
-        &format!("models?from={FROM}&to={TO}&limit=1&before={cursor}"),
+        COST_PROJECT,
+        &format!("models?from={FROM_DATE}&to={TO_DATE}&limit=1&before={cursor}"),
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
@@ -360,16 +360,16 @@ async fn model_and_run_cursors_page_equal_timestamps_without_duplicates() -> Tes
 
     let (status, first_page) = get(
         &router,
-        PROJECT,
-        &format!("runs?from={FROM}&to={TO}&limit=1"),
+        COST_PROJECT,
+        &format!("runs?from={FROM_DATE}&to={TO_DATE}&limit=1"),
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
     let cursor = first_page["nextCursor"].as_str().ok_or("missing run cursor")?;
     let (status, second_page) = get(
         &router,
-        PROJECT,
-        &format!("runs?from={FROM}&to={TO}&limit=1&before={cursor}"),
+        COST_PROJECT,
+        &format!("runs?from={FROM_DATE}&to={TO_DATE}&limit=1&before={cursor}"),
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
@@ -380,18 +380,18 @@ async fn model_and_run_cursors_page_equal_timestamps_without_duplicates() -> Tes
 #[tokio::test]
 async fn workflow_receipts_are_scoped_and_attempts_keep_partial_usage_visible() -> TestResult<()> {
     let fx = cost_fixture().await?;
-    project(&fx.pool, PROJECT).await?;
-    project(&fx.pool, OTHER_PROJECT).await?;
+    project(&fx.pool, COST_PROJECT).await?;
+    project(&fx.pool, COST_OTHER_PROJECT).await?;
     let run = "ab100000-0000-4000-8000-000000000101";
     let other = "ab100000-0000-4000-8000-000000000102";
-    workflow(&fx.pool, PROJECT, run, "2026-01-01T01:00:00Z").await?;
-    workflow(&fx.pool, OTHER_PROJECT, other, "2026-01-01T01:00:00Z").await?;
+    workflow(&fx.pool, COST_PROJECT, run, "2026-01-01T01:00:00Z").await?;
+    workflow(&fx.pool, COST_OTHER_PROJECT, other, "2026-01-01T01:00:00Z").await?;
     receipt(&fx.pool, run, 1, 0, Some(10), Some(4), Some(25), Some("2026-01-01T01:01:00Z")).await?;
     receipt(&fx.pool, run, 1, 1, None, None, None, Some("2026-01-01T01:02:00Z")).await?;
     receipt(&fx.pool, run, 2, 0, Some(7), Some(3), None, None).await?;
     receipt(&fx.pool, other, 1, 0, Some(999), Some(999), Some(999), Some("2026-01-01T01:01:00Z")).await?;
     let router = integration_router(&fx, &[]);
-    let (status, body) = get(&router, PROJECT, &format!("runs?from={FROM}&to={TO}")).await?;
+    let (status, body) = get(&router, COST_PROJECT, &format!("runs?from={FROM_DATE}&to={TO_DATE}")).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["runs"].as_array().map(Vec::len), Some(1));
     let row = &body["runs"][0];
@@ -406,12 +406,12 @@ async fn workflow_receipts_are_scoped_and_attempts_keep_partial_usage_visible() 
     assert_eq!(row["providerReportedCost"], json!({
         "microUsd":"25","knownCalls":1,"unknownCalls":2,"complete":false
     }));
-    let (status, body) = get(&router, PROJECT, &format!("summary?from={FROM}&to={TO}")).await?;
+    let (status, body) = get(&router, COST_PROJECT, &format!("summary?from={FROM_DATE}&to={TO_DATE}")).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["usage"]["knownCalls"], 1);
     assert_eq!(body["usage"]["unknownCalls"], 1);
     assert_eq!(body["providerReportedCost"]["knownCalls"], 1);
-    let (status, body) = get(&router, PROJECT, &format!("models?from={FROM}&to={TO}")).await?;
+    let (status, body) = get(&router, COST_PROJECT, &format!("models?from={FROM_DATE}&to={TO_DATE}")).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["models"][0]["inputTokens"], "10");
     assert_eq!(body["models"][0]["outputTokens"], "4");
@@ -423,24 +423,24 @@ async fn workflow_receipts_are_scoped_and_attempts_keep_partial_usage_visible() 
 #[tokio::test]
 async fn mixed_run_kinds_page_by_timestamp_kind_and_id() -> TestResult<()> {
     let fx = cost_fixture().await?;
-    project(&fx.pool, PROJECT).await?;
+    project(&fx.pool, COST_PROJECT).await?;
     let first = "ab100000-0000-4000-8000-000000000111";
     let second = "ab100000-0000-4000-8000-000000000112";
     let binding_one = "ab100000-0000-4000-8000-000000000113";
     let binding_two = "ab100000-0000-4000-8000-000000000114";
-    seed_run(&fx.pool, PROJECT, first, binding_one, "one", 1, 1_767_225_600_000).await?;
-    seed_run(&fx.pool, PROJECT, second, binding_two, "two", 1, 1_767_225_600_000).await?;
+    seed_run(&fx.pool, COST_PROJECT, first, binding_one, "one", 1, 1_767_225_600_000).await?;
+    seed_run(&fx.pool, COST_PROJECT, second, binding_two, "two", 1, 1_767_225_600_000).await?;
     let run = "ab100000-0000-4000-8000-000000000115";
-    workflow(&fx.pool, PROJECT, run, "2026-01-01T00:00:00Z").await?;
+    workflow(&fx.pool, COST_PROJECT, run, "2026-01-01T00:00:00Z").await?;
     let router = integration_router(&fx, &[]);
     let mut ids = Vec::new();
     let mut cursor = None;
     for _ in 0..3 {
         let suffix = match cursor.as_deref() {
-            Some(cursor) => format!("runs?from={FROM}&to={TO}&limit=1&before={cursor}"),
-            None => format!("runs?from={FROM}&to={TO}&limit=1"),
+            Some(cursor) => format!("runs?from={FROM_DATE}&to={TO_DATE}&limit=1&before={cursor}"),
+            None => format!("runs?from={FROM_DATE}&to={TO_DATE}&limit=1"),
         };
-        let (status, body) = get(&router, PROJECT, &suffix).await?;
+        let (status, body) = get(&router, COST_PROJECT, &suffix).await?;
         assert_eq!(status, StatusCode::OK, "{body}");
         ids.push(body["runs"][0]["runId"].as_str().ok_or("run id")?.to_owned());
         cursor = body["nextCursor"].as_str().map(str::to_owned);
@@ -450,11 +450,11 @@ async fn mixed_run_kinds_page_by_timestamp_kind_and_id() -> TestResult<()> {
         format!("factory-kickoff:{second}:1"),
         run.to_owned(),
     ]);
-    let (_, first_page) = get(&router, PROJECT, &format!("runs?from={FROM}&to={TO}&limit=1")).await?;
+    let (_, first_page) = get(&router, COST_PROJECT, &format!("runs?from={FROM_DATE}&to={TO_DATE}&limit=1")).await?;
     let cursor = first_page["nextCursor"].as_str().ok_or("cursor")?;
-    let (status, _) = get(&router, PROJECT, &format!("runs?from={FROM}&to={TO}&limit=1&runKind=workflow&before={cursor}")).await?;
+    let (status, _) = get(&router, COST_PROJECT, &format!("runs?from={FROM_DATE}&to={TO_DATE}&limit=1&runKind=workflow&before={cursor}")).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, body) = get(&router, PROJECT, &format!("runs?from={FROM}&to={TO}&runKind=workflow")).await?;
+    let (status, body) = get(&router, COST_PROJECT, &format!("runs?from={FROM_DATE}&to={TO_DATE}&runKind=workflow")).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["runs"].as_array().map(Vec::len), Some(1));
     assert_eq!(body["runs"][0]["runKind"], "workflow");
@@ -464,12 +464,12 @@ async fn mixed_run_kinds_page_by_timestamp_kind_and_id() -> TestResult<()> {
 #[tokio::test]
 async fn budget_reservations_are_spent_once_and_remaining_accounts_for_them() -> TestResult<()> {
     let fx = cost_fixture().await?;
-    project(&fx.pool, PROJECT).await?;
+    project(&fx.pool, COST_PROJECT).await?;
     let budget_id = "ab100000-0000-4000-8000-000000000121";
-    budget(&fx.pool, PROJECT, budget_id, 1000).await?;
-    ledger(&fx.pool, PROJECT, budget_id, PENDING, 1, "reserved-call", None, "2026-01-01T01:00:00Z").await?;
+    budget(&fx.pool, COST_PROJECT, budget_id, 1000).await?;
+    ledger(&fx.pool, COST_PROJECT, budget_id, COST_PENDING, 1, "reserved-call", None, "2026-01-01T01:00:00Z").await?;
     let router = integration_router(&fx, &[]);
-    let (status, body) = get(&router, PROJECT, &format!("summary?from={FROM}&to={TO}")).await?;
+    let (status, body) = get(&router, COST_PROJECT, &format!("summary?from={FROM_DATE}&to={TO_DATE}")).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["limits"][0]["spent"], "1000");
     assert_eq!(body["limits"][0]["reserved"], "1000");
@@ -481,15 +481,15 @@ async fn budget_reservations_are_spent_once_and_remaining_accounts_for_them() ->
 #[tokio::test]
 async fn funding_ticket_and_matching_ledger_call_are_not_charged_twice() -> TestResult<()> {
     let fx = cost_fixture().await?;
-    project(&fx.pool, PROJECT).await?;
-    seed_run(&fx.pool, PROJECT, PENDING, BINDING, "work-item", 1, 1_767_225_600_000).await?;
-    let ticket_id = ticket(&fx.pool, PROJECT, PENDING, "work-item", 1, 1, "provider", "model", Some(40), "2026-01-01T01:00:00Z").await?;
+    project(&fx.pool, COST_PROJECT).await?;
+    seed_run(&fx.pool, COST_PROJECT, COST_PENDING, COST_BINDING, "work-item", 1, 1_767_225_600_000).await?;
+    let ticket_id = ticket(&fx.pool, COST_PROJECT, COST_PENDING, "work-item", 1, 1, "provider", "model", Some(40), "2026-01-01T01:00:00Z").await?;
     let budget_id = "ab100000-0000-4000-8000-000000000131";
-    budget(&fx.pool, PROJECT, budget_id, 1000).await?;
-    ledger(&fx.pool, PROJECT, budget_id, PENDING, 1, &ticket_id, Some(40), "2026-01-01T01:00:00Z").await?;
-    workflow(&fx.pool, PROJECT, &ticket_id, "2026-01-01T01:00:00Z").await?;
+    budget(&fx.pool, COST_PROJECT, budget_id, 1000).await?;
+    ledger(&fx.pool, COST_PROJECT, budget_id, COST_PENDING, 1, &ticket_id, Some(40), "2026-01-01T01:00:00Z").await?;
+    workflow(&fx.pool, COST_PROJECT, &ticket_id, "2026-01-01T01:00:00Z").await?;
     let router = integration_router(&fx, &[]);
-    let (status, body) = get(&router, PROJECT, &format!("summary?from={FROM}&to={TO}")).await?;
+    let (status, body) = get(&router, COST_PROJECT, &format!("summary?from={FROM_DATE}&to={TO_DATE}")).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["spend"], json!({"microUsd":"40"}));
     assert_eq!(body["coverage"]["totalRuns"], 1);
@@ -499,23 +499,23 @@ async fn funding_ticket_and_matching_ledger_call_are_not_charged_twice() -> Test
 #[tokio::test]
 async fn listed_factory_run_has_lifetime_cost_while_totals_remain_call_time() -> TestResult<()> {
     let fx = cost_fixture().await?;
-    project(&fx.pool, PROJECT).await?;
-    seed_run(&fx.pool, PROJECT, PENDING, BINDING, "work-item", 1, 1_767_311_999_000).await?;
-    ticket(&fx.pool, PROJECT, PENDING, "work-item", 1, 1, "provider", "model", Some(40), "2026-01-01T01:00:00Z").await?;
-    ticket(&fx.pool, PROJECT, PENDING, "work-item", 1, 2, "provider", "model", Some(60), "2026-01-03T01:00:00Z").await?;
+    project(&fx.pool, COST_PROJECT).await?;
+    seed_run(&fx.pool, COST_PROJECT, COST_PENDING, COST_BINDING, "work-item", 1, 1_767_311_999_000).await?;
+    ticket(&fx.pool, COST_PROJECT, COST_PENDING, "work-item", 1, 1, "provider", "model", Some(40), "2026-01-01T01:00:00Z").await?;
+    ticket(&fx.pool, COST_PROJECT, COST_PENDING, "work-item", 1, 2, "provider", "model", Some(60), "2026-01-03T01:00:00Z").await?;
     let router = integration_router(&fx, &[]);
-    let (status, body) = get(&router, PROJECT, &format!("runs?from={FROM}&to={TO}")).await?;
+    let (status, body) = get(&router, COST_PROJECT, &format!("runs?from={FROM_DATE}&to={TO_DATE}")).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["timeBasis"], "listed-run-lifetime");
     assert!(body["timeBasisDescription"].as_str().ok_or("time basis description")?.contains("full lifetime"));
     assert_eq!(body["runs"][0]["spend"], json!({"microUsd":"100"}));
     assert_eq!(body["runs"][0]["coverage"], json!({"pricedCalls":2,"totalCalls":2,"complete":true}));
-    let (status, body) = get(&router, PROJECT, &format!("summary?from={FROM}&to={TO}")).await?;
+    let (status, body) = get(&router, COST_PROJECT, &format!("summary?from={FROM_DATE}&to={TO_DATE}")).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["timeBasis"], "call-time");
     assert!(body["timeBasisDescription"].as_str().ok_or("time basis description")?.contains("totals can differ"));
     assert_eq!(body["spend"], json!({"microUsd":"40"}));
-    let (status, body) = get(&router, PROJECT, &format!("models?from={FROM}&to={TO}")).await?;
+    let (status, body) = get(&router, COST_PROJECT, &format!("models?from={FROM_DATE}&to={TO_DATE}")).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["timeBasis"], "call-time");
     assert_eq!(body["models"][0]["spend"], json!({"microUsd":"40"}));
@@ -526,13 +526,13 @@ async fn listed_factory_run_has_lifetime_cost_while_totals_remain_call_time() ->
 #[tokio::test]
 async fn cost_reads_reject_cross_project_noncanonical_and_malformed_queries() -> TestResult<()> {
     let fx = cost_fixture().await?;
-    project(&fx.pool, PROJECT).await?;
-    project(&fx.pool, OTHER_PROJECT).await?;
+    project(&fx.pool, COST_PROJECT).await?;
+    project(&fx.pool, COST_OTHER_PROJECT).await?;
     seed_run(
         &fx.pool,
-        PROJECT,
-        PENDING,
-        BINDING,
+        COST_PROJECT,
+        COST_PENDING,
+        COST_BINDING,
         "work-item",
         1,
         1_767_225_600_000,
@@ -541,8 +541,8 @@ async fn cost_reads_reject_cross_project_noncanonical_and_malformed_queries() ->
     for call in 1..=2 {
         ticket(
             &fx.pool,
-            PROJECT,
-            PENDING,
+            COST_PROJECT,
+            COST_PENDING,
             "work-item",
             1,
             call,
@@ -554,50 +554,50 @@ async fn cost_reads_reject_cross_project_noncanonical_and_malformed_queries() ->
         .await?;
     }
     let router = integration_router(&fx, &[]);
-    let query = format!("summary?from={FROM}&to={TO}");
-    let (status, _) = get(&router, OTHER_PROJECT, &query).await?;
+    let query = format!("summary?from={FROM_DATE}&to={TO_DATE}");
+    let (status, _) = get(&router, COST_OTHER_PROJECT, &query).await?;
     assert_eq!(status, StatusCode::OK);
 
     let (status, _, bytes) = raw_project(
         &router,
         Method::GET,
-        &format!("/web/factory/projects/{PROJECT}/costs/{query}"),
-        Some(OTHER_PROJECT),
+        &format!("/web/factory/projects/{COST_PROJECT}/costs/{query}"),
+        Some(COST_OTHER_PROJECT),
         None,
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(serde_json::from_slice::<Value>(&bytes)?["error"], "project_not_found");
 
-    let uppercase = PROJECT.to_ascii_uppercase();
+    let uppercase = COST_PROJECT.to_ascii_uppercase();
     let (status, _, _) = raw_project(
         &router,
         Method::GET,
         &format!("/web/factory/projects/{uppercase}/costs/{query}"),
-        Some(PROJECT),
+        Some(COST_PROJECT),
         None,
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     for suffix in [
-        format!("summary?from={TO}&to={FROM}"),
-        format!("summary?from={FROM}&from={FROM}&to={TO}"),
-        format!("summary?from={FROM}&to={TO}&unknown=x"),
-        format!("models?from={FROM}&to={TO}&limit=0"),
-        format!("models?from={FROM}&to={TO}&limit=101"),
-        format!("models?from={FROM}&to={TO}&before=not-a-cursor"),
-        format!("runs?from={FROM}&to={TO}&status=unknown"),
+        format!("summary?from={TO_DATE}&to={FROM_DATE}"),
+        format!("summary?from={FROM_DATE}&from={FROM_DATE}&to={TO_DATE}"),
+        format!("summary?from={FROM_DATE}&to={TO_DATE}&unknown=x"),
+        format!("models?from={FROM_DATE}&to={TO_DATE}&limit=0"),
+        format!("models?from={FROM_DATE}&to={TO_DATE}&limit=101"),
+        format!("models?from={FROM_DATE}&to={TO_DATE}&before=not-a-cursor"),
+        format!("runs?from={FROM_DATE}&to={TO_DATE}&status=unknown"),
     ] {
-        let (status, body) = get(&router, PROJECT, &suffix).await?;
+        let (status, body) = get(&router, COST_PROJECT, &suffix).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{suffix}: {body}");
         assert_eq!(body["error"], "invalid_query");
     }
 
     let (_, first_page) = get(
         &router,
-        PROJECT,
-        &format!("models?from={FROM}&to={TO}&limit=1"),
+        COST_PROJECT,
+        &format!("models?from={FROM_DATE}&to={TO_DATE}&limit=1"),
     )
     .await?;
     let cursor = first_page["nextCursor"]
@@ -605,8 +605,8 @@ async fn cost_reads_reject_cross_project_noncanonical_and_malformed_queries() ->
         .ok_or("missing model cursor")?;
     let (status, _) = get(
         &router,
-        PROJECT,
-        &format!("models?from={FROM}&to={TO}&limit=1&provider=other&before={cursor}"),
+        COST_PROJECT,
+        &format!("models?from={FROM_DATE}&to={TO_DATE}&limit=1&provider=other&before={cursor}"),
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);

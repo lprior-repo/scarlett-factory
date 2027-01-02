@@ -1282,7 +1282,12 @@ impl Network {
             }
             Some("tool") => {
                 let args = serde_json::from_str(prompt).map_err(failure)?;
-                invoke::invoke_tool(&self.storage, id, &args, services.headers)
+                invoke::invoke_tool(
+                    self.storage.clone(),
+                    id.to_owned(),
+                    args,
+                    services.headers.clone(),
+                )
                     .await
                     .map_err(failure)
             }

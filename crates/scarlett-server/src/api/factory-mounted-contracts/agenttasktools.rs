@@ -238,6 +238,7 @@ async fn seed_older_task(fx: &Fixture) -> TestResult<Value> {
 #[tokio::test]
 async fn code_agent_generate_executes_task_write_and_persists_task_store() -> TestResult {
     let fx = fixture().await?;
+    assert!(scarlett_runtime::pg::scarlett_memory::ensure_thread(&fx.pool, THREAD, RESOURCE).await?);
     let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
     let router = routed(router_for(&fx).await?, base);
     let (status, response) = send(
@@ -260,6 +261,7 @@ async fn code_agent_generate_executes_task_write_and_persists_task_store() -> Te
 #[tokio::test]
 async fn code_agent_stream_executes_task_write_and_persists_task_store() -> TestResult {
     let fx = fixture().await?;
+    assert!(scarlett_runtime::pg::scarlett_memory::ensure_thread(&fx.pool, THREAD, RESOURCE).await?);
     let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
     let router = routed(router_for(&fx).await?, base);
     let (status, _, bytes) = raw(

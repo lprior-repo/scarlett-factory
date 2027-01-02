@@ -27,6 +27,7 @@ mod workflow_management;
 #[cfg(target_os = "linux")]
 #[path = "factory-agent-workspace-reads.rs"]
 mod workspace_reads;
+use super::browser;
 use super::factory_request_gate;
 use super::factory_scarlett_task_tools;
 use super::{ProjectReads, native_json};

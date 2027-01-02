@@ -95,7 +95,8 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     if request.headers().get_all(header::ORIGIN).iter().count() > 1 {
         return Some(bad_request(request.headers()));
     }
-    if install_path(request.uri().path()) {
+    let path = request.uri().path();
+    if install_path(path) {
         return install_gate(request);
     }
     let method = request.method().as_str();
@@ -380,7 +381,7 @@ pub(super) fn local_read(request: &Request) -> bool {
     {
         return false;
     }
-    if browser_read_route(request) && request.headers().contains_key("sec-fetch-site") {
+    if browser_read_route(request.into()) && request.headers().contains_key("sec-fetch-site") {
         browser_read(request)
     } else {
         local_request(request)
@@ -391,43 +392,83 @@ pub(super) fn local_browser_read(request: &Request) -> bool {
     crate::connection_metadata::local_operator(request) && browser_read(request)
 }
 
-pub(super) fn browser_read(request: &Request) -> bool {
-    if !browser_read_route(request) || !browser_fetch_proof(request) {
+pub(super) fn browser_read<'a>(view: impl Into<crate::request_view::RequestView<'a>>) -> bool {
+    let view = view.into();
+    if !browser_read_route(view) || !browser_fetch_proof_headers(view.headers) {
         return false;
     }
-    if request.headers().contains_key(header::ORIGIN) {
-        return local_request(request);
+    if view.headers.contains_key(header::ORIGIN) {
+        return local_request(view);
     }
-    direct_loopback_read(request)
+    direct_loopback_read_view(view)
 }
 
 pub(super) fn browser_api_read(request: &Request) -> bool {
-    if request.method() != Method::GET
-        || !request.uri().path().starts_with("/api/")
-        || !browser_fetch_proof(request)
-    {
-        return false;
-    }
-    if request.headers().contains_key(header::ORIGIN) {
-        return local_request(request);
-    }
-    direct_loopback_read(request)
+    browser_api_read_view(request.method(), request.into())
 }
 
-fn browser_read_route(request: &Request) -> bool {
-    matches!(request.method(), &Method::GET | &Method::HEAD)
+fn browser_read_route(view: crate::request_view::RequestView<'_>) -> bool {
+    matches!(view.method, &Method::GET | &Method::HEAD)
         && BROWSER_READ_PATHS
             .iter()
-            .any(|pattern| raw_route_matches(pattern, request.uri().path()))
+            .any(|pattern| raw_route_matches(pattern, view.uri.path()))
 }
 
 fn browser_fetch_proof(request: &Request) -> bool {
-    let mut sites = request.headers().get_all("sec-fetch-site").iter();
+    browser_fetch_proof_headers(request.headers())
+}
+
+fn browser_fetch_proof_headers(headers: &axum::http::HeaderMap) -> bool {
+    let mut sites = headers.get_all("sec-fetch-site").iter();
     matches!(sites.next(), Some(site) if site.as_bytes() == b"same-origin")
         && sites.next().is_none()
         && !FORWARDED_HEADERS
             .iter()
-            .any(|name| request.headers().contains_key(*name))
+            .any(|name| headers.contains_key(*name))
+}
+
+pub(super) fn browser_api_read_view(
+    method: &Method,
+    view: crate::request_view::RequestView<'_>,
+) -> bool {
+    if *method != Method::GET
+        || !view.uri.path().starts_with("/api/")
+        || !browser_fetch_proof_headers(view.headers)
+    {
+        return false;
+    }
+    if view.headers.contains_key(header::ORIGIN) {
+        return local_request(view);
+    }
+    direct_loopback_read_view(view)
+}
+
+fn direct_loopback_read_view(
+    view: crate::request_view::RequestView<'_>,
+) -> bool {
+    let mut hosts = view.headers.get_all(header::HOST).iter();
+    let Some(host) = hosts.next().and_then(|host| host.to_str().ok()) else {
+        return false;
+    };
+    if hosts.next().is_some()
+        || view
+            .uri
+            .scheme_str()
+            .is_some_and(|scheme| scheme != "http")
+    {
+        return false;
+    }
+    let Some(authority) = http_authority(host) else {
+        return false;
+    };
+    if view
+        .uri
+        .authority()
+        .is_some_and(|uri| uri != &authority)
+    {
+        return false;
+    }
+    loopback(authority.host())
 }
 
 fn raw_route_matches(pattern: &str, path: &str) -> bool {
@@ -714,10 +755,10 @@ mod browser_read_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{matching_routes, response};
+    use super::{install_path, matching_routes, response};
     use axum::body::Body;
     use axum::extract::Request;
-    use axum::http::StatusCode;
+    use axum::http::{Method, StatusCode};
     use std::net::{IpAddr, SocketAddr};
 
     use crate::connection_metadata::ConnectionMetadata;

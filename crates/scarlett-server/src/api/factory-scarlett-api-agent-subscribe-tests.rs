@@ -61,7 +61,7 @@ async fn scoped_thread_abort_flags_lease_without_legacy_lookup() -> TestResult {
             Some("run-scoped-abort"),
             false,
         )
-        .await?
+        .await.unwrap()
     );
     let aborted: bool = sqlx::query_scalar(
         "SELECT abort_requested FROM public.scarlett_agent_thread_leases \
@@ -110,7 +110,7 @@ async fn scoped_run_abort_flags_only_matching_authenticated_scope() -> TestResul
             "agent-scoped-run-abort",
             "run-scoped-target",
         )
-        .await?,
+        .await.unwrap(),
         None
     );
     let rows: Vec<(String, bool)> = sqlx::query_as(

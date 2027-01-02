@@ -106,8 +106,17 @@ fn limit(value: usize) -> Result<i64, sqlx::Error> {
 }
 
 fn timestamp(value: DateTime<Utc>) -> Result<jiff::Timestamp, sqlx::Error> {
-    jiff::Timestamp::new(value.timestamp(), value.timestamp_subsec_nanos())
-        .map_err(|_| invalid_data("cost window timestamp overflow"))
+    i32::try_from(value.timestamp_subsec_nanos())
+        .ok()
+        .and_then(|nanoseconds| jiff::Timestamp::new(value.timestamp(), nanoseconds).ok())
+        .ok_or_else(|| invalid_data("cost window timestamp overflow"))
+}
+
+fn chrono_time(value: jiff::Timestamp) -> Option<DateTime<Utc>> {
+    DateTime::from_timestamp(
+        value.as_second(),
+        u32::try_from(value.subsec_nanosecond()).ok()?,
+    )
 }
 
 fn cost_error(error: CostError) -> sqlx::Error {
@@ -118,9 +127,9 @@ fn cost_error(error: CostError) -> sqlx::Error {
 }
 
 fn budget_limit(row: CostBudget) -> Result<Value, sqlx::Error> {
-    let from = DateTime::from_timestamp(row.period_from.as_second(), row.period_from.subsec_nanosecond())
+    let from = chrono_time(row.period_from)
         .ok_or_else(|| invalid_data("budget start timestamp overflow"))?;
-    let to = DateTime::from_timestamp(row.period_to.as_second(), row.period_to.subsec_nanosecond())
+    let to = chrono_time(row.period_to)
         .ok_or_else(|| invalid_data("budget end timestamp overflow"))?;
     let optional = |value: Option<i64>| {
         value.map_or(Value::Null, |value| Value::String(value.to_string()))

@@ -13,7 +13,7 @@ use scarlett_runtime::{
 };
 use serde_json::{Value, json};
 
-use super::super::super::lifecycle::Registry;
+use super::super::super::lifecycle::{Registry, TurnIdentity};
 use super::super::TurnDisposition;
 use super::{Session, ensure_thread, fixture_runtime, storage_at};
 
@@ -333,6 +333,7 @@ async fn refused_plan_exit(
                         None,
                         None,
                         true,
+                        TurnIdentity::local(),
                     )
                     .await
             })
@@ -367,6 +368,7 @@ async fn refused_plan_exit(
         sandbox: None,
         repository: None,
         review: None,
+        read_tools: None,
         outcome: Some(ReportOutcome {
             tool,
             storage: storage.clone(),

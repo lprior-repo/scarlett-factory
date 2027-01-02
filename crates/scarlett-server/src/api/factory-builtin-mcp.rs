@@ -189,7 +189,7 @@ pub(crate) fn discover(port: u16) -> Option<Settings> {
     })
 }
 
-struct Server {
+pub(super) struct Server {
     settings: Settings,
     routes: Router,
     release_date: String,
@@ -228,15 +228,17 @@ pub(super) fn challenge(request: &Request) -> HeaderValue {
         )
 }
 
-pub(super) fn configured(request: &Request) -> bool {
-    request
-        .extensions()
+pub(super) fn configured(view: crate::request_view::RequestView<'_>) -> bool {
+    view.extensions
         .get::<Arc<Server>>()
         .is_some_and(|server| server.settings.protection.is_some())
 }
 
-fn operator_token_valid(request: &Request, protection: &Protection) -> bool {
-    let mut values = request.headers().get_all(header::AUTHORIZATION).iter();
+fn operator_token_valid_headers(
+    headers: &axum::http::HeaderMap,
+    protection: &Protection,
+) -> bool {
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
     let Some((scheme, token)) = values
         .next()
         .and_then(|value| value.to_str().ok())
@@ -274,16 +276,14 @@ async fn operator_project_org(pool: &PgPool, project_id: uuid::Uuid) -> Result<S
 }
 
 pub(super) async fn operator_principal(
-    request: &Request,
+    headers: axum::http::HeaderMap,
+    server: Arc<Server>,
     pool: &PgPool,
 ) -> Result<Option<ApiPrincipal>, ApiError> {
-    let Some(server) = request.extensions().get::<Arc<Server>>() else {
-        return Ok(None);
-    };
     let Some(protection) = server.settings.protection.as_ref() else {
         return Ok(None);
     };
-    if !operator_token_valid(request, protection) {
+    if !operator_token_valid_headers(&headers, protection) {
         return Ok(None);
     }
     let project_id = server.settings.operator_project;

@@ -687,7 +687,7 @@ async fn native_planning_prompts_preserve_grounded_json_contracts() -> TestResul
             let (_, schema) = instructions
                 .split_once('\n')
                 .ok_or("missing schema after response instruction")?;
-            Ok(serde_json::from_str(schema)?)
+            serde_json::from_str::<Value>(schema).map_err(Into::into)
         })
         .collect::<Result<_, Box<dyn std::error::Error>>>()?;
 
@@ -758,7 +758,11 @@ async fn action_guards_reject_invalid_ids_states_and_resume_steps() -> TestResul
     post_run(&router, "create-run", "running", json!({})).await?;
     let worker = tokio::spawn({
         let router = router.clone();
-        async move { post_run(&router, "start", "running", start("hold-model")).await }
+        async move {
+            post_run(&router, "start", "running", start("hold-model"))
+                .await
+                .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(format!("{e}")))
+        }
     });
     timeout(Duration::from_secs(3), ctx.gate.entered.notified()).await?;
     for route in ["stream", "resume-async"] {
@@ -776,7 +780,9 @@ async fn action_guards_reject_invalid_ids_states_and_resume_steps() -> TestResul
         assert_eq!(status, StatusCode::CONFLICT, "{route}: {body}");
     }
     ctx.gate.release.notify_one();
-    timeout(Duration::from_secs(5), worker).await???;
+    timeout(Duration::from_secs(5), worker)
+        .await??
+        .map_err(|error| error.to_string())?;
 
     post_run(&router, "create-run", "invalid-step", json!({})).await?;
     post_run(&router, "start", "invalid-step", start("simple wait")).await?;

@@ -19,9 +19,9 @@ use uuid::Uuid;
 use super::{ProjectReads, native_json, parity};
 
 #[path = "factory-cost-routing-routes.rs"]
-mod routing;
+pub(super) mod routing;
 
-pub(super) use routing::{
+pub(crate) use routing::{
     approve_approval, approve_recommendation, approvals, dismiss_approval,
     dismiss_recommendation, project_routing, recommendations,
 };
@@ -38,7 +38,7 @@ pub(super) struct Scope {
     pub(super) actor: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Failure {
     status: StatusCode,
     code: &'static str,
@@ -172,7 +172,7 @@ pub(super) async fn authorize(
 }
 
 fn canonical_uuid(value: &str, failure: Failure) -> RouteResult<Uuid> {
-    let parsed = Uuid::parse_str(value).map_err(|_| failure)?;
+    let parsed = Uuid::parse_str(value).map_err(|_| failure.clone())?;
     if value != parsed.hyphenated().to_string() {
         return Err(failure);
     }
@@ -272,7 +272,7 @@ pub(super) async fn envelope(
     Ok(budget_envelope_json(scope.project, revision, &budgets, at))
 }
 
-pub(super) async fn budgets(
+pub(crate) async fn budgets(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -573,7 +573,7 @@ enum BudgetMutation {
     Delete(Uuid),
 }
 
-pub(super) async fn create_budget(
+pub(crate) async fn create_budget(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -586,7 +586,7 @@ pub(super) async fn create_budget(
     budget_mutation(storage, request, headers, result).await
 }
 
-pub(super) async fn update_budget(
+pub(crate) async fn update_budget(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<BudgetPath>, PathRejection>,
     request: Request,
@@ -599,7 +599,7 @@ pub(super) async fn update_budget(
     budget_mutation(storage, request, headers, result).await
 }
 
-pub(super) async fn delete_budget(
+pub(crate) async fn delete_budget(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<BudgetPath>, PathRejection>,
     request: Request,

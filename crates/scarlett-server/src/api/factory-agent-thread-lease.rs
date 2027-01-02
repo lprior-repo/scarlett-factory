@@ -699,7 +699,7 @@ fn start_guardian(id: usize, pool: &PgPool) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    guardian.spawned = true;
+    entry.spawned = true;
     drop(state);
     runtime.spawn(guardian(id, pool.clone()));
 }

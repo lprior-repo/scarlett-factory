@@ -106,7 +106,7 @@ async fn create(request: Request, project_id: Uuid) -> Response {
             "Internal Server Error",
         );
     };
-    let Some(scope) = StoredScope::from_verified(&parts.extensions) else {
+    let Some(stored_scope) = StoredScope::from_verified(&parts.extensions) else {
         return error(
             StatusCode::INTERNAL_SERVER_ERROR,
             headers,
@@ -121,7 +121,7 @@ async fn create(request: Request, project_id: Uuid) -> Response {
     let stream = input.stream;
     let result = execute(
         storage,
-        &scope,
+        &stored_scope,
         selections,
         input,
         caller,
@@ -140,14 +140,14 @@ async fn create(request: Request, project_id: Uuid) -> Response {
 
 async fn execute(
     project: &ProjectReads,
-    scope: &StoredScope,
+    stored_scope: &StoredScope,
     selections: Option<&Selections>,
     mut input: Create<'_>,
     caller: &str,
     project_id: Uuid,
     headers: &HeaderMap,
     query: Option<&str>,
-    scope: Option<&super::parity::ProjectScope>,
+    project_scope: Option<&super::parity::ProjectScope>,
 ) -> Result<Record, Response> {
     let pool = &project.pool;
     let (ancestors, history) = if let Some(id) = input.previous_response_id {
@@ -164,7 +164,7 @@ async fn execute(
         .or(input.agent_id)
         .ok_or_else(|| body_issue(headers, "root", "agent_id is required"))?;
     let agent = agent::resolve(
-        pool, scope, selections, agent_id, &input, caller, headers, query,
+        pool, stored_scope, selections, agent_id, &input, caller, headers, query,
     )
     .await?;
     storage::check_agent(pool, agent_id, &agent.version, caller)

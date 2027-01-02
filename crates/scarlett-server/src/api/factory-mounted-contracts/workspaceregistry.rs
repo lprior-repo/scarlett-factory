@@ -330,14 +330,18 @@ async fn workspace_registry_install_reports_upstream_timeout() -> TestResult {
     assert_eq!(start(&router).await?.0, StatusCode::OK);
     let install = format!("{PREFIX}/{KEY}/skills-sh/install");
     tokio::time::pause();
-    let task = tokio::spawn(request(
-        &router,
-        Method::POST,
-        &install,
-        Some(json!({"owner":"demo","repo":"tools","skillName":"audit"})),
-    ));
+    let task = tokio::spawn(async move {
+        request(
+            &router,
+            Method::POST,
+            &install,
+            Some(json!({"owner":"demo","repo":"tools","skillName":"audit"})),
+        )
+        .await
+        .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(format!("{e}")))
+    });
     tokio::time::advance(std::time::Duration::from_secs(30)).await;
-    let (status, body) = task.await??;
+    let (status, body) = task.await?.map_err(|error| error.to_string())?;
     assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
     assert_eq!(body, json!({"error":"Skills API timed out after 30s"}));
     assert!(!native.checkout().join(".agents/skills/audit").exists());

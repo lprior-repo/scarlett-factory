@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use super::factory_projects::is_uuid;
-use super::parity::ProjectScope;
+pub(super) use super::parity::ProjectScope;
 
 const LOCAL: &str = "local";
 

@@ -5,7 +5,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -113,7 +113,7 @@ fn request() -> VaultCredentialRequest {
         label: "Acme".to_owned(),
         hosts: vec!["api.acme.test".to_owned(), "cdn.acme.test".to_owned()],
         fields: vec!["username".to_owned(), "password".to_owned()],
-        expires_at: Some(Timestamp::now().saturating_add(Duration::from_secs(600))),
+        expires_at: Some(Timestamp::now() + SignedDuration::from_secs(600)),
         header: None,
         format: None,
     }
@@ -339,7 +339,7 @@ async fn missing_vault_is_not_found() {
 #[tokio::test]
 async fn expired_request_is_gone() {
     let mut expired = request();
-    expired.expires_at = Some(Timestamp::now().saturating_sub(Duration::from_secs(1)));
+    expired.expires_at = Some(Timestamp::now() - SignedDuration::from_secs(1));
     let vault = Arc::new(FakeVault::new(expired));
     let (status, json) = call(
         Some(vault),

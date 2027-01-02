@@ -307,7 +307,7 @@ async fn start_async_conflicts_when_the_run_already_finished() -> TestResult {
 async fn restart_async_returns_the_full_restarted_outcome() -> TestResult {
     let (_db, pool, router) = mounted().await?;
     let run_id = "restart-async-running";
-    seed_running(pool, run_id).await?;
+    seed_running(&pool, run_id).await?;
     let (status, outcome) = post(&router, "restart-async", Some(run_id), json!({})).await?;
     assert_eq!(status, StatusCode::OK, "{outcome}");
     assert_eq!(outcome["runId"], run_id);
@@ -329,7 +329,7 @@ async fn restart_async_returns_the_full_restarted_outcome() -> TestResult {
 async fn restart_async_reports_a_suspended_run_without_executing_it() -> TestResult {
     let (_db, pool, router) = mounted().await?;
     let run_id = "restart-async-suspended";
-    seed_suspended(pool, run_id, PROJECT).await?;
+    seed_suspended(&pool, run_id, PROJECT).await?;
     let before = stored(&pool, run_id, PROJECT).await?;
     let (status, snapshot) = post(&router, "restart-async", Some(run_id), json!({})).await?;
     assert_eq!(status, StatusCode::OK, "{snapshot}");
@@ -379,7 +379,7 @@ async fn time_travel_async_returns_the_full_replayed_outcome() -> TestResult {
 async fn time_travel_async_conflicts_while_the_run_is_running() -> TestResult {
     let (_db, pool, router) = mounted().await?;
     let run_id = "time-travel-async-running";
-    seed_running(pool, run_id).await?;
+    seed_running(&pool, run_id).await?;
     let before = stored(&pool, run_id, PROJECT).await?;
     let (status, reply) = post(
         &router,
@@ -398,7 +398,7 @@ async fn time_travel_async_conflicts_while_the_run_is_running() -> TestResult {
 async fn resume_variants_leave_the_suspended_checkpoint_untouched() -> TestResult {
     let (_db, pool, router) = mounted().await?;
     let run_id = "resume-async-suspended";
-    seed_suspended(pool, run_id, PROJECT).await?;
+    seed_suspended(&pool, run_id, PROJECT).await?;
     let before = stored(&pool, run_id, PROJECT).await?;
     for route in ["resume", "resume-async", "resume-no-wait", "resume-stream"] {
         let (status, reply) = post(&router, route, Some(run_id), json!({})).await?;
@@ -450,7 +450,7 @@ async fn async_routes_answer_not_found_for_unknown_workflows() -> TestResult {
 async fn replay_routes_do_not_reach_another_projects_run() -> TestResult {
     let (_db, pool, router) = mounted().await?;
     let run_id = "cross-project-run";
-    seed_suspended(pool, run_id, OTHER_PROJECT).await?;
+    seed_suspended(&pool, run_id, OTHER_PROJECT).await?;
     let before = stored(&pool, run_id, OTHER_PROJECT).await?;
     for route in ["restart-async", "resume-async", "time-travel-async"] {
         let (status, reply) = post(&router, route, Some(run_id), json!({})).await?;

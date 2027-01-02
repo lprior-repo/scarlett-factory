@@ -1,4 +1,13 @@
 use std::error::Error;
+use std::fmt;
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl Error for StoreError {}
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -263,7 +272,7 @@ async fn store_enforces_leases_atomic_appends_blobs_and_project_scope() -> Resul
             Err(StoreError::NotFound)
         ));
         assert!(matches!(
-            store.open(&foreign, run_id, OpenAccess::Read).await,
+            store.open(&foreign, run_id, OpenAccess::Read, 0).await,
             Err(StoreError::NotFound)
         ));
         let missing_run = Uuid::new_v4();
@@ -272,8 +281,8 @@ async fn store_enforces_leases_atomic_appends_blobs_and_project_scope() -> Resul
             OpenAccess::Write("owner"),
             OpenAccess::Read,
         ] {
-            let foreign = store.open(&foreign, run_id, access).await;
-            let missing = store.open(&scope, missing_run, access).await;
+            let foreign = store.open(&foreign, run_id, access, 0).await;
+            let missing = store.open(&scope, missing_run, access, 0).await;
             assert_eq!(
                 foreign, missing,
                 "foreign and missing runs must answer identically for {access:?}"
@@ -282,7 +291,8 @@ async fn store_enforces_leases_atomic_appends_blobs_and_project_scope() -> Resul
         }
         store
             .open(&scope, run_id, OpenAccess::Create("old"), 0)
-            .await?;
+            .await
+            .expect("open old");
         assert!(matches!(
             store
                 .open(&scope, run_id, OpenAccess::Create("old"), 0)

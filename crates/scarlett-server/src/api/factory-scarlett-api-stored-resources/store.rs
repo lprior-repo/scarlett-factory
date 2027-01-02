@@ -216,7 +216,7 @@ pub(super) fn resolved_select(kind: Kind, resolution: Resolution) -> String {
 }
 
 pub(super) fn resolved_row(kind: Kind, row: &PgRow) -> Result<Value, sqlx::Error> {
-    let mut record = present(row.try_get("parent")?);
+    let mut record = present(row.try_get::<Option<Value>, _>("parent")?.unwrap_or_else(|| Value::Object(Map::new())));
     let version: Option<Value> = row.try_get("version")?;
     let latest: Option<&str> = row.try_get("latest_id")?;
     if let Some(object) = record.as_object_mut() {

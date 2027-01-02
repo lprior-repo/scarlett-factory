@@ -458,7 +458,7 @@ async fn pause_racing_engine_finish_never_resurrects_a_terminal_run() -> TestRes
     assert_eq!(status(&pool, run).await?, "success");
     match &paused {
         Ok(_) | Err(ControlError::Conflict { .. }) => {}
-        Err(other) => return Err(other.into()),
+        Err(other) => return Err(other.clone().into()),
     }
     assert!(matches!(
         store.get(&scope, &id(run)?).await?.status,
