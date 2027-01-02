@@ -280,14 +280,14 @@ mod tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Fabro)
                 .count(),
-            163
+            153
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            2
+            12
         );
         let keys = OPERATIONS
             .iter()

@@ -37,14 +37,22 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_run_definitions (
     environment_id text NOT NULL,
     parent_id text,
     labels jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_by jsonb NOT NULL DEFAULT '{"kind":"system","system_kind":"engine"}'::jsonb,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (org, project_id, run_id),
     FOREIGN KEY (org, project_id, workflow_version_id)
         REFERENCES public.scarlett_api_workflow_versions(org, project_id, workflow_version_id) ON DELETE RESTRICT
 );
 
+ALTER TABLE public.scarlett_api_run_definitions
+    ADD COLUMN IF NOT EXISTS created_by jsonb NOT NULL
+    DEFAULT '{"kind":"system","system_kind":"engine"}'::jsonb;
+
 CREATE INDEX IF NOT EXISTS scarlett_api_run_definitions_workflow
     ON public.scarlett_api_run_definitions(org, project_id, workflow_slug, created_at DESC, run_id DESC);
+
+CREATE INDEX IF NOT EXISTS scarlett_api_run_definitions_parent
+    ON public.scarlett_api_run_definitions(org, project_id, parent_id);
 
 CREATE OR REPLACE FUNCTION public.reject_scarlett_api_workflow_version_mutation()
 RETURNS trigger
