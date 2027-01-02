@@ -31,7 +31,10 @@ pub(super) async fn handle(mut request: Request, next: Next) -> Response {
     }
     let is_options = request.method() == Method::OPTIONS;
     let headers = request.headers().clone();
-    let mut response = if !is_options
+    let mut response = if let Some(refusal) = super::fabro::terminal::foreign_origin(&request) {
+        refusal
+    } else if !is_options
+        && !request.uri().path().starts_with("/api/auth/")
         && !is_public_route(request.method(), request.uri().path())
         && !super::factory_request_gate::local_request(&request)
         && !native_flow_read
@@ -92,16 +95,7 @@ async fn dispatch(request: Request, next: Next) -> Response {
     }
     let path = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
     if !registered_method(request.method(), &path) {
-        let allowed = super::factory_route_registry::allowed_methods(&path);
-        return if allowed.is_empty() {
-            not_found()
-        } else {
-            (
-                StatusCode::METHOD_NOT_ALLOWED,
-                [(header::ALLOW, allowed.join(","))],
-            )
-                .into_response()
-        };
+        return not_found();
     }
     let limit = body_limit(request.method(), &path);
     if let Some(limit) = limit {
@@ -245,104 +239,13 @@ fn append_vary_origin(headers: &mut HeaderMap) {
 #[cfg(test)]
 mod tests {
     use axum::{
-        Router,
         body::{Body, HttpBody},
-        extract::Request,
-        http::{HeaderValue, StatusCode, header},
-        middleware,
+        http::{HeaderValue, header},
         response::Response,
-        routing::any,
     };
-    use tower::ServiceExt;
 
-    use super::{DEFAULT_BODY_LIMIT, head_response};
-
-    async fn gate_request(
-        method: &str,
-        path: &str,
-        origin: Option<&str>,
-        body: Body,
-    ) -> Result<Response, Box<dyn std::error::Error>> {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("host", "localhost:4111");
-        if let Some(origin) = origin {
-            request = request.header(header::ORIGIN, origin);
-        }
-        let response = Router::new()
-            .fallback(any(|| async { (StatusCode::OK, "route reached") }))
-            .layer(middleware::from_fn(super::handle))
-            .oneshot(request.body(body)?)
-            .await?;
-        Ok(response)
-    }
-
-    #[tokio::test]
-    async fn registered_paths_reject_wrong_methods_before_routing()
-    -> Result<(), Box<dyn std::error::Error>> {
-        for (method, path, allow) in [
-            ("GET", "/api/v1/system/prune/runs", "POST"),
-            ("POST", "/api/v1/system/info", "GET,HEAD"),
-            ("DELETE", "/api/v1/settings", "GET,HEAD"),
-            ("DELETE", "/api/v1/runs", "GET,HEAD,POST"),
-            ("POST", "/api/agents", "GET,HEAD"),
-        ] {
-            let response =
-                gate_request(method, path, Some("http://localhost:4111"), Body::empty()).await?;
-            assert_eq!(
-                response.status(),
-                StatusCode::METHOD_NOT_ALLOWED,
-                "{method} {path}"
-            );
-            assert_eq!(response.headers()[header::ALLOW], allow, "{method} {path}");
-            assert!(
-                axum::body::to_bytes(response.into_body(), 64)
-                    .await?
-                    .is_empty()
-            );
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn method_rejection_preserves_auth_not_found_and_body_limits()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let response =
-            gate_request("GET", "/api/v1/system/prune/runs", None, Body::empty()).await?;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-
-        let response = gate_request(
-            "GET",
-            "/api/v1/system/absent",
-            Some("http://localhost:4111"),
-            Body::empty(),
-        )
-        .await?;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        assert_eq!(
-            axum::body::to_bytes(response.into_body(), 64)
-                .await?
-                .as_ref(),
-            b"404 Not Found"
-        );
-
-        let response = gate_request(
-            "POST",
-            "/api/v1/system/prune/runs",
-            Some("http://localhost:4111"),
-            Body::from(vec![0; DEFAULT_BODY_LIMIT + 1]),
-        )
-        .await?;
-        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(
-            axum::body::to_bytes(response.into_body(), 128)
-                .await?
-                .as_ref(),
-            br#"{"error":"Request body too large"}"#
-        );
-        Ok(())
-    }
+    use super::{DEFAULT_BODY_LIMIT, OBSERVABILITY_BODY_LIMIT, body_limit, head_response};
+    use axum::http::Method;
 
     async fn catalog_request(
         method: &str,
@@ -351,7 +254,8 @@ mod tests {
         origins: &[&str],
         sites: &[&str],
     ) -> Result<Response, Box<dyn std::error::Error>> {
-        use axum::extract::Request;
+        use axum::{Router, extract::Request, http::StatusCode, middleware, routing::any};
+        use tower::ServiceExt;
 
         let mut request = Request::builder()
             .method(method)
@@ -613,19 +517,19 @@ mod tests {
     #[tokio::test]
     async fn native_flow_registry_rejects_wrong_mutation_methods()
     -> Result<(), Box<dyn std::error::Error>> {
-        for (method, path, allow) in [
-            ("PUT", "/api/flow/project-1/runs", "GET,HEAD,POST"),
-            ("PATCH", "/api/flow/project-1/runs", "GET,HEAD,POST"),
-            ("DELETE", "/api/flow/project-1/runs", "GET,HEAD,POST"),
-            ("POST", "/api/flow/project-1/runs/run-1", "GET,HEAD"),
-            ("POST", "/api/flow/project-1/runs/run-1/extra", ""),
-            ("GET", "/api/flow/project-1/runs/run-1/cancel", "POST"),
-            ("DELETE", "/api/flow/project-1/runs/run-1/cancel", "POST"),
-            ("PUT", "/api/flow/project-1/runs/run-1/cancel", "POST"),
-            ("GET", "/api/flow/project-1/runs/run-1/answer", "POST"),
-            ("DELETE", "/api/flow/project-1/runs/run-1/answer", "POST"),
-            ("PUT", "/api/flow/project-1/runs/run-1/answer", "POST"),
-            ("POST", "/api/flow/project-1/runs/run-1/answer/extra", ""),
+        for (method, path) in [
+            ("PUT", "/api/flow/project-1/runs"),
+            ("PATCH", "/api/flow/project-1/runs"),
+            ("DELETE", "/api/flow/project-1/runs"),
+            ("POST", "/api/flow/project-1/runs/run-1"),
+            ("POST", "/api/flow/project-1/runs/run-1/extra"),
+            ("GET", "/api/flow/project-1/runs/run-1/cancel"),
+            ("DELETE", "/api/flow/project-1/runs/run-1/cancel"),
+            ("PUT", "/api/flow/project-1/runs/run-1/cancel"),
+            ("GET", "/api/flow/project-1/runs/run-1/answer"),
+            ("DELETE", "/api/flow/project-1/runs/run-1/answer"),
+            ("PUT", "/api/flow/project-1/runs/run-1/answer"),
+            ("POST", "/api/flow/project-1/runs/run-1/answer/extra"),
         ] {
             let response = catalog_request(
                 method,
@@ -635,15 +539,11 @@ mod tests {
                 &[],
             )
             .await?;
-            let expected = if allow.is_empty() {
-                axum::http::StatusCode::NOT_FOUND
-            } else {
-                axum::http::StatusCode::METHOD_NOT_ALLOWED
-            };
-            assert_eq!(response.status(), expected, "{method} {path}");
-            if !allow.is_empty() {
-                assert_eq!(response.headers()[header::ALLOW], allow, "{method} {path}");
-            }
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::NOT_FOUND,
+                "{method} {path}"
+            );
         }
         Ok(())
     }
@@ -738,6 +638,41 @@ mod tests {
             assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
         }
         Ok(())
+    }
+
+    #[test]
+    fn registry_rows_keep_their_declared_body_limit_outside_observability() {
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/runs/run/petri/platform-records"),
+            Some(268_435_456)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/runs/run/petri/logs/build/records"),
+            Some(268_435_456)
+        );
+        assert_eq!(
+            body_limit(
+                &Method::PUT,
+                "/api/v1/runs/run/artifacts/content/sha256:abc"
+            ),
+            Some(10_485_760)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/workflow-versions"),
+            Some(2_097_152)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/responses"),
+            Some(DEFAULT_BODY_LIMIT)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/observability/traces/delete"),
+            Some(OBSERVABILITY_BODY_LIMIT)
+        );
+        assert_eq!(
+            body_limit(&Method::POST, "/api/v1/not-a-registered-row"),
+            Some(DEFAULT_BODY_LIMIT)
+        );
     }
 
     #[tokio::test]

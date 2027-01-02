@@ -9,3 +9,4 @@ mod prune;
 mod schema_install;
 mod scoping;
 mod support;
+mod timing;

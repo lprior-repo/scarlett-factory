@@ -24,10 +24,11 @@ mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
-mod server_process;
-mod workflow_smoke;
 mod studio_assets;
+#[path = "parity/mastra/vault.rs"]
+pub mod vault;
 mod workflow_import_boot;
+mod workflow_smoke;
 
 use std::error::Error;
 use std::future::Future;
@@ -484,7 +485,6 @@ mod fleet_catalog_startup_tests {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    server_process::mark_started();
     logging::install();
     if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
         return serve_health_only(address).await;
@@ -729,7 +729,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"
     );
     let listener = tokio::net::TcpListener::bind(address).await?;
-    server_process::mark_listening(listener.local_addr()?);
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
@@ -943,13 +942,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let background_task_reads = units::BackgroundTaskReads::from_setting(
         launch_environment::var("SCARLETT_BACKGROUND_TASK_READS").as_deref(),
     );
+    let terminals =
+        units::fabro::terminal::Terminals::new(stop.subscribe(), launch_environment::var("PATH"));
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
         .layer(axum::Extension(route_again_wake))
         .layer(axum::Extension(schedule_wake))
         .layer(axum::Extension(background_task_reads))
         .layer(axum::Extension(Arc::clone(&custom_providers)))
         .layer(axum::Extension(experiment_scoring))
-        .layer(axum::Extension(stored_judge));
+        .layer(axum::Extension(stored_judge))
+        .layer(axum::Extension(terminals.clone()));
     let app = app.layer(axum::Extension(dispatcher.abort_handle()));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
@@ -995,6 +997,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         managed_dataset_result,
         custom_provider_result,
         dispatch_result,
+        terminal_result,
     ) = tokio::join!(
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
@@ -1019,6 +1022,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         ),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
+        terminals.drain(),
     );
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {
@@ -1037,6 +1041,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     managed_dataset_result?;
     custom_provider_result??;
     dispatch_result?;
+    terminal_result?;
     router_result?;
     Ok(())
 }

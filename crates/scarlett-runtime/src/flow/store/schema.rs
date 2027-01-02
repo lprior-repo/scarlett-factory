@@ -13,8 +13,6 @@ fn migrations() -> [&'static str; 4] {
         FLOW_PROMISES_DDL,
         EFFECT_RECEIPT_SQL,
     ];
-    assert!(migrations.len() == 4);
-    assert!(migrations.iter().all(|migration| !migration.is_empty()));
     migrations
 }
 
@@ -25,33 +23,13 @@ pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
 }
 
 pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
-    lock(tx).await?;
-    apply(tx).await
-}
-
-pub async fn install_if_missing_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
-    lock(tx).await?;
-    let exists: bool = sqlx::query_scalar("SELECT to_regclass('flow.run') IS NOT NULL")
-        .fetch_one(&mut **tx)
-        .await?;
-    if !exists {
-        apply(tx).await?;
-    }
-    Ok(())
-}
-
-async fn lock(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+    let migrations = migrations();
+    assert!(migrations.len() == 4);
+    assert!(migrations.iter().all(|migration| !migration.is_empty()));
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(SCHEMA_LOCK_KEY)
         .execute(&mut **tx)
         .await?;
-    Ok(())
-}
-
-async fn apply(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
-    let migrations = migrations();
-    assert!(migrations.len() == 4);
-    assert!(migrations.iter().all(|migration| !migration.is_empty()));
     for migration in migrations {
         sqlx::raw_sql(migration).execute(&mut **tx).await?;
     }
