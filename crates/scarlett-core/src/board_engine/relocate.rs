@@ -64,5 +64,8 @@ pub struct CardSnapshot<'a> {
 }
 
 pub fn effective_board<'a>(card: &CardSnapshot<'a>) -> &'a str {
-    card.board.unwrap_or(DEFAULT_BOARD)
+    match card.board {
+        Some(board) => board,
+        None => DEFAULT_BOARD,
+    }
 }
