@@ -567,7 +567,10 @@ fn reports_cost_telemetry(evidence: Option<&CostEvidence>) -> bool {
 fn whole_number(value: Option<f64>) -> String {
     value
         .filter(|value| value.is_finite() && *value >= 0.0)
-        .map_or_else(|| "—".into(), |value| format!("{value:.0}"))
+        .map_or_else(
+            || "—".into(),
+            |value| format!("{:.0}", if value == 0.0 { 0.0 } else { value }),
+        )
 }
 
 fn cost_label(cost: Option<f64>, evidence: Option<&CostEvidence>) -> String {
@@ -805,6 +808,34 @@ mod tests {
             cost_label(Some(0.00001), Some(&unknown)),
             "Unit unavailable · <1% priced"
         );
+    }
+
+    #[test]
+    fn usage_count_normalizes_both_signed_zero_values() {
+        let row: super::UsageMeasures = serde_json::from_str(
+            r#"{"count":-0.0,"tokens.input.sum":-0.0,"tokens.output.sum":0.0,"errorCount":-0.0}"#,
+        )
+        .unwrap();
+        assert!(row.calls.is_some_and(|v| v == 0.0 && v.is_sign_negative()));
+        assert!(
+            row.input_tokens
+                .is_some_and(|v| v == 0.0 && v.is_sign_negative())
+        );
+        assert!(
+            row.output_tokens
+                .is_some_and(|v| v == 0.0 && v.is_sign_positive())
+        );
+        assert!(row.errors.is_some_and(|v| v == 0.0 && v.is_sign_negative()));
+        for value in [row.calls, row.input_tokens, row.output_tokens, row.errors] {
+            assert_eq!(whole_number(value), "0");
+        }
+        assert_eq!(whole_number(Some(-f64::MIN_POSITIVE)), "—");
+        assert_eq!(whole_number(Some(-f64::from_bits(1))), "—");
+        assert_eq!(whole_number(Some(f64::NAN)), "—");
+        assert_eq!(whole_number(Some(0.5)), "0");
+        assert_eq!(whole_number(Some(1.5)), "2");
+        assert_eq!(whole_number(Some(2.5)), "2");
+        assert_eq!(whole_number(Some(42.0)), "42");
     }
 
     #[test]
