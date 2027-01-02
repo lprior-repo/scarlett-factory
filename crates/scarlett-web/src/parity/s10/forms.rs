@@ -20,7 +20,7 @@ impl VariableValues {
     }
 
     pub fn is_dirty(&self, original: &Self) -> bool {
-        self.value != original.value || self.description.trim() != original.description.trim()
+        self.value != original.value || self.description != original.description
     }
 }
 
@@ -117,7 +117,12 @@ pub struct SecretValues {
 
 impl Default for SecretValues {
     fn default() -> Self {
-        Self { name: String::new(), value: String::new(), kind: SecretType::Token, description: String::new() }
+        Self {
+            name: String::new(),
+            value: String::new(),
+            kind: SecretType::Token,
+            description: String::new(),
+        }
     }
 }
 
@@ -152,7 +157,11 @@ pub fn SecretForm(props: SecretFormProps) -> Element {
     let description_values = values.clone();
     let submit_values = values.clone();
     let name_label = if is_file { "Destination path" } else { "Name" };
-    let name_placeholder = if is_file { "/home/fabro/.netrc" } else { "OPENAI_API_KEY" };
+    let name_placeholder = if is_file {
+        "/home/fabro/.netrc"
+    } else {
+        "OPENAI_API_KEY"
+    };
     let name_help = if is_file {
         "Absolute path where the file is written inside the run sandbox."
     } else {
@@ -185,6 +194,7 @@ pub fn SecretForm(props: SecretFormProps) -> Element {
             label { class: "flex flex-col gap-1 text-sm font-medium", "{name_label}"
                 input {
                     aria_label: "{name_label}", required: true, disabled: props.busy,
+                    autocomplete: "off", spellcheck: "false",
                     class: "rounded-md border border-line bg-transparent px-2 py-1 font-mono text-sm",
                     value: "{values.name}", placeholder: "{name_placeholder}",
                     oninput: move |event| {
@@ -196,6 +206,7 @@ pub fn SecretForm(props: SecretFormProps) -> Element {
             label { class: "flex flex-col gap-1 text-sm font-medium", "Value"
                 textarea {
                     aria_label: "Secret value", required: true, disabled: props.busy,
+                    autocomplete: "off", spellcheck: "false",
                     rows: if is_file { "6" } else { "2" },
                     class: "rounded-md border border-line bg-transparent px-2 py-1 font-mono text-sm",
                     value: "{values.value}",
@@ -214,6 +225,7 @@ pub fn SecretForm(props: SecretFormProps) -> Element {
                         let mut next = description_values.clone(); next.description = event.value(); on_change.call(next);
                     },
                 }
+                p { class: "text-xs text-fg-muted", "Helps operators recognize what this secret is for." }
             }
             FormFooter {
                 cancel_path: props.cancel_path.clone(),
@@ -240,23 +252,72 @@ mod tests {
 
     #[test]
     fn variable_name_only_requires_non_empty() {
-        assert!(VariableValues { name: "   ".into(), value: String::new(), description: String::new() }.validate(false).is_err());
-        assert!(VariableValues { name: "bad name".into(), value: String::new(), description: String::new() }.validate(false).is_ok());
-        assert!(VariableValues { name: "GOOD_NAME".into(), value: String::new(), description: String::new() }.validate(false).is_ok());
+        assert!(
+            VariableValues {
+                name: "   ".into(),
+                value: String::new(),
+                description: String::new()
+            }
+            .validate(false)
+            .is_err()
+        );
+        assert!(
+            VariableValues {
+                name: "bad name".into(),
+                value: String::new(),
+                description: String::new()
+            }
+            .validate(false)
+            .is_ok()
+        );
+        assert!(
+            VariableValues {
+                name: "GOOD_NAME".into(),
+                value: String::new(),
+                description: String::new()
+            }
+            .validate(false)
+            .is_ok()
+        );
     }
 
     #[test]
     fn variable_edit_is_dirty_only_when_value_or_description_changes() {
         let original = variable_edit_values("X", "1", Some("desc"));
         assert!(!original.is_dirty(&original));
-        assert!(VariableValues { value: "2".into(), ..original.clone() }.is_dirty(&original));
-        assert!(VariableValues { description: "other".into(), ..original.clone() }.is_dirty(&original));
+        assert!(
+            VariableValues {
+                value: "2".into(),
+                ..original.clone()
+            }
+            .is_dirty(&original)
+        );
+        assert!(
+            VariableValues {
+                description: "other".into(),
+                ..original.clone()
+            }
+            .is_dirty(&original)
+        );
     }
 
     #[test]
     fn secret_requires_name_and_value() {
         assert!(!SecretValues::default().validate());
-        assert!(!SecretValues { name: "TOKEN".into(), ..SecretValues::default() }.validate());
-        assert!(SecretValues { name: "TOKEN".into(), value: "v".into(), ..SecretValues::default() }.validate());
+        assert!(
+            !SecretValues {
+                name: "TOKEN".into(),
+                ..SecretValues::default()
+            }
+            .validate()
+        );
+        assert!(
+            SecretValues {
+                name: "TOKEN".into(),
+                value: "v".into(),
+                ..SecretValues::default()
+            }
+            .validate()
+        );
     }
 }

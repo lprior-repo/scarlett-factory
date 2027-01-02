@@ -13,7 +13,12 @@ pub struct Loaded<T> {
 
 impl<T> Default for Loaded<T> {
     fn default() -> Self {
-        Self { data: None, error: None, loading: false, attempt: 0 }
+        Self {
+            data: None,
+            error: None,
+            loading: false,
+            attempt: 0,
+        }
     }
 }
 
@@ -22,7 +27,10 @@ pub fn use_loaded<T: Clone + 'static>(
     project_id: String,
     load: impl Fn(Client) -> ClientFuture<T> + Clone + 'static,
 ) -> (Signal<Loaded<T>>, Callback<()>) {
-    let mut state = use_signal(|| Loaded { loading: true, ..Loaded::default() });
+    let mut state = use_signal(|| Loaded {
+        loading: true,
+        ..Loaded::default()
+    });
     let attempt = use_signal(|| 0_u64);
     use_effect(move || {
         let generation = attempt();

@@ -31,7 +31,12 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [Self::Environments, Self::Mcps, Self::Variables, Self::Secrets];
+    pub const ALL: [Self; 4] = [
+        Self::Environments,
+        Self::Mcps,
+        Self::Variables,
+        Self::Secrets,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -73,17 +78,61 @@ pub struct RouteMeta {
 }
 
 pub const ROUTES: [RouteMeta; 11] = [
-    RouteMeta { name: "environments", path: "/factories/:project_id/settings/environments", section: Section::Environments },
-    RouteMeta { name: "environment-new", path: "/factories/:project_id/settings/environments/new", section: Section::Environments },
-    RouteMeta { name: "environment-edit", path: "/factories/:project_id/settings/environments/:id/edit", section: Section::Environments },
-    RouteMeta { name: "mcps", path: "/factories/:project_id/settings/mcps", section: Section::Mcps },
-    RouteMeta { name: "mcp-new", path: "/factories/:project_id/settings/mcps/new", section: Section::Mcps },
-    RouteMeta { name: "mcp-edit", path: "/factories/:project_id/settings/mcps/:id/edit", section: Section::Mcps },
-    RouteMeta { name: "variables", path: "/factories/:project_id/settings/variables", section: Section::Variables },
-    RouteMeta { name: "variable-new", path: "/factories/:project_id/settings/variables/new", section: Section::Variables },
-    RouteMeta { name: "variable-edit", path: "/factories/:project_id/settings/variables/:name/edit", section: Section::Variables },
-    RouteMeta { name: "secrets", path: "/factories/:project_id/settings/secrets", section: Section::Secrets },
-    RouteMeta { name: "secret-new", path: "/factories/:project_id/settings/secrets/new", section: Section::Secrets },
+    RouteMeta {
+        name: "environments",
+        path: "/factories/:project_id/settings/environments",
+        section: Section::Environments,
+    },
+    RouteMeta {
+        name: "environment-new",
+        path: "/factories/:project_id/settings/environments/new",
+        section: Section::Environments,
+    },
+    RouteMeta {
+        name: "environment-edit",
+        path: "/factories/:project_id/settings/environments/:id/edit",
+        section: Section::Environments,
+    },
+    RouteMeta {
+        name: "mcps",
+        path: "/factories/:project_id/settings/mcps",
+        section: Section::Mcps,
+    },
+    RouteMeta {
+        name: "mcp-new",
+        path: "/factories/:project_id/settings/mcps/new",
+        section: Section::Mcps,
+    },
+    RouteMeta {
+        name: "mcp-edit",
+        path: "/factories/:project_id/settings/mcps/:id/edit",
+        section: Section::Mcps,
+    },
+    RouteMeta {
+        name: "variables",
+        path: "/factories/:project_id/settings/variables",
+        section: Section::Variables,
+    },
+    RouteMeta {
+        name: "variable-new",
+        path: "/factories/:project_id/settings/variables/new",
+        section: Section::Variables,
+    },
+    RouteMeta {
+        name: "variable-edit",
+        path: "/factories/:project_id/settings/variables/:name/edit",
+        section: Section::Variables,
+    },
+    RouteMeta {
+        name: "secrets",
+        path: "/factories/:project_id/settings/secrets",
+        section: Section::Secrets,
+    },
+    RouteMeta {
+        name: "secret-new",
+        path: "/factories/:project_id/settings/secrets/new",
+        section: Section::Secrets,
+    },
 ];
 
 #[derive(Clone)]
@@ -93,7 +142,10 @@ pub struct Registration {
 }
 
 pub fn registration() -> Registration {
-    Registration { sections: Section::ALL, routes: &ROUTES }
+    Registration {
+        sections: Section::ALL,
+        routes: &ROUTES,
+    }
 }
 
 #[cfg(test)]
@@ -111,7 +163,11 @@ mod tests {
 
     #[test]
     fn route_metadata_has_no_detail_routes() {
-        assert!(!ROUTES.iter().any(|route| route.name == "environment-detail"));
+        assert!(
+            !ROUTES
+                .iter()
+                .any(|route| route.name == "environment-detail")
+        );
         assert!(!ROUTES.iter().any(|route| route.name == "secret-edit"));
     }
 }

@@ -30,8 +30,8 @@ mod knowledge;
 mod models;
 mod new_session;
 mod operations;
-mod parity;
 mod overview;
+mod parity;
 mod rule_decisions;
 mod schedules;
 mod sessions;
@@ -200,6 +200,32 @@ enum Route {
     SettingsFactoryMemory { project_id: String },
     #[route("/factories/:project_id/settings/environment")]
     SettingsEnvironment { project_id: String },
+    #[route("/factories/:project_id/settings/environments/new?:provider")]
+    SettingsEnvironmentsNew {
+        project_id: String,
+        provider: Option<String>,
+    },
+    #[route("/factories/:project_id/settings/environments/:environment_id/edit")]
+    SettingsEnvironmentsEdit {
+        project_id: String,
+        environment_id: String,
+    },
+    #[route("/factories/:project_id/settings/mcps/new?:..query")]
+    SettingsMcpsNew {
+        project_id: String,
+        query: McpNewQuery,
+    },
+    #[route("/factories/:project_id/settings/mcps/:mcp_id/edit")]
+    SettingsMcpsEdit { project_id: String, mcp_id: String },
+    #[route("/factories/:project_id/settings/variables/new")]
+    SettingsVariablesNew { project_id: String },
+    #[route("/factories/:project_id/settings/variables/:name/edit")]
+    SettingsVariablesEdit { project_id: String, name: String },
+    #[route("/factories/:project_id/settings/secrets/new?:name")]
+    SettingsSecretsNew {
+        project_id: String,
+        name: Option<String>,
+    },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
     #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id?:sessionId")]
@@ -875,6 +901,100 @@ fn ChannelThread(thread_id: String, sessionId: Option<String>) -> Element {
 #[component]
 fn Settings(project_id: String, section: String) -> Element {
     rsx! { settings::SettingsPage { project_id, section } }
+}
+
+#[component]
+fn SettingsEnvironmentsNew(project_id: String, provider: Option<String>) -> Element {
+    rsx! { parity::s10::EnvironmentNewScreen {
+        key: "{project_id}/environments/new/{provider:?}",
+        project_id: project_id.clone(),
+        client: parity::s10::Client::http(project_id.clone()),
+        provider,
+    } }
+}
+
+#[component]
+fn SettingsEnvironmentsEdit(project_id: String, environment_id: String) -> Element {
+    rsx! { parity::s10::EnvironmentEditScreen {
+        key: "{project_id}/environments/{environment_id}/edit",
+        project_id: project_id.clone(),
+        client: parity::s10::Client::http(project_id.clone()),
+        environment_id,
+    } }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct McpNewQuery {
+    transport: Option<String>,
+}
+
+impl From<&str> for McpNewQuery {
+    fn from(query: &str) -> Self {
+        let transport = query.split('&').find_map(|part| {
+            let (key, value) = part.split_once('=')?;
+            (key == "type").then(|| value.to_owned())
+        });
+        Self { transport }
+    }
+}
+
+impl std::fmt::Display for McpNewQuery {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(transport) = &self.transport {
+            write!(formatter, "type={transport}")?;
+        }
+        Ok(())
+    }
+}
+
+#[component]
+fn SettingsMcpsNew(project_id: String, query: McpNewQuery) -> Element {
+    let transport = query.transport;
+    rsx! { parity::s10::McpNewScreen {
+        key: "{project_id}/mcps/new/{transport:?}",
+        project_id: project_id.clone(),
+        client: parity::s10::Client::http(project_id.clone()),
+        transport,
+    } }
+}
+
+#[component]
+fn SettingsMcpsEdit(project_id: String, mcp_id: String) -> Element {
+    rsx! { parity::s10::McpEditScreen {
+        key: "{project_id}/mcps/{mcp_id}/edit",
+        project_id: project_id.clone(),
+        client: parity::s10::Client::http(project_id.clone()),
+        mcp_id,
+    } }
+}
+
+#[component]
+fn SettingsVariablesNew(project_id: String) -> Element {
+    rsx! { parity::s10::VariableNewScreen {
+        key: "{project_id}/variables/new",
+        project_id: project_id.clone(),
+        client: parity::s10::Client::http(project_id.clone()),
+    } }
+}
+
+#[component]
+fn SettingsVariablesEdit(project_id: String, name: String) -> Element {
+    rsx! { parity::s10::VariableEditScreen {
+        key: "{project_id}/variables/{name}/edit",
+        project_id: project_id.clone(),
+        client: parity::s10::Client::http(project_id.clone()),
+        name,
+    } }
+}
+
+#[component]
+fn SettingsSecretsNew(project_id: String, name: Option<String>) -> Element {
+    rsx! { parity::s10::SecretNewScreen {
+        key: "{project_id}/secrets/new/{name:?}",
+        project_id: project_id.clone(),
+        client: parity::s10::Client::http(project_id.clone()),
+        name,
+    } }
 }
 
 #[component]

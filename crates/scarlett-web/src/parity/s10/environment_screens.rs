@@ -1,24 +1,32 @@
 use dioxus::prelude::*;
 
 use super::api::{Client, CreateEnvironmentRequest, SettingsClient};
-use super::common::{Breadcrumb, ErrorState, InlineError, LoadingState, Toast, ToastHost, ToastTone, load_message, push_toast};
-use super::environment_form::{EnvironmentForm, EnvironmentFormValues, creatable_providers, parse_creatable_provider};
+use super::common::{
+    Breadcrumb, ErrorState, InlineError, LoadingState, Toast, ToastHost, ToastTone,
+    edit_load_message, load_message, push_toast,
+};
+use super::environment_form::{EnvironmentForm, EnvironmentFormValues, parse_creatable_provider};
 use super::loader::{client_for, use_loaded};
 
 #[component]
-pub fn EnvironmentNewScreen(project_id: String, client: Client, provider: Option<String>) -> Element {
+pub fn EnvironmentNewScreen(
+    project_id: String,
+    client: Client,
+    provider: Option<String>,
+) -> Element {
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
-    let (settings, retry) = use_loaded(client.clone(), project_id.clone(), |client| client.server_settings());
-    let providers = settings.read().data.as_ref().map(|settings| settings.server.sandbox.providers.iter().map(|(name, settings)| (name.clone(), settings.enabled)).collect()).unwrap_or_default();
-    let available = creatable_providers(&providers);
-    let selected = parse_creatable_provider(provider.as_deref(), &providers);
-    let mut values = use_signal(|| {
-        let mut values = EnvironmentFormValues::default();
-        values.provider = selected.clone();
-        values
+    let (settings, retry) = use_loaded(client.clone(), project_id.clone(), |client| {
+        client.server_settings()
     });
+    let selected = parse_creatable_provider(provider.as_deref());
+    let mut values = use_signal(|| None::<EnvironmentFormValues>);
+    if settings.peek().data.is_some() && values.peek().is_none() {
+        let mut initial = EnvironmentFormValues::default();
+        initial.provider = selected.clone();
+        values.set(Some(initial));
+    }
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut toasts = use_signal(Vec::<Toast>::new);
@@ -35,15 +43,15 @@ pub fn EnvironmentNewScreen(project_id: String, client: Client, provider: Option
                 ErrorState { title: "Providers", message: load_message(load_error, "providers", "Couldn't load providers. Please try again."), on_retry: move |_| retry.call(()) }
             } else {
                 EnvironmentForm {
-                    values: values.read().clone(),
+                    key: "{selected}",
+                    values: values.read().clone().unwrap_or_default(),
                     lock_id: false,
-                    providers: available,
                     busy: *busy.read(),
                     error: error.read().clone(),
                     submit_label: "Create environment".to_owned(),
                     pending_label: "Creating…",
                     cancel_path: path.clone(),
-                    on_change: move |next| values.set(next),
+                    on_change: move |next| values.set(Some(next)),
                     on_submit: move |next: EnvironmentFormValues| {
                         if *busy.peek() { return; }
                         busy.set(true);
@@ -76,16 +84,25 @@ pub fn EnvironmentNewScreen(project_id: String, client: Client, provider: Option
 }
 
 #[component]
-pub fn EnvironmentEditScreen(project_id: String, client: Client, environment_id: String) -> Element {
+pub fn EnvironmentEditScreen(
+    project_id: String,
+    client: Client,
+    environment_id: String,
+) -> Element {
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
     let id = environment_id.clone();
-    let (environment, retry) = use_loaded(client.clone(), project_id.clone(), move |client| client.environment(id.clone()));
+    let (environment, retry) = use_loaded(client.clone(), project_id.clone(), move |client| {
+        client.environment(id.clone())
+    });
     let mut values = use_signal(|| None::<(String, EnvironmentFormValues)>);
     if values.peek().is_none() {
         if let Some(environment) = environment.peek().data.as_ref() {
-            values.set(Some((environment.revision.clone(), EnvironmentFormValues::from_environment(environment))));
+            values.set(Some((
+                environment.revision.clone(),
+                EnvironmentFormValues::from_environment(environment),
+            )));
         }
     }
     let mut busy = use_signal(|| false);
@@ -101,13 +118,12 @@ pub fn EnvironmentEditScreen(project_id: String, client: Client, environment_id:
             if environment.read().loading && current.is_none() {
                 LoadingState { label: "Loading environment…" }
             } else if let Some(load_error) = &environment.read().error {
-                ErrorState { title: "Environment", message: load_message(load_error, "environment", "Couldn't load this environment. It may have been deleted."), on_retry: move |_| retry.call(()) }
+                ErrorState { title: "Environment", message: edit_load_message(load_error, "environment", "Couldn't load this environment. It may have been deleted."), on_retry: move |_| retry.call(()) }
             } else if let (Some(environment), Some((revision, form))) = (current, values.read().clone()) {
                 EnvironmentForm {
                     key: "{revision}",
                     values: form,
                     lock_id: true,
-                    providers: Vec::new(),
                     busy: *busy.read(),
                     error: error.read().clone(),
                     submit_label: "Save changes".to_owned(),
@@ -154,4 +170,3 @@ pub fn EnvironmentEditScreen(project_id: String, client: Client, environment_id:
         }
     }
 }
-

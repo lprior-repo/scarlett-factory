@@ -1,9 +1,13 @@
-use std::collections::BTreeSet;
-
 use dioxus::prelude::*;
 
-use super::api::{CreateMcpServerRequest, McpProtocol, McpServer, McpServerSettings, McpTransportInput, McpTransportView};
-use super::common::{FormFooter, InlineError, KeyValueEditor, KeyValueEntry, Panel, entries_from_keys, id_is_valid, map_from_entries, optional};
+use super::api::{
+    CreateMcpServerRequest, McpProtocol, McpServer, McpServerSettings, McpTransportInput,
+    McpTransportView,
+};
+use super::common::{
+    FormFooter, InlineError, KeyValueEditor, KeyValueEntry, Panel, entries_from_keys, id_is_valid,
+    map_from_entries, optional,
+};
 
 pub const DEFAULT_STARTUP_TIMEOUT_SECS: u64 = 10;
 pub const DEFAULT_TOOL_TIMEOUT_SECS: u64 = 60;
@@ -55,7 +59,6 @@ pub struct McpServerFormValues {
     pub headers: Vec<KeyValueEntry>,
     pub port: u32,
     pub env: Vec<KeyValueEntry>,
-    pub write_only_keys: BTreeSet<String>,
 }
 
 impl McpServerFormValues {
@@ -73,7 +76,6 @@ impl McpServerFormValues {
             headers: Vec::new(),
             port: DEFAULT_SANDBOX_PORT,
             env: Vec::new(),
-            write_only_keys: BTreeSet::new(),
         }
     }
 
@@ -88,35 +90,43 @@ impl McpServerFormValues {
             McpTransportView::Stdio { command, env_keys } => {
                 values.command = command.join(" ");
                 values.env = entries_from_keys(env_keys);
-                values.write_only_keys = env_keys.iter().cloned().collect();
             }
-            McpTransportView::Http { protocol, url, header_keys } => {
+            McpTransportView::Http {
+                protocol,
+                url,
+                header_keys,
+            } => {
                 values.protocol = *protocol;
                 values.url = url.clone();
                 values.headers = entries_from_keys(header_keys);
-                values.write_only_keys = header_keys.iter().cloned().collect();
             }
-            McpTransportView::Sandbox { protocol, command, port, env_keys } => {
+            McpTransportView::Sandbox {
+                protocol,
+                command,
+                port,
+                env_keys,
+            } => {
                 values.protocol = *protocol;
                 values.command = command.join(" ");
                 values.port = u32::from(*port);
                 values.env = entries_from_keys(env_keys);
-                values.write_only_keys = env_keys.iter().cloned().collect();
             }
         }
         values
     }
 
     pub fn active_entries(&self) -> &[KeyValueEntry] {
-        if self.transport == McpTransportKind::Http { &self.headers } else { &self.env }
+        if self.transport == McpTransportKind::Http {
+            &self.headers
+        } else {
+            &self.env
+        }
     }
 
-    pub fn has_write_only_values(&self) -> bool {
-        self.active_entries().iter().all(|entry| {
-            entry.key.trim().is_empty()
-                || entry.value != ""
-                || !self.write_only_keys.contains(entry.key.trim())
-        })
+    pub fn write_only_rows_have_values(&self) -> bool {
+        self.active_entries()
+            .iter()
+            .all(|entry| entry.key.trim().is_empty() || !entry.value.is_empty())
     }
 
     pub fn settings(&self) -> McpServerSettings {
@@ -148,7 +158,19 @@ impl McpServerFormValues {
     }
 
     pub fn create_request(&self) -> CreateMcpServerRequest {
-        CreateMcpServerRequest { id: self.id.trim().to_owned(), settings: self.settings() }
+        CreateMcpServerRequest {
+            id: self.id.trim().to_owned(),
+            settings: self.settings(),
+        }
+    }
+}
+
+pub fn has_write_only_values(server: &McpServer) -> bool {
+    match &server.transport {
+        McpTransportView::Stdio { env_keys, .. } | McpTransportView::Sandbox { env_keys, .. } => {
+            !env_keys.is_empty()
+        }
+        McpTransportView::Http { header_keys, .. } => !header_keys.is_empty(),
     }
 }
 
@@ -168,14 +190,20 @@ pub fn is_mcp_form_valid(values: &McpServerFormValues, is_edit: bool) -> bool {
     if !is_edit && !id_is_valid(values.id.trim()) {
         return false;
     }
-    if values.display_name.trim().is_empty() || !values.has_write_only_values() {
+    if values.display_name.trim().is_empty() {
         return false;
     }
-    match values.transport {
+    let transport_valid = match values.transport {
         McpTransportKind::Stdio => !values.command.trim().is_empty(),
         McpTransportKind::Http => !values.url.trim().is_empty(),
-        McpTransportKind::Sandbox => !values.command.trim().is_empty() && (1..=65535).contains(&values.port),
+        McpTransportKind::Sandbox => {
+            !values.command.trim().is_empty() && (1..=65535).contains(&values.port)
+        }
+    };
+    if !transport_valid {
+        return false;
     }
+    !is_edit || values.write_only_rows_have_values()
 }
 
 pub fn transport_summary(server: &McpServer) -> String {
@@ -184,7 +212,11 @@ pub fn transport_summary(server: &McpServer) -> String {
         McpTransportView::Http { url, .. } => url.clone(),
         McpTransportView::Sandbox { command, port, .. } => {
             let command = command.join(" ");
-            if command.is_empty() { format!("port {port}") } else { format!("{command} · port {port}") }
+            if command.is_empty() {
+                format!("port {port}")
+            } else {
+                format!("{command} · port {port}")
+            }
         }
     }
 }
@@ -194,22 +226,39 @@ pub fn looks_like_credential(key: &str, value: &str) -> bool {
         return false;
     }
     let key = key.to_ascii_lowercase();
-    let credential_key = ["authorization", "password", "passwd", "secret", "token", "api-key", "api_key", "apikey"]
-        .iter()
-        .any(|pattern| key.contains(pattern))
-        || ["_key", "_token", "_secret"].iter().any(|suffix| key.ends_with(suffix));
+    let credential_key = [
+        "authorization",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api-key",
+        "api_key",
+        "apikey",
+    ]
+    .iter()
+    .any(|pattern| key.contains(pattern))
+        || ["_key", "_token", "_secret"]
+            .iter()
+            .any(|suffix| key.ends_with(suffix));
     credential_key || looks_high_entropy(value)
 }
 
 fn is_template_reference(value: &str) -> bool {
-    let Some(start) = value.find("{{") else {
-        return false;
-    };
-    let rest = value[start + 2..].trim_start();
-    let Some(rest) = rest.get(..7).map(str::to_ascii_lowercase) else {
-        return false;
-    };
-    rest.starts_with("secrets.") || rest.starts_with("env.") || rest.starts_with("vars.")
+    let lower = value.to_ascii_lowercase();
+    let mut offset = 0;
+    while let Some(relative) = lower[offset..].find("{{") {
+        let start = offset + relative + 2;
+        let rest = lower[start..].trim_start();
+        if ["secrets.", "env.", "vars."]
+            .iter()
+            .any(|namespace| rest.starts_with(namespace))
+        {
+            return true;
+        }
+        offset = start;
+    }
+    false
 }
 
 fn looks_high_entropy(value: &str) -> bool {
@@ -217,8 +266,12 @@ fn looks_high_entropy(value: &str) -> bool {
         return false;
     }
     let classes = [
-        value.chars().any(|character| character.is_ascii_lowercase()),
-        value.chars().any(|character| character.is_ascii_uppercase()),
+        value
+            .chars()
+            .any(|character| character.is_ascii_lowercase()),
+        value
+            .chars()
+            .any(|character| character.is_ascii_uppercase()),
         value.chars().any(|character| character.is_ascii_digit()),
     ]
     .into_iter()
@@ -241,7 +294,11 @@ pub fn secret_name_for_key(key: &str) -> String {
             underscore = true;
         }
     }
-    if name.is_empty() { "SECRET".to_owned() } else { name }
+    if name.is_empty() {
+        "SECRET".to_owned()
+    } else {
+        name
+    }
 }
 
 pub fn secret_reference(name: &str) -> String {
@@ -253,7 +310,9 @@ pub fn credential_warnings(values: &McpServerFormValues) -> Vec<usize> {
         .active_entries()
         .iter()
         .enumerate()
-        .filter_map(|(index, entry)| looks_like_credential(&entry.key, &entry.value).then_some(index))
+        .filter_map(|(index, entry)| {
+            looks_like_credential(&entry.key, &entry.value).then_some(index)
+        })
         .collect()
 }
 
@@ -270,7 +329,7 @@ pub struct McpServerFormProps {
     pub cancel_path: String,
     pub on_change: EventHandler<McpServerFormValues>,
     pub on_submit: EventHandler<McpServerFormValues>,
-    pub on_store_secret: EventHandler<(String, String)>,
+    pub on_store_secret: EventHandler<String>,
 }
 
 #[component]
@@ -297,10 +356,7 @@ pub fn McpServerForm(props: McpServerFormProps) -> Element {
     let secret_values = values.clone();
     let hint_rows = entries.iter().cloned().enumerate().map(|(index, entry)| {
         let key = entry.key.clone();
-        let show_write_only = props.is_edit
-            && values.write_only_keys.contains(key.trim())
-            && entry.value.is_empty()
-            && !key.trim().is_empty();
+        let show_write_only = props.is_edit && entry.value.is_empty() && !key.trim().is_empty();
         let show_warning = warning_indexes.contains(&index);
         let busy = props.busy;
         let store_values = values.clone();
@@ -320,13 +376,12 @@ pub fn McpServerForm(props: McpServerFormProps) -> Element {
                             disabled: busy,
                             onclick: move |_| {
                                 let name = secret_name_for_key(&key);
-                                let reference = secret_reference(&name);
                                 let mut next = store_values.clone();
                                 let mut next_entries = next.active_entries().to_vec();
-                                next_entries[index].value = reference;
+                                next_entries[index].value = secret_reference(&name);
                                 if next.transport == McpTransportKind::Http { next.headers = next_entries; } else { next.env = next_entries; }
                                 on_change.call(next);
-                                on_store_secret.call((name, reference));
+                                on_store_secret.call(name);
                             },
                             "Store as secret"
                         }
@@ -449,7 +504,7 @@ pub fn McpServerForm(props: McpServerFormProps) -> Element {
                         TextField {
                             label: "Command",
                             value: values.command.clone(),
-                            placeholder: if values.transport == McpTransportKind::Stdio { "npx -y @modelcontextprotocol/server-github" } else { "python server.py" },
+                            placeholder: command_placeholder(values.transport),
                             help: "Command and arguments used to launch the MCP server.",
                             disabled: props.busy,
                             on_change: move |value| {
@@ -493,7 +548,7 @@ pub fn McpServerForm(props: McpServerFormProps) -> Element {
                     label { class: "text-sm font-medium", if values.transport == McpTransportKind::Http { "Headers" } else { "Environment variables" } }
                     KeyValueEditor {
                         entries: entries.clone(),
-                        add_label: if values.transport == McpTransportKind::Http { "Add header" } else { "Add variable" },
+                        add_label: entries_label(values.transport),
                         disabled: props.busy,
                         on_change: move |next_entries| {
                             let mut next = entries_values.clone();
@@ -512,6 +567,22 @@ pub fn McpServerForm(props: McpServerFormProps) -> Element {
                 can_submit: valid,
             }
         }
+    }
+}
+
+fn command_placeholder(transport: McpTransportKind) -> &'static str {
+    if transport == McpTransportKind::Stdio {
+        "npx -y @modelcontextprotocol/server-github"
+    } else {
+        "python server.py"
+    }
+}
+
+fn entries_label(transport: McpTransportKind) -> &'static str {
+    if transport == McpTransportKind::Http {
+        "Add header"
+    } else {
+        "Add variable"
     }
 }
 
@@ -583,7 +654,10 @@ mod tests {
     #[test]
     fn transport_query_defaults_to_stdio() {
         assert_eq!(McpTransportKind::parse("http"), McpTransportKind::Http);
-        assert_eq!(McpTransportKind::parse("sandbox"), McpTransportKind::Sandbox);
+        assert_eq!(
+            McpTransportKind::parse("sandbox"),
+            McpTransportKind::Sandbox
+        );
         assert_eq!(McpTransportKind::parse("unknown"), McpTransportKind::Stdio);
     }
 
@@ -602,8 +676,11 @@ mod tests {
         values.port = 3000;
         values.command = "python server.py".into();
         assert!(is_mcp_form_valid(&values, true));
-        values.env = vec![KeyValueEntry { key: "TOKEN".into(), value: String::new() }];
-        values.write_only_keys = BTreeSet::from(["TOKEN".into()]);
+        values.env = vec![KeyValueEntry {
+            key: "TOKEN".into(),
+            value: String::new(),
+        }];
+        assert!(is_mcp_form_valid(&values, false));
         assert!(!is_mcp_form_valid(&values, true));
         values.env[0].value = "replacement".into();
         assert!(is_mcp_form_valid(&values, true));
@@ -628,16 +705,53 @@ mod tests {
             }
             other => panic!("unexpected transport {other:?}"),
         }
-        assert_eq!(command_from_input(" npx  -y\tserver "), vec!["npx", "-y", "server"]);
+        assert_eq!(
+            command_from_input(" npx  -y\tserver "),
+            vec!["npx", "-y", "server"]
+        );
     }
 
     #[test]
     fn credential_heuristics_match_upstream_rules() {
-        assert!(looks_like_credential("Authorization", "Bearer **redacted**"));
-        assert!(looks_like_credential("ordinary", "abcDEF1234567890xyz"));
+        assert!(looks_like_credential(
+            "Authorization",
+            "Bearer **redacted**"
+        ));
+        assert!(!looks_like_credential("ordinary", "abcDEF1234567890xyz"));
+        assert!(!looks_like_credential(
+            "ordinary",
+            "prefix {{ SeCrEtS.TOKEN }} suffix"
+        ));
+        assert!(!looks_like_credential(
+            "ordinary",
+            "prefix {{unknown}} suffix {{ ENV.HOME }} suffix"
+        ));
+        assert!(!looks_like_credential("ordinary", "{{{{ secrets.TOKEN }}"));
+        assert!(looks_like_credential("ApiKey", "short"));
+        assert!(looks_like_credential("service_api-key", "short"));
         assert!(!looks_like_credential("TOKEN", ""));
         assert!(!looks_like_credential("TOKEN", "{{ secrets.TOKEN }}"));
+        assert!(!looks_like_credential(
+            "ordinary",
+            "prefix {{ other.value }} abcDEF1234567890xyz"
+        ));
+        assert!(!looks_like_credential(
+            "ordinary",
+            "prefix {{ other.value }} ABCDEFGHIJKLMNOPQRST1"
+        ));
+        assert!(looks_like_credential(
+            "ordinary",
+            "prefix{{other.value}}ABCDEFGHIJKLMNOPQRST1"
+        ));
+        assert!(!looks_like_credential(
+            "ordinary",
+            "prefix {{ secrets.TOKEN }} ABCDEFGHIJKLMNOPQRST1"
+        ));
         assert!(!looks_like_credential("ordinary", "short"));
+        assert!(!looks_like_credential("ordinary", "abcDEF12345678 9xyz"));
+        assert!(!looks_like_credential("ordinary", "abcDEF1234567890xy"));
+        assert!(!looks_like_credential("ordinary", "abcdefghijklmnopqrst"));
+        assert!(looks_like_credential("ordinary", "ABCDEFGHIJKLMNOPQRST1"));
         assert_eq!(secret_name_for_key("api-key"), "API_KEY");
         assert_eq!(secret_name_for_key("---"), "SECRET");
         assert_eq!(secret_reference("API_KEY"), "{{ secrets.API_KEY }}");
@@ -646,12 +760,20 @@ mod tests {
     #[test]
     fn summaries_match_transport_shapes() {
         let stdio = McpServer {
-            transport: McpTransportView::Stdio { command: vec!["npx".into(), "server".into()], env_keys: vec![] },
+            transport: McpTransportView::Stdio {
+                command: vec!["npx".into(), "server".into()],
+                env_keys: vec![],
+            },
             ..McpServer::default()
         };
         assert_eq!(transport_summary(&stdio), "npx server");
         let sandbox = McpServer {
-            transport: McpTransportView::Sandbox { protocol: McpProtocol::Sse, command: vec![], port: 3000, env_keys: vec![] },
+            transport: McpTransportView::Sandbox {
+                protocol: McpProtocol::Sse,
+                command: vec![],
+                port: 3000,
+                env_keys: vec![],
+            },
             ..McpServer::default()
         };
         assert_eq!(transport_summary(&sandbox), "port 3000");

@@ -1,6 +1,9 @@
 use dioxus::prelude::*;
 
-use super::actions::{DeleteDialog, DeleteState, DeleteTarget, ResourceKind, RowActions, begin_delete, cancel_delete, run_delete};
+use super::actions::{
+    DeleteDialog, DeleteState, DeleteTarget, ResourceKind, RowActions, begin_delete, cancel_delete,
+    run_delete,
+};
 use super::api::{Client, McpServer, SettingsClient};
 use super::common::{EmptyState, ErrorState, LoadingState, Panel, Toast, ToastHost, load_message};
 use super::loader::{client_for, use_loaded};
@@ -15,7 +18,9 @@ pub fn McpsScreen(project_id: String, client: Client) -> Element {
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { ErrorState { title: "MCP servers", message: "Project settings are unavailable.".to_owned(), on_retry: move |_| {} } };
     };
-    let (servers, retry) = use_loaded(client.clone(), project_id.clone(), |client| client.list_mcps());
+    let (mut servers, retry) = use_loaded(client.clone(), project_id.clone(), |client| {
+        client.list_mcps()
+    });
     let mut delete = use_signal(DeleteState::default);
     let mut toasts = use_signal(Vec::<Toast>::new);
     let mut toast_id = use_signal(|| 0_u64);
@@ -58,7 +63,18 @@ pub fn McpsScreen(project_id: String, client: Client) -> Element {
             DeleteDialog {
                 state: delete.read().clone(),
                 on_cancel: move |_| cancel_delete(&mut delete.write()),
-                on_confirm: move |target| run_delete(client.clone(), target, delete, toasts, toast_id, { let retry = retry; move || retry.call(()) }, { let retry = retry; move || retry.call(()) }),
+                on_confirm: move |target: DeleteTarget| {
+                    let removed = target.name.clone();
+                    run_delete(client.clone(), target, delete, toasts, toast_id, {
+                        let retry = retry;
+                        move || {
+                            if let Some(items) = servers.write().data.as_mut() {
+                                items.retain(|server| server.id != removed);
+                            }
+                            retry.call(());
+                        }
+                    }, { let retry = retry; move || retry.call(()) });
+                },
             }
             ToastHost { toasts: toasts.read().clone(), on_dismiss: move |id| toasts.write().retain(|toast| toast.id != id) }
         }

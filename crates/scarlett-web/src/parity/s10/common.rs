@@ -11,19 +11,24 @@ pub struct ClientError {
 
 impl ClientError {
     pub fn http(status: u16, message: Option<String>) -> Self {
-        Self { status: Some(status), message }
+        Self {
+            status: Some(status),
+            message,
+        }
     }
 
     pub fn transport(message: String) -> Self {
-        Self { status: None, message: Some(message) }
+        Self {
+            status: None,
+            message: Some(message),
+        }
     }
 
     pub fn description(&self, fallback: &str) -> String {
-        self.message.clone().filter(|message| !message.is_empty()).unwrap_or_else(|| fallback.to_owned())
-    }
-
-    pub fn is_forbidden(&self) -> bool {
-        matches!(self.status, Some(401 | 403))
+        self.message
+            .clone()
+            .filter(|message| !message.is_empty())
+            .unwrap_or_else(|| fallback.to_owned())
     }
 }
 
@@ -53,11 +58,21 @@ pub fn map_from_entries(entries: &[KeyValueEntry]) -> std::collections::BTreeMap
 }
 
 pub fn entries_from_map(map: &std::collections::BTreeMap<String, String>) -> Vec<KeyValueEntry> {
-    map.iter().map(|(key, value)| KeyValueEntry { key: key.clone(), value: value.clone() }).collect()
+    map.iter()
+        .map(|(key, value)| KeyValueEntry {
+            key: key.clone(),
+            value: value.clone(),
+        })
+        .collect()
 }
 
 pub fn entries_from_keys(keys: &[String]) -> Vec<KeyValueEntry> {
-    keys.iter().map(|key| KeyValueEntry { key: key.clone(), value: String::new() }).collect()
+    keys.iter()
+        .map(|key| KeyValueEntry {
+            key: key.clone(),
+            value: String::new(),
+        })
+        .collect()
 }
 
 pub fn id_is_valid(value: &str) -> bool {
@@ -69,7 +84,8 @@ pub fn id_is_valid(value: &str) -> bool {
     if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
         return false;
     }
-    value.len() <= 63 && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    value.len() <= 63
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 pub fn optional(value: &str) -> Option<String> {
@@ -105,7 +121,12 @@ pub struct Toast {
     pub tone: ToastTone,
 }
 
-pub fn push_toast(mut toasts: Signal<Vec<Toast>>, mut next_id: Signal<u64>, message: String, tone: ToastTone) {
+pub fn push_toast(
+    mut toasts: Signal<Vec<Toast>>,
+    mut next_id: Signal<u64>,
+    message: String,
+    tone: ToastTone,
+) {
     let id = *next_id.peek();
     next_id.set(id + 1);
     toasts.write().push(Toast { id, message, tone });
@@ -179,10 +200,32 @@ pub fn ErrorState(title: &'static str, message: String, on_retry: EventHandler<(
 }
 
 pub fn load_message(error: &ClientError, resource: &str, fallback: &str) -> String {
-    if error.is_forbidden() {
+    if error.status == Some(403) {
         return format!("You do not have access to this project's {resource}.");
     }
     error.description(fallback)
+}
+
+pub fn edit_load_message(error: &ClientError, resource: &str, fallback: &'static str) -> String {
+    if error.status == Some(404) {
+        return fallback.to_owned();
+    }
+    load_message(error, resource, fallback)
+}
+
+pub fn secret_new_path(secret_path: &str, name: &str) -> String {
+    format!("{secret_path}/new?name={}", super::api::encode(name))
+}
+
+pub fn open_secret_new_tab(secret_path: &str, name: &str) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let _ = window.open_with_url_and_target_and_features(
+        &secret_new_path(secret_path, name),
+        "_blank",
+        "noopener,noreferrer",
+    );
 }
 
 #[component]
@@ -256,7 +299,7 @@ pub fn ConfirmDialog(props: ConfirmDialogProps) -> Element {
                     class: "rounded-md border border-coral/40 bg-coral/10 px-2.5 py-1 text-sm text-coral",
                     disabled: props.pending,
                     onclick: move |_| props.on_confirm.call(()),
-                    if props.pending { props.pending_label } else { "Delete" }
+                    if props.pending { "{props.pending_label}" } else { "Delete" }
                 }
             }
         }
@@ -355,8 +398,18 @@ pub fn InlineError(message: Option<String>) -> Element {
 }
 
 #[component]
-pub fn FormFooter(cancel_path: String, submit_label: String, pending_label: &'static str, busy: bool, can_submit: bool) -> Element {
-    let label = if busy { pending_label.to_owned() } else { submit_label };
+pub fn FormFooter(
+    cancel_path: String,
+    submit_label: String,
+    pending_label: &'static str,
+    busy: bool,
+    can_submit: bool,
+) -> Element {
+    let label: String = if busy {
+        pending_label.to_owned()
+    } else {
+        submit_label
+    };
     rsx! {
         div { class: "flex justify-end gap-2",
             a {
@@ -394,8 +447,14 @@ mod tests {
     #[test]
     fn entries_skip_blank_keys_and_trim() {
         let entries = vec![
-            KeyValueEntry { key: " TZ ".into(), value: "UTC".into() },
-            KeyValueEntry { key: "  ".into(), value: "ignored".into() },
+            KeyValueEntry {
+                key: " TZ ".into(),
+                value: "UTC".into(),
+            },
+            KeyValueEntry {
+                key: "  ".into(),
+                value: "ignored".into(),
+            },
         ];
         let map = map_from_entries(&entries);
         assert_eq!(map.get("TZ").map(String::as_str), Some("UTC"));
@@ -405,8 +464,23 @@ mod tests {
     #[test]
     fn forbidden_errors_use_project_wording() {
         let error = ClientError::http(403, Some("denied".into()));
-        assert_eq!(load_message(&error, "secrets", "fallback"), "You do not have access to this project's secrets.");
+        assert_eq!(
+            load_message(&error, "secrets", "fallback"),
+            "You do not have access to this project's secrets."
+        );
+        let error = ClientError::http(401, Some("unauthorized".into()));
+        assert_eq!(load_message(&error, "secrets", "fallback"), "unauthorized");
+        let error = ClientError::http(401, None);
+        assert_eq!(load_message(&error, "secrets", "fallback"), "fallback");
         let error = ClientError::transport("offline".into());
         assert_eq!(load_message(&error, "secrets", "fallback"), "offline");
+    }
+
+    #[test]
+    fn secret_new_path_encodes_only_the_derived_name() {
+        assert_eq!(
+            secret_new_path("/factories/p/settings/secrets", "API KEY/1"),
+            "/factories/p/settings/secrets/new?name=API%20KEY%2F1"
+        );
     }
 }

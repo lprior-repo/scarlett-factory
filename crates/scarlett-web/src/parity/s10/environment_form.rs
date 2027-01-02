@@ -3,10 +3,12 @@ use std::collections::BTreeMap;
 use dioxus::prelude::*;
 
 use super::api::{
-    CreateEnvironmentRequest, DockerfileSource, Environment, EnvironmentSettings, ImageSettings, LifecycleSettings,
-    NetworkSettings, ResourceSettings,
+    CreateEnvironmentRequest, DockerfileSource, Environment, EnvironmentSettings, ImageSettings,
+    LifecycleSettings, NetworkSettings, ResourceSettings,
 };
-use super::common::{KeyValueEditor, KeyValueEntry, FormFooter, InlineError, id_is_valid, map_from_entries, optional};
+use super::common::{
+    FormFooter, InlineError, KeyValueEditor, KeyValueEntry, id_is_valid, map_from_entries, optional,
+};
 
 pub const LOCAL_PROVIDER: &str = "local";
 pub const DOCKER_PROVIDER: &str = "docker";
@@ -26,7 +28,12 @@ pub fn provider_label(provider: &str) -> String {
 }
 
 pub fn compare_provider_kinds(left: &str, right: &str) -> std::cmp::Ordering {
-    let rank = |kind: &str| BUNDLED_PROVIDERS.iter().position(|candidate| *candidate == kind).unwrap_or(BUNDLED_PROVIDERS.len());
+    let rank = |kind: &str| {
+        BUNDLED_PROVIDERS
+            .iter()
+            .position(|candidate| *candidate == kind)
+            .unwrap_or(BUNDLED_PROVIDERS.len())
+    };
     rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
 }
 
@@ -53,13 +60,9 @@ pub fn provider_kind_is_valid(value: &str) -> bool {
         && bytes.iter().copied().all(valid)
 }
 
-pub fn parse_creatable_provider(value: Option<&str>, providers: &BTreeMap<String, bool>) -> String {
+pub fn parse_creatable_provider(value: Option<&str>) -> String {
     match value {
-        Some(value)
-            if provider_kind_is_valid(value)
-                && is_clone_based_provider(value)
-                && providers.get(value).copied().unwrap_or(false) =>
-        {
+        Some(value) if provider_kind_is_valid(value) && is_clone_based_provider(value) => {
             value.to_owned()
         }
         _ => DOCKER_PROVIDER.to_owned(),
@@ -75,7 +78,11 @@ pub enum ImageSource {
 
 impl ImageSource {
     pub fn parse(value: &str) -> Self {
-        if value == "dockerfile" { Self::Dockerfile } else { Self::Image }
+        if value == "dockerfile" {
+            Self::Dockerfile
+        } else {
+            Self::Image
+        }
     }
 
     pub fn as_str(self) -> &'static str {
@@ -93,7 +100,7 @@ pub struct EnvironmentFormValues {
     pub image_source: ImageSource,
     pub docker_ref: String,
     pub dockerfile: String,
-    pub cpu: Option<u32>,
+    pub cpu: Option<i32>,
     pub memory: Option<String>,
     pub disk: Option<String>,
     pub block_network: bool,
@@ -130,9 +137,18 @@ impl EnvironmentFormValues {
         Self {
             id: environment.id.clone(),
             provider: environment.provider.clone(),
-            image_source: if environment.image.dockerfile.is_some() { ImageSource::Dockerfile } else { ImageSource::Image },
+            image_source: if environment.image.dockerfile.is_some() {
+                ImageSource::Dockerfile
+            } else {
+                ImageSource::Image
+            },
             docker_ref: environment.image.docker.clone().unwrap_or_default(),
-            dockerfile: environment.image.dockerfile.as_ref().map(|source| source.value.clone()).unwrap_or_default(),
+            dockerfile: environment
+                .image
+                .dockerfile
+                .as_ref()
+                .map(|source| source.value.clone())
+                .unwrap_or_default(),
             cpu: environment.resources.cpu,
             memory: environment.resources.memory.clone(),
             disk: environment.resources.disk.clone(),
@@ -167,19 +183,33 @@ impl EnvironmentFormValues {
             image: match self.image_source {
                 ImageSource::Dockerfile => ImageSettings {
                     docker: None,
-                    dockerfile: Some(DockerfileSource { kind: "inline".to_owned(), value: self.dockerfile.clone() }),
+                    dockerfile: Some(DockerfileSource {
+                        kind: "inline".to_owned(),
+                        value: self.dockerfile.clone(),
+                    }),
                 },
-                ImageSource::Image => ImageSettings { docker: optional(&self.docker_ref), dockerfile: None },
+                ImageSource::Image => ImageSettings {
+                    docker: optional(&self.docker_ref),
+                    dockerfile: None,
+                },
             },
-            resources: ResourceSettings { cpu: self.cpu, memory: self.memory.clone(), disk: self.disk.clone() },
+            resources: ResourceSettings {
+                cpu: self.cpu,
+                memory: self.memory.clone(),
+                disk: self.disk.clone(),
+            },
             network: NetworkSettings {
-                mode: if self.block_network { "block" } else { "allow_all" }.to_owned(),
+                mode: if self.block_network {
+                    "block".to_owned()
+                } else {
+                    "allow_all".to_owned()
+                },
                 allow: Vec::new(),
             },
             lifecycle: LifecycleSettings {
                 preserve: self.preserve,
                 stop_on_terminal: self.stop_on_terminal,
-                auto_stop: optional(&self.auto_stop),
+                auto_stop: optional(self.auto_stop.trim()),
             },
             labels: self.labels.clone(),
             env: map_from_entries(&self.env_vars),
@@ -187,7 +217,10 @@ impl EnvironmentFormValues {
     }
 
     pub fn create_request(&self) -> CreateEnvironmentRequest {
-        CreateEnvironmentRequest { id: self.id.trim().to_owned(), settings: self.settings() }
+        CreateEnvironmentRequest {
+            id: self.id.trim().to_owned(),
+            settings: self.settings(),
+        }
     }
 }
 
@@ -202,13 +235,27 @@ pub struct ResourceRange {
     pub default: u32,
 }
 
-pub const CPU_RANGE: ResourceRange = ResourceRange { min: 1, max: 8, default: 4 };
-pub const MEMORY_RANGE: ResourceRange = ResourceRange { min: 1, max: 16, default: 8 };
-pub const DISK_RANGE: ResourceRange = ResourceRange { min: 1, max: 20, default: 16 };
+pub const CPU_RANGE: ResourceRange = ResourceRange {
+    min: 1,
+    max: 8,
+    default: 4,
+};
+pub const MEMORY_RANGE: ResourceRange = ResourceRange {
+    min: 1,
+    max: 16,
+    default: 8,
+};
+pub const DISK_RANGE: ResourceRange = ResourceRange {
+    min: 1,
+    max: 20,
+    default: 16,
+};
 
 pub fn clamp_gb(value: Option<f64>, range: ResourceRange) -> u32 {
     match value {
-        Some(value) if value.is_finite() => (value.round() as i64).clamp(range.min as i64, range.max as i64) as u32,
+        Some(value) if value.is_finite() => {
+            (value.round() as i64).clamp(range.min as i64, range.max as i64) as u32
+        }
         _ => range.default,
     }
 }
@@ -218,7 +265,9 @@ pub fn parse_gb(value: Option<&str>, range: ResourceRange) -> u32 {
         return range.default;
     };
     let value = value.trim();
-    let split = value.find(|character: char| !(character.is_ascii_digit() || character == '.')).unwrap_or(value.len());
+    let split = value
+        .find(|character: char| !(character.is_ascii_digit() || character == '.'))
+        .unwrap_or(value.len());
     let (amount, unit) = value.split_at(split);
     let Ok(amount) = amount.parse::<f64>() else {
         return range.default;
@@ -257,17 +306,19 @@ pub fn resource_summary(environment: &Environment) -> String {
 }
 
 pub fn image_summary(environment: &Environment) -> String {
-    if let Some(dockerfile) = &environment.image.dockerfile {
-        return format!("Dockerfile ({} lines)", dockerfile.value.lines().count());
+    if environment.image.docker.is_some() {
+        return environment.image.docker.clone().unwrap_or_default();
     }
-    environment.image.docker.clone().unwrap_or_else(|| "No image".to_owned())
+    if let Some(dockerfile) = &environment.image.dockerfile {
+        return "Dockerfile (inline)".to_owned();
+    }
+    "No image".to_owned()
 }
 
 #[derive(Props, Clone, PartialEq)]
 pub struct EnvironmentFormProps {
     pub values: EnvironmentFormValues,
     pub lock_id: bool,
-    pub providers: Vec<String>,
     pub busy: bool,
     pub error: Option<String>,
     pub submit_label: String,
@@ -331,33 +382,12 @@ pub fn EnvironmentForm(props: EnvironmentFormProps) -> Element {
                     if !id_valid && !values.id.trim().is_empty() {
                         p { role: "alert", class: "text-xs text-coral", "ID must be lowercase letters, digits, or hyphens and start with a letter or digit." }
                     }
-                    label { r#for: "environment-provider", class: "text-sm font-medium", "Provider" }
-                    if props.lock_id {
-                        input {
-                            id: "environment-provider",
-                            aria_label: "Provider",
-                            class: "rounded-md border border-line bg-transparent px-2 py-1 text-sm",
-                            value: "{values.provider}",
-                            disabled: true,
-                            readonly: true,
-                        }
-                    } else {
-                        select {
-                            id: "environment-provider",
-                            aria_label: "Provider",
-                            class: "rounded-md border border-line bg-panel px-2 py-1 text-sm",
-                            value: "{values.provider}",
-                            disabled: props.busy,
-                            onchange: move |event| {
-                                let mut next = provider_values.clone();
-                                next.provider = event.value();
-                                on_change.call(next);
-                            },
-                            for provider in props.providers.iter() {
-                                option { key: "{provider}", value: "{provider}", "{provider_label(provider)}" }
-                            }
-                        }
-                        p { class: "text-xs text-fg-muted", "Only enabled clone-based providers are available. The local provider is not an environment." }
+                    span { class: "text-sm font-medium", "Provider" }
+                    output {
+                        id: "environment-provider",
+                        aria_label: "Provider",
+                        class: "w-fit rounded-md border border-line px-2 py-1 font-mono text-sm",
+                        "{values.provider}"
                     }
                     label { r#for: "environment-image-source", class: "text-sm font-medium", "Image source" }
                     select {
@@ -415,9 +445,9 @@ pub fn EnvironmentForm(props: EnvironmentFormProps) -> Element {
                 div { class: "flex flex-col gap-4 px-4 py-4",
                     ResourceSlider {
                         label: "CPU",
-                        value: values.cpu.map(f64::from).unwrap_or(CPU_RANGE.default as f64),
+                        value: values.cpu.map(|cpu| clamp_gb(Some(f64::from(cpu)), CPU_RANGE) as f64).unwrap_or(CPU_RANGE.default as f64),
                         range: CPU_RANGE,
-                        display: values.cpu.map(|cpu| format!("{cpu} CPU")).unwrap_or_else(|| "Default".to_owned()),
+                        display: values.cpu.map(|cpu| format!("{cpu} CPU")).unwrap_or_else(|| "Provider default".to_owned()),
                         disabled: props.busy,
                         on_change: move |cpu| {
                             let mut next = cpu_values.clone();
@@ -429,7 +459,7 @@ pub fn EnvironmentForm(props: EnvironmentFormProps) -> Element {
                         label: "Memory",
                         value: parse_gb(values.memory.as_deref(), MEMORY_RANGE) as f64,
                         range: MEMORY_RANGE,
-                        display: values.memory.clone().unwrap_or_else(|| "Default".to_owned()),
+                        display: values.memory.as_ref().map(|memory| memory.strip_suffix("GB").map(|value| format!("{value} GB")).unwrap_or_else(|| memory.clone())).unwrap_or_else(|| "Provider default".to_owned()),
                         disabled: props.busy,
                         on_change: move |memory| {
                             let mut next = memory_values.clone();
@@ -441,7 +471,7 @@ pub fn EnvironmentForm(props: EnvironmentFormProps) -> Element {
                         label: "Disk",
                         value: parse_gb(values.disk.as_deref(), DISK_RANGE) as f64,
                         range: DISK_RANGE,
-                        display: values.disk.clone().unwrap_or_else(|| "Default".to_owned()),
+                        display: values.disk.as_ref().map(|disk| disk.strip_suffix("GB").map(|value| format!("{value} GB")).unwrap_or_else(|| disk.clone())).unwrap_or_else(|| "Provider default".to_owned()),
                         disabled: props.busy,
                         on_change: move |disk| {
                             let mut next = disk_values.clone();
@@ -475,7 +505,7 @@ pub fn EnvironmentForm(props: EnvironmentFormProps) -> Element {
                     }
                     if *advanced_open.read() {
                         Toggle {
-                            label: "Block network",
+                            label: "Block all network access",
                             checked: values.block_network,
                             disabled: props.busy,
                             on_change: move |checked| {
@@ -485,7 +515,7 @@ pub fn EnvironmentForm(props: EnvironmentFormProps) -> Element {
                             },
                         }
                         Toggle {
-                            label: "Preserve",
+                            label: "Preserve sandbox after run",
                             checked: values.preserve,
                             disabled: props.busy,
                             on_change: move |checked| {
@@ -495,7 +525,7 @@ pub fn EnvironmentForm(props: EnvironmentFormProps) -> Element {
                             },
                         }
                         Toggle {
-                            label: "Stop on terminal",
+                            label: "Stop sandbox on terminal state",
                             checked: values.stop_on_terminal,
                             disabled: props.busy,
                             on_change: move |checked| {
@@ -507,7 +537,7 @@ pub fn EnvironmentForm(props: EnvironmentFormProps) -> Element {
                         label { r#for: "environment-auto-stop", class: "text-sm font-medium", "Auto stop" }
                         input {
                             id: "environment-auto-stop",
-                            aria_label: "Auto stop",
+                            aria_label: "Auto-stop",
                             class: "rounded-md border border-line bg-transparent px-2 py-1 text-sm",
                             value: "{values.auto_stop}",
                             disabled: props.busy,
@@ -540,7 +570,7 @@ struct ResourceSliderProps {
     range: ResourceRange,
     display: String,
     disabled: bool,
-    on_change: EventHandler<u32>,
+    on_change: EventHandler<i32>,
 }
 
 #[component]
@@ -552,13 +582,14 @@ fn ResourceSlider(props: ResourceSliderProps) -> Element {
                 id: "resource-{props.label}",
                 r#type: "range",
                 aria_label: "{props.label}",
+                aria_valuetext: "{props.display}",
                 min: "{props.range.min}",
                 max: "{props.range.max}",
                 step: "1",
                 value: "{props.value}",
                 disabled: props.disabled,
-                oninput: move |event| {
-                    if let Ok(value) = event.value().parse::<u32>() {
+                        oninput: move |event| {
+                    if let Ok(value) = event.value().parse::<i32>() {
                         props.on_change.call(value);
                     }
                 },
@@ -607,12 +638,12 @@ mod tests {
     }
 
     #[test]
-    fn unknown_provider_falls_back_to_docker() {
-        let providers = BTreeMap::from([("docker".to_owned(), true)]);
-        assert_eq!(parse_creatable_provider(Some("zzz"), &providers), "docker");
-        assert_eq!(parse_creatable_provider(Some("local"), &providers), "docker");
-        assert_eq!(parse_creatable_provider(Some("Bad_Provider"), &providers), "docker");
-        assert_eq!(parse_creatable_provider(None, &providers), "docker");
+    fn provider_fallback_matches_upstream() {
+        assert_eq!(parse_creatable_provider(Some("plugin")), "plugin");
+        assert_eq!(parse_creatable_provider(Some("zzz")), "zzz");
+        assert_eq!(parse_creatable_provider(Some("local")), "docker");
+        assert_eq!(parse_creatable_provider(Some("Bad_Provider")), "docker");
+        assert_eq!(parse_creatable_provider(None), "docker");
     }
 
     #[test]
@@ -639,7 +670,10 @@ mod tests {
             block_network: true,
             preserve: true,
             auto_stop: " 1h ".into(),
-            env_vars: vec![KeyValueEntry { key: "TZ".into(), value: "UTC".into() }],
+            env_vars: vec![KeyValueEntry {
+                key: "TZ".into(),
+                value: "UTC".into(),
+            }],
             ..EnvironmentFormValues::default()
         };
         let request = values.create_request();
@@ -649,7 +683,10 @@ mod tests {
         assert_eq!(request.settings.network.mode, "block");
         assert!(request.settings.lifecycle.preserve);
         assert_eq!(request.settings.lifecycle.auto_stop.as_deref(), Some("1h"));
-        assert_eq!(request.settings.env.get("TZ").map(String::as_str), Some("UTC"));
+        assert_eq!(
+            request.settings.env.get("TZ").map(String::as_str),
+            Some("UTC")
+        );
     }
 
     #[test]
@@ -658,15 +695,64 @@ mod tests {
             id: "dev".into(),
             revision: "rev".into(),
             provider: "docker".into(),
-            image: ImageSettings { docker: Some("ubuntu:24.04".into()), dockerfile: None },
+            image: ImageSettings {
+                docker: Some("ubuntu:24.04".into()),
+                dockerfile: None,
+            },
             labels: BTreeMap::from([("tier".to_owned(), "dev".to_owned())]),
+            network: NetworkSettings {
+                mode: "restricted".into(),
+                allow: vec!["example.com".into()],
+            },
             ..Environment::default()
         };
-        let values = EnvironmentFormValues::from_environment(&environment);
+        let mut values = EnvironmentFormValues::from_environment(&environment);
         assert_eq!(values.labels.get("tier").map(String::as_str), Some("dev"));
         let settings = values.settings();
         assert_eq!(settings.labels, environment.labels);
         assert_eq!(settings.image.docker.as_deref(), Some("ubuntu:24.04"));
+        assert_eq!(settings.network.mode, "allow_all");
+        assert!(settings.network.allow.is_empty());
+        values.cpu = Some(2);
+        assert_eq!(values.settings().network.mode, "allow_all");
+        values.block_network = true;
+        assert_eq!(values.settings().network.mode, "block");
+        values.block_network = false;
+        assert_eq!(values.settings().network.mode, "allow_all");
+        assert!(values.settings().network.allow.is_empty());
+    }
+
+    #[test]
+    fn edit_serializes_network_like_upstream() {
+        let environment = Environment {
+            network: NetworkSettings {
+                mode: "cidr_allow_list".into(),
+                allow: vec!["10.0.0.0/8".into()],
+            },
+            ..Environment::default()
+        };
+        let mut values = EnvironmentFormValues::from_environment(&environment);
+        values.memory = Some("4GB".into());
+        assert_eq!(values.settings().network.mode, "allow_all");
+        assert!(values.settings().network.allow.is_empty());
+        values.block_network = true;
+        assert_eq!(values.settings().network.mode, "block");
+        assert!(values.settings().network.allow.is_empty());
+        values.block_network = false;
+        assert_eq!(values.settings().network.mode, "allow_all");
+        assert!(values.settings().network.allow.is_empty());
+        assert!(values.has_non_default_advanced());
+    }
+
+    #[test]
+    fn cpu_supports_signed_api_values_without_wrapping() {
+        let mut environment = Environment::default();
+        environment.resources.cpu = Some(-1);
+        let mut values = EnvironmentFormValues::from_environment(&environment);
+        assert_eq!(values.cpu, Some(-1));
+        assert_eq!(clamp_gb(values.cpu.map(f64::from), CPU_RANGE), 1);
+        values.cpu = Some(2);
+        assert_eq!(values.settings().resources.cpu, Some(2));
     }
 
     #[test]
@@ -683,9 +769,19 @@ mod tests {
         let mut environment = Environment::default();
         assert_eq!(resource_summary(&environment), "Default resources");
         assert_eq!(image_summary(&environment), "No image");
-        environment.resources = ResourceSettings { cpu: Some(4), memory: Some("8GB".into()), disk: Some("16GB".into()) };
+        environment.resources = ResourceSettings {
+            cpu: Some(4),
+            memory: Some("8GB".into()),
+            disk: Some("16GB".into()),
+        };
         environment.image.docker = Some("ubuntu:24.04".into());
         assert_eq!(resource_summary(&environment), "4 CPU · 8GB · 16GB");
         assert_eq!(image_summary(&environment), "ubuntu:24.04");
+        environment.image.docker = None;
+        environment.image.dockerfile = Some(DockerfileSource {
+            kind: "inline".into(),
+            value: "FROM ubuntu".into(),
+        });
+        assert_eq!(image_summary(&environment), "Dockerfile (inline)");
     }
 }

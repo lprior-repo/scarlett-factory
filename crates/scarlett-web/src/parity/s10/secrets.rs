@@ -1,19 +1,28 @@
 use dioxus::prelude::*;
 
-use super::actions::{DeleteDialog, DeleteState, DeleteTarget, ResourceKind, begin_delete, cancel_delete, run_delete};
+use super::actions::{
+    DeleteDialog, DeleteState, DeleteTarget, ResourceKind, begin_delete, cancel_delete, run_delete,
+};
 use super::api::{Client, CreateSecretRequest, SecretMetadata, SettingsClient};
-use super::common::{Breadcrumb, EmptyState, ErrorState, InlineError, LoadingState, Panel, Toast, ToastHost, ToastTone, load_message, optional, push_toast, relative_time};
+use super::common::{
+    Breadcrumb, EmptyState, ErrorState, InlineError, LoadingState, Panel, Toast, ToastHost,
+    ToastTone, load_message, optional, push_toast, relative_time,
+};
 use super::forms::{SecretForm, SecretValues};
 use super::loader::{client_for, use_loaded};
 
-pub fn base_path(project_id: &str) -> String { format!("/factories/{project_id}/settings/secrets") }
+pub fn base_path(project_id: &str) -> String {
+    format!("/factories/{project_id}/settings/secrets")
+}
 
 #[component]
 pub fn SecretsScreen(project_id: String, client: Client) -> Element {
     let Some(client) = client_for(&project_id, client) else {
         return rsx! { ErrorState { title: "Secrets", message: "Project settings are unavailable.".to_owned(), on_retry: move |_| {} } };
     };
-    let (secrets, retry) = use_loaded(client.clone(), project_id.clone(), |client| client.list_secrets());
+    let (secrets, retry) = use_loaded(client.clone(), project_id.clone(), |client| {
+        client.list_secrets()
+    });
     let mut delete = use_signal(DeleteState::default);
     let mut toasts = use_signal(Vec::<Toast>::new);
     let mut toast_id = use_signal(|| 0_u64);
@@ -85,8 +94,13 @@ fn SecretRow(secret: SecretMetadata, on_delete: EventHandler<()>) -> Element {
 
 #[component]
 pub fn SecretNewScreen(project_id: String, client: Client, name: Option<String>) -> Element {
-    let Some(client) = client_for(&project_id, client) else { return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } }; };
-    let mut values = use_signal(|| SecretValues { name: name.clone().unwrap_or_default(), ..SecretValues::default() });
+    let Some(client) = client_for(&project_id, client) else {
+        return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
+    };
+    let mut values = use_signal(|| SecretValues {
+        name: name.clone().unwrap_or_default(),
+        ..SecretValues::default()
+    });
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut toasts = use_signal(Vec::<Toast>::new);

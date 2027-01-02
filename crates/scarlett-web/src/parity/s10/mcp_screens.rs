@@ -1,8 +1,13 @@
-use dioxus::prelude::*;
 use super::api::{Client, SettingsClient};
-use super::common::{Breadcrumb, ErrorState, InlineError, LoadingState, Toast, ToastHost, ToastTone, load_message, push_toast};
+use super::common::{
+    Breadcrumb, ErrorState, InlineError, LoadingState, Toast, ToastHost, ToastTone,
+    edit_load_message, push_toast,
+};
 use super::loader::{client_for, use_loaded};
-use super::mcp_form::{McpServerForm, McpServerFormValues, McpTransportKind, secret_name_for_key};
+use super::mcp_form::{
+    McpServerForm, McpServerFormValues, McpTransportKind, has_write_only_values,
+};
+use dioxus::prelude::*;
 use dioxus::router::Navigator;
 
 #[component]
@@ -28,10 +33,8 @@ pub fn McpNewScreen(project_id: String, client: Client, transport: Option<String
                 busy: *busy.read(), error: error.read().clone(), submit_label: "Create MCP server".to_owned(),
                 pending_label: "Creating…", cancel_path: path.clone(),
                 on_change: move |next| values.set(next),
-                on_store_secret: move |pair: (String, String)| {
-                    let (name, _reference) = pair;
-                    let name = secret_name_for_key(&name);
-                    nav.push(format!("{}/new?name={}", secret_path, super::api::encode(&name)));
+                on_store_secret: move |name: String| {
+                    super::common::open_secret_new_tab(&secret_path, &name);
                 },
                 on_submit: move |next: McpServerFormValues| submit_create(client.clone(), next, busy, error, toasts, toast_id, nav, path.clone()),
             }
@@ -46,11 +49,16 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
         return rsx! { InlineError { message: Some("Project settings are unavailable.".to_owned()) } };
     };
     let id = mcp_id.clone();
-    let (server, retry) = use_loaded(client.clone(), project_id.clone(), move |client| client.mcp(id.clone()));
+    let (server, retry) = use_loaded(client.clone(), project_id.clone(), move |client| {
+        client.mcp(id.clone())
+    });
     let mut values = use_signal(|| None::<(String, McpServerFormValues)>);
     if values.peek().is_none() {
         if let Some(server) = server.peek().data.as_ref() {
-            values.set(Some((server.revision.clone(), McpServerFormValues::from_server(server))));
+            values.set(Some((
+                server.revision.clone(),
+                McpServerFormValues::from_server(server),
+            )));
         }
     }
     let mut busy = use_signal(|| false);
@@ -59,6 +67,7 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
     let mut toast_id = use_signal(|| 0_u64);
     let nav = navigator();
     let path = super::mcps::base_path(&project_id);
+    let secret_path = super::secrets::base_path(&project_id);
     let current = server.read().data.clone();
     rsx! {
         div { class: "flex flex-col gap-4",
@@ -66,8 +75,14 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
             if server.read().loading && current.is_none() {
                 LoadingState { label: "Loading MCP server…" }
             } else if let Some(load_error) = &server.read().error {
-                ErrorState { title: "MCP server", message: load_message(load_error, "MCP server", "Couldn't load this MCP server. It may have been deleted."), on_retry: move |_| retry.call(()) }
+                ErrorState { title: "MCP server", message: edit_load_message(load_error, "MCP server", "Couldn't load this MCP server. It may have been deleted."), on_retry: move |_| retry.call(()) }
             } else if let (Some(server), Some((revision, form))) = (current, values.read().clone()) {
+                if has_write_only_values(&server) {
+                    div {
+                        class: "rounded-md bg-amber/10 px-3 py-2 text-sm/6 text-fg-2 outline-1 -outline-offset-1 outline-amber/40",
+                        "Existing environment variable and header values are write-only and are not shown. Saving replaces the full set — re-enter every value you want to keep."
+                    }
+                }
                 McpServerForm {
                     key: "{revision}", values: form, lock_id: true, lock_transport: true, is_edit: true,
                     busy: *busy.read(), error: error.read().clone(), submit_label: "Save changes".to_owned(),
@@ -76,7 +91,9 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
                         let mut current = values.write();
                         if let Some((_, form)) = current.as_mut() { *form = next; }
                     },
-                    on_store_secret: move |_pair: (String, String)| {},
+                    on_store_secret: move |name: String| {
+                        super::common::open_secret_new_tab(&secret_path, &name);
+                    },
                     on_submit: move |next: McpServerFormValues| {
                         if *busy.peek() { return; }
                         busy.set(true); error.set(None);
@@ -106,18 +123,36 @@ pub fn McpEditScreen(project_id: String, client: Client, mcp_id: String) -> Elem
     }
 }
 
-fn submit_create(client: Client, next: McpServerFormValues, mut busy: Signal<bool>, mut error: Signal<Option<String>>, mut toasts: Signal<Vec<Toast>>, mut toast_id: Signal<u64>, nav: Navigator, path: String) {
-    if *busy.peek() { return; }
+fn submit_create(
+    client: Client,
+    next: McpServerFormValues,
+    mut busy: Signal<bool>,
+    mut error: Signal<Option<String>>,
+    mut toasts: Signal<Vec<Toast>>,
+    mut toast_id: Signal<u64>,
+    nav: Navigator,
+    path: String,
+) {
+    if *busy.peek() {
+        return;
+    }
     busy.set(true);
     error.set(None);
     let name = next.id.trim().to_owned();
     spawn(async move {
         match client.create_mcp(next.create_request()).await {
             Ok(_) => {
-                push_toast(toasts, toast_id, format!("MCP server “{name}” created."), ToastTone::Default);
+                push_toast(
+                    toasts,
+                    toast_id,
+                    format!("MCP server “{name}” created."),
+                    ToastTone::Default,
+                );
                 nav.push(path);
             }
-            Err(request_error) => error.set(Some(request_error.description("Couldn't create the MCP server. Please try again."))),
+            Err(request_error) => error.set(Some(
+                request_error.description("Couldn't create the MCP server. Please try again."),
+            )),
         }
         busy.set(false);
     });

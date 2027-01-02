@@ -14,10 +14,18 @@ pub const MCPS: &str = "/api/v1/mcp-servers";
 pub const VARIABLES: &str = "/api/v1/variables";
 pub const SECRETS: &str = "/api/v1/secrets";
 pub const SERVER_SETTINGS: &str = "/api/v1/settings";
+pub const PROJECT_HEADER: &str = "X-Scarlett-Project";
+
+fn scoped_headers(project_id: &str) -> [(&'static str, &str); 2] {
+    [("accept", "application/json"), (PROJECT_HEADER, project_id)]
+}
 
 pub fn encode(value: &str) -> String {
-    const COMPONENT: &percent_encoding::AsciiSet =
-        &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+    const COMPONENT: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
     utf8_percent_encode(value, COMPONENT).to_string()
 }
 
@@ -36,7 +44,7 @@ pub struct DockerfileSource {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ResourceSettings {
-    pub cpu: Option<u32>,
+    pub cpu: Option<i32>,
     pub memory: Option<String>,
     pub disk: Option<String>,
 }
@@ -44,25 +52,23 @@ pub struct ResourceSettings {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct NetworkSettings {
     pub mode: String,
-    #[serde(default)]
     pub allow: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct LifecycleSettings {
     pub preserve: bool,
-    #[serde(default = "default_stop_on_terminal")]
     pub stop_on_terminal: bool,
     pub auto_stop: Option<String>,
 }
 
-fn default_stop_on_terminal() -> bool {
-    true
-}
-
 impl Default for LifecycleSettings {
     fn default() -> Self {
-        Self { preserve: false, stop_on_terminal: true, auto_stop: None }
+        Self {
+            preserve: false,
+            stop_on_terminal: true,
+            auto_stop: None,
+        }
     }
 }
 
@@ -71,19 +77,13 @@ pub struct Environment {
     pub id: String,
     pub revision: String,
     pub provider: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
-    #[serde(default)]
     pub image: ImageSettings,
-    #[serde(default)]
     pub resources: ResourceSettings,
-    #[serde(default)]
     pub network: NetworkSettings,
-    #[serde(default)]
     pub lifecycle: LifecycleSettings,
-    #[serde(default)]
     pub labels: BTreeMap<String, String>,
-    #[serde(default)]
     pub env: BTreeMap<String, String>,
 }
 
@@ -125,7 +125,10 @@ impl Default for McpServer {
             revision: String::new(),
             display_name: String::new(),
             description: None,
-            transport: McpTransportView::Stdio { command: Vec::new(), env_keys: Vec::new() },
+            transport: McpTransportView::Stdio {
+                command: Vec::new(),
+                env_keys: Vec::new(),
+            },
             startup_timeout_secs: 0,
             tool_timeout_secs: 0,
         }
@@ -137,28 +140,21 @@ impl Default for McpServer {
 pub enum McpTransportView {
     Stdio {
         command: Vec<String>,
-        #[serde(default)]
         env_keys: Vec<String>,
     },
     Http {
-        #[serde(default = "default_protocol")]
+        #[serde(default)]
         protocol: McpProtocol,
         url: String,
-        #[serde(default)]
         header_keys: Vec<String>,
     },
     Sandbox {
-        #[serde(default = "default_protocol")]
+        #[serde(default)]
         protocol: McpProtocol,
         command: Vec<String>,
         port: u16,
-        #[serde(default)]
         env_keys: Vec<String>,
     },
-}
-
-fn default_protocol() -> McpProtocol {
-    McpProtocol::StreamableHttp
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -207,10 +203,11 @@ pub struct CreateMcpServerRequest {
     pub settings: McpServerSettings,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Variable {
     pub name: String,
     pub value: String,
+    #[serde(default)]
     pub description: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -240,11 +237,12 @@ pub enum SecretType {
     File,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SecretMetadata {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: SecretType,
+    #[serde(default)]
     pub description: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -265,24 +263,21 @@ pub struct DeleteSecretRequest<'a> {
     pub name: &'a str,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct ServerSettings {
-    #[serde(default)]
     pub server: ServerNamespace,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct ServerNamespace {
-    #[serde(default)]
     pub sandbox: SandboxSettings,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct SandboxSettings {
-    #[serde(default)]
     pub providers: BTreeMap<String, ProviderSettings>,
     #[serde(default)]
-    pub host_processes: HostProcessesSettings,
+    pub host_processes: Option<HostProcessesSettings>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -292,7 +287,6 @@ pub struct ProviderSettings {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct HostProcessesSettings {
-    #[serde(default)]
     pub enabled: bool,
 }
 
@@ -303,17 +297,31 @@ pub trait SettingsClient: 'static {
     fn list_environments(&self) -> ClientFuture<Vec<Environment>>;
     fn environment(&self, id: String) -> ClientFuture<Environment>;
     fn create_environment(&self, input: CreateEnvironmentRequest) -> ClientFuture<Environment>;
-    fn replace_environment(&self, id: String, revision: String, input: EnvironmentSettings) -> ClientFuture<Environment>;
+    fn replace_environment(
+        &self,
+        id: String,
+        revision: String,
+        input: EnvironmentSettings,
+    ) -> ClientFuture<Environment>;
     fn delete_environment(&self, id: String, revision: String) -> ClientFuture<()>;
     fn list_mcps(&self) -> ClientFuture<Vec<McpServer>>;
     fn mcp(&self, id: String) -> ClientFuture<McpServer>;
     fn create_mcp(&self, input: CreateMcpServerRequest) -> ClientFuture<McpServer>;
-    fn replace_mcp(&self, id: String, revision: String, input: McpServerSettings) -> ClientFuture<McpServer>;
+    fn replace_mcp(
+        &self,
+        id: String,
+        revision: String,
+        input: McpServerSettings,
+    ) -> ClientFuture<McpServer>;
     fn delete_mcp(&self, id: String, revision: String) -> ClientFuture<()>;
     fn list_variables(&self) -> ClientFuture<Vec<Variable>>;
     fn variable(&self, name: String) -> ClientFuture<Variable>;
     fn create_variable(&self, input: CreateVariableRequest) -> ClientFuture<Variable>;
-    fn replace_variable(&self, name: String, input: UpdateVariableRequest) -> ClientFuture<Variable>;
+    fn replace_variable(
+        &self,
+        name: String,
+        input: UpdateVariableRequest,
+    ) -> ClientFuture<Variable>;
     fn delete_variable(&self, name: String) -> ClientFuture<()>;
     fn list_secrets(&self) -> ClientFuture<Vec<SecretMetadata>>;
     fn create_secret(&self, input: CreateSecretRequest) -> ClientFuture<SecretMetadata>;
@@ -325,7 +333,9 @@ pub struct HttpSettingsClient {
     pub project_id: String,
 }
 
-fn ready<T: 'static>(future: impl Future<Output = Result<T, ClientError>> + 'static) -> ClientFuture<T> {
+fn ready<T: 'static>(
+    future: impl Future<Output = Result<T, ClientError>> + 'static,
+) -> ClientFuture<T> {
     Box::pin(future)
 }
 
@@ -337,7 +347,10 @@ pub struct Client {
 
 impl Client {
     pub fn new(project_id: impl Into<String>, client: impl SettingsClient) -> Self {
-        Self { inner: Arc::new(client), project_id: project_id.into() }
+        Self {
+            inner: Arc::new(client),
+            project_id: project_id.into(),
+        }
     }
 
     pub fn http(project_id: impl Into<String>) -> Self {
@@ -353,25 +366,77 @@ impl PartialEq for Client {
 }
 
 impl SettingsClient for Client {
-    fn server_settings(&self) -> ClientFuture<ServerSettings> { self.inner.server_settings() }
-    fn list_environments(&self) -> ClientFuture<Vec<Environment>> { self.inner.list_environments() }
-    fn environment(&self, id: String) -> ClientFuture<Environment> { self.inner.environment(id) }
-    fn create_environment(&self, input: CreateEnvironmentRequest) -> ClientFuture<Environment> { self.inner.create_environment(input) }
-    fn replace_environment(&self, id: String, revision: String, input: EnvironmentSettings) -> ClientFuture<Environment> { self.inner.replace_environment(id, revision, input) }
-    fn delete_environment(&self, id: String, revision: String) -> ClientFuture<()> { self.inner.delete_environment(id, revision) }
-    fn list_mcps(&self) -> ClientFuture<Vec<McpServer>> { self.inner.list_mcps() }
-    fn mcp(&self, id: String) -> ClientFuture<McpServer> { self.inner.mcp(id) }
-    fn create_mcp(&self, input: CreateMcpServerRequest) -> ClientFuture<McpServer> { self.inner.create_mcp(input) }
-    fn replace_mcp(&self, id: String, revision: String, input: McpServerSettings) -> ClientFuture<McpServer> { self.inner.replace_mcp(id, revision, input) }
-    fn delete_mcp(&self, id: String, revision: String) -> ClientFuture<()> { self.inner.delete_mcp(id, revision) }
-    fn list_variables(&self) -> ClientFuture<Vec<Variable>> { self.inner.list_variables() }
-    fn variable(&self, name: String) -> ClientFuture<Variable> { self.inner.variable(name) }
-    fn create_variable(&self, input: CreateVariableRequest) -> ClientFuture<Variable> { self.inner.create_variable(input) }
-    fn replace_variable(&self, name: String, input: UpdateVariableRequest) -> ClientFuture<Variable> { self.inner.replace_variable(name, input) }
-    fn delete_variable(&self, name: String) -> ClientFuture<()> { self.inner.delete_variable(name) }
-    fn list_secrets(&self) -> ClientFuture<Vec<SecretMetadata>> { self.inner.list_secrets() }
-    fn create_secret(&self, input: CreateSecretRequest) -> ClientFuture<SecretMetadata> { self.inner.create_secret(input) }
-    fn delete_secret(&self, name: String) -> ClientFuture<()> { self.inner.delete_secret(name) }
+    fn server_settings(&self) -> ClientFuture<ServerSettings> {
+        self.inner.server_settings()
+    }
+    fn list_environments(&self) -> ClientFuture<Vec<Environment>> {
+        self.inner.list_environments()
+    }
+    fn environment(&self, id: String) -> ClientFuture<Environment> {
+        self.inner.environment(id)
+    }
+    fn create_environment(&self, input: CreateEnvironmentRequest) -> ClientFuture<Environment> {
+        self.inner.create_environment(input)
+    }
+    fn replace_environment(
+        &self,
+        id: String,
+        revision: String,
+        input: EnvironmentSettings,
+    ) -> ClientFuture<Environment> {
+        self.inner.replace_environment(id, revision, input)
+    }
+    fn delete_environment(&self, id: String, revision: String) -> ClientFuture<()> {
+        self.inner.delete_environment(id, revision)
+    }
+    fn list_mcps(&self) -> ClientFuture<Vec<McpServer>> {
+        self.inner.list_mcps()
+    }
+    fn mcp(&self, id: String) -> ClientFuture<McpServer> {
+        self.inner.mcp(id)
+    }
+    fn create_mcp(&self, input: CreateMcpServerRequest) -> ClientFuture<McpServer> {
+        self.inner.create_mcp(input)
+    }
+    fn replace_mcp(
+        &self,
+        id: String,
+        revision: String,
+        input: McpServerSettings,
+    ) -> ClientFuture<McpServer> {
+        self.inner.replace_mcp(id, revision, input)
+    }
+    fn delete_mcp(&self, id: String, revision: String) -> ClientFuture<()> {
+        self.inner.delete_mcp(id, revision)
+    }
+    fn list_variables(&self) -> ClientFuture<Vec<Variable>> {
+        self.inner.list_variables()
+    }
+    fn variable(&self, name: String) -> ClientFuture<Variable> {
+        self.inner.variable(name)
+    }
+    fn create_variable(&self, input: CreateVariableRequest) -> ClientFuture<Variable> {
+        self.inner.create_variable(input)
+    }
+    fn replace_variable(
+        &self,
+        name: String,
+        input: UpdateVariableRequest,
+    ) -> ClientFuture<Variable> {
+        self.inner.replace_variable(name, input)
+    }
+    fn delete_variable(&self, name: String) -> ClientFuture<()> {
+        self.inner.delete_variable(name)
+    }
+    fn list_secrets(&self) -> ClientFuture<Vec<SecretMetadata>> {
+        self.inner.list_secrets()
+    }
+    fn create_secret(&self, input: CreateSecretRequest) -> ClientFuture<SecretMetadata> {
+        self.inner.create_secret(input)
+    }
+    fn delete_secret(&self, name: String) -> ClientFuture<()> {
+        self.inner.delete_secret(name)
+    }
 }
 
 impl SettingsClient for HttpSettingsClient {
@@ -387,14 +452,18 @@ impl SettingsClient for HttpSettingsClient {
         let client = self.clone();
         ready(async move {
             let request = client.build(client.request(Method::GET, ENVIRONMENTS))?;
-            client.send::<Data<Vec<Environment>>>(request).await.map(|data| data.data)
+            client
+                .send::<Data<Vec<Environment>>>(request)
+                .await
+                .map(|data| data.data)
         })
     }
 
     fn environment(&self, id: String) -> ClientFuture<Environment> {
         let client = self.clone();
         ready(async move {
-            let request = client.build(client.request(Method::GET, &format!("{ENVIRONMENTS}/{}", encode(&id))))?;
+            let request = client
+                .build(client.request(Method::GET, &format!("{ENVIRONMENTS}/{}", encode(&id))))?;
             client.send(request).await
         })
     }
@@ -402,12 +471,20 @@ impl SettingsClient for HttpSettingsClient {
     fn create_environment(&self, input: CreateEnvironmentRequest) -> ClientFuture<Environment> {
         let client = self.clone();
         ready(async move {
-            let request = client.request(Method::POST, ENVIRONMENTS).json(&input).map_err(transport)?;
+            let request = client
+                .request(Method::POST, ENVIRONMENTS)
+                .json(&input)
+                .map_err(transport)?;
             client.send(request).await
         })
     }
 
-    fn replace_environment(&self, id: String, revision: String, input: EnvironmentSettings) -> ClientFuture<Environment> {
+    fn replace_environment(
+        &self,
+        id: String,
+        revision: String,
+        input: EnvironmentSettings,
+    ) -> ClientFuture<Environment> {
         let client = self.clone();
         ready(async move {
             let request = client
@@ -423,7 +500,9 @@ impl SettingsClient for HttpSettingsClient {
         let client = self.clone();
         ready(async move {
             let request = client.build(
-                client.request(Method::DELETE, &format!("{ENVIRONMENTS}/{}", encode(&id))).header("If-Match", &revision),
+                client
+                    .request(Method::DELETE, &format!("{ENVIRONMENTS}/{}", encode(&id)))
+                    .header("If-Match", &revision),
             )?;
             client.send_unit(request).await
         })
@@ -433,14 +512,18 @@ impl SettingsClient for HttpSettingsClient {
         let client = self.clone();
         ready(async move {
             let request = client.build(client.request(Method::GET, MCPS))?;
-            client.send::<Data<Vec<McpServer>>>(request).await.map(|data| data.data)
+            client
+                .send::<Data<Vec<McpServer>>>(request)
+                .await
+                .map(|data| data.data)
         })
     }
 
     fn mcp(&self, id: String) -> ClientFuture<McpServer> {
         let client = self.clone();
         ready(async move {
-            let request = client.build(client.request(Method::GET, &format!("{MCPS}/{}", encode(&id))))?;
+            let request =
+                client.build(client.request(Method::GET, &format!("{MCPS}/{}", encode(&id))))?;
             client.send(request).await
         })
     }
@@ -448,12 +531,20 @@ impl SettingsClient for HttpSettingsClient {
     fn create_mcp(&self, input: CreateMcpServerRequest) -> ClientFuture<McpServer> {
         let client = self.clone();
         ready(async move {
-            let request = client.request(Method::POST, MCPS).json(&input).map_err(transport)?;
+            let request = client
+                .request(Method::POST, MCPS)
+                .json(&input)
+                .map_err(transport)?;
             client.send(request).await
         })
     }
 
-    fn replace_mcp(&self, id: String, revision: String, input: McpServerSettings) -> ClientFuture<McpServer> {
+    fn replace_mcp(
+        &self,
+        id: String,
+        revision: String,
+        input: McpServerSettings,
+    ) -> ClientFuture<McpServer> {
         let client = self.clone();
         ready(async move {
             let request = client
@@ -469,7 +560,9 @@ impl SettingsClient for HttpSettingsClient {
         let client = self.clone();
         ready(async move {
             let request = client.build(
-                client.request(Method::DELETE, &format!("{MCPS}/{}", encode(&id))).header("If-Match", &revision),
+                client
+                    .request(Method::DELETE, &format!("{MCPS}/{}", encode(&id)))
+                    .header("If-Match", &revision),
             )?;
             client.send_unit(request).await
         })
@@ -479,14 +572,18 @@ impl SettingsClient for HttpSettingsClient {
         let client = self.clone();
         ready(async move {
             let request = client.build(client.request(Method::GET, VARIABLES))?;
-            client.send::<Data<Vec<Variable>>>(request).await.map(|data| data.data)
+            client
+                .send::<Data<Vec<Variable>>>(request)
+                .await
+                .map(|data| data.data)
         })
     }
 
     fn variable(&self, name: String) -> ClientFuture<Variable> {
         let client = self.clone();
         ready(async move {
-            let request = client.build(client.request(Method::GET, &format!("{VARIABLES}/{}", encode(&name))))?;
+            let request = client
+                .build(client.request(Method::GET, &format!("{VARIABLES}/{}", encode(&name))))?;
             client.send(request).await
         })
     }
@@ -494,15 +591,25 @@ impl SettingsClient for HttpSettingsClient {
     fn create_variable(&self, input: CreateVariableRequest) -> ClientFuture<Variable> {
         let client = self.clone();
         ready(async move {
-            let request = client.request(Method::POST, VARIABLES).json(&input).map_err(transport)?;
+            let request = client
+                .request(Method::POST, VARIABLES)
+                .json(&input)
+                .map_err(transport)?;
             client.send(request).await
         })
     }
 
-    fn replace_variable(&self, name: String, input: UpdateVariableRequest) -> ClientFuture<Variable> {
+    fn replace_variable(
+        &self,
+        name: String,
+        input: UpdateVariableRequest,
+    ) -> ClientFuture<Variable> {
         let client = self.clone();
         ready(async move {
-            let request = client.request(Method::PUT, &format!("{VARIABLES}/{}", encode(&name))).json(&input).map_err(transport)?;
+            let request = client
+                .request(Method::PUT, &format!("{VARIABLES}/{}", encode(&name)))
+                .json(&input)
+                .map_err(transport)?;
             client.send(request).await
         })
     }
@@ -510,7 +617,8 @@ impl SettingsClient for HttpSettingsClient {
     fn delete_variable(&self, name: String) -> ClientFuture<()> {
         let client = self.clone();
         ready(async move {
-            let request = client.build(client.request(Method::DELETE, &format!("{VARIABLES}/{}", encode(&name))))?;
+            let request = client
+                .build(client.request(Method::DELETE, &format!("{VARIABLES}/{}", encode(&name))))?;
             client.send_unit(request).await
         })
     }
@@ -519,14 +627,20 @@ impl SettingsClient for HttpSettingsClient {
         let client = self.clone();
         ready(async move {
             let request = client.build(client.request(Method::GET, SECRETS))?;
-            client.send::<Data<Vec<SecretMetadata>>>(request).await.map(|data| data.data)
+            client
+                .send::<Data<Vec<SecretMetadata>>>(request)
+                .await
+                .map(|data| data.data)
         })
     }
 
     fn create_secret(&self, input: CreateSecretRequest) -> ClientFuture<SecretMetadata> {
         let client = self.clone();
         ready(async move {
-            let request = client.request(Method::POST, SECRETS).json(&input).map_err(transport)?;
+            let request = client
+                .request(Method::POST, SECRETS)
+                .json(&input)
+                .map_err(transport)?;
             client.send(request).await
         })
     }
@@ -534,7 +648,10 @@ impl SettingsClient for HttpSettingsClient {
     fn delete_secret(&self, name: String) -> ClientFuture<()> {
         let client = self.clone();
         ready(async move {
-            let request = client.request(Method::DELETE, SECRETS).json(&DeleteSecretRequest { name: &name }).map_err(transport)?;
+            let request = client
+                .request(Method::DELETE, SECRETS)
+                .json(&DeleteSecretRequest { name: &name })
+                .map_err(transport)?;
             client.send_unit(request).await
         })
     }
@@ -542,14 +659,17 @@ impl SettingsClient for HttpSettingsClient {
 
 impl HttpSettingsClient {
     pub fn new(project_id: impl Into<String>) -> Self {
-        Self { project_id: project_id.into() }
+        Self {
+            project_id: project_id.into(),
+        }
     }
 
     fn request(&self, method: Method, url: &str) -> RequestBuilder {
-        RequestBuilder::new(url)
-            .method(method)
-            .header("accept", "application/json")
-            .header("X-Scarlett-Project", &self.project_id)
+        let mut builder = RequestBuilder::new(url).method(method);
+        for (name, value) in scoped_headers(&self.project_id) {
+            builder = builder.header(name, value);
+        }
+        builder
     }
 
     fn build(&self, builder: RequestBuilder) -> Result<Request, ClientError> {
@@ -557,12 +677,18 @@ impl HttpSettingsClient {
     }
 
     async fn send<T: DeserializeOwned>(&self, request: Request) -> Result<T, ClientError> {
-        let response = request.send().await.map_err(|error| transport(format!("Could not read Factory's response: {error}")))?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| transport(format!("Could not read Factory's response: {error}")))?;
         decode(response).await
     }
 
     async fn send_unit(&self, request: Request) -> Result<(), ClientError> {
-        let response = request.send().await.map_err(|error| transport(format!("Could not read Factory's response: {error}")))?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| transport(format!("Could not read Factory's response: {error}")))?;
         if response.ok() {
             Ok(())
         } else {
@@ -597,11 +723,18 @@ async fn error_from_response(response: Response) -> ClientError {
     let body = response.json::<Failure>().await.ok();
     let message = body.and_then(|body| {
         body.errors
-            .and_then(|errors| errors.into_iter().find_map(|error| error.detail.filter(|detail| !detail.is_empty())))
+            .and_then(|errors| {
+                errors
+                    .into_iter()
+                    .find_map(|error| error.detail.filter(|detail| !detail.is_empty()))
+            })
             .or(body.message)
             .or(body.error)
     });
-    ClientError::http(status, message.or_else(|| Some(response.status_text().to_owned())))
+    ClientError::http(
+        status,
+        message.or_else(|| Some(response.status_text().to_owned())),
+    )
 }
 
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, ClientError> {
@@ -652,7 +785,10 @@ mod tests {
             description: None,
         })
         .unwrap();
-        assert_eq!(body, serde_json::json!({"name":"TOKEN","value":"value","type":"token"}));
+        assert_eq!(
+            body,
+            serde_json::json!({"name":"TOKEN","value":"value","type":"token"})
+        );
     }
 
     #[test]
@@ -663,21 +799,82 @@ mod tests {
             headers: BTreeMap::new(),
         };
         let body = serde_json::to_value(input).unwrap();
-        assert_eq!(body, serde_json::json!({"type":"http","url":"https://example.com/mcp","headers":{}}));
+        assert_eq!(
+            body,
+            serde_json::json!({"type":"http","url":"https://example.com/mcp","headers":{}})
+        );
     }
 
     #[test]
     fn update_variable_omits_empty_description() {
-        let body = serde_json::to_value(UpdateVariableRequest { value: "1".into(), description: None }).unwrap();
+        let body = serde_json::to_value(UpdateVariableRequest {
+            value: "1".into(),
+            description: None,
+        })
+        .unwrap();
         assert_eq!(body, serde_json::json!({"value":"1"}));
     }
 
     #[test]
     fn client_is_scoped_by_project_header() {
         let client = HttpSettingsClient::new("project/a");
-        let request = client.request(Method::GET, ENVIRONMENTS);
         assert_eq!(client.project_id, "project/a");
+        assert_eq!(
+            scoped_headers(&client.project_id),
+            [
+                ("accept", "application/json"),
+                (PROJECT_HEADER, "project/a")
+            ]
+        );
         assert_eq!(ENVIRONMENTS, "/api/v1/environments");
-        drop(request);
+    }
+
+    #[test]
+    fn successful_response_fields_are_required() {
+        assert!(
+            serde_json::from_str::<Environment>(
+                r#"{"id":"dev","revision":"r","provider":"docker"}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<McpServer>(r#"{"id":"m","revision":"r","display_name":"M"}"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<McpTransportView>(
+                r#"{"type":"http","url":"https://example.com"}"#
+            )
+            .is_err()
+        );
+        let transport: McpTransportView =
+            serde_json::from_str(r#"{"type":"http","url":"https://example.com","header_keys":[]}"#)
+                .unwrap();
+        assert!(matches!(
+            transport,
+            McpTransportView::Http {
+                protocol: McpProtocol::StreamableHttp,
+                ..
+            }
+        ));
+        assert!(serde_json::from_str::<Variable>(r#"{"name":"A","value":"1"}"#).is_err());
+        assert!(serde_json::from_str::<SecretMetadata>(r#"{"name":"A","type":"token"}"#).is_err());
+        assert!(serde_json::from_str::<ServerSettings>("{}").is_err());
+        assert!(serde_json::from_str::<ServerSettings>(r#"{"server":{}}"#).is_err());
+    }
+
+    #[test]
+    fn signed_cpu_values_deserialize_without_wrapping() {
+        let resources: ResourceSettings =
+            serde_json::from_str(r#"{"cpu":-1,"memory":null,"disk":null}"#).unwrap();
+        assert_eq!(resources.cpu, Some(-1));
+    }
+
+    #[test]
+    fn unauthorized_response_body_is_preserved() {
+        let failure: Failure = serde_json::from_str(r#"{"message":"unauthorized"}"#).unwrap();
+        assert_eq!(failure.message.as_deref(), Some("unauthorized"));
+        let error = ClientError::http(401, failure.message);
+        assert_eq!(error.description("fallback"), "unauthorized");
     }
 }

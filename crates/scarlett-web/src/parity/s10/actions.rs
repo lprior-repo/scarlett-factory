@@ -23,9 +23,15 @@ impl ResourceKind {
 
     pub fn delete_description(self, name: &str) -> String {
         match self {
-            Self::Environment => format!("Delete {name}? Runs that select this environment will fail until it is recreated."),
-            Self::McpServer => format!("Delete {name}? Workflows that enable this server will fail until it is recreated."),
-            Self::Variable | Self::Secret => format!("Delete {name}? Workflow runs that depend on it will no longer have access."),
+            Self::Environment => format!(
+                "Delete {name}? Runs that select this environment will fail until it is recreated."
+            ),
+            Self::McpServer => format!(
+                "Delete {name}? Workflows that enable this server will fail until it is recreated."
+            ),
+            Self::Variable | Self::Secret => format!(
+                "Delete {name}? Workflow runs that depend on it will no longer have access."
+            ),
         }
     }
 
@@ -123,15 +129,34 @@ pub fn run_delete(
     state.write().error = None;
     spawn(async move {
         let result = match target.kind {
-            ResourceKind::Environment => client.delete_environment(target.name.clone(), target.revision.clone().unwrap_or_default()).await,
-            ResourceKind::McpServer => client.delete_mcp(target.name.clone(), target.revision.clone().unwrap_or_default()).await,
+            ResourceKind::Environment => {
+                client
+                    .delete_environment(
+                        target.name.clone(),
+                        target.revision.clone().unwrap_or_default(),
+                    )
+                    .await
+            }
+            ResourceKind::McpServer => {
+                client
+                    .delete_mcp(
+                        target.name.clone(),
+                        target.revision.clone().unwrap_or_default(),
+                    )
+                    .await
+            }
             ResourceKind::Variable => client.delete_variable(target.name.clone()).await,
             ResourceKind::Secret => client.delete_secret(target.name.clone()).await,
         };
         state.write().pending = false;
         match result {
             Ok(()) => {
-                push_toast(toasts, toast_id, target.kind.deleted_message(&target.name), ToastTone::Default);
+                push_toast(
+                    toasts,
+                    toast_id,
+                    target.kind.deleted_message(&target.name),
+                    ToastTone::Default,
+                );
                 state.write().target = None;
                 on_deleted();
             }
@@ -188,4 +213,3 @@ pub fn RowActions(props: RowActionsProps) -> Element {
         }
     }
 }
-
