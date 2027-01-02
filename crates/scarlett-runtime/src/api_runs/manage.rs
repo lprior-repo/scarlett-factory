@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -5,7 +7,7 @@ use uuid::Uuid;
 
 use super::blobs::{self, RunScope};
 use super::status::from_flow;
-use super::{ApiRunError, MAX_TITLE_BYTES, Run, Scope, check_identity, store};
+use super::{ApiRunError, MAX_TITLE_BYTES, Run, Scope, StoredSettings, check_identity, store};
 use crate::flow::store::delete::{Removal, RemovalError, is_deadlock, remove_in_tx};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -231,11 +233,30 @@ pub async fn unarchive(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Run, A
     store::get(pool, scope, run).await
 }
 
+pub trait DeleteHook: Send + Sync {
+    fn before_commit<'a>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'_, sqlx::Postgres>,
+        scope: &'a Scope,
+        run: Uuid,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), ApiRunError>> + Send + 'a>>;
+}
+
 pub async fn delete(
     pool: &PgPool,
     scope: &Scope,
     run: Uuid,
     force: bool,
+) -> Result<Deletion, ApiRunError> {
+    delete_with_hooks(pool, scope, run, force, &[]).await
+}
+
+pub async fn delete_with_hooks(
+    pool: &PgPool,
+    scope: &Scope,
+    run: Uuid,
+    force: bool,
+    hooks: &[&dyn DeleteHook],
 ) -> Result<Deletion, ApiRunError> {
     let mut attempt = 0;
     loop {
@@ -313,9 +334,17 @@ pub async fn delete(
                 tx.rollback().await?;
                 return Err(ApiRunError::HasChildren);
             }
-            Err(RemovalError::Active | RemovalError::Budget | RemovalError::Contended) => {
+            Err(RemovalError::Active) => {
                 tx.rollback().await?;
                 return Err(ApiRunError::Active);
+            }
+            Err(RemovalError::Budget) => {
+                tx.rollback().await?;
+                return Err(ApiRunError::Budget);
+            }
+            Err(RemovalError::Contended) => {
+                tx.rollback().await?;
+                return Err(ApiRunError::Contended);
             }
             Err(RemovalError::Database(error)) => {
                 tx.rollback().await?;
@@ -326,13 +355,23 @@ pub async fn delete(
             tx.rollback().await?;
             return Ok(Deletion::AlreadyAbsent);
         }
+        for hook in hooks {
+            if let Err(error) = hook.before_commit(&mut tx, scope, run).await {
+                tx.rollback().await?;
+                return Err(error);
+            }
+        }
         tx.commit().await?;
         return Ok(Deletion::Deleted);
     }
 }
 
-pub async fn settings(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Value, ApiRunError> {
-    sqlx::query_scalar(
+pub async fn settings(
+    pool: &PgPool,
+    scope: &Scope,
+    run: Uuid,
+) -> Result<StoredSettings, ApiRunError> {
+    let settings = sqlx::query_scalar::<_, Value>(
         "SELECT settings FROM public.scarlett_api_runs
          WHERE org = $1 AND project_id = $2 AND run_id = $3",
     )
@@ -341,5 +380,15 @@ pub async fn settings(pool: &PgPool, scope: &Scope, run: Uuid) -> Result<Value, 
     .bind(run)
     .fetch_optional(pool)
     .await?
-    .ok_or(ApiRunError::NotFound)
+    .ok_or(ApiRunError::NotFound)?;
+    Ok(
+        if settings
+            .as_object()
+            .is_some_and(|settings| !settings.is_empty())
+        {
+            StoredSettings::Stored(settings)
+        } else {
+            StoredSettings::NotStored
+        },
+    )
 }

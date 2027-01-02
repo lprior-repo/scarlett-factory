@@ -1,3 +1,7 @@
+pub mod definitions;
+#[path = "definitions-pg.rs"]
+mod definitions_pg;
+pub use definitions_pg::PgRunDefinitions;
 mod alias;
 pub mod blobs;
 pub mod capture;
@@ -10,6 +14,7 @@ pub mod stages;
 mod status;
 mod store;
 mod timing;
+pub mod versions;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -25,10 +30,17 @@ pub use follow::{
 };
 pub use legacy::{Action, apply};
 pub use manage::{
-    Deletion, archive, delete, link_parent, set_title, settings, unarchive, unlink_parent,
+    DeleteHook, Deletion, archive, delete, delete_with_hooks, link_parent, set_title, settings,
+    unarchive, unlink_parent,
 };
 pub use pg_source::PgEventSource;
 pub use status::{FailureReason, RunStatus};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StoredSettings {
+    Stored(Value),
+    NotStored,
+}
 pub use store::{
     GET_SQL, LIST_AFTER_ACTIVE_SQL, LIST_AFTER_ALL_SQL, LIST_FIRST_ACTIVE_SQL, LIST_FIRST_ALL_SQL,
     get, list, list_workflow, run_exists, source, start,
@@ -60,6 +72,10 @@ pub enum ApiRunError {
     HasChildren,
     #[error("run is not in a terminal state")]
     Active,
+    #[error("run budget could not be settled")]
+    Budget,
+    #[error("run is contended by a worker")]
+    Contended,
     #[error("parent link would create a cycle")]
     Cycle,
     #[error("start unavailable: {0}")]

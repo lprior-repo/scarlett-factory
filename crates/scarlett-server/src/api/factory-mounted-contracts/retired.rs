@@ -6,14 +6,10 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
     let router = router_for(&fx).await?;
     for (method, path) in [
         (Method::DELETE, "/api/memory/network/threads/example"),
-        (Method::DELETE, "/api/workspaces/example/fs/delete"),
         (Method::GET, "/api/memory/network/status"),
         (Method::GET, "/api/memory/network/threads"),
         (Method::GET, "/api/memory/network/threads/example"),
         (Method::GET, "/api/memory/network/threads/example/messages"),
-        (Method::GET, "/api/workspaces/example/fs/list"),
-        (Method::GET, "/api/workspaces/example/fs/read"),
-        (Method::GET, "/api/workspaces/example/fs/stat"),
         (Method::GET, "/web/config/providers/scarlett/credits"),
         (Method::GET, "/web/github/projects/example/sessions"),
         (Method::GET, "/web/integrations/platform/connect-tools"),
@@ -25,13 +21,12 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/__restart-active-workflow-runs"),
         (
             Method::POST,
-            "/api/agent-builder/example/observe-stream-legacy",
+            "/api/agents/example/approve-network-tool-call",
         ),
-        (Method::POST, "/api/agent-builder/example/resume-async"),
-        (Method::POST, "/api/agent-builder/example/resume-no-wait"),
-        (Method::POST, "/api/agent-builder/example/resume-stream"),
-        (Method::POST, "/api/agent-builder/example/start-async"),
-        (Method::POST, "/api/agent-builder/example/stream-legacy"),
+        (
+            Method::POST,
+            "/api/agents/example/decline-network-tool-call",
+        ),
         (Method::POST, "/api/agents/example/generate-legacy"),
         (Method::POST, "/api/agents/example/generate/vnext"),
         (Method::POST, "/api/agents/example/resume-stream"),
@@ -63,9 +58,6 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/workflows/example/stream-legacy"),
         (Method::POST, "/api/workflows/example/time-travel-async"),
         (Method::POST, "/api/workflows/example/time-travel-stream"),
-        (Method::POST, "/api/workspaces/example/fs/mkdir"),
-        (Method::POST, "/api/workspaces/example/fs/write"),
-        (Method::POST, "/api/workspaces/example/index"),
         (Method::POST, "/web/config/providers/scarlett/connect"),
         (Method::POST, "/web/github/projects/example/sessions"),
     ] {

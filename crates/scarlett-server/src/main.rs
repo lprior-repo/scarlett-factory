@@ -667,7 +667,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .map_err(|error| -> Box<dyn Error> { error.message.into() })?
     {
         Some(config) => Some(Arc::new(
-            units::factory_scarlett_api_vector_pg::VectorPgStore::open(pool.clone(), config)
+            units::factory_scarlett_api_vector_pg::VectorPgStore::open_http(pool.clone(), config)
                 .await
                 .map_err(|error| -> Box<dyn Error> { error.message.into() })?,
         )),
@@ -938,6 +938,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.subscribe(),
         schedule_wake.clone(),
     ));
+    let schedules_ma18_wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let schedules_ma18 = tokio::spawn(units::run_schedules_ma18(
+        projects.clone(),
+        stop.subscribe(),
+        schedules_ma18_wake,
+    ));
     let workflow_recovery = tokio::spawn(units::run_workflow_recovery(
         projects.clone(),
         stop.subscribe(),
@@ -954,6 +960,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Scarlett request gate: the Fabro handlers own their own authentication and
     // error bodies (matching upstream), instead of the gate's catch-all 401/404.
     // `/health` stays with the existing health router.
+    let remote_cleanup = tokio::spawn(
+        std::sync::Arc::new(units::fabro_sandboxes_cleanup::RemoteCleanup::new(
+            projects.pool.clone(),
+            units::fabro_sandboxes_driver::DriverProviders::new(projects.pool.clone()),
+        ))
+        .run(stop.subscribe()),
+    );
     let fabro_access = units::fabro::router(&projects)?;
     let terminals =
         units::fabro::terminal::Terminals::new(stop.subscribe(), launch_environment::var("PATH"));
@@ -1006,11 +1019,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         group_review_result,
         review_comments_result,
         schedule_result,
+        schedules_ma18_result,
         workflow_recovery_result,
         experiment_scoring_result,
         managed_dataset_result,
         custom_provider_result,
         dispatch_result,
+        cleanup_result,
         terminal_result,
     ) = tokio::join!(
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
@@ -1019,6 +1034,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("GitLab group review", group_review, Duration::from_secs(5)),
         drain_dispatch_worker("review comments", review_comments, Duration::from_secs(5)),
         drain_dispatch_worker("schedule", Some(schedules), units::SCHEDULE_DRAIN_BUDGET),
+        drain_dispatch_worker(
+            "schedule-ma18",
+            Some(schedules_ma18),
+            units::SCHEDULE_DRAIN_BUDGET,
+        ),
         drain_dispatch_worker(
             "workflow recovery",
             Some(workflow_recovery),
@@ -1036,6 +1056,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         ),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
+        drain_dispatch_worker(
+            "remote sandbox cleanup",
+            Some(remote_cleanup),
+            Duration::from_secs(5)
+        ),
         terminals.drain(),
     );
     // Turns call the router, so it stops after the workers.
@@ -1050,12 +1075,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     group_review_result?;
     review_comments_result?;
     schedule_result?;
+    schedules_ma18_result?;
     workflow_recovery_result?;
     experiment_scoring_result?;
     managed_dataset_result?;
     custom_provider_result??;
     dispatch_result?;
     terminal_result?;
+    cleanup_result?;
     router_result?;
     Ok(())
 }

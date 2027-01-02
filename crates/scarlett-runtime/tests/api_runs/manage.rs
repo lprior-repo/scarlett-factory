@@ -3,8 +3,9 @@ use scarlett_runtime::api_runs::blobs::{
     ArtifactKey, BlobStore, CaptureEntry, CaptureSource, RunScope,
 };
 use scarlett_runtime::api_runs::{
-    ApiRunError, Deletion, FailureReason, Identity, Run, RunStatus, Scope, archive, delete, get,
-    link_parent, list, set_title, settings, start, ulid_to_uuid, unarchive, unlink_parent,
+    ApiRunError, Deletion, FailureReason, Identity, Run, RunStatus, Scope, StoredSettings, archive,
+    delete, get, link_parent, list, set_title, settings, start, ulid_to_uuid, unarchive,
+    unlink_parent,
 };
 use scarlett_runtime::flow::owner;
 use scarlett_runtime::flow::store::runs::Requested;
@@ -637,7 +638,7 @@ async fn settings_are_stored_or_typed_absent() -> TestResult {
     let run = make(&pool, &scope, "a").await?;
     assert_eq!(
         settings(&pool, &scope, run.id).await?,
-        json!({"retries": 2})
+        StoredSettings::Stored(json!({"retries": 2}))
     );
     assert_eq!(
         settings(&pool, &other, run.id).await,

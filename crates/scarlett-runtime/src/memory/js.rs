@@ -69,13 +69,19 @@ fn is_decimal_literal(text: &str) -> bool {
         index += 1;
     }
     let mut mantissa_digits = 0;
-    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+    for _ in 0..bytes.len() {
+        if !bytes.get(index).is_some_and(u8::is_ascii_digit) {
+            break;
+        }
         index += 1;
         mantissa_digits += 1;
     }
     if bytes.get(index) == Some(&b'.') {
         index += 1;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+        for _ in index..bytes.len() {
+            if !bytes.get(index).is_some_and(u8::is_ascii_digit) {
+                break;
+            }
             index += 1;
             mantissa_digits += 1;
         }
@@ -89,7 +95,10 @@ fn is_decimal_literal(text: &str) -> bool {
             index += 1;
         }
         let exponent_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+        for _ in index..bytes.len() {
+            if !bytes.get(index).is_some_and(u8::is_ascii_digit) {
+                break;
+            }
             index += 1;
         }
         if index == exponent_start {

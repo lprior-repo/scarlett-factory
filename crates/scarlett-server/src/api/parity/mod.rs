@@ -1,28 +1,3 @@
-pub mod error;
-pub mod page;
-pub mod principal;
-pub mod project;
-pub mod request_id;
-pub mod scope_audit;
-#[cfg(test)]
-mod tests;
-
-pub use error::{ApiError, ErrorIssue, HttpError, ValidationContext};
-pub use page::{Page, PageCursor, PageRequest};
-pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind};
-pub use project::ProjectScope;
-pub use request_id::RequestId;
-
-pub async fn authorize_request(
-    pool: &sqlx::PgPool,
-    request: &Request,
-) -> Result<(ApiPrincipal, ProjectScope), ApiError> {
-    let principal = ApiPrincipal::resolve(pool, request, jiff::Timestamp::now()).await?;
-    let scope = ProjectScope::from_headers(pool, &principal, request.headers()).await?;
-    principal.confine_worker_dispatch(request.method(), request.uri().path())?;
-    Ok((principal, scope))
-}
-
 use std::cmp::Ordering;
 
 use axum::{
@@ -39,6 +14,32 @@ use super::{factory_request_gate, native_json};
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod mastra;
+
+pub mod error;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod foundation_tests;
+pub mod page;
+pub mod principal;
+pub mod project;
+pub mod request_id;
+pub mod scope_audit;
+
+pub use error::{ApiError, ErrorIssue, HttpError, ValidationContext};
+pub use page::{Page, PageCursor, PageRequest};
+pub use principal::{ApiPrincipal, CredentialStore, NewCredential, PrincipalKind};
+pub use project::ProjectScope;
+pub use request_id::RequestId;
+
+pub async fn authorize_request(
+    pool: &sqlx::PgPool,
+    request: &Request,
+) -> Result<(ApiPrincipal, ProjectScope), ApiError> {
+    let principal = ApiPrincipal::resolve(pool, request, jiff::Timestamp::now()).await?;
+    let scope = ProjectScope::from_headers(pool, &principal, request.headers()).await?;
+    principal.confine_worker_dispatch(request.method(), request.uri().path())?;
+    Ok((principal, scope))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Family {
@@ -346,7 +347,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::Legacy)
                 .count(),
-            387
+            394
         );
         assert_eq!(
             OPERATIONS
@@ -363,7 +364,7 @@ mod registry_tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-            394
+            401
         );
         assert_eq!(
             OPERATIONS
@@ -371,7 +372,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Mastra)
                 .count(),
-            70
+            62
         );
         assert_eq!(
             OPERATIONS
@@ -379,14 +380,14 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Fabro)
                 .count(),
-            139
+            98
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            26
+            69
         );
         let keys = OPERATIONS
             .iter()
@@ -453,23 +454,18 @@ mod registry_tests {
         assert_eq!(existing.status(), StatusCode::IM_A_TEAPOT);
         let mastra = app
             .clone()
-            .oneshot(local_request(Method::GET, "/api/agents/list/light"))
+            .oneshot(local_request(Method::GET, "/api/knowledge"))
             .await?;
         assert_eq!(mastra.status(), StatusCode::NOT_IMPLEMENTED);
         let body = axum::body::to_bytes(mastra.into_body(), 4096).await?;
         let body: serde_json::Value = serde_json::from_slice(&body)?;
         assert_eq!(body["error"], "Not implemented");
-        assert_eq!(body["operation"], "LIST_AGENTS_LIGHT_ROUTE");
-        assert_eq!(body["slice"], "MA01");
+        assert_eq!(body["operation"], "LIST_KNOWLEDGE_ROUTE");
+        assert_eq!(body["slice"], "MA08");
         let fabro = app
             .oneshot(local_request(Method::GET, "/api/v1/runs"))
             .await?;
-        assert_eq!(fabro.status(), StatusCode::NOT_IMPLEMENTED);
-        let body = axum::body::to_bytes(fabro.into_body(), 4096).await?;
-        let body: serde_json::Value = serde_json::from_slice(&body)?;
-        assert_eq!(body["errors"][0]["status"], 501);
-        assert_eq!(body["errors"][0]["code"], "not_implemented");
-        assert_eq!(body["errors"][0]["meta"]["slice"], "FB04");
+        assert_eq!(fabro.status(), StatusCode::IM_A_TEAPOT);
         Ok(())
     }
 

@@ -109,10 +109,11 @@ async fn mounted_responses_create_get_and_delete_use_the_production_router() -> 
     .await?;
 
     sqlx::query(
-        r#"INSERT INTO public.scarlett_threads (id,"resourceId",title,"createdAt","updatedAt")
-           VALUES ($1,'local','Mounted response fixture',now(),now())"#,
+        r#"INSERT INTO public.scarlett_threads (id,"resourceId",project_id,title,"createdAt","updatedAt")
+           VALUES ($1,'local',$2::uuid,'Mounted response fixture',now(),now())"#,
     )
     .bind(THREAD_ID)
+    .bind(super::V1_PROJECT)
     .execute(&fx.pool)
     .await?;
     let user_id = "msg_route_evidence_input";
@@ -315,7 +316,7 @@ async fn mounted_responses_create_get_and_delete_use_the_production_router() -> 
     assert_eq!(status, StatusCode::NOT_FOUND, "{missing_get}");
     assert_eq!(
         missing_get,
-        json!({"error":format!("Stored response {RESPONSE_ID} was not found")})
+        json!({"error":{"code":"BRANCH_NOT_FOUND","message":"Thread branch was not found or is not accessible."}})
     );
     let (status, missing_delete) = send(
         &router,
