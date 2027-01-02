@@ -65,6 +65,7 @@ struct Resource {
     fields: Vec<(&'static str, Shape, bool)>,
     paginated: bool,
     delete_shape: bool,
+    by_status: bool,
 }
 
 fn record() -> Vec<(&'static str, Shape, bool)> {
@@ -96,6 +97,24 @@ fn resources() -> Vec<Resource> {
     dataset.extend([("name", STR, true), ("version", Shape::Int, true)]);
     let mut thread = record();
     thread.extend([("resourceId", STR, true), ("title", STR, false)]);
+    let mut mcp = record();
+    mcp.extend([
+        ("status", STR, true),
+        ("name", STR, true),
+        ("servers", OBJ, true),
+    ]);
+    let mut prompt = record();
+    prompt.extend([
+        ("status", STR, true),
+        ("name", STR, true),
+        ("content", STR, true),
+    ]);
+    let mut scorer = record();
+    scorer.extend([
+        ("status", STR, true),
+        ("name", STR, true),
+        ("type", STR, true),
+    ]);
     vec![
         Resource {
             name: "stored agent",
@@ -112,6 +131,7 @@ fn resources() -> Vec<Resource> {
             fields: agent,
             paginated: true,
             delete_shape: true,
+            by_status: true,
         },
         Resource {
             name: "stored skill",
@@ -128,6 +148,7 @@ fn resources() -> Vec<Resource> {
             fields: skill,
             paginated: true,
             delete_shape: true,
+            by_status: true,
         },
         Resource {
             name: "stored workspace",
@@ -144,6 +165,58 @@ fn resources() -> Vec<Resource> {
             fields: workspace,
             paginated: true,
             delete_shape: true,
+            by_status: true,
+        },
+        Resource {
+            name: "stored mcp client",
+            collection: "/api/stored/mcp-clients",
+            list_key: "mcpClients",
+            create: json!({"id":"c-mcp","name":"Contract MCP","description":"first","servers":{"docs":{"type":"http","url":"https://example.invalid/mcp"}}}),
+            id: "c-mcp",
+            bad_creates: vec![
+                json!({"id":"bad-mcp","name":"x"}),
+                json!({"id":"bad-mcp","name":"x","servers":{"s":{"type":"carrier-pigeon"}}}),
+            ],
+            update: json!({"description":"second"}),
+            updated: ("description", json!("second")),
+            fields: mcp,
+            paginated: true,
+            delete_shape: true,
+            by_status: true,
+        },
+        Resource {
+            name: "stored prompt block",
+            collection: "/api/stored/prompt-blocks",
+            list_key: "promptBlocks",
+            create: json!({"id":"c-prompt","name":"Contract prompt","description":"first","content":"Hello {{name}}"}),
+            id: "c-prompt",
+            bad_creates: vec![
+                json!({"id":"bad-prompt","name":"x"}),
+                json!({"id":"bad-prompt","name":"x","content":4}),
+            ],
+            update: json!({"description":"second"}),
+            updated: ("description", json!("second")),
+            fields: prompt,
+            paginated: true,
+            delete_shape: true,
+            by_status: true,
+        },
+        Resource {
+            name: "stored scorer",
+            collection: "/api/stored/scorers",
+            list_key: "scorerDefinitions",
+            create: json!({"id":"c-scorer","name":"Contract scorer","description":"first","type":"llm-judge","instructions":"Rate the answer.","scoreRange":{"min":0,"max":1},"model":{"provider":"scripted","name":"scripted"}}),
+            id: "c-scorer",
+            bad_creates: vec![
+                json!({"id":"bad-scorer","name":"x"}),
+                json!({"id":"bad-scorer","name":"x","type":"not-a-type"}),
+            ],
+            update: json!({"description":"second"}),
+            updated: ("description", json!("second")),
+            fields: scorer,
+            paginated: true,
+            delete_shape: true,
+            by_status: true,
         },
         Resource {
             name: "dataset",
@@ -157,6 +230,7 @@ fn resources() -> Vec<Resource> {
             fields: dataset,
             paginated: false,
             delete_shape: false,
+            by_status: false,
         },
         Resource {
             name: "memory thread",
@@ -170,6 +244,7 @@ fn resources() -> Vec<Resource> {
             fields: thread,
             paginated: true,
             delete_shape: false,
+            by_status: false,
         },
     ]
 }
@@ -245,7 +320,16 @@ async fn create_read_update_delete_keeps_what_was_sent_and_matches_the_upstream_
                 }
             }
         }
-        let listed = stack.get(&owner, resource.collection).await?;
+        let list_path = if resource.by_status {
+            format!(
+                "{}?status={}",
+                resource.collection,
+                created.json["status"].as_str().unwrap_or("draft")
+            )
+        } else {
+            resource.collection.to_owned()
+        };
+        let listed = stack.get(&owner, &list_path).await?;
         if stat(&listed, 200, &format!("{name} list"), &mut failures) {
             let rows = listed.json[resource.list_key].as_array();
             if rows.is_none_or(|rows| !rows.iter().any(|row| row["id"] == id)) {
