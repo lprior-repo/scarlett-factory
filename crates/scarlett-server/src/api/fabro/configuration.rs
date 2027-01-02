@@ -16,6 +16,9 @@ mod configuration_store;
 mod configuration_validation;
 
 #[cfg(test)]
+#[path = "configuration-db-tests.rs"]
+mod configuration_db_tests;
+#[cfg(test)]
 #[path = "configuration-tests.rs"]
 mod configuration_tests;
 
@@ -69,6 +72,8 @@ pub enum ConfigurationError {
     Reserved(ConfigurationId),
     #[error("environment is used by an automation: {0}")]
     EnvironmentInUse(ConfigurationId),
+    #[error("run.environment.id: invalid value - unknown environment: {0}")]
+    RunEnvironment(String),
     #[error("{0}")]
     Validation(String),
     #[error("{kind} store operation failed", kind = .0.noun())]
@@ -845,9 +850,10 @@ pub trait HostProcessPolicy: Send + Sync {
     fn enabled(&self) -> bool;
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct SettingsHostProcessPolicy {
     enabled: bool,
+    local_enabled: bool,
 }
 
 impl SettingsHostProcessPolicy {
@@ -858,19 +864,37 @@ impl SettingsHostProcessPolicy {
                 std::env::var_os("HOME")
                     .map(|home| std::path::PathBuf::from(home).join(".fabro/settings.toml"))
             });
-        let enabled = path
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|source| toml::from_str::<toml::Value>(&source).ok())
-            .and_then(|settings| {
-                settings
-                    .get("server")?
-                    .get("sandbox")?
-                    .get("host_processes")?
-                    .get("enabled")?
-                    .as_bool()
-            })
+        path.and_then(|path| std::fs::read_to_string(path).ok())
+            .map(|source| Self::from_source(&source))
+            .unwrap_or_default()
+    }
+
+    pub fn from_source(source: &str) -> Self {
+        let Ok(settings) = toml::from_str::<toml::Value>(source) else {
+            return Self::default();
+        };
+        let sandbox = settings
+            .get("server")
+            .and_then(|server| server.get("sandbox"));
+        let enabled = sandbox
+            .and_then(|sandbox| sandbox.get("host_processes"))
+            .and_then(|host_processes| host_processes.get("enabled"))
+            .and_then(toml::Value::as_bool)
             .unwrap_or(false);
-        Self { enabled }
+        let local_enabled = sandbox
+            .and_then(|sandbox| sandbox.get("providers"))
+            .and_then(|providers| providers.get("local"))
+            .and_then(|local| local.get("enabled"))
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false);
+        Self {
+            enabled,
+            local_enabled,
+        }
+    }
+
+    pub fn local_provider_enabled(&self) -> bool {
+        self.local_enabled
     }
 }
 

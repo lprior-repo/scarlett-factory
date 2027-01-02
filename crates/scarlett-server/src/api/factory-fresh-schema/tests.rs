@@ -131,6 +131,8 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "factory_manual_run_consents".to_owned(),
         "scarlett_api_run_pull_requests".to_owned(),
         "scarlett_api_credentials".to_owned(),
+        "scarlett_api_environments".to_owned(),
+        "scarlett_api_mcp_servers".to_owned(),
     ]);
     base.sort_unstable();
     base

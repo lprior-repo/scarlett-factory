@@ -79,6 +79,11 @@ impl From<ConfigurationError> for RouteError {
             ConfigurationError::AlreadyExists { .. }
             | ConfigurationError::StaleRevision { .. }
             | ConfigurationError::Reserved(_) => Self::new(StatusCode::CONFLICT, error.to_string()),
+            ConfigurationError::RunEnvironment(_) => Self::with_code(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "run intent could not be compiled: failed to resolve manifest settings",
+                "run_compile_invalid",
+            ),
             ConfigurationError::EnvironmentInUse(_) => Self::with_code(
                 StatusCode::CONFLICT,
                 error.to_string(),
@@ -144,12 +149,12 @@ impl ConfigurationHttp {
 }
 
 pub fn router(pool: PgPool) -> Router {
-    let store = Arc::new(PgConfigurationStore::new(pool.clone()));
-    let service = ConfigurationService::new(
-        store.clone(),
-        store,
-        Arc::new(SettingsHostProcessPolicy::from_environment()),
-    );
+    let settings = SettingsHostProcessPolicy::from_environment();
+    let store = Arc::new(PgConfigurationStore::new(
+        pool.clone(),
+        settings.local_provider_enabled(),
+    ));
+    let service = ConfigurationService::new(store.clone(), store, Arc::new(settings));
     ConfigurationHttp::new(service).routes(pool)
 }
 
