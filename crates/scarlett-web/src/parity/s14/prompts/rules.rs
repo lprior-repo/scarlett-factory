@@ -553,6 +553,10 @@ pub(super) fn parse_value(text: &str) -> Value {
     parse_number(trimmed).unwrap_or_else(|| Value::String(text.to_owned()))
 }
 
+pub(super) fn parse_number_input(text: &str) -> Value {
+    parse_number(text).unwrap_or_else(|| Value::String(text.to_owned()))
+}
+
 pub(super) fn parse_number(text: &str) -> Option<Value> {
     const EXACT: f64 = 9_007_199_254_740_991.0;
     let number = text
@@ -572,14 +576,18 @@ pub(super) fn parse_number(text: &str) -> Option<Value> {
 }
 
 pub(super) fn parse_list(text: &str) -> Value {
+    parse_list_with(text, parse_value)
+}
+
+pub(super) fn parse_string_list(text: &str) -> Value {
+    parse_list_with(text, |item| Value::String(item.to_owned()))
+}
+
+fn parse_list_with(text: &str, parse: impl Fn(&str) -> Value) -> Value {
     if text.trim().is_empty() {
         return Value::Array(Vec::new());
     }
-    Value::Array(
-        text.split(',')
-            .map(|item| parse_value(item.trim()))
-            .collect(),
-    )
+    Value::Array(text.split(',').map(|item| parse(item.trim())).collect())
 }
 
 pub(super) fn show_value(value: Option<&Value>) -> String {

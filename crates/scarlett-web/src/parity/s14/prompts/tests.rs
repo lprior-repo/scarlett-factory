@@ -20,7 +20,7 @@ use super::{
     schema::{self, FieldType, Variable},
     search::{PageItem, matches, page_items, truncate},
     shortcut::{Ancestor, Press, Shortcut, Step, page_shortcut},
-    values::{choices_shown, fixed_choices},
+    values::{Entry, choices_shown, fixed_choices},
 };
 
 fn block_on<T>(future: impl Future<Output = T>) -> T {
@@ -398,6 +398,99 @@ fn variables_round_trip_through_the_request_context_schema() {
 }
 
 #[test]
+fn prompt_schema_round_trip_preserves_all_original_constraints() {
+    let schema = json!({
+        "type": ["object", "null"],
+        "description": "Request context",
+        "additionalProperties": false,
+        "properties": {
+            "count": {
+                "type": "integer",
+                "description": "Number of retries",
+                "default": 2,
+                "minimum": 0,
+                "maximum": 8
+            },
+            "mode": {
+                "type": "string",
+                "enum": ["fast", "safe"],
+                "default": "fast",
+                "format": "enum",
+                "examples": ["fast", "safe"]
+            },
+            "settings": {
+                "type": "object",
+                "additionalProperties": {"type": "string", "format": "uri"},
+                "properties": {
+                    "enabled": {"type": "boolean", "default": true},
+                    "endpoint": {"type": "string", "format": "uri"}
+                },
+                "required": ["endpoint"]
+            },
+            "users": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "name": {"type": "string", "default": "anonymous"},
+                        "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}
+                    },
+                    "required": ["name"]
+                }
+            }
+        },
+        "required": ["count", "users"]
+    });
+    let source = Source {
+        name: "block".into(),
+        description: None,
+        content: "content".into(),
+        request_context_schema: Some(schema.clone()),
+        rules: None,
+    };
+    let mut form = Form::from_source(&source);
+    assert_eq!(form.params().request_context_schema, Some(schema.clone()));
+
+    schema::update(form.variables.as_mut().unwrap(), &[0], |variable| {
+        variable.description = Some("Maximum retries".into());
+    });
+    let edited = form.params().request_context_schema.unwrap();
+    assert_eq!(edited["additionalProperties"], json!(false));
+    assert_eq!(edited["type"], schema["type"]);
+    assert_eq!(
+        edited["properties"]["count"]["description"],
+        json!("Maximum retries")
+    );
+    assert_eq!(edited["properties"]["count"]["type"], json!("integer"));
+    assert_eq!(edited["properties"]["count"]["default"], json!(2));
+    assert_eq!(edited["properties"]["count"]["minimum"], json!(0));
+    assert_eq!(edited["properties"]["count"]["maximum"], json!(8));
+    assert_eq!(edited["properties"]["mode"], schema["properties"]["mode"]);
+    assert_eq!(
+        edited["properties"]["settings"],
+        schema["properties"]["settings"]
+    );
+    assert_eq!(edited["properties"]["users"], schema["properties"]["users"]);
+}
+
+#[test]
+fn string_rule_values_and_invalid_numbers_keep_their_input() {
+    assert_eq!(Entry::String.read("123"), json!("123"));
+    assert_eq!(Entry::String.read("true"), json!("true"));
+    assert_eq!(
+        Entry::StringList.read("123,true,null"),
+        json!(["123", "true", "null"])
+    );
+    assert_eq!(Entry::Number.read("not-a-number"), json!("not-a-number"));
+    assert_eq!(
+        Entry::Number.show(Some(&json!("not-a-number"))),
+        "not-a-number"
+    );
+}
+
+#[test]
 fn a_nameless_variable_is_left_out() {
     let variables = [Variable::default()];
     assert_eq!(
@@ -689,5 +782,14 @@ fn addresses_keep_ids_in_one_segment() {
     assert_eq!(
         address::list("p", Some(Direction::Desc)),
         "/factories/p/prompts?sort=updatedAt&dir=desc"
+    );
+    assert_eq!(
+        address::agent("factory/1", "a/b"),
+        crate::routes::Route::EditAgent {
+            agent_id: "a/b".into(),
+            section: Vec::new(),
+            project: Some("factory/1".into()),
+            versionId: None,
+        }
     );
 }
