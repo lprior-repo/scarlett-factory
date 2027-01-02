@@ -310,11 +310,14 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                 });
             });
             let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
-            let snapshot = polling_detail.read().clone();
-            match snapshot {
-                Some(Ok((experiment, _))) if experiment.settled() => break,
-                Some(Err(_)) => break,
-                _ => {
+            let action = {
+                let snapshot = polling_detail.read();
+                poll_action(polling_detail.state()(), &snapshot)
+            };
+            match action {
+                PollAction::Stop => break,
+                PollAction::Wait => {}
+                PollAction::Refresh => {
                     polling_detail.restart();
                     polling_results.restart();
                 }
@@ -565,5 +568,79 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                 None => rsx! { p { class: "parity-loading", role: "status", "Loading experiment…" } },
             }
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PollAction {
+    Refresh,
+    Wait,
+    Stop,
+}
+
+fn poll_action(
+    state: UseResourceState,
+    snapshot: &Option<Result<(Experiment, String), LoadError>>,
+) -> PollAction {
+    if state == UseResourceState::Pending {
+        return PollAction::Wait;
+    }
+    match snapshot {
+        Some(Ok((experiment, _))) if experiment.settled() => PollAction::Stop,
+        Some(Err(_)) => PollAction::Stop,
+        None => PollAction::Stop,
+        _ => PollAction::Refresh,
+    }
+}
+
+#[cfg(test)]
+mod polling_tests {
+    use super::*;
+
+    fn settled_experiment() -> Experiment {
+        Experiment {
+            status: "completed".to_owned(),
+            ..Experiment::default()
+        }
+    }
+
+    fn running_experiment() -> Experiment {
+        Experiment {
+            status: "running".to_owned(),
+            total_items: 2,
+            succeeded_count: 0,
+            ..Experiment::default()
+        }
+    }
+
+    #[test]
+    fn an_in_flight_load_is_not_cancelled_by_the_next_tick() {
+        let stale = Some(Ok((running_experiment(), "dataset".to_owned())));
+        assert_eq!(
+            poll_action(UseResourceState::Pending, &stale),
+            PollAction::Wait,
+            "a slow cold load must be allowed to finish instead of being restarted"
+        );
+    }
+
+    #[test]
+    fn a_loaded_running_experiment_refreshes_and_a_settled_one_stops() {
+        let running = Some(Ok((running_experiment(), "dataset".to_owned())));
+        assert_eq!(
+            poll_action(UseResourceState::Ready, &running),
+            PollAction::Refresh
+        );
+        let settled = Some(Ok((settled_experiment(), "dataset".to_owned())));
+        assert_eq!(
+            poll_action(UseResourceState::Ready, &settled),
+            PollAction::Stop
+        );
+    }
+
+    #[test]
+    fn a_failed_load_stops_polling_instead_of_refreshing_a_broken_page() {
+        let failed = Some(Err(LoadError::NotFound));
+        assert_eq!(poll_action(UseResourceState::Ready, &failed), PollAction::Stop);
+        assert_eq!(poll_action(UseResourceState::Ready, &None), PollAction::Stop);
     }
 }
