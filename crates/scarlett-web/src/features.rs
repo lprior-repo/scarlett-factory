@@ -33,6 +33,26 @@ pub(crate) fn use_flags() -> Flags {
     use_context()
 }
 
+#[component]
+pub(crate) fn Failure() -> Element {
+    let mut flags = use_flags();
+    let error = match &*flags.read() {
+        Some(Err(error)) => error.to_string(),
+        _ => return rsx! {},
+    };
+    rsx! {
+        div { class: "error", role: "alert",
+            p { "Could not load Factory features: {error}" }
+            button {
+                r#type: "button",
+                disabled: flags.pending(),
+                onclick: move |_| flags.restart(),
+                "Retry features"
+            }
+        }
+    }
+}
+
 pub(crate) fn availability(
     flags: &Option<Result<Features, ApiError>>,
     feature: Feature,
@@ -80,6 +100,24 @@ mod tests {
             availability(&None, Feature::Knowledge),
             Availability::Loading
         ));
+        let failed = Some(Err(crate::api::ApiError::Http {
+            status: 503,
+            message: None,
+        }));
+        assert!(matches!(
+            availability(&failed, Feature::Knowledge),
+            Availability::Failed(_)
+        ));
         Ok(())
+    }
+
+    #[test]
+    fn failed_features_remain_unknown_not_disabled() {
+        let failed = Some(Err(crate::api::ApiError::Http {
+            status: 503,
+            message: None,
+        }));
+        assert!(!crate::nav::Gate::Feature(Feature::Knowledge).allows(false, &failed));
+        assert!(!crate::nav::Gate::Feature(Feature::Knowledge).allows(true, &failed));
     }
 }

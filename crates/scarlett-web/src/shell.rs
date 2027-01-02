@@ -33,6 +33,7 @@ pub(crate) fn AppShell() -> Element {
 
     rsx! {
         Outlet::<Route> {}
+        features::Failure {}
         command_palette::CommandPalette { is_open }
     }
 }
