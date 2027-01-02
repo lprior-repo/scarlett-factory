@@ -143,8 +143,9 @@ pub(crate) fn ParityRunPair(project_id: String, run_id: String, query: String) -
 
 #[component]
 pub(crate) fn FactoryHomePage(project_id: String) -> Element {
-    let child =
-        rsx! { s3::UnavailableScreen { screen: s3::Screen::Home, scope: project_id.clone() } };
+    let child = rsx! {
+        s3::UnavailableScreen { key: "{project_id}", screen: s3::Screen::Home, scope: project_id.clone() }
+    };
     rsx! { FactoryShell { project_id, active: "home".to_string(), board_context: false, child } }
 }
 
@@ -154,26 +155,34 @@ pub(crate) fn Start(project_id: String, workflow_id: Option<String>) -> Element 
         Some(workflow_id) => format!("{project_id} / {workflow_id}"),
         None => project_id.clone(),
     };
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Start, scope } };
+    let child = rsx! {
+        s3::UnavailableScreen { key: "{scope}", screen: s3::Screen::Start, scope }
+    };
     rsx! { FactoryShell { project_id, active: "start".to_string(), board_context: false, child } }
 }
 
 #[component]
 pub(crate) fn StartPrototype(project_id: String) -> Element {
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::StartPrototype, scope: project_id.clone() } };
+    let child = rsx! {
+        s3::UnavailableScreen { key: "{project_id}", screen: s3::Screen::StartPrototype, scope: project_id.clone() }
+    };
     rsx! { FactoryShell { project_id, active: "start".to_string(), board_context: false, child } }
 }
 
 #[component]
 pub(crate) fn ChatsNew(project_id: String) -> Element {
-    let child =
-        rsx! { s3::UnavailableScreen { screen: s3::Screen::ChatsNew, scope: project_id.clone() } };
+    let child = rsx! {
+        s3::UnavailableScreen { key: "{project_id}", screen: s3::Screen::ChatsNew, scope: project_id.clone() }
+    };
     rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
 }
 
 #[component]
 pub(crate) fn ChatsDetail(project_id: String, chat_id: String) -> Element {
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Chat, scope: format!("{project_id} / {chat_id}") } };
+    let scope = format!("{project_id} / {chat_id}");
+    let child = rsx! {
+        s3::UnavailableScreen { key: "{scope}", screen: s3::Screen::Chat, scope }
+    };
     rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
 }
 
@@ -183,19 +192,27 @@ pub(crate) fn AskFabro(project_id: String, run_id: Option<String>) -> Element {
         Some(run_id) => format!("{project_id} / {run_id}"),
         None => project_id.clone(),
     };
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Ask, scope } };
+    let child = rsx! {
+        s3::UnavailableScreen { key: "{scope}", screen: s3::Screen::Ask, scope }
+    };
     rsx! { FactoryShell { project_id, active: "ask".to_string(), board_context: false, child } }
 }
 
 #[component]
 pub(crate) fn RunDetail(project_id: String, run_id: String) -> Element {
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::Run, scope: format!("{project_id} / {run_id}") } };
+    let scope = format!("{project_id} / {run_id}");
+    let child = rsx! {
+        s3::UnavailableScreen { key: "{scope}", screen: s3::Screen::Run, scope }
+    };
     rsx! { FactoryShell { project_id, active: "home".to_string(), board_context: false, child } }
 }
 
 #[component]
 pub(crate) fn RunAskFabro(project_id: String, run_id: String) -> Element {
-    let child = rsx! { s3::UnavailableScreen { screen: s3::Screen::RunAsk, scope: format!("{project_id} / {run_id}") } };
+    let scope = format!("{project_id} / {run_id}");
+    let child = rsx! {
+        s3::UnavailableScreen { key: "{scope}", screen: s3::Screen::RunAsk, scope }
+    };
     rsx! { FactoryShell { project_id, active: "ask".to_string(), board_context: false, child } }
 }
 
@@ -237,28 +254,36 @@ fn s17_context(project_id: &str) -> crate::parity::s17::ScreenContext {
 #[component]
 pub(crate) fn Tools(project_id: String, tool: Option<String>) -> Element {
     let context = s17_context(&project_id);
-    let child = rsx! { crate::parity::s17::ToolsScreen { key: "{project_id}", context, tool } };
+    let child = rsx! {
+        crate::parity::s17::ToolsScreen { key: "{project_id}/{tool:?}", context, tool }
+    };
     rsx! { FactoryShell { project_id, active: "tools".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn Processors(project_id: String) -> Element {
     let context = s17_context(&project_id);
-    let child = rsx! { crate::parity::s17::ProcessorsScreen { key: "{project_id}", context } };
+    let child = rsx! {
+        crate::parity::s17::ProcessorsScreen { key: "{project_id}", context }
+    };
     rsx! { FactoryShell { project_id, active: "processors".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn Processor(project_id: String, processor_id: String) -> Element {
     let context = s17_context(&project_id);
-    let child = rsx! { crate::parity::s17::ProcessorScreen { key: "{project_id}:{processor_id}", context, processor_id } };
+    let child = rsx! {
+        crate::parity::s17::ProcessorScreen { key: "{project_id}:{processor_id}", context, processor_id }
+    };
     rsx! { FactoryShell { project_id, active: "processors".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn McpServers(project_id: String) -> Element {
     let context = s17_context(&project_id);
-    let child = rsx! { crate::parity::s17::McpsScreen { key: "{project_id}", context } };
+    let child = rsx! {
+        crate::parity::s17::McpsScreen { key: "{project_id}", context }
+    };
     rsx! { FactoryShell { project_id, active: "mcps".to_string(), child } }
 }
 
@@ -274,14 +299,21 @@ pub(crate) fn McpServer(
     client: Option<String>,
 ) -> Element {
     let context = s17_context(&project_id);
-    let child = rsx! { crate::parity::s17::McpServerScreen { key: "{project_id}:{server_id}", context, server_id, tool, task, event, status, surface, client } };
+    let key = format!(
+        "{project_id}:{server_id}/{tool:?}/{task:?}/{event:?}/{status:?}/{surface:?}/{client:?}"
+    );
+    let child = rsx! {
+        crate::parity::s17::McpServerScreen { key: "{key}", context, server_id, tool, task, event, status, surface, client }
+    };
     rsx! { FactoryShell { project_id, active: "mcps".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn Integrations(project_id: String) -> Element {
     let context = s17_context(&project_id);
-    let child = rsx! { crate::parity::s17::IntegrationsScreen { key: "{project_id}", context } };
+    let child = rsx! {
+        crate::parity::s17::IntegrationsScreen { key: "{project_id}", context }
+    };
     rsx! { FactoryShell { project_id, active: "integrations".to_string(), child } }
 }
 
@@ -295,7 +327,7 @@ pub(crate) fn Home() -> Element {
             }
             None => rsx! { Redirect { to: Route::Onboarding {} } },
         },
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        Some(Err(error)) => rsx! { ui::problem_notice(error) },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
 }
@@ -334,7 +366,7 @@ pub(crate) fn GlobalSettings(section: String) -> Element {
                 }
             }
         },
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        Some(Err(error)) => rsx! { ui::problem_notice(error) },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
 }
@@ -356,7 +388,7 @@ pub(crate) fn Signin(#[allow(non_snake_case)] returnTo: Option<String>) -> Eleme
                 a { href: "/auth/github/connect", rel: "noreferrer", "Sign in with GitHub" }
             }
         },
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        Some(Err(error)) => rsx! { ui::problem_notice(error) },
         None => rsx! { p { role: "status", "Loading…" } },
     }
 }
@@ -471,7 +503,10 @@ pub(crate) fn CustomBoard(project_id: String, board_id: String, item: Option<Str
 
 #[component]
 fn FactoryBoard(project_id: String, board_id: String, item: Option<String>) -> Element {
-    let child = rsx! { BoardScreen { key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id: board_id.clone(), item } };
+    let key = format!("{project_id}/{board_id}/{item:?}");
+    let child = rsx! {
+        BoardScreen { key: "{key}", project_id: project_id.clone(), board_id: board_id.clone(), item }
+    };
     rsx! { FactoryShell { project_id, active: board_id, child } }
 }
 
@@ -493,11 +528,17 @@ pub(crate) fn CustomIntake(
     rule: Option<String>,
     fragment: String,
 ) -> Element {
+    let key = format!("{project_id}/{board_id}/{test:?}/{rule:?}/{fragment}");
     let child = rsx! {
-        intake::IntakePage {
-            project_id: project_id.clone(),
-            board_id: board_id.clone(),
-            test, rule, fragment,
+        for key in [key] {
+            intake::IntakePage {
+                key: "{key}",
+                project_id: project_id.clone(),
+                board_id: board_id.clone(),
+                test: test.clone(),
+                rule: rule.clone(),
+                fragment: fragment.clone(),
+            }
         }
     };
     rsx! { FactoryShell { project_id, active: board_id, child } }
@@ -509,13 +550,25 @@ pub(crate) fn BoardSettings(
     board_id: String,
     phase_key: Option<String>,
 ) -> Element {
-    let child = rsx! { board_settings::BoardSettingsPage { project_id: project_id.clone(), board_id: board_id.clone(), phase_key } };
+    let key = format!("{project_id}/{board_id}/{phase_key:?}");
+    let child = rsx! {
+        for key in [key] {
+            board_settings::BoardSettingsPage {
+                key: "{key}",
+                project_id: project_id.clone(),
+                board_id: board_id.clone(),
+                phase_key: phase_key.clone(),
+            }
+        }
+    };
     rsx! { FactoryShell { project_id, active: board_id, child } }
 }
 
 #[component]
 pub(crate) fn CreateBoard(project_id: String) -> Element {
-    let child = rsx! { create_board::CreateBoardScreen { key: "{project_id}", project_id: project_id.clone() } };
+    let child = rsx! {
+        create_board::CreateBoardScreen { key: "{project_id}", project_id: project_id.clone() }
+    };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -542,7 +595,15 @@ fn evidence_screen(
                 .map(|value| ((*key).to_owned(), value.clone()))
         })
         .collect();
-    parity::s5::render(kind, context)
+    let key = format!("{}/{run_id}/{kind:?}/{query:?}", context.project_id);
+    rsx! {
+        for key in [key] {
+            Fragment {
+                key: "{key}",
+                {parity::s5::render(kind, context.clone())}
+            }
+        }
+    }
 }
 
 #[component]
@@ -602,7 +663,9 @@ pub(crate) fn Overview(project_id: String) -> Element {
 
 #[component]
 pub(crate) fn Attention(project_id: String) -> Element {
-    let child = rsx! { attention::AttentionPage { project_id: project_id.clone() } };
+    let child = rsx! {
+        attention::AttentionPage { key: "{project_id}", project_id: project_id.clone() }
+    };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -630,7 +693,9 @@ pub(crate) fn parity_screen(
         | parity::s16::ScreenKind::Experiment => "experiments",
         _ => "datasets",
     };
-    let child = rsx! { parity::s16::Screen { key: "{key}", kind, context } };
+    let child = rsx! {
+        parity::s16::Screen { key: "{key}", kind, context }
+    };
     rsx! { FactoryShell { project_id, active: active.to_string(), child } }
 }
 
@@ -765,43 +830,57 @@ pub(crate) fn ExperimentItem(
 
 #[component]
 pub(crate) fn Schedules(project_id: String) -> Element {
-    let child = rsx! { parity::s8::SchedulesListScreen { key: "{project_id}", project_id: project_id.clone(), workflow_id: None } };
+    let child = rsx! {
+        parity::s8::SchedulesListScreen { key: "{project_id}", project_id: project_id.clone(), workflow_id: None }
+    };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn Automations(project_id: String) -> Element {
-    let child = rsx! { parity::s8::AutomationsScreen { key: "{project_id}", project_id: project_id.clone() } };
+    let child = rsx! {
+        parity::s8::AutomationsScreen { key: "{project_id}", project_id: project_id.clone() }
+    };
     rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn AutomationNew(project_id: String) -> Element {
-    let child = rsx! { parity::s8::AutomationNewScreen { key: "{project_id}", project_id: project_id.clone() } };
+    let child = rsx! {
+        parity::s8::AutomationNewScreen { key: "{project_id}", project_id: project_id.clone() }
+    };
     rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn AutomationEdit(project_id: String, id: String) -> Element {
-    let child = rsx! { parity::s8::AutomationEditScreen { key: "{project_id}/{id}", project_id: project_id.clone(), id } };
+    let child = rsx! {
+        parity::s8::AutomationEditScreen { key: "{project_id}/{id}", project_id: project_id.clone(), id }
+    };
     rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn AutomationDetail(project_id: String, id: String) -> Element {
-    let child = rsx! { parity::s8::AutomationDetailScreen { key: "{project_id}/{id}", project_id: project_id.clone(), id } };
+    let child = rsx! {
+        parity::s8::AutomationDetailScreen { key: "{project_id}/{id}", project_id: project_id.clone(), id }
+    };
     rsx! { FactoryShell { project_id, active: "automations".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn ScheduleDetail(project_id: String, schedule_id: String) -> Element {
-    let child = rsx! { parity::s8::ScheduleDetailScreen { key: "{project_id}/{schedule_id}", project_id: project_id.clone(), schedule_id } };
+    let child = rsx! {
+        parity::s8::ScheduleDetailScreen { key: "{project_id}/{schedule_id}", project_id: project_id.clone(), schedule_id }
+    };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn WorkflowSchedules(project_id: String, workflow_id: String) -> Element {
-    let child = rsx! { parity::s8::SchedulesListScreen { key: "{project_id}/{workflow_id}", project_id: project_id.clone(), workflow_id: Some(workflow_id) } };
+    let child = rsx! {
+        parity::s8::SchedulesListScreen { key: "{project_id}/{workflow_id}", project_id: project_id.clone(), workflow_id: Some(workflow_id) }
+    };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
 }
 
@@ -813,13 +892,18 @@ pub(crate) fn ScorersList(
     sort: Option<String>,
     dir: Option<String>,
 ) -> Element {
-    let child = rsx! { parity::s15::list::ScorersListPage { project_id: project_id.clone(), q, source, sort, dir } };
+    let key = format!("{project_id}/{q:?}/{source:?}/{sort:?}/{dir:?}");
+    let child = rsx! {
+        parity::s15::list::ScorersListPage { key: "{key}", project_id: project_id.clone(), q, source, sort, dir }
+    };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn ScorerCreate(project_id: String) -> Element {
-    let child = rsx! { parity::s15::editor::ScorerCreatePage { project_id: project_id.clone() } };
+    let child = rsx! {
+        parity::s15::editor::ScorerCreatePage { key: "{project_id}", project_id: project_id.clone() }
+    };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -829,8 +913,10 @@ pub(crate) fn ScorerEdit(
     scorer_id: String,
     #[allow(non_snake_case)] versionId: Option<String>,
 ) -> Element {
+    let key = format!("{project_id}/{scorer_id}/{versionId:?}");
     let child = rsx! {
         parity::s15::editor::ScorerEditPage {
+            key: "{key}",
             project_id: project_id.clone(),
             scorer_id,
             version_id: versionId,
@@ -848,8 +934,10 @@ pub(crate) fn ScorerDetail(
     sort: Option<String>,
     dir: Option<String>,
 ) -> Element {
+    let key = format!("{project_id}/{scorer_id}/{scoreId:?}/{entity:?}/{sort:?}/{dir:?}");
     let child = rsx! {
         parity::s15::detail::ScorerDetailPage {
+            key: "{key}",
             project_id: project_id.clone(),
             scorer_id,
             score_id: scoreId,
@@ -866,12 +954,14 @@ pub(crate) fn Knowledge(project_id: String) -> Element {
     let flags = features::use_flags();
     let child = match features::availability(&flags.read(), Feature::Knowledge) {
         Availability::Enabled => {
-            rsx! { knowledge::KnowledgePage { key: "{project_id}", project_id: project_id.clone() } }
+            rsx! {
+                knowledge::KnowledgePage { key: "{project_id}", project_id: project_id.clone() }
+            }
         }
         Availability::Disabled => {
             rsx! { main { class: "knowledge", h1 { "Knowledge" } p { "Knowledge is not available in this version." } } }
         }
-        Availability::Failed(error) => rsx! { ErrorNotice { message: error.to_string() } },
+        Availability::Failed(error) => rsx! { ui::problem_notice(error) },
         Availability::Loading => rsx! { p { role: "status", "Loading Factory features…" } },
     };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
@@ -904,16 +994,19 @@ pub(crate) fn KnowledgeExplorer(
             })
             .collect::<Vec<_>>()
             .join("&");
+            let key = format!("{}/{query}", project.id);
             rsx! {
-                parity::s18::screen::KnowledgeScreen {
-                    key: "{project.id}",
-                    project_id: project.id.clone(),
-                    organization: project.name.clone(),
-                    initial_query: query,
+                for key in [key] {
+                    parity::s18::screen::KnowledgeScreen {
+                        key: "{key}",
+                        project_id: project.id.clone(),
+                        organization: project.name.clone(),
+                        initial_query: query.clone(),
+                    }
                 }
             }
         }
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        Some(Err(error)) => rsx! { ui::problem_notice(error) },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
 }
@@ -924,7 +1017,17 @@ pub(crate) fn RuleDecisions(
     group: Option<String>,
     fragment: String,
 ) -> Element {
-    let child = rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group, fragment } };
+    let key = format!("{project_id}/{group:?}/{fragment}");
+    let child = rsx! {
+        for key in [key] {
+            rule_decisions::RuleDecisionsPage {
+                key: "{key}",
+                project_id: project_id.clone(),
+                group: group.clone(),
+                fragment: fragment.clone(),
+            }
+        }
+    };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -953,24 +1056,42 @@ pub(crate) fn Insights(
     name: Option<String>,
     query: Option<String>,
 ) -> Element {
-    let child = rsx! { parity::s11::editor::EditorScreen {
-        key: "{project_id}", project_id: project_id.clone(), initial_sql: sql, initial_name: name, initial_query: query
-    } };
+    let key = format!("{project_id}/{sql:?}/{name:?}/{query:?}");
+    let child = rsx! {
+        for key in [key] {
+            parity::s11::editor::EditorScreen {
+                key: "{key}",
+                project_id: project_id.clone(),
+                initial_sql: sql.clone(),
+                initial_name: name.clone(),
+                initial_query: query.clone(),
+            }
+        }
+    };
     rsx! { FactoryShell { project_id, active: "insights".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn InsightsNew(project_id: String) -> Element {
     let api = parity::s11::http::HttpApi::new("").insights_port();
-    let child = rsx! { parity::s11::templates::NewInsight { project_id: project_id.clone(), api } };
+    let child = rsx! {
+        parity::s11::templates::NewInsight { key: "{project_id}", project_id: project_id.clone(), api }
+    };
     rsx! { FactoryShell { project_id, active: "insights".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn ObserveMetrics(project_id: String, query: String) -> Element {
-    let child = rsx! { parity::s11::metrics::MetricsScreen {
-        key: "{project_id}", project_id: project_id.clone(), query
-    } };
+    let key = format!("{project_id}/{query}");
+    let child = rsx! {
+        for key in [key] {
+            parity::s11::metrics::MetricsScreen {
+                key: "{key}",
+                project_id: project_id.clone(),
+                query: query.clone(),
+            }
+        }
+    };
     rsx! { FactoryShell { project_id, active: "metrics".to_string(), child } }
 }
 
@@ -1029,7 +1150,16 @@ pub(crate) fn BoardConfigPhase(project_id: String, board_id: String, phase_key: 
 
 #[component]
 pub(crate) fn SettingsSkill(project_id: String, name: String) -> Element {
-    rsx! { settings::SkillSettingsPage { project_id, name } }
+    let key = format!("{project_id}/{name}");
+    rsx! {
+        for key in [key] {
+            settings::SkillSettingsPage {
+                key: "{key}",
+                project_id: project_id.clone(),
+                name: name.clone(),
+            }
+        }
+    }
 }
 
 #[component]
@@ -1118,7 +1248,9 @@ pub(crate) fn StudioResources(project_id: String) -> Element {
 }
 
 fn platform_page(project_id: String, kind: ScreenKind) -> Element {
-    let child = rsx! { S9Page { project_id: project_id.clone(), kind } };
+    let child = rsx! {
+        S9Page { key: "{project_id}/{kind:?}", project_id: project_id.clone(), kind }
+    };
     rsx! { FactoryShell { project_id, active: "settings".to_string(), child } }
 }
 
@@ -1144,72 +1276,107 @@ pub(crate) fn SettingsEnvironment(project_id: String) -> Element {
 
 #[component]
 pub(crate) fn SettingsEnvironmentsNew(project_id: String, provider: Option<String>) -> Element {
-    rsx! { crate::parity::s10::EnvironmentNewScreen {
-        key: "{project_id}/environments/new/{provider:?}",
-        project_id: project_id.clone(),
-        client: crate::parity::s10::Client::http(project_id.clone()),
-        provider,
-    } }
+    let key = format!("{project_id}/environments/new/{provider:?}");
+    rsx! {
+        for key in [key] {
+            crate::parity::s10::EnvironmentNewScreen {
+                key: "{key}",
+                project_id: project_id.clone(),
+                client: crate::parity::s10::Client::http(project_id.clone()),
+                provider: provider.clone(),
+            }
+        }
+    }
 }
 
 #[component]
 pub(crate) fn SettingsEnvironmentsEdit(project_id: String, environment_id: String) -> Element {
-    rsx! { crate::parity::s10::EnvironmentEditScreen {
-        key: "{project_id}/environments/{environment_id}/edit",
-        project_id: project_id.clone(),
-        client: crate::parity::s10::Client::http(project_id.clone()),
-        environment_id,
-    } }
+    let key = format!("{project_id}/environments/{environment_id}/edit");
+    rsx! {
+        for key in [key] {
+            crate::parity::s10::EnvironmentEditScreen {
+                key: "{key}",
+                project_id: project_id.clone(),
+                client: crate::parity::s10::Client::http(project_id.clone()),
+                environment_id: environment_id.clone(),
+            }
+        }
+    }
 }
 
 #[component]
 pub(crate) fn SettingsMcpsNew(project_id: String, query: crate::routes::McpNewQuery) -> Element {
     let transport = query.transport;
-    rsx! { crate::parity::s10::McpNewScreen {
-        key: "{project_id}/mcps/new/{transport:?}",
-        project_id: project_id.clone(),
-        client: crate::parity::s10::Client::http(project_id.clone()),
-        transport,
-    } }
+    let key = format!("{project_id}/mcps/new/{transport:?}");
+    rsx! {
+        for key in [key] {
+            crate::parity::s10::McpNewScreen {
+                key: "{key}",
+                project_id: project_id.clone(),
+                client: crate::parity::s10::Client::http(project_id.clone()),
+                transport: transport.clone(),
+            }
+        }
+    }
 }
 
 #[component]
 pub(crate) fn SettingsMcpsEdit(project_id: String, mcp_id: String) -> Element {
-    rsx! { crate::parity::s10::McpEditScreen {
-        key: "{project_id}/mcps/{mcp_id}/edit",
-        project_id: project_id.clone(),
-        client: crate::parity::s10::Client::http(project_id.clone()),
-        mcp_id,
-    } }
+    let key = format!("{project_id}/mcps/{mcp_id}/edit");
+    rsx! {
+        for key in [key] {
+            crate::parity::s10::McpEditScreen {
+                key: "{key}",
+                project_id: project_id.clone(),
+                client: crate::parity::s10::Client::http(project_id.clone()),
+                mcp_id: mcp_id.clone(),
+            }
+        }
+    }
 }
 
 #[component]
 pub(crate) fn SettingsVariablesNew(project_id: String) -> Element {
-    rsx! { crate::parity::s10::VariableNewScreen {
-        key: "{project_id}/variables/new",
-        project_id: project_id.clone(),
-        client: crate::parity::s10::Client::http(project_id.clone()),
-    } }
+    let key = format!("{project_id}/variables/new");
+    rsx! {
+        for key in [key] {
+            crate::parity::s10::VariableNewScreen {
+                key: "{key}",
+                project_id: project_id.clone(),
+                client: crate::parity::s10::Client::http(project_id.clone()),
+            }
+        }
+    }
 }
 
 #[component]
 pub(crate) fn SettingsVariablesEdit(project_id: String, name: String) -> Element {
-    rsx! { crate::parity::s10::VariableEditScreen {
-        key: "{project_id}/variables/{name}/edit",
-        project_id: project_id.clone(),
-        client: crate::parity::s10::Client::http(project_id.clone()),
-        name,
-    } }
+    let key = format!("{project_id}/variables/{name}/edit");
+    rsx! {
+        for key in [key] {
+            crate::parity::s10::VariableEditScreen {
+                key: "{key}",
+                project_id: project_id.clone(),
+                client: crate::parity::s10::Client::http(project_id.clone()),
+                name: name.clone(),
+            }
+        }
+    }
 }
 
 #[component]
 pub(crate) fn SettingsSecretsNew(project_id: String, name: Option<String>) -> Element {
-    rsx! { crate::parity::s10::SecretNewScreen {
-        key: "{project_id}/secrets/new/{name:?}",
-        project_id: project_id.clone(),
-        client: crate::parity::s10::Client::http(project_id.clone()),
-        name,
-    } }
+    let key = format!("{project_id}/secrets/new/{name:?}");
+    rsx! {
+        for key in [key] {
+            crate::parity::s10::SecretNewScreen {
+                key: "{key}",
+                project_id: project_id.clone(),
+                client: crate::parity::s10::Client::http(project_id.clone()),
+                name: name.clone(),
+            }
+        }
+    }
 }
 
 #[component]
@@ -1237,7 +1404,7 @@ pub(crate) fn FirstFactoryConnections() -> Element {
             } } },
             None => rsx! { Redirect { to: Route::Onboarding {} } },
         },
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        Some(Err(error)) => rsx! { ui::problem_notice(error) },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
 }
@@ -1255,14 +1422,19 @@ pub(crate) fn ChannelThread(thread_id: String, sessionId: Option<String>) -> Ele
             } } },
             None => rsx! { Redirect { to: Route::Onboarding {} } },
         },
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        Some(Err(error)) => rsx! { ui::problem_notice(error) },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
 }
 
 #[component]
 pub(crate) fn Settings(project_id: String, section: String) -> Element {
-    rsx! { settings::SettingsPage { project_id, section } }
+    let key = format!("{project_id}/{section}");
+    rsx! {
+        for key in [key] {
+            settings::SettingsPage { key: "{key}", project_id: project_id.clone(), section: section.clone() }
+        }
+    }
 }
 
 #[component]
@@ -1272,19 +1444,28 @@ pub(crate) fn WorkspaceSession(
     thread_id: String,
     sessionId: Option<String>,
 ) -> Element {
-    let child = rsx! { sessions::SessionPage { key: "{project_id}/{workspace_id}/{thread_id}/{sessionId:?}", project_id: project_id.clone(), workspace_id: Some(workspace_id), session_id_override: sessionId, thread_id } };
+    let key = format!("{project_id}/{workspace_id}/{thread_id}/{sessionId:?}");
+    let child = rsx! {
+        sessions::SessionPage { key: "{key}", project_id: project_id.clone(), workspace_id: Some(workspace_id), session_id_override: sessionId, thread_id }
+    };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn UserSession(project_id: String, thread_id: String) -> Element {
-    let child = rsx! { sessions::SessionPage { key: "{project_id}/{thread_id}", project_id: project_id.clone(), thread_id } };
+    let key = format!("{project_id}/{thread_id}");
+    let child = rsx! {
+        sessions::SessionPage { key: "{key}", project_id: project_id.clone(), thread_id }
+    };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
 #[component]
 pub(crate) fn Card(project_id: String, work_item_id: String) -> Element {
-    let child = rsx! { card_page::CardPage { key: "{project_id}/{work_item_id}", project_id: project_id.clone(), work_item_id: work_item_id.clone() } };
+    let key = format!("{project_id}/{work_item_id}");
+    let child = rsx! {
+        card_page::CardPage { key: "{key}", project_id: project_id.clone(), work_item_id: work_item_id.clone() }
+    };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -1365,18 +1546,32 @@ fn s19_screen(
                 std::sync::Arc::new(parity::s19::HttpTransport),
                 project.id.clone(),
             ));
-            parity::s19::render(
-                &registration,
-                kind,
-                parity::s19::ScreenContext {
-                    id,
-                    template_slug,
-                    query,
-                    access: access.clone(),
-                },
-            )
+            let screen_key = format!(
+                "{}/{kind:?}/{}/{:?}/{:?}",
+                project.id,
+                id.as_deref().unwrap_or_default(),
+                template_slug.as_deref().unwrap_or_default(),
+                query
+            );
+            rsx! {
+                for screen_key in [screen_key] {
+                    Fragment {
+                        key: "{screen_key}",
+                        {parity::s19::render(
+                            &registration,
+                            kind,
+                            parity::s19::ScreenContext {
+                                id: id.clone(),
+                                template_slug: template_slug.clone(),
+                                query: query.clone(),
+                                access: access.clone(),
+                            },
+                        )}
+                    }
+                }
+            }
         }
-        (Some(Err(error)), _) => rsx! { ErrorNotice { message: error.to_string() } },
+        (Some(Err(error)), _) => rsx! { ui::problem_notice(error) },
         (_, Some(Err(error))) => rsx! { ErrorNotice { message: error.clone() } },
         _ => rsx! { p { role: "status", "Loading…" } },
     }
@@ -1516,20 +1711,16 @@ pub(crate) fn NotFound(segments: Vec<String>) -> Element {
 
 #[component]
 pub(crate) fn Review(project_id: String) -> Element {
-    let catalog = use_resource({
-        let project_id = project_id.clone();
-        move || {
-            let project_id = project_id.clone();
-            async move { api::catalog(project_id).await }
-        }
-    });
-    match &*catalog.read_unchecked() {
+    let catalog = use_resource(use_reactive!(|project_id| async move {
+        api::catalog(project_id).await
+    }));
+    match &*catalog.read() {
         None => rsx! { p { role: "status", "Opening Scarlett…" } },
         Some(Ok(catalog)) if catalog.boards.iter().any(|board| board.id == "review") => rsx! {
             Redirect { to: Route::CustomBoard { project_id, board_id: "review".to_string(), item: None } }
         },
         Some(Ok(_)) => rsx! { Redirect { to: Route::Work { project_id, item: None } } },
-        Some(Err(err)) => rsx! { ErrorNotice { message: err.to_string() } },
+        Some(Err(err)) => rsx! { ui::problem_notice(err) },
     }
 }
 
