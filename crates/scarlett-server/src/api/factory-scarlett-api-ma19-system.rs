@@ -36,11 +36,11 @@ fn system_observability(request: &Request) -> SystemObservability {
     }
 }
 
-fn packages_response(observability: SystemObservability) -> Value {
+fn packages_response(observability: SystemObservability, cms_enabled: bool) -> Value {
     let version = env!("CARGO_PKG_VERSION");
     let mut body = json!({
         "isDev": launch_flag("SCARLETT_DEV"),
-        "cmsEnabled": false,
+        "cmsEnabled": cms_enabled,
         "liveKitConnectionRouteEnabled": false,
         "observabilityEnabled": observability.enabled,
         "runtime": {
@@ -80,7 +80,10 @@ async fn packages(request: Request) -> Response {
     }
     native_json(
         StatusCode::OK,
-        packages_response(system_observability(&request)),
+        packages_response(
+            system_observability(&request),
+            request.extensions().get::<ProjectReads>().is_some(),
+        ),
         request.headers(),
     )
 }
@@ -174,6 +177,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn packages_route_maps_cms_to_mounted_project_storage() -> TestResult {
+        let request = request(
+            Method::GET,
+            "/api/system/packages",
+            "localhost",
+            Some("http://localhost"),
+        )?;
+        let (status, body) = answer(inner(false), request).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["cmsEnabled"], json!(false));
+
+        let request = request(
+            Method::GET,
+            "/api/system/packages",
+            "localhost",
+            Some("http://localhost"),
+        )?;
+        let app = inner(false).layer(Extension(storage_at(
+            "postgres://unused@127.0.0.1:1/unneeded",
+        )));
+        let (status, body) = answer(app, request).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["cmsEnabled"], json!(true));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn packages_route_maps_enabled_observability_snapshot() -> TestResult {
         let request = request(
             Method::GET,
@@ -231,11 +261,14 @@ mod tests {
 
     #[test]
     fn disabled_observability_omits_optional_storage_fields() {
-        let body = packages_response(SystemObservability {
-            enabled: false,
-            storage_type: None,
-            capabilities: None,
-        });
+        let body = packages_response(
+            SystemObservability {
+                enabled: false,
+                storage_type: None,
+                capabilities: None,
+            },
+            false,
+        );
         assert_eq!(body["observabilityEnabled"], json!(false));
         assert_eq!(body["storageType"], json!("PostgreSQL"));
         assert!(body.get("observabilityStorageType").is_none());
@@ -246,11 +279,14 @@ mod tests {
     #[test]
     fn enabled_observability_uses_injected_snapshot() {
         let capabilities = json!({"logs": true, "feedback": true});
-        let body = packages_response(SystemObservability {
-            enabled: true,
-            storage_type: Some("pg".to_owned()),
-            capabilities: Some(capabilities.clone()),
-        });
+        let body = packages_response(
+            SystemObservability {
+                enabled: true,
+                storage_type: Some("pg".to_owned()),
+                capabilities: Some(capabilities.clone()),
+            },
+            true,
+        );
         assert_eq!(body["observabilityEnabled"], json!(true));
         assert_eq!(body["observabilityStorageType"], json!("pg"));
         assert_eq!(body["observabilityStorageCapabilities"], capabilities);
@@ -261,11 +297,14 @@ mod tests {
 
     #[test]
     fn enabled_observability_without_snapshot_keeps_keys_absent() {
-        let body = packages_response(SystemObservability {
-            enabled: true,
-            storage_type: None,
-            capabilities: None,
-        });
+        let body = packages_response(
+            SystemObservability {
+                enabled: true,
+                storage_type: None,
+                capabilities: None,
+            },
+            false,
+        );
         assert_eq!(body["observabilityEnabled"], json!(true));
         assert!(body.get("observabilityStorageType").is_none());
         assert!(body.get("observabilityStorageCapabilities").is_none());
@@ -305,7 +344,7 @@ mod tests {
             body,
             json!({
                 "isDev": false,
-                "cmsEnabled": false,
+                "cmsEnabled": true,
                 "liveKitConnectionRouteEnabled": false,
                 "observabilityEnabled": false,
                 "runtime": {

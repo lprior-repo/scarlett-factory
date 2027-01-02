@@ -13,6 +13,12 @@ use super::{
 
 #[component]
 pub fn ScorerCreatePage(project_id: String) -> Element {
+    let key = api::encode(&project_id);
+    rsx! { ScorerCreateContent { key: "{key}", project_id } }
+}
+
+#[component]
+fn ScorerCreateContent(project_id: String) -> Element {
     let routes = ScorersRoutes::new(project_id);
     let project_id = routes.project_id.clone();
     let mut package_reload = use_signal(|| 0_u64);
@@ -21,16 +27,10 @@ pub fn ScorerCreatePage(project_id: String) -> Element {
         let _ = package_reload();
         api::system_packages().await
     });
-    let providers = use_resource({
-        let project_id = project_id.clone();
-        move || {
-            let project_id = project_id.clone();
-            async move {
-                let _ = provider_reload();
-                api::providers(&project_id).await
-            }
-        }
-    });
+    let providers = use_resource(use_reactive!(|project_id| {
+        let _ = provider_reload();
+        async move { api::providers(&project_id).await }
+    }));
     rsx! {
         main { class: "s15-page",
             nav { class: "s15-breadcrumbs", aria_label: "Breadcrumb",
@@ -117,6 +117,7 @@ struct EditData {
     scorer: StoredScorer,
     versions: Vec<ScorerVersion>,
     selected: Option<ScorerVersion>,
+    revision: u64,
 }
 
 #[component]
@@ -125,6 +126,20 @@ pub fn ScorerEditPage(
     scorer_id: String,
     #[props(default)] version_id: Option<String>,
 ) -> Element {
+    let version_id = version_id.filter(|id| !id.is_empty());
+    let key = edit_form_key(&project_id, &scorer_id, version_id.as_deref());
+    rsx! {
+        ScorerEditContent {
+            key: "{key}",
+            project_id,
+            scorer_id,
+            version_id,
+        }
+    }
+}
+
+#[component]
+fn ScorerEditContent(project_id: String, scorer_id: String, version_id: Option<String>) -> Element {
     let routes = ScorersRoutes::new(project_id);
     let project_id = routes.project_id.clone();
     let mut reload = use_signal(|| 0_u64);
@@ -134,54 +149,37 @@ pub fn ScorerEditPage(
         let _ = package_reload();
         api::system_packages().await
     });
-    let version_id = version_id.filter(|id| !id.is_empty());
-    let form_key = edit_form_key(&scorer_id, version_id.as_deref());
-    let data = use_resource({
-        let scorer_id = scorer_id.clone();
-        let version_id = version_id.clone();
-        let project_id = project_id.clone();
-        move || {
-            let scorer_id = scorer_id.clone();
-            let version_id = version_id.clone();
-            let project_id = project_id.clone();
-            let _ = reload();
-            async move {
-                let selected_scorer_id = scorer_id.clone();
-                let selected_project_id = project_id.clone();
-                let selected = async move {
-                    match version_id {
-                        Some(id) => {
-                            api::scorer_version(&selected_project_id, &selected_scorer_id, &id)
-                                .await
-                                .map(Some)
-                        }
-                        None => Ok(None),
-                    }
-                };
-                let (scorer, versions, selected) = futures::future::join3(
-                    api::stored_scorer(&project_id, &scorer_id),
-                    api::scorer_versions(&project_id, &scorer_id),
-                    selected,
-                )
-                .await;
-                Ok::<EditData, ClientError>(EditData {
-                    scorer: scorer?,
-                    versions: versions?.versions,
-                    selected: selected?,
-                })
-            }
+    let data = use_resource(use_reactive!(|(scorer_id, version_id, project_id)| {
+        let revision = reload();
+        async move {
+            let selected_scorer_id = scorer_id.clone();
+            let selected_project_id = project_id.clone();
+            let selected = async move {
+                match version_id {
+                    Some(id) => api::scorer_version(&selected_project_id, &selected_scorer_id, &id)
+                        .await
+                        .map(Some),
+                    None => Ok(None),
+                }
+            };
+            let (scorer, versions, selected) = futures::future::join3(
+                api::stored_scorer(&project_id, &scorer_id),
+                api::scorer_versions(&project_id, &scorer_id),
+                selected,
+            )
+            .await;
+            Ok::<EditData, ClientError>(EditData {
+                scorer: scorer?,
+                versions: versions?.versions,
+                selected: selected?,
+                revision,
+            })
         }
-    });
-    let providers = use_resource({
-        let project_id = project_id.clone();
-        move || {
-            let project_id = project_id.clone();
-            async move {
-                let _ = provider_reload();
-                api::providers(&project_id).await
-            }
-        }
-    });
+    }));
+    let providers = use_resource(use_reactive!(|project_id| {
+        let _ = provider_reload();
+        async move { api::providers(&project_id).await }
+    }));
     let snapshot = data.read().clone();
     rsx! {
         main { class: "s15-page",
@@ -203,7 +201,6 @@ pub fn ScorerEditPage(
                             version_id: version_id.clone(),
                             snapshot: snapshot.clone(),
                             providers: providers.read().clone(),
-                            form_key: form_key.clone(),
                             reload,
                             provider_reload,
                         }
@@ -222,7 +219,6 @@ fn EditLoaded(
     version_id: Option<String>,
     snapshot: Option<Result<EditData, ClientError>>,
     providers: Option<Result<ProviderList, ClientError>>,
-    form_key: String,
     reload: Signal<u64>,
     provider_reload: Signal<u64>,
 ) -> Element {
@@ -233,20 +229,28 @@ fn EditLoaded(
                     section { class: "s15-state", h2 { "{TITLE_NOT_FOUND}" } }
                 },
                 Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "scorer", onretry: move |_| reload += 1 } },
-                Some(Ok(data)) => rsx! {
-                    match &providers {
-                        None => rsx! { p { role: "status", "Loading models…" } },
-                        Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "models", onretry: move |_| provider_reload += 1 } },
-                        Some(Ok(providers)) => rsx! {
-                            EditForm {
-                                key: "{form_key}",
-                                scorer_id: scorer_id.clone(),
-                                selected_version: version_id.clone(),
-                                routes: routes.clone(),
-                                data: data.clone(),
-                                providers: providers.clone(),
-                                project_id: project_id.clone(),
-                                onreload: move |_| reload += 1,
+                Some(Ok(data)) => {
+                    let form_key = edit_form_key(
+                        &project_id,
+                        &scorer_id,
+                        version_id.as_deref(),
+                    );
+                    rsx! {
+                        match &providers {
+                            None => rsx! { p { role: "status", "Loading models…" } },
+                            Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "models", onretry: move |_| provider_reload += 1 } },
+                            Some(Ok(providers)) => rsx! {
+                                EditForm {
+                                    key: "{form_key}",
+                                    revision: data.revision,
+                                    scorer_id: scorer_id.clone(),
+                                    selected_version: version_id.clone(),
+                                    routes: routes.clone(),
+                                    data: data.clone(),
+                                    providers: providers.clone(),
+                                    project_id: project_id.clone(),
+                                    onreload: move |_| reload += 1,
+                                }
                             }
                         }
                     }
@@ -255,12 +259,40 @@ fn EditLoaded(
     }
 }
 
-fn edit_form_key(scorer_id: &str, version_id: Option<&str>) -> String {
-    format!("{scorer_id}:{}", version_id.unwrap_or(""))
+fn edit_form_key(project_id: &str, scorer_id: &str, version_id: Option<&str>) -> String {
+    format!(
+        "{}:{}:{}",
+        api::encode(project_id),
+        api::encode(scorer_id),
+        api::encode(version_id.unwrap_or(""))
+    )
+}
+
+#[derive(Clone, Debug)]
+struct EditBaseline {
+    revision: u64,
+    saved: ScorerForm,
+}
+
+struct EditReconciliation {
+    refresh: Option<ScorerForm>,
+    newer: bool,
+}
+
+fn reconcile_edit(
+    current: &ScorerForm,
+    saved: &ScorerForm,
+    loaded: &ScorerForm,
+) -> EditReconciliation {
+    EditReconciliation {
+        refresh: (current == saved).then(|| loaded.clone()),
+        newer: current != saved && loaded != saved,
+    }
 }
 
 #[component]
 fn EditForm(
+    revision: u64,
     scorer_id: String,
     selected_version: Option<String>,
     routes: ScorersRoutes,
@@ -270,10 +302,38 @@ fn EditForm(
     onreload: EventHandler<()>,
 ) -> Element {
     let navigator = use_navigator();
-    let form = use_signal(|| form_from_edit(&data));
+    let initial = form_from_edit(&data);
+    let mut form = use_signal(|| initial.clone());
+    let mut baseline = use_signal(|| EditBaseline {
+        revision,
+        saved: initial,
+    });
     let errors = use_signal(Vec::new);
     let mut pending = use_signal(|| false);
     let mut message = use_signal(|| None::<(String, bool)>);
+    let current_data = data.clone();
+    use_effect(use_reactive!(|revision, current_data| {
+        let loaded = form_from_edit(&current_data);
+        let reconciliation = {
+            let mut baseline = baseline.write();
+            if baseline.revision == revision {
+                return;
+            }
+            let reconciliation = reconcile_edit(&form.peek(), &baseline.saved, &loaded);
+            baseline.saved = loaded;
+            baseline.revision = revision;
+            reconciliation
+        };
+        if let Some(refresh) = reconciliation.refresh {
+            form.set(refresh);
+        }
+        if reconciliation.newer {
+            message.set(Some((
+                "A newer version exists. Your unsaved changes are still here and have not been saved.".to_owned(),
+                false,
+            )));
+        }
+    }));
     let latest_id = data.versions.first().map(|version| version.id.clone());
     let active_id = data.scorer.active_version_id.clone();
     let unpublished = latest_id.is_some() && latest_id != active_id;
@@ -283,6 +343,7 @@ fn EditForm(
     let view_latest_scorer_id = scorer_id.clone();
     let publish_version = selected_version.clone();
     let publish_project_id = project_id.clone();
+    let historical = selected_version.is_some();
     let save_scorer_id = scorer_id.clone();
     let save_project_id = project_id.clone();
     let publish_reload = onreload;
@@ -317,10 +378,13 @@ fn EditForm(
                 }
             }
         }
+        if let Some((text, error)) = message() {
+            Notice { message: text, error }
+        }
         if selected_version.is_some() {
             section { class: "s15-notice",
                 h2 { "{TITLE_PREVIOUS_VERSION}" }
-                p { "You are seeing a specific version of the scorer." }
+                p { "You are viewing a read-only historical version. View latest to edit or publish this version to restore it." }
                 button {
                     r#type: "button",
                     onclick: move |_| { navigator.replace(view_latest_routes.edit(&view_latest_scorer_id)); },
@@ -364,20 +428,22 @@ fn EditForm(
             errors: errors(),
             providers,
             pending: pending(),
+            readonly: historical,
             submit_label: (if pending() { "Saving…" } else { "Save" }).to_owned(),
-            onsubmit: move |_| submit_edit(save_scorer_id.clone(), save_project_id.clone(), form, errors, pending, message, save_reload),
-            extra_actions: Some(rsx! {
-                button {
-                    r#type: "button",
-                    class: "s15-primary",
-                    disabled: true,
-                    title: "Publish unavailable on this server",
-                    "Publish"
-                }
-            })
-        }
-        if let Some((text, error)) = message() {
-            Notice { message: text, error }
+            onsubmit: move |_| submit_edit(save_scorer_id.clone(), save_project_id.clone(), form, baseline, errors, pending, message, save_reload),
+            extra_actions: if historical {
+                None
+            } else {
+                Some(rsx! {
+                    button {
+                        r#type: "button",
+                        class: "s15-primary",
+                        disabled: true,
+                        title: "Publish unavailable on this server",
+                        "Publish"
+                    }
+                })
+            }
         }
     }
 }
@@ -388,6 +454,7 @@ fn ScorerEditorForm(
     errors: Vec<(&'static str, &'static str)>,
     providers: ProviderList,
     pending: bool,
+    #[props(default)] readonly: bool,
     submit_label: String,
     onsubmit: EventHandler<()>,
     #[props(default)] extra_actions: Option<Element>,
@@ -408,7 +475,9 @@ fn ScorerEditorForm(
             class: "s15-editor",
             onsubmit: move |event| {
                 event.prevent_default();
-                onsubmit.call(());
+                if !readonly {
+                    onsubmit.call(());
+                }
             },
             section { class: "s15-configuration",
                 h2 { "Configuration" }
@@ -416,8 +485,9 @@ fn ScorerEditorForm(
                 input {
                     id: "s15-name",
                     value: current.name.clone(),
-                    placeholder: "My Scorer",
-                    aria_invalid: invalid("name", &errors),
+                      placeholder: "My Scorer",
+                      readonly,
+                      aria_invalid: invalid("name", &errors),
                     aria_describedby: "name-error",
                     oninput: move |event| form.write().name = event.value()
                 }
@@ -426,16 +496,18 @@ fn ScorerEditorForm(
                 textarea {
                     id: "s15-description",
                     value: current.description.clone(),
-                    placeholder: "Describe what this scorer does",
-                    aria_invalid: invalid("description", &errors),
+                      placeholder: "Describe what this scorer does",
+                      readonly,
+                      aria_invalid: invalid("description", &errors),
                     oninput: move |event| form.write().description = event.value()
                 }
                 FieldError { field: "description", errors: errors.clone() }
                 label { r#for: "s15-provider", "Model provider" }
                 select {
                     id: "s15-provider",
-                    value: current.provider.clone(),
-                    aria_invalid: invalid("provider", &errors),
+                      value: current.provider.clone(),
+                      disabled: readonly,
+                      aria_invalid: invalid("provider", &errors),
                     onchange: move |event| {
                         let mut form = form.write();
                         form.provider = event.value();
@@ -452,8 +524,8 @@ fn ScorerEditorForm(
                     id: "s15-model",
                     value: current.model.clone(),
                     aria_invalid: invalid("model", &errors),
-                    disabled: !has_provider,
-                    onchange: move |event| form.write().model = event.value(),
+                      disabled: readonly || !has_provider,
+                      onchange: move |event| form.write().model = event.value(),
                     option { value: "", "Select a model" }
                     if has_provider {
                         for model in selected_models {
@@ -467,20 +539,22 @@ fn ScorerEditorForm(
                 fieldset {
                     legend { "Score Range" }
                     label { r#for: "s15-min", "Minimum" }
-                    input { id: "s15-min", r#type: "number", value: current.min.clone(), oninput: move |event| form.write().min = event.value() }
-                    label { r#for: "s15-max", "Maximum" }
-                    input { id: "s15-max", r#type: "number", value: current.max.clone(), oninput: move |event| form.write().max = event.value() }
+                      input { id: "s15-min", r#type: "number", readonly, value: current.min.clone(), oninput: move |event| form.write().min = event.value() }
+                      label { r#for: "s15-max", "Maximum" }
+                      input { id: "s15-max", r#type: "number", readonly, value: current.max.clone(), oninput: move |event| form.write().max = event.value() }
                 }
                 fieldset {
                     legend { "Default Sampling" }
-                    label { input { r#type: "radio", name: "sampling", checked: !current.ratio, onchange: move |_| form.write().ratio = false, "None" } }
-                    label { input { r#type: "radio", name: "sampling", checked: current.ratio, onchange: move |_| form.write().ratio = true, "Ratio" } }
-                    if current.ratio {
-                        label { r#for: "s15-rate", "Rate (0-1)" }
-                        input { id: "s15-rate", r#type: "number", min: "0", max: "1", step: "0.1", value: current.rate.clone(), oninput: move |event| form.write().rate = event.value() }
-                    }
-                }
-                button { r#type: "submit", class: "s15-primary", disabled: pending, "{submit_label}" }
+                      label { input { r#type: "radio", name: "sampling", disabled: readonly, checked: !current.ratio, onchange: move |_| form.write().ratio = false, "None" } }
+                      label { input { r#type: "radio", name: "sampling", disabled: readonly, checked: current.ratio, onchange: move |_| form.write().ratio = true, "Ratio" } }
+                      if current.ratio {
+                          label { r#for: "s15-rate", "Rate (0-1)" }
+                          input { id: "s15-rate", r#type: "number", readonly, min: "0", max: "1", step: "0.1", value: current.rate.clone(), oninput: move |event| form.write().rate = event.value() }
+                      }
+                  }
+                  if !readonly {
+                      button { r#type: "submit", class: "s15-primary", disabled: pending, "{submit_label}" }
+                  }
                 if let Some(actions) = extra_actions { {actions} }
             }
             section { class: "s15-instructions",
@@ -490,8 +564,9 @@ fn ScorerEditorForm(
                 textarea {
                     id: "s15-instructions",
                     class: "s15-code-editor",
-                    placeholder: "Enter scorer instructions",
-                    value: current.instructions.clone(),
+                      placeholder: "Enter scorer instructions",
+                      readonly,
+                      value: current.instructions.clone(),
                     aria_invalid: invalid("instructions", &errors),
                     aria_describedby: "instructions-error",
                     oninput: move |event| form.write().instructions = event.value()
@@ -506,6 +581,7 @@ fn submit_edit(
     scorer_id: String,
     project_id: String,
     form: Signal<ScorerForm>,
+    mut baseline: Signal<EditBaseline>,
     mut errors: Signal<Vec<(&'static str, &'static str)>>,
     mut pending: Signal<bool>,
     mut message: Signal<Option<(String, bool)>>,
@@ -523,7 +599,8 @@ fn submit_edit(
     }
     pending.set(true);
     message.set(None);
-    let payload = form.peek().payload();
+    let submitted = form.peek().clone();
+    let payload = submitted.payload();
     spawn(async move {
         let result = api::update_scorer(&project_id, &scorer_id, &payload)
             .await
@@ -539,6 +616,8 @@ fn submit_edit(
         match result {
             Ok(()) => {
                 set_flash(TOAST_DRAFT_SAVED);
+                baseline.write().saved = submitted;
+                message.set(None);
                 onreload.call(());
             }
             Err(text) => message.set(Some((text, true))),
@@ -551,10 +630,28 @@ mod retry_identity_tests {
     use super::edit_form_key;
 
     #[test]
-    fn retry_revision_does_not_change_the_form_key() {
-        assert_eq!(edit_form_key("scorer", None), "scorer:");
-        assert_eq!(edit_form_key("scorer", Some("v2")), "scorer:v2");
-        assert_ne!(edit_form_key("scorer", None), edit_form_key("other", None));
+    fn every_edit_identity_has_a_distinct_component_key() {
+        assert_eq!(edit_form_key("project", "scorer", None), "project:scorer:");
+        assert_ne!(
+            edit_form_key("project:one", "scorer", None),
+            edit_form_key("project", "one:scorer", None)
+        );
+        assert_eq!(
+            edit_form_key("project", "scorer", Some("v2")),
+            "project:scorer:v2"
+        );
+        assert_ne!(
+            edit_form_key("project", "scorer", None),
+            edit_form_key("project", "scorer", Some("v2"))
+        );
+        assert_ne!(
+            edit_form_key("project", "scorer", None),
+            edit_form_key("project", "other", None)
+        );
+        assert_ne!(
+            edit_form_key("project", "scorer", None),
+            edit_form_key("other", "scorer", None)
+        );
     }
 }
 
@@ -638,6 +735,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reload_refreshes_only_a_clean_form() {
+        let saved = ScorerForm::new();
+        let loaded = ScorerForm {
+            name: "Server".to_owned(),
+            ..saved.clone()
+        };
+        let clean = reconcile_edit(&saved, &saved, &loaded);
+        assert_eq!(clean.refresh, Some(loaded.clone()));
+        assert!(!clean.newer);
+        let dirty_form = ScorerForm {
+            name: "Mine".to_owned(),
+            ..saved.clone()
+        };
+        let dirty = reconcile_edit(&dirty_form, &saved, &loaded);
+        assert_eq!(dirty.refresh, None);
+        assert!(dirty.newer);
+    }
+
+    #[test]
+    fn edits_typed_during_save_survive_without_a_false_conflict() {
+        let saved = ScorerForm::new();
+        let submitted = ScorerForm {
+            name: "Submitted".to_owned(),
+            ..saved.clone()
+        };
+        let current = ScorerForm {
+            name: "Typed while saving".to_owned(),
+            ..submitted.clone()
+        };
+        let reconciliation = reconcile_edit(&current, &submitted, &submitted);
+        assert_eq!(reconciliation.refresh, None);
+        assert!(!reconciliation.newer);
+    }
+
+    #[test]
     fn selected_version_replaces_all_editable_fields() {
         let data = EditData {
             scorer: StoredScorer {
@@ -651,6 +783,7 @@ mod tests {
                 instructions: Some("Old instructions".to_owned()),
                 ..ScorerVersion::default()
             }),
+            revision: 0,
         };
         let form = form_from_edit(&data);
         assert_eq!(form.name, "Old");
