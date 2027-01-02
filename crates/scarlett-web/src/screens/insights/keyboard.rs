@@ -28,10 +28,7 @@ fn byte_offset(value: &str, utf16_offset: usize) -> usize {
 }
 
 pub fn utf16_offset(value: &str, byte_offset: usize) -> usize {
-    value.get(..byte_offset.min(value.len())).map_or_else(
-        || value.encode_utf16().count(),
-        |prefix| prefix.encode_utf16().count(),
-    )
+    value[..value.floor_char_boundary(byte_offset)].encode_utf16().count()
 }
 
 #[cfg(target_arch = "wasm32")]

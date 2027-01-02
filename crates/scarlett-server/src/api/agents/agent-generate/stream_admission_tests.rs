@@ -1,6 +1,6 @@
 use super::stored_input_tests::{stream_events, streaming_provider};
 use super::*;
-use crate::units::contract::agent_api::stored_scope::test_support::{ORG, PROJECT};
+use crate::units::contract::agent_api::stored_scope::test_support::PROJECT;
 
 const STREAM: &str = "/api/agents/stored-native-agent/stream";
 
@@ -13,7 +13,7 @@ async fn streamed_events_reach_only_subscribers_for_the_scoped_run() -> Result<(
     let provider = streaming_provider().await?;
     let router = provider.router(router);
     let run = uuid::Uuid::new_v4().to_string();
-    let topic = RunTopic { organization: ORG.to_owned(), project: PROJECT, run: run.clone() };
+    let topic = RunTopic { organization: "local".to_owned(), project: PROJECT, run: run.clone() };
     let mut subscriber = RunEvents::shared().subscribe(topic).ok_or("subscriber capacity")?;
     let events = stream_events(&router, STREAM, json!({"messages":PROMPT,"runId":run})).await?;
     let mut received = Vec::new();
@@ -44,7 +44,7 @@ async fn stream_skips_the_disabled_model_and_returns_enabled_output() -> Result<
             {"id":"disabled","provider":"openai","modelId":MODEL,"enabled":false,"maxRetries":0},
             {"id":"enabled","provider":"openai","modelId":PUBLIC_MODEL,"enabled":true,"maxRetries":0}
         ]))
-        .bind(ORG)
+        .bind("local")
         .bind(PROJECT)
         .execute(&pool)
         .await?;
@@ -68,7 +68,7 @@ async fn stream_falls_back_to_another_provider() -> Result<(), Box<dyn Error>> {
             {"id":"primary","provider":"openai","modelId":MODEL,"enabled":true,"maxRetries":0},
             {"id":"backup","provider":"anthropic","modelId":"claude-backup","enabled":true,"maxRetries":0}
         ]))
-        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind("local").bind(PROJECT).execute(&pool).await?;
     let captured = Arc::new(Mutex::new(Vec::new()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1", listener.local_addr()?);
@@ -109,7 +109,7 @@ async fn stream_retries_primary_before_success() -> Result<(), Box<dyn Error>> {
             {"id":"primary","provider":"openai","modelId":MODEL,"enabled":true,"maxRetries":1},
             {"id":"backup","provider":"openai","modelId":PUBLIC_MODEL,"enabled":true,"maxRetries":0}
         ]))
-        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind("local").bind(PROJECT).execute(&pool).await?;
     let captured = Arc::new(Mutex::new(Vec::new()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1", listener.local_addr()?);
@@ -154,7 +154,7 @@ async fn stream_falls_back_after_primary_retries_and_reports_final_failure() -> 
             {"id":"primary","provider":"openai","modelId":MODEL,"enabled":true,"maxRetries":1},
             {"id":"backup","provider":"openai","modelId":PUBLIC_MODEL,"enabled":true,"maxRetries":0}
         ]))
-        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind("local").bind(PROJECT).execute(&pool).await?;
     let captured = Arc::new(Mutex::new(Vec::new()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1", listener.local_addr()?);
@@ -216,7 +216,7 @@ async fn stream_validates_stored_context_without_exposing_values() -> Result<(),
             "type":"object","required":["userId","apiKey"],
             "properties":{"userId":{"type":"string"},"apiKey":{"type":"string"}}
         }))
-        .bind(ORG)
+        .bind("local")
         .bind(PROJECT)
         .execute(&pool)
         .await?;
@@ -249,7 +249,7 @@ async fn stream_composes_instructions_from_request_context() -> Result<(), Box<d
     seed(&pool).await?;
     sqlx::query("UPDATE scarlett_agent_versions SET instructions=$1 WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3")
         .bind(json!([{"type":"prompt_block","content":"Serve {{customer.name}}."}]))
-        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind("local").bind(PROJECT).execute(&pool).await?;
     let provider = streaming_provider().await?;
     let router = provider.router(router);
     for (path, name) in [(STREAM, "Ada"), ("/api/agents/stored-native-agent/stream-until-idle", "Lin")] {

@@ -155,6 +155,7 @@ pub(super) async fn check_authority(
 pub(super) enum BindingOwnership {
     WorkItem,
     RunApiInteractive,
+    ExperimentTrial,
 }
 
 pub(super) async fn check_authority_for(
@@ -337,17 +338,23 @@ async fn authority<'a>(
             binding.unwrap_or(project_id)
         }
         (None, Some(project)) => {
-            let interactive = ownership == BindingOwnership::RunApiInteractive
+            let role = match ownership {
+                BindingOwnership::WorkItem => None,
+                BindingOwnership::RunApiInteractive => Some("run_api"),
+                BindingOwnership::ExperimentTrial => Some("experiment_trial"),
+            };
+            let interactive = role.is_some()
                 && address.session == address.thread
                 && address.resource == project
                 && sqlx::query_scalar::<_, bool>(
                     "SELECT EXISTS(SELECT 1 FROM factory_run_bindings \
                      WHERE org_id=$1 AND factory_project_id=$2 AND session_id=$3 \
-                     AND thread_id=$3 AND resource_id=$2 AND role='run_api' AND status='active')",
+                     AND thread_id=$3 AND resource_id=$2 AND role=$4 AND status='active')",
                 )
                 .bind(org)
                 .bind(project)
                 .bind(address.session)
+                .bind(role)
                 .fetch_one(&mut *conn)
                 .await?;
             if !interactive
@@ -405,7 +412,7 @@ async fn authority<'a>(
         }));
     };
     Ok(Ok({
-        let context = if binding.is_some() && ownership != BindingOwnership::RunApiInteractive {
+        let context = if binding.is_some() && ownership == BindingOwnership::WorkItem {
             ModelContext::WorkItemRun
         } else {
             ModelContext::InteractiveSession

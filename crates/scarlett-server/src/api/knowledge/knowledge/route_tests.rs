@@ -82,22 +82,47 @@ async fn graph_binds_parent_dependent_denials_to_parent_scope() -> TestResult {
     let fixture = fixture().await?;
     for (key, config) in [
         ("resource:$resourceId", json!({"access":[{"principal":"resource:local","role":"viewer"}]})),
-        ("project:$projectId", json!({"belongsTo":"resource:$resourceId","access":[{"principal":"resource:local","role":"viewer"},{"principal":"resource:$resourceId","role":"none"}]})),
+        ("org:$orgId", json!({})),
+        ("project:$projectId", json!({"belongsTo":"resource:$resourceId","access":[{"principal":"org:$resourceId","role":"viewer"},{"principal":"resource:$resourceId","role":"none"}]})),
     ] {
         sqlx::query("INSERT INTO scarlett_knowledge_scope_declarations (org_id,project_id,instance_key,declaration_key,config) VALUES ('local',$1,'main',$2,$3)")
             .bind(&fixture.project).bind(key).bind(config).execute(&fixture.pool).await?;
     }
     scope(&fixture, "parent-local", None, "Local").await?;
     scope(&fixture, "parent-other", None, "Other").await?;
-    scope(&fixture, "denied", Some("parent-local"), "Denied").await?;
-    scope(&fixture, "allowed", Some("parent-other"), "Allowed").await?;
-    sqlx::query("UPDATE scarlett_knowledge_pages SET address=CASE id WHEN 'parent-local' THEN 'resource:local' WHEN 'parent-other' THEN 'resource:other' WHEN 'denied' THEN 'project:denied' ELSE 'project:allowed' END WHERE org_id='local' AND project_id=$1 AND instance_key='main' AND id=ANY($2)")
-        .bind(&fixture.project).bind(&["parent-local", "parent-other", "denied", "allowed"]).execute(&fixture.pool).await?;
-    let (status, _) = request(&fixture, "/api/knowledge/main/graph?rootId=denied").await?;
-    assert_eq!(status, 404);
-    let (status, body) = request(&fixture, "/api/knowledge/main/graph?rootId=allowed").await?;
-    assert_eq!(status, 200, "{body}");
-    assert!(body["pages"].as_array().ok_or("missing pages")?.iter().any(|page| page["id"] == "allowed"));
+    scope(&fixture, "child-project", Some("parent-local"), "Child project").await?;
+    sqlx::query("UPDATE scarlett_knowledge_pages SET address=CASE id WHEN 'parent-local' THEN 'resource:local' WHEN 'parent-other' THEN 'resource:other' ELSE 'project:child' END WHERE org_id='local' AND project_id=$1 AND instance_key='main' AND id=ANY($2)")
+        .bind(&fixture.project).bind(&["parent-local", "parent-other", "child-project"]).execute(&fixture.pool).await?;
+    for sql in [
+        include_str!("../../../../../../migrations/0310-api-credentials.sql"),
+        include_str!("../../../../../../migrations/0430-agent-run-tools.sql"),
+        include_str!("../../../../../../migrations/0440-agent-run-tools-scope.sql"),
+    ] {
+        sqlx::raw_sql(sql).execute(&fixture.pool).await?;
+    }
+    use crate::units::contract::principal::{CredentialKind, CredentialStore, IssueCredential};
+    let project = uuid::Uuid::parse_str(&fixture.project)?;
+    let now = jiff::Timestamp::now();
+    let other = CredentialStore::new(fixture.pool.clone()).issue(IssueCredential {
+        kind: CredentialKind::Token, org_id: "local", user_id: "other", project_ids: &[project],
+        default_project_id: None, run_id: None, sandbox_inventory: false, run_tools: false,
+        expires_at: now + jiff::Span::new().hours(1), now,
+    }).await?;
+    let path = "/api/knowledge/main/graph?rootId=child-project";
+    let (status, body) = request(&fixture, path).await?;
+    assert_eq!(status, 404, "{body}");
+    let signed = || AxumRequest::builder()
+        .uri(path).header("Host", "localhost").header("Origin", "http://localhost")
+        .header("Authorization", format!("Bearer {}", other.token))
+        .header("X-Scarlett-Project", &fixture.project).body(Body::empty());
+    let response = fixture.router.clone().oneshot(signed()?).await?;
+    assert_eq!(response.status(), 200);
+    let body: Value = serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+    assert!(body["pages"].as_array().ok_or("missing pages")?.iter().any(|page| page["id"] == "child-project"));
+    sqlx::query("UPDATE scarlett_knowledge_pages SET parent_id='parent-other' WHERE org_id='local' AND project_id=$1 AND instance_key='main' AND id='child-project'")
+        .bind(&fixture.project).execute(&fixture.pool).await?;
+    let response = fixture.router.oneshot(signed()?).await?;
+    assert_eq!(response.status(), 404);
     Ok(())
 }
 

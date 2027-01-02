@@ -26,6 +26,8 @@ const REQUEST_TOOL: &str = "Emit the fixture's unsolicited tool call.";
 const REQUEST_OTHER_TOOL: &str = "Emit the fixture's other tool call.";
 const REQUEST_BATCH: &str = "Emit both fixture tool calls.";
 const LIST_TOOL: &str = "list-available-agents";
+const REQUEST_REUSE: &str = "Reuse the same provider call ID on the next round.";
+const REQUEST_LATER: &str = "Ask for another tool in the next round.";
 
 async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
     let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
@@ -114,12 +116,38 @@ impl Loopback {
     }
 }
 
+fn second_tool_round(body: &Value) -> Option<Response> {
+    let input = body["input"].as_array()?;
+    let mode = input.iter().filter_map(|item| item["content"].as_array())
+        .flatten().find_map(|part| match part["text"].as_str()? {
+            REQUEST_REUSE => Some(REQUEST_REUSE),
+            REQUEST_LATER => Some(REQUEST_LATER),
+            _ => None,
+        })?;
+    let calls = input.iter().filter(|item| item["type"] == "function_call_output").count();
+    let (id, name) = match calls {
+        0 => ("call_fixture", LIST_TOOL),
+        1 if mode == REQUEST_REUSE => ("call_fixture", "list-available-tools"),
+        1 => ("call_later", "list-available-tools"),
+        _ => return None,
+    };
+    Some(Json(json!({"id":format!("resp-round-{calls}"),"status":"completed",
+        "usage":{"input_tokens":11,"output_tokens":5,"total_tokens":16},
+        "output":[{"type":"function_call","id":format!("fc-{calls}"),"call_id":id,"name":name,
+            "arguments":if calls == 0 { "{}" } else { "{\"limit\":1}" }}]
+    })).into_response())
+}
+
 async fn responses(
     State(captured): State<Arc<Mutex<Vec<Value>>>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
     assert_eq!(headers["authorization"], format!("Bearer {KEY}"));
+    if let Some(response) = second_tool_round(&body) {
+        captured.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(body);
+        return response;
+    }
     let batch = body["input"].as_array().is_some_and(|input| input.iter().any(|item|
         item["role"] == "user" && item["content"].as_array().is_some_and(|parts|
             parts.iter().any(|part| part["text"] == REQUEST_BATCH))));
@@ -138,11 +166,15 @@ async fn responses(
             })
     });
     let stream = body["stream"] == true;
-    captured.lock().unwrap().push(body);
+    let answer = match body.pointer("/text/format/schema/properties/ok/type").and_then(Value::as_str) {
+        Some(_) => r#"{"ok":true}"#,
+        None => ANSWER,
+    };
+    captured.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(body);
     let mut reply = json!({
         "id": "resp-stored-native",
         "output": [{"type":"message","id":"msg-stored-native","role":"assistant",
-            "content":[{"type":"output_text","text":ANSWER}]}],
+            "content":[{"type":"output_text","text":answer}]}],
         "status": "completed",
         "usage": {"input_tokens": 11, "output_tokens": 5, "total_tokens": 16,
             "output_tokens_details":{"reasoning_tokens":3}}
@@ -150,7 +182,7 @@ async fn responses(
     if !emit_call {
         if stream {
             let frames = [
-                json!({"type":"response.output_text.delta","item_id":"msg-stored-native","output_index":0,"content_index":0,"delta":ANSWER}),
+                json!({"type":"response.output_text.delta","item_id":"msg-stored-native","output_index":0,"content_index":0,"delta":answer}),
                 json!({"type":"response.completed","response":reply}),
             ];
             let sse = frames.iter().map(|frame| format!("data: {frame}\n\n")).collect::<String>();
@@ -554,11 +586,16 @@ async fn stored_approval_options_suspend_and_resume_tool_execution() -> Result<(
         let route = if approved { "approve-tool-call-generate" } else { "decline-tool-call-generate" };
         let (status, result) = send(&router, Method::POST,
             &format!("/api/agents/stored-native-agent/{route}"),
-            Some(json!({"runId":run_id,"toolCallId":"call_fixture"}))).await?;
+            Some(json!({"runId":run_id,"toolCallId":"call_fixture",
+                "approvalBinding":suspended["suspendPayload"]["requireToolApproval"]["approvalBinding"]}))).await?;
         assert_eq!(status, StatusCode::OK, "{result}");
         assert_eq!(result["text"], ANSWER);
         let requests = provider.requests();
         assert_eq!(requests.len(), before + 2);
+        let charged: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT call_id) FROM factory_agent_calls WHERE run_id=$1 AND agent_id=$2",
+        ).bind(&run_id).bind("stored-native-agent").fetch_one(&pool).await?;
+        assert_eq!(charged, 2, "the initial and resumed sends each have a distinct charge");
         let initial_tool = &requests[before]["tools"][0];
         assert_eq!(initial_tool["name"], LIST_TOOL);
         assert_eq!(initial_tool["description"], "List available agents.");

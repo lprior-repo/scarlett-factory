@@ -83,6 +83,30 @@ async fn explicit_id_result_echo(
     })
 }
 
+async fn resolve_requested_pins(
+    pool: &PgPool,
+    scope: &StoredScope,
+    requested: Option<&Value>,
+    headers: &HeaderMap,
+) -> Result<serde_json::Map<String, Value>, Response> {
+    let Some(pins) = requested.and_then(Value::as_object) else {
+        return Ok(serde_json::Map::new());
+    };
+    if pins.is_empty() {
+        return Ok(serde_json::Map::new());
+    }
+    let ids: Vec<_> = pins.keys().map(String::as_str).collect();
+    let resolved = published_experiment_pins(pool, scope, &ids, requested).await.map_err(|error| {
+        tracing::error!(%error, "Could not resolve requested scorer versions");
+        native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error creating experiment"}), headers)
+    })?;
+    if &resolved != pins {
+        return Err(native_json(StatusCode::BAD_REQUEST,
+            json!({"error":"Scorer version is not published for this project and scorer"}), headers));
+    }
+    Ok(resolved)
+}
+
 pub(super) async fn create_experiment(
     _original: State<Original>,
     storage: &ProjectReads,
@@ -146,23 +170,13 @@ pub(super) async fn create_experiment(
         return response;
     }
     let start_requested = value.get("start").and_then(Value::as_bool) != Some(false);
-    if value
-        .get("scorerVersions")
-        .is_some_and(|value| !value.is_null())
-    {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"Scorer version pinning is not supported for native managed runs"}),
-            &headers,
-        );
-    }
     let target_type = value.get("targetType").and_then(Value::as_str);
     let target_id = value.get("targetId").and_then(Value::as_str);
-    let managed_start = start_requested && matches!(target_type, Some("agent" | "workflow"));
+    let managed_start = start_requested && matches!(target_type, Some("agent" | "agent-controller" | "workflow" | "scorer"));
     let _waiter = if wait_for_completion {
         if !managed_start {
             return native_json(StatusCode::BAD_REQUEST,
-                json!({"error":"Starting and waiting requires an agent or workflow target and cannot be create-only"}), &headers);
+                json!({"error":"Starting and waiting requires an executable target and cannot be create-only"}), &headers);
         }
         if !value.get("id").and_then(Value::as_str)
             .is_some_and(|id| !id.trim().is_empty() && id.len() <= 256)
@@ -324,7 +338,7 @@ pub(super) async fn create_experiment(
         }
         match existing {
             Ok(Some((Some(ds), kind, target, status, _, pin, ..)))
-                if start_requested && matches!(target_type, Some("agent" | "workflow"))
+                if managed_start
                     && ds == dataset_id && kind.as_deref() == target_type
                     && target.as_deref() == target_id && status == "pending" =>
             {
@@ -361,7 +375,7 @@ pub(super) async fn create_experiment(
                             json!({"error":"Existing experiment is not a managed run"}), &headers)
                     };
                 }
-                let (status, started_at) = if existing_status == "pending" && !managed && !matches!(target_type, Some("agent" | "workflow")) {
+                let (status, started_at) = if existing_status == "pending" && !managed && !matches!(target_type, Some("agent" | "agent-controller" | "workflow" | "scorer")) {
                     let update = async {
                         let mut transaction = pool.begin().await?;
                         if !super::lock_dataset_scoped(&mut transaction, dataset_id, scope).await? {
@@ -480,8 +494,19 @@ pub(super) async fn create_experiment(
             }
         }
     }
+    let requested_pins = value.get("scorerVersions").filter(|pins| pins.is_object());
+    let mut pins = match resolve_requested_pins(pool, scope, requested_pins, &headers).await {
+        Ok(pins) => pins,
+        Err(response) => return response,
+    };
     if managed_start {
         let agent = match (target_type, target_id) {
+            (Some("agent-controller"), Some("code")) => {
+                match super::managed::controller_trial::admit(scope, &value, &headers) {
+                    Ok(run) => Some(run),
+                    Err(response) => return response,
+                }
+            }
             (Some("agent"), Some(id)) => {
                 match super::managed::AgentRun::admit(
                     pool,
@@ -507,6 +532,7 @@ pub(super) async fn create_experiment(
             &scope,
             &headers,
             requested_version,
+            pins,
             agent,
             scoring_runtime.as_ref(),
             wait_for_completion,
@@ -514,11 +540,12 @@ pub(super) async fn create_experiment(
         .await;
     }
     let mut missing = missing_scorer_ids(&value);
-    let pins = if scoring_enabled
+    missing.retain(|id| !pins.contains_key(*id));
+    if scoring_enabled
         && !missing.is_empty()
-        && matches!(target_type, Some("agent" | "workflow")) {
-        match published_experiment_pins(pool, &scope, &missing).await {
-            Ok(pins) => pins,
+        && matches!(target_type, Some("agent" | "agent-controller" | "workflow")) {
+        match published_experiment_pins(pool, scope, &missing, None).await {
+            Ok(resolved) => pins.extend(resolved),
             Err(error) => {
                 tracing::error!(%error, "Could not resolve stored scorer versions");
                 return native_json(
@@ -528,9 +555,7 @@ pub(super) async fn create_experiment(
                 );
             }
         }
-    } else {
-        serde_json::Map::new()
-    };
+    }
     missing.retain(|id| !pins.contains_key(*id));
     if !missing.is_empty() {
         return native_json(
@@ -587,10 +612,12 @@ pub(super) async fn create_experiment(
             );
         }
     };
-    let pin = match sqlx::query_as::<_, (i32, Option<String>, Option<String>)>(
-        "SELECT version,\"organizationId\",\"projectId\" FROM scarlett_datasets WHERE id=$1 FOR UPDATE",
+    let locked_version = match sqlx::query_scalar::<_, i32>(
+        r#"SELECT version FROM scarlett_datasets WHERE id=$1 AND "organizationId"=$2 AND "projectId"=$3 FOR UPDATE"#,
     )
     .bind(dataset_id)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
     .fetch_optional(&mut *transaction)
     .await
     {
@@ -612,7 +639,6 @@ pub(super) async fn create_experiment(
             );
         }
     };
-    let (locked_version, locked_organization_id, locked_project_id) = pin;
     let version = requested_version.map_or(locked_version, |version| version);
     let result = sqlx::query_as::<_, (String, Option<String>)>(
         "INSERT INTO scarlett_experiments(id,name,description,metadata,provenance,\"experimentSetId\",\"comparisonId\",\"variantId\",\"trialIndex\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"scorerIds\",status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"startedAt\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\",\"scorerVersions\",\"requestContext\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::integer,$10,$11::integer,$12,$13,$14::jsonb,'pending',$15::integer,0,0,0,NULL,$16,$17,now(),now(),$18,$19::jsonb) RETURNING id,to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",

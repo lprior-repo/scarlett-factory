@@ -102,6 +102,11 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
+    if request.extensions().get::<super::contract::ApiPrincipal>().is_some_and(|principal| {
+        !uuid::Uuid::parse_str(&path.id).is_ok_and(|id| principal.allows_project(id))
+    }) {
+        return native_json(StatusCode::NOT_FOUND, json!({"error":"Project not found"}), request.headers());
+    }
     let (status, body) = match settle(
         &storage.pool,
         &path,

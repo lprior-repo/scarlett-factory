@@ -114,6 +114,10 @@ pub(super) async fn monthly_goals<Z: TimeZone>(
     }
     let current = goals::measure(pool, file, org_id, project_id, Some(to)).await?;
     let previous = goals::measure(pool, file, org_id, project_id, Some(from)).await?;
+    let prior_date = date.with_day(1).and_then(|d| d.checked_sub_months(chrono::Months::new(2)))
+        .ok_or(GoalReadError::InvalidReportingPeriod)?;
+    let ids: Vec<_> = current.goals.iter().filter(|goal| goal.since < to).map(|goal| goal.id.as_str()).collect();
+    let mut delivery = super::goal_flow::report(pool, org_id, project_id, due(prior_date, zone), from, to, &ids).await?;
     let goals: Vec<_> = current
         .goals
         .into_iter()
@@ -123,7 +127,8 @@ pub(super) async fn monthly_goals<Z: TimeZone>(
                 .goals
                 .iter()
                 .find(|old| old.id == goal.id && old.since < from);
-            goal_progress(goal, earlier)
+            let flow = delivery.remove(&goal.id);
+            goal_progress(goal, earlier, flow)
         })
         .collect();
     let (total, improvement): (i64, i64) = sqlx::query_as("SELECT count(DISTINCT e.work_item_id), count(DISTINCT e.work_item_id) FILTER (WHERE b.metadata->>'flowItem' = 'improvement') FROM scarlett.event e LEFT JOIN public.factory_board_items b ON b.id::text=e.work_item_id AND b.org_id=e.org_id AND b.factory_project_id=e.factory_project_id WHERE e.org_id=$1 AND e.factory_project_id=$2 AND e.kind='run_start' AND e.work_item_id IS NOT NULL AND e.at >= $3 AND e.at < $4")
@@ -142,7 +147,7 @@ pub(super) fn monthly_bounds<Z: TimeZone>(
     Some((due(from, zone), due(to, zone)))
 }
 
-fn goal_progress(goal: GoalReport, previous: Option<&GoalReport>) -> Option<GoalProgress> {
+fn goal_progress(goal: GoalReport, previous: Option<&GoalReport>, flow: Option<scarlett_core::daily::GoalFlow>) -> Option<GoalProgress> {
     let key_results: Vec<_> = goal
         .key_results
         .into_iter()
@@ -156,6 +161,7 @@ fn goal_progress(goal: GoalReport, previous: Option<&GoalReport>) -> Option<Goal
         id: goal.id,
         title: goal.title,
         key_results,
+        flow,
     })
 }
 

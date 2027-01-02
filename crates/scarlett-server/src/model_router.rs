@@ -64,6 +64,10 @@ fn settings(read: impl Fn(&str) -> Option<String>) -> Result<Option<Settings>, S
     Ok(Some(settings))
 }
 
+pub(crate) fn embedded_local_enabled() -> Result<bool, std::io::Error> {
+    Ok(settings(var).map_err(std::io::Error::other)?.is_some_and(|settings| settings.local))
+}
+
 pub(crate) fn turn_provider_url() -> Option<String> {
     match settings(var) {
         Ok(Some(settings)) => Some(settings.endpoint()),
@@ -133,4 +137,4 @@ pub(crate) async fn start() -> Result<Option<Embedded>, std::io::Error> {
 
 #[cfg(test)]
 #[path = "model_router_tests.rs"]
-mod tests;
+pub(crate) mod tests;

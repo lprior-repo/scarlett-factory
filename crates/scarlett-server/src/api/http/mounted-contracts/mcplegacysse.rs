@@ -103,9 +103,9 @@ async fn expired_unpolled_session_rejects_messages() -> TestResult {
     let (endpoint, _stream) = connect(&router, STREAM).await?;
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(901)).await;
+    tokio::time::resume();
     let ping = json!({"jsonrpc":"2.0","id":1,"method":"ping"});
     assert_eq!(send(&router, Method::POST, &endpoint, Some(ping)).await?.0, StatusCode::NOT_FOUND);
-    tokio::time::resume();
     Ok(())
 }
 
@@ -159,7 +159,11 @@ async fn legacy_session_rejects_invalid_submissions_and_bounds_pending_replies()
     let third = {
         let router = router.clone();
         let endpoint = endpoint.clone();
-        tokio::spawn(async move { raw(&router, Method::POST, &endpoint, Some(ping(3))).await })
+        tokio::spawn(async move {
+            raw(&router, Method::POST, &endpoint, Some(ping(3)))
+                .await
+                .map_err(|error| std::io::Error::other(error.to_string()))
+        })
     };
     assert_eq!(raw(&router, Method::POST, &endpoint, Some(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))).await?.0, StatusCode::ACCEPTED);
     for id in [1, 2] {

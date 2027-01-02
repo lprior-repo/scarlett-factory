@@ -4,6 +4,9 @@ const PROJECT: &str = "a6100000-0000-4000-8000-000000000001";
 const INSTALLATION: &str = "a6200000-0000-4000-8000-000000000001";
 const REPOSITORY: &str = "a6300000-0000-4000-8000-000000000001";
 
+#[path = "intakecatalog/github.rs"]
+mod github;
+
 async fn intake_router(fx: &Fixture) -> TestResult<Router> {
     crate::units::intake_init::ensure_schema(&fx.pool)
         .await

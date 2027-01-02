@@ -187,7 +187,7 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
 -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    let session_id = "00000000-0000-4000-8000-00000000c102";
+    let session_id = V1_PROJECT;
     let thread_id = "mounted-controllerstate-state-thread";
 
     let (status, created) = send(
@@ -471,12 +471,6 @@ async fn controller_state_route_merges_supported_keys_rejects_unknown_and_skips_
     assert_eq!(previous_metadata["thinkingLevel"], "high");
 
     let new_resource = session_id;
-    sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Controller state target', now(), now())",
-    )
-    .bind(new_resource)
-    .execute(&fx.pool)
-    .await?;
     let (status, resource_switched) = send(
         &router,
         Method::POST,

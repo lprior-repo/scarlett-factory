@@ -322,7 +322,10 @@ async fn tags_are_single_values_filtered_by_entity_type() -> TestResult {
 
 #[tokio::test]
 async fn discovery_reads_through_the_project_indexes() -> TestResult {
+    use crate::units::observability_scope::{ensure_performance_indexes, performance_index_pool};
+
     let lab = Lab::start().await?;
+    ensure_performance_indexes(performance_index_pool(lab.pool()).await?).await;
     seed_discovery(&lab).await?;
     sqlx::query(
         "INSERT INTO scarlett_observability_events (kind, id, payload, timestamp, project_id)
@@ -366,11 +369,11 @@ async fn discovery_reads_through_the_project_indexes() -> TestResult {
             .fetch_all(lab.pool())
             .await?
             .join("\n");
-        for index in [
-            "scarlett_observability_events_by_project",
-            "scarlett_ai_spans_by_project",
+        for indexes in [
+            ["scarlett_observability_events_by_project", "scarlett_observability_events_by_org_project"],
+            ["scarlett_ai_spans_by_project", "scarlett_ai_spans_by_org_project_trace"],
         ] {
-            assert!(plan.contains(index), "{dimension} misses {index}:\n{plan}");
+            assert!(indexes.iter().any(|index| plan.contains(*index)), "{dimension} misses a project index from {indexes:?}:\n{plan}");
         }
     }
     Ok(())

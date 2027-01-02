@@ -54,7 +54,7 @@ pub(super) async fn list_workflows(
              ON n.org=d.org AND n.project_id=d.project_id::text AND n.run_id=d.native_run_id \
              AND n.request_digest=d.request_digest \
            WHERE d.org=$1 AND d.project_id=$2 AND d.workflow_slug=p.slug \
-             AND d.started_at IS NOT NULL ORDER BY d.created_at DESC,d.run_id DESC LIMIT 1 \
+             AND d.started_at IS NOT NULL ORDER BY n.created_at DESC,d.run_id DESC LIMIT 1 \
          ) latest_run ON true \
          LEFT JOIN LATERAL (SELECT s.cron AS expression, \
            CASE WHEN s.status='active' THEN s.next_fire_at END AS next_fire \

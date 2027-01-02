@@ -40,12 +40,13 @@ impl ResolveInput {
         let session = session_token(view.headers).map(str::to_owned);
         let malformed_credential = (view.headers.contains_key(AUTHORIZATION)
             && bearer.is_none())
-            || (session_cookie_present(view.headers) && session.is_none());
+            || (has_session_cookie(view.headers) && session.is_none());
         Self {
             bearer,
             session,
             malformed_credential,
-            local: local_operator && local_flow && !malformed_credential,
+            local: local_operator && local_flow && !malformed_credential
+                && !super::super::auth::sign_in_configured(view.extensions),
         }
     }
 }
@@ -848,10 +849,10 @@ pub(crate) fn has_explicit_credential(request: &Request) -> bool {
 pub(crate) fn has_explicit_credential_headers(
     headers: &axum::http::HeaderMap,
 ) -> bool {
-    headers.contains_key(AUTHORIZATION) || session_cookie_present(headers)
+    headers.contains_key(AUTHORIZATION) || has_session_cookie(headers)
 }
 
-fn session_cookie_present(headers: &axum::http::HeaderMap) -> bool {
+pub(in crate::units) fn has_session_cookie(headers: &axum::http::HeaderMap) -> bool {
     headers
         .get_all(COOKIE)
         .iter()

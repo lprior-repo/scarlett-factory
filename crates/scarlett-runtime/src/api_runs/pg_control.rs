@@ -162,10 +162,10 @@ fn projected_status(snapshot: &owner::ControlSnapshot) -> Result<Status, Control
         "running" | "waiting-budget" if snapshot.holds.contains(&HoldReason::Paused) => {
             let prior = if snapshot.holds.contains(&HoldReason::Submitted) {
                 Status::Submitted
-            } else if snapshot.execution == 0 && snapshot.next_seq == 0 {
-                Status::Runnable
             } else if snapshot.status == "waiting-budget" {
                 Status::WaitingBudget
+            } else if snapshot.execution == 0 && snapshot.next_seq == 0 {
+                Status::Runnable
             } else if snapshot.questions.is_empty() {
                 Status::Running
             } else {

@@ -143,9 +143,9 @@ async fn active_runs_include_visible_live_run_identity_and_exclude_unowned_threa
     .execute(&fx.pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
-           VALUES ($1, $3, 'Active run fixture', jsonb_build_object('ownerId', 'local'), now(), now()),
-                  ($2, $3, 'Unowned run fixture', jsonb_build_object('ownerId', 'other-user'), now(), now())"#,
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", org_id, project_id)
+           VALUES ($1, $3, 'Active run fixture', jsonb_build_object('ownerId', 'local'), now(), now(), 'local', $3::text::uuid),
+                  ($2, $3, 'Unowned run fixture', jsonb_build_object('ownerId', 'other-user'), now(), now(), 'local', $3::text::uuid)"#,
     )
     .bind(thread_id)
     .bind(unowned_thread_id)
@@ -170,13 +170,15 @@ async fn active_runs_include_visible_live_run_identity_and_exclude_unowned_threa
         runtime,
     );
 
-    let (status, response) = send(
+    let (status, _, response) = raw_project(
         &router,
         Method::GET,
         "/api/agent-controller/code/active-runs",
+        Some(resource_id),
         None,
     )
     .await?;
+    let response: Value = serde_json::from_slice(&response)?;
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(
         response["runs"],
@@ -226,6 +228,7 @@ async fn controller_stream_serves_a_real_session_snapshot_and_rejects_missing_se
         ))
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
+        .header("x-scarlett-project", V1_PROJECT)
         .body(Body::empty())?;
     let response = timeout(Duration::from_secs(5), router.clone().oneshot(request)).await??;
     assert_eq!(response.status(), StatusCode::OK);
@@ -268,6 +271,7 @@ async fn controller_stream_serves_a_real_session_snapshot_and_rejects_missing_se
             ))
             .header("origin", "http://localhost")
             .header(header::HOST, "localhost")
+            .header("x-scarlett-project", V1_PROJECT)
             .body(Body::empty())?;
         let response = timeout(Duration::from_secs(5), router.clone().oneshot(request)).await??;
         assert_eq!(response.status(), StatusCode::OK);

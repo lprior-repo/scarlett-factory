@@ -644,6 +644,7 @@ async fn disconnected_delete_finalizes_the_committed_thread() -> TestResult {
         .header("origin", "http://localhost")
         .header(header::HOST, "localhost")
         .header("x-scarlett-thread", session)
+        .header(units::contract::ProjectScope::HEADER, V1_PROJECT)
         .body(axum::body::Body::empty())?;
     let mut delete = tokio::spawn(router.oneshot(request));
     tokio::select! {

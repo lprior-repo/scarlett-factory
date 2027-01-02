@@ -192,7 +192,6 @@ pub(super) async fn delete_index(
         Ok(store) => store,
         Err(response) => return response,
     };
-    store.set_namespace(headers.get("x-vector-namespace").and_then(|v| v.to_str().ok()).map(str::to_owned));
     match store.delete_index(&index_name).await {
         Ok(value) => cors_json(StatusCode::OK, value, headers),
         Err(error) => store_error(error, headers),
@@ -234,7 +233,7 @@ fn expose_vector_headers(mut response: Response) -> Response {
     response
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum BodyRoute {
     Upsert,
     CreateIndex,
@@ -423,27 +422,6 @@ pub(super) async fn vector_post(
     let Some(body) = parsed else {
         return vector_missing(&vector_name, &parts.headers);
     };
-    if route == BodyRoute::Upsert || route == BodyRoute::Query {
-        let array = if route == BodyRoute::Upsert {
-            body["vectors"].as_array()
-        } else {
-            body["queryVector"].as_array()
-        };
-        if let Some(array) = array {
-            let finite = array.iter().all(|value| {
-                value.as_array().is_some_and(|row| {
-                    row.iter().all(|number| number.as_f64().is_some_and(f64::is_finite))
-                })
-            });
-            if !finite {
-                return cors_json(
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":"Invalid request body","issues":[{"field":"vectors","message":"Invalid input: expected finite numbers"}]}),
-                    &parts.headers,
-                );
-            }
-        }
-    }
     if let Some(message) = route.handler_error(&body) {
         return cors_json(
             StatusCode::BAD_REQUEST,

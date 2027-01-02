@@ -1,3 +1,4 @@
+pub mod findings;
 use jiff::Timestamp;
 use serde_json::Value as Json;
 use unicode_normalization_alignments::UnicodeNormalization;
@@ -396,12 +397,17 @@ mod tests {
                 .0
                 .ends_with("129")
         );
-        assert_eq!(search_term_weights(&[0, 1, 10], 10), vec![3689, 2989, 1201]);
         assert_eq!(canonical_name("  Ｒｅｆｕｎｄ   Pölicy "), "refund pölicy");
         assert_eq!(
             search_phrase("  Ｒｅｆｕｎｄ   Pölicy "),
             "ｒｅｆｕｎｄ pölicy"
         );
+    }
+
+    #[test]
+    fn search_term_weights_follow_scaled_bm25_idf() {
+        assert_eq!(search_term_weights(&[0, 1, 10], 10), vec![3091, 1992, 47]);
+        assert_eq!(search_term_weights(&[0], 0), vec![693]);
     }
 
     #[test]

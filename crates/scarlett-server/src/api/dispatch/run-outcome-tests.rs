@@ -2,10 +2,10 @@ use super::*;
 use crate::units::agent_controller::test_support::storage_at;
 
 #[test]
-fn attempt_identity_binds_real_run_scope_and_lease_fence() {
+fn attempt_identity_binds_real_run_scope_and_lease_fence() -> Result<(), TestError> {
     let record = PendingStart {
         id: PENDING.into(),
-        org_id: LOCAL.into(),
+        org_id: FIXTURE_ORG.into(),
         factory_project_id: PROJECT.into(),
         binding_id: BINDING.into(),
         message: Some("Build fixture".into()),
@@ -24,7 +24,7 @@ fn attempt_identity_binds_real_run_scope_and_lease_fence() {
         binding_id: BINDING.into(),
         role: "work".into(),
         started_by: "actual-user".into(),
-        org_id: LOCAL.into(),
+        org_id: FIXTURE_ORG.into(),
         factory_project_id: PROJECT.into(),
         work_item_id: WORK.into(),
         work_item_name: Some("Fixture".into()),
@@ -35,10 +35,10 @@ fn attempt_identity_binds_real_run_scope_and_lease_fence() {
         heartbeat_at: Some(1),
         started_at: Some(1),
     };
-    let identity = claim.try_attempt_identity(&run, &binding).unwrap();
+    let identity = claim.try_attempt_identity(&run, &binding)?;
     assert_eq!(identity.pending_start_id, PENDING);
     assert_eq!(identity.run_id, claim.run_id());
-    assert_eq!(identity.org_id, LOCAL);
+    assert_eq!(identity.org_id, FIXTURE_ORG);
     assert_eq!(identity.factory_project_id, PROJECT);
     assert_eq!(identity.work_item_id, WORK);
     assert_eq!(identity.attempt_ordinal, 1);
@@ -55,7 +55,10 @@ fn attempt_identity_binds_real_run_scope_and_lease_fence() {
         claim.try_attempt_identity(&replaced_run, &binding),
         Err(AttemptIdentityError::RunMismatch),
     );
+    Ok(())
 }
+
+const FIXTURE_ORG: &str = "outcome-fixture-org";
 
 const PROJECT: &str = "f3300000-0000-4000-8000-000000000001";
 const WORK: &str = "f3300000-0000-4000-8000-000000000002";
@@ -66,34 +69,37 @@ const OWNER: &str = "outcome-test:1:1:550e8400-e29b-41d4-a716-446655440000";
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 
-fn smart_author() -> ContractAuthor<'static> {
-    ContractAuthor { principal: "author", model: "gpt-6.2-sol" }
+fn smart_author() -> Result<ContractAuthor<'static>, scarlett_runtime::fleet_identity::FleetIdentityError> {
+    use scarlett_runtime::fleet_identity::{FleetIdentityError, ProviderIdentity};
+    static IDENTITY: std::sync::LazyLock<Result<ProviderIdentity, FleetIdentityError>> =
+        std::sync::LazyLock::new(|| ProviderIdentity::new("topapi", "gpt-6.2-sol", None));
+    Ok(ContractAuthor { principal: "author", route: IDENTITY.as_ref().map_err(Clone::clone)? })
 }
 
-async fn seed(storage: &ProjectReads) -> Result<(RunBinding, OutcomeClaim), TestError> {
+pub(super) async fn seed(storage: &ProjectReads) -> Result<(RunBinding, OutcomeClaim), TestError> {
     let pool = &storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
         "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at)
-                 VALUES ($1::uuid, 'local', 'local', 'Fixture', now(), now())",
+                 VALUES ($1::uuid, 'outcome-fixture-org', 'outcome-fixture-org', 'Fixture', now(), now())",
     )
     .bind(PROJECT)
     .execute(pool)
     .await?;
-    super::super::intake_registry::seed_new_project(pool, LOCAL, PROJECT).await?;
+    super::super::intake_registry::seed_new_project(pool, FIXTURE_ORG, PROJECT).await?;
     sqlx::query("INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
-                 VALUES ($1::uuid, 'local', $2, 'Fixture', now(), now())")
+                 VALUES ($1::uuid, 'outcome-fixture-org', $2, 'Fixture', now(), now())")
         .bind(WORK).bind(PROJECT).execute(pool).await?;
     sqlx::query("INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
                  stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at)
-                 VALUES ($1::uuid, 'local', $2, $3, 'work', '[\"execute\"]', $4, '{}', '{}',
-                         1, 'local', now(), now(), now())")
+                 VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, 'work', '[\"execute\"]', $4, '{}', '{}',
+                         1, 'outcome-fixture-org', now(), now(), now())")
         .bind(CARD).bind(PROJECT).bind(WORK)
         .bind(json!([{"stage":"execute","enteredAt":"2000-01-01T00:00:00.000Z","by":"local"}]))
         .execute(pool).await?;
     sqlx::query("INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
                  thread_id, resource_id, session_id, branch, status, created_at)
-                 VALUES ($1::uuid, 'local', $2, $3, 'work', 'thread', 'resource', 'session', 'main', 'active', now())")
+                 VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, 'work', 'thread', 'resource', 'session', 'main', 'active', now())")
         .bind(BINDING).bind(PROJECT).bind(CARD).execute(pool).await?;
     let binding = RunBinding {
         id: BINDING.to_owned(),
@@ -105,7 +111,7 @@ async fn seed(storage: &ProjectReads) -> Result<(RunBinding, OutcomeClaim), Test
         "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, kickoff_key,
                  message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at,
                  created_at, updated_at)
-                 VALUES ($1::uuid, 'local', $2, $3, 'fixture', 'Build fixture', 'leased', 1, 1,
+                 VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, 'fixture', 'Build fixture', 'leased', 1, 1,
                          now(), $4, now() + interval '5 minutes', now(), now())",
     )
     .bind(PENDING)
@@ -116,7 +122,7 @@ async fn seed(storage: &ProjectReads) -> Result<(RunBinding, OutcomeClaim), Test
     .await?;
     let record = PendingStart {
         id: PENDING.into(),
-        org_id: LOCAL.into(),
+        org_id: FIXTURE_ORG.into(),
         factory_project_id: PROJECT.into(),
         binding_id: BINDING.into(),
         message: Some("Build fixture".into()),
@@ -136,7 +142,7 @@ async fn a_card_without_a_board_name_reports_as_a_work_card() -> Result<(), Test
         .bind(CARD)
         .execute(pool)
         .await?;
-    bump_board_version(pool, LOCAL, PROJECT).await?;
+    bump_board_version(pool, FIXTURE_ORG, PROJECT).await?;
     let mut tool = prepare(&storage, &binding, &claim.run_id())
         .await?
         .ok_or("outcome missing")?;
@@ -164,7 +170,7 @@ async fn late_report_rejects_expired_and_replaced_claims_but_commits_a_live_clai
     let pool = &storage.pool;
     let feed = Feed::default();
     let (binding, claim) = seed(&storage).await?;
-    bump_board_version(pool, LOCAL, PROJECT).await?;
+    bump_board_version(pool, FIXTURE_ORG, PROJECT).await?;
     let run_id = claim.run_id();
     let mut tool = prepare(&storage, &binding, &run_id)
         .await?
@@ -188,18 +194,13 @@ async fn late_report_rejects_expired_and_replaced_claims_but_commits_a_live_clai
     .bind(PENDING)
     .execute(&mut *reclaim)
     .await?;
-    let error = tool
-        .execute(&storage, &feed, &claim, &args)
-        .await
-        .unwrap_err();
-    assert!(error.contains("lock timeout"), "{error}");
+    let locked = tool.execute(&storage, &feed, &claim, &args).await;
+    assert!(matches!(&locked, Err(error) if error.contains("lock timeout")), "{locked:?}");
     reclaim.commit().await?;
     assert_eq!(snapshot().await?, before);
     assert_eq!(
-        tool.execute(&storage, &feed, &claim, &args)
-            .await
-            .unwrap_err(),
-        "Factory pending-start claim lost",
+        tool.execute(&storage, &feed, &claim, &args).await,
+        Err("Factory pending-start claim lost".to_owned()),
     );
     assert_eq!(snapshot().await?, before);
 
@@ -217,10 +218,8 @@ async fn late_report_rejects_expired_and_replaced_claims_but_commits_a_live_clai
         .execute(pool)
         .await?;
     assert_eq!(
-        tool.execute(&storage, &feed, &claim, &args)
-            .await
-            .unwrap_err(),
-        "Factory pending-start claim lost",
+        tool.execute(&storage, &feed, &claim, &args).await,
+        Err("Factory pending-start claim lost".to_owned()),
     );
     assert_eq!(snapshot().await?, before);
 
@@ -234,10 +233,8 @@ async fn late_report_rejects_expired_and_replaced_claims_but_commits_a_live_clai
     .execute(pool)
     .await?;
     assert_eq!(
-        tool.execute(&storage, &feed, &claim, &args)
-            .await
-            .unwrap_err(),
-        "Factory pending-start claim lost",
+        tool.execute(&storage, &feed, &claim, &args).await,
+        Err("Factory pending-start claim lost".to_owned()),
     );
     assert_eq!(snapshot().await?, before);
     sqlx::query("DROP TRIGGER expire_claim ON factory_board_versions")
@@ -273,18 +270,18 @@ async fn contract_review_requires_a_distinct_principal_and_locks_version() -> Re
     let (binding, claim) = seed(&storage).await?;
     sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]' WHERE id=$1::uuid").bind(CARD).execute(&storage.pool).await?;
     let mut tool = prepare(&storage, &binding, &claim.run_id()).await?.ok_or("missing planning tool")?;
-    let draft = json!({"contract":{"version":1,"state":"draft","clauses":[{"number":1,"requirement":"Adds numbers","kind":{"type":"behavior"}}]},"acceptance_test":"#[test] fn adds() {}","types":"struct Value;","invariants":"Value is valid"});
-    tool.store_contract_draft(&storage, &claim, &draft, smart_author()).await?;
+    let draft = json!({"contract":{"version":1,"state":"draft","clauses":[{"number":1,"requirement":"Adds numbers","kind":{"type":"behavior"}}]},"acceptance_test":"#[test] fn spec_001_example_adds() {} #[test] fn spec_001_property_adds() {}","types":"struct Value;","invariants":"Value is valid"});
+    tool.store_contract_draft(&storage, &claim, &draft, smart_author()?).await?;
     let same = json!({"draft":draft,"author":"author","reviewer":"author"});
     assert!(tool.approve_plan(&storage, &feed, &claim, &[], Some(same)).await.is_err());
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_clause_contracts WHERE org_id='local' AND factory_project_id=$1 AND work_item_id=$2 AND state='accepted'").bind(PROJECT).bind(WORK).fetch_one(&storage.pool).await?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_clause_contracts WHERE org_id='outcome-fixture-org' AND factory_project_id=$1 AND work_item_id=$2 AND state='accepted'").bind(PROJECT).bind(WORK).fetch_one(&storage.pool).await?;
     assert_eq!(count, 0);
     let reviewed = json!({"draft":draft,"author":"author","reviewer":"reviewer"});
     tool.approve_plan(&storage, &feed, &claim, &[], Some(reviewed)).await?;
-    let stored: (String, String, Value) = sqlx::query_as("SELECT c.state,s.reviewer_id,s.draft FROM factory_clause_contracts c JOIN factory_contract_submissions s USING (org_id,factory_project_id,work_item_id,version) WHERE c.org_id='local' AND c.factory_project_id=$1 AND c.work_item_id=$2")
+    let stored: (String, String, Value) = sqlx::query_as("SELECT c.state,s.reviewer_id,s.draft FROM factory_clause_contracts c JOIN factory_contract_submissions s USING (org_id,factory_project_id,work_item_id,version) WHERE c.org_id='outcome-fixture-org' AND c.factory_project_id=$1 AND c.work_item_id=$2")
         .bind(PROJECT).bind(WORK).fetch_one(&storage.pool).await?;
     assert_eq!(stored, ("accepted".to_owned(), "reviewer".to_owned(), draft));
-    assert!(tool.store_contract_draft(&storage, &claim, &json!({"contract":{"version":1},"acceptance_test":"changed"}), smart_author()).await.is_err());
+    assert!(tool.store_contract_draft(&storage, &claim, &json!({"contract":{"version":1},"acceptance_test":"changed"}), smart_author()?).await.is_err());
     Ok(())
 }
 
@@ -296,16 +293,16 @@ async fn rejected_contract_cannot_be_approved_and_next_version_can() -> Result<(
     let (binding, claim) = seed(&storage).await?;
     sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]' WHERE id=$1::uuid").bind(CARD).execute(&storage.pool).await?;
     let mut tool = prepare(&storage, &binding, &claim.run_id()).await?.ok_or("missing planning tool")?;
-    let first = json!({"contract":{"version":1,"state":"draft","clauses":[{"number":1,"requirement":"Old rule","kind":{"type":"behavior"}}]},"acceptance_test":"#[test] fn old() {}","types":"struct Value;","invariants":"old"});
-    tool.store_contract_draft(&storage, &claim, &first, smart_author()).await?;
+    let first = json!({"contract":{"version":1,"state":"draft","clauses":[{"number":1,"requirement":"Old rule","kind":{"type":"behavior"}}]},"acceptance_test":"#[test] fn spec_001_example_old() {} #[test] fn spec_001_property_old() {}","types":"struct Value;","invariants":"old"});
+    tool.store_contract_draft(&storage, &claim, &first, smart_author()?).await?;
     tool.reject_contract_draft(&storage, &claim, &first, "author", "reviewer").await?;
     assert!(tool.approve_plan(&storage, &feed, &claim, &[], Some(json!({"draft":first,"author":"author","reviewer":"reviewer"}))).await.is_err());
     let mut second = first.clone();
     second["contract"]["version"] = json!(2);
     second["invariants"] = json!("new");
-    tool.store_contract_draft(&storage, &claim, &second, smart_author()).await?;
+    tool.store_contract_draft(&storage, &claim, &second, smart_author()?).await?;
     tool.approve_plan(&storage, &feed, &claim, &[], Some(json!({"draft":second,"author":"author","reviewer":"reviewer"}))).await?;
-    let rows: Vec<(i32,String,Value)> = sqlx::query_as("SELECT version,decision,draft FROM factory_contract_submissions WHERE org_id='local' AND factory_project_id=$1 AND work_item_id=$2 ORDER BY version").bind(PROJECT).bind(WORK).fetch_all(&storage.pool).await?;
+    let rows: Vec<(i32,String,Value)> = sqlx::query_as("SELECT version,decision,draft FROM factory_contract_submissions WHERE org_id='outcome-fixture-org' AND factory_project_id=$1 AND work_item_id=$2 ORDER BY version").bind(PROJECT).bind(WORK).fetch_all(&storage.pool).await?;
     assert_eq!(rows, vec![(1,"rejected".into(),first),(2,"approved".into(),second)]);
     Ok(())
 }
@@ -319,16 +316,51 @@ async fn concurrent_contract_publications_conflict_on_previous_version() -> Resu
     sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]' WHERE id=$1::uuid").bind(CARD).execute(&storage.pool).await?;
     let mut first = prepare(&storage, &binding, &claim.run_id()).await?.ok_or("missing planning tool")?;
     let mut second = prepare(&storage, &binding, &claim.run_id()).await?.ok_or("missing planning tool")?;
-    let draft = |version| json!({"contract":{"version":version,"state":"draft","clauses":[{"number":1,"requirement":"Rule","kind":{"type":"behavior"}}]},"acceptance_test":"#[test] fn rule() {}","types":"struct Value;","invariants":"valid"});
+    let draft = |version| json!({"contract":{"version":version,"state":"draft","clauses":[{"number":1,"requirement":"Rule","kind":{"type":"behavior"}}]},"acceptance_test":"#[test] fn spec_001_example_rule() {} #[test] fn spec_001_property_rule() {}","types":"struct Value;","invariants":"valid"});
     let one = draft(1);
     let two = draft(2);
-    first.store_contract_draft(&storage, &claim, &one, smart_author()).await?;
-    second.store_contract_draft(&storage, &claim, &two, smart_author()).await?;
+    first.store_contract_draft(&storage, &claim, &one, smart_author()?).await?;
+    second.store_contract_draft(&storage, &claim, &two, smart_author()?).await?;
     let (a,b) = tokio::join!(first.approve_plan(&storage, &feed, &claim, &[], Some(json!({"draft":one,"author":"author","reviewer":"reviewer"}))), second.approve_plan(&storage, &feed, &claim, &[], Some(json!({"draft":two,"author":"author","reviewer":"reviewer"}))));
     assert_ne!(a.is_ok(), b.is_ok());
     assert!(a.err().or_else(|| b.err()).is_some_and(|error| error.contains("conflict")));
-    let accepted: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_clause_contracts WHERE org_id='local' AND factory_project_id=$1 AND work_item_id=$2 AND state='accepted'").bind(PROJECT).bind(WORK).fetch_one(&storage.pool).await?;
+    let accepted: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_clause_contracts WHERE org_id='outcome-fixture-org' AND factory_project_id=$1 AND work_item_id=$2 AND state='accepted'").bind(PROJECT).bind(WORK).fetch_one(&storage.pool).await?;
     assert_eq!(accepted, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_saves_scope_and_splits_large_plans_before_execution() -> Result<(), TestError> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let feed = Feed::default();
+    let (binding, claim) = seed(&storage).await?;
+    sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]', stage_history=$1 WHERE id=$2::uuid")
+        .bind(json!([{"stage":"planning","enteredAt":"2000-01-01T00:00:00.000Z","by":"local"}]))
+        .bind(CARD).execute(&storage.pool).await?;
+    let run = claim.run_id();
+    let mut tool = prepare(&storage, &binding, &run).await?.ok_or("missing planning tool")?;
+    let scope = plan_scope::Scope::parse(&json!({"estimatedChangedLines":512,"estimatedModules":2,"children":[
+        {"title":"Parser","description":"Read records","estimatedChangedLines":300,"estimatedModules":2},
+        {"title":"Report","description":"Render records","estimatedChangedLines":212,"estimatedModules":1}
+    ]}))?;
+    tool.approve_scoped_plan(&storage,&feed,&claim,&[],None,Some(scope)).await?;
+    assert!(matches!(finish(&storage,&feed,&binding,&run).await,Ok(Finished::Accepted)));
+    let parent: (Value,Value) = sqlx::query_as("SELECT stages,metadata FROM factory_board_items WHERE id=$1::uuid")
+        .bind(CARD).fetch_one(&storage.pool).await?;
+    assert_eq!(parent.0,json!(["planning"]));
+    assert_eq!(parent.1["estimatedChangedLines"],512);
+    assert_eq!(parent.1["estimatedModules"],2);
+    let children: Vec<(String,i32,Value)> = sqlx::query_as("SELECT w.title,(b.metadata->>'estimatedChangedLines')::int,b.metadata
+        FROM factory_board_items b JOIN factory_work_items w ON w.id::text=b.work_item_id
+        WHERE b.parent_board_item_id=$1 AND w.parent_work_item_id=$2 ORDER BY w.title")
+        .bind(CARD).bind(WORK).fetch_all(&storage.pool).await?;
+    assert_eq!(children.iter().map(|(title, lines, _)| (title.as_str(), *lines)).collect::<Vec<_>>(), [("Parser",300),("Report",212)]);
+    for (_, _, tags) in children {
+        assert_eq!(tags["discoveredFrom"], CARD);
+        assert_eq!(tags["planType"], "unplanned");
+        assert_eq!(tags["flowItem"], parent.1.get("flowItem").cloned().unwrap_or_else(|| json!("triage")));
+    }
     Ok(())
 }
 
@@ -415,7 +447,7 @@ async fn ambiguous_submitted_plan_needs_approval_then_lets_the_run_choose() -> R
     sqlx::query("UPDATE factory_board_items SET stages='[\"planning\"]', stage_history=$1 WHERE id=$2::uuid")
         .bind(json!([{"stage":"planning","enteredAt":"2000-01-01T00:00:00.000Z","by":"local"}]))
         .bind(CARD).execute(&storage.pool).await?;
-    sqlx::query("UPDATE board_phases SET outcomes=$1, next_phases=next_phases || '[\"pr-review\"]'::jsonb WHERE org_id='local' AND factory_project_id=$2 AND board_key='work' AND phase_key='planning'")
+    sqlx::query("UPDATE board_phases SET outcomes=$1, next_phases=next_phases || '[\"pr-review\"]'::jsonb WHERE org_id='outcome-fixture-org' AND factory_project_id=$2 AND board_key='work' AND phase_key='planning'")
         .bind(json!([
             {"key":"implement","label":"Implement","to":"execute"},
             {"key":"check","label":"Review","to":"pr-review"},
@@ -505,7 +537,7 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
         .ok_or("outcome missing")?
         .execute(&storage, &feed, &claim, &args)
         .await?;
-    sqlx::query("UPDATE factory_boards SET revision = revision + 1 WHERE org_id='local' AND factory_project_id=$1 AND board_key='work'")
+    sqlx::query("UPDATE factory_boards SET revision = revision + 1 WHERE org_id='outcome-fixture-org' AND factory_project_id=$1 AND board_key='work'")
         .bind(PROJECT).execute(pool).await?;
     assert!(matches!(
         finish(&storage, &feed, &binding, &run_id).await,
@@ -513,7 +545,7 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
     ));
     let ingress = format!("phase-outcome:{BINDING}:{run_id}");
     assert!(matches!(
-        phase_outcome_recorded(&storage, PROJECT, &ingress).await,
+        phase_outcome_recorded(&storage, FIXTURE_ORG, PROJECT, &ingress).await,
         Ok(None)
     ));
 
@@ -545,7 +577,7 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
     ));
     assert_eq!(snapshot().await?, before);
     assert!(matches!(
-        phase_outcome_recorded(&storage, PROJECT, &ingress).await,
+        phase_outcome_recorded(&storage, FIXTURE_ORG, PROJECT, &ingress).await,
         Ok(None)
     ));
     sqlx::query("DROP TRIGGER reject_phase_version ON factory_board_versions")
@@ -563,7 +595,7 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
         "SELECT a.actor_id, a.actor_type, a.metadata, a.targets
          FROM audit_events a JOIN factory_rule_ingress i
            ON i.factory_project_id=a.factory_project_id AND i.result->>'transitionId'=a.metadata->>'transitionId'
-         WHERE a.org_id='local' AND a.factory_project_id=$1
+         WHERE a.org_id='outcome-fixture-org' AND a.factory_project_id=$1
            AND a.action='factory.work_item.stage_moved' AND i.identity=$2",
     ).bind(PROJECT).bind(&ingress).fetch_all(pool).await?;
     assert_eq!(audits.len(), 1);
@@ -578,7 +610,7 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
     assert_eq!(revision, before.3 + 1);
     assert_eq!(metadata["revision"], revision);
     assert!(matches!(
-        phase_outcome_recorded(&storage, PROJECT, &ingress).await,
+        phase_outcome_recorded(&storage, FIXTURE_ORG, PROJECT, &ingress).await,
         Ok(Some(Finished::Accepted))
     ));
     Ok(())
@@ -692,24 +724,25 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
         "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at)
-         VALUES ($1::uuid, 'local', 'local', 'Reviews', now(), now())",
+         VALUES ($1::uuid, 'outcome-fixture-org', 'outcome-fixture-org', 'Reviews', now(), now())",
     )
     .bind(PROJECT)
     .execute(pool)
     .await?;
-    crate::units::intake_registry::seed_new_project(pool, LOCAL, PROJECT).await?;
+    crate::units::intake_registry::seed_new_project(pool, FIXTURE_ORG, PROJECT).await?;
     for (number, authored, earlier, approved, stage, rounds) in [
         (11, true, 0, false, "execute", 1),
         (12, true, 1, false, "execute", 2),
-        (13, true, 2, false, "pr-review", 3),
+        (13, true, 2, false, "execute", 3),
+        (16, true, 3, false, "pr-review", 4),
         (14, true, 2, true, "pr-review", 0),
         (15, false, 0, false, "pr-review", 1),
     ] {
-        let [card, work, bound, pending] =
+                let [card, work, bound, pending] =
             std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
         sqlx::query(
             "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
-             VALUES ($1::uuid, 'local', $2, 'Reviewed', now(), now())",
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, 'Reviewed', now(), now())",
         )
         .bind(&work)
         .bind(PROJECT)
@@ -719,9 +752,9 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
             r#"INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board,
                  stages, stage_history, sessions, metadata, revision, created_by, created_at,
                  updated_at, changed_at)
-             VALUES ($1::uuid, 'local', $2, $3, 'work', '["pr-review"]',
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, 'work', '["pr-review"]',
                  '[{"stage":"pr-review","enteredAt":"2000-01-01T00:00:00Z","by":"local"}]',
-                 '{}', $4, 7, 'local', now(), now(), now())"#,
+                 '{}', $4, 7, 'outcome-fixture-org', now(), now(), now())"#,
         )
         .bind(&card)
         .bind(PROJECT)
@@ -733,7 +766,7 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
             "INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id,
                  provider, integration_id, source_type, external_id, state, labels, metadata, role,
                  revision, created_at, updated_at)
-             VALUES (gen_random_uuid(), 'local', $1, $2, 'github', 'github', 'pull-request', $3,
+             VALUES (gen_random_uuid(), 'outcome-fixture-org', $1, $2, 'github', 'github', 'pull-request', $3,
                  'open', '[]', $4, 'attached', 1, now(), now())",
         )
         .bind(PROJECT)
@@ -745,7 +778,7 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
         sqlx::query(
             "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
                  thread_id, resource_id, session_id, branch, status, created_at)
-             VALUES ($1::uuid, 'local', $2, $3, 'review', $3, $2, $3, 'main', 'active', now())",
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, 'review', $3, $2, $3, 'main', 'active', now())",
         )
         .bind(&bound)
         .bind(PROJECT)
@@ -756,7 +789,7 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
             "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id,
                  kickoff_key, message, status, attempts, claim_generation, available_at,
                  lease_owner, lease_expires_at, created_at, updated_at)
-             VALUES ($1::uuid, 'local', $2, $3, $1::text, 'review', 'leased', 1, 1, now(), $4,
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, $1::text, 'review', 'leased', 1, 1, now(), $4,
                  now() + interval '1 minute', now(), now())",
         )
         .bind(&pending)
@@ -774,7 +807,7 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
         let claim = OutcomeClaim::new(
             &PendingStart {
                 id: pending.clone(),
-                org_id: LOCAL.into(),
+                org_id: FIXTURE_ORG.into(),
                 factory_project_id: PROJECT.into(),
                 binding_id: bound.clone(),
                 message: Some("review".into()),
@@ -789,14 +822,14 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
             .await?
             .ok_or("the review run cannot move its card")?;
         let rubric = serde_json::from_value(crate::units::turn_review::rubric::fixture(approved))?;
-        let discoveries = serde_json::from_value(vec![
-            json!({"kind":"property_failure","title":"Property fails","evidence":"property seed 47"}),
-            json!({"kind":"unsafe_code","title":"Unsafe boundary","evidence":"src/lib.rs:12"}),
-            json!({"kind":"allocation","title":"Excess allocation","evidence":"src/lib.rs:24"}),
-            json!({"kind":"generator","title":"Strengthen generator","evidence":"missing empty input"}),
-        ])?;
-        let request = ReviewVerdictRequest {
-            org_id: LOCAL,
+        let discoveries: Vec<_> = serde_json::from_value(json!([
+            {"kind":"property_failure","title":"Property fails","evidence":"property seed 47"},
+            {"kind":"unsafe_code","title":"Unsafe boundary","evidence":"src/lib.rs:12"},
+            {"kind":"allocation","title":"Excess allocation","evidence":"src/lib.rs:24"},
+            {"kind":"generator","title":"Strengthen generator","evidence":"missing empty input"},
+        ]))?;
+        let mut request = ReviewVerdictRequest {
+            org_id: FIXTURE_ORG,
             factory_project_id: PROJECT,
             work_item_id: &card,
             binding_id: &bound,
@@ -853,9 +886,44 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
             .await;
             assert!(matches!(refusal, Err(ReviewVerdictError::RubricNotApproved)));
         }
+        if approved {
+            let clauses = json!([{"number":1,"requirement":"Preserve behavior","kind":{"type":"behavior"}}]);
+            let draft = json!({"contract":{"version":1,"clauses":clauses}});
+            sqlx::query("UPDATE factory_board_items SET metadata=metadata || $2 WHERE id::text=$1")
+                .bind(&card).bind(json!({"language":"rust","clause":1,"hypothesis":"protect behavior","contractVersion":1,"flowItem":"feature","startTier":"cheap"}))
+                .execute(pool).await?;
+            sqlx::query("UPDATE factory_run_bindings SET locked_contract=$2 WHERE id::text=$1")
+                .bind(&bound).bind(json!({"version":1,"clause":1,"hypothesis":"protect behavior","draft":draft}))
+                .execute(pool).await?;
+            request.reviewed_contract_version = Some(1);
+            let refusal = record_review_verdict(pool, request).await;
+            assert!(matches!(refusal, Err(ReviewVerdictError::StaleReviewContract)));
+            sqlx::query("WITH contract AS (INSERT INTO factory_clause_contracts
+                (org_id,factory_project_id,work_item_id,version,state,clauses)
+                VALUES ('outcome-fixture-org',$1,$2,1,'accepted',$3))
+                INSERT INTO factory_contract_submissions (org_id,factory_project_id,work_item_id,version,
+                    author_run_id,author_id,draft,expected_version,decision,reviewer_id)
+                VALUES ('outcome-fixture-org',$1,$2,1,'plan','author',$4,0,'approved','reviewer')")
+                .bind(PROJECT).bind(&work).bind(&clauses).bind(&draft).execute(pool).await?;
+            let outdated = record_review_verdict(pool, ReviewVerdictRequest {
+                reviewed_contract_version: Some(2), ..request
+            }).await;
+            assert!(matches!(outdated, Err(ReviewVerdictError::StaleReviewContract)));
+            for hypothesis in ["different hypothesis", "protect behavior"] {
+                sqlx::query("UPDATE factory_board_items SET metadata=jsonb_set(metadata,'{hypothesis}',to_jsonb($2::text)) WHERE id::text=$1")
+                    .bind(&card).bind(hypothesis).execute(pool).await?;
+                if hypothesis == "different hypothesis" {
+                    let drifted = record_review_verdict(pool, request).await;
+                    assert!(matches!(drifted, Err(ReviewVerdictError::StaleReviewContract)));
+                    let verdict: Option<String> = sqlx::query_scalar("SELECT metadata->>'reviewVerdict' FROM factory_board_items WHERE id::text=$1")
+                        .bind(&card).fetch_one(pool).await?;
+                    assert_eq!(verdict, None);
+                }
+            }
+        }
         let recorded = record_review_verdict(pool, request).await?;
         let filed: Vec<(String, String, String)> = sqlx::query_as("SELECT metadata->>'flowItem',metadata->>'discoveryKind',metadata->>'evidence' FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2 AND parent_board_item_id=$3 ORDER BY metadata->>'flowItem'")
-            .bind(LOCAL).bind(PROJECT).bind(&card).fetch_all(pool).await?;
+            .bind(FIXTURE_ORG).bind(PROJECT).bind(&card).fetch_all(pool).await?;
         assert_eq!(filed, vec![
             ("debt".into(),"allocation".into(),"src/lib.rs:24".into()),
             ("defect".into(),"property_failure".into(),"property seed 47".into()),
@@ -884,6 +952,11 @@ async fn a_verdict_sends_the_card_back_to_be_rebuilt_until_a_person_must_decide(
                 .await?;
         assert_eq!(stages, json!([stage]), "pull request {number}");
         assert_eq!(metadata["reviewRounds"], rounds);
+        assert_eq!(metadata["finalSmartEscalation"], !approved && rounds == 3);
+        if number == 13 {
+            assert_eq!(scarlett_runtime::pg::difficulty_routing::work_item_difficulty(pool, FIXTURE_ORG, PROJECT, &card).await?,
+                Some(scarlett_runtime::pg::difficulty_routing::Difficulty::Hard));
+        }
         assert_eq!(metadata["reviewRubric"]["exact_scope"]["yes"], approved);
         assert_eq!(
             metadata["reviewRubric"]["exact_scope"]["reason"],
@@ -909,12 +982,12 @@ async fn finish_requires_a_verdict_on_the_current_head() -> Result<(), TestError
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
         "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at)
-         VALUES ($1::uuid, 'local', 'local', 'Reviews', now(), now())",
+         VALUES ($1::uuid, 'outcome-fixture-org', 'outcome-fixture-org', 'Reviews', now(), now())",
     )
     .bind(PROJECT)
     .execute(pool)
     .await?;
-    crate::units::intake_registry::seed_new_project(pool, LOCAL, PROJECT).await?;
+    crate::units::intake_registry::seed_new_project(pool, FIXTURE_ORG, PROJECT).await?;
     // (reviewedHeadSha, outcome, expected disposition, expected stage) —
     // missing and stale verdicts must not move the card; a verdict on the
     // current head finalizes, and explicit human escalation to a resting
@@ -933,7 +1006,7 @@ async fn finish_requires_a_verdict_on_the_current_head() -> Result<(), TestError
         }
         sqlx::query(
             "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
-             VALUES ($1::uuid, 'local', $2, 'Reviewed', now(), now())",
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, 'Reviewed', now(), now())",
         )
         .bind(&work)
         .bind(PROJECT)
@@ -943,9 +1016,9 @@ async fn finish_requires_a_verdict_on_the_current_head() -> Result<(), TestError
             r#"INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board,
                  stages, stage_history, sessions, metadata, revision, created_by, created_at,
                  updated_at, changed_at)
-             VALUES ($1::uuid, 'local', $2, $3, 'work', '["pr-review"]',
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, 'work', '["pr-review"]',
                  '[{"stage":"pr-review","enteredAt":"2000-01-01T00:00:00Z","by":"local"}]',
-                 '{}', $4, 1, 'local', now(), now(), now())"#,
+                 '{}', $4, 1, 'outcome-fixture-org', now(), now(), now())"#,
         )
         .bind(&card)
         .bind(PROJECT)
@@ -956,7 +1029,7 @@ async fn finish_requires_a_verdict_on_the_current_head() -> Result<(), TestError
         sqlx::query(
             "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
                  thread_id, resource_id, session_id, branch, status, created_at)
-             VALUES ($1::uuid, 'local', $2, $3, 'review', $3, $2, $3, 'main', 'active', now())",
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, 'review', $3, $2, $3, 'main', 'active', now())",
         )
         .bind(&bound)
         .bind(PROJECT)
@@ -967,7 +1040,7 @@ async fn finish_requires_a_verdict_on_the_current_head() -> Result<(), TestError
             "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id,
                  kickoff_key, message, status, attempts, claim_generation, available_at,
                  lease_owner, lease_expires_at, created_at, updated_at)
-             VALUES ($1::uuid, 'local', $2, $3, $1::text, 'review', 'leased', 1, 1, now(), $4,
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, $1::text, 'review', 'leased', 1, 1, now(), $4,
                  now() + interval '1 minute', now(), now())",
         )
         .bind(&pending)
@@ -985,7 +1058,7 @@ async fn finish_requires_a_verdict_on_the_current_head() -> Result<(), TestError
         let claim = OutcomeClaim::new(
             &PendingStart {
                 id: pending.clone(),
-                org_id: LOCAL.into(),
+                org_id: FIXTURE_ORG.into(),
                 factory_project_id: PROJECT.into(),
                 binding_id: bound.clone(),
                 message: Some("review".into()),
@@ -1038,12 +1111,12 @@ async fn finish_without_report_requires_a_current_head_verdict() -> Result<(), T
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
         "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at)
-         VALUES ($1::uuid, 'local', 'local', 'Reviews', now(), now())",
+         VALUES ($1::uuid, 'outcome-fixture-org', 'outcome-fixture-org', 'Reviews', now(), now())",
     )
     .bind(PROJECT)
     .execute(pool)
     .await?;
-    crate::units::intake_registry::seed_new_project(pool, LOCAL, PROJECT).await?;
+    crate::units::intake_registry::seed_new_project(pool, FIXTURE_ORG, PROJECT).await?;
     // No report at all: finish never advances the card; the turn itself
     // is failed at controller completion when no current-head verdict
     // was recorded (see agents/controller-turn.rs).
@@ -1060,7 +1133,7 @@ async fn finish_without_report_requires_a_current_head_verdict() -> Result<(), T
         }
         sqlx::query(
             "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
-             VALUES ($1::uuid, 'local', $2, 'Reviewed', now(), now())",
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, 'Reviewed', now(), now())",
         )
         .bind(&work)
         .bind(PROJECT)
@@ -1070,9 +1143,9 @@ async fn finish_without_report_requires_a_current_head_verdict() -> Result<(), T
             r#"INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board,
                  stages, stage_history, sessions, metadata, revision, created_by, created_at,
                  updated_at, changed_at)
-             VALUES ($1::uuid, 'local', $2, $3, 'work', '["pr-review"]',
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, 'work', '["pr-review"]',
                  '[{"stage":"pr-review","enteredAt":"2000-01-01T00:00:00Z","by":"local"}]',
-                 '{}', $4, 1, 'local', now(), now(), now())"#,
+                 '{}', $4, 1, 'outcome-fixture-org', now(), now(), now())"#,
         )
         .bind(&card)
         .bind(PROJECT)
@@ -1083,7 +1156,7 @@ async fn finish_without_report_requires_a_current_head_verdict() -> Result<(), T
         sqlx::query(
             "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
                  thread_id, resource_id, session_id, branch, status, created_at)
-             VALUES ($1::uuid, 'local', $2, $3, 'review', $3, $2, $3, 'main', 'active', now())",
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, 'review', $3, $2, $3, 'main', 'active', now())",
         )
         .bind(&bound)
         .bind(PROJECT)
@@ -1094,7 +1167,7 @@ async fn finish_without_report_requires_a_current_head_verdict() -> Result<(), T
             "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id,
                  kickoff_key, message, status, attempts, claim_generation, available_at,
                  lease_owner, lease_expires_at, created_at, updated_at)
-             VALUES ($1::uuid, 'local', $2, $3, $1::text, 'review', 'leased', 1, 1, now(), $4,
+             VALUES ($1::uuid, 'outcome-fixture-org', $2, $3, $1::text, 'review', 'leased', 1, 1, now(), $4,
                  now() + interval '1 minute', now(), now())",
         )
         .bind(&pending)
@@ -1112,7 +1185,7 @@ async fn finish_without_report_requires_a_current_head_verdict() -> Result<(), T
         let claim = OutcomeClaim::new(
             &PendingStart {
                 id: pending.clone(),
-                org_id: LOCAL.into(),
+                org_id: FIXTURE_ORG.into(),
                 factory_project_id: PROJECT.into(),
                 binding_id: bound.clone(),
                 message: Some("review".into()),

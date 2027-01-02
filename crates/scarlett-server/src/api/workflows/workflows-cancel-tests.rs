@@ -22,7 +22,7 @@ const OTHER_PROJECT: &str = "22222222-2222-2222-2222-222222222222";
 
 async fn seed_project(pool: &sqlx::PgPool, id: &str) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $2) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'local', 'test', $2) ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)
     .bind(id)
@@ -380,7 +380,7 @@ async fn cancel_older_run_requires_explicit_import() -> Result<(), Box<dyn Error
         INSERT INTO public.factory_run_bindings
             (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
              session_id, branch, status, created_at)
-        VALUES ('44444444-4444-4444-8444-444444444444', 'org', $1::text::uuid, 'legacy', 'legacy', '',
+        VALUES ('44444444-4444-4444-8444-444444444444', 'local', $1::text::uuid, 'legacy', 'legacy', '',
                 'legacy-cancel-owner', '', 'legacy', 'active', now())
     "#,
     )

@@ -41,6 +41,9 @@ fn format_date(format: &DateTimeFormat, date: &Date) -> Option<String> {
 }
 
 pub(super) fn decision_time(iso: &str) -> String {
+    if cfg!(not(target_arch = "wasm32")) {
+        return iso.into();
+    }
     let date = Date::new(&JsValue::from_str(iso));
     DECISION_TIME
         .with(|format| format_date(format, &date))

@@ -12,63 +12,6 @@ fn optional_string(object: &Map<String, Value>, field: &str) -> Result<Option<St
     }
 }
 
-fn item(value: &Value, optional_fields: &[&str]) -> Result<Value, ()> {
-    let object = value.as_object().ok_or(())?;
-    let slug = match object.get("slug") {
-        Some(Value::String(slug)) => slug.clone(),
-        Some(_) => return Err(()),
-        None => string_field(object, "id").ok_or(())?,
-    };
-    let name = string_field(object, "name").ok_or(())?;
-    let mut normalized = Map::new();
-    normalized.insert("slug".into(), Value::String(slug));
-    normalized.insert("name".into(), Value::String(name));
-    for field in optional_fields {
-        if let Some(value) = optional_string(object, field)? {
-            normalized.insert((*field).into(), Value::String(value));
-        }
-    }
-    Ok(Value::Object(normalized))
-}
-
-fn catalog(value: &Value, optional_fields: &[&str]) -> Result<Value, ()> {
-    let object = value.as_object().ok_or(())?;
-    let data = object.get("data").and_then(Value::as_array).ok_or(())?;
-    let data = data
-        .iter()
-        .map(|entry| item(entry, optional_fields))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut result = Map::new();
-    result.insert("data".into(), Value::Array(data));
-    if let Some(pagination) = object.get("pagination") {
-        let pagination = pagination.as_object().ok_or(())?;
-        let has_more = pagination
-            .get("hasMore")
-            .and_then(Value::as_bool)
-            .ok_or(())?;
-        let mut normalized = Map::new();
-        normalized.insert("hasMore".into(), Value::Bool(has_more));
-        for field in ["total", "page", "perPage"] {
-            if let Some(value) = pagination.get(field) {
-                if !value.is_number() {
-                    return Err(());
-                }
-                normalized.insert(field.into(), value.clone());
-            }
-        }
-        result.insert("pagination".into(), Value::Object(normalized));
-    }
-    Ok(Value::Object(result))
-}
-
-pub(super) fn toolkits(value: &Value) -> Result<Value, ()> {
-    catalog(value, &["description", "icon"])
-}
-
-pub(super) fn tools(value: &Value) -> Result<Value, ()> {
-    catalog(value, &["description", "toolkit"])
-}
-
 pub(super) fn providers(registry: &Value) -> Result<Value, ()> {
     let providers = registry
         .get("toolProviders")

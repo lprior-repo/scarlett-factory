@@ -206,16 +206,11 @@ async fn execute(
     }
     let created_at = jiff::Timestamp::now().as_second();
     let execution = input.execution(history);
-    let funding = agent.model.split_once('/').and_then(|(provider, model_id)| {
-        super::agent_generate::call_funding::for_provider(
-            &project.pool,
-            project_scope,
-            provider,
-            model_id,
-            agent_id,
-            &format!("response:{}", Uuid::new_v4()),
-        )
-    });
+    let (provider, model_id) = agent.model.split_once('/').ok_or_else(|| invalid_answer(headers))?;
+    let funding = super::agent_generate::call_funding::for_provider(
+        &project.pool, project_scope, provider, model_id, agent_id,
+        &format!("response:{}", Uuid::new_v4()),
+    ).map_err(|_| invalid_answer(headers))?;
     let result = execute_response_text(
         project,
         caller,
@@ -285,16 +280,11 @@ pub(super) async fn text_turn(
 ) -> Result<Value, Response> {
     let agent =
         agent::registered(&project.pool, None, None, agent_id, Some(model), headers).await?;
-    let funding = agent.model.split_once('/').and_then(|(provider, model_id)| {
-        super::agent_generate::call_funding::for_provider(
-            &project.pool,
-            scope,
-            provider,
-            model_id,
-            agent_id,
-            &format!("text-turn:{}", Uuid::new_v4()),
-        )
-    });
+    let (provider, model_id) = agent.model.split_once('/').ok_or_else(|| invalid_answer(headers))?;
+    let funding = super::agent_generate::call_funding::for_provider(
+        &project.pool, scope, provider, model_id, agent_id,
+        &format!("text-turn:{}", Uuid::new_v4()),
+    ).map_err(|_| invalid_answer(headers))?;
     let result = execute_response_text(
         project,
         compose::LOCAL_SCOPE,

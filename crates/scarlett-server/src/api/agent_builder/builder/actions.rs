@@ -371,6 +371,7 @@ impl Job {
             },
             scope: &self.scope,
             run_id: &self.id,
+            checkpoint_seq: version.last_seq,
             context: &run["requestContext"],
         };
         let operation = async {

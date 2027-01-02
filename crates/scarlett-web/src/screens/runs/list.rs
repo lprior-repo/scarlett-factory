@@ -546,14 +546,21 @@ mod tests {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
+#[cfg(target_arch = "wasm32")]
 fn stored_string(key: &str, fallback: &str) -> String {
     storage()
         .and_then(|storage| storage.get_item(key).ok().flatten())
         .unwrap_or_else(|| fallback.to_owned())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn stored_string(_key: &str, fallback: &str) -> String {
+    fallback.to_owned()
 }
 
 fn stored_bool(key: &str, fallback: bool) -> bool {
@@ -571,8 +578,12 @@ fn stored_phase() -> Option<Phase> {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn store_value(key: &str, value: &str) {
     if let Some(storage) = storage() {
         let _ = storage.set_item(key, value);
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn store_value(_key: &str, _value: &str) {}

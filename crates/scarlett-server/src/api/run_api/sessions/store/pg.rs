@@ -61,7 +61,7 @@ impl SessionStore for PgSessionStore {
             seq,
             session_id: session_id.clone(),
             run_id: run_id.clone(),
-            ts,
+            ts: persisted_timestamp(ts.as_millisecond())?,
             event: event.to_owned(),
             properties,
         };
@@ -326,7 +326,7 @@ impl SessionStore for PgSessionStore {
             seq,
             session_id: session_id.clone(),
             run_id: run_id.clone(),
-            ts,
+            ts: persisted_timestamp(ts.as_millisecond())?,
             event: event.to_owned(),
             properties,
         };
@@ -614,7 +614,7 @@ impl SessionStore for PgSessionStore {
             seq,
             session_id: session_id.clone(),
             run_id: run_id.clone(),
-            ts,
+            ts: persisted_timestamp(ts.as_millisecond())?,
             event: event.to_owned(),
             properties,
         };
@@ -870,7 +870,7 @@ impl PgSessionStore {
             run_id: run
                 .parse()
                 .map_err(|_| StoreError::InvalidEvent("stored session run id".to_owned()))?,
-            ts: jiff::Timestamp::now(),
+            ts: persisted_timestamp(now)?,
             event: "run.session.turn.interrupted".to_owned(),
             properties,
         };
@@ -959,13 +959,17 @@ impl EventRow {
                 .run_id
                 .parse()
                 .map_err(|_| StoreError::InvalidEvent("stored session run id".to_owned()))?,
-            ts: jiff::Timestamp::from_millisecond(self.recorded_at_ms)
-                .map_err(|_| StoreError::InvalidEvent("stored session timestamp".to_owned()))?,
+            ts: persisted_timestamp(self.recorded_at_ms)?,
             event: self.event_name,
             properties: self.properties_json,
         })
     }
 }
+fn persisted_timestamp(milliseconds: i64) -> Result<jiff::Timestamp, StoreError> {
+    jiff::Timestamp::from_millisecond(milliseconds)
+        .map_err(|_| StoreError::InvalidEvent("stored session timestamp".to_owned()))
+}
+
 fn store_error(error: sqlx::Error) -> StoreError {
     StoreError::Persistence(error.to_string())
 }

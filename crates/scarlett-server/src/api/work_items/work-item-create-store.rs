@@ -233,6 +233,11 @@ async fn file_once(
             _ => None,
         })
     };
+    scarlett_runtime::adapters::work_plan_admission::classify_filing(
+        &mut board_metadata.get_or_insert_with(|| Json(Map::new())).0,
+        scarlett_runtime::adapters::work_plan_admission::FlowItem::Triage,
+    );
+    let parent = input.get("parentWorkItemId").and_then(Value::as_str);
     if let Some(parent) = parent {
         let started: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.id::text=$3 AND (EXISTS (SELECT 1 FROM jsonb_array_elements(b.stage_history) s WHERE s->>'stage' IN ('execute','implement','in-progress')) OR EXISTS (SELECT 1 FROM scarlett.event e WHERE e.org_id=b.org_id AND e.factory_project_id=b.factory_project_id AND e.work_item_id=b.id::text AND e.kind='run_start')))"
@@ -256,7 +261,7 @@ async fn file_once(
     .bind(project)
     .bind(&work_id)
     .bind(entry.key)
-    .bind(input.get("parentWorkItemId").and_then(Value::as_str))
+    .bind(parent)
     .bind(Json([entry.initial]))
     .bind(Json(card_update::initial_stage_history(&[json!(entry.initial)], user, &now.to_rfc3339_opts(SecondsFormat::Millis, true))))
     .bind(Json(Value::Object(sessions)))

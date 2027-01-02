@@ -1,8 +1,8 @@
-use axum::{body::{Body, to_bytes}, extract::Request, http::{HeaderMap, StatusCode, request::Parts}, response::Response};
+use axum::{body::to_bytes, extract::Request, http::{HeaderMap, StatusCode, request::Parts}, response::Response};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
-use super::{AGENT_BODY_LIMIT, StoredScope, native_json, not_found, snapshot_unavailable};
+use super::{AGENT_BODY_LIMIT, StoredScope, native_json};
 use super::tool_catalog::{self, Tool};
 use super::tool_direct_store::{Call, fingerprint};
 
@@ -60,11 +60,8 @@ pub(super) fn catalog_failure(error: tool_catalog::Error, headers: &HeaderMap) -
 pub(super) async fn resolve(
     storage: &super::ProjectReads, scope: &StoredScope, parts: &Parts, agent_id: &str, id: &str,
 ) -> Result<Tool, Response> {
-    let request = Request::builder().body(Body::empty()).map_err(|_| {
-        fail(StatusCode::INTERNAL_SERVER_ERROR, "Tool catalog unavailable", &parts.headers)
-    })?;
     let agent = super::agent_detail(storage, scope, agent_id, &Map::new()).await
-        .map_err(|_| snapshot_unavailable(&request))?
+        .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "Agent storage unavailable", &parts.headers))?
         .ok_or_else(|| fail(StatusCode::NOT_FOUND, &format!("Agent with id {agent_id} not found"), &parts.headers))?;
     let assigned = tool_catalog::assignment(&agent["tools"], id);
     let browser_runtime = super::browser::tool_name(id).is_some() &&
@@ -72,6 +69,9 @@ pub(super) async fn resolve(
             || (super::browser::enabled(&agent["browser"])
                 && parts.extensions.get::<std::sync::Arc<super::browser::Runtime>>().is_some()));
     let missing = || fail(StatusCode::NOT_FOUND, "Tool not found", &parts.headers);
+    if assigned.is_none() && !browser_runtime && !id.starts_with("mcp-") {
+        return Err(missing());
+    }
     let mut catalog = tool_catalog::load(&storage.pool, scope, parts, Some(id)).await
         .map_err(|error| catalog_failure(error, &parts.headers))?;
     let mut tool = catalog.remove(id).or_else(|| catalog.into_values().next()).ok_or_else(missing)?;
@@ -114,11 +114,11 @@ pub(super) fn previous(snapshot: &Value, input: &str, headers: &HeaderMap) -> Op
 
 pub(super) async fn admit(
     call: &Call<'_>, pool: &PgPool, tool: &Tool, input: &str, headers: &HeaderMap,
-) -> Result<(), Response> {
+) -> Result<Option<uuid::Uuid>, Response> {
     let target = fingerprint(&tool.target());
     let unavailable = |_| fail(StatusCode::INTERNAL_SERVER_ERROR,"Tool call storage unavailable",headers);
     if call.register(pool, input, &target, tool.approval).await.map_err(unavailable)? {
-        if !tool.approval { return Ok(()); }
+        if !tool.approval { return Ok(None); }
         let name = tool.definition["id"].as_str().map_or("", |id| id);
         return Err(approved_pending(call, name, headers));
     }
@@ -133,19 +133,22 @@ pub(super) async fn admit(
         let name = tool.definition["id"].as_str().map_or("", |id| id);
         return Err(approved_pending(call, name, headers));
     }
+    let approval = snapshot["approvalId"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .ok_or_else(|| fail(StatusCode::INTERNAL_SERVER_ERROR, "Tool approval is invalid", headers))?;
     if call.advance(pool, "approved", json!({"status":"started"})).await.map_err(unavailable)? {
-        return Ok(());
+        return Ok(Some(approval));
     }
     Err(fail(StatusCode::CONFLICT,"Tool call state changed; retry with the same ID",headers))
 }
 
 pub(super) async fn finish(call: &Call<'_>, pool: &PgPool, response: Response, headers: &HeaderMap) -> Response {
     let status = response.status();
-    let Ok(bytes) = to_bytes(response.into_body(), 8 * 1024 * 1024).await else {
-        return fail(StatusCode::BAD_GATEWAY, "Tool result exceeds its response limit", headers);
-    };
-    let Ok(body) = serde_json::from_slice::<Value>(&bytes) else {
-        return fail(StatusCode::BAD_GATEWAY, "Tool returned an invalid result", headers);
+    let (status, body) = match to_bytes(response.into_body(), 8 * 1024 * 1024).await {
+        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
+            Ok(body) => (status, body),
+            Err(_) => (StatusCode::BAD_GATEWAY, json!({"error":"Tool returned an invalid result"})),
+        },
+        Err(_) => (StatusCode::BAD_GATEWAY, json!({"error":"Tool result exceeds its response limit"})),
     };
     match call.advance(pool, "started", json!({"status":"finished", "httpStatus":status.as_u16(),"body":body})).await {
         Ok(true) => native_json(status, body, headers),

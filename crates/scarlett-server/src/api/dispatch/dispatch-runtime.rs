@@ -95,6 +95,12 @@ async fn supervise_with_drain<T, D: Future<Output = ()>>(
 
 impl Runtime {
     #[cfg(test)]
+    pub(in crate::units) fn with_test_turn_provider(mut self, pool: PgPool, base: String) -> Self {
+        self.turns = Arc::new(TurnRuntime::for_test_provider(pool, self.live_runs.clone(), base));
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn new(pool: PgPool, shutdown: watch::Receiver<bool>) -> Self {
         let policy = scarlett_runtime::funding_policy::FundingPolicy::load_from_env()
             .expect("the test's funding policy is valid");
@@ -151,7 +157,7 @@ impl Runtime {
                 storage.dispatch_limits,
                 storage.run_slots.clone(),
             )
-            .with_supported_claims("local")
+            .with_supported_claims()
             .with_pause(storage.dispatch_pause.clone());
             let effects = Effects {
                 runtime: self,
@@ -187,7 +193,8 @@ impl Runtime {
                     settled
                 },
                 |stop| {
-                    async {
+                    let telemetry_pool = telemetry_pool.clone();
+                    async move {
                         #[cfg(target_os = "linux")]
                         tokio::join!(
                             telemetry_settlement::run_drain(telemetry_pool.clone(), stop.clone(), telemetry_enabled),
@@ -237,7 +244,7 @@ impl Effects {
             lease_expires_at_ms: now + LEASE_MS,
             limit: 1,
         };
-        let Some(row) = claim_gitlab_authoring(pool, lease, "local").await?.pop() else {
+        let Some(row) = claim_gitlab_authoring(pool, lease, None).await?.pop() else {
             return Ok(PumpOutcome::Idle(None));
         };
         let attempt = DispatchAttempt {
@@ -295,15 +302,6 @@ impl DecisionEffects for Effects {
         )
         .await
         .map_err(|e| AttemptError::plain(e.to_string()))
-    }
-
-    async fn prepare(&self, row: &DeferredDecisionRow) -> Result<(), AttemptError> {
-        if row.org_id != "local" {
-            return Err(AttemptError::plain(
-                "Cannot dispatch another tenant's decision",
-            ));
-        }
-        Ok(())
     }
 
     async fn execute(&self, row: &DeferredDecisionRow, now: i64) -> Result<(), AttemptError> {
@@ -392,7 +390,7 @@ fn defer_kickoff(record: &PendingStart, reason: &'static str) -> PendingStartDis
 }
 
 fn trusted_binding(binding: &ActiveBinding) -> bool {
-    binding.org_id == "local" && binding.started_by.as_deref() == Some("local")
+    binding.started_by.as_deref().is_some_and(|actor| !actor.is_empty())
 }
 
 impl Effects {
@@ -407,6 +405,7 @@ impl Effects {
         let ingress = format!("phase-outcome:{}:{id}", record.binding_id);
         let result = match phase::phase_outcome_recorded(
             &self.storage,
+            &record.org_id,
             &record.factory_project_id,
             &ingress,
         )
@@ -512,7 +511,7 @@ impl Effects {
             kickoff_id: attempt.run_id(),
             binding_id: binding.id.clone(),
             role: active.role,
-            started_by: approved_by
+            started_by: approved_by.or(active.started_by)
                 .filter(|actor| super::audit_read::is_human_actor_id(actor))
                 .unwrap_or_else(|| "factory-rule-dispatcher".to_owned()),
             org_id: active.org_id,
@@ -525,6 +524,15 @@ impl Effects {
             owner_id: Some(attempt.owner.to_owned()),
             heartbeat_at: Some(now),
             started_at: Some(now),
+        };
+        let feedback = kickoff_settlement::retry_evidence::feedback(pool, record, &run)
+            .await.map_err(storage_error)?;
+        let regressions = kickoff_settlement::retry_evidence::visible_regressions(pool, record, &run)
+            .await.map_err(storage_error)?;
+        let prompt = match (feedback, regressions) {
+            (None, None) => None,
+            (Some(note), None) | (None, Some(note)) => Some(format!("{message}\n\n{note}")),
+            (Some(note), Some(tests)) => Some(format!("{message}\n\n{note}\n\n{tests}")),
         };
         match self
             .runtime
@@ -539,20 +547,14 @@ impl Effects {
             Err(super::agent_controller::TurnReadinessError::CustomProviderUnavailable) => {
                 return Ok(defer_kickoff(record, "custom_provider_unavailable"));
             }
-            Err(super::agent_controller::TurnReadinessError::ChatRouteUnavailable(reason)) => {
-                return Err(StartError::failed(
-                    FailureCode::RunConfigurationInvalid,
-                    format!("Selected model has no verified controller chat route: {reason}"),
-                ));
+            Err(super::agent_controller::TurnReadinessError::ChatRouteUnavailable(_)) => {
+                return Ok(defer_kickoff(record, "model_unavailable"));
             }
             Err(super::agent_controller::TurnReadinessError::CredentialUnavailable) => {
                 return Ok(defer_kickoff(record, "credential_unavailable"));
             }
             Err(super::agent_controller::TurnReadinessError::MissingFleetRoute) => {
-                return Err(StartError::failed(
-                    FailureCode::RunConfigurationInvalid,
-                    "Configured fleet project has no route for this role",
-                ));
+                return Ok(defer_kickoff(record, "model_unavailable"));
             }
             Err(super::agent_controller::TurnReadinessError::SessionUnavailable) => {
                 return Err(StartError::failed(
@@ -607,7 +609,7 @@ impl Effects {
                 return Ok(PendingStartDisposition::Defer { available_at_ms });
             }
             FleetAdmission::Reserved { plan, turn } => {
-                let tier = plan.tier();
+                let audit = plan.audit();
                 let pool = pool.clone();
                 let record = record.clone();
                 let owner = attempt.owner.to_owned();
@@ -622,7 +624,7 @@ impl Effects {
                             owner: &owner,
                         };
                         attempt
-                            .open(&pool, &run, SystemClock::now_ms(), Some(tier))
+                            .open(&pool, &run, SystemClock::now_ms(), Some(audit))
                             .await
                             .map_err(FleetPrepareError::Kickoff)?;
                         opened.notify_one();
@@ -656,7 +658,7 @@ impl Effects {
             attempt,
             binding,
             &run,
-            (message, skill.as_deref(), &cancel),
+            (prompt.as_deref().unwrap_or(message), skill.as_deref(), &cancel),
             (admission, kickoff),
             &opened,
         )
@@ -1055,8 +1057,7 @@ struct Candidate {
 
 const CANDIDATES: &str = "SELECT id::text, xmin::text AS version, org_id, factory_project_id,
     work_item_id, actor, decision FROM factory_deferred_decisions
-    WHERE org_id = 'local'
-      AND (NOT $2 OR decision->>'type' = 'transition'
+    WHERE (NOT $2 OR decision->>'type' = 'transition'
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.org_id = factory_deferred_decisions.org_id
@@ -1642,7 +1643,7 @@ mod tests {
             lane: None,
         };
         let row = scarlett_runtime::pg::factory_dispatch_leases::claim_supported_decisions(
-            &pool, claim, "local",
+            &pool, claim, Some("local"),
         )
         .await?
         .pop()

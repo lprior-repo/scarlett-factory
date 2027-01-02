@@ -9,6 +9,7 @@ pub(in crate::units) enum ControllerAdmission {
     Closing(FollowUp, tokio::sync::watch::Receiver<bool>),
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::units) struct FollowUp {
     pub(in crate::units) signal: Value,
     pub(in crate::units) text: String,

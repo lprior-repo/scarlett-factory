@@ -247,7 +247,7 @@ impl Adapter for Client {
         }
     }
 
-    async fn revoke(&self, _: Context<'_>, target: &str, _: &str) -> Result<bool> {
+    async fn revoke(&self, target: &str) -> Result<bool> {
         if !valid_id(target) {
             return Err(Failure::Upstream);
         }

@@ -286,13 +286,15 @@ async fn session_repository_returns_card_specific_unlinked_reason() -> TestResul
     )
     .await?;
 
-    let (status, repository) = send(
+    let (status, _, repository) = raw_project(
         &router,
         Method::GET,
         &format!("/web/factory/projects/{PROJECT}/work-items/{CARD}/session-repository"),
+        Some(PROJECT),
         None,
     )
     .await?;
+    let repository: Value = serde_json::from_slice(&repository)?;
     assert_eq!(status, StatusCode::OK, "{repository}");
     assert_eq!(repository["status"], "unlinked");
     assert_eq!(
@@ -300,13 +302,15 @@ async fn session_repository_returns_card_specific_unlinked_reason() -> TestResul
         "Factory project has no linked source-control repository."
     );
     project(&fx.pool, OTHER_PROJECT).await?;
-    let (status, other_project) = send(
+    let (status, _, other_project) = raw_project(
         &router,
         Method::GET,
         &format!("/web/factory/projects/{OTHER_PROJECT}/work-items/{CARD}/session-repository"),
+        Some(OTHER_PROJECT),
         None,
     )
     .await?;
+    let other_project: Value = serde_json::from_slice(&other_project)?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{other_project}");
     Ok(())
 }
@@ -362,10 +366,11 @@ async fn manual_run_start_stops_at_missing_source_session_without_dispatch() -> 
     let router = router_for(&fx).await?;
     project(&fx.pool, PROJECT).await?;
 
-    let (status, response) = send(
+    let (status, _, bytes) = raw_project(
         &router,
         Method::POST,
         &format!("/web/factory/projects/{PROJECT}/runs/start"),
+        Some(PROJECT),
         Some(serde_json::json!({
             "sessionId":"a1400000-0000-4000-8000-000000000041",
             "threadTitle":"Local mounted route evidence",
@@ -378,6 +383,7 @@ async fn manual_run_start_stops_at_missing_source_session_without_dispatch() -> 
         })),
     )
     .await?;
+    let response: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
     assert_eq!(response["error"], "session_not_found");
     assert_eq!(response["message"], "Factory session not found");

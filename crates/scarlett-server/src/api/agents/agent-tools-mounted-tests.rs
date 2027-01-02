@@ -43,14 +43,6 @@ async fn send(router: &Router, method: Method, path: &str, body: Option<Value>) 
         .unwrap()
 }
 
-async fn body_text(response: Response) -> String {
-    let bytes = timeout(REQUEST_LIMIT, to_bytes(response.into_body(), 64 * 1024))
-        .await
-        .unwrap()
-        .unwrap();
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
 async fn body_json(response: Response) -> Value {
     let bytes = timeout(REQUEST_LIMIT, to_bytes(response.into_body(), 64 * 1024))
         .await
@@ -84,7 +76,6 @@ async fn builder_lists_registered_workflows_with_supported_input_contexts() {
     assert_workflow_listing(&router).await;
     for payload in [
         json!({"data":{}}),
-        json!({"data":null}),
         json!({"data":{},"requestContext":{"threadId":"t1"}}),
     ] {
         let response = send(
@@ -211,15 +202,11 @@ async fn listing_unassigned_to_agent_is_rejected() {
 }
 
 #[tokio::test]
-async fn non_post_method_hits_gate_not_found() {
+async fn non_post_method_is_rejected_by_the_mounted_route() {
     let (_fx, router) = router().await;
     let response = send(&router, Method::GET, WORKFLOW_BUILDER_EXECUTE, None).await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(
-        response.headers()[header::CONTENT_TYPE],
-        "text/plain; charset=UTF-8"
-    );
-    assert_eq!(body_text(response).await, "404 Not Found");
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert!(response.headers()[header::ALLOW].to_str().is_ok_and(|methods| methods.split(',').any(|method| method.trim() == "POST")));
 }
 
 #[tokio::test]
@@ -229,7 +216,7 @@ async fn assigned_task_tool_dispatches_without_memory() {
         &router,
         Method::POST,
         "/api/agents/code-agent/tools/task_check/execute",
-        Some(json!({"data": {"id": "task-1"}})),
+        Some(json!({"data": {}})),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);

@@ -107,7 +107,9 @@ struct ModelPatch {
 #[serde(rename_all = "camelCase")]
 struct ThresholdPatch {
     factory_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     observation_threshold: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reflection_threshold: Option<u64>,
 }
 

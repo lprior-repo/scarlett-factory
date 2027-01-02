@@ -53,6 +53,10 @@ struct RawReceipt {
     required_tests: Option<Vec<String>>,
     #[serde(default, rename = "clause_evidence")]
     _clause_evidence: Option<std::collections::BTreeMap<String, scarlett_types::EvidenceLevel>>,
+    #[serde(default, rename = "contract_tests")]
+    _contract_tests: Option<Vec<serde_json::Value>>,
+    #[serde(default, rename = "economy")]
+    _economy: Option<crate::pg::clause_contracts::trace::LineCounts>,
 }
 
 struct Receipt {

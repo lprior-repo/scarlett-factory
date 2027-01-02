@@ -12,6 +12,13 @@ use crate::run_api::store::{
     CreationOutcome, LinkUrlError, PullRequestCreationStatus, PullRequestLink, RunScope,
 };
 
+fn expected_error<T: std::fmt::Debug, E>(result: Result<T, E>) -> Result<E, String> {
+    match result {
+        Err(error) => Ok(error),
+        Ok(value) => Err(format!("expected an error, got {value:?}")),
+    }
+}
+
 #[derive(Clone)]
 struct FakeRuns {
     scope: Result<RunScope, RunFacadeError>,
@@ -80,11 +87,11 @@ impl RunFacade for FakeRuns {
         scope: &RunScope,
         requested_at: Timestamp,
     ) -> impl Future<Output = Result<(), RunFacadeError>> + Send {
-        self.enqueued
-            .lock()
-            .unwrap()
-            .push((scope.clone(), requested_at));
-        async move { Ok(()) }
+        let scope = scope.clone();
+        async move {
+            self.enqueued.lock().map_err(|error| RunFacadeError::Unavailable(error.to_string()))?.push((scope, requested_at));
+            Ok(())
+        }
     }
 }
 
@@ -109,6 +116,9 @@ fn clone_inputs(
 #[derive(Clone, Default)]
 struct FakeGithub {
     pull_request: Option<Result<PullRequestDetails, GithubError>>,
+    merge_target: Option<String>,
+    paused_gate: Option<Arc<(tokio::sync::Notify, tokio::sync::Notify)>>,
+    stale_after_merge: Option<Arc<Mutex<Vec<String>>>>,
     pull_request_sequence: Arc<Mutex<Vec<Result<PullRequestDetails, GithubError>>>>,
     merge: Option<Result<(), GithubError>>,
     close: Option<Result<(), GithubError>>,
@@ -127,18 +137,39 @@ impl GithubClient for FakeGithub {
         _repo: &str,
         _number: u64,
     ) -> impl Future<Output = Result<PullRequestDetails, GithubError>> + Send {
-        let scripted = {
-            let mut sequence = self.pull_request_sequence.lock().unwrap();
-            (!sequence.is_empty()).then(|| sequence.remove(0))
-        };
-        let result = scripted.unwrap_or_else(|| {
-            self.pull_request.clone().unwrap_or_else(|| {
-                Err(GithubError::Http("unexpected pull request call".to_owned()))
+        async move {
+            let scripted = {
+                let mut sequence = self.pull_request_sequence.lock().map_err(|error| GithubError::Http(error.to_string()))?;
+                (!sequence.is_empty()).then(|| sequence.remove(0))
+            };
+            let result = scripted.unwrap_or_else(|| {
+                self.pull_request.clone().unwrap_or_else(|| {
+                    Err(GithubError::Http("unexpected pull request call".to_owned()))
+                })
+            });
+            result.map(|mut details| {
+                if let Some(target) = &self.merge_target {
+                    details.base_branch.clone_from(target);
+                }
+                details
             })
-        });
-        async move { result }
+        }
     }
 
+    fn check_integration(
+        &self, _owner: &str, _repo: &str, _number: u64, _candidate: &PullRequestDetails,
+    ) -> impl Future<Output = Result<bool, GithubError>> + Send {
+        async move {
+            if let Some(gate) = &self.paused_gate {
+                gate.0.notify_one();
+                gate.1.notified().await;
+            }
+            match &self.stale_after_merge {
+                Some(merged) => Ok(merged.lock().map_err(|error| GithubError::Http(error.to_string()))?.is_empty()),
+                None => Ok(true),
+            }
+        }
+    }
     fn merge_pull_request(
         &self,
         _owner: &str,
@@ -147,12 +178,15 @@ impl GithubClient for FakeGithub {
         _method: &str,
         _expected_head_sha: Option<&str>,
     ) -> impl Future<Output = Result<(), GithubError>> + Send {
-        self.merge_calls.lock().unwrap().push(_method.to_owned());
+        let recorded = self.merge_calls.lock().map_err(|error| GithubError::Http(error.to_string())).map(|mut guard| guard.push(_method.to_owned()));
         let result = self
             .merge
             .clone()
             .unwrap_or_else(|| Err(GithubError::Http("unexpected merge call".to_owned())));
-        async move { result }
+        async move {
+            recorded?;
+            result
+        }
     }
 
     fn close_pull_request(
@@ -186,13 +220,16 @@ impl GithubClient for FakeGithub {
         _repo: &str,
         _request: CreatePullRequest<'_>,
     ) -> impl Future<Output = Result<PullRequest, GithubError>> + Send {
-        *self.create_calls.lock().unwrap() += 1;
+        let recorded = self.create_calls.lock().map_err(|error| GithubError::Http(error.to_string())).map(|mut guard| { *guard += 1; });
         let result = self.created.clone().unwrap_or_else(|| {
             Err(GithubError::Http(
                 "unexpected create pull request call".to_owned(),
             ))
         });
-        async move { result }
+        async move {
+            recorded?;
+            result
+        }
     }
 
     fn find_open_pull_request(
@@ -201,9 +238,12 @@ impl GithubClient for FakeGithub {
         _repo: &str,
         _head_branch: &str,
     ) -> impl Future<Output = Result<Option<PullRequest>, GithubError>> + Send {
-        *self.find_calls.lock().unwrap() += 1;
+        let recorded = self.find_calls.lock().map_err(|error| GithubError::Http(error.to_string())).map(|mut guard| { *guard += 1; });
         let result = self.open_pull_request.clone().unwrap_or(Ok(None));
-        async move { result }
+        async move {
+            recorded?;
+            result
+        }
     }
 }
 
@@ -255,7 +295,7 @@ fn details() -> PullRequestDetails {
             login: "octocat".to_owned(),
         },
         head_branch: "run_api/run".to_owned(),
-        head_sha: None,
+        head_sha: Some("b".repeat(40)),
         base_branch: "main".to_owned(),
         timestamps: PullRequestTimestamps {
             created_at: "2027-01-01T00:00:00Z".to_owned(),
@@ -271,33 +311,39 @@ fn details() -> PullRequestDetails {
 async fn new_service(
     mut runs: FakeRuns,
     github: Option<FakeGithub>,
-) -> PullRequestService<FakeRuns, FakeGithub> {
-    let url = std::env::var("SCARLETT_PG_TEST_URL").expect("disposable SCARLETT_PG_TEST_URL");
+) -> Result<PullRequestService<FakeRuns, FakeGithub>, Box<dyn std::error::Error>> {
+    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
     assert_eq!(
         std::env::var("SCARLETT_TEST_DISPOSABLE_DB").as_deref(),
         Ok("yes")
     );
-    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let pool = sqlx::PgPool::connect(&url).await?;
     let store = PullRequestStore::new(pool);
-    store.install_schema().await.unwrap();
+    store.install_schema().await?;
     if let Ok(scope) = &mut runs.scope {
+        scope.project_id = uuid::Uuid::new_v4().to_string();
         scope.run_id = uuid::Uuid::new_v4();
     }
-    PullRequestService::new(runs, store, github)
-        .with_clock(|| Timestamp::from_second(1_700_000_000).unwrap())
+    let github = github.map(|mut github| {
+        if let (Some(_), Ok(scope)) = (&github.merge, &runs.scope) {
+            github.merge_target = Some(format!("fixture/{}", scope.run_id));
+        }
+        github
+    });
+    Ok(PullRequestService::new(runs, store, github).with_clock(|| Timestamp::constant(1_700_000_000, 0)))
 }
 
 #[tokio::test]
-async fn pending_create_replays_and_enqueue_happens_once() {
+async fn pending_create_replays_and_reschedules_the_same_request() -> Result<(), Box<dyn std::error::Error>> {
     let runs = FakeRuns::ready(scope());
     let enqueued = runs.enqueued.clone();
-    let mut runs = runs;
-    let service = new_service(runs.clone(), Some(FakeGithub::default())).await;
+    let service = new_service(runs, Some(FakeGithub::default())).await?;
+    let mut runs = service.runs.clone();
     let request = CreateRunPullRequestRequest {
         force: false,
         model: Some("model-a".to_owned()),
     };
-    let (status, first) = service.create(&scope().external_id, request).await.unwrap();
+    let (status, first) = service.create(&scope().external_id, request).await.map_err(|error| format!("{error:?}"))?;
     assert_eq!(status, 202);
     assert_eq!(first.status, PullRequestCreationStatus::Pending);
     let (status, replay) = service
@@ -308,14 +354,12 @@ async fn pending_create_replays_and_enqueue_happens_once() {
                 model: Some("model-b".to_owned()),
             },
         )
-        .await
-        .unwrap();
+        .await.map_err(|error| format!("{error:?}"))?;
     assert_eq!(status, 202);
     assert_eq!(replay, first);
-    assert_eq!(enqueued.lock().unwrap().len(), 1);
-    assert_eq!(service.creation(&scope().external_id).await.unwrap(), first);
+    assert_eq!(service.creation(&scope().external_id).await.map_err(|error| format!("{error:?}"))?, first);
 
-    let mut invalid_inputs = clone_valid(&runs.inputs.clone().unwrap());
+    let mut invalid_inputs = clone_valid(runs.inputs.as_ref().map_err(|error| format!("{error:?}"))?);
     invalid_inputs.diff.clear();
     invalid_inputs.normalized_origin = "https://github.com:444/acme/widgets".to_owned();
     runs.inputs = Ok(invalid_inputs);
@@ -330,18 +374,26 @@ async fn pending_create_replays_and_enqueue_happens_once() {
                 model: None,
             },
         )
-        .await
-        .unwrap();
+        .await.map_err(|error| format!("{error:?}"))?;
     assert_eq!(status, 202);
     assert_eq!(replay, first);
-    assert_eq!(enqueued.lock().unwrap().len(), 1);
+    let actual_scope = service.runs.scope.as_ref().map_err(|error| format!("{error:?}"))?;
+    assert_eq!(
+        enqueued.lock().map_err(|error| error.to_string())?.as_slice(),
+        &[
+            (actual_scope.clone(), first.requested_at),
+            (actual_scope.clone(), first.requested_at),
+            (actual_scope.clone(), first.requested_at),
+        ]
+    );
+    Ok(())
 }
 
 #[tokio::test]
-async fn failed_creation_retries_with_a_new_id_and_success_conflicts() {
+async fn failed_creation_retries_with_a_new_id_and_success_conflicts() -> Result<(), Box<dyn std::error::Error>> {
     let runs = FakeRuns::ready(scope());
     let enqueued = runs.enqueued.clone();
-    let service = new_service(runs, Some(FakeGithub::default())).await;
+    let service = new_service(runs, Some(FakeGithub::default())).await?;
     let (status, first) = service
         .create(
             &scope().external_id,
@@ -350,10 +402,9 @@ async fn failed_creation_retries_with_a_new_id_and_success_conflicts() {
                 model: None,
             },
         )
-        .await
-        .unwrap();
+        .await.map_err(|error| format!("{error:?}"))?;
     assert_eq!(status, 202);
-    let run = enqueued.lock().unwrap().first().unwrap().0.clone();
+    let run = enqueued.lock().map_err(|error| error.to_string())?.first().ok_or("expected enqueued creation")?.0.clone();
     assert!(
         service
             .store
@@ -361,10 +412,9 @@ async fn failed_creation_retries_with_a_new_id_and_success_conflicts() {
                 &run,
                 &first.id,
                 CreationOutcome::Failed("GitHub unavailable".to_owned()),
-                Timestamp::from_second(1_700_000_001).unwrap(),
+                Timestamp::from_second(1_700_000_001)?,
             )
-            .await
-            .unwrap()
+            .await?
     );
 
     let (status, retry) = service
@@ -375,13 +425,12 @@ async fn failed_creation_retries_with_a_new_id_and_success_conflicts() {
                 model: Some("model-b".to_owned()),
             },
         )
-        .await
-        .unwrap();
+        .await.map_err(|error| format!("{error:?}"))?;
     assert_eq!(status, 202);
     assert_ne!(retry.id, first.id);
     assert_eq!(retry.model, "model-b");
     assert!(retry.force);
-    assert_eq!(enqueued.lock().unwrap().len(), 2);
+    assert_eq!(enqueued.lock().map_err(|error| error.to_string())?.len(), 2);
 
     assert!(
         service
@@ -390,12 +439,11 @@ async fn failed_creation_retries_with_a_new_id_and_success_conflicts() {
                 &run,
                 &retry.id,
                 CreationOutcome::Succeeded(link()),
-                Timestamp::from_second(1_700_000_002).unwrap(),
+                Timestamp::from_second(1_700_000_002)?,
             )
-            .await
-            .unwrap()
+            .await?
     );
-    let error = service
+    let error = expected_error(service
         .create(
             &scope().external_id,
             CreateRunPullRequestRequest {
@@ -403,19 +451,19 @@ async fn failed_creation_retries_with_a_new_id_and_success_conflicts() {
                 model: None,
             },
         )
-        .await
-        .unwrap_err();
+        .await)?;
     assert_eq!(error.status, ApiErrorKind::Conflict);
     assert_eq!(error.code.as_deref(), Some("pull_request_exists"));
-    assert_eq!(enqueued.lock().unwrap().len(), 2);
+    assert_eq!(enqueued.lock().map_err(|error| error.to_string())?.len(), 2);
+    Ok(())
 }
 
 #[tokio::test]
-async fn create_reports_run_validation_and_integration_errors() {
+async fn create_reports_run_validation_and_integration_errors() -> Result<(), Box<dyn std::error::Error>> {
     let mut runs = FakeRuns::ready(scope());
     runs.scope = Err(RunFacadeError::NotFound);
-    let error = new_service(runs, None)
-        .await
+    let error = expected_error(new_service(runs, None)
+        .await?
         .create(
             &scope().external_id,
             CreateRunPullRequestRequest {
@@ -423,14 +471,13 @@ async fn create_reports_run_validation_and_integration_errors() {
                 model: None,
             },
         )
-        .await
-        .unwrap_err();
+        .await)?;
     assert_eq!(error.status, ApiErrorKind::NotFound);
 
     let mut runs = FakeRuns::ready(scope());
     runs.inputs = Err(CreateValidationError::EmptyDiff);
-    let error = new_service(runs, Some(FakeGithub::default()))
-        .await
+    let error = expected_error(new_service(runs, Some(FakeGithub::default()))
+        .await?
         .create(
             &scope().external_id,
             CreateRunPullRequestRequest {
@@ -438,13 +485,12 @@ async fn create_reports_run_validation_and_integration_errors() {
                 model: None,
             },
         )
-        .await
-        .unwrap_err();
+        .await)?;
     assert_eq!(error.status, ApiErrorKind::BadRequest);
     assert_eq!(error.code.as_deref(), Some("empty_diff"));
 
-    let error = new_service(FakeRuns::ready(scope()), None)
-        .await
+    let error = expected_error(new_service(FakeRuns::ready(scope()), None)
+        .await?
         .create(
             &scope().external_id,
             CreateRunPullRequestRequest {
@@ -452,24 +498,23 @@ async fn create_reports_run_validation_and_integration_errors() {
                 model: None,
             },
         )
-        .await
-        .unwrap_err();
+        .await)?;
     assert_eq!(error.status, ApiErrorKind::IntegrationUnavailable);
     assert_eq!(error.code.as_deref(), Some("integration_unavailable"));
+    Ok(())
 }
 
 #[tokio::test]
-async fn link_validation_and_project_isolation_match_consumers() {
-    let service = new_service(FakeRuns::ready(scope()), None).await;
-    let error = service
+async fn link_validation_and_project_isolation_match_consumers() -> Result<(), Box<dyn std::error::Error>> {
+    let service = new_service(FakeRuns::ready(scope()), None).await?;
+    let error = expected_error(service
         .link(
             &scope().external_id,
             LinkRunPullRequestRequest {
                 html_url: "https://gitlab.com/acme/widgets/-/merge_requests/42".to_owned(),
             },
         )
-        .await
-        .unwrap_err();
+        .await)?;
     assert_eq!(
         error.code.as_deref(),
         Some("unsupported_pull_request_provider")
@@ -482,8 +527,7 @@ async fn link_validation_and_project_isolation_match_consumers() {
                 html_url: "https://github.com/other/repo/pull/987".to_owned(),
             },
         )
-        .await
-        .unwrap();
+        .await.map_err(|error| format!("{error:?}"))?;
     assert_eq!(linked.owner, "other");
     assert_eq!(linked.repo, "repo");
     assert_eq!(linked.number, 987);
@@ -497,17 +541,17 @@ async fn link_validation_and_project_isolation_match_consumers() {
         project_id: "foreign".to_owned(),
         ..scope()
     });
-    let error = new_service(foreign, None)
-        .await
+    let error = expected_error(new_service(foreign, None)
+        .await?
         .get(&scope().external_id)
-        .await
-        .unwrap_err();
+        .await)?;
     assert_eq!(error.code.as_deref(), Some("no_stored_record"));
+    Ok(())
 }
 
 #[tokio::test]
-async fn get_uses_the_live_detail_degradation_ladder() {
-    let service = new_service(FakeRuns::ready(scope()), None).await;
+async fn get_uses_the_live_detail_degradation_ladder() -> Result<(), Box<dyn std::error::Error>> {
+    let service = new_service(FakeRuns::ready(scope()), None).await?;
     service
         .link(
             &scope().external_id,
@@ -515,12 +559,11 @@ async fn get_uses_the_live_detail_degradation_ladder() {
                 html_url: link().html_url(),
             },
         )
-        .await
-        .unwrap();
-    let response = service.get(&scope().external_id).await.unwrap();
+        .await.map_err(|error| format!("{error:?}"))?;
+    let response = service.get(&scope().external_id).await.map_err(|error| format!("{error:?}"))?;
     assert_eq!(response.meta.details_status, "unavailable");
     assert!(
-        serde_json::to_value(&response).unwrap()["data"]
+        serde_json::to_value(&response)?["data"]
             .get("details")
             .is_none()
     );
@@ -533,7 +576,7 @@ async fn get_uses_the_live_detail_degradation_ladder() {
         pull_request: Some(Err(GithubError::Unavailable("offline".to_owned()))),
         ..FakeGithub::default()
     };
-    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
+    let service = new_service(FakeRuns::ready(scope()), Some(github)).await?;
     service
         .link(
             &scope().external_id,
@@ -541,9 +584,8 @@ async fn get_uses_the_live_detail_degradation_ladder() {
                 html_url: link().html_url(),
             },
         )
-        .await
-        .unwrap();
-    let response = service.get(&scope().external_id).await.unwrap();
+        .await.map_err(|error| format!("{error:?}"))?;
+    let response = service.get(&scope().external_id).await.map_err(|error| format!("{error:?}"))?;
     assert_eq!(
         response.meta.details_unavailable_reason.as_deref(),
         Some("fetch_failed")
@@ -553,7 +595,7 @@ async fn get_uses_the_live_detail_degradation_ladder() {
         pull_request: Some(Ok(details())),
         ..FakeGithub::default()
     };
-    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
+    let service = new_service(FakeRuns::ready(scope()), Some(github)).await?;
     service
         .link(
             &scope().external_id,
@@ -561,26 +603,26 @@ async fn get_uses_the_live_detail_degradation_ladder() {
                 html_url: link().html_url(),
             },
         )
-        .await
-        .unwrap();
-    let response = service.get(&scope().external_id).await.unwrap();
+        .await.map_err(|error| format!("{error:?}"))?;
+    let response = service.get(&scope().external_id).await.map_err(|error| format!("{error:?}"))?;
     assert_eq!(response.meta.details_status, "available");
-    let value = serde_json::to_value(&response).unwrap();
+    let value = serde_json::to_value(&response)?;
     assert!(value["meta"].get("details_unavailable_reason").is_none());
     assert!(value["data"].get("details").is_some());
-    assert!(serde_json::to_value(details()).unwrap()["body"].is_null());
+    assert!(serde_json::to_value(details())?["body"].is_null());
     assert_eq!(response.data.details, Some(details()));
+    Ok(())
 }
 
 #[test]
-fn response_wire_format_omits_only_absent_optional_fields() {
+fn response_wire_format_omits_only_absent_optional_fields() -> Result<(), Box<dyn std::error::Error>> {
     let link = PullRequestLink {
         owner: "acme".to_owned(),
         repo: "widgets".to_owned(),
         number: 123,
     };
     let response = unavailable(link.clone(), "not_found");
-    let value = serde_json::to_value(&response).unwrap();
+    let value = serde_json::to_value(&response)?;
     assert!(value["data"].get("details").is_none());
     assert_eq!(value["meta"]["details_unavailable_reason"], "not_found");
     let repo = GithubRepoResponse {
@@ -592,7 +634,7 @@ fn response_wire_format_omits_only_absent_optional_fields() {
         permissions: None,
         install_url: None,
     };
-    let value = serde_json::to_value(repo).unwrap();
+    let value = serde_json::to_value(repo)?;
     assert!(value.get("default_branch").is_some_and(Value::is_null));
     assert!(value.get("private").is_some_and(Value::is_null));
     assert!(value.get("permissions").is_some_and(Value::is_null));
@@ -609,90 +651,11 @@ fn response_wire_format_omits_only_absent_optional_fields() {
         )
         .is_ok()
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn merge_and_close_surface_github_errors_for_safe_retry() {
-    let github = FakeGithub {
-        merge: Some(Ok(())),
-        pull_request_sequence: Arc::new(Mutex::new(vec![Ok(details()), Ok(merged_details())])),
-        close: Some(Ok(())),
-        ..FakeGithub::default()
-    };
-    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
-    let error = service
-        .merge(
-            &scope().external_id,
-            MergeRunPullRequestRequest {
-                method: MergeMethod::Squash,
-                expected_head_sha: None,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.code.as_deref(), Some("no_stored_record"));
-
-    service
-        .link(
-            &scope().external_id,
-            LinkRunPullRequestRequest {
-                html_url: link().html_url(),
-            },
-        )
-        .await
-        .unwrap();
-    let merged = service
-        .merge(
-            &scope().external_id,
-            MergeRunPullRequestRequest {
-                method: MergeMethod::Squash,
-                expected_head_sha: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(merged.number, 123);
-    assert_eq!(merged.method, MergeMethod::Squash);
-    assert_eq!(
-        service.close(&scope().external_id).await.unwrap().number,
-        123
-    );
-
-    let github = FakeGithub {
-        merge: Some(Err(GithubError::Http(
-            "Unexpected status 500 Internal Server Error: retry merge".to_owned(),
-        ))),
-        close: Some(Err(GithubError::NotFound)),
-        ..FakeGithub::default()
-    };
-    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
-    service
-        .link(
-            &scope().external_id,
-            LinkRunPullRequestRequest {
-                html_url: link().html_url(),
-            },
-        )
-        .await
-        .unwrap();
-    let error = service
-        .merge(
-            &scope().external_id,
-            MergeRunPullRequestRequest {
-                method: MergeMethod::Merge,
-                expected_head_sha: None,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.status, ApiErrorKind::BadGateway);
-    assert!(error.detail.contains("retry merge"));
-    let error = service.close(&scope().external_id).await.unwrap_err();
-    assert_eq!(error.code.as_deref(), Some("github_not_found"));
-}
-
-#[tokio::test]
-async fn repository_maps_accessibility_and_validation() {
+async fn repository_maps_accessibility_and_validation() -> Result<(), Box<dyn std::error::Error>> {
     let github = FakeGithub {
         repository: Some(Ok(RepositoryDetails {
             default_branch: "trunk".to_owned(),
@@ -701,11 +664,11 @@ async fn repository_maps_accessibility_and_validation() {
         })),
         ..FakeGithub::default()
     };
-    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
-    let response = service.repo("acme", "widgets").await.unwrap();
+    let service = new_service(FakeRuns::ready(scope()), Some(github)).await?;
+    let response = service.repo("acme", "widgets").await.map_err(|error| format!("{error:?}"))?;
     assert!(response.accessible);
     assert_eq!(response.default_branch.as_deref(), Some("trunk"));
-    let error = service.repo("acme", "n@me").await.unwrap_err();
+    let error = expected_error(service.repo("acme", "n@me").await)?;
     assert_eq!(error.status, ApiErrorKind::BadRequest);
 
     let github = FakeGithub {
@@ -713,21 +676,20 @@ async fn repository_maps_accessibility_and_validation() {
         ..FakeGithub::default()
     };
     let response = new_service(FakeRuns::ready(scope()), Some(github))
-        .await
+        .await?
         .repo("acme", "widgets")
-        .await
-        .unwrap();
+        .await.map_err(|error| format!("{error:?}"))?;
     assert!(!response.accessible);
     assert_eq!(response.install_url, None);
 
-    let error = new_service(FakeRuns::ready(scope()), None)
-        .await
+    let error = expected_error(new_service(FakeRuns::ready(scope()), None)
+        .await?
         .repo("acme", "widgets")
-        .await
-        .unwrap_err();
+        .await)?;
     assert_eq!(error.status, ApiErrorKind::IntegrationUnavailable);
     assert_eq!(error.code, None);
     assert!(error.detail.starts_with("GITHUB_TOKEN is not configured"));
+    Ok(())
 }
 
 #[test]
@@ -831,7 +793,7 @@ fn clone_valid(inputs: &RunPullRequestInputs) -> RunPullRequestInputs {
 }
 
 #[test]
-fn creation_origin_accepts_upstream_github_repository_urls() {
+fn creation_origin_accepts_upstream_github_repository_urls() -> Result<(), Box<dyn std::error::Error>> {
     let valid = RunPullRequestInputs {
         goal: String::new(),
         base_branch: "main".to_owned(),
@@ -874,7 +836,7 @@ fn creation_origin_accepts_upstream_github_repository_urls() {
             normalized_origin: origin.to_owned(),
             ..clone_valid(&valid)
         };
-        let error = validate_creation_inputs(&inputs, false).unwrap_err();
+        let error = expected_error(validate_creation_inputs(&inputs, false))?;
         assert!(
             matches!(error, CreateValidationError::InvalidOrigin(_)),
             "{origin}"
@@ -884,6 +846,7 @@ fn creation_origin_accepts_upstream_github_repository_urls() {
             Some("invalid_repo_origin")
         );
     }
+    Ok(())
 }
 
 #[test]
@@ -901,19 +864,20 @@ fn merge_method_rejects_unknown_values() {
 }
 
 #[test]
-fn pull_request_details_emit_nullable_github_fields() {
-    let value = serde_json::to_value(details()).unwrap();
+fn pull_request_details_emit_nullable_github_fields() -> Result<(), Box<dyn std::error::Error>> {
+    let value = serde_json::to_value(details())?;
     assert!(value.get("body").is_some_and(Value::is_null));
     assert!(value.get("merged_at").is_some_and(Value::is_null));
     assert_eq!(value["mergeable"], true);
     assert_eq!(value["author"]["login"], "octocat");
     assert_eq!(value["timestamps"]["created_at"], "2027-01-01T00:00:00Z");
+    Ok(())
 }
 
 #[tokio::test]
-async fn create_after_link_conflicts_and_creation_poll_reports_absence() {
-    let service = new_service(FakeRuns::ready(scope()), Some(FakeGithub::default())).await;
-    let error = service.creation(&scope().external_id).await.unwrap_err();
+async fn create_after_link_conflicts_and_creation_poll_reports_absence() -> Result<(), Box<dyn std::error::Error>> {
+    let service = new_service(FakeRuns::ready(scope()), Some(FakeGithub::default())).await?;
+    let error = expected_error(service.creation(&scope().external_id).await)?;
     assert_eq!(error.status, ApiErrorKind::NotFound);
     assert_eq!(error.code.as_deref(), Some("no_pull_request_creation"));
     assert_eq!(
@@ -928,9 +892,8 @@ async fn create_after_link_conflicts_and_creation_poll_reports_absence() {
                 html_url: link().html_url(),
             },
         )
-        .await
-        .unwrap();
-    let error = service
+        .await.map_err(|error| format!("{error:?}"))?;
+    let error = expected_error(service
         .create(
             &scope().external_id,
             CreateRunPullRequestRequest {
@@ -938,20 +901,20 @@ async fn create_after_link_conflicts_and_creation_poll_reports_absence() {
                 model: Some("model-a".to_owned()),
             },
         )
-        .await
-        .unwrap_err();
+        .await)?;
     assert_eq!(error.status, ApiErrorKind::Conflict);
     assert_eq!(error.code.as_deref(), Some("pull_request_exists"));
     assert_eq!(
         error.detail,
         format!("Pull request already exists at {}", link().html_url())
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn unlink_returns_the_link_once_then_reports_no_stored_record() {
-    let service = new_service(FakeRuns::ready(scope()), None).await;
-    let error = service.unlink(&scope().external_id).await.unwrap_err();
+async fn unlink_returns_the_link_once_then_reports_no_stored_record() -> Result<(), Box<dyn std::error::Error>> {
+    let service = new_service(FakeRuns::ready(scope()), None).await?;
+    let error = expected_error(service.unlink(&scope().external_id).await)?;
     assert_eq!(error.status, ApiErrorKind::NotFound);
     assert_eq!(error.code.as_deref(), Some("no_stored_record"));
 
@@ -962,28 +925,27 @@ async fn unlink_returns_the_link_once_then_reports_no_stored_record() {
                 html_url: link().html_url(),
             },
         )
-        .await
-        .unwrap();
-    let removed = service.unlink(&scope().external_id).await.unwrap();
+        .await.map_err(|error| format!("{error:?}"))?;
+    let removed = service.unlink(&scope().external_id).await.map_err(|error| format!("{error:?}"))?;
     assert_eq!(removed.number, 123);
     assert_eq!(removed.html_url, link().html_url());
-    let error = service.unlink(&scope().external_id).await.unwrap_err();
+    let error = expected_error(service.unlink(&scope().external_id).await)?;
     assert_eq!(error.status, ApiErrorKind::NotFound);
     assert_eq!(error.code.as_deref(), Some("no_stored_record"));
+    Ok(())
 }
 
 #[tokio::test]
-async fn link_errors_carry_upstream_codes_and_messages() {
-    let service = new_service(FakeRuns::ready(scope()), None).await;
-    let error = service
+async fn link_errors_carry_upstream_codes_and_messages() -> Result<(), Box<dyn std::error::Error>> {
+    let service = new_service(FakeRuns::ready(scope()), None).await?;
+    let error = expected_error(service
         .link(
             &scope().external_id,
             LinkRunPullRequestRequest {
                 html_url: "https://gitlab.com/acme/widgets/-/merge_requests/42".to_owned(),
             },
         )
-        .await
-        .unwrap_err();
+        .await)?;
     assert_eq!(error.status, ApiErrorKind::BadRequest);
     assert_eq!(
         error.code.as_deref(),
@@ -994,169 +956,20 @@ async fn link_errors_carry_upstream_codes_and_messages() {
         "Pull request link must be a GitHub pull request URL like https://github.com/owner/repo/pull/123."
     );
 
-    let error = service
+    let error = expected_error(service
         .link(
             &scope().external_id,
             LinkRunPullRequestRequest {
                 html_url: "https://github.com/acme/widgets/issue/1".to_owned(),
             },
         )
-        .await
-        .unwrap_err();
+        .await)?;
     assert_eq!(error.code.as_deref(), Some("invalid_pull_request_url"));
     assert_eq!(
         error.detail,
         "Pull request link must use https://github.com/owner/repo/pull/123."
     );
+    Ok(())
 }
 
-#[tokio::test]
-async fn repeated_merge_after_success_returns_success_without_a_second_github_merge() {
-    let github = FakeGithub {
-        merge: Some(Ok(())),
-        ..FakeGithub::default()
-    };
-    let merge_calls = github.merge_calls.clone();
-    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
-    service
-        .link(
-            &scope().external_id,
-            LinkRunPullRequestRequest {
-                html_url: link().html_url(),
-            },
-        )
-        .await
-        .unwrap();
-    for _ in 0..2 {
-        let merged = service
-            .merge(
-                &scope().external_id,
-                MergeRunPullRequestRequest {
-                    method: MergeMethod::Squash,
-                    expected_head_sha: None,
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(merged.number, 123);
-        assert_eq!(merged.method, MergeMethod::Squash);
-    }
-    assert_eq!(
-        merge_calls.lock().unwrap().as_slice(),
-        &["squash".to_owned()]
-    );
-    let intent = service
-        .store
-        .read_merge(&service.runs.scope.as_ref().unwrap())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(intent.status, MergeStatus::Merged);
-}
-
-#[tokio::test]
-async fn merge_recovers_when_the_answer_was_lost_but_github_merged() {
-    let github = FakeGithub {
-        pull_request_sequence: Arc::new(Mutex::new(vec![
-            Err(GithubError::Http("lookup failed".to_owned())),
-            Ok(merged_details()),
-        ])),
-        merge: Some(Err(GithubError::Http("connection reset".to_owned()))),
-        ..FakeGithub::default()
-    };
-    let merge_calls = github.merge_calls.clone();
-    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
-    service
-        .link(
-            &scope().external_id,
-            LinkRunPullRequestRequest {
-                html_url: link().html_url(),
-            },
-        )
-        .await
-        .unwrap();
-    let merged = service
-        .merge(
-            &scope().external_id,
-            MergeRunPullRequestRequest {
-                method: MergeMethod::Merge,
-                expected_head_sha: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(merged.number, 123);
-    assert_eq!(merge_calls.lock().unwrap().len(), 1);
-    let run = service.runs.scope.as_ref().unwrap();
-    assert_eq!(
-        service.store.read_merge(run).await.unwrap().unwrap().status,
-        MergeStatus::Merged
-    );
-    let replay = service
-        .merge(
-            &scope().external_id,
-            MergeRunPullRequestRequest {
-                method: MergeMethod::Merge,
-                expected_head_sha: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(replay.number, 123);
-    assert_eq!(merge_calls.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn failed_merge_keeps_the_error_and_a_later_retry_can_succeed() {
-    let github = FakeGithub {
-        merge: Some(Err(GithubError::Http("still failing".to_owned()))),
-        ..FakeGithub::default()
-    };
-    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
-    service
-        .link(
-            &scope().external_id,
-            LinkRunPullRequestRequest {
-                html_url: link().html_url(),
-            },
-        )
-        .await
-        .unwrap();
-    let error = service
-        .merge(
-            &scope().external_id,
-            MergeRunPullRequestRequest {
-                method: MergeMethod::Rebase,
-                expected_head_sha: None,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.status, ApiErrorKind::BadGateway);
-    let run = service.runs.scope.as_ref().unwrap();
-    let failed = service.store.read_merge(run).await.unwrap().unwrap();
-    assert_eq!(failed.status, MergeStatus::Failed);
-    assert!(failed.error.as_deref().unwrap().contains("still failing"));
-}
-
-#[tokio::test]
-async fn create_returns_pending_without_calling_github() {
-    let github = FakeGithub::default();
-    let find_calls = github.find_calls.clone();
-    let create_calls = github.create_calls.clone();
-    let service = new_service(FakeRuns::ready(scope()), Some(github)).await;
-    let (status, creation) = service
-        .create(
-            &scope().external_id,
-            CreateRunPullRequestRequest {
-                force: false,
-                model: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(status, 202);
-    assert_eq!(creation.status, PullRequestCreationStatus::Pending);
-    assert_eq!(*find_calls.lock().unwrap(), 0);
-    assert_eq!(*create_calls.lock().unwrap(), 0);
-}
+include!("pull_requests-merge-tests.rs");

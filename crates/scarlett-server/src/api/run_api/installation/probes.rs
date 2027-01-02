@@ -9,6 +9,7 @@ use super::model;
 use super::store::Upstreams;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_PROBE_BODY_BYTES: usize = 2 * 1024 * 1024;
 const DAYTONA_REQUIRED: [&str; 2] = ["write:snapshots", "write:sandboxes"];
 
 #[derive(Clone, Copy)]
@@ -146,13 +147,13 @@ fn endpoint(base: &str, path: &str) -> Result<Url, String> {
 
 async fn read_limited(response: Response) -> Result<(StatusCode, String), String> {
     let status = response.status();
-    let bytes = tokio::time::timeout(TIMEOUT, response.bytes())
-        .await
-        .map_err(|_| "Upstream response body timed out".to_owned())?
-        .map_err(|error| error.to_string())?;
-    if bytes.len() > 2 * 1024 * 1024 {
-        return Err("The upstream response is larger than 2 MB".to_owned());
-    }
+    use scarlett_runtime::turn::rig_http::{BoundedError, read_bounded};
+
+    let bytes = read_bounded(response, MAX_PROBE_BODY_BYTES, TIMEOUT).await.map_err(|error| match error {
+        BoundedError::Timeout(_) => "Upstream response body timed out".to_owned(),
+        BoundedError::Oversize { .. } => "The upstream response is larger than 2 MB".to_owned(),
+        other => other.to_string(),
+    })?;
     Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
 }
 
@@ -254,7 +255,7 @@ pub(super) async fn probe_github_token(
     Ok(user.login)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct AppConversion {
     pub id: i64,
     pub slug: String,
@@ -262,6 +263,28 @@ pub(super) struct AppConversion {
     pub client_secret: String,
     pub webhook_secret: Option<String>,
     pub pem: String,
+}
+
+impl std::fmt::Debug for AppConversion {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("AppConversion")
+            .field("id", &self.id)
+            .field("slug", &self.slug)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn app_conversion_debug_omits_every_secret() {
+    let app: AppConversion = serde_json::from_value(json!({
+        "id": 24, "slug": "fixture-app", "client_id": "private-id-fixture",
+        "client_secret": "private-client-fixture", "webhook_secret": "private-hook-fixture",
+        "pem": "private-pem-fixture"
+    })).expect("manifest conversion response");
+    let debug = format!("{app:?} {app:#?}");
+    assert!(debug.contains("fixture-app"));
+    assert!(!debug.contains("private-"));
 }
 
 pub(super) async fn exchange_app_code(

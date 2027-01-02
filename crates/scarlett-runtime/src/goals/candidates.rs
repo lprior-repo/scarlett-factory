@@ -16,6 +16,12 @@ CROSS JOIN LATERAL (
       AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id
     WHERE b.org_id = $1 AND b.factory_project_id = $2
       AND b.metadata->>'objectiveId' = $3
+      AND b.metadata->>'keyResultId' = ANY($6::text[])
+      AND jsonb_typeof(b.metadata->'hypothesis') = 'string'
+      AND b.metadata->>'hypothesis' ~ '[^[:space:]]'
+      AND octet_length(b.metadata->>'hypothesis') <= 1024
+      AND jsonb_typeof(b.metadata->'expectedDelta') = 'number'
+      AND b.metadata->'expectedDelta' <> '0'::jsonb
       AND b.metadata->>'flowItem' = kinds.kind AND b.metadata->>'planType' = plans.plan
       AND b.created_at <= $4
       AND EXISTS (
@@ -55,12 +61,16 @@ pub(super) async fn candidate_plan(
         plan.reserved_improvement = reserved;
         return Ok(plan);
     }
+    let keys: Vec<&str> = objective.key_results.iter()
+        .filter(|key| key.metric != scarlett_core::goals::Metric::HumanJudgment)
+        .map(|key| key.id.as_str()).collect();
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(CANDIDATES_SQL)
         .bind(org_id)
         .bind(project_id)
         .bind(&objective.id)
         .bind(now)
         .bind(i64::from(capacity))
+        .bind(keys)
         .fetch_all(pool)
         .await?;
     let candidates = rows.into_iter().filter_map(|(card_id, title, kind, plan)| {

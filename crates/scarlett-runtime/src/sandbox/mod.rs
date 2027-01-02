@@ -2,6 +2,7 @@ pub mod bwrap;
 pub mod compiler_image;
 pub mod limits;
 pub mod paths;
+pub mod rust_gate;
 pub mod supervisor;
 pub(crate) mod vendor;
 pub(crate) mod vendor_fetch;
@@ -68,9 +69,14 @@ pub enum Probe {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobRequest {
+    RustGate { package: String, check: rust_gate::RustCheck },
     CargoTest {
         package: String,
         filter: Option<String>,
+    },
+    CargoIntegrationTest {
+        package: String,
+        target: String,
     },
     ExactCargoTest {
         package: String,
@@ -84,6 +90,10 @@ pub enum JobRequest {
         package: String,
     },
     CargoFmt,
+    MoonCi { executable: PathBuf, base: String },
+    CargoClippy {
+        package: String,
+    },
     Probe(Probe),
 }
 

@@ -133,16 +133,20 @@ impl World {
     }
 
     pub async fn start_bare() -> anyhow::Result<Self> {
-        Self::start_options(false).await
+        Self::start_configured(Vec::new()).await
+    }
+
+    pub async fn start_configured(extra_env: Vec<(String, String)>) -> anyhow::Result<Self> {
+        Self::start_options(false, extra_env).await
     }
 
     pub async fn start_with_fleet() -> anyhow::Result<Self> {
-        let mut world = Self::start_options(true).await?;
+        let mut world = Self::start_options(true, Vec::new()).await?;
         world.project = world.seed_project("E2E Alpha").await?;
         Ok(world)
     }
 
-    async fn start_options(fleet: bool) -> anyhow::Result<Self> {
+    async fn start_options(fleet: bool, extra_env: Vec<(String, String)>) -> anyhow::Result<Self> {
         let shots = std::env::var_os("SCARLETT_E2E_SHOTS")
             .map(PathBuf::from)
             .context("set SCARLETT_E2E_SHOTS to a directory outside /tmp for the screenshots")?;
@@ -203,6 +207,7 @@ impl World {
             port: None,
         };
         options.extra_env.extend(fleet_env);
+        options.extra_env.extend(extra_env);
         let ui = Support::with_server_options((1280, 900), options).await?;
         ui.cdp(
             "Page.addScriptToEvaluateOnNewDocument",

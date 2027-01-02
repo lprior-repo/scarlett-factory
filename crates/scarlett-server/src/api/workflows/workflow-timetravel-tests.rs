@@ -25,7 +25,7 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'local', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(PROJECT)
     .execute(&pool)

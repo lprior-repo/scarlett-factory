@@ -92,6 +92,17 @@ pub(super) enum WorkItemReadError {
     Js(#[from] JsFault),
     #[error("native_route_unavailable")]
     Unavailable,
+    #[error("could not load en-US collation data: {0}")]
+    Collation(String),
+}
+
+impl From<filter_options::SnapshotError> for WorkItemReadError {
+    fn from(error: filter_options::SnapshotError) -> Self {
+        match error {
+            filter_options::SnapshotError::Js(error) => Self::Js(error),
+            filter_options::SnapshotError::Collation(error) => Self::Collation(error),
+        }
+    }
 }
 
 enum Filter<'a> {

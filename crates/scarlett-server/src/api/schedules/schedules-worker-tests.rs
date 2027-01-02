@@ -16,7 +16,7 @@ async fn fixture() -> Result<(ReplayDb, PgPool), Box<dyn Error>> {
     super::super::ensure_schedule_storage(&pool).await?;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'local', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(super::super::tests::PROJECT)
     .execute(&pool)

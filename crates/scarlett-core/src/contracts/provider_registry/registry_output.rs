@@ -67,7 +67,7 @@ mod tests {
     }
 
     #[test]
-    fn types_content_matches_original_generator_bytes() {
+    fn types_content_matches_recorded_bytes() {
         let models = vec![
             (
                 "openai".to_owned(),

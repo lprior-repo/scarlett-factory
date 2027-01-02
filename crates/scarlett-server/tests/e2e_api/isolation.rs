@@ -398,7 +398,7 @@ async fn suspended_run(
     stack: &Stack,
     who: &Caller,
     agent: &str,
-) -> anyhow::Result<(String, String)> {
+) -> anyhow::Result<(String, String, Value)> {
     let body = json!({"id":agent,"name":agent,"instructions":"Use the tool.","model":{"provider":PROVIDER,"name":"scripted"},"autoPublish":true,
         "tools":{"list-available-workflows":{"description":"Lists workflows","requireApproval":true}}});
     let saved = stack.post(who, "/api/stored/agents", &body).await?;
@@ -418,22 +418,11 @@ async fn suspended_run(
     let waiting = stack
         .get(who, &format!("/api/agents/{agent}/suspended-runs"))
         .await?;
-    let pick = |key: &str| {
-        waiting
-            .text
-            .split(&format!("\"{key}\":\""))
-            .nth(1)
-            .and_then(|rest| rest.split('"').next())
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let (run, call) = (pick("runId"), pick("toolCallId"));
-    anyhow::ensure!(
-        !run.is_empty() && !call.is_empty(),
-        "no suspended run: {}",
-        waiting.text
-    );
-    Ok((run, call))
+    let run = waiting.json.pointer("/runs/0/runId").and_then(Value::as_str).ok_or_else(|| anyhow::anyhow!("missing run: {}", waiting.text))?;
+    let call = &waiting.json["runs"][0]["toolCalls"][0];
+    let id = call["toolCallId"].as_str().ok_or_else(|| anyhow::anyhow!("missing call: {}", waiting.text))?;
+    anyhow::ensure!(call["approvalBinding"].is_object(), "missing binding: {}", waiting.text);
+    Ok((run.to_owned(), id.to_owned(), call["approvalBinding"].clone()))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -445,9 +434,9 @@ async fn another_project_cannot_abort_approve_or_resume_a_foreign_run() -> anyho
     let owner = Caller::token(&stack.token(&[a, b]).await?, a);
     let other = Caller::token(&stack.token(&[a, b]).await?, b);
     register_provider(&stack, &Caller::local()).await?;
-    let (run, call) = suspended_run(&stack, &owner, "iso-runner").await?;
+    let (run, call, binding) = suspended_run(&stack, &owner, "iso-runner").await?;
     let mut failures = Vec::new();
-    let approval = json!({"runId":run,"toolCallId":call});
+    let approval = json!({"runId":run,"toolCallId":call,"approvalBinding":binding});
     let listed = stack
         .get(&other, "/api/agents/iso-runner/suspended-runs")
         .await?;

@@ -360,6 +360,7 @@ pub(crate) mod run_artifacts;
 pub(crate) mod sandbox_operations;
 pub(crate) mod pull_requests;
 pub(crate) mod board_requests;
+pub(crate) mod board_outcomes;
 pub(crate) mod session_operations;
 pub(crate) mod automations;
 pub(crate) mod configuration_operations;

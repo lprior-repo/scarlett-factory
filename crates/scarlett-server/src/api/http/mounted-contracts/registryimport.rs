@@ -3,7 +3,10 @@ use crate::units::workspaces::SkillsRegistry;
 use axum::response::{IntoResponse, Response};
 
 const EDITOR: &str = "/api/editor/builder/registries/skills-sh";
-const WORKSPACE: &str = "/api/workspaces/workspace-fixture/skills-sh";
+async fn registry_read(router: &Router, path: &str, project: &str) -> TestResult<(StatusCode, Value)> {
+    let (status, _, bytes) = raw_project(router, Method::GET, path, Some(project), None).await?;
+    Ok((status, serde_json::from_slice(&bytes)?))
+}
 
 async fn skills_api(uri: axum::http::Uri) -> Response {
     let path = uri.to_string();
@@ -65,7 +68,7 @@ async fn enabled_registry_downloads_previews_and_imports_one_complete_draft() ->
     let server = tokio::spawn(async move { axum::serve(listener, service).await });
     let router = router_for(&fx)
         .await?
-        .layer(axum::Extension(SkillsRegistry(api)));
+        .layer(axum::Extension(SkillsRegistry(api.clone())));
 
     let (_, infrastructure) = send(
         &router,
@@ -79,12 +82,27 @@ async fn enabled_registry_downloads_previews_and_imports_one_complete_draft() ->
         send(&router, Method::GET, "/api/editor/builder/registries", None).await?;
     assert_eq!(registries["registries"][0]["enabled"], true);
 
-    for root in [EDITOR, WORKSPACE] {
-        let (status, search) = send(
-            &router,
-            Method::GET,
-            &format!("{root}/search?q=code%20%26%20review&limit=3"),
-            None,
+    let targets = [(&router, EDITOR, V1_PROJECT)];
+    #[cfg(target_os = "linux")]
+    let workspace = crate::units::workspaces::mounted_tests::Fixture::new().await?;
+    #[cfg(target_os = "linux")]
+    let (workspace_router, workspace_root) = {
+        use crate::units::workspaces::mounted_tests::KEY;
+        workspace.publish().await?;
+        (
+            workspace.router.clone().layer(axum::Extension(SkillsRegistry(api))),
+            format!("/api/workspaces/{KEY}/skills-sh"),
+        )
+    };
+    #[cfg(target_os = "linux")]
+    let targets = targets.into_iter().chain([(
+        &workspace_router,
+        workspace_root.as_str(),
+        crate::units::workspaces::mounted_tests::PROJECT,
+    )]);
+    for (router, root, project) in targets {
+        let (status, search) = registry_read(
+            router, &format!("{root}/search?q=code%20%26%20review&limit=3"), project,
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "{search}");
@@ -96,11 +114,8 @@ async fn enabled_registry_downloads_previews_and_imports_one_complete_draft() ->
             json!([{"id":"audit","name":"audit","installs":32,"topSource":"demo/reviews"}])
         );
 
-        let (status, popular) = send(
-            &router,
-            Method::GET,
-            &format!("{root}/popular?limit=3&offset=6"),
-            None,
+        let (status, popular) = registry_read(
+            router, &format!("{root}/popular?limit=3&offset=6"), project,
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "{popular}");
@@ -113,22 +128,16 @@ async fn enabled_registry_downloads_previews_and_imports_one_complete_draft() ->
             ("audit", "Check generated output."),
             ("skills%2Fpdf", "Extract text."),
         ] {
-            let (status, preview) = send(
-                &router,
-                Method::GET,
-                &format!("{root}/preview?owner=demo&repo=reviews&path={path}"),
-                None,
+            let (status, preview) = registry_read(
+                router, &format!("{root}/preview?owner=demo&repo=reviews&path={path}"), project,
             )
             .await?;
             assert_eq!(status, StatusCode::OK, "{preview}");
             assert_eq!(preview, json!({"content":expected}));
         }
 
-        let (status, missing) = send(
-            &router,
-            Method::GET,
-            &format!("{root}/preview?owner=demo&repo=reviews&path=missing"),
-            None,
+        let (status, missing) = registry_read(
+            router, &format!("{root}/preview?owner=demo&repo=reviews&path=missing"), project,
         )
         .await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
@@ -137,11 +146,8 @@ async fn enabled_registry_downloads_previews_and_imports_one_complete_draft() ->
             json!({"error":"Could not find skill \"missing\" for demo/reviews"})
         );
 
-        let (status, blank) = send(
-            &router,
-            Method::GET,
-            &format!("{root}/preview?owner=demo&repo=reviews&path=blank"),
-            None,
+        let (status, blank) = registry_read(
+            router, &format!("{root}/preview?owner=demo&repo=reviews&path=blank"), project,
         )
         .await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
@@ -150,11 +156,8 @@ async fn enabled_registry_downloads_previews_and_imports_one_complete_draft() ->
             json!({"error":"No content available for skill \"blank\""})
         );
 
-        let (status, unavailable) = send(
-            &router,
-            Method::GET,
-            &format!("{root}/preview?owner=demo&repo=unavailable&path=audit"),
-            None,
+        let (status, unavailable) = registry_read(
+            router, &format!("{root}/preview?owner=demo&repo=unavailable&path=audit"), project,
         )
         .await?;
         assert_eq!(status, StatusCode::BAD_GATEWAY);

@@ -56,6 +56,29 @@ async fn response(State(state): State<FixtureState>, request: axum::extract::Req
     }
 }
 
+async fn assert_transcription(request: &Captured, language: Option<&str>) -> TestResult {
+    assert_eq!(request.path, "/v1/audio/transcriptions");
+    let boundary = multer::parse_boundary(request.content_type.as_deref().ok_or("missing multipart content type")?)?;
+    let stream = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::copy_from_slice(&request.body))]);
+    let mut multipart = multer::Multipart::new(stream, boundary);
+    let (mut model, mut file, mut declared_language) = (None, None, None);
+    while let Some(field) = multipart.next_field().await? {
+        match field.name() {
+            Some("model") => model = Some(field.text().await?),
+            Some("file") => {
+                assert_eq!(field.file_name(), Some("audio.wav"));
+                file = Some(field.bytes().await?);
+            }
+            Some("language") => declared_language = Some(field.text().await?),
+            _ => {}
+        }
+    }
+    assert_eq!(model.as_deref(), Some("gpt-4o-mini-transcribe"));
+    assert_eq!(file.as_deref(), Some(AUDIO));
+    assert_eq!(declared_language.as_deref(), language);
+    Ok(())
+}
+
 async fn server() -> TestResult<(
     String,
     Arc<Mutex<Vec<Captured>>>,
@@ -80,7 +103,7 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         let (base, seen, server) = server().await?;
         run_with_provider(&base, "not-the-stored-credential").await?;
         server.abort();
-        let requests = seen.lock().map_err(|e| e.to_string())?;
+        let requests = std::mem::take(&mut *seen.lock().map_err(|e| e.to_string())?);
         assert_eq!(requests.len(), 5);
         for (index, request) in requests.iter().enumerate() {
             let credential = if index < 4 {
@@ -98,40 +121,9 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
             assert_eq!(payload["model"], "tts-1");
             assert_eq!(payload["voice"], *expected);
             assert_eq!(payload["speed"], 1.2);
-            let r = &requests[n * 2 + 1];
-            assert_eq!(r.path, "/v1/audio/transcriptions");
-            assert!(
-                r.content_type
-                    .as_deref()
-                    .is_some_and(|v| v.starts_with("multipart/form-data; boundary="))
-            );
-            let wire = String::from_utf8_lossy(&r.body);
-            assert!(
-                wire.contains("gpt-4o-mini-transcribe")
-                    && wire.contains("audio.wav")
-                    && wire.contains("name=\"language\"\r\n\r\nen")
-            );
-            assert!(r.body.windows(AUDIO.len()).any(|chunk| chunk == AUDIO));
+            assert_transcription(&requests[n * 2 + 1], Some("en")).await?;
         }
-        assert_eq!(requests[4].path, "/v1/audio/transcriptions");
-        assert!(
-            requests[4]
-                .content_type
-                .as_deref()
-                .is_some_and(|value| value.starts_with("multipart/form-data; boundary=")),
-            "direct upload should be multipart"
-        );
-        let wire = String::from_utf8_lossy(&requests[4].body);
-        assert!(
-            wire.contains("gpt-4o-mini-transcribe") && wire.contains("audio.wav"),
-            "direct upload must retain the selected model and filename: {wire}"
-        );
-        assert!(
-            requests[4]
-                .body
-                .windows(AUDIO.len())
-                .any(|chunk| chunk == AUDIO)
-        );
+        assert_transcription(&requests[4], None).await?;
         return Ok(());
     }
     let fx = fixture().await?;

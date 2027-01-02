@@ -34,7 +34,7 @@ pub(crate) const MAX_BODY_BYTES: usize = super::once::MAX_ONCE_BODY_BYTES;
 
 /// Typed outcome of one bounded RigHttp exchange.
 #[derive(Debug)]
-pub(crate) enum BoundedError {
+pub enum BoundedError {
     /// Known pre-I/O failure: nothing left the process.
     Build(String),
     /// Ambiguous post-I/O transport failure reported by reqwest.
@@ -91,7 +91,7 @@ pub(crate) fn classify(error: &reqwest::Error, stage: &'static str) -> BoundedEr
 
 /// Bounded buffered read: declared-length fast fail, capacity reservation,
 /// chunk fold under one overall deadline. Any status is bounded alike.
-pub(crate) async fn read_bounded(
+pub async fn read_bounded(
     response: reqwest::Response,
     limit_bytes: usize,
     body_timeout: Duration,

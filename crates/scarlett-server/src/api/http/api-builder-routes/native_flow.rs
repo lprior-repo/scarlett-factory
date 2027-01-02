@@ -13,7 +13,7 @@ mod pause;
 pub(super) use pause::{pause, resume};
 #[path = "native_flow/replay.rs"]
 mod replay;
-pub(super) use replay::replay;
+pub(super) use replay::{compare, replay};
 #[path = "native_flow/start.rs"]
 mod start;
 

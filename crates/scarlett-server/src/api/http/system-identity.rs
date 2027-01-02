@@ -324,7 +324,8 @@ mod tests {
             for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
                 let other = request(method.clone(), path, "localhost", origin)?;
                 let response = app.clone().oneshot(other).await?;
-                assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+                assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
+                assert_eq!(response.headers()[axum::http::header::ALLOW], "GET,HEAD");
             }
         }
         Ok(())

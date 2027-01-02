@@ -369,33 +369,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn workflow_run_deep_link_round_trips_slash_and_literal_percent_in_each_id() {
+    fn workflow_run_deep_link_round_trips_slash_and_literal_percent_in_each_id() -> Result<(), Box<dyn std::error::Error>> {
         let target = Route::WorkflowRun {
-            workflow_id: "team/workflow".parse().unwrap(),
-            run_id: "batch/build%2F?#".parse().unwrap(),
+            workflow_id: "team/workflow".parse()?,
+            run_id: WorkflowSegment::try_from("batch/build%2F?#".to_owned())?,
         };
         let direct = "/workflows/team%252Fworkflow/runs/batch%252Fbuild%25252F%253F%2523";
         assert_eq!(target.to_string(), direct);
-        assert_eq!(direct.parse::<Route>().unwrap(), target);
+        assert_eq!(direct.parse::<Route>().map_err(|error| format!("{error:?}"))?, target);
         assert!(matches!(
             "/workflows/team/workflow/runs/batch/build"
-                .parse::<Route>()
-                .unwrap(),
+                .parse::<Route>().map_err(|error| format!("{error:?}"))?,
             Route::NotFound { .. }
         ));
+        Ok(())
     }
 
     #[test]
-    fn workflow_run_links_keep_a_shared_run_id_scoped_to_its_workflow() {
+    fn workflow_run_links_keep_a_shared_run_id_scoped_to_its_workflow() -> Result<(), Box<dyn std::error::Error>> {
         for workflow in ["code-agent-input-processor", "code-agent-output-processor"] {
             let direct = format!("/workflows/{workflow}/runs/shared%252Frun");
-            let route: Route = direct.parse().unwrap();
+            let route: Route = direct.parse::<Route>().map_err(|error| format!("{error:?}"))?;
             let Route::WorkflowRun {
                 workflow_id,
                 run_id,
             } = route
             else {
-                panic!("expected run details route")
+                return Err(format!("expected run details route, got {route:?}").into());
             };
             assert_eq!(workflow_id.as_str(), workflow);
             assert_eq!(run_id.as_str(), "shared/run");
@@ -404,29 +404,31 @@ mod tests {
                 format!("/factories/project/workflows/{workflow}/runs?page=2")
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn factory_workflow_links_keep_the_project_scope() {
+    fn factory_workflow_links_keep_the_project_scope() -> Result<(), Box<dyn std::error::Error>> {
         let project = Some("factory-one".to_owned());
-        let workflow: WorkflowSegment = "team/workflow".parse().unwrap();
-        let run: WorkflowSegment = "batch/build".parse().unwrap();
+        let workflow: WorkflowSegment = "team/workflow".parse()?;
+        let run: WorkflowSegment = "batch/build".parse()?;
         assert_eq!(
             definition_route(&project, workflow.clone()).to_string(),
-            "/factories/factory-one/workflows/team%2Fworkflow"
+            "/factories/factory-one/workflows/team%252Fworkflow"
         );
         assert_eq!(
             runs_route("factory-one", workflow.clone(), 3).to_string(),
-            "/factories/factory-one/workflows/team%2Fworkflow/runs?page=3"
+            "/factories/factory-one/workflows/team%252Fworkflow/runs?page=3"
         );
         let target = Route::FactoryWorkflowRun {
             project_id: "factory-one".to_owned(),
             workflow_id: workflow,
             run_id: run,
         };
-        let direct = "/factories/factory-one/workflows/team%2Fworkflow/runs/batch%2Fbuild";
+        let direct = "/factories/factory-one/workflows/team%252Fworkflow/runs/batch%252Fbuild";
         assert_eq!(target.to_string(), direct);
-        assert_eq!(direct.parse::<Route>().unwrap(), target);
+        assert_eq!(direct.parse::<Route>().map_err(|error| format!("{error:?}"))?, target);
+        Ok(())
     }
 
     #[test]

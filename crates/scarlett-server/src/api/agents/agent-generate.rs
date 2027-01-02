@@ -120,7 +120,7 @@ mod skill_context;
 #[path = "agent-generate/stored.rs"]
 mod stored;
 #[path = "agent-generate/stream.rs"]
-mod stream;
+pub(super) mod stream;
 #[path = "agent-generate/stream_pacing.rs"]
 mod stream_pacing;
 #[path = "agent-generate/stream_batch.rs"]
@@ -188,7 +188,13 @@ const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
 
 fn request_run_id(input: &Value) -> Result<String, String> {
     match input.get("runId") {
-        Some(Value::String(run_id)) => Ok(run_id.clone()),
+        Some(Value::String(run_id)) => {
+            if scarlett_runtime::turn::funded_http::valid_run_id(run_id) {
+                Ok(run_id.clone())
+            } else {
+                Err("runId must contain 1 to 256 bytes, non-whitespace and no control characters".to_owned())
+            }
+        }
         Some(other) => Err(format!(
             "Invalid input: expected string, received {}",
             received_type(other)
@@ -614,6 +620,17 @@ fn provider_transport_error(
     error: &scarlett_runtime::turn::FactoryError,
     headers: &axum::http::HeaderMap,
 ) -> Response {
+    if let Some(approval) = error.agent_goal_approval() {
+        return native_json(
+            StatusCode::PAYMENT_REQUIRED,
+            json!({"error":"Goal budget needs owner approval", "code":"cost_approval_required",
+                   "callId":approval.call_id,"approvalId":approval.approval_id}),
+            headers,
+        );
+    }
+    if error.answered_status() == Some(409) {
+        return native_json(StatusCode::CONFLICT, json!({"error": error.to_string()}), headers);
+    }
     tracing::warn!(%error, "native model provider request failed");
     native_json(
         StatusCode::BAD_GATEWAY,
@@ -639,20 +656,34 @@ async fn tool_run_result(
     knowledge: &KnowledgeExecutionContext,
     headers: &HeaderMap,
     run_id: &str,
+    follow_ups: Option<&super::agent_subscribe::ThreadRunGuard>,
+    mut delivered: Vec<super::agent_subscribe::FollowUp>,
 ) -> Result<Value, Response> {
-    let (mut steps, continuation_error) = match responses_tool_loop::run_classified(
-        |request| async move {
-            let reply = http.send_raw(&request).await?;
-            if !(200..300).contains(&reply.status) {
-                return Err(scarlett_runtime::turn::FactoryError::new(format!(
-                    "provider answered {} during a tool step",
-                    reply.status
-                )));
+    let (current_steps, continuation_error) = match responses_tool_loop::run_classified(
+        |mut request| {
+            let pending = follow_ups.map_or_else(Vec::new, |guard| guard.take_follow_ups());
+            let extension = if pending.is_empty() {
+                Ok(())
+            } else {
+                let result = follow_up::extend(&mut request, AgentProvider::Native(WireKind::OpenAi), "", &pending);
+                delivered.extend(pending);
+                result
+            };
+            async move {
+                extension.map_err(|()| scarlett_runtime::turn::FactoryError::new("Could not append pending follow-ups"))?;
+                http.advance_funded_call()?;
+                let reply = http.send_raw(&request).await?;
+                if !(200..300).contains(&reply.status) {
+                    return Err(scarlett_runtime::turn::FactoryError::new(format!(
+                        "provider answered {} during a tool step",
+                        reply.status
+                    )));
+                }
+                let body = serde_json::from_slice(&reply.body).map_err(|_| {
+                    scarlett_runtime::turn::FactoryError::new("Invalid response from model provider")
+                })?;
+                Ok((request, (body, completion::provider_headers(&reply.headers))))
             }
-            let body = serde_json::from_slice(&reply.body).map_err(|_| {
-                scarlett_runtime::turn::FactoryError::new("Invalid response from model provider")
-            })?;
-            Ok((body, completion::provider_headers(&reply.headers)))
         },
         wire,
         (first, completion::provider_headers(response_headers)),
@@ -661,6 +692,7 @@ async fn tool_run_result(
             builder,
             approval,
             task_tools: code_agent_generate,
+            lease: memory.as_ref().and_then(|(_, run)| run.tool_lease()),
             task_thread: memory.as_ref().and_then(|(_, run)| run.task_thread()),
             task_scope: memory.as_ref().map(|(_, run)| run.task_tenant()),
             task_read_only: memory.as_ref().is_some_and(|(_, run)| run.read_only()),
@@ -670,25 +702,38 @@ async fn tool_run_result(
     )
     .await
     {
-        Ok(steps) => (steps, None),
+        Ok(steps) => (Some(steps), Ok(())),
         Err(responses_tool_loop::Error::Continuation { error, completed }) => {
-            (*completed, Some(provider_transport_error(&error, headers)))
+            (Some(*completed), Err(provider_transport_error(&error, headers)))
         }
-        // A later tool could not be run; the earlier ones did, so keep them.
-        Err(responses_tool_loop::Error::Resolve {
-            completed: Some(completed),
-            ..
-        }) => (*completed, Some(unavailable(headers))),
-        Err(responses_tool_loop::Error::Suspended { step, round }) => {
+        Err(responses_tool_loop::Error::Resolve { completed, .. }) => {
+            (completed.map(|steps| *steps), Err(unavailable(headers)))
+        }
+        Err(responses_tool_loop::Error::Suspended { step, round, completed }) => {
             return approval
                 .ok_or_else(|| unavailable(headers))?
-                .suspend_generate(*step, round, headers)
+                .suspend_generate(*step, round, completed, headers, http.funded_round(), delivered)
                 .await;
         }
-        Err(responses_tool_loop::Error::Resolve { .. }) => return Err(unavailable(headers)),
         Err(responses_tool_loop::Error::Step(error)) => {
-            return Err(provider_transport_error(&error, headers));
+            (None, Err(provider_transport_error(&error, headers)))
         }
+    };
+    let mut memory = memory;
+    if let Some((_, run)) = memory.as_mut() && !delivered.is_empty() {
+        run.append_follow_ups("", delivered);
+    }
+    let mut steps = match current_steps {
+        Some(mut steps) => {
+            if let Some(gate) = approval {
+                gate.project_steps(&mut steps);
+            }
+            steps
+        }
+        None => match approval.and_then(approval::Gate::prior_steps) {
+            Some(steps) => steps,
+            None => return Err(continuation_error.err().unwrap_or_else(|| unavailable(headers))),
+        },
     };
     for step in steps.rest_mut() {
         js_numbers(&mut step.response);
@@ -722,7 +767,7 @@ async fn tool_run_result(
         Some((pool, run)) => run.complete_tools(pool, user_at, &ctx, body, headers).await,
         None => Ok(body),
     };
-    if let Some(failure) = continuation_error {
+    if let Err(failure) = continuation_error {
         if result.is_err() {
             tracing::error!("Could not save tool history after a tool loop failed partway");
         } else if let Some(gate) = approval
@@ -747,7 +792,8 @@ fn parse_path(path: &str) -> Option<(&str, &str)> {
     if agent_id.contains('/') {
         return None;
     }
-    (!action.contains('/') || action == "stream/ui").then_some((agent_id, action))
+    (!action.contains('/') || matches!(action, "stream/ui" | "network/approval"))
+        .then_some((agent_id, action))
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {

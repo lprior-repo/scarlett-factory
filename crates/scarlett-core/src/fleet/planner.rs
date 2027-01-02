@@ -60,6 +60,14 @@ impl FleetPlan {
             snapshot.repo_cursor.as_ref(),
             snapshot.role_cursor.as_ref(),
         );
+        if let Some(newest) = ordered.iter().map(|item| item.created_at.as_millis()).max()
+            && newest >= 30_000
+        {
+            ordered.sort_by_key(|item| {
+                let age = newest.saturating_sub(item.created_at.as_millis());
+                (age < 30_000, if age >= 30_000 { item.created_at.as_millis() } else { 0 })
+            });
+        }
         let mut selected = Vec::new();
         let mut decisions = snapshot
             .backlog
@@ -146,6 +154,7 @@ impl Accounting {
             match worker.model_tier {
                 ModelTier::Auto => running_auto_count += 1,
                 ModelTier::SolLow => running_sol_low_count += 1,
+                ModelTier::LocalGpu | ModelTier::Mid | ModelTier::Smart => {}
             }
             if !owners.insert(worker.owner_id.clone()) {
                 return Err(FleetError::DuplicateOwner);

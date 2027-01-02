@@ -1,1 +1,1 @@
-agent-api-playground:/knowledge | pending | knowledge | packages/playground/src/App.tsx:465 | - | - | built, needs test: Assert navigation opens the /knowledge equivalent and renders its data and controls.
+agent-api-playground:/knowledge | pending | knowledge | docs/requirements/source/agent-and-screen-behaviors.txt:25 | Open /knowledge | - | built, needs test: Assert navigation opens the /knowledge equivalent and renders its data and controls.

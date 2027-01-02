@@ -747,26 +747,32 @@ async fn intervention_report_counts_release_and_manual_retry_not_automatic_retry
     let api_scope = scope("demo")?;
     let scope = Scope::new("acme", "demo")?;
     let store = PgControlStore::new(pool.clone());
+    sqlx::query("INSERT INTO flow.budget (project_id, ceiling) VALUES ('demo', 1000) ON CONFLICT (project_id) DO NOTHING").execute(&pool).await?;
     let mut body = request("audit-retry", "Audit retry");
-    body.source = "nodes:\n  check:\n    step: judge\n    config: {prompt: one}\n    budget: {timeout: 5m}\n    retry: {attempts: 2, initial: 1m, max: 2m}\n".to_owned();
+    body.source = "finish: check\nnodes:\n  check:\n    step: model\n    config: {prompt: one}\n    budget: {timeout: 5m}\n    retry: {attempts: 2, initial: 1m, max: 2m}\n".to_owned();
     let source = start(&pool, &api_scope, body).await?;
     must_apply(&store, &scope, source.id, Command::Start { resume: false }).await;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE project_id=$1 AND run_id=$2")
         .bind("demo").bind(source.id).fetch_one(&pool).await?;
-    let mut driver = Owner::new(pool.clone(), "audit-owner".into(), "test".into(), StandardPolicy::default());
+    let policy = StandardPolicy { model_cost: 50, ..StandardPolicy::default() };
+    let mut driver = Owner::new(pool.clone(), "audit-owner".into(), "test".into(), policy);
     assert!(driver.claim(shard).await?);
     for _ in 0..8 { driver.tick().await?; }
-    let first = store::steps::claim(&pool, "judge", "test", "audit-worker", 30_000).await?
+    let first = store::steps::claim(&pool, "model", "test", "audit-worker", 30_000).await?
         .ok_or("first attempt not queued")?;
-    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp() WHERE run_id=$1 AND kind='timeout'")
-        .bind(source.id).execute(&pool).await?;
+    let failure = scarlett_runtime::flow::steps::failure("model_failed");
+    let receipt = scarlett_runtime::flow::steps::results::finish(first.key, failure)?;
+    assert!(store::steps::complete(&pool, &first, &receipt).await?);
     for _ in 0..8 { driver.tick().await?; }
-    sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp() WHERE run_id=$1 AND kind='retry'")
+    let expired = sqlx::query("UPDATE flow.timer SET due_at=clock_timestamp() WHERE run_id=$1 AND kind='retry'")
         .bind(source.id).execute(&pool).await?;
+    assert_eq!(expired.rows_affected(), 1);
     for _ in 0..8 { driver.tick().await?; }
-    let second = store::steps::claim(&pool, "judge", "test", "audit-worker", 30_000).await?
+    let second = store::steps::claim(&pool, "model", "test", "audit-worker", 30_000).await?
         .ok_or("retry attempt not queued")?;
     assert_eq!(first.key.run_id, source.id);
+    assert_eq!(second.key.run_id, source.id);
+    assert_eq!(second.key.firing, first.key.firing);
     assert_eq!(second.key.attempt, 2);
     assert_eq!(scarlett_runtime::flow::owner::inspect(&pool, "demo", source.id).await?["human_intervention_count"], 1);
     finish(&pool, source.id, "failed").await?;

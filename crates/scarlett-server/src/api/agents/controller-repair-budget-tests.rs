@@ -76,12 +76,18 @@ async fn exercise(root: &Path) -> RoleTestResult {
     ensure_thread(pool, THREAD, PROJECT, "").await?;
     sqlx::raw_sql(&format!(r#"
         UPDATE scarlett_threads SET metadata = metadata - 'factoryProjectRepositoryId' WHERE id='{THREAD}';
+        INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at)
+        VALUES ('{PROJECT}', 'local', 'local', 'Repair fixture', now(), now());
+        INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
+        VALUES ('a1000000-0000-4000-8000-000000000004', 'local', '{PROJECT}', 'Repair fixture', now(), now());
+        INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,revision,created_by,created_at,updated_at,changed_at)
+        VALUES ('a1000000-0000-4000-8000-000000000005','local','{PROJECT}','a1000000-0000-4000-8000-000000000004','work','["execute"]','[]','{{}}','{{}}',1,'local',now(),now(),now());
         INSERT INTO factory_run_bindings (id,org_id,factory_project_id,work_item_id,role,thread_id,resource_id,session_id,branch,status,created_at)
-        VALUES ('{BINDING}','local','{PROJECT}','fixture','work','{THREAD}','{PROJECT}','fixture-session','work','active',now());
+        VALUES ('{BINDING}','local','{PROJECT}','a1000000-0000-4000-8000-000000000005','work','{THREAD}','{PROJECT}','fixture-session','work','active',now());
         INSERT INTO factory_pending_starts (id,org_id,factory_project_id,binding_id,kickoff_key,message,status,attempts,claim_generation,available_at,lease_owner,lease_expires_at,created_at,updated_at)
         VALUES ('{PENDING}','local','{PROJECT}','{BINDING}','fixture','fixture','leased',1,1,now(),'{OWNER}','infinity',now(),now());
         INSERT INTO factory_open_runs (kickoff_id,binding_id,role,started_by,org_id,factory_project_id,work_item_id,session_id,thread_id,branch,owner_id,created_at)
-        VALUES ('{RUN}','{BINDING}','work','local','local','{PROJECT}','fixture','fixture-session','{THREAD}','work','{OWNER}',now());
+        VALUES ('{RUN}','{BINDING}','work','local','local','{PROJECT}','a1000000-0000-4000-8000-000000000005','fixture-session','{THREAD}','work','{OWNER}',now());
     "#)).execute(pool).await?;
     let binding = RunBinding { id:BINDING.into(), session_id:"fixture-session".into(), thread_id:THREAD.into(), resource_id:PROJECT.into() };
     let lease = PublicationLease { task_id:PENDING.into(), generation:1, worker_id:OWNER.into(), worker_principal:"factory:local".into(), pool:pool.clone() };
@@ -92,7 +98,7 @@ async fn exercise(root: &Path) -> RoleTestResult {
     let sandbox = SandboxToolRunner::new_with_cancel(checkout.roots.clone(), Arc::clone(&cancel))?;
     let attempt = crate::units::run_outcome::AttemptIdentity {
         pending_start_id:PENDING.into(), run_id:RUN.into(), org_id:"local".into(), factory_project_id:PROJECT.into(),
-        binding_id:BINDING.into(), work_item_id:"fixture".into(), role:"work".into(), session_id:binding.session_id,
+        binding_id:BINDING.into(), work_item_id:"a1000000-0000-4000-8000-000000000005".into(), role:"work".into(), session_id:binding.session_id,
         thread_id:THREAD.into(), resource_id:PROJECT.into(), logical_turn_id:RUN.into(), lease_owner:OWNER.into(), attempt_ordinal:1, claim_generation:1,
     };
     let repository = repository::Repository::new(checkout, pool.clone(), RUN, Arc::clone(&cancel), false, attempt, None, None, tokio::time::Instant::now() + std::time::Duration::from_secs(600));
@@ -105,7 +111,7 @@ async fn exercise(root: &Path) -> RoleTestResult {
         super::super::RigChatProvider::new("http://127.0.0.1:9/v1", "fixture")
     })), None, pool.clone());
     let mut tools = AuthorizedTools { provider:&guarded, tools:TurnTools {
-        contract_author: None, contract_smart: false,
+        contract_author: None, contract_route: None,
         workspace: None,
         interactive:interactive::InteractiveTools::new(None, None, false),
         policies:tool_permissions::Scoped { pool:pool.clone(), hub:Arc::new(ApprovalHub::default()), thread:THREAD.into(), resource:PROJECT.into(), session:None, origin:tool_permissions::Origin::Dispatched },

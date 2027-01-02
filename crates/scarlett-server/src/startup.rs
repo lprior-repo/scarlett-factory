@@ -32,6 +32,8 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         _ => {}
     }
     launch_environment::load(PathBuf::from("."))?;
+    let github_endpoint = github_endpoint::GithubEndpoint::load()?;
+    github_endpoint.validate_checkout_map()?;
     let offline = matches!(
         launch_environment::var("SCARLETT_OFFLINE").as_deref(),
         Some("1" | "true")
@@ -267,7 +269,9 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         tracing::warn!(%error, "Could not load sessions for resource migration");
     }
     if let Some(directory) = launch_environment::var("SCARLETT_AGENT_DIRECTORY") {
-        units::stored_agents::file_agents::load(&pool, std::path::Path::new(&directory)).await?;
+        units::stored_agents::file_agents::load(&pool, std::path::Path::new(&directory))
+            .await
+            .map_err(|error| -> Box<dyn Error> { error })?;
     }
     let retired = workflow_import_boot::complete(&pool).await?;
     eprintln!(
@@ -289,9 +293,13 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
     let feed = Arc::new(units::Feed::default());
     let (stop, _) = watch::channel(false);
     let model_router = model_router::start().await?;
-    let engine_model = model_router
-        .as_ref()
-        .map(|router| (router.base_url(), "local".to_owned()));
+    let engine_model = match model_router.as_ref() {
+        Some(router) if model_router::embedded_local_enabled()? => {
+            run_engine::ModelAvailability::Local(router.base_url())
+        }
+        Some(_) => run_engine::ModelAvailability::CloudRequiresRunScope,
+        None => run_engine::ModelAvailability::Unavailable,
+    };
     let identity = Arc::new(
         tokio::task::spawn_blocking(|| {
             run_identity::RunIdentity::load(
@@ -416,9 +424,14 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         catalog_state,
         gitlab,
         review_group: group_review.as_ref().map(|worker| worker.group.clone()),
+        github_endpoint: github_endpoint.clone(),
         github_webhook_secret: match &source_control_config.github {
             Some(environment::GithubAuth::App { webhook_secret, .. }) => {
                 webhook_secret.clone().unwrap_or_default()
+            }
+            #[cfg(feature = "e2e-lab")]
+            Some(environment::GithubAuth::Token(_)) if launch_root::lab_mode() => {
+                launch_environment::var("GITHUB_WEBHOOK_SECRET").unwrap_or_default()
             }
             _ => String::new(),
         },
@@ -428,30 +441,21 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
                 private_key,
                 slug,
                 ..
-            }) => Some(Arc::new(units::github_collaborator::GithubAppAuth::new(
+            }) => Some(Arc::new(units::github_collaborator::GithubAppAuth::configured(
                 app_id.clone(),
                 private_key.clone(),
                 slug.clone(),
                 github_test_root()?,
+                github_endpoint.clone(),
             )?)),
             _ => None,
         },
         github_token: match &source_control_config.github {
-            Some(environment::GithubAuth::Token(token)) => {
-                #[cfg(feature = "e2e-lab")]
-                {
-                    let lab = github_lab_token_result()?;
-                    lab.or(Some(Arc::new(units::github_collaborator::GithubTokenAuth::new(
-                        token.clone(),
-                        github_test_root()?,
-                    )?)))
-                }
-                #[cfg(not(feature = "e2e-lab"))]
-                Some(Arc::new(units::github_collaborator::GithubTokenAuth::new(
-                    token.clone(),
-                    github_test_root()?,
-                )?))
-            }
+            Some(environment::GithubAuth::Token(token)) => Some(Arc::new(
+                units::github_collaborator::GithubTokenAuth::configured(
+                    token.clone(), github_test_root()?, github_endpoint,
+                )?,
+            )),
             _ => None,
         },
         gitlab_webhook_secret: source_control_config
@@ -489,9 +493,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
             stop.subscribe(),
         ))
     });
-    let github_backlog = ((projects.github_app.is_some() || projects.github_token.is_some())
-        && projects.integrations.contains(&"github")
-        && !offline)
+    let github_backlog = (projects.integrations.contains(&"github") && !offline)
         .then(|| {
             workers.spawn("GitHub backlog", units::run_github_backlog(
                 projects.clone(),
@@ -499,9 +501,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
                 stop.subscribe(),
             ))
         });
-    let notifications = projects
-        .gitlab
-        .is_some()
+    let notifications = projects.integrations.contains(&"gitlab")
         .then(|| workers.spawn("notification", units::run_notifications(projects.clone(), stop.subscribe())));
     let stored_judge = units::stored_judge_runtime::StoredJudgeConfig::from_process_env();
     let experiment_scoring = units::ScoringRuntime::new(stored_judge.clone());
@@ -511,7 +511,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
             .run(projects.pool.clone(), stop.subscribe()),
     );
     let managed_dataset_runs =
-        workers.spawn("managed-dataset-runs", units::ManagedDatasetRuntime::new(projects.clone()).run(stop.subscribe()));
+        workers.spawn("managed-dataset-runs", units::ManagedDatasetRuntime::new(projects.clone()).with_stored_judge(stored_judge.clone()).with_controller(&runtime).run(stop.subscribe()));
     let schedule_dispatch = units::ScheduleDispatch::default();
     let project_schedules = workers.spawn("schedule-schedules", units::run_schedules_contract(
         projects.clone(),
@@ -605,7 +605,6 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         gitlab_backlog_result,
         group_review_result,
         review_comments_result,
-        schedule_result,
         project_schedules_result,
         workflow_recovery_result,
         lease_recovery_result,
@@ -686,7 +685,6 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
     gitlab_backlog_result?;
     group_review_result?;
     review_comments_result?;
-    schedule_result?;
     project_schedules_result?;
     workflow_recovery_result?;
     lease_recovery_result?;

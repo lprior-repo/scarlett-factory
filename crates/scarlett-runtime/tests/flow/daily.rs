@@ -6,9 +6,36 @@ use scarlett_runtime::events::{Publish, Run, record_publish, record_run_start};
 use serde_json::json;
 use sqlx::PgPool;
 
+mod bet_activity;
+mod fast_signals;
+mod goal_flow;
 mod monthly_costs;
+mod plan_and_capacity;
 mod review_periods;
 mod station_failures;
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn quality_has_separate_clause_verdicts_and_priorities(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    schema(&pool).await;
+    sqlx::raw_sql("INSERT INTO factory_gate_observations
+        (org_id,project_id,task_id,generation,worker_id,request_id,repository,package,sensor,clause,passed,level,measured_at)
+        SELECT 'org','p1','00000000-0000-0000-0000-000000000001',1,'worker',gen_random_uuid(),'repo','pkg',sensor,clause,passed,level,'2026-12-23T10:00:00Z'
+        FROM (VALUES ('example','001',true,'tested'),('property','001',true,'property_tested'),('failure','002',false,NULL)) r(sensor,clause,passed,level);
+        INSERT INTO factory_quality_priority_claims
+        (org_id,factory_project_id,decision_id,generation,priority_class,queued_at,claimed_at,preempted_at)
+        VALUES ('org','p1',gen_random_uuid(),1,'speculative','2026-12-23T09:59:58Z','2026-12-23T10:00:00Z','2026-12-23T10:00:01Z')")
+        .execute(&pool).await?;
+    let quality = read(&pool,None,None).await?.quality;
+    let value = serde_json::to_value(quality)?;
+    assert_eq!(value["evidence"][0]["clause"],"001");
+    assert_eq!(value["evidence"][0]["level"],"property_tested");
+    assert_eq!(value["evidence"][1]["clause"],"002");
+    assert!(value["evidence"][1]["level"].is_null());
+    assert_eq!(value["priority"][0]["waitMs"],2000);
+    assert_eq!(value["priority"][0]["preemptions"],1);
+    Ok(())
+}
 
 fn at(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
@@ -37,12 +64,30 @@ async fn schema(pool: &PgPool) {
         include_str!("../../../../migrations/0515-improvement-decisions.sql"),
         include_str!("../../../../migrations/0521-improvement-comparison.sql"),
         include_str!("../../../../migrations/0517-goal-bet-verdicts.sql"),
+        include_str!("../../../../migrations/0574-partial-bet-verdict.sql"),
         include_str!("../../../../migrations/0518-accepted-outcomes.sql"),
         include_str!("../../../../migrations/0547-work-item-landings.sql"),
         include_str!("../../../../migrations/0554-landing-capacity-dimensions.sql"),
+        include_str!("../../../../migrations/0632-routing-landings.sql"),
+        include_str!("../../../../migrations/0540-post-merge-checks.sql"),
+        include_str!("../../../../migrations/0563-learning-stations.sql"),
+        include_str!("../../../../migrations/0572-station-learning-inputs.sql"),
+        include_str!("../../../../migrations/0600-outcome-check-order.sql"),
+        include_str!("../../../../migrations/0601-outcome-check-evidence.sql"),
+        include_str!("../../../../migrations/0602-outcome-cost.sql"),
+        include_str!("../../../../migrations/0603-outcome-verdict.sql"),
+        include_str!("../../../../migrations/0604-outcome-link-index.sql"),
         "CREATE TABLE factory_pending_starts (id uuid PRIMARY KEY, org_id text, factory_project_id text)",
+        "CREATE TABLE factory_run_bindings (org_id text, factory_project_id text, work_item_id text, status text, created_at timestamptz, revoked_at timestamptz)",
         include_str!("../../../../migrations/verification-rejections.sql"),
         include_str!("../../../../migrations/0512-verification-holdout-misses.sql"),
+        include_str!("../../../../migrations/0582-station-escalations.sql"),
+        include_str!("../../../../migrations/0610-delivery-gates.sql"),
+        include_str!("../../../../migrations/0645-quality-actions.sql"),
+        include_str!("../../../../migrations/0646-quality-evidence.sql"),
+        include_str!("../../../../migrations/0647-quality-escapes.sql"),
+        include_str!("../../../../migrations/0648-quality-authority.sql"),
+        include_str!("../../../../migrations/0649-quality-priority.sql"),
         include_str!("../../../../migrations/0451-cost-controls.sql"),
         include_str!("../../../../migrations/0463-agent-call-costs.sql"),
         include_str!("../../../../migrations/0560-budget-revisions.sql"),

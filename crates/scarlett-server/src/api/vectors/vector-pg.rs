@@ -609,9 +609,7 @@ impl VectorPgStore {
         mode: LockMode,
     ) -> Result<IndexState, VectorPgError> {
         self.require_schema(conn).await?;
-        let oid = self.table_oid(conn, name).await?.ok_or_else(|| {
-            VectorPgError::new(404, format!("Vector index {:?} does not exist in this store; legacy relations are not adopted", name.logical))
-        })?;
+        let oid = self.table_oid(conn, name).await?.ok_or_else(|| missing_index(name))?;
         self.lock_index(conn, name, oid, mode).await
     }
 
@@ -621,7 +619,7 @@ impl VectorPgStore {
         let dimension = positive_integer(&body["dimension"], "Dimension")?;
         if dimension > self.config.max_dimension {
             return Err(VectorPgError::new(
-                500,
+                400,
                 format!(
                     "Vector dimension {dimension} exceeds configured maximum {}.",
                     self.config.max_dimension
@@ -672,11 +670,7 @@ impl VectorPgStore {
             let mut tx = conn.begin().await?;
             self.require_schema(&mut tx).await?;
             self.ddl_lock(&mut tx, &name.table).await?;
-            let Some(oid) = self.table_oid(&mut tx, &name).await? else {
-                tx.commit().await?;
-                conn.committed = true;
-                return Ok(json!({"success":true}));
-            };
+            let oid = self.table_oid(&mut tx, &name).await?.ok_or_else(|| missing_index(&name))?;
             {
                 self.lock_index(&mut tx, &name, oid, LockMode::Exclusive).await?;
                 let shared: bool = sqlx::query_scalar(&format!(
@@ -849,6 +843,13 @@ impl LockMode {
 struct IndexState {
     dimension: usize,
     metric: Metric,
+}
+
+fn missing_index(name: &IndexName<'_>) -> VectorPgError {
+    VectorPgError::new(
+        404,
+        format!("Vector index {:?} does not exist in this store; legacy relations are not adopted", name.logical),
+    )
 }
 
 fn index_name(body: &Value) -> Result<&str, VectorPgError> {

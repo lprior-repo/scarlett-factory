@@ -25,8 +25,9 @@ pub(super) fn PauseRun(
                 pending.set(true);
                 error.set(None);
                 let path = format!("{}/{action}", target.path());
+                let project = target.project.clone();
                 spawn(async move {
-                    match api::post::<Value>(&path, &json!({"execution": execution})).await {
+                    match api::post_project::<Value>(&path, &project, &json!({"execution": execution})).await {
                         Ok(result) if result["paused"] == !paused => on_changed.call(()),
                         _ => error.set(Some("Could not confirm the dispatch change. Refresh the run before retrying.")),
                     }

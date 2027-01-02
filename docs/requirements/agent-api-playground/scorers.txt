@@ -1,2 +1,2 @@
-agent-api-playground:/scorers | pending | scorers | packages/playground/src/App.tsx:306 | - | - | built, needs test: Assert navigation opens the /scorers equivalent and renders its data and controls.
-agent-api-playground:/scorers/:scorerId | pending | scorers | packages/playground/src/App.tsx:308 | - | - | built, needs test: Assert navigation opens the /scorers/:scorerId equivalent and renders its data and controls.
+agent-api-playground:/scorers | pending | scorers | docs/requirements/source/agent-and-screen-behaviors.txt:36 | Open /scorers | - | built, needs test: Assert navigation opens the /scorers equivalent and renders its data and controls.
+agent-api-playground:/scorers/:scorerId | pending | scorers | docs/requirements/source/agent-and-screen-behaviors.txt:37 | Open /scorers/:scorerId | - | built, needs test: Assert navigation opens the /scorers/:scorerId equivalent and renders its data and controls.

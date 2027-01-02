@@ -21,8 +21,13 @@ use super::{
 mod agent;
 #[path = "datasets-managed-target.rs"]
 mod target;
+#[path = "datasets-controller-trial.rs"]
+pub(super) mod controller_trial;
+
+pub(in crate::units) use controller_trial::factory_check;
 use target::{ScoringPlan, TargetRun};
 pub(super) use agent::AgentRun;
+pub(super) use target::execute_input_workflow;
 
 const MAX_EXPERIMENT_ITEMS: usize = 10_000;
 const MAX_ACTIVE_ITEMS: usize = 4;
@@ -52,11 +57,23 @@ RETURNING job.id,job."experimentId",job."datasetId",job."itemId",
 
 pub(crate) struct ManagedDatasetRuntime {
     project: ProjectReads,
+    judge: crate::units::stored_judge_runtime::StoredJudgeConfig,
+    controller: Option<std::sync::Arc<crate::units::agent_controller::ControllerTurnRuntime>>,
 }
 
 impl ManagedDatasetRuntime {
     pub(crate) fn new(project: ProjectReads) -> Self {
-        Self { project }
+        Self { project, judge: Default::default(), controller: None }
+    }
+
+    pub(crate) fn with_controller(mut self, dispatch: &crate::units::DispatchRuntime) -> Self {
+        self.controller = Some(dispatch.turns.clone());
+        self
+    }
+
+    pub(crate) fn with_stored_judge(mut self, judge: crate::units::stored_judge_runtime::StoredJudgeConfig) -> Self {
+        self.judge = judge;
+        self
     }
 
     pub(crate) async fn run(self, mut shutdown: watch::Receiver<bool>) -> u64 {
@@ -87,7 +104,7 @@ impl ManagedDatasetRuntime {
     }
 
     async fn run_job(&self, mut job: ClaimedJob, mut shutdown: watch::Receiver<bool>) -> bool {
-        let settled = settle_job(&self.project, &mut job, &mut shutdown)
+        let settled = settle_job(&self.project, &mut job, &mut shutdown, &self.judge, self.controller.as_deref())
             .await
             .unwrap_or_else(|error| {
                 tracing::error!(%error, "Managed dataset item failed");
@@ -111,7 +128,7 @@ async fn hold_lease(pool: &PgPool, job: &ClaimedJob) {
         let renewed = sqlx::query(
             r#"UPDATE scarlett_dataset_run_jobs
                SET "leaseUntil"=statement_timestamp()+($3::integer * interval '1 second')
-               WHERE id=$1 AND "claimToken"=$2 AND status='running'"#,
+               WHERE id=$1 AND "claimToken"=$2 AND status='running' AND "leaseUntil">statement_timestamp()"#,
         )
         .bind(&job.id)
         .bind(&job.claim_token)
@@ -121,7 +138,10 @@ async fn hold_lease(pool: &PgPool, job: &ClaimedJob) {
         match renewed {
             Ok(result) if result.rows_affected() == 0 => return,
             Ok(_) => {}
-            Err(error) => tracing::warn!(%error, "Could not renew a managed dataset item lease"),
+            Err(error) => {
+                tracing::warn!(%error, "Could not renew a managed dataset item lease");
+                return;
+            }
         }
     }
 }
@@ -130,6 +150,8 @@ async fn settle_job(
     project: &ProjectReads,
     job: &mut ClaimedJob,
     shutdown: &mut watch::Receiver<bool>,
+    judge: &crate::units::stored_judge_runtime::StoredJudgeConfig,
+    controller: Option<&crate::units::agent_controller::ControllerTurnRuntime>,
 ) -> sqlx::Result<bool> {
     let pool = &project.pool;
     let key = RunKey {
@@ -162,7 +184,7 @@ async fn settle_job(
                 return Ok(false);
             }
             () = hold_lease(pool, job) => return Ok(false),
-            run = target.execute(project, job) => run,
+            run = target.execute(project, job, &capture, judge, controller) => run,
         },
     };
     let completed_at = Utc::now();
@@ -338,12 +360,18 @@ pub(super) async fn create_experiment(
     scope: &StoredScope,
     headers: &HeaderMap,
     requested_version: Option<i32>,
+    explicit_pins: Map<String, Value>,
     agent: Option<AgentRun>,
     scoring_runtime: Option<&targeted_scoring::ScoringRuntime>,
     wait_for_completion: bool,
 ) -> Response {
     let target_type = request_value["targetType"].as_str().unwrap_or_default();
     let target_id = request_value["targetId"].as_str().unwrap_or_default();
+    if target_type == "scorer" && !crate::units::stored_judge_runtime::builtin::local(target_id)
+        && !scoring_runtime.is_some_and(targeted_scoring::ScoringRuntime::enabled)
+    {
+        return native_json(StatusCode::SERVICE_UNAVAILABLE, json!({"error":"Scorer runtime unavailable"}), headers);
+    }
     let Some(target) = TargetRun::resolve(target_type, target_id, agent.as_ref()) else {
         return native_json(StatusCode::NOT_FOUND, json!({"error":"Target not found"}), headers);
     };
@@ -406,6 +434,13 @@ pub(super) async fn create_experiment(
     let experiment_scorers = saved_scorers.as_ref().or_else(|| request_value.get("scorerIds").filter(|ids| !ids.is_null()));
     let mut plans = Vec::new();
     let mut pins = saved_pins.unwrap_or_else(|| json!({}));
+    for (id, version) in explicit_pins {
+        if pins.get(&id).is_some_and(|saved| saved != &version) {
+            return native_json(StatusCode::CONFLICT,
+                json!({"error":"The draft already pins a different scorer version"}), headers);
+        }
+        pins[id.as_str()] = version;
+    }
     if request_value
         .get("start")
         .is_some_and(|value| !value.is_boolean())
@@ -413,9 +448,6 @@ pub(super) async fn create_experiment(
             request_value.get("start").and_then(Value::as_bool),
             None | Some(true)
         )
-        || request_value
-            .get("scorerVersions")
-            .is_some_and(|value| !value.is_null())
     {
         transaction.rollback().await.ok();
         return native_json(

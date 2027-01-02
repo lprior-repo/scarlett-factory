@@ -10,6 +10,7 @@ use crate::original::Original;
 
 use super::{ProjectReads, route_registry_api, local_mutation_request, native_json};
 
+
 #[path = "project-source-control-input.rs"]
 mod input;
 #[path = "project-source-control.rs"]
@@ -59,8 +60,7 @@ async fn delete_connection(
     if let Some(response) = reject(&storage, &request) {
         return response;
     }
-    source_control::delete_connection(&storage, &project_id, &connection_id, request.headers())
-        .await
+    source_control::delete_connection(&storage, &project_id, &connection_id, request).await
 }
 
 async fn link_repository(

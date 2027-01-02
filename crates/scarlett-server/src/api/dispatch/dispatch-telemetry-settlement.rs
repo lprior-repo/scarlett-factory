@@ -265,6 +265,11 @@ pub(super) async fn settle(
     if evidence.audit_only {
         return Ok(usage);
     }
+    let user = if super::super::audit_read::is_human_actor_id(&run.started_by) {
+        &run.started_by
+    } else {
+        &run.org_id
+    };
     if !enabled {
         preserve(tx, &staged, run.started_at, receipt.end().outcome.code()).await?;
         return Ok(usage);
@@ -281,7 +286,7 @@ pub(super) async fn settle(
         .and_then(DateTime::<Utc>::from_timestamp_millis);
     emit(
         tx,
-        &staged.org_id,
+        (&staged.org_id, user),
         &trace,
         project_uuid(&staged.factory_project_id)?,
         started,
@@ -363,6 +368,7 @@ struct DrainRow {
     at_ms: i64,
     evidence: Value,
     outcome: String,
+    user_id: Option<String>,
     started_at_ms: Option<i64>,
 }
 
@@ -388,9 +394,12 @@ pub(super) async fn run_drain(pool: PgPool, mut stop: watch::Receiver<bool>, ena
 pub(super) async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
     let mut tx = begin_claim_transaction(pool).await?;
     let rows = sqlx::query_as::<_, DrainRow>(
-        "SELECT run_id, org_id, factory_project_id, attempt, started_at_ms, at_ms, evidence, outcome
-         FROM scarlett.kickoff_telemetry_drain
-         ORDER BY at_ms, run_id LIMIT 16 FOR UPDATE SKIP LOCKED",
+        "SELECT d.run_id, d.org_id, d.factory_project_id, d.attempt, d.started_at_ms, d.at_ms,
+                d.evidence, d.outcome, r.started_by AS user_id
+         FROM scarlett.kickoff_telemetry_drain d
+         LEFT JOIN public.factory_open_runs r ON r.kickoff_id = d.run_id
+           AND r.org_id = d.org_id AND r.factory_project_id = d.factory_project_id
+         ORDER BY d.at_ms, d.run_id LIMIT 16 FOR UPDATE OF d SKIP LOCKED",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -444,9 +453,13 @@ pub(super) async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
             &row.run_id,
             row.attempt,
         );
+        let user = match row.user_id.as_deref() {
+            Some(user) if super::super::audit_read::is_human_actor_id(user) => user,
+            _ => &row.org_id,
+        };
         emit(
             &mut tx,
-            &row.org_id,
+            (&row.org_id, user),
             &trace,
             project_uuid(&row.factory_project_id)?,
             started,
@@ -518,7 +531,7 @@ fn project_uuid(id: &str) -> Result<uuid::Uuid, sqlx::Error> {
 
 async fn emit(
     tx: &mut Tx<'_>,
-    org: &str,
+    owner: (&str, &str),
     trace: &str,
     project: uuid::Uuid,
     started: Option<DateTime<Utc>>,
@@ -556,7 +569,7 @@ async fn emit(
         model: None,
         attributes: evidence.incomplete.then(|| json!({"usageIncomplete":true})),
     }
-    .insert(tx, org, trace, project)
+    .insert(tx, owner, trace, project)
     .await?;
     let complete_offset = evidence.calls.len();
     for (index, call) in evidence.interrupted_calls.iter().enumerate() {
@@ -581,9 +594,9 @@ async fn emit(
             model: call.model.as_deref(),
             attributes: Some(json!({"usageIncomplete":true})),
         }
-        .insert(tx, org, trace, project)
+        .insert(tx, owner, trace, project)
         .await?;
-        call.emit_metrics(tx, org, trace, project, &id, interrupted)
+        call.emit_metrics(tx, owner, trace, project, &id, interrupted)
             .await?;
     }
     for (index, call) in evidence.calls.iter().enumerate() {
@@ -608,9 +621,9 @@ async fn emit(
             model: call.model.as_deref(),
             attributes: None,
         }
-        .insert(tx, org, trace, project)
+        .insert(tx, owner, trace, project)
         .await?;
-        call.emit_metrics(tx, org, trace, project, &id, ended, evidence.incomplete)
+        call.emit_metrics(tx, owner, trace, project, &id, ended, evidence.incomplete)
             .await?;
     }
     Ok(())
@@ -634,7 +647,7 @@ impl Span<'_> {
     async fn insert(
         self,
         tx: &mut Tx<'_>,
-        org: &str,
+        (org, user): (&str, &str),
         trace: &str,
         project: uuid::Uuid,
     ) -> Result<(), sqlx::Error> {
@@ -642,12 +655,12 @@ impl Span<'_> {
             ("traceId","spanId","parentSpanId",name,"spanType","isEvent",
              "startedAt","endedAt","createdAt","startedAtZ","endedAtZ","createdAtZ",
              "organizationId","userId","serviceName",environment,provider,model,outcome,error,attributes,project_id)
-             VALUES ($1,$2,$3,$4,$5,false,$6,$7,$7,$8,$9,$9,$16,$16,'scarlett','local',$10,$11,$12,$13,$14,$15)"#)
+             VALUES ($1,$2,$3,$4,$5,false,$6,$7,$7,$8,$9,$9,$16,$17,'scarlett','local',$10,$11,$12,$13,$14,$15)"#)
             .bind(trace).bind(self.id).bind(self.parent).bind(self.name).bind(self.kind)
             .bind(self.started.naive_utc()).bind(self.ended.naive_utc())
             .bind(self.started).bind(self.ended)
             .bind(self.provider.map(Provider::name)).bind(self.model)
-            .bind(self.outcome).bind(self.error).bind(self.attributes).bind(project).bind(org)
+            .bind(self.outcome).bind(self.error).bind(self.attributes).bind(project).bind(org).bind(user)
             .execute(&mut **tx).await?;
         Ok(())
     }
@@ -679,7 +692,7 @@ impl InterruptedCall {
     async fn emit_metrics(
         &self,
         tx: &mut Tx<'_>,
-        org: &str,
+        (org, user): (&str, &str),
         trace: &str,
         project: uuid::Uuid,
         span: &str,
@@ -691,7 +704,7 @@ impl InterruptedCall {
             let mut payload = json!({
                 "metricId": id, "usageId": usage_id, "traceId": trace, "spanId": span,
                 "name": name, "value": value, "timestamp": ended.to_rfc3339(),
-                "organizationId": org, "userId": org, "environment": LOCAL,
+                "organizationId": org, "userId": user, "environment": LOCAL,
                 "serviceName": "scarlett",
             });
             if let Some(provider) = self.provider {
@@ -737,7 +750,7 @@ impl Call {
     async fn emit_metrics(
         &self,
         tx: &mut Tx<'_>,
-        org: &str,
+        (org, user): (&str, &str),
         trace: &str,
         project: uuid::Uuid,
         span: &str,
@@ -750,7 +763,7 @@ impl Call {
             let mut payload = json!({
                 "metricId": id, "usageId": usage_id, "traceId": trace, "spanId": span,
                 "name": name, "value": value, "timestamp": ended.to_rfc3339(),
-                "organizationId": org, "userId": org, "environment": LOCAL,
+                "organizationId": org, "userId": user, "environment": LOCAL,
                 "serviceName": "scarlett",
             });
             if let Some(provider) = self.provider {

@@ -9,10 +9,6 @@ fn local_probe_router(fx: &Fixture) -> TestResult<Router> {
     storage.native_features = true;
     storage.catalog_state = crate::catalog_environment::CatalogState::Uncredentialed;
     storage.pool = fx.pool.clone();
-    storage.provider_check_client = rig_reqwest::reqwest::Client::builder()
-        .no_proxy()
-        .redirect(rig_reqwest::reqwest::redirect::Policy::none())
-        .build()?;
     let providers = std::sync::Arc::new(crate::units::CustomProviders::new(
         fx.pool.clone(),
         storage.sandbox_env_key.clone(),
@@ -86,7 +82,7 @@ async fn custom_provider_check_projects_models_from_an_explicit_loopback_probe()
         Method::POST,
         "/web/config/custom-providers/check",
         Some(json!({
-            "url": format!("http://{destination}/v1"),
+            "url": format!("http://localhost:{}/v1", destination.port()),
             "apiKey": secret,
             "authScheme": "x-api-key",
             "headers": [{"name": "X-Local-Probe", "value": "only-this-list-request", "secret": false}]

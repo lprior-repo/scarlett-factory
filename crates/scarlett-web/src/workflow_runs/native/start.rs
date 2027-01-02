@@ -198,8 +198,9 @@ fn status_message(phase: Phase) -> &'static str {
 
 async fn start_run(mut state: StartState, project: String, approved: Approval) {
     let path = format!("/api/flow/{}/runs", api::encode(&project));
-    let response = api::post::<StartResponse>(
+    let response = api::post_project::<StartResponse>(
         &path,
+        &project,
         &serde_json::json!({
             "source": approved.source, "request_id": approved.request_id, "approved": true
         }),

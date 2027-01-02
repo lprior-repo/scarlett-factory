@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{Measure, Week};
+use super::{GoalFlow, Measure, Week};
 use crate::goals::{Assessment, CardPublishes, GoalRuns, Metric};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -55,6 +55,7 @@ pub struct RecordImprovementDecision {
 #[serde(rename_all = "snake_case")]
 pub enum BetVerdict {
     Confirmed,
+    Partial,
     Refuted,
     Inconclusive,
 }
@@ -74,6 +75,7 @@ pub struct GoalBetScorecard {
     pub title: String,
     pub confirmed: i64,
     pub refuted: i64,
+    pub partial: i64,
     pub inconclusive: i64,
     pub confirmed_percent: Option<f64>,
     pub refuted_percent: Option<f64>,
@@ -289,6 +291,8 @@ pub struct GoalProgress {
     pub id: String,
     pub title: String,
     pub key_results: Vec<KeyResultProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<GoalFlow>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

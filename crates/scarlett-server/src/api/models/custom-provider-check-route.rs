@@ -5,16 +5,16 @@ use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use reqwest::Client;
-use rig_reqwest::reqwest;
+use rig_reqwest::reqwest::Client;
+use scarlett_runtime::outbound_http::AddressError;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::super::catalog_custom_reads::url_problem;
+use super::super::catalog_custom_reads::{PRIVATE_ENDPOINT, url_problem};
 use super::super::catalog_routes::{CustomProviders, custom_providers_unavailable};
 use super::check_client::{self, Failure};
 use super::draft::{self, CheckRequest, ConnectionDraft, Draft, InputError, Refusal, Resolved};
-use super::hosted_on_platform;
+use super::{hosted_on_platform, pin_endpoint};
 use super::persist::{self, SaveError, SecretError, VerifiedSave};
 use super::{BODY_LIMIT, ProjectReads, ProviderRow, SecretKey, native_json, save_error};
 use crate::spa::percent_decode;
@@ -89,7 +89,6 @@ pub(in super::super) async fn check(
         return custom_providers_unavailable(request.headers());
     }
     let key = &storage.sandbox_env_key;
-    let client = &storage.provider_check_client;
     let (parts, body) = request.into_parts();
     let reply = |status, body| native_json(status, body, &parts.headers);
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
@@ -108,17 +107,17 @@ pub(in super::super) async fn check(
         Ok(parsed) => parsed,
         Err(error) => return CheckError::Input(error).response(&parts.headers),
     };
-    match run_check(client, &storage.pool, key, parsed).await {
+    match run_check(&storage.pool, key, parsed, hosted_on_platform()).await {
         Ok(body) => reply(StatusCode::OK, body),
         Err(error) => error.response(&parts.headers),
     }
 }
 
 async fn run_check(
-    client: &Client,
     pool: &PgPool,
     key: &SecretKey,
     parsed: CheckRequest<'_>,
+    hosted: bool,
 ) -> Result<Value, CheckError> {
     let row = requested_row(pool, parsed.personal, parsed.previous_id).await?;
     let checking_stored = parsed.connection.is_none();
@@ -127,9 +126,7 @@ async fn run_check(
         None => ConnectionDraft::stored(&row.as_ref().ok_or(Refusal::NotFound)?.url)
             .map_err(CheckError::Input)?,
     };
-    if let Some(problem) = url_problem(connection.url, hosted_on_platform()) {
-        return Err(CheckError::UrlRefused(problem));
-    }
+    let client = check_http(connection.url, hosted).await?;
     let decoded = decode(row.as_ref(), key)?;
     let saved = decoded
         .as_ref()
@@ -137,8 +134,8 @@ async fn run_check(
         .map(|(decoded, row)| decoded.saved(row));
     let resolved = connection.resolve(saved.as_ref())?;
     let (models, reply) = tokio::join!(
-        check_client::list(client, connection.url, &resolved),
-        test_model(client, connection.url, &resolved, parsed.model),
+        check_client::list(&client, connection.url, &resolved),
+        test_model(&client, connection.url, &resolved, parsed.model),
     );
     let updated = match (checking_stored, row.as_ref()) {
         (true, Some(row)) => persist::record_check(pool, row, models.failure_message()).await?,
@@ -154,6 +151,54 @@ async fn run_check(
     Ok(body)
 }
 
+async fn check_http(raw: &str, hosted: bool) -> Result<Client, CheckError> {
+    if let Some(problem) = url_problem(raw, hosted) {
+        return Err(CheckError::UrlRefused(problem));
+    }
+    let url = check_client::validate_url(raw)
+        .map_err(|message| CheckError::Failed(check_client::network_failure(message)))?;
+    let pinned = pin_endpoint(&url, hosted).await.map_err(|error| match error {
+        AddressError::Refused => CheckError::UrlRefused(PRIVATE_ENDPOINT),
+        other => CheckError::Failed(check_client::network_failure(other.to_string())),
+    })?;
+    pinned.apply(Client::builder()).build()
+        .map_err(|_| CheckError::Failed(check_client::network_failure("Could not build provider HTTP client".to_owned())))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn custom_provider_check_projects_local_models_but_hosted_mode_refuses_the_endpoint() -> Result<(), Box<dyn std::error::Error>> {
+    use axum::{Json, Router, routing::get};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let app = Router::new().route("/v1/models", get(|| async {
+        Json(json!({"data":[{"id":"local-fixture-model"}]}))
+    }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let pool = PgPool::connect_lazy("postgres://localhost:1/unused_probe_fixture")?;
+    let key = SecretKey::from_config("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=").ok_or("invalid fixture key")?;
+    let body = json!({"url": format!("http://localhost:{port}/v1"), "apiKey":"synthetic-key"});
+    let parsed = draft::parse_check(&body).map_err(|error| error.body().to_string())?;
+    let local = run_check(&pool, &key, parsed, false).await;
+    let body = json!({"url": format!("https://localhost:{port}/v1"), "apiKey":"synthetic-key"});
+    let parsed = draft::parse_check(&body).map_err(|error| error.body().to_string())?;
+    let hosted = run_check(&pool, &key, parsed, true).await;
+    server.abort();
+    let local = match local {
+        Ok(value) => value,
+        Err(error) => {
+            let response = error.response(&HeaderMap::new());
+            let status = response.status();
+            let body = to_bytes(response.into_body(), BODY_LIMIT).await?;
+            return Err(format!("local probe failed ({status}): {}", String::from_utf8_lossy(&body)).into());
+        }
+    };
+    assert_eq!(local["check"]["models"]["models"], json!(["local-fixture-model"]));
+    assert!(matches!(hosted, Err(CheckError::UrlRefused(PRIVATE_ENDPOINT))));
+    Ok(())
+}
+
 async fn test_model(
     client: &Client,
     url: &str,
@@ -164,7 +209,6 @@ async fn test_model(
 }
 
 pub(super) async fn verify_save(
-    client: &Client,
     pool: &PgPool,
     key: &SecretKey,
     draft: &Draft<'_>,
@@ -182,8 +226,9 @@ pub(super) async fn verify_save(
         .as_ref()
         .zip(snapshot.as_ref())
         .map(|(decoded, row)| decoded.saved(row));
+    let client = check_http(draft.connection.url, hosted_on_platform()).await?;
     let resolved = draft.connection.resolve(saved.as_ref())?;
-    check_client::list(client, draft.connection.url, &resolved)
+    check_client::list(&client, draft.connection.url, &resolved)
         .await
         .into_result()
         .map_err(CheckError::Failed)?;

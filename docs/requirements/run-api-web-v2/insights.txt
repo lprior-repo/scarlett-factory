@@ -1,1 +1,1 @@
-run-api-web-v2:page:insights | covered | insights | apps/run-api-web-v2/src/shell/pages.ts:15 | insights | scarlett-web::scarlett-web$parity::s11::tests::editor_vdom_renders_accessible_controls | The shared Insights editor renders saved queries, history, SQL controls and actions.
+run-api-web-v2:page:insights | covered | insights | docs/requirements/source/agent-and-screen-behaviors.txt:573 | insights | scarlett-web::scarlett-web$parity::s11::tests::editor_vdom_renders_accessible_controls | The shared Insights editor renders saved queries, history, SQL controls and actions.

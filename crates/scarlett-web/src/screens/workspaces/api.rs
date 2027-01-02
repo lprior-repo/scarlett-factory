@@ -428,6 +428,15 @@ async fn post<T: DeserializeOwned>(
     request(Method::POST, url, project_id, Some(body)).await
 }
 
+pub(super) async fn decision_search<T: DeserializeOwned>(
+    project: &str,
+    workspace: &str,
+    data: Value,
+) -> Result<T, ClientError> {
+    let url = format!("/api/tools/search_content/execute?workspaceId={}", encode(workspace));
+    post(&url, project, &serde_json::json!({"data":data})).await
+}
+
 impl HttpSandboxApi {
     pub fn new(project_id: impl Into<String>) -> Self {
         Self {

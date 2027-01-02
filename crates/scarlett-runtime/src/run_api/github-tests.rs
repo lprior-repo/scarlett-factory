@@ -4,6 +4,13 @@ use tokio::net::TcpListener;
 
 use super::{GithubClient, GithubError, ReqwestGithubClient};
 
+fn expected_error<T: std::fmt::Debug, E>(result: Result<T, E>) -> Result<E, String> {
+    match result {
+        Err(error) => Ok(error),
+        Ok(value) => Err(format!("expected an error, got {value:?}")),
+    }
+}
+
 #[derive(Clone, Default)]
 struct CapturedRequest {
     method: String,
@@ -15,24 +22,21 @@ struct CapturedRequest {
 async fn serve_once(
     status: u16,
     body: &'static str,
-) -> (String, tokio::task::JoinHandle<CapturedRequest>) {
+) -> std::io::Result<(String, tokio::task::JoinHandle<std::io::Result<CapturedRequest>>)> {
     let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind loopback");
-    let address = format!("http://{}", listener.local_addr().expect("local addr"));
+        .await?;
+    let address = format!("http://{}", listener.local_addr()?);
     let handle = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept one connection");
+        let (mut socket, _) = listener.accept().await?;
         let mut buffer = vec![0_u8; 16 * 1024];
         let mut read = 0;
         loop {
             let received = socket
                 .read(&mut buffer[read..])
-                .await
-                .expect("read request");
+                .await?;
             read += received;
             let text = String::from_utf8_lossy(&buffer[..read]);
-            if text.contains("\r\n\r\n") {
-                let headers_end = text.find("\r\n\r\n").expect("headers terminator");
+            if let Some(headers_end) = text.find("\r\n\r\n") {
                 let head = &text[..headers_end];
                 let declared = head
                     .split("\r\n")
@@ -53,17 +57,17 @@ async fn serve_once(
             }
         }
         let text = String::from_utf8_lossy(&buffer[..read]).to_owned();
-        let (head, body_bytes) = text.split_once("\r\n\r\n").expect("request head and body");
+        let (head, body_bytes) = text.split_once("\r\n\r\n").ok_or_else(|| std::io::Error::other("missing request head and body"))?;
         let mut lines = head.split("\r\n");
-        let request_line = lines.next().expect("request line").to_owned();
+        let request_line = lines.next().ok_or_else(|| std::io::Error::other("missing request line"))?.to_owned();
         let authorization = lines.find_map(|line| {
             let (name, value) = line.split_once(':')?;
             name.eq_ignore_ascii_case("authorization")
                 .then(|| value.trim().to_owned())
         });
         let mut head_and_body = request_line.split(' ');
-        let method = head_and_body.next().expect("method").to_owned();
-        let path = head_and_body.next().expect("path").to_owned();
+        let method = head_and_body.next().ok_or_else(|| std::io::Error::other("missing method"))?.to_owned();
+        let path = head_and_body.next().ok_or_else(|| std::io::Error::other("missing path"))?.to_owned();
         let reason = if status == 204 { "No Content" } else { "Mock" };
         let response = format!(
             "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
@@ -72,26 +76,29 @@ async fn serve_once(
         );
         socket
             .write_all(response.as_bytes())
-            .await
-            .expect("write response");
-        socket.flush().await.expect("flush response");
-        socket.shutdown().await.expect("shutdown socket");
-        CapturedRequest {
+            .await?;
+        socket.flush().await?;
+        socket.shutdown().await?;
+        Ok(CapturedRequest {
             method,
             path,
             body: body_bytes.to_owned(),
             authorization,
-        }
+        })
     });
-    (address, handle)
+    Ok((address, handle))
 }
 
-fn client(address: &str) -> ReqwestGithubClient {
-    ReqwestGithubClient::new(address, "test-token-123")
+fn client(address: &str) -> Result<ReqwestGithubClient, reqwest::Error> {
+    let http = reqwest::Client::builder().no_proxy()
+        .timeout(super::REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    Ok(ReqwestGithubClient::with_client(http, address, "test-token-123"))
 }
 
 #[tokio::test]
-async fn pull_request_sends_get_and_decodes_details() {
+async fn pull_request_sends_get_and_decodes_details() -> Result<(), Box<dyn std::error::Error>> {
     let (address, handle) = serve_once(
         200,
         r#"{
@@ -112,12 +119,11 @@ async fn pull_request_sends_get_and_decodes_details() {
             "mergeable": true
         }"#,
     )
-    .await;
-    let details = client(&address)
+    .await?;
+    let details = client(&address)?
         .pull_request("octo", "repo", 42)
-        .await
-        .expect("pull request details");
-    let request = handle.await.expect("server task");
+        .await?;
+    let request = handle.await??;
     assert_eq!(request.method, "GET");
     assert_eq!(request.path, "/repos/octo/repo/pulls/42");
     assert!(request.body.is_empty());
@@ -140,109 +146,108 @@ async fn pull_request_sends_get_and_decodes_details() {
     assert_eq!(details.body.as_deref(), Some("Details here"));
     assert_eq!(details.merged_at, None);
     assert_eq!(details.mergeable, Some(true));
+    Ok(())
 }
 
 #[tokio::test]
-async fn merge_sends_put_json_and_maps_404() {
-    let (address, handle) = serve_once(404, r#"{"message":"Not Found"}"#).await;
-    let error = client(&address)
+async fn merge_sends_put_json_and_maps_404() -> Result<(), Box<dyn std::error::Error>> {
+    let (address, handle) = serve_once(404, r#"{"message":"Not Found"}"#).await?;
+    let error = expected_error(client(&address)?
         .merge_pull_request("octo", "repo", 7, "squash", Some("reviewed-head"))
-        .await
-        .expect_err("merge of missing pull request");
-    let request = handle.await.expect("server task");
+        .await)?;
+    let request = handle.await??;
     assert_eq!(request.method, "PUT");
     assert_eq!(request.path, "/repos/octo/repo/pulls/7/merge");
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&request.body).expect("merge body"),
+        serde_json::from_str::<serde_json::Value>(&request.body)?,
         json!({"merge_method": "squash", "sha": "reviewed-head"})
     );
     assert_eq!(error, GithubError::NotFound);
+    Ok(())
 }
 
 #[tokio::test]
-async fn close_sends_patch_state_closed() {
-    let (address, handle) = serve_once(200, r#"{"state": "closed"}"#).await;
-    client(&address)
+async fn close_sends_patch_state_closed() -> Result<(), Box<dyn std::error::Error>> {
+    let (address, handle) = serve_once(200, r#"{"state": "closed"}"#).await?;
+    client(&address)?
         .close_pull_request("octo", "repo", 9)
-        .await
-        .expect("close success");
-    let request = handle.await.expect("server task");
+        .await?;
+    let request = handle.await??;
     assert_eq!(request.method, "PATCH");
     assert_eq!(request.path, "/repos/octo/repo/pulls/9");
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&request.body).expect("close body"),
+        serde_json::from_str::<serde_json::Value>(&request.body)?,
         json!({"state": "closed"})
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn repository_sends_get_and_maps_404() {
-    let (address, handle) = serve_once(404, r#"{"message":"Not Found"}"#).await;
-    let error = client(&address)
+async fn repository_sends_get_and_maps_404() -> Result<(), Box<dyn std::error::Error>> {
+    let (address, handle) = serve_once(404, r#"{"message":"Not Found"}"#).await?;
+    let error = expected_error(client(&address)?
         .repository("octo", "missing")
-        .await
-        .expect_err("missing repository");
-    let request = handle.await.expect("server task");
+        .await)?;
+    let request = handle.await??;
     assert_eq!(request.method, "GET");
     assert_eq!(request.path, "/repos/octo/missing");
     assert_eq!(error, GithubError::NotFound);
+    Ok(())
 }
 
 #[tokio::test]
-async fn repository_decodes_details() {
+async fn repository_decodes_details() -> Result<(), Box<dyn std::error::Error>> {
     let (address, handle) = serve_once(
         200,
         r#"{"default_branch": "trunk", "private": true, "permissions": {"push": true}}"#,
     )
-    .await;
-    let repository = client(&address)
+    .await?;
+    let repository = client(&address)?
         .repository("octo", "repo")
-        .await
-        .expect("repository details");
-    handle.await.expect("server task");
+        .await?;
+    handle.await??;
     assert_eq!(repository.default_branch, "trunk");
     assert!(repository.private);
     assert_eq!(repository.permissions, Some(json!({"push": true})));
+    Ok(())
 }
 
 #[tokio::test]
-async fn unauthorized_and_forbidden_map_to_dedicated_errors() {
-    let (address, handle) = serve_once(401, r#"{"message":"Bad credentials"}"#).await;
-    let error = client(&address)
+async fn unauthorized_and_forbidden_map_to_dedicated_errors() -> Result<(), Box<dyn std::error::Error>> {
+    let (address, handle) = serve_once(401, r#"{"message":"Bad credentials"}"#).await?;
+    let error = expected_error(client(&address)?
         .repository("octo", "repo")
-        .await
-        .expect_err("unauthorized repository");
-    handle.await.expect("server task");
+        .await)?;
+    handle.await??;
     assert_eq!(error, GithubError::Unauthorized);
-    let (address, handle) = serve_once(403, r#"{"message":"Forbidden"}"#).await;
-    let error = client(&address)
+    let (address, handle) = serve_once(403, r#"{"message":"Forbidden"}"#).await?;
+    let error = expected_error(client(&address)?
         .pull_request("octo", "repo", 1)
-        .await
-        .expect_err("forbidden pull request");
-    handle.await.expect("server task");
+        .await)?;
+    handle.await??;
     assert_eq!(error, GithubError::Forbidden);
+    Ok(())
 }
 
 #[tokio::test]
-async fn server_errors_map_to_unavailable_and_bad_json_to_invalid_response() {
-    let (address, handle) = serve_once(503, "").await;
-    let error = client(&address)
+async fn server_errors_map_to_unavailable_and_bad_json_to_invalid_response() -> Result<(), Box<dyn std::error::Error>> {
+    let (address, handle) = serve_once(503, "").await?;
+    let error = expected_error(client(&address)?
         .repository("octo", "repo")
-        .await
-        .expect_err("unavailable repository");
-    handle.await.expect("server task");
+        .await)?;
+    handle.await??;
     assert!(matches!(error, GithubError::Unavailable(_)));
-    let (address, handle) = serve_once(200, "not json").await;
-    let error = client(&address)
+    let (address, handle) = serve_once(200, "not json").await?;
+    let error = expected_error(client(&address)?
         .repository("octo", "repo")
-        .await
-        .expect_err("invalid repository body");
-    handle.await.expect("server task");
+        .await)?;
+    handle.await??;
     assert!(matches!(error, GithubError::InvalidResponse(_)));
+    Ok(())
 }
 
 #[tokio::test]
-async fn create_pull_request_posts_title_head_base_and_body() {
+async fn create_pull_request_posts_title_head_base_and_body() -> Result<(), Box<dyn std::error::Error>> {
     let (address, handle) = serve_once(
         201,
         r#"{
@@ -253,8 +258,8 @@ async fn create_pull_request_posts_title_head_base_and_body() {
             "head": {"ref": "run-branch"}
         }"#,
     )
-    .await;
-    let created = client(&address)
+    .await?;
+    let created = client(&address)?
         .create_pull_request(
             "octo",
             "repo",
@@ -265,13 +270,12 @@ async fn create_pull_request_posts_title_head_base_and_body() {
                 body: "Body text",
             },
         )
-        .await
-        .expect("created pull request");
-    let request = handle.await.expect("server task");
+        .await?;
+    let request = handle.await??;
     assert_eq!(request.method, "POST");
     assert_eq!(request.path, "/repos/octo/repo/pulls");
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&request.body).expect("create body"),
+        serde_json::from_str::<serde_json::Value>(&request.body)?,
         json!({
             "title": "Fix flake",
             "head": "run-branch",
@@ -284,10 +288,11 @@ async fn create_pull_request_posts_title_head_base_and_body() {
     assert_eq!(created.state, "open");
     assert!(!created.merged);
     assert_eq!(created.head_branch, "run-branch");
+    Ok(())
 }
 
 #[tokio::test]
-async fn find_open_pull_request_returns_the_exact_head_branch_match() {
+async fn find_open_pull_request_returns_the_exact_head_branch_match() -> Result<(), Box<dyn std::error::Error>> {
     let (address, handle) = serve_once(
         200,
         r#"[
@@ -305,29 +310,29 @@ async fn find_open_pull_request_returns_the_exact_head_branch_match() {
             }
         ]"#,
     )
-    .await;
-    let found = client(&address)
+    .await?;
+    let found = client(&address)?
         .find_open_pull_request("octo", "repo", "run-branch")
-        .await
-        .expect("list open pull requests");
-    let request = handle.await.expect("server task");
+        .await?;
+    let request = handle.await??;
     assert_eq!(request.method, "GET");
     assert_eq!(
         request.path,
         "/repos/octo/repo/pulls?state=open&head=octo%3Arun-branch&per_page=100&page=1"
     );
-    let found = found.expect("matching pull request");
+    let found = found.ok_or("missing matching pull request")?;
     assert_eq!(found.number, 2);
     assert_eq!(found.head_branch, "run-branch");
+    Ok(())
 }
 
 #[tokio::test]
-async fn find_open_pull_request_returns_none_without_a_match() {
-    let (address, handle) = serve_once(200, "[]").await;
-    let found = client(&address)
+async fn find_open_pull_request_returns_none_without_a_match() -> Result<(), Box<dyn std::error::Error>> {
+    let (address, handle) = serve_once(200, "[]").await?;
+    let found = client(&address)?
         .find_open_pull_request("octo", "repo", "run-branch")
-        .await
-        .expect("list open pull requests");
-    handle.await.expect("server task");
+        .await?;
+    handle.await??;
     assert_eq!(found, None);
+    Ok(())
 }

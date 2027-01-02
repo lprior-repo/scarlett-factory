@@ -422,13 +422,14 @@ pub fn SandboxScreen(
             main { class: "min-w-0 flex-1 border-line lg:border-l lg:pl-6",
                 match selected {
                     SandboxMode::Terminal => rsx! {
-                        super::terminal::TerminalScreen {
+                        super::terminal::TerminalView {
                             registration: registration.clone(),
                             project_id: project_id.clone(),
                             run_id: run_id.clone(),
                             workflow_id: Some(workflow_id.clone()),
                             leading: Some(toggle()),
                             chromeless: false,
+                            details: details_resource,
                         }
                     },
                     SandboxMode::Services => rsx! { ServicesPanel { registration: registration.clone(), run_id: run_id.clone(), leading: toggle() } },

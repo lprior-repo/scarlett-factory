@@ -27,6 +27,8 @@ impl super::contract::route_index::IndexedRoute for Route {
 include!("route-registry-api.generated.rs");
 
 const GITLAB_ACTIONS: &[Route] = &[
+    #[cfg(target_os = "linux")]
+    Route { method: "POST", path: "/web/gitlab/projects/:id/push" },
     Route { method: "POST", path: "/web/gitlab/projects/:id/pr" },
     Route { method: "PATCH", path: "/web/gitlab/projects/:id/prs/:number" },
     Route { method: "POST", path: "/web/gitlab/projects/:id/prs/:number/merge" },
@@ -34,6 +36,7 @@ const GITLAB_ACTIONS: &[Route] = &[
     Route { method: "POST", path: "/web/gitlab/projects/:id/prs/:number/discussions" },
     Route { method: "GET", path: "/web/gitlab/projects/:id/prs/:number/pipelines" },
     Route { method: "POST", path: "/web/gitlab/projects/:id/prs/:number/pipelines" },
+    Route { method: "GET", path: "/web/gitlab/projects/:id/pipelines/:pipeline/jobs" },
 ];
 
 static ROUTE_INDEX: LazyLock<RouteIndex<'static, Route>> =
@@ -60,7 +63,11 @@ pub(super) fn is_registered_decoded(method: &Method, path: &DecodedPath) -> bool
         })
     };
     GITLAB_ACTIONS.iter().any(|route| route.method == method.as_str() && templates_match(&[route.path]))
+        || (method == Method::POST && matches!(raw,
+            "/auth/gitlab/test" | "/auth/gitlab/disconnect" | "/web/github/pat/test"))
         || super::run_api::terminal::registered(method, raw)
+        || (method == Method::GET && raw == super::run_api::board_outcomes::PATH)
+        || (method == Method::GET && raw == super::run_api::board_outcomes::OBSERVATORY)
         || (method == Method::GET
             && (matches!(
                 raw,
@@ -71,23 +78,42 @@ pub(super) fn is_registered_decoded(method: &Method, path: &DecodedPath) -> bool
                 "/api/flow/:project/runs/:run",
                 "/api/flow/:project/runs/:run/diagram",
                 "/api/flow/:project/runs/:run/replay",
+                "/api/knowledge/:knowledgeKey/pages/:pageId/dependents",
+                "/api/knowledge/:knowledgeKey/findings",
+                "/api/knowledge/:knowledgeKey/pages/:pageId/evidence",
                 "/web/factory/projects/:id/source-control-catalog",
                 "/web/factory/projects/:id/costs/summary",
                 "/web/factory/projects/:id/costs/models",
                 "/web/factory/projects/:id/costs/runs",
+                "/web/factory/projects/:id/fleet",
+                "/web/factory/projects/:id/capacity-holds",
+                "/web/factory/projects/:id/routing-review",
+                "/web/factory/projects/:id/interviews",
+                "/web/factory/projects/:id/goals/roadmap",
+                "/web/factory/projects/:id/spec-trace",
             ])))
         || (method == Method::POST
-            && (raw == "/web/verification/review"
+            && (matches!(raw, "/web/verification/review" | "/web/intake/items/import")
                 || templates_match(&[
                     "/api/flow/:project/preview",
                     "/api/flow/:project/runs",
                     "/api/flow/:project/runs/:run/cancel",
                     "/api/flow/:project/runs/:run/answer",
+                    "/api/flow/:project/runs/:run/compare",
                     "/api/flow/:project/runs/:run/pause",
                     "/api/flow/:project/runs/:run/resume",
+                    "/api/knowledge/:knowledgeKey/evidence-links",
+                    "/api/knowledge/:knowledgeKey/findings",
+                    "/web/factory/projects/:id/interviews",
+                    "/web/factory/projects/:id/goals/roadmap",
+                    "/web/factory/projects/:id/spec-trace",
                     "/web/factory/projects/:id/goals/assessments",
                     "/web/factory/projects/:id/goals/improvement-decisions",
                     "/web/factory/projects/:id/goals/bet-verdicts",
+                    "/web/factory/projects/:id/capacity-grants",
+                    "/web/factory/projects/:id/routing-review",
+                    "/web/factory/projects/:id/work-items/:item/planning-defer",
+                    "/web/factory/projects/:id/work-items/:item/planning-resume",
                     "/web/user-sessions/:id/title",
                     "/api/agents/:agentId/network/approval",
                     "/api/agents/:agentId/approve-network-tool-call",
@@ -123,12 +149,7 @@ pub(super) fn allowed_methods_decoded(path: &DecodedPath) -> Vec<&'static str> {
 
 pub(super) fn registered_request_decoded(request: &Request, path: &DecodedPath) -> bool {
     if path.raw().starts_with("/web/gitlab/") {
-        let configured = request
-            .extensions()
-            .get::<super::ProjectReads>()
-            .is_some_and(|projects| projects.gitlab.is_some());
-        return registered_in_decoded(GITLAB_ACTIONS, GITLAB_ROUTES, configured, request.method(), path)
-            && configured;
+        return registered_in_decoded(GITLAB_ACTIONS, GITLAB_ROUTES, true, request.method(), path);
     }
     is_registered_decoded(request.method(), path)
 }

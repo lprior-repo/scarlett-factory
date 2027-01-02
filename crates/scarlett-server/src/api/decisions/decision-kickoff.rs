@@ -7,10 +7,11 @@ use scarlett_core::contracts::factory_dispatch_settle::AttemptError;
 use scarlett_runtime::pg::factory_dispatch_leases::{DeferredDecisionRow, begin_claim_transaction};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::ProjectReads;
+use super::contract::agent_api::stored_scope::StoredScope;
 use super::feed_events::Feed;
 use super::intake_registry::RegistryError;
 use super::manual_run_start::{
@@ -18,7 +19,7 @@ use super::manual_run_start::{
     Started,
 };
 use super::run_review_scope::{is_own_publication, is_pull_request_review};
-use super::session_repository::{CardSeed, RunTarget, local_run_target, run_target};
+use super::session_repository::{RunTarget, repositoryless_run_target, run_target};
 use super::skill_originals;
 use super::skill_overrides_read::{self as skill_overrides, Original};
 use super::skill_yaml;
@@ -26,7 +27,7 @@ use super::source_control_session_create::{
     self as sessions, NewSession, is_valid_git_ref,
 };
 
-const LOCAL: &str = "local";
+const DISPATCH_ACTOR: &str = "factory-rule-dispatcher";
 
 #[derive(sqlx::FromRow)]
 struct BindingSource {
@@ -48,6 +49,14 @@ pub(super) fn kickoff_key(row: &DeferredDecisionRow) -> String {
 pub(super) struct DecisionRegistration<'a>(&'a DeferredDecisionRow);
 
 impl DecisionRegistration<'_> {
+    pub(super) async fn admit_recovery(self, tx: &mut PgConnection) -> Result<bool, sqlx::Error> {
+        let row = self.0;
+        sqlx::query("UPDATE factory_deferred_decisions SET plan_revision=COALESCE(plan_revision,'recovery')
+                     WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3")
+            .bind(&row.id).bind(&row.org_id).bind(&row.factory_project_id).execute(tx).await?;
+        Ok(true)
+    }
+
     pub(super) async fn admit_work(self, tx: &mut PgConnection, item: &str) -> Result<bool, sqlx::Error> {
         use scarlett_runtime::adapters::work_plan_admission::admit;
         let row = self.0;
@@ -55,7 +64,9 @@ impl DecisionRegistration<'_> {
             "SELECT plan_revision FROM factory_deferred_decisions
              WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3",
         ).bind(&row.id).bind(&row.org_id).bind(&row.factory_project_id).fetch_one(&mut *tx).await?;
-        if revision.is_some() { return Ok(true); }
+        if revision.as_deref().is_some_and(|revision| revision != "not-applicable") {
+            return Ok(true);
+        }
         let Some(revision) = admit(tx, &row.org_id, &row.factory_project_id, item).await? else {
             return Ok(false);
         };
@@ -214,6 +225,7 @@ async fn send_message(
 
 pub(super) async fn project_skill(
     pool: &PgPool,
+    org: &str,
     project: &str,
     name: &str,
 ) -> Result<Option<Value>, AttemptError> {
@@ -230,7 +242,7 @@ pub(super) async fn project_skill(
         .iter()
         .map(|record| record.as_original())
         .collect::<Vec<Original<'_>>>();
-    let overrides = skill_overrides::list_overrides(pool, LOCAL, project)
+    let overrides = skill_overrides::list_overrides(pool, org, project)
         .await
         .map_err(storage_error)?;
     let skills = skill_overrides::catalog(&originals, &overrides, &skill_yaml::decode)
@@ -238,8 +250,8 @@ pub(super) async fn project_skill(
     Ok(skills.into_iter().find(|skill| skill["name"] == name))
 }
 
-async fn resolve_skill(pool: &PgPool, project: &str, name: &str) -> Result<String, AttemptError> {
-    let skill = project_skill(pool, project, name)
+async fn resolve_skill(pool: &PgPool, org: &str, project: &str, name: &str) -> Result<String, AttemptError> {
+    let skill = project_skill(pool, org, project, name)
         .await?
         .ok_or_else(|| AttemptError::plain(format!("Skill not found: {name}")))?;
     if skill.pointer("/frontmatter/user-invocable") == Some(&Value::Bool(false)) {
@@ -342,7 +354,7 @@ async fn invoke_skill(
         None => project_repositories(&mut connection, row, storage.integrations).await?,
     };
     let (link, card) = if repos.is_empty() {
-        let target = local_run_target(&mut connection, &row.factory_project_id, item)
+        let target = repositoryless_run_target(&mut connection, &row.org_id, &row.factory_project_id, item)
             .await
             .map_err(storage_error)?;
         (String::new(), ready_card(target)?)
@@ -351,13 +363,11 @@ async fn invoke_skill(
         for repo in repos {
             let target = run_target(
                 &mut connection,
+                &row.org_id,
                 &row.factory_project_id,
                 &repo.provider,
                 &repo.link,
-                CardSeed {
-                    id: item,
-                    metadata: None,
-                },
+                item,
             )
             .await
             .map_err(storage_error)?;
@@ -381,7 +391,7 @@ async fn invoke_skill(
             is_pull_request_review(
                 pool,
                 &mut connection,
-                LOCAL,
+                &row.org_id,
                 &row.factory_project_id,
                 stored,
             )
@@ -394,7 +404,7 @@ async fn invoke_skill(
             false
         };
     let untrusted_checkout = pull_request_review
-        && !is_own_publication(&mut connection, LOCAL, &row.factory_project_id, item)
+        && !is_own_publication(&mut connection, &row.org_id, &row.factory_project_id, item)
             .await
             .map_err(storage_error)?;
     if link.is_empty() && (externally_authored || untrusted_checkout) {
@@ -417,7 +427,10 @@ async fn invoke_skill(
             message,
         })?;
     }
-    let mut instructions = resolve_skill(pool, &row.factory_project_id, skill).await?;
+    let proposed = resolve_skill(pool, &row.org_id, &row.factory_project_id, skill).await?;
+    let mut instructions = scarlett_runtime::pg::station_skills::pin_kickoff(
+        pool, &row.org_id, &row.factory_project_id, &kickoff_key, skill, proposed,
+    ).await.map_err(failed)?;
     if skill == "skill-writer" {
         let failures: Vec<(String, i64)> = sqlx::query_as(
             "SELECT decision->>'skillName', count(*) FROM factory_deferred_decisions \
@@ -441,13 +454,13 @@ async fn invoke_skill(
         for value in names {
             let name = value.as_str().filter(|name| matches!(*name, "test-reviewer" | "architectural-drift"))
                 .ok_or_else(|| AttemptError::plain("invalid additional skill"))?;
-            let content = resolve_skill(pool, &row.factory_project_id, name).await?;
+            let content = resolve_skill(pool, &row.org_id, &row.factory_project_id, name).await?;
             instructions.push_str("\n\n");
             instructions.push_str(&content);
         }
     }
     let review_branch = if pull_request_review {
-        super::run_review_scope::review_branch(pool, item, &row.factory_project_id)
+        super::run_review_scope::review_branch(pool, &row.org_id, item, &row.factory_project_id)
             .await
             .map_err(storage_error)?
     } else {
@@ -482,7 +495,7 @@ async fn invoke_skill(
             decision_session_id(&kickoff_key),
             SourceSession {
                 link,
-                owner: LOCAL.to_owned(),
+                owner: format!("factory-project:{}", row.factory_project_id),
                 branch: None,
                 base_branch: None,
             },
@@ -504,8 +517,11 @@ async fn invoke_skill(
         .filter(|title| !title.trim().is_empty() && title.len() <= 512)
         .unwrap_or("Factory work");
     let input = Map::new();
+    let project_id = Uuid::parse_str(&row.factory_project_id).map_err(failed)?;
+    let actor = deferred_actor(pool, row).await?;
+    let scope = StoredScope::new(row.org_id.as_str(), project_id, actor.as_str());
     let request = StartRequest {
-        project: &row.factory_project_id,
+        scope: &scope,
         session: &session_id,
         thread_title: title,
         kickoff_key: &kickoff_key,
@@ -528,12 +544,22 @@ async fn invoke_skill(
         .map_err(start_error)?
     {
         Started::Prepared(_) => Ok(()),
+        Started::NotFound => Err(AttemptError::Superseded),
         Started::Refused(reason) => Err(AttemptError::plain(reason)),
         Started::Superseded => Err(AttemptError::Superseded),
         Started::OlderConflict => Err(AttemptError::plain(
             manual_run_start::OLDER_CONFLICT_MESSAGE,
         )),
     }
+}
+
+async fn deferred_actor(pool: &PgPool, row: &DeferredDecisionRow) -> Result<String, AttemptError> {
+    let actor: Option<String> = sqlx::query_scalar(
+        "SELECT approved_by FROM factory_deferred_decisions WHERE id = $1::uuid
+         AND org_id = $2 AND factory_project_id = $3",
+    ).bind(&row.id).bind(&row.org_id).bind(&row.factory_project_id)
+      .fetch_one(pool).await.map_err(storage_error)?;
+    Ok(actor.unwrap_or_else(|| DISPATCH_ACTOR.to_owned()))
 }
 
 fn kickoff_message(
@@ -582,7 +608,7 @@ async fn create_session(
     let repo: SessionRepository = sqlx::query_as(
         "WITH repo AS (
             SELECT r.id::text AS link, COALESCE(r.branch, sr.default_branch) AS base_branch,
-                CASE WHEN p.model_scope IN ('factory','hybrid') THEN 'factory-project:' || $2 ELSE $1 END AS owner
+                CASE WHEN p.model_scope IN ('factory','hybrid') THEN 'factory-project:' || $2 ELSE p.created_by END AS owner
             FROM factory_project_repositories r
             JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id
             JOIN source_control_repositories sr ON sr.id::text = r.repository_id AND sr.installation_id = c.installation_id
@@ -653,7 +679,7 @@ async fn binding_source(
              AND i.org_id = b.org_id AND i.integration_id = c.integration_id \
          WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.work_item_id = $3 \
              AND b.role = $4 AND b.status = 'active' AND s.org_id = $1 \
-             AND s.factory_project_id = $2 AND c.factory_project_id = $2 AND s.user_id IN ($1, 'factory-project:' || $2) \
+             AND s.factory_project_id = $2 AND c.factory_project_id = $2 \
              AND (c.integration_id = 'github' OR c.integration_id = ANY($5::text[])) \
          ORDER BY b.created_at DESC, b.id DESC LIMIT 1",
     )
@@ -673,10 +699,9 @@ fn ready_card(
     match target {
         RunTarget::Ready(card) => Ok(*card),
         RunTarget::Conflict(rejection) => Err(AttemptError::plain(rejection.message)),
-        RunTarget::BoundRepositoryMissing => {
-            Err(AttemptError::plain("Factory session repository not found"))
-        }
-        RunTarget::Orphan(_) => Err(AttemptError::plain("Factory work item not found")),
+        RunTarget::BoundRepositoryMissing => Err(AttemptError::plain("Factory session repository not found")),
+        RunTarget::Missing => Err(AttemptError::Superseded),
+        RunTarget::Orphan(work_item) => Err(AttemptError::plain(format!("Board item has no work item {work_item}."))),
     }
 }
 

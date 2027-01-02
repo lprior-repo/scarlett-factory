@@ -24,9 +24,9 @@ DECLARE
     relation text;
 BEGIN
     FOREACH relation IN ARRAY ARRAY['scarlett_api_saved_queries', 'scarlett_api_query_history'] LOOP
-        IF NOT (SELECT relrowsecurity AND relforcerowsecurity FROM pg_catalog.pg_class WHERE oid = format('public.%I', relation)::regclass) THEN
+        IF NOT (SELECT relrowsecurity AND NOT relforcerowsecurity FROM pg_catalog.pg_class WHERE oid = format('public.%I', relation)::regclass) THEN
             EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', relation);
-            EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', relation);
+            EXECUTE format('ALTER TABLE public.%I NO FORCE ROW LEVEL SECURITY', relation);
         END IF;
         IF NOT EXISTS (SELECT FROM pg_catalog.pg_policies WHERE schemaname = 'public' AND tablename = relation AND policyname = 'scarlett_insights_project') THEN
             EXECUTE format(

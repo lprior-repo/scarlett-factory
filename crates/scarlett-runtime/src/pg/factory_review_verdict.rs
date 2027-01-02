@@ -1,4 +1,6 @@
 use crate::boards::{Board, StoredBoard, board_flow, stored_board_config};
+use super::source_control_target::SourceControlTarget;
+use scarlett_core::contracts::gitlab_reference::decode_merge_request_reference;
 use scarlett_core::board_engine::factory_contract::{
     has_pull_request, source_external_id, work_item_branch_source,
 };
@@ -179,11 +181,7 @@ pub async fn record_review_verdict(
     let item = contract_work_item(&card);
     let has_pull_request = has_pull_request(&item);
     let self_review = is_self_review(&card, &flow, stage, &item);
-    let self_findings = if self_review {
-        normalize_findings(request.findings)?
-    } else {
-        None
-    };
+    let findings = normalize_findings(request.findings)?;
     let context = ReviewContext {
         request,
         card: &card,
@@ -193,10 +191,22 @@ pub async fn record_review_verdict(
         head_sha: &head_sha,
     };
     let recorded = if self_review {
-        record_self_review(&mut transaction, &context, self_findings.as_deref()).await?
+        ensure_head_is_current(&context)?;
+        record_self_review(&mut transaction, &context, findings.as_deref()).await?
     } else {
         record_pull_request_review(&mut transaction, &context, has_pull_request).await?
     };
+    sqlx::query(
+        "INSERT INTO factory_change_reviews
+         (org_id, factory_project_id, card_id, parent_card_id, card_revision, binding_id, head,
+          contract_version, self_review, verdict, findings, rubric, acceptance_tests)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+    )
+    .bind(request.org_id).bind(&card.project).bind(&card.id).bind(&card.parent_work_item_id)
+    .bind(recorded.card_revision).bind(request.binding_id).bind(&head_sha)
+    .bind(request.reviewed_contract_version).bind(self_review).bind(request.verdict.as_str())
+    .bind(findings).bind(Json(request.rubric)).bind(Json(request.acceptance_tests))
+    .execute(&mut *transaction).await?;
     discoveries::file(&mut transaction, request.org_id, &card.project, &card.id, &head_sha, board.initial_phase(), request.discoveries).await?;
     bump_board_version(&mut transaction, request.org_id, &card.project).await?;
     transaction.commit().await?;
@@ -384,7 +394,11 @@ async fn record_pull_request_review(
     let reviewed_number = reviewed_pull_request_number(card);
     let findings = normalize_findings(request.findings)?;
     let recorded_at = db_timestamp(transaction).await?;
-    let metadata = pull_request_review_metadata(context, &recorded_at, findings, reviewed_number);
+    let mut metadata = pull_request_review_metadata(context, &recorded_at, findings, reviewed_number);
+    if let Some((source, target)) = capture_comment_target(transaction, context).await? {
+        metadata["reviewCommentSource"] = json!(source);
+        metadata["reviewCommentTarget"] = json!(target);
+    }
     write_card_metadata(transaction, request, card, metadata, false).await?;
     update_parent_verdict(
         transaction,
@@ -471,7 +485,9 @@ fn pull_request_review_metadata(
         "reviewAcceptanceTests".into(),
         json!(context.request.acceptance_tests),
     );
-    metadata.remove("reviewCommentPosted");
+    for key in ["reviewCommentPosted", "reviewCommentFailure", "reviewCommentSource", "reviewCommentTarget", "reviewedPullRequestNumber"] {
+        metadata.remove(key);
+    }
     if let Some(number) = reviewed_number {
         metadata.insert("reviewedPullRequestNumber".into(), json!(number));
     }
@@ -816,6 +832,40 @@ fn reviewed_pull_request_number(card: &CardRow) -> Option<i64> {
     pull_request_source_number(source).map(i64::from)
 }
 
+async fn capture_comment_target<'a>(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    context: &ReviewContext<'a>,
+) -> sqlx::Result<Option<(&'a str, SourceControlTarget)>> {
+    let card = context.card;
+    let item = contract_work_item(card);
+    let source = if scarlett_core::board_engine::factory_contract::is_pull_request_card(&item) {
+        primary_source(&card.sources)
+    } else {
+        serde_json::from_value::<PullRequestItem>(item).ok()
+            .and_then(|item| working_pull_request(&item, None))
+            .and_then(|index| card.sources.get(index))
+    };
+    let Some(source) = source.filter(|s| s["source_type"] == "pull-request") else { return Ok(None) };
+    let Some(id) = source["id"].as_str() else { return Ok(None) };
+    let scope = (context.request.org_id, card.project.as_str());
+    let target = match source["integration_id"].as_str() {
+        Some("gitlab") => {
+            let reference = source["external_id"].as_str().and_then(|id| id.strip_prefix("pull-request:"))
+                .and_then(decode_merge_request_reference);
+            let Some(reference) = reference else { return Ok(None) };
+            SourceControlTarget::capture(transaction, scope, "gitlab", &reference.host, &reference.project_id.to_string()).await?
+        }
+        Some("github") => {
+            let coordinates = source["url"].as_str().and_then(|url| url.strip_prefix("https://github.com/"))
+                .and_then(|url| url.split_once("/pull/"));
+            let Some((slug, _)) = coordinates else { return Ok(None) };
+            SourceControlTarget::capture(transaction, scope, "github", "github.com", slug).await?
+        }
+        _ => None,
+    };
+    Ok(target.map(|target| (id, target)))
+}
+
 fn known_head_sha(value: Option<&str>) -> Option<String> {
     let value = value?;
     valid_head_sha(value).then(|| value.to_ascii_lowercase())
@@ -870,121 +920,5 @@ fn normalize_findings(value: Option<&str>) -> Result<Option<String>, ReviewVerdi
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        CardRow, ReviewVerdictError, contract_work_item, normalize_findings, primary_source,
-        reviewed_pull_request_number,
-    };
-    use serde_json::{Value, json};
-
-    fn card(metadata: Value, sources: Vec<Value>) -> CardRow {
-        let source_metadata =
-            match primary_source(&sources).and_then(|source| source.get("metadata")) {
-                Some(value) => value.clone(),
-                None => json!({}),
-            };
-        CardRow {
-            id: "card".into(),
-            project: "project".into(),
-            board: "work".into(),
-            stages: vec!["review".into()],
-            metadata,
-            revision: 1,
-            parent_work_item_id: None,
-            source_metadata,
-            sources,
-        }
-    }
-
-    fn source(source_type: &str, number: i64, provider: &str, role: &str) -> Value {
-        json!({
-            "source_type": source_type,
-            "provider": provider,
-            "integration_id": provider,
-            "external_id": format!("{source_type}:{number}"),
-            "workspace_id": null,
-            "role": role,
-            "state": "open",
-            "metadata": {"githubPullRequestNumber": number}
-        })
-    }
-
-    fn pull_request(number: i64, provider: &str, role: &str) -> Value {
-        source("pull-request", number, provider, role)
-    }
-
-    fn issue(provider: &str) -> Value {
-        source("issue", 0, provider, "origin")
-    }
-
-    #[test]
-    fn pointer_selects_the_reviewed_attached_pull_request() {
-        let card = card(
-            json!({"openPullRequestNumber": 12}),
-            vec![
-                issue("github"),
-                pull_request(11, "github", "attached"),
-                pull_request(12, "github", "attached"),
-            ],
-        );
-        assert_eq!(reviewed_pull_request_number(&card), Some(12));
-    }
-
-    #[test]
-    fn a_typed_card_records_the_replacement_not_its_closed_first_pull_request() {
-        let mut closed = pull_request(1207, "github", "attached");
-        closed["state"] = json!("closed");
-        let card = card(
-            json!({"openPullRequestNumber": 1208}),
-            vec![closed, pull_request(1208, "github", "attached")],
-        );
-        assert_eq!(reviewed_pull_request_number(&card), Some(1208));
-    }
-
-    #[test]
-    fn untrusted_attached_pull_request_is_not_selected_without_pointer() {
-        let card = card(
-            json!({"untrustedPullRequests": ["github:pull-request:11"]}),
-            vec![
-                issue("github"),
-                pull_request(11, "github", "attached"),
-                pull_request(12, "github", "attached"),
-            ],
-        );
-        assert_eq!(reviewed_pull_request_number(&card), Some(12));
-    }
-
-    #[test]
-    fn findings_trim_and_truncate_at_utf16_boundary() {
-        let unchanged = normalize_findings(Some("  findings  "));
-        assert!(matches!(unchanged, Ok(Some(findings)) if findings == "findings"));
-        let input = format!("{}x", "😀".repeat(10_000));
-        let truncated = normalize_findings(Some(&input))
-            .expect("valid findings")
-            .expect("present");
-        assert_eq!(truncated.encode_utf16().count(), 20_000);
-        assert!(truncated.ends_with('…'));
-        assert!(matches!(
-            normalize_findings(Some(" \t\n ")),
-            Err(ReviewVerdictError::InvalidFindings)
-        ));
-    }
-
-    #[test]
-    fn contract_projection_keeps_stored_source_id_for_trust_keys() {
-        let source = issue("github");
-        let untrusted = pull_request(11, "github", "attached");
-        let trusted = pull_request(12, "github", "attached");
-        let card = card(
-            json!({"untrustedPullRequests": ["github:pull-request:11"]}),
-            vec![source, untrusted, trusted],
-        );
-        let item = contract_work_item(&card);
-        assert_eq!(
-            item["workItem"]["sources"][1]["externalId"],
-            "pull-request:11"
-        );
-        assert_eq!(reviewed_pull_request_number(&card), Some(12));
-        assert_eq!(item["source"], "github-issue");
-    }
-}
+#[path = "factory_review_verdict_tests.rs"]
+mod tests;

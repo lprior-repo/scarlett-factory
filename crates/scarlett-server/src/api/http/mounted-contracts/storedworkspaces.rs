@@ -53,29 +53,20 @@ async fn mounted_stored_scope_rejects_missing_malformed_unknown_and_foreign_proj
 {
     let fx = fixture().await?;
     let router = project_router(&fx).await?;
-    for project in [None, Some("not-a-uuid"), Some("")] {
+    let (status, body) = send_project(&router, Method::GET, "/api/stored/workspaces", None, None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "project_required");
+    for project in ["", "not-a-uuid", "00000000-0000-0000-0000-000000000000", FOREIGN_PROJECT] {
         let (status, body) = send_project(
             &router,
             Method::GET,
             "/api/stored/workspaces",
-            project,
-            None,
-        )
-        .await?;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(body["error"], "Select a project with X-Scarlett-Project.");
-    }
-    for project in [uuid::Uuid::nil().to_string(), FOREIGN_PROJECT.to_owned()] {
-        let (status, body) = send_project(
-            &router,
-            Method::GET,
-            "/api/stored/workspaces",
-            Some(&project),
+            Some(project),
             None,
         )
         .await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-        assert_eq!(body["error"], "Project not found");
+        assert_eq!(body["code"], "project_not_found");
     }
     let duplicate = Request::builder()
         .extension(crate::connection_metadata::loopback())
@@ -506,16 +497,16 @@ async fn mounted_stored_workspace_empty_id_uses_derived_id() -> TestResult {
 async fn mounted_stored_workspace_lists_more_than_one_hundred_items() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&fx.pool)
-        .await?;
     sqlx::query(
-        "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") SELECT 'mounted-ws-page-' || n,'draft','local','{}'::jsonb,now(),now() FROM generate_series(1,101) AS n",
+        "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\",org_id,project_id) SELECT 'mounted-ws-page-' || n,'draft','local','{}'::jsonb,now(),now(),'local',$1::uuid FROM generate_series(1,101) AS n",
     )
+    .bind(V1_PROJECT)
     .execute(&fx.pool)
     .await?;
     sqlx::query(
-        "INSERT INTO scarlett_workspace_versions (id,\"workspaceId\",\"versionNumber\",name,filesystem,\"createdAt\") SELECT 'mounted-ws-page-version-' || n,'mounted-ws-page-' || n,1,'Paged Workspace','{\"provider\":\"local\",\"config\":{}}'::jsonb,now() FROM generate_series(1,101) AS n",
+        "INSERT INTO scarlett_workspace_versions (id,\"workspaceId\",\"versionNumber\",name,filesystem,\"createdAt\",org_id,project_id) SELECT 'mounted-ws-page-version-' || n,'mounted-ws-page-' || n,1,'Paged Workspace','{\"provider\":\"local\",\"config\":{}}'::jsonb,now(),'local',$1::uuid FROM generate_series(1,101) AS n",
     )
+    .bind(V1_PROJECT)
     .execute(&fx.pool)
     .await?;
 
@@ -752,23 +743,23 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
     let version_id = "mounted-ws-invalid-persisted-config-v1";
     let timestamp = "2024-02-03T04:05:06.123456Z";
 
-    crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&fx.pool)
-        .await?;
     sqlx::query(
-        "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft','local',$2,$3::timestamp,$3::timestamp)",
+        "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\",org_id,project_id) VALUES ($1,'draft','local',$2,$3::timestamp,$3::timestamp,'local',$4::uuid)",
     )
     .bind(id)
     .bind(json!({}))
     .bind(timestamp)
+    .bind(V1_PROJECT)
     .execute(&fx.pool)
     .await?;
     sqlx::query(
-        "INSERT INTO scarlett_workspace_versions (id,\"workspaceId\",\"versionNumber\",name,filesystem,\"createdAt\") VALUES ($1,$2,1,'Invalid persisted workspace',$3,$4::timestamp)",
+        "INSERT INTO scarlett_workspace_versions (id,\"workspaceId\",\"versionNumber\",name,filesystem,\"createdAt\",org_id,project_id) VALUES ($1,$2,1,'Invalid persisted workspace',$3,$4::timestamp,'local',$5::uuid)",
     )
     .bind(version_id)
     .bind(id)
     .bind(json!({"provider": 4, "config": {}}))
     .bind(timestamp)
+    .bind(V1_PROJECT)
     .execute(&fx.pool)
     .await?;
     let original_version: Value =

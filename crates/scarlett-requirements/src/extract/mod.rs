@@ -1,18 +1,12 @@
-mod corpus;
 pub mod design;
-#[path = "run_api_api.rs"]
-mod run_api_api;
-#[path = "agent_api_routes.rs"]
-mod agent_api_routes;
-mod reference;
 pub mod registry;
-mod screens;
 
-use crate::error::{Result, io_error};
-use crate::source::Source;
-use crate::text::list_dir;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use crate::error::{RequirementError, Result, io_error};
+use crate::source::{SOURCES, Source};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Read;
+use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extracted {
@@ -29,17 +23,11 @@ pub struct SourceSet {
     pub rows: Vec<Extracted>,
 }
 
-pub struct SourceRoots<'a> {
-    pub run_api: &'a Path,
-    pub agent_api: &'a Path,
-    pub docs: &'a Path,
-    pub registry: &'a Path,
-}
-
 #[derive(Debug, Default)]
 pub struct Extraction {
     pub rows: Vec<SourceSet>,
     pub witnesses: Vec<SourceSet>,
+    pub catalog_sha256: String,
 }
 
 pub struct Collector {
@@ -113,39 +101,73 @@ pub fn read_text(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).map_err(|error| io_error(path, error))
 }
 
-pub fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for path in list_dir(dir)? {
-        if path.is_dir() {
-            walk_files(&path, out)?;
-        } else {
-            out.push(path);
+const CATALOGS: [&str; 3] = [
+    "requirements/source/api-operations.txt",
+    "requirements/source/agent-and-screen-behaviors.txt",
+    "requirements/source/workflow-behaviors.txt",
+];
+const MAX_CATALOG_BYTES: u64 = 512 * 1024;
+const MAX_CATALOG_ROWS: usize = 999;
+
+pub fn extract(docs: &Path, registry: &Path) -> Result<Extraction> {
+    let mut catalog = BTreeMap::new();
+    let mut ids = HashSet::new();
+    let mut digest = Sha256::new();
+    for file in CATALOGS {
+        let path = docs.join(file);
+        let mut text = String::new();
+        std::fs::File::open(&path)
+            .and_then(|file| file.take(MAX_CATALOG_BYTES + 1).read_to_string(&mut text))
+            .map_err(|error| io_error(&path, error))?;
+        if text.len() as u64 > MAX_CATALOG_BYTES {
+            return Err(catalog_error(&path, 0, "catalog exceeds size limit"));
+        }
+        digest.update((text.len() as u64).to_be_bytes());
+        digest.update(text.as_bytes());
+        for (index, line) in text.lines().enumerate() {
+            let number = index + 1;
+            if number > MAX_CATALOG_ROWS {
+                return Err(catalog_error(&path, number, "catalog exceeds row limit"));
+            }
+            let row = parse_catalog_row(&path, &format!("docs/{file}:{number}"), number, line)?;
+            if !ids.insert((row.source, row.key.clone())) {
+                return Err(catalog_error(&path, number, "duplicate requirement id"));
+            }
+            catalog.entry(row.source).or_insert_with(Vec::new).push(row);
         }
     }
-    Ok(())
+    let mut rows = vec![design::extract(docs)?];
+    rows.extend(SOURCES.into_iter().filter(|source| *source != Source::Design).map(|source| {
+        let rows = match catalog.remove(&source) {
+            Some(rows) => rows,
+            None => Vec::new(),
+        };
+        SourceSet { source, rows }
+    }));
+    Ok(Extraction {
+        rows,
+        witnesses: registry::extract(registry)?,
+        catalog_sha256: format!("{:x}", digest.finalize()),
+    })
 }
 
-pub fn extract(roots: &SourceRoots<'_>) -> Result<Extraction> {
-    let mut rows = vec![
-        design::extract(roots.docs)?,
-        run_api_api::extract(roots.run_api)?,
-    ];
-    rows.extend(screens::extract_run_api(roots.run_api)?);
-    rows.push(agent_api_routes::extract(roots.agent_api)?);
-    rows.push(screens::extract_playground(roots.agent_api)?);
-    rows.push(reference::extract(roots.agent_api)?);
-    rows.push(corpus::extract(
-        roots.docs,
-        Source::AgentApiCorpus,
-        "workflow-corpus-agent-api.md",
-    )?);
-    rows.push(corpus::extract(
-        roots.docs,
-        Source::RunApiCorpus,
-        "workflow-corpus-run-api.md",
-    )?);
-    let mut witnesses = registry::extract(roots.registry)?;
-    registry::name_rows(&mut rows, &witnesses);
-    witnesses.push(corpus::agent_api_sites(roots.agent_api)?);
-    witnesses.push(corpus::run_api_sites(roots.run_api)?);
-    Ok(Extraction { rows, witnesses })
+fn catalog_error(path: &Path, line: usize, reason: &str) -> RequirementError {
+    RequirementError::Input { path: path.to_path_buf(), line, reason: reason.to_string() }
+}
+
+fn parse_catalog_row(path: &Path, location: &str, number: usize, line: &str) -> Result<Extracted> {
+    let Some((id, rest)) = line.split_once(" | ") else {
+        return Err(catalog_error(path, number, "expected ID | AREA | BEHAVIOR"));
+    };
+    let Some((area, title)) = rest.split_once(" | ") else {
+        return Err(catalog_error(path, number, "expected ID | AREA | BEHAVIOR"));
+    };
+    let source = Source::of_id(id).filter(|source| *source != Source::Design);
+    let (Some(source), Some((_, key))) = (source, id.split_once(':')) else {
+        return Err(catalog_error(path, number, "unknown catalog source"));
+    };
+    if key.is_empty() || area.is_empty() || slug(area) != area || title.is_empty() {
+        return Err(catalog_error(path, number, "invalid id, area, or behavior"));
+    }
+    Ok(Extracted { source, key: key.to_string(), area: area.to_string(), location: location.to_string(), title: title.to_string() })
 }

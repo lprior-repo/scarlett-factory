@@ -62,10 +62,10 @@ macro_rules! review_rubric {
 review_rubric! {
     exact_scope => "Does the change implement exactly the requested behavior?",
     tests_preserved => "Were all acceptance tests kept strong, run, and free of special cases?",
-    minimal_change => "Is this the smallest correct change, without speculative work?",
+    minimal_change => "Is this the smallest readable change, without unused generics, one-implementation traits or unneeded configuration, preferring std and justifying each new dependency by a clause or measured win?",
     typed_errors => "Are errors typed, with no panics on error paths?",
     efficient_ownership => "Does the change avoid needless clones, shared ownership, boxes, and hot-path allocations?",
     unsafe_reviewed => "Is every unsafe block justified and covered by Miri, or is there no unsafe code?",
     public_docs => "Are public items documented, with doctests where useful?",
-    ready_unchanged => "Would a strong Rust engineer approve this change as written?",
+    ready_unchanged => "Would a strong Rust engineer approve this change as written, with readability preserved or improved?",
 }

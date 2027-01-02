@@ -135,9 +135,10 @@ async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_re
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
-    let (status,tool) = send(&router, Method::POST,
-        "/api/agents/code-agent/tools/run-workflow/execute",
-        Some(json!({"data":{"workflowId":"mounted-dynamic-run-workflow","inputData":{"name":"Grace"}}}))).await?;
+    let (status, tool) = super::agentworkflowmanagement::execute_approved_workflow_tool(
+        &router, "/api/agents/code-agent/tools/run-workflow/execute", "run-mapping-contract",
+        json!({"data":{"workflowId":"mounted-dynamic-run-workflow","inputData":{"name":"Grace"}}}),
+    ).await?;
     assert_eq!(status, StatusCode::OK, "{tool}");
     assert_eq!(
         tool,
@@ -211,7 +212,7 @@ async fn prepared_workflow_reads_array_paths_context_and_real_failure_steps() ->
 }
 
 #[tokio::test]
-async fn unsupported_agent_loops_never_register_or_prepare_a_run() -> TestResult {
+async fn invalid_agent_loops_never_register_or_prepare_a_run() -> TestResult {
     let fx = workflow_fixture().await?;
     let router = router_for(&fx).await?;
     for metadata in [json!({}), json!({"scarlettEngine":"scarlett-v1"})] {
@@ -223,7 +224,7 @@ async fn unsupported_agent_loops_never_register_or_prepare_a_run() -> TestResult
                 "id":"agent-foreach", "metadata":metadata,
                 "inputSchema":{"type":"array"}, "outputSchema":{"type":"array"},
                 "graph":[{"type":"foreach","id":"each","opts":{"concurrency":1},
-                    "step":{"type":"agent","id":"ask","agentId":"code-agent"}}]
+                    "step":{"type":"agent","id":"ask"}}]
             })),
         )
         .await?;

@@ -216,15 +216,17 @@ async fn check_ulid(conn: &mut PgConnection, ulid: Ulid) -> Result<(), ApiRunErr
 }
 
 fn workflow_name(source: &str) -> Result<String, ApiRunError> {
+    let document = scarlett_flow::yaml_guard::parse(source)
+        .map_err(|_| ApiRunError::Invalid("source"))?;
+    if let Some(name) = document.value.get("name").and_then(Value::as_str)
+        && !name.trim().is_empty()
+    {
+        return Ok(name.to_owned());
+    }
     let definition = owner::definition(source).map_err(|_| ApiRunError::Invalid("source"))?;
-    let finish = definition
-        .graph()
-        .finish
-        .ok_or(ApiRunError::Invalid("source"))?;
-    definition
-        .graph()
-        .nodes
-        .get(finish.as_usize())
+    let graph = definition.graph();
+    graph.finish.or_else(|| graph.entries.first().copied())
+        .and_then(|id| graph.nodes.get(id.as_usize()))
         .map(|node| node.name.clone())
         .ok_or(ApiRunError::Invalid("source"))
 }

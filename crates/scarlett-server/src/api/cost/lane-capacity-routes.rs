@@ -11,10 +11,15 @@ pub(in crate::units) async fn capacity_holds(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
+    let project = match project_path(path) {
+        Ok(project) => project,
+        Err(error) => return mutation_response(Err(error), request.headers()),
+    };
+    let authorized = authorize(&storage, &request, project);
+    let (parts, _) = request.into_parts();
     let result = async {
-        let project = project_path(path)?;
-        let scope = authorize(&storage, &request, project).await?;
-        let item = match request.uri().query() {
+        let scope = authorized.await?;
+        let item = match parts.uri.query() {
             None => None,
             Some(query) => Some(query.strip_prefix("item=").filter(|id| uuid::Uuid::parse_str(id).is_ok()).ok_or_else(invalid_query)?),
         };
@@ -34,7 +39,7 @@ pub(in crate::units) async fn capacity_holds(
         })).collect();
         Ok(json!({"holds": holds, "deferrals": deferrals, "canManage": owner}))
     }.await;
-    mutation_response(result, request.headers())
+    mutation_response(result, &parts.headers)
 }
 
 fn grant_error() -> Failure {
@@ -65,6 +70,7 @@ pub(in crate::units) async fn capacity_grant(
         }
         let key = idempotency_key(&headers)?;
         let id = lane_capacity::grant_capacity(&storage.pool, &scope.org, &project.to_string(), lane, tier, period, unit_kind, units, &scope.actor, reason, &key).await.map_err(|error| match error {
+            sqlx::Error::Protocol(message) if message == "invalid capacity grant" => grant_error(),
             sqlx::Error::Protocol(_) => Failure::new(StatusCode::CONFLICT, "capacity_grant_conflict", "The grant conflicts with current capacity or an earlier request. Refresh the hold before trying again."),
             _ => database(),
         })?;

@@ -408,6 +408,7 @@ fn reservation_counts(rows: &[sqlx::postgres::PgRow]) -> Result<ReservationCount
                             .checked_add(1)
                             .ok_or(FleetError::AccountingOverflow)?
                     }
+                    ModelTier::LocalGpu | ModelTier::Mid | ModelTier::Smart => {}
                 }
             }
             "reserved" => {
@@ -428,6 +429,7 @@ fn reservation_counts(rows: &[sqlx::postgres::PgRow]) -> Result<ReservationCount
                             .checked_add(slots)
                             .ok_or(FleetError::AccountingOverflow)?
                     }
+                    ModelTier::LocalGpu | ModelTier::Mid | ModelTier::Smart => {}
                 }
             }
             _ => return Err(FleetError::InvalidState),

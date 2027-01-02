@@ -43,6 +43,9 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
             match &*current_item {
                 _ if loading => rsx! { p { role: "status", "Loading work item and board…" } },
                 Some(Ok((card, definition))) => rsx! {
+                    crate::sessions::observatory::Observatory {
+                        key: "{project_id}/{card.id}", project: project_id.clone(), card: card.clone(), refresh,
+                    }
                     crate::lane_capacity::CapacityPanel {
                         project_id: project_id.clone(), item: Some(card.id.clone()),
                         alternate_item: card.work_item_id.clone(), revision: refresh,

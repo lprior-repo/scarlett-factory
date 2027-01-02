@@ -9,10 +9,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use scarlett_core::contracts::js_json::write_js_value;
 use serde_json::{Map, Value, json};
 
+use super::intake_catalog::IntakeCaller;
 use super::{ProjectReads, native_json, native_raw_json};
 
 #[path = "intake-reads-github.rs"]
-mod github;
+pub(in crate::units) mod github;
 #[path = "intake-reads-gitlab.rs"]
 mod gitlab;
 #[path = "intake-reads-linear.rs"]
@@ -41,12 +42,12 @@ pub(super) async fn linear_status_route(
 ) -> Response {
     linear::status(&storage, request).await
 }
-pub(super) async fn handle(storage: &ProjectReads, request: Request) -> Response {
+pub(super) async fn handle(storage: &ProjectReads, caller: &IntakeCaller, request: Request) -> Response {
     let query = request.uri().query().unwrap_or_default();
     let listed = if request.uri().path() == "/web/intake/sources" {
-        sources(storage, query).await
+        sources(storage, caller, query).await
     } else {
-        items(storage, query).await
+        items(storage, caller, query).await
     };
     match listed {
         Ok(body) => native_raw_json(StatusCode::OK, body, request.headers()),
@@ -85,7 +86,7 @@ enum ListedError {
     Unavailable,
 }
 
-async fn sources(storage: &ProjectReads, query: &str) -> Result<String, ListedError> {
+async fn sources(storage: &ProjectReads, caller: &IntakeCaller, query: &str) -> Result<String, ListedError> {
     let requested = query_param(query, "integrationId").filter(|id| !id.is_empty());
     let mut sources = Vec::new();
     let mut failures = Vec::new();
@@ -94,12 +95,13 @@ async fn sources(storage: &ProjectReads, query: &str) -> Result<String, ListedEr
             continue;
         }
         let listed = match *integration {
-            "github" => within_budget(integration, github::list_sources(&storage.pool)).await,
-            "gitlab" => match storage.gitlab.as_ref() {
-                Some(client) => within_budget(integration, client.list_sources()).await,
-                None => Err("GitLab is not configured".to_owned()),
+            "github" => within_budget(integration, github::list_sources(&storage.pool, caller)).await,
+            "gitlab" => match storage.live_gitlab(caller.org()).await {
+                Ok(Some(client)) => within_budget(integration, client.list_sources()).await,
+                Ok(None) => Err("GitLab is not configured".to_owned()),
+                Err(_) => Err("GitLab credential lookup failed".to_owned()),
             },
-            "linear" => within_budget(integration, linear::list_sources(storage)).await,
+            "linear" => within_budget(integration, linear::list_sources(storage, caller.org())).await,
             _ => continue,
         };
         match listed {
@@ -126,13 +128,13 @@ fn write_array(out: &mut String, items: &[Map<String, Value>]) {
     write_js_value(&Value::Array(values), out);
 }
 
-async fn items(storage: &ProjectReads, query: &str) -> Result<String, ListedError> {
+async fn items(storage: &ProjectReads, caller: &IntakeCaller, query: &str) -> Result<String, ListedError> {
     let cursors = decode_cursor_query(query)?;
-    let config = super::intake_config::get_config(
+    let config = super::intake_config::get_scoped_config(
         &storage.pool,
-        "local",
+        caller.org(),
+        caller.project(),
         storage.integrations,
-        true,
     )
     .await
     .map_err(|_| ListedError::Unavailable)?
@@ -159,19 +161,20 @@ async fn items(storage: &ProjectReads, query: &str) -> Result<String, ListedErro
                 within_budget(
                     integration,
                     github::list_items(
-                        &storage.pool,
-                        storage.github_app.as_ref(),
+                        storage,
+                        caller,
                         source_ids,
                         cursor,
                     ),
                 )
                 .await
             }
-            "gitlab" => match storage.gitlab.as_ref() {
-                Some(client) => {
-                    within_budget(integration, gitlab::list_items(client, source_ids, cursor)).await
+            "gitlab" => match storage.live_gitlab(caller.org()).await {
+                Ok(Some(client)) => {
+                    within_budget(integration, gitlab::list_items(&client, source_ids, cursor)).await
                 }
-                None => Err("GitLab is not configured".to_owned()),
+                Ok(None) => Err("GitLab is not configured".to_owned()),
+                Err(_) => Err("GitLab credential lookup failed".to_owned()),
             },
             "linear" => {
                 let ids = source_ids
@@ -181,7 +184,7 @@ async fn items(storage: &ProjectReads, query: &str) -> Result<String, ListedErro
                     .collect();
                 within_budget(
                     integration,
-                    linear::list_items(storage, ids, cursor.map(str::to_owned)),
+                    linear::list_items(storage, caller.org(), ids, cursor.map(str::to_owned)),
                 )
                 .await
                 .and_then(|page| {

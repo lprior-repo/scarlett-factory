@@ -115,7 +115,11 @@ pub(crate) fn StartWork(
             h3 { "Start work" }
             for session in card.session_views().filter(|session| !session.session_id.is_empty() && !session.thread_id.is_empty()) {
                 Link { key: "{session.role}/{session.thread_id}",
-                    to: Route::UserSession { project_id: project_id.clone(), thread_id: session.thread_id.to_owned() },
+                    to: if session.session_id == session.thread_id {
+                        Route::UserSession { project_id: project_id.clone(), thread_id: session.thread_id.to_owned() }
+                    } else {
+                        Route::WorkspaceSession { project_id: project_id.clone(), workspace_id: session.session_id.to_owned(), thread_id: session.thread_id.to_owned(), sessionId: None }
+                    },
                     "Watch {session.role} session"
                 }
                 crate::card_run_approval::CardRunApproval {
@@ -248,6 +252,10 @@ pub(crate) fn StartWork(
                 None => rsx! { p { role: "status", "Loading persisted run status…" } },
             }
             button { r#type: "button", onclick: move |_| decisions.restart(), "Refresh run status" }
+            crate::board_outcome::BoardOutcome { key: "{project_id}/{card.id}", project: project_id.clone(), card: card.id.clone(), refresh }
+            if card.metadata.open_pull_request_number.is_some() {
+                crate::board_change_request::BoardChangeRequest { key: "{project_id}/{card.id}", project: project_id, card: card.id.clone(), refresh }
+            }
         }
     }
 }
@@ -256,9 +264,10 @@ pub(crate) fn StartWork(
 #[component]
 fn StopRun(project_id: String, session_id: String, thread_id: String, refresh: u64) -> Element {
     let mut state = use_signal(|| StopState::Ready);
-    let mut running = use_resource(use_reactive!(|(project_id, thread_id, refresh)| async move {
+    let lookup_project = project_id.clone();
+    let mut running = use_resource(use_reactive!(|(lookup_project, thread_id, refresh)| async move {
         let _ = refresh;
-        api::active_threads(&project_id)
+        api::active_threads(&lookup_project)
             .await
             .map(|active| active.may_run(&thread_id))
     }));
@@ -277,9 +286,10 @@ fn StopRun(project_id: String, session_id: String, thread_id: String, refresh: u
             disabled: matches!(state(), StopState::Sending),
             onclick: move |_| {
                 let session_id = session_id.clone();
+                let project_id = project_id.clone();
                 state.set(StopState::Sending);
                 spawn(async move {
-                    match api::stop_session(&session_id).await {
+                    match api::stop_session(&project_id, &session_id).await {
                         Ok(()) => state.set(StopState::Requested),
                         Err(error) => state.set(StopState::Failed(error.to_string())),
                     }
@@ -400,6 +410,10 @@ mod tests {
         );
         assert_eq!(
             active_choice(&choices, "removed", "factory-default"),
+            ("work".to_owned(), "factory-default".to_owned()),
+        );
+        assert_eq!(
+            active_choice(&choices, "removed", "factory-review"),
             ("work".to_owned(), "factory-execute".to_owned()),
         );
         assert_eq!(

@@ -1,7 +1,9 @@
 pub mod admission;
+pub mod benchmark;
 pub mod board_engine;
 pub mod capacity;
 pub mod catalog;
+pub mod clarity;
 pub mod contract_clauses;
 pub mod contracts;
 pub mod controller_action;
@@ -15,6 +17,7 @@ pub mod goals;
 pub mod guards;
 pub mod lease;
 pub mod operations;
+pub mod protected_core;
 pub mod reconcile;
 pub mod request_context;
 pub mod review_rubric;

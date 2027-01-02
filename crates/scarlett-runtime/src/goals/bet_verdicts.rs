@@ -13,6 +13,7 @@ pub async fn record_bet_verdict(pool: &PgPool, path: &Path, org_id: &str, projec
     if !valid_item { return Ok(false); }
     let verdict = match input.verdict {
         BetVerdict::Confirmed => "confirmed",
+        BetVerdict::Partial => "partial",
         BetVerdict::Refuted => "refuted",
         BetVerdict::Inconclusive => "inconclusive",
     };

@@ -14,6 +14,9 @@ use uuid::Uuid;
 
 use super::{factory_schema, work_item_funding};
 
+#[path = "cost_agent_calls/goal_http.rs"]
+mod goal_http;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 const ORG: &str = "agent-call-org";
@@ -41,7 +44,7 @@ fn context(project: Uuid) -> AgentCallCostContext<'static> {
 
 async fn schema(pool: &PgPool) -> TestResult {
     work_item_funding::schema_setup(pool).await?;
-    sqlx::raw_sql("CREATE TABLE factory_board_items (org_id text, factory_project_id text, work_item_id text, metadata jsonb); CREATE TABLE factory_open_runs (org_id text, factory_project_id text, work_item_id text, kickoff_id text)")
+    sqlx::raw_sql("CREATE TABLE factory_board_items (org_id text, factory_project_id text, work_item_id text, metadata jsonb, id uuid DEFAULT gen_random_uuid()); CREATE TABLE factory_open_runs (org_id text, factory_project_id text, work_item_id text, kickoff_id text)")
         .execute(pool).await?;
     sqlx::raw_sql(
         "CREATE TABLE projects (\
@@ -62,6 +65,15 @@ async fn schema(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(include_str!("../../../../migrations/0463-agent-call-costs.sql"))
         .execute(pool)
         .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0555-goal-budget-states.sql").replace("public.", "").as_str())
+        .execute(pool).await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0569-goal-budget-agent-approvals.sql"))
+        .execute(pool).await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0575-agent-call-attempts.sql"))
+        .execute(pool).await?;
+    for sql in [include_str!("../../../../migrations/0620-budget-nodes.sql"), include_str!("../../../../migrations/0621-call-attribution.sql")] {
+        sqlx::raw_sql(sql).execute(pool).await?;
+    }
     sqlx::query(
         "INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) \
          VALUES ($1,$2,'owner','agent call fixture',now(),now())",
@@ -150,7 +162,7 @@ async fn agent_calls_charge_only_the_linked_goal_budget() -> TestResult {
         let project = id(1);
         sqlx::query("INSERT INTO factory_open_runs VALUES ($1,$2,'item','run-1')")
             .bind(ORG).bind(project.to_string()).execute(&pool).await?;
-        sqlx::query("INSERT INTO factory_board_items VALUES ($1,$2,'item','{\"objectiveId\":\"goal-a\"}')")
+        sqlx::query("INSERT INTO factory_board_items (org_id,factory_project_id,work_item_id,metadata) VALUES ($1,$2,'item','{\"objectiveId\":\"goal-a\"}')")
             .bind(ORG).bind(project.to_string()).execute(&pool).await?;
         let mut tx = pool.begin().await?;
         for (n, goal, limit) in [(2, "goal-a", 100), (3, "goal-b", 1)] {
@@ -158,7 +170,42 @@ async fn agent_calls_charge_only_the_linked_goal_budget() -> TestResult {
         }
         tx.commit().await?;
         assert!(begin_agent_call(&pool, context(project), CallCost::AtMost(100), None).await.is_ok());
-        assert!(matches!(begin_agent_call(&pool, context(project), CallCost::AtMost(1), None).await, Err(FundingError::CostControl(CostError::LimitExceeded))));
+        let refused = begin_agent_call(&pool, context(project), CallCost::AtMost(1), None).await;
+        let Err(FundingError::AgentGoalApprovalRequired { call_id, approval_id }) = refused else {
+            panic!("expected a goal approval");
+        };
+        let state: (String, Uuid, String) = sqlx::query_as(
+            "SELECT status,approval_id,blocked_work_item_id FROM factory_goal_budget_states WHERE goal_id='goal-a'",
+        ).fetch_one(&pool).await?;
+        assert_eq!(state, ("needs_owner".into(), approval_id, "item".into()));
+        let mut tx = pool.begin().await?;
+        let rejected = scarlett_runtime::pg::cost_approvals::approve_approval(
+            &mut tx, ORG, project, approval_id, "other", 1, "other", "hash",
+        ).await;
+        assert!(matches!(rejected, Err(CostError::NotOwner)));
+        tx.rollback().await?;
+        let mut tx = pool.begin().await?;
+        let decision = scarlett_runtime::pg::cost_approvals::approve_approval(
+            &mut tx, ORG, project, approval_id, "owner", 1, "owner", "hash",
+        ).await?;
+        assert_eq!(decision.approval.requested_limit, 101);
+        scarlett_runtime::pg::cost_approvals::requeue_approved_start(&mut tx, ORG, project, approval_id).await?;
+        tx.commit().await?;
+        let retry = || scarlett_runtime::pg::cost_agent_calls::begin_identified_agent_call(
+            &pool, context(project), CallCost::AtMost(1), None, call_id,
+        );
+        let (left, right) = tokio::join!(retry(), retry());
+        let (won, lost) = if left.is_ok() { (left, right) } else { (right, left) };
+        assert!(matches!(won?, AgentCallAuthorization::Reserved(r) if r.call_id == call_id));
+        assert!(matches!(lost, Err(FundingError::CallAlreadyReserved { .. })));
+        settle_agent_call(&pool, call_id, Some(1), at()).await?;
+        assert!(matches!(retry().await, Err(FundingError::CallAlreadyReserved { .. })));
+        let consumed: (i64, bool, String) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM factory_agent_calls WHERE call_id=$1),
+                    a.consumed_at IS NOT NULL,g.status FROM factory_cost_approvals a
+             JOIN factory_goal_budget_states g ON g.approval_id=a.id WHERE a.id=$2",
+        ).bind(call_id).bind(approval_id).fetch_one(&pool).await?;
+        assert_eq!(consumed, (1, true, "active".into()));
         Ok(())
     }).await
 }

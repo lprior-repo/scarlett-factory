@@ -13,73 +13,17 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
             "/web/integrations/platform/connect-tools/tools",
         ),
         (Method::POST, "/__restart-active-workflow-runs"),
-
-
         (Method::POST, "/api/agents/example/generate-legacy"),
         (Method::POST, "/api/agents/example/generate/vnext"),
-        (Method::POST, "/api/agents/example/listen"),
-        (Method::POST, "/api/agents/example/queue-message"),
-        (Method::POST, "/api/agents/example/queue-signal"),
-        (Method::POST, "/api/agents/example/runs/example/abort"),
-        (Method::POST, "/api/agents/example/send-message"),
-        (Method::POST, "/api/agents/example/speak"),
-
-
-
-
         (Method::POST, "/api/agents/example/stream/vnext"),
         (Method::POST, "/api/agents/example/stream/vnext/ui"),
         (Method::POST, "/api/agents/example/streamVNext"),
-        (Method::POST, "/api/memory/network/messages/delete"),
-        (Method::POST, "/api/memory/network/save-messages"),
-        (Method::POST, "/api/memory/network/threads"),
-        (Method::POST, "/api/agents/example/threads/subscribe"),
-
-        (Method::POST, "/api/workflows/example/restart-all-active-workflow-runs"),
-        (Method::POST, "/api/workflows/example/restart-all-active-workflow-runs-async"),
-        (Method::POST, "/api/workflows/example/restart-async"),
-
-
-
-        (Method::POST, "/api/workflows/example/start-async"),
-
-        (Method::POST, "/api/workflows/example/time-travel-async"),
-
         (Method::POST, "/web/config/providers/scarlett/connect"),
         (Method::POST, "/web/github/projects/example/sessions"),
     ] {
-        let (status, _, body) = raw(&router, method.clone(), path, None).await?;
-        let Some(operation) = crate::units::contract::find(&method, path) else {
-            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
-            continue;
-        };
-        assert_eq!(
-            operation.state,
-            crate::units::contract::State::Typed501,
-            "{method} {path} is still mounted"
-        );
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{method} {path}");
-        let body: Value = serde_json::from_slice(&body)?;
-        let expected = match operation.family {
-            crate::units::contract::Family::AgentApi => json!({
-                "error": "Not implemented",
-                "operation": operation.operation,
-                "slice": operation.slice
-            }),
-            crate::units::contract::Family::RunApi => json!({
-                "errors": [{
-                    "status": StatusCode::NOT_IMPLEMENTED.as_u16(),
-                    "title": "Not Implemented",
-                    "detail": format!("{} is not implemented", operation.operation),
-                    "code": "not_implemented",
-                    "meta": {
-                        "operation": operation.operation,
-                        "slice": operation.slice
-                    }
-                }]
-            }),
-        };
-        assert_eq!(body, expected, "{method} {path}");
+        assert!(crate::units::contract::find(&method, path).is_none(), "{method} {path}");
+        let (status, _, _) = raw(&router, method.clone(), path, None).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
     }
     Ok(())
 }

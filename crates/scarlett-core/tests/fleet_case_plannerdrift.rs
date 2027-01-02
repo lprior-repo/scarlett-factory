@@ -8,6 +8,7 @@ fn planner_drift_worker(index: usize, tier: ModelTier) -> WorkerRecord {
     let (worker_id, role) = match tier {
         ModelTier::Auto => (format!("auto-{index}"), "builder"),
         ModelTier::SolLow => (format!("director-{index}"), "director"),
+        tier => (format!("{tier:?}-{index}"), "builder"),
     };
     WorkerRecord {
         worker_id,

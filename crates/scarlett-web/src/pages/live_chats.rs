@@ -1,5 +1,7 @@
 pub(crate) mod client;
-mod stream;
+pub(super) mod index;
+mod live_browser;
+pub(crate) mod stream;
 #[cfg(test)]
 mod tests;
 
@@ -10,6 +12,7 @@ use serde_json::json;
 
 use client::{Agent, Message, Thread};
 use stream::StreamUpdate;
+use crate::agent_approvals::{AgentApprovals, ApprovalQueue, ApprovalScope, use_approval_queue};
 
 use crate::{playground::{AgentTab, ConversationTab}, routes::Route};
 
@@ -278,6 +281,7 @@ struct ConversationState {
     run_id: Signal<Option<String>>,
     busy: Signal<bool>,
     error: Signal<Option<String>>,
+    approvals: ApprovalQueue,
     generation: Signal<u64>,
 }
 
@@ -310,6 +314,7 @@ fn Conversation(project_id: String, loaded: Loaded, new_route: Route) -> Element
         run_id: use_signal(|| None),
         busy: use_signal(|| false),
         error: use_signal(|| None),
+        approvals: use_approval_queue(),
         generation: use_signal(|| 0_u64),
     };
     let messages = state.messages.read().clone();
@@ -320,6 +325,12 @@ fn Conversation(project_id: String, loaded: Loaded, new_route: Route) -> Element
     let submit_loaded = loaded.clone();
     let abort_project = project_id.clone();
     let abort_loaded = loaded.clone();
+    let reply_project = project_id.clone();
+    let reply_loaded = loaded.clone();
+    let scope = ApprovalScope {
+        project: Some(project_id.clone()), agent: loaded.agent.id.clone(),
+        thread: Some((loaded.thread.id.clone(), loaded.resource_id.clone())),
+    };
 
     rsx! {
         div { class: "live-chat-detail",
@@ -338,7 +349,10 @@ fn Conversation(project_id: String, loaded: Loaded, new_route: Route) -> Element
                 }
                 button {
                     r#type: "button",
+                    disabled: *state.busy.read() || state.approvals.is_busy(),
                     onclick: move |_| {
+                        if *state.busy.peek() || state.approvals.is_busy() { return; }
+                        state.approvals.refresh();
                         let generation = state.next_generation();
                         state.clear_turn();
                         put(state.busy, true);
@@ -347,6 +361,12 @@ fn Conversation(project_id: String, loaded: Loaded, new_route: Route) -> Element
                     },
                     "Reload"
                 }
+            }
+            live_browser::BrowserPanel {
+                key: "{project_id}/{loaded.agent.id}/{loaded.thread.id}",
+                project_id: project_id.clone(),
+                agent_id: loaded.agent.id.clone(),
+                thread_id: loaded.thread.id.clone(),
             }
             div { class: "live-chat-transcript", aria_label: "Conversation messages", aria_live: "polite",
                 if messages.is_empty() && state.pending_user.read().is_none() {
@@ -374,10 +394,26 @@ fn Conversation(project_id: String, loaded: Loaded, new_route: Route) -> Element
             if let Some(message) = state.error.read().as_ref() {
                 p { role: "alert", "{message}" }
             }
+            AgentApprovals {
+                scope, agent_name: loaded.agent.name.clone(), queue: state.approvals,
+                run_busy: *state.busy.read(),
+                on_reply: move |(mut text, finished): (String, bool)| {
+                    if !finished {
+                        edit(state.reply, |reply| reply.get_or_insert_with(String::new).push_str(&text));
+                        return;
+                    }
+                    let generation = state.next_generation();
+                    put(state.busy, true);
+                    if let Some(prior) = state.reply.peek().as_ref().filter(|text| !text.is_empty()) {
+                        text.insert_str(0, prior);
+                    }
+                    spawn(complete_reply(state, reply_project.clone(), reply_loaded.clone(), generation, text));
+                },
+            }
             form {
                 onsubmit: move |event: FormEvent| {
                     event.prevent_default();
-                    if *state.busy.peek() {
+                    if *state.busy.peek() || state.approvals.is_blocked() {
                         return;
                     }
                     let prompt = state.draft.peek().trim().to_owned();
@@ -412,13 +448,13 @@ fn Conversation(project_id: String, loaded: Loaded, new_route: Route) -> Element
                     id: "live-chat-prompt",
                     rows: 5,
                     maxlength: MAX_PROMPT_CHARS,
-                    disabled: *state.busy.read(),
+                    disabled: *state.busy.read() || state.approvals.is_blocked(),
                     value: "{state.draft}",
                     oninput: move |event| put(state.draft, event.value()),
                 }
                 button {
                     r#type: "submit",
-                    disabled: *state.busy.read() || state.draft.read().trim().is_empty(),
+                    disabled: *state.busy.read() || state.approvals.is_blocked() || state.draft.read().trim().is_empty(),
                     if *state.busy.read() { "Sending…" } else { "Send" }
                 }
                 if *state.busy.read() {
@@ -451,6 +487,34 @@ fn local_message(generation: u64, role: &str, text: &str) -> Message {
         created_at: None,
     }
 }
+
+async fn complete_reply(state: ConversationState, project: String, loaded: Loaded, generation: u64, text: String) {
+    if loaded.agent.id == "code-agent" {
+        put(state.draft, String::new());
+        reload(state, project, loaded, generation, None).await;
+        return;
+    }
+    if loaded.agent.read_only() {
+        if let Some(message) = state.pending_user.peek().clone() {
+            edit(state.messages, |messages| messages.push(message));
+        }
+        edit(state.messages, |messages| messages.push(local_message(generation, "assistant", &text)));
+        put(state.draft, String::new());
+        state.clear_turn();
+        return;
+    }
+    let result = client::save_message(&project, &loaded.agent.id, &loaded.thread.id, &loaded.resource_id, "assistant", &text).await;
+    if !state.current(generation) { return; }
+    state.clear_turn();
+    match result {
+        Ok(message) => {
+            edit(state.messages, |messages| messages.push(message));
+            put(state.draft, String::new());
+        }
+        Err(message) => put(state.error, Some(format!("The agent replied, but the reply could not be saved: {message}. Reload before retrying."))),
+    }
+}
+
 
 async fn reload(
     state: ConversationState,
@@ -561,47 +625,14 @@ async fn submit(
     if !state.current(generation) {
         return;
     }
+    if result.is_err() { state.approvals.refresh(); }
     match result {
-        Ok(_) if code_agent => {
+        Ok(turn) if !turn.pending.is_empty() => {
+            state.approvals.paused(turn.pending);
             put(state.draft, String::new());
-            reload(state, project, loaded, generation, None).await
+            put(state.busy, false);
         }
-        Ok(turn) if read_only => {
-            if let Some(message) = state.pending_user.peek().clone() {
-                edit(state.messages, |messages| messages.push(message));
-            }
-            edit(state.messages, |messages| {
-                messages.push(local_message(generation, "assistant", &turn.text));
-            });
-            put(state.draft, String::new());
-            state.clear_turn();
-        }
-        Ok(turn) => {
-            match client::save_message(
-                &project,
-                &loaded.agent.id,
-                &loaded.thread.id,
-                &loaded.resource_id,
-                "assistant",
-                &turn.text,
-            )
-            .await
-            {
-                Ok(message) if state.current(generation) => {
-                    edit(state.messages, |messages| messages.push(message));
-                    put(state.draft, String::new());
-                    state.clear_turn();
-                }
-                Ok(_) => {}
-                Err(message) if state.current(generation) => {
-                    state.clear_turn();
-                    put(state.error, Some(format!(
-                        "The agent replied, but the reply could not be saved: {message}. Reload before retrying."
-                    )));
-                }
-                Err(_) => {}
-            }
-        }
+        Ok(turn) => complete_reply(state, project, loaded, generation, turn.text).await,
         Err(message) if code_agent => {
             reload(state, project, loaded, generation, Some(message)).await;
         }

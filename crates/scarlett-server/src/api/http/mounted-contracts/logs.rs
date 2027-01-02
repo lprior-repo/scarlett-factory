@@ -134,7 +134,7 @@ async fn log_run_filters_and_scope_are_applied_before_pagination() -> TestResult
         let time = format!("2025-01-0{i}T00:00:00Z");
         let payload = json!({"runId":run,"level":"warn","tag":"task:completed","message":format!("event-{i}"),"timestamp":time});
         sqlx::query(
-            "INSERT INTO scarlett_observability_events(kind,id,payload,timestamp,project_id) VALUES('log',$1,$2,$3::text::timestamptz,$4::uuid)",
+            "INSERT INTO scarlett_observability_events(kind,id,payload,timestamp,org_id,project_id) VALUES('log',$1,$2,$3::text::timestamptz,'local',$4::uuid)",
         )
         .bind(i.to_string())
         .bind(payload)

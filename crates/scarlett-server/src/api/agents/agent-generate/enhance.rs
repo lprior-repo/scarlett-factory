@@ -164,8 +164,8 @@ pub(in crate::units) async fn execute(
             provider_id,
             model_id,
             agent_id,
-            &format!("enhance:{agent_id}"),
-        );
+            &format!("enhance:{}", uuid::Uuid::new_v4()),
+        ).map_err(|error| provider_transport_error(&scarlett_runtime::turn::FactoryError::new(error.to_string()), headers))?;
         let policy = format!("agent-enhance:{model}");
         let Some(http) = route.http(&mut wire, tenant, &policy, funding) else {
             continue;

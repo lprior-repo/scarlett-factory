@@ -1,3 +1,5 @@
+mod benchmarks;
+
 use std::collections::BTreeMap;
 
 use dioxus::prelude::*;
@@ -77,7 +79,8 @@ pub fn MetricsScreen(project_id: String, query: String) -> Element {
         if project_id.trim().is_empty() {
             super::Unconfigured { screen: super::Screen::Metrics }
         } else {
-            MetricsDashboard { project_id, api, initial_query: query.clone(), route_query: query }
+            MetricsDashboard { project_id: project_id.clone(), api, initial_query: query.clone(), route_query: query }
+            benchmarks::Benchmarks { key: "{project_id}", project_id: project_id.clone() }
         }
     }
 }

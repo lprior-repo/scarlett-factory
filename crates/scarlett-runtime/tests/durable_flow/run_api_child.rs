@@ -281,7 +281,7 @@ async fn cancelling_the_parent_cancels_its_waiting_child_and_skips_the_rest()
         [(kids[0].0, "cancelled".to_owned())]
     );
     let report = owner::inspect(pool, &project, run).await?;
-    assert_eq!(report["result"], Value::Null, "{report}");
+    assert_eq!(report["result"], json!({"reason": "cancelled"}), "{report}");
     let statuses: Vec<(&str, &str)> = report["outcomes"]
         .as_array()
         .map(|items| {

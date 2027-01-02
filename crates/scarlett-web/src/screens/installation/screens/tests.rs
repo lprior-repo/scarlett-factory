@@ -209,6 +209,7 @@ fn github_screen_renders_token_and_app_owner_controls() {
     let token = render(InstallScreen::Github, github.clone());
     assert!(token.contains("name=\"github_token\""), "{token}");
     github.github.strategy = GithubStrategyForm::App;
+    github.canonical_url = "https://scarlett.example.com".into();
     github.github.owner = GithubOwner::Org {
         slug: "scarlett".into(),
     };
@@ -221,6 +222,7 @@ fn github_screen_renders_token_and_app_owner_controls() {
         app.contains("After creating the app, GitHub will redirect back to"),
         "{app}"
     );
+    assert!(app.contains("<code>https://scarlett.example.com</code>"), "{app}");
 }
 
 fn app_session(strategy: GithubStrategy) -> Session {

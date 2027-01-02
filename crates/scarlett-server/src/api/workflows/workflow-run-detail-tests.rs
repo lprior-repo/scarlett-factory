@@ -8,7 +8,7 @@ use axum::{
 use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::{
     workflow_history_import::{
-        WorkflowHistoryImportError, WorkflowHistoryImportPage, import_workflow_history_v1_page,
+        WorkflowHistoryImportPage, import_workflow_history_v1_page,
     },
     workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
 };
@@ -31,13 +31,13 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'local', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(PROJECT)
     .execute(&pool)
     .await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'local', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(OTHER_PROJECT)
     .execute(&pool)
@@ -441,7 +441,7 @@ async fn seed_older(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> Te
         INSERT INTO public.factory_run_bindings
             (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
              session_id, branch, status, created_at)
-        VALUES (md5($1 || ':' || $2)::uuid, 'org', $3, 'legacy', 'legacy', '',
+        VALUES (md5($1 || ':' || $2)::uuid, 'local', $3, 'legacy', 'legacy', '',
                 'legacy-owner', '', 'legacy', 'active', now())
         ON CONFLICT (id) DO NOTHING
         "#,
@@ -641,35 +641,31 @@ async fn startup_import_refuses_to_replace_referenced_history() -> TestResult {
     seed_older(&pool, TEMPLATE, "dependent", "2026-01-01 00:00:00.000600").await?;
     seed_older(&pool, TEMPLATE, "before-dependent", "2026-01-01 00:00:00").await?;
     let page_size = NonZeroU32::new(2).ok_or("invalid import page size")?;
-    assert!(matches!(
-        import_workflow_history_v1_page(&pool, page_size).await,
-        Err(WorkflowHistoryImportError::SharedState { workflow_name, run_id })
-            if workflow_name == TEMPLATE && run_id == "dependent"
-    ));
     assert_eq!(
-        get(
-            &router,
-            &format!("{BUILDER_RUNS}/dependent"),
-            StatusCode::OK
-        )
-        .await?,
+        import_workflow_history_v1_page(&pool, page_size).await?,
+        WorkflowHistoryImportPage::Progress { retired: NonZeroU32::MIN }
+    );
+    assert_eq!(
+        get(&router, &format!("{BUILDER_RUNS}/dependent"), StatusCode::OK).await?,
         expected_completed_journal(TEMPLATE, "dependent")
     );
-    let retained: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1",
+    let retained: Vec<String> = sqlx::query_scalar(
+        "SELECT run_id FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1",
+    )
+    .bind(TEMPLATE)
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(retained, ["dependent"]);
+    let skipped: String = sqlx::query_scalar(
+        "SELECT skip_reason FROM public.scarlett_workflow_v1_retired WHERE workflow_name=$1 AND run_id='dependent' AND NOT source_retired",
     )
     .bind(TEMPLATE)
     .fetch_one(&pool)
     .await?;
-    assert_eq!(retained, 2);
+    assert_eq!(skipped, "shared native state");
     assert_eq!(
-        get(
-            &router,
-            &format!("{BUILDER_RUNS}/before-dependent"),
-            StatusCode::NOT_FOUND
-        )
-        .await?,
-        json!({"error":"Workflow run not found"})
+        get(&router, &format!("{BUILDER_RUNS}/before-dependent"), StatusCode::OK).await?,
+        expected_older(TEMPLATE, "before-dependent")
     );
     Ok(())
 }

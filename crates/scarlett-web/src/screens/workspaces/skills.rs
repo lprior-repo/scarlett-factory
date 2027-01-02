@@ -72,19 +72,26 @@ pub fn searches_registry(query: &str) -> bool {
 }
 
 pub fn parse_skill_source(top_source: &str, skill_name: Option<&str>) -> Option<SkillSource> {
-    let clean = top_source
-        .trim()
+    if top_source.chars().any(char::is_control) {
+        return None;
+    }
+    let source = top_source.trim();
+    let clean = source
         .strip_prefix("https://")
-        .or_else(|| top_source.trim().strip_prefix("http://"))
-        .unwrap_or(top_source.trim());
+        .or_else(|| source.strip_prefix("http://"))
+        .unwrap_or(source);
     let clean = clean.strip_prefix("github.com/").unwrap_or(clean);
     let clean = clean.strip_suffix('/').unwrap_or(clean);
     let parts = clean.split('/').collect::<Vec<_>>();
     if !(2..=3).contains(&parts.len()) || parts.iter().any(|part| !valid_source_part(part)) {
         return None;
     }
-    let name = parts.get(2).copied().or(skill_name)?.trim();
-    if name.is_empty() || !valid_source_part(name) {
+    let name = parts.get(2).copied().or(skill_name)?;
+    if name.chars().any(char::is_control) {
+        return None;
+    }
+    let name = name.trim();
+    if !valid_source_part(name) {
         return None;
     }
     Some(SkillSource {

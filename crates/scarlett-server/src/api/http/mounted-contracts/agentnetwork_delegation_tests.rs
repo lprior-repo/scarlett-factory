@@ -1,5 +1,5 @@
 use super::*;
-use crate::units::contract::agent_api::stored_scope::test_support::{ORG, PROJECT};
+
 use std::sync::{Arc, Mutex};
 
 struct DelegationProvider {
@@ -63,9 +63,9 @@ async fn fixture_with_child() -> TestResult<Fixture> {
     let fx = fixture().await?;
     seed_network_root(&fx.pool, json!({"research":{"id":"research"}})).await?;
     sqlx::query(r#"INSERT INTO scarlett_agents (id,status,"activeVersionId","authorId",visibility,"createdAt","updatedAt",org_id,project_id) VALUES ('research','published','research-v1','local','private',now(),now(),$1,$2)"#)
-        .bind(ORG).bind(PROJECT).execute(&fx.pool).await?;
+        .bind("local").bind(uuid::Uuid::parse_str(V1_PROJECT)?).execute(&fx.pool).await?;
     sqlx::query(r#"INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt",org_id,project_id) VALUES ('research-v1','research',1,'Research','Find sources','{"provider":"openai","name":"gpt-4o"}',now(),$1,$2)"#)
-        .bind(ORG).bind(PROJECT).execute(&fx.pool).await?;
+        .bind("local").bind(uuid::Uuid::parse_str(V1_PROJECT)?).execute(&fx.pool).await?;
     Ok(fx)
 }
 
@@ -92,7 +92,7 @@ async fn delegated_agent_uses_child_memory_under_the_callers_identity() -> TestR
     assert_eq!(events.last().ok_or("missing finish")?["payload"]["text"], "Child answer");
     let threads = sqlx::query_scalar::<_, String>(r#"
         SELECT id FROM scarlett_threads WHERE "resourceId"='net-user-1-research' AND org_id=$1 AND project_id=$2 LIMIT 2
-    "#).bind(ORG).bind(PROJECT).fetch_all(&fx.pool).await?;
+    "#).bind("local").bind(uuid::Uuid::parse_str(V1_PROJECT)?).fetch_all(&fx.pool).await?;
     assert_eq!(threads.len(), 1);
     let requests = provider.requests.lock().map_err(|_| "fixture request lock")?;
     let children: Vec<_> = requests.iter().filter(|request| request["model"] == "gpt-4o").collect();
@@ -107,7 +107,7 @@ async fn delegation_hook_updates_the_child_instruction_context() -> TestResult {
     let fx = fixture_with_child().await?;
     sqlx::query("UPDATE scarlett_agent_versions SET instructions=$1 WHERE id='research-v1' AND org_id=$2 AND project_id=$3")
         .bind(json!([{"type":"prompt_block","content":"Specialty: {{specialty}}"}]))
-        .bind(ORG).bind(PROJECT).execute(&fx.pool).await?;
+        .bind("local").bind(uuid::Uuid::parse_str(V1_PROJECT)?).execute(&fx.pool).await?;
     let hook = crate::units::agent_generate::network::DelegationStart(Arc::new(|id, context| {
         context["specialty"] = json!(id);
         Ok(())

@@ -1,22 +1,22 @@
-agent-api-playground:/agent-builder | approved-exclusion | agent-builder | packages/playground/src/App.tsx:195 | - | - | U-3
-agent-api-playground::id | approved-exclusion | agent-builder | packages/playground/src/App.tsx:218 | - | - | U-3
-agent-api-playground::id#2 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:241 | - | - | U-3
-agent-api-playground::id/edit | approved-exclusion | agent-builder | packages/playground/src/App.tsx:221 | - | - | U-3
-agent-api-playground::id/edit#2 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:244 | - | - | U-3
-agent-api-playground::id/view | approved-exclusion | agent-builder | packages/playground/src/App.tsx:222 | - | - | U-3
-agent-api-playground::id/view#2 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:245 | - | - | U-3
-agent-api-playground:agents#2 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:203 | - | - | U-3
-agent-api-playground:agents#3 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:213 | - | - | U-3
-agent-api-playground:create | approved-exclusion | agent-builder | packages/playground/src/App.tsx:216 | - | - | U-3
-agent-api-playground:create#2 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:239 | - | - | U-3
-agent-api-playground:favorite | approved-exclusion | agent-builder | packages/playground/src/App.tsx:259 | - | - | U-3
-agent-api-playground:index#2 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:199 | - | - | U-3
-agent-api-playground:index#3 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:207 | - | - | U-3
-agent-api-playground:index#4 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:230 | - | - | U-3
-agent-api-playground:index#5 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:253 | - | - | U-3
-agent-api-playground:index#6 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:263 | - | - | U-3
-agent-api-playground:index#7 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:273 | - | - | U-3
-agent-api-playground:infrastructure | approved-exclusion | agent-builder | packages/playground/src/App.tsx:249 | - | - | U-3
-agent-api-playground:library | approved-exclusion | agent-builder | packages/playground/src/App.tsx:269 | - | - | U-3
-agent-api-playground:skills#2 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:226 | - | - | U-3
-agent-api-playground:skills#3 | approved-exclusion | agent-builder | packages/playground/src/App.tsx:236 | - | - | U-3
+agent-api-playground:/agent-builder | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:1 | Open /agent-builder | - | U-3
+agent-api-playground::id | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:54 | Open :id | - | U-3
+agent-api-playground::id#2 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:55 | Open :id#2 | - | U-3
+agent-api-playground::id/edit | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:56 | Open :id/edit | - | U-3
+agent-api-playground::id/edit#2 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:57 | Open :id/edit#2 | - | U-3
+agent-api-playground::id/view | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:58 | Open :id/view | - | U-3
+agent-api-playground::id/view#2 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:59 | Open :id/view#2 | - | U-3
+agent-api-playground:agents#2 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:61 | Open agents#2 | - | U-3
+agent-api-playground:agents#3 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:62 | Open agents#3 | - | U-3
+agent-api-playground:create | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:66 | Open create | - | U-3
+agent-api-playground:create#2 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:67 | Open create#2 | - | U-3
+agent-api-playground:favorite | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:69 | Open favorite | - | U-3
+agent-api-playground:index#2 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:74 | Open index#2 | - | U-3
+agent-api-playground:index#3 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:75 | Open index#3 | - | U-3
+agent-api-playground:index#4 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:76 | Open index#4 | - | U-3
+agent-api-playground:index#5 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:77 | Open index#5 | - | U-3
+agent-api-playground:index#6 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:78 | Open index#6 | - | U-3
+agent-api-playground:index#7 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:79 | Open index#7 | - | U-3
+agent-api-playground:infrastructure | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:82 | Open infrastructure | - | U-3
+agent-api-playground:library | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:86 | Open library | - | U-3
+agent-api-playground:skills#2 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:93 | Open skills#2 | - | U-3
+agent-api-playground:skills#3 | approved-exclusion | agent-builder | docs/requirements/source/agent-and-screen-behaviors.txt:94 | Open skills#3 | - | U-3

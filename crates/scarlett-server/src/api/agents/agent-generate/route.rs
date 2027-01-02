@@ -97,6 +97,7 @@ impl Route {
                 wire,
                 tenant,
                 policy,
+                &custom.pinned,
             )),
         }?;
         Some(http.map(|client| match funding {

@@ -3,6 +3,11 @@ use axum::extract::{Extension, Request};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::Response;
 use serde::Deserialize;
+use rig_reqwest::reqwest;
+
+#[path = "gitlab-action-recovery.rs"]
+mod recovery;
+use recovery::{send_write, reconcile};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -10,7 +15,7 @@ use super::mr_read::{linked_target, safe_positive_integer, supported_connection}
 use super::result::{StatusResponse, fetch_failure};
 use super::{DirectGitLab, ProjectReads, bounded_body, error, local_project_id, path_segment, respond};
 use crate::units::{
-    contract::{ApiError, principal::ApiPrincipal},
+    contract::ApiError,
     run_api::board_requests,
     request_auth::resolve_request_auth,
     source_control_session_create::is_valid_git_ref,
@@ -27,8 +32,10 @@ enum Action {
     Merge(u64),
     Discussion(u64),
     Pipeline(u64),
+    Jobs(u64),
 }
 
+#[derive(Clone)]
 struct Operation {
     method: Method,
     iid: Option<u64>,
@@ -38,11 +45,8 @@ struct Operation {
     binding: Option<uuid::Uuid>,
 }
 
-pub(in crate::units) async fn ensure_schema(pool: &PgPool) -> sqlx::Result<()> {
-    sqlx::query("CREATE TABLE IF NOT EXISTS scarlett_gitlab_action_receipts (
-        scope jsonb NOT NULL, request_key uuid NOT NULL, fingerprint text NOT NULL,
-        outcome jsonb, PRIMARY KEY (scope, request_key)
-    )")
+pub(crate) async fn ensure_schema(pool: &PgPool) -> sqlx::Result<()> {
+    sqlx::raw_sql(include_str!("../../../../../migrations/0580-gitlab-pipeline-state.sql"))
     .execute(pool)
     .await?;
     Ok(())
@@ -53,9 +57,11 @@ pub(in crate::units) async fn handle(
     request: Request,
 ) -> Response {
     let headers = request.headers().clone();
-    match execute(&storage, request).await {
+    let head = request.method() == Method::HEAD;
+    let response = match execute(&storage, request).await {
         Ok(result) | Err(result) => respond(result, &headers),
-    }
+    };
+    if head { super::head_without_body(response) } else { response }
 }
 
 async fn execute(storage: &ProjectReads, request: Request) -> Result<StatusResponse, StatusResponse> {
@@ -68,9 +74,7 @@ async fn execute(storage: &ProjectReads, request: Request) -> Result<StatusRespo
     let project = local_project_id(&request)
         .and_then(|raw| uuid::Uuid::parse_str(&raw).ok())
         .ok_or_else(invalid_request)?;
-    if auth.project_id.is_some_and(|scope| scope != project)
-        || request.extensions().get::<ApiPrincipal>().is_some_and(|principal| !principal.allows_project(project))
-    {
+    if !super::project_allowed(&request, project) {
         return Err(error(StatusCode::FORBIDDEN, "gitlab_project_scope_mismatch"));
     }
     let project = project.to_string();
@@ -89,7 +93,11 @@ async fn execute(storage: &ProjectReads, request: Request) -> Result<StatusRespo
     if matches!(*request.method(), Method::GET | Method::HEAD) {
         let page = page_number(&request).ok_or_else(invalid_request)?;
         let operation = action.list(page).ok_or_else(invalid_request)?;
-        return call_provider(&client, external, &operation, None).await.map_err(ProviderError::response);
+        let mut result = call_provider(&client, external, &operation, None).await.map_err(ProviderError::response)?;
+        if matches!(action, Action::Pipeline(_)) {
+            annotate_pipelines(&storage.pool, &auth.org_id, &project, &client, external, &mut result.body).await?;
+        }
+        return Ok(result);
     }
     let key = request_key(request.headers()).ok_or_else(|| {
         error(StatusCode::BAD_REQUEST, "gitlab_idempotency_key_required")
@@ -99,7 +107,25 @@ async fn execute(storage: &ProjectReads, request: Request) -> Result<StatusRespo
         .map_err(|_| error(StatusCode::PAYLOAD_TOO_LARGE, "gitlab_action_body_too_large"))?;
     let operation = action.write(&parts.method, &bytes).ok_or_else(invalid_request)?;
     let scope = json!([auth.org_id, auth.user_id, project, link, client.endpoint_host(), external]);
-    write_once(&storage.pool, &client, external, &operation, scope, key, (&auth.org_id, &project)).await
+    WriteReceipt { storage, client: &client, project: external, scope, key, tenant: (&auth.org_id, &project) }.execute(&operation).await
+}
+
+async fn annotate_pipelines(pool: &PgPool, org: &str, project: &str, client: &DirectGitLab, external: u64, body: &mut Value) -> Result<(), StatusResponse> {
+    let Some(items) = body["items"].as_array_mut() else { return Ok(()) };
+    let ids: Vec<i64> = items.iter().filter_map(|item| item["id"].as_i64()).collect();
+    if ids.is_empty() { return Ok(()) }
+    let repository = i64::try_from(external).map_err(|_| invalid_request())?;
+    let updates = sqlx::query_as::<_, (i64, String, String, Option<chrono::DateTime<chrono::Utc>>)>(
+        "SELECT pipeline_id,status,head,revision_at FROM scarlett_gitlab_pipeline_states
+         WHERE org_id=$1 AND project_id=$2 AND host=$3 AND repository_id=$4 AND pipeline_id=ANY($5)",
+    ).bind(org).bind(project).bind(client.endpoint_host()).bind(repository).bind(&ids)
+      .fetch_all(pool).await.map_err(database_failure)?;
+    for item in items {
+        if let Some((_, status, head, revision)) = updates.iter().find(|(id, _, head, _)| item["id"].as_i64() == Some(*id) && item["sha"].as_str() == Some(head.as_str())) {
+            item["lastWebhookUpdate"] = json!({"status":status,"sha":head,"updatedAt":revision});
+        }
+    }
+    Ok(())
 }
 
 fn route(path: &str) -> Option<(String, Action)> {
@@ -107,6 +133,11 @@ fn route(path: &str) -> Option<(String, Action)> {
     let link = uuid::Uuid::parse_str(&path_segment(parts.next()?)).ok()?.to_string();
     let action = match parts.next()? {
         "pr" => Action::Create,
+        "pipelines" => {
+            let pipeline = safe_positive_integer(&path_segment(parts.next()?))?;
+            if parts.next()? != "jobs" { return None; }
+            Action::Jobs(pipeline)
+        }
         "prs" => {
             let iid = safe_positive_integer(&path_segment(parts.next()?))?;
             match parts.next() {
@@ -144,7 +175,7 @@ fn request_key(headers: &HeaderMap) -> Option<uuid::Uuid> {
 }
 
 fn page_number(request: &Request) -> Option<u32> {
-    let query = request.uri().query()?;
+    let query = request.uri().query().unwrap_or_default();
     let mut pages = form_urlencoded::parse(query.as_bytes()).filter(|(key, _)| key == "page");
     let page = match pages.next() {
         Some((_, value)) => value.parse().ok()?,
@@ -186,6 +217,7 @@ impl Action {
         let (iid, resource) = match self {
             Self::Discussion(iid) => (iid, "discussions"),
             Self::Pipeline(iid) => (iid, "pipelines"),
+            Self::Jobs(pipeline) => (pipeline, "jobs"),
             _ => return None,
         };
         Some(Operation { method: Method::GET, iid: Some(iid), resource: Some(resource), query: Some(page), payload: None, binding: None })
@@ -261,15 +293,19 @@ fn valid_text(value: &str, limit: usize, nonblank: bool) -> bool {
     value.len() <= limit && !value.contains('\0') && (!nonblank || !value.trim().is_empty())
 }
 
-async fn write_once(
-    pool: &PgPool,
-    client: &DirectGitLab,
+struct WriteReceipt<'a> {
+    storage: &'a ProjectReads,
+    client: &'a DirectGitLab,
     project: u64,
-    operation: &Operation,
     scope: Value,
     key: uuid::Uuid,
-    (org, factory_project): (&str, &str),
-) -> Result<StatusResponse, StatusResponse> {
+    tenant: (&'a str, &'a str),
+}
+
+impl WriteReceipt<'_> {
+async fn execute(&self, operation: &Operation) -> Result<StatusResponse, StatusResponse> {
+    let Self { storage, client, project, scope, key, tenant: (org, factory_project) } = self;
+    let (pool, project, key) = (&storage.pool, *project, *key);
     let fingerprint = fingerprint(operation)?;
     let binding = operation.binding.map(|id| id.to_string());
     let branch = operation.payload.as_ref().and_then(|payload| payload["source_branch"].as_str());
@@ -280,39 +316,51 @@ async fn write_once(
     let mut claim = pool.begin().await.map_err(database_failure)?;
     let inserted = sqlx::query("INSERT INTO scarlett_gitlab_action_receipts (scope,request_key,fingerprint)
         VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
-        .bind(&scope).bind(key).bind(&fingerprint).execute(&mut *claim).await.map_err(database_failure)?;
+        .bind(scope).bind(key).bind(&fingerprint).execute(&mut *claim).await.map_err(database_failure)?;
     if inserted.rows_affected() == 0 {
         claim.rollback().await.map_err(database_failure)?;
-        return replay(pool, &scope, key, &fingerprint).await;
+        return match replay(pool, scope, key, &fingerprint).await? {
+            Some(result) => Ok(result),
+            None => {
+                let result = reconcile(client, project, operation, key).await
+                    .ok_or_else(|| error(StatusCode::CONFLICT, "gitlab_action_outcome_unknown"))?;
+                self.finalize(result, bound).await
+            }
+        };
     }
     if let Some((binding, branch)) = bound {
         board_requests::preflight(&mut claim, org, factory_project, binding, project, branch)
             .await.map_err(binding_failure)?;
     }
     claim.commit().await.map_err(database_failure)?;
-    match call_provider(client, project, operation, Some(key)).await {
-        Ok(result) => {
-            let mut finalize = pool.begin().await.map_err(database_failure)?;
-            if let Some((binding, branch)) = bound {
-                associate_candidate(&mut finalize, (org, factory_project), binding, project, branch, &result.body).await?;
-            }
-            sqlx::query("UPDATE scarlett_gitlab_action_receipts SET outcome=$3 WHERE scope=$1 AND request_key=$2")
-                .bind(&scope).bind(key).bind(json!([result.status.as_u16(), &result.body]))
-                .execute(&mut *finalize).await.map_err(database_failure)?;
-            finalize.commit().await.map_err(database_failure)?;
-            Ok(result)
-        }
+    match send_write(client, project, operation, key).await {
+        Ok(result) => self.finalize(result, bound).await,
         Err(cause) => {
             if cause.safe_to_repeat() {
                 sqlx::query("DELETE FROM scarlett_gitlab_action_receipts WHERE scope=$1 AND request_key=$2")
-                    .bind(&scope).bind(key).execute(pool).await.map_err(database_failure)?;
+                    .bind(scope).bind(key).execute(pool).await.map_err(database_failure)?;
             }
             Err(cause.response())
         }
     }
 }
 
+async fn finalize(&self, result: StatusResponse, bound: Option<(&str, &str)>) -> Result<StatusResponse, StatusResponse> {
+    let mut tx = self.storage.pool.begin().await.map_err(database_failure)?;
+    let updated = sqlx::query("UPDATE scarlett_gitlab_action_receipts SET outcome=$3
+        WHERE scope=$1 AND request_key=$2 AND outcome IS NULL")
+        .bind(&self.scope).bind(self.key).bind(json!([result.status.as_u16(), &result.body]))
+        .execute(&mut *tx).await.map_err(database_failure)?;
+    if updated.rows_affected() == 1 && let Some((binding, branch)) = bound {
+        associate_candidate(&self.storage.github_endpoint, &mut tx, self.tenant, binding, self.project, branch, &result.body).await?;
+    }
+    tx.commit().await.map_err(database_failure)?;
+    Ok(result)
+}
+}
+
 async fn associate_candidate(
+    github: &crate::github_endpoint::GithubEndpoint,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     (org, project): (&str, &str),
     binding: &str,
@@ -330,7 +378,7 @@ async fn associate_candidate(
     let iid = body["iid"].as_u64().ok_or_else(invalid)?;
     let url = body["web_url"].as_str().ok_or_else(invalid)?;
     let head = body["sha"].as_str().filter(|sha| valid_head(sha)).ok_or_else(invalid)?;
-    board_requests::associate(tx, org, project, binding, "gitlab", repository, iid, url, branch, head)
+    board_requests::associate(github, tx, org, project, binding, "gitlab", repository, iid, url, branch, head, None)
         .await.map_err(binding_failure)
 }
 
@@ -352,7 +400,7 @@ fn fingerprint(operation: &Operation) -> Result<String, StatusResponse> {
     Ok(blake3::hash(&data).to_hex().to_string())
 }
 
-async fn replay(pool: &PgPool, scope: &Value, key: uuid::Uuid, fingerprint: &str) -> Result<StatusResponse, StatusResponse> {
+async fn replay(pool: &PgPool, scope: &Value, key: uuid::Uuid, fingerprint: &str) -> Result<Option<StatusResponse>, StatusResponse> {
     let row = sqlx::query_as::<_, (String, Option<Value>)>(
         "SELECT fingerprint,outcome FROM scarlett_gitlab_action_receipts WHERE scope=$1 AND request_key=$2",
     ).bind(scope).bind(key).fetch_optional(pool).await.map_err(database_failure)?;
@@ -363,7 +411,7 @@ async fn replay(pool: &PgPool, scope: &Value, key: uuid::Uuid, fingerprint: &str
         return Err(error(StatusCode::CONFLICT, "gitlab_idempotency_key_reused"));
     }
     let Some(outcome) = outcome else {
-        return Err(error(StatusCode::CONFLICT, "gitlab_action_outcome_unknown"));
+        return Ok(None);
     };
     let Some(status) = outcome[0].as_u64().and_then(|status| u16::try_from(status).ok())
         .and_then(|status| StatusCode::from_u16(status).ok())
@@ -371,7 +419,7 @@ async fn replay(pool: &PgPool, scope: &Value, key: uuid::Uuid, fingerprint: &str
         return Err(error(StatusCode::INTERNAL_SERVER_ERROR, "gitlab_invalid_action_receipt"));
     };
     let mut outcome = outcome;
-    Ok(StatusResponse { status, body: outcome[1].take() })
+    Ok(Some(StatusResponse { status, body: outcome[1].take() }))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -404,25 +452,16 @@ impl ProviderError {
 }
 
 impl DirectGitLab {
-    pub(in crate::units) async fn merged_head(&self, project: u64, iid: u64) -> Result<Option<String>, String> {
-        let result = self.read_project(&project.to_string(), &["merge_requests", &iid.to_string()], &[])
-            .await.map_err(StatusResponse::message)?;
-        let Some(mr) = result else { return Ok(None) };
-        if mr.get("state").and_then(Value::as_str) != Some("merged") {
-            return Ok(None);
-        }
-        mr.get("sha").and_then(Value::as_str).filter(|sha| !sha.is_empty())
-            .map(|sha| Some(sha.to_owned())).ok_or_else(|| "merged GitLab request has no head SHA".to_owned())
-    }
-
-    pub(in crate::units) async fn merge_at_head(&self, project: u64, iid: u64, sha: &str, key: uuid::Uuid) -> Result<Value, String> {
-        if project == 0 || iid == 0 || key.is_nil()
-            || !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err("invalid GitLab merge target".to_owned());
+    pub(in crate::units) async fn merge_at_head(&self, project: u64, iid: u64, sha: &str, key: uuid::Uuid) -> Result<Value, StatusCode> {
+        if project == 0 || iid == 0 || key.is_nil() || !valid_head(sha) {
+            return Err(StatusCode::BAD_REQUEST);
         }
         let operation = Operation { method: Method::PUT, iid: Some(iid), resource: Some("merge"), query: None, payload: Some(json!({"sha": sha})), binding: None };
-        call_provider(self, project, &operation, Some(key)).await.map(|result| result.body).map_err(|cause| cause.to_string())
+        call_provider(self, project, &operation, Some(key)).await.map(|result| result.body).map_err(|cause| match cause {
+            ProviderError::Rejected(status) => status,
+            ProviderError::Unsent("GitLab host is cooling down") => StatusCode::TOO_MANY_REQUESTS,
+            ProviderError::Unsent(_) | ProviderError::Unconfirmed => StatusCode::BAD_GATEWAY,
+        })
     }
 }
 
@@ -430,13 +469,21 @@ async fn call_provider(client: &DirectGitLab, project: u64, operation: &Operatio
     let mut url = client.projects_url.clone();
     {
         let mut path = url.path_segments_mut().map_err(|()| ProviderError::Unsent("GitLab API URL is invalid"))?;
-        path.push(&project.to_string()).push("merge_requests");
+        path.push(&project.to_string()).push(if operation.resource == Some("jobs") {
+            "pipelines"
+        } else {
+            "merge_requests"
+        });
         if let Some(iid) = operation.iid { path.push(&iid.to_string()); }
         if let Some(resource) = operation.resource { path.push(resource); }
     }
     if let Some(page) = operation.query {
         url.query_pairs_mut().append_pair("page", &page.to_string()).append_pair("per_page", "100");
     }
+    send_provider(client, operation, key, url).await
+}
+
+async fn send_provider(client: &DirectGitLab, operation: &Operation, key: Option<uuid::Uuid>, url: reqwest::Url) -> Result<StatusResponse, ProviderError> {
     let created = operation.method == Method::POST;
     let mut request = client.client.request(operation.method.clone(), url).header(header::ACCEPT, "application/json");
     request = client.authenticate(request);
@@ -478,12 +525,26 @@ async fn call_provider(client: &DirectGitLab, project: u64, operation: &Operatio
         }
         return Ok(StatusResponse { status: StatusCode::OK, body: json!({"items": body, "nextPage": next}) });
     }
-    if !body.is_object()
-        || (operation.resource == Some("merge") && body.get("state").and_then(Value::as_str) != Some("merged"))
-        || (operation.resource.is_none() && body.get("iid").and_then(Value::as_u64)
-            .is_none_or(|iid| iid == 0 || operation.iid.is_some_and(|expected| iid != expected)))
-    {
+    if operation.method != Method::GET && !valid_write_response(operation, &body) {
         return Err(ProviderError::Unconfirmed);
     }
     Ok(StatusResponse { status: if created { StatusCode::CREATED } else { StatusCode::OK }, body })
+}
+
+fn valid_write_response(operation: &Operation, body: &Value) -> bool {
+    match operation.resource {
+        Some("merge") => {
+            body["state"] == "merged"
+                && operation.payload.as_ref().is_some_and(|payload| {
+                    body["sha"].as_str().zip(payload["sha"].as_str())
+                        .is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected))
+                })
+        }
+        Some("discussions") => body["id"].as_str().is_some_and(|id| !id.is_empty()),
+        Some("pipelines") => body["id"].as_u64().is_some_and(|id| id > 0),
+        None => body["iid"].as_u64().is_some_and(|iid| {
+            iid > 0 && operation.iid.is_none_or(|expected| iid == expected)
+        }),
+        Some(_) => false,
+    }
 }

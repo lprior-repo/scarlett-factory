@@ -67,7 +67,9 @@ async fn ignored_untracked_files_stay_excluded() {
     let result = capture(root.path(), &base, &limits()).await.unwrap();
     let patch = String::from_utf8_lossy(&result.patch);
     assert!(patch.contains("visible.txt"), "{patch}");
-    assert!(!patch.contains("secret"), "{patch}");
+    assert!(patch.contains("diff --git a/.gitignore b/.gitignore"), "{patch}");
+    assert!(!patch.contains("diff --git a/secret b/secret"), "{patch}");
+    assert!(!patch.contains("do not capture"), "{patch}");
     assert!(result.ignored_content_present);
     assert!(!result.truncated);
     assert!(!result.content_unavailable);

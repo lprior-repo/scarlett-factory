@@ -283,12 +283,10 @@ pub fn AgentApiWorkflow(
             async move { get_workflow(&id, &project).await }
         }
     });
-    let id = workflow_id.clone();
+    let traces = traces_route(&workflow_id, run_id.as_deref());
     use_shortcut(
         "g$+t",
-        EventHandler::new(move |_| {
-            go(&workflow_route(id.clone(), Some("traces".into()), None).to_string())
-        }),
+        EventHandler::new(move |_| go(&traces)),
     );
     let mut packages = use_resource({
         let project = project.clone();
@@ -327,7 +325,7 @@ pub fn AgentApiWorkflow(
                 None => rsx! { p { role: "status", "Loading workflow" } },
                 Some(Err(error)) => rsx! { ReadFailure { error: error.clone(), on_retry: move |_| workflow.restart() } },
                 Some(Ok(info)) => rsx! {
-                    WorkflowTabs { workflow_id: workflow_id.clone(), active: tab, packages: package_state.clone(), on_retry_packages: retry_packages, schedule_count }
+                    WorkflowTabs { workflow_id: workflow_id.clone(), run_id: run_id.clone(), active: tab, packages: package_state.clone(), on_retry_packages: retry_packages, schedule_count }
                     if tab == WorkflowTab::Traces {
                         match &package_state {
                             PackageState::Loading => rsx! { p { role: "status", "Loading package status" } },
@@ -379,7 +377,7 @@ fn WorkflowScheduleLinks(
                         }
                     }
                 }
-                Link { to: Route::WorkflowSchedules { project_id: project, workflow_id }, "Manage workflow schedules" }
+                Link { to: Route::WorkflowSchedules { project_id: project, workflow_id, query: String::new() }, "Manage workflow schedules" }
             }
         }
     }
@@ -393,16 +391,28 @@ enum PackageState {
     Failed(super::client::RequestError),
 }
 
+fn traces_route(workflow_id: &str, run_id: Option<&str>) -> String {
+    match run_id {
+        Some(run_id) => Route::WorkflowTraces {
+            id: WorkflowSegment(workflow_id.to_owned()),
+            project: Some(workflow_project().0),
+            run_id: Some(WorkflowSegment(run_id.to_owned())),
+        }.to_string(),
+        None => workflow_route(workflow_id.to_owned(), Some("traces".into()), None).to_string(),
+    }
+}
+
 #[component]
 fn WorkflowTabs(
     workflow_id: String,
+    run_id: Option<String>,
     active: WorkflowTab,
     packages: PackageState,
     on_retry_packages: EventHandler<()>,
     schedule_count: Option<usize>,
 ) -> Element {
     let graph = workflow_route(workflow_id.clone(), Some("graph".into()), None).to_string();
-    let traces = workflow_route(workflow_id.clone(), Some("traces".into()), None).to_string();
+    let traces = traces_route(&workflow_id, run_id.as_deref());
     let schedules = workflow_route(workflow_id, Some("schedules".into()), None).to_string();
     let mut items = vec![TabItem::link(
         "graph",
@@ -729,16 +739,20 @@ pub fn AgentApiWorkflowTraces(workflow_id: String, #[props(default)] run_id: Opt
     let mut page_number = use_signal(|| 0_u64);
     let resource_id = workflow_id.clone();
     let resource_project = project.clone();
+    let resource_run_id = run_id.clone();
     let mut traces = use_resource(move || {
         let page = page_number();
         let id = resource_id.clone();
         let project = resource_project.clone();
-        let run_id = run_id.clone();
+        let run_id = resource_run_id.clone();
         async move { workflow_traces(&id, run_id.as_deref(), page, &project).await }
     });
     rsx! {
         section { class: "workflows-traces", aria_label: "Workflow traces",
             h2 { "Traces" }
+            if let Some(run_id) = run_id {
+                p { "Current run: {run_id}" }
+            }
             match &*traces.read() {
                 _ if traces.state()() == UseResourceState::Pending => rsx! { p { role: "status", "Loading traces" } },
                 None => rsx! { p { role: "status", "Loading traces" } },

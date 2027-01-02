@@ -67,6 +67,8 @@ pub enum PortError {
     NotFound(String),
     TargetNotFound(String),
     Conflict(String),
+    Capacity(String),
+    Unsupported(String),
     Invalid(String),
     Internal(String),
 }
@@ -78,6 +80,8 @@ impl std::fmt::Display for PortError {
             | Self::NotFound(message)
             | Self::TargetNotFound(message)
             | Self::Conflict(message)
+            | Self::Capacity(message)
+            | Self::Unsupported(message)
             | Self::Invalid(message)
             | Self::Internal(message) => f.write_str(message),
         }
@@ -143,6 +147,28 @@ pub struct ScheduleFilter {
     pub thread_id: Option<String>,
     pub resource_id: Option<String>,
     pub name: Option<String>,
+    pub limit: Option<u32>,
+    pub cursor: Option<ScheduleCursor>,
+}
+
+pub const MAX_SCHEDULE_PAGE: u32 = 100;
+
+impl ScheduleFilter {
+    pub(crate) fn page_size(&self) -> u32 {
+        self.limit.unwrap_or(MAX_SCHEDULE_PAGE).clamp(1, MAX_SCHEDULE_PAGE)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduleCursor {
+    pub created_at: i64,
+    pub id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SchedulePage {
+    pub schedules: Vec<(Schedule, Option<RunSummary>)>,
+    pub next_cursor: Option<ScheduleCursor>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -260,6 +286,12 @@ pub trait ScheduleStore: Send + Sync {
         &self,
         scope: &ProjectScope,
         schedule_id: &str,
+        filter: &TriggerFilter,
+    ) -> Result<Vec<Trigger>, PortError>;
+    async fn list_triggers_for_schedule(
+        &self,
+        scope: &ProjectScope,
+        expected: &Schedule,
         filter: &TriggerFilter,
     ) -> Result<Vec<Trigger>, PortError>;
     async fn enqueue_due(

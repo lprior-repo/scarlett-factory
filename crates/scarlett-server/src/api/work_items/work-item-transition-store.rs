@@ -1271,12 +1271,16 @@ async fn settle(
         // A person's move is only accepted while no run is open or queued, so its stage message has
         // no reader: keep it as a settled record instead of leaving the card in the run queue.
         queued = decision["type"] != "sendMessage";
-        scarlett_runtime::adapters::work_plan_admission::insert(&mut tx, scarlett_runtime::adapters::work_plan_admission::Decision {
+        let decision_id = scarlett_runtime::adapters::work_plan_admission::insert(&mut tx, scarlett_runtime::adapters::work_plan_admission::Decision {
             org: request.org, project: request.project, evaluation: &evaluation,
             work_item: result["itemId"].as_str(), identity: decision["idempotencyKey"].as_str().unwrap_or_default(),
             source: None, chain: &json!([]), actor: None, decision,
             status: if queued { "pending" } else { "succeeded" }, now, completed: !queued,
         }).await?;
+        if queued {
+            queued = sqlx::query_scalar("SELECT status='pending' FROM factory_deferred_decisions WHERE id=$1::uuid")
+                .bind(decision_id).fetch_one(&mut *tx).await?;
+        }
     }
     if changed {
         bump_board_version(&mut *tx, request.org, request.project).await?;
@@ -2009,6 +2013,8 @@ mod tests {
         };
         seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
         bind_run(&lab.pool, true, "sent").await?;
+        sqlx::query("INSERT INTO factory_work_plan_admissions (org_id,factory_project_id,work_item_id,plan_revision) VALUES ('local',$1,$2,'previous-plan')")
+            .bind(PROJECT).bind(CARD).execute(&lab.pool).await?;
         let runner = json!({"skill": "factory-plan", "context": "work"});
         let request = Move {
             runner: Some(&runner),

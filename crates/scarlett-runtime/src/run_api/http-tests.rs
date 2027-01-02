@@ -94,6 +94,11 @@ impl GithubClient for FakeGithub {
         async move { Err(GithubError::Unavailable("unused".to_owned())) }
     }
 
+    fn check_integration(
+        &self, _owner: &str, _repo: &str, _number: u64, _candidate: &PullRequestDetails,
+    ) -> impl Future<Output = Result<bool, GithubError>> + Send {
+        async { Err(GithubError::Unavailable("integration checks unavailable".into())) }
+    }
     fn merge_pull_request(
         &self,
         _owner: &str,

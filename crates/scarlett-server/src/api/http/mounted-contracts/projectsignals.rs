@@ -15,6 +15,55 @@ const SESSION_ID: &str = "project-signal-session";
 const THREAD_ID: &str = "project-signal-thread";
 
 #[tokio::test]
+async fn benchmark_reports_are_immutable_and_project_scoped() -> TestResult {
+    let fx = fixture().await?;
+    let router = integration_router(&fx, &["github"]);
+    seed_project_signals(&fx.pool).await?;
+    let arm = json!({
+        "environment": {"version":"v1", "tools":"cargo", "hardware":"CPU", "energy_accounting":"metered"},
+        "audit": {"local_compute_microusd":null,"escaped_defects":0,"rollbacks":0,"intervention_minutes":5},
+        "accepted":["repair"],"weight":3,"manual":0,"autonomous":1,"unknown_origin":0,
+        "unresolved":0,"unresolved_costs":1,"settled_provider_microusd":12,"compute_microusd":null,
+        "elapsed_hours":0.5,"outcomes_per_dollar":null,"integrations_per_hour":2.0
+    });
+    let comparison = json!({"status":"indeterminate","reason":"missing local cost"});
+    for (org, project, trial) in [("local", PROJECT, "visible"), ("local", OTHER_PROJECT, "neighbor"),
+        ("other-org", PROJECT, "other-organization")] {
+        let plan = json!({"manifest":{"org_id":org,"candidate_project":project,"trial_id":trial}});
+        sqlx::query("INSERT INTO public.factory_benchmark_plans
+            (org_id,project_id,trial_id,frozen_at,observation_start,observation_end,plan)
+            VALUES ($1,$2,$3,'2025-12-01','2026-01-01','2026-01-02',$4)")
+            .bind(org).bind(project).bind(trial).bind(plan).execute(&fx.pool).await?;
+        let report = json!({"trial_id":trial,"mode":"live_receipts","start":"2026-01-01","end":"2026-01-02",
+            "mix":{"defect":1},"conventional":arm,"release":arm,"candidate":arm,
+            "versus_conventional":comparison,"versus_release":comparison});
+        sqlx::query("INSERT INTO public.factory_benchmark_reports
+            (org_id,project_id,trial_id,report,evidence) VALUES ($1,$2,$3,$4,'{}')")
+            .bind(org).bind(project).bind(trial).bind(report).execute(&fx.pool).await?;
+    }
+    for table in ["factory_benchmark_plans", "factory_benchmark_reports"] {
+        let sql = format!("DELETE FROM public.{table} WHERE org_id='local' AND project_id=$1 AND trial_id='visible'");
+        let result = sqlx::query(&sql).bind(PROJECT).execute(&fx.pool).await;
+        assert!(matches!(result, Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("23514")));
+    }
+    let uri = format!("/web/factory/projects/{PROJECT}/metrics?view=benchmarks");
+    let (status, body) = send(&router, Method::GET, &uri, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let page: scarlett_core::benchmark::Reports = serde_json::from_value(body)?;
+    let [report] = page.benchmarks.as_slice() else { return Err("unexpected report scope".into()); };
+    assert_eq!(report.trial_id, "visible");
+    assert_eq!(report.candidate.outcomes_per_dollar, None);
+    assert_eq!(report.candidate.integrations_per_hour, 2.0);
+    let other = crate::units::contract::principal::ApiPrincipal::operator(Some(OTHER_PROJECT.parse()?), "local".into());
+    let request = Request::builder().method(Method::GET).uri(&uri)
+        .header("host", "localhost").header("origin", "http://localhost")
+        .extension(other).body(Body::empty())?;
+    let response = tower::ServiceExt::oneshot(router, request).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
 async fn project_event_feed_preserves_attribution_and_scope() -> TestResult {
     let fx = fixture().await?;
     let router = integration_router(&fx, &["github"]);
@@ -115,7 +164,8 @@ async fn project_signal_routes_return_scoped_seeded_data() -> TestResult {
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{metrics}");
-    assert_eq!(metrics["metrics"]["daysCovered"], 31);
+    assert_eq!(metrics["metrics"]["daysCovered"], 29);
+    assert_eq!(metrics["metrics"]["throughput"][0]["date"], "2026-01-03");
     assert_eq!(
         metrics["metrics"]["throughput"]
             .as_array()

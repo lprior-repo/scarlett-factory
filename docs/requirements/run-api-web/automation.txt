@@ -1,1 +1,1 @@
-run-api-web:automation/:id | pending | automation | apps/run-api-web/app/router.tsx:124 | AutomationDetail | - | built, needs test: Assert navigation opens the automation/:id equivalent and renders its data and controls.
+run-api-web:automation/:id | pending | automation | docs/requirements/source/agent-and-screen-behaviors.txt:580 | AutomationDetail | - | built, needs test: Assert navigation opens the automation/:id equivalent and renders its data and controls.

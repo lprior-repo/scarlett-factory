@@ -178,7 +178,7 @@ pub(crate) fn StartPrototype(project_id: String) -> Element {
 
 #[component]
 pub(crate) fn Chats(project_id: String) -> Element {
-    let child = rsx! { live_chats::Chat { project_id: project_id.clone(), chat_id: None, entry: None } };
+    let child = rsx! { live_chats::index::Index { key: "{project_id}", project_id: project_id.clone() } };
     rsx! { FactoryShell { project_id, active: "chats".to_string(), board_context: false, child } }
 }
 
@@ -874,9 +874,9 @@ pub(crate) fn ExperimentItem(
 }
 
 #[component]
-pub(crate) fn Schedules(project_id: String) -> Element {
+pub(crate) fn Schedules(project_id: String, query: String) -> Element {
     let child = rsx! {
-        screens::automations::SchedulesListScreen { key: "{project_id}", project_id: project_id.clone(), workflow_id: None }
+        screens::automations::SchedulesListScreen { key: "{project_id}", project_id: project_id.clone(), workflow_id: None, query }
     };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
 }
@@ -922,9 +922,9 @@ pub(crate) fn ScheduleDetail(project_id: String, schedule_id: String) -> Element
 }
 
 #[component]
-pub(crate) fn WorkflowSchedules(project_id: String, workflow_id: String) -> Element {
+pub(crate) fn WorkflowSchedules(project_id: String, workflow_id: String, query: String) -> Element {
     let child = rsx! {
-        screens::automations::SchedulesListScreen { key: "{project_id}/{workflow_id}", project_id: project_id.clone(), workflow_id: Some(workflow_id) }
+        screens::automations::SchedulesListScreen { key: "{project_id}/{workflow_id}", project_id: project_id.clone(), workflow_id: Some(workflow_id), query }
     };
     rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
 }

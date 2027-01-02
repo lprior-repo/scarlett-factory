@@ -45,6 +45,7 @@ fn fixture(_: ()) -> Element {
         goals: vec![GoalProgress {
             id: "delivery".into(),
             title: "Reliable delivery".into(),
+            flow: None,
             key_results: vec![
                 result(
                     "unaided",

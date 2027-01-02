@@ -217,9 +217,23 @@ pub async fn reserve_turn_with_lane(
     request: ReserveRequest<'_>,
     lane: Option<fleet::LaneAdmission<'_>>,
 ) -> Result<ReserveTurnOutcome, TurnLeaseError> {
+    reserve_inner(pool, schema, request, lane, None).await
+}
+
+pub async fn reserve_scheduled_turn(
+    pool: &PgPool, request: ReserveRequest<'_>, placement: fleet::scheduler::Placement<'_>,
+) -> Result<ReserveTurnOutcome, TurnLeaseError> {
+    let lane = fleet::LaneAdmission { org_id: placement.org, tier: placement.tier };
+    reserve_inner(pool, "public", request, Some(lane), Some(placement)).await
+}
+
+async fn reserve_inner(
+    pool: &PgPool, schema: &str, request: ReserveRequest<'_>, lane: Option<fleet::LaneAdmission<'_>>,
+    placement: Option<fleet::scheduler::Placement<'_>>,
+) -> Result<ReserveTurnOutcome, TurnLeaseError> {
     let request = OwnedRequest::from_request(&request);
     let lane_org = lane.as_ref().map(|value| value.org_id.to_owned());
-    match fleet::reserve_with_lane(pool, schema, request.borrowed(), lane).await? {
+    match fleet::ledger::reserve_inner(pool, schema, request.borrowed(), lane, placement).await? {
         ReserveOutcome::Granted(reservation) => Ok(ReserveTurnOutcome::Granted(ReservedTurn {
             reservation,
             request,
@@ -423,11 +437,12 @@ where
         Ok(()) | Err(oneshot::error::TryRecvError::Closed)
     ) {
         drop(guard);
-        return match release_after_provider(
+        return match release_pre_provider(
             pool,
             schema,
             &running.fence,
             TerminalOutcome::Cancelled,
+            lane_context,
         )
         .await?
         {
@@ -447,11 +462,12 @@ where
     let guard = match kickoff(guard, kickoff_context).await {
         Ok(guard) => guard,
         Err(error) => {
-            return match release_after_provider(
+            return match release_pre_provider(
                 pool,
                 schema,
                 &running.fence,
                 TerminalOutcome::Failed,
+                lane_context,
             )
             .await?
             {

@@ -1175,8 +1175,9 @@ async fn foreign_dataset_reads_and_patch_match_missing_and_preserve_data()
             request_project(&router, Method::GET, &uri, Value::Null, PROJECT_ID),
             request_project(&router, Method::GET, &missing_uri, Value::Null, PROJECT_ID,),
         )?;
-        assert_eq!(foreign, missing, "{uri}");
-        assert_eq!(foreign.0, StatusCode::NOT_FOUND, "{uri}");
+        for (response, id) in [(foreign, "foreign-exp"), (missing, "missing-exp")] {
+            assert_eq!(response, (StatusCode::NOT_FOUND, json!({"error":format!("Experiment not found: {id}")})), "{uri}");
+        }
     }
     let name: String =
         sqlx::query_scalar("SELECT name FROM scarlett_datasets WHERE id='foreign-ds'")

@@ -19,8 +19,13 @@ const NEXT: &str = r#"SELECT r.id::text, i.provider_metadata->>'host', r.externa
      WHERE pr.repository_id=r.id::text)
  ORDER BY r.id::text COLLATE "C" LIMIT 1"#;
 
-const SUBSCRIBED: &str = "SELECT factory_project_id FROM intake_source_subscriptions
- WHERE org_id='local' AND integration_id='gitlab' AND source_id=$1 AND factory_project_id=ANY($2)";
+const SUBSCRIBED: &str = "SELECT DISTINCT s.factory_project_id, c.id::text AS connection_id
+ FROM intake_source_subscriptions s JOIN projects p ON p.id::text=s.factory_project_id AND p.org_id=s.org_id
+ JOIN factory_project_source_control_connections c ON c.factory_project_id=s.factory_project_id AND c.integration_id=s.integration_id
+ JOIN factory_project_repositories pr ON pr.connection_id=c.id::text AND pr.repository_id=$2
+ JOIN source_control_repositories r ON r.id::text=pr.repository_id AND r.installation_id=c.installation_id
+ WHERE s.org_id='local' AND s.integration_id='gitlab' AND s.source_id=$1
+ ORDER BY s.factory_project_id, connection_id LIMIT 1001";
 
 const STORED_HEADS: &str = "SELECT s.factory_project_id AS project, s.external_id, b.metadata->>'pullRequestHeadSha' AS head,
     COALESCE(s.metadata->>'draft', b.metadata->>'draft') AS draft,
@@ -149,9 +154,6 @@ fn against_card(
 /// Lists one page of the next repository and returns the events to deliver.
 async fn page(storage: &ProjectReads, cursor: &mut Cursor) -> PollResult<Vec<Delivery>> {
     let pool = &storage.pool;
-    let Some(client) = storage.gitlab.as_ref() else {
-        return Ok(Vec::new());
-    };
     let Some((key, host, repository, slug)) =
         sqlx::query_as::<_, (String, String, String, String)>(NEXT)
             .bind(&cursor.repository)
@@ -172,9 +174,6 @@ async fn page(storage: &ProjectReads, cursor: &mut Cursor) -> PollResult<Vec<Del
     cursor.page = 1;
 
     let host = normalize_subscription_host(&host);
-    if !client.serves(&host) {
-        return Ok(Vec::new());
-    }
     let project_id: u64 = repository.parse()?;
     let source = encode_canonical_source_id(&host, &repository);
     let Some(config) = get_config(pool, "local", &["gitlab"], true).await? else {
@@ -186,20 +185,18 @@ async fn page(storage: &ProjectReads, cursor: &mut Cursor) -> PollResult<Vec<Del
     {
         return Ok(Vec::new());
     }
-    let linked: Vec<String> = linked_projects(pool, "gitlab", None, &repository, Some(&host))
-        .await?
-        .into_iter()
-        .filter_map(|(org, project)| (org == "local").then_some(project))
-        .collect();
-    let projects: Vec<String> = sqlx::query_scalar(SUBSCRIBED)
-        .bind(&source)
-        .bind(&linked)
-        .fetch_all(pool)
-        .await?;
-    if projects.is_empty() {
-        return Ok(Vec::new());
+    let subscriptions: Vec<(String, String)> = sqlx::query_as(SUBSCRIBED)
+        .bind(&source).bind(&key).fetch_all(pool).await?;
+    if subscriptions.len() > 1000 {
+        return Err("GitLab repository subscription limit exceeded".into());
     }
-
+    let Some((first_project, connection)) = subscriptions.first() else {
+        return Ok(Vec::new());
+    };
+    let Some(client) = storage.gitlab_for("local", first_project, connection).await? else {
+        return Ok(Vec::new());
+    };
+    let projects: Vec<String> = subscriptions.into_iter().map(|(project, _)| project).collect();
     let listed = client
         .open_merge_requests(&repository, page, PER_PAGE)
         .await

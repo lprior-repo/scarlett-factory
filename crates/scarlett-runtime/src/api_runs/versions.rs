@@ -512,6 +512,25 @@ fn decode(row: sqlx::postgres::PgRow) -> Result<StoredVersion, VersionError> {
 }
 
 #[cfg(test)]
+pub(super) async fn install_test_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    static INSTALLED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    INSTALLED.get_or_try_init(|| async {
+        crate::flow::owner::install(pool).await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0100-api-runs.sql"))
+            .execute(pool)
+            .await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0120-api-workflow-versions.sql"))
+            .execute(pool)
+            .await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0537-run-definition-models.sql"))
+            .execute(pool)
+            .await?;
+        Ok::<(), sqlx::Error>(())
+    }).await?;
+    Ok(())
+}
+
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
@@ -520,29 +539,22 @@ mod tests {
 
     use super::*;
 
-    const YAML: &str = "version: scarlett/v1\nname: example\nwhen:\n  manual: {}\nsteps:\n  - id: start\n    step: noop\n";
-    static MIGRATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    fn expected_error<T: std::fmt::Debug, E>(result: Result<T, E>) -> Result<E, String> {
+        match result {
+            Err(error) => Ok(error),
+            Ok(value) => Err(format!("expected an error, got {value:?}")),
+        }
+    }
 
-    async fn pool() -> PgPool {
-        let _migration = MIGRATION.lock().await;
-        let url = std::env::var("SCARLETT_PG_TEST_URL").expect("SCARLETT_PG_TEST_URL is required");
+    const YAML: &str = "version: scarlett/v1\nname: example\nwhen:\n  manual: {}\nsteps:\n  - id: start\n    step: noop\n";
+    async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
+        let url = std::env::var("SCARLETT_PG_TEST_URL")?;
         let pool = PgPoolOptions::new()
             .max_connections(8)
             .connect(&url)
-            .await
-            .unwrap();
-        sqlx::raw_sql(include_str!(
-            "../../../../migrations/0120-api-workflow-versions.sql"
-        ))
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::raw_sql(include_str!("../../../../migrations/0537-run-definition-models.sql"))
-            .execute(&pool)
-            .await
-            .unwrap();
-        drop(_migration);
-        pool
+            .await?;
+        install_test_schema(&pool).await?;
+        Ok(pool)
     }
 
     fn scope(project: Uuid) -> ProjectScope {
@@ -558,49 +570,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn isolates_projects_and_replays_duplicate_content() {
-        let pool = pool().await;
+    async fn isolates_projects_and_replays_duplicate_content() -> Result<(), Box<dyn std::error::Error>> {
+        let pool = pool().await?;
         let first = scope(Uuid::new_v4());
         let second = scope(Uuid::new_v4());
-        let created = create(&pool, &first, &version(YAML)).await.unwrap();
+        let created = create(&pool, &first, &version(YAML)).await?;
         assert_eq!(
-            create(&pool, &first, &version(YAML)).await.unwrap().id,
+            create(&pool, &first, &version(YAML)).await?.id,
             created.id
         );
         assert_eq!(
-            create(&pool, &second, &version(YAML)).await.unwrap().id,
+            create(&pool, &second, &version(YAML)).await?.id,
             created.id
         );
         assert!(matches!(
             get(&pool, &scope(Uuid::new_v4()), created.id).await,
             Err(VersionError::NotFound(id)) if id == created.id
         ));
-        assert_eq!(list(&pool, &first, 10, 0).await.unwrap().len(), 1);
-        assert_eq!(list(&pool, &second, 10, 0).await.unwrap().len(), 1);
+        assert_eq!(list(&pool, &first, 10, 0).await?.len(), 1);
+        assert_eq!(list(&pool, &second, 10, 0).await?.len(), 1);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn reports_invalid_yaml_location() {
-        let pool = pool().await;
-        let error = create(
+    async fn reports_invalid_yaml_location() -> Result<(), Box<dyn std::error::Error>> {
+        let pool = pool().await?;
+        let error = expected_error(create(
             &pool,
             &scope(Uuid::new_v4()),
             &version("name: example\nentry: start\nnodes: [\n"),
         )
-        .await
-        .unwrap_err();
+        .await)?;
         let source = std::error::Error::source(&error)
             .and_then(|source| source.downcast_ref::<scarlett_flow::yaml_guard::Error>())
-            .expect("workflow parser cause");
+            .ok_or("missing workflow parser cause")?;
         assert!(source.line >= 3);
         assert!(source.column >= 1);
         assert!(!source.message.is_empty());
         assert!(error.to_string().contains(&source.to_string()));
+        Ok(())
     }
 
     #[tokio::test]
-    async fn concurrent_create_has_one_stored_version() {
-        let pool = pool().await;
+    async fn concurrent_create_has_one_stored_version() -> Result<(), Box<dyn std::error::Error>> {
+        let pool = pool().await?;
         let scope = Arc::new(scope(Uuid::new_v4()));
         let barrier = Arc::new(Barrier::new(2));
         let mut tasks = Vec::new();
@@ -616,10 +629,11 @@ mod tests {
         let results = futures::future::join_all(tasks).await;
         let versions: Vec<_> = results
             .into_iter()
-            .map(|result| result.unwrap().unwrap())
-            .collect();
+            .map(|result| Ok::<_, Box<dyn std::error::Error>>(result??))
+            .collect::<Result<_, _>>()?;
         assert_eq!(versions[0].id, versions[1].id);
-        assert_eq!(list(&pool, &scope, 10, 0).await.unwrap().len(), 1);
+        assert_eq!(list(&pool, &scope, 10, 0).await?.len(), 1);
+        Ok(())
     }
 
     fn id(byte: u8) -> WorkflowVersionId {
@@ -757,9 +771,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_version_id_that_collides_with_different_content() {
+    fn rejects_a_version_id_that_collides_with_different_content() -> Result<(), Box<dyn std::error::Error>> {
         let version = version(YAML);
-        let canonical = version.validate().unwrap();
+        let canonical = version.validate()?;
         let stored = StoredVersion {
             id: id(9),
             entrypoint: version.entrypoint.clone(),
@@ -787,6 +801,7 @@ mod tests {
             ensure_same_content(&stored, &version.entrypoint, &stored.name, &stored.slug, b"other"),
             Err(VersionError::VersionCollision(id)) if id == stored.id
         ));
+        Ok(())
     }
 
     #[test]

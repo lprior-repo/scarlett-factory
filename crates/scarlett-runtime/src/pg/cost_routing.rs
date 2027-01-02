@@ -8,6 +8,8 @@ use sqlx::{
 use uuid::Uuid;
 
 pub use super::cost_control::CostError;
+#[path = "routing_review.rs"]
+pub mod review;
 
 const MAX_LIMIT: i64 = 100;
 const RECOMMENDATION_COLUMNS: &str = "id,owner_id,requested_by,role,from_provider,from_model,\
@@ -235,7 +237,7 @@ async fn ensure_project(
     org_id: &str,
     project_id: Uuid,
 ) -> Result<(), CostError> {
-    sqlx::query_scalar::<_, i64>("SELECT 1 FROM projects WHERE org_id=$1 AND id=$2")
+    sqlx::query_scalar::<_, bool>("SELECT true FROM projects WHERE org_id=$1 AND id=$2")
         .bind(org_id)
         .bind(project_id)
         .fetch_optional(&mut **tx)
@@ -405,8 +407,8 @@ pub async fn list_recommendations(
     }
     ensure_project(tx, org_id, project_id).await?;
     if let Some(before) = before {
-        let cursor: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM factory_routing_recommendations \
+        let cursor: Option<bool> = sqlx::query_scalar(
+            "SELECT true FROM factory_routing_recommendations \
              WHERE org_id=$1 AND project_id=$2 AND id=$3 \
                AND ($4::text IS NULL OR status=$4)",
         )

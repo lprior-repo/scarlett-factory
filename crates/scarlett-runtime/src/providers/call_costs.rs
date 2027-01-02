@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 const RECEIPT_HEADER: &str = "x-ai-deals-requests";
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_REQUEST_DETAIL_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CallReceipt(Vec<Sent>);
@@ -152,8 +153,7 @@ impl RequestCosts {
 
     async fn charge(&self, name: &str) -> Result<i64, String> {
         let id = name.trim_end_matches('!');
-        let unreadable = |error: reqwest::Error| {
-            let error = error.without_url();
+        let unreadable = |error: &dyn fmt::Display| {
             format!("the provider's record of request {id} could not be read: {error}")
         };
         let reply = self
@@ -163,7 +163,7 @@ impl RequestCosts {
             .timeout(LOOKUP_TIMEOUT)
             .send()
             .await
-            .map_err(unreadable)?;
+            .map_err(|error| unreadable(&error.without_url()))?;
         match reply.status() {
             StatusCode::OK => {}
             StatusCode::NOT_FOUND if name.ends_with('!') => return Ok(0),
@@ -179,7 +179,9 @@ impl RequestCosts {
                 ));
             }
         }
-        let detail: RequestDetail = reply.json().await.map_err(unreadable)?;
+        let body = crate::turn::rig_http::read_bounded(reply, MAX_REQUEST_DETAIL_BYTES, LOOKUP_TIMEOUT)
+            .await.map_err(|error| unreadable(&error))?;
+        let detail: RequestDetail = serde_json::from_slice(&body).map_err(|error| unreadable(&error))?;
         if detail.request_id != id {
             return Err(format!(
                 "the provider answered for another request than {id}"
@@ -201,6 +203,28 @@ impl RequestCosts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_oversized_provider_record_cannot_settle_a_charge() -> Result<(), Box<dyn std::error::Error>> {
+        use axum::{Json, Router, extract::Path, routing::get};
+        use serde_json::json;
+
+        let app = Router::new().route("/requests/{id}", get(|Path(id): Path<String>| async move {
+            let extra = if id == "large" { "x".repeat(MAX_REQUEST_DETAIL_BYTES) } else { String::new() };
+            Json(json!({"request_id": id, "settlement_group": "settled", "buyer_cost_micro": 42, "extra": extra}))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let origin = format!("http://{}", listener.local_addr()?);
+        let client = reqwest::Client::builder().no_proxy().build()?;
+        let task = tokio::spawn(async move { axum::serve(listener, app).await });
+        let costs = RequestCosts::new(client, &origin, "fixture-key");
+        let small = costs.charge("small").await;
+        let large = costs.charge("large").await;
+        task.abort();
+        assert_eq!(small, Ok(42));
+        assert!(matches!(large, Err(message) if message.contains("exceeds 65536 bytes")));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn a_receipt_totals_only_when_every_request_has_a_charge() {

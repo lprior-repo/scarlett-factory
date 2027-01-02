@@ -4,11 +4,46 @@ use super::*;
 async fn migrated_schedules_keep_history_and_project_boundaries() -> TestResult {
     let fx = fixture().await?;
     let router = stored_router(&fx).await?;
-    let project = uuid::Uuid::parse_str(V1_PROJECT)?;
+    seed_legacy_schedules(&fx).await?;
+    let mut tx = fx.pool.begin().await?;
+    for migration in [
+        include_str!("../../../../../../migrations/0561-schedule-ownership.sql"),
+        include_str!("../../../../../../migrations/0564-schedule-user-owner.sql"),
+        include_str!("../../../../../../migrations/0571-schedule-trigger-lifecycle.sql"),
+    ] {
+        sqlx::raw_sql(migration).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    let (status, owned) = send(&router, Method::GET, "/api/schedules/legacy-started", None).await?;
+    assert_eq!(status, StatusCode::OK, "{owned}");
+    assert_eq!(owned["id"], "legacy-started");
+    assert_eq!(owned["nextFireAt"], 4102444800000_i64);
+    let (status, history) = send(&router, Method::GET, "/api/schedules/legacy-started/triggers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert_eq!(history["triggers"][0]["id"], "started");
+    assert_eq!(history["triggers"][0]["scheduleId"], "legacy-started");
+    assert_eq!(history["triggers"][0]["runId"], "existing-run");
+    let (status, unclear) = send(&router, Method::GET, "/api/schedules/legacy-unclear/triggers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{unclear}");
+    assert_eq!(unclear["triggers"][0]["outcome"], "failed");
+    assert!(unclear["triggers"][0]["error"].as_str().is_some_and(|error| error.contains("outcome unknown")));
+    assert_foreign_schedule_hidden(&router).await?;
+    let orphan: (String, Option<String>) = sqlx::query_as("SELECT status,org_id FROM public.scarlett_schedules WHERE id='legacy-orphan'").fetch_one(&fx.pool).await?;
+    assert_eq!(orphan, ("paused".to_owned(), None));
+    let (status, hidden) = send(&router, Method::GET, "/api/schedules/legacy-orphan", None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    assert_migrated_claim_fires_once(&fx, &router).await
+}
+
+async fn seed_legacy_schedules(fx: &Fixture) -> TestResult {
+    for (project, creator) in [(V1_PROJECT, "local"), (MEMORY_TEST_PROJECT, "local")] {
+        sqlx::query("INSERT INTO public.projects (id,org_id,created_by,name) VALUES ($1::uuid,'local',$2,$1::text) ON CONFLICT (id) DO NOTHING")
+            .bind(project).bind(creator).execute(&fx.pool).await?;
+    }
     for id in ["legacy-started", "legacy-pending", "legacy-unclear", "legacy-orphan"] {
-        let project_id = if id == "legacy-orphan" { "missing" } else { V1_PROJECT };
+        let project = if id == "legacy-orphan" { "missing" } else { V1_PROJECT };
         sqlx::query("INSERT INTO public.scarlett_schedules (id,target,cron,status,next_fire_at,created_at,updated_at) VALUES ($1,$2,'0 0 1 JAN *','active',4102444800000,1,1)")
-            .bind(id).bind(json!({"type":"workflow","workflowId":"code-agent-input-processor","projectId":project_id}))
+            .bind(id).bind(json!({"type":"workflow","workflowId":"code-agent-input-processor","projectId":project,"inputData":{"phase":"input","messages":[{"role":"user","content":"migrated occurrence"}]}}))
             .execute(&fx.pool).await?;
     }
     for (id, schedule, outcome, run) in [
@@ -19,46 +54,44 @@ async fn migrated_schedules_keep_history_and_project_boundaries() -> TestResult 
         sqlx::query("INSERT INTO public.scarlett_schedule_triggers (id,schedule_id,run_id,scheduled_fire_at,actual_fire_at,outcome,trigger_kind) VALUES ($1,$2,$3,1700000000000,1700000000001,$4,'schedule-fire')")
             .bind(id).bind(schedule).bind(run).bind(outcome).execute(&fx.pool).await?;
     }
-    sqlx::raw_sql(include_str!("../../../../../../migrations/0561-schedule-ownership.sql"))
-        .execute(&fx.pool).await?;
-    sqlx::raw_sql(include_str!("../../../../../../migrations/0564-schedule-user-owner.sql"))
-        .execute(&fx.pool).await?;
-    let scope = scarlett_schedules::ProjectScope { org: "local".into(), project };
-    let physical = scarlett_schedules::postgres::physical_id(&scope, "legacy-started");
-    let (next, owner): (i64, uuid::Uuid) = sqlx::query_as("SELECT next_fire_at,project_id FROM public.scarlett_schedules WHERE id=$1")
-        .bind(&physical).fetch_one(&fx.pool).await?;
-    assert_eq!(next, 4102444800000);
-    assert_eq!(owner, project);
-    let (status, owned) = send(&router, Method::GET, "/api/schedules/legacy-started", None).await?;
-    assert_eq!(status, StatusCode::OK, "{owned}");
-    assert_eq!(owned["id"], "legacy-started");
-    let (status, history) = send(&router, Method::GET, "/api/schedules/legacy-started/triggers", None).await?;
-    assert_eq!(status, StatusCode::OK, "{history}");
-    assert_eq!(history["triggers"][0]["runId"], "existing-run");
-    assert_eq!(history["triggers"][0]["outcome"], "failed");
-    let pending: (i64, String) = sqlx::query_as("SELECT s.next_fire_at,t.outcome FROM public.scarlett_schedules s JOIN public.scarlett_schedule_triggers t ON t.schedule_id=s.id WHERE s.org_id='local' AND s.project_id=$1 AND s.id=$2")
-        .bind(project).bind(scarlett_schedules::postgres::physical_id(&scope, "legacy-pending")).fetch_one(&fx.pool).await?;
-    assert_eq!(pending, (1700000000000, "aborted".to_owned()));
-    let (status, unclear) = send(&router, Method::GET, "/api/schedules/legacy-unclear/triggers", None).await?;
-    assert_eq!(status, StatusCode::OK, "{unclear}");
-    assert_eq!(unclear["triggers"][0]["outcome"], "failed");
-    assert!(unclear["triggers"][0]["error"].as_str().is_some_and(|error| error.contains("outcome unknown")));
-    let foreign = uuid::Uuid::parse_str(MEMORY_TEST_PROJECT)?;
-    sqlx::query("INSERT INTO public.projects (id,org_id,created_by,name) VALUES ($1,'local','local','foreign') ON CONFLICT (id) DO NOTHING")
-        .bind(foreign).execute(&fx.pool).await?;
+    Ok(())
+}
+
+async fn assert_foreign_schedule_hidden(router: &Router) -> TestResult {
     for (method, path, body) in [
         (Method::GET, "/api/schedules/legacy-started", None),
+        (Method::GET, "/api/schedules/legacy-started/triggers", None),
         (Method::PATCH, "/api/schedules/legacy-started", Some(json!({"metadata":{"changed":true}}))),
         (Method::DELETE, "/api/schedules/legacy-started", None),
+        (Method::POST, "/api/schedules/legacy-started/pause", None),
+        (Method::POST, "/api/schedules/legacy-started/resume", None),
         (Method::POST, "/api/schedules/legacy-started/run", None),
     ] {
-        let (status, _, response) = raw_project(&router, method, path, Some(MEMORY_TEST_PROJECT), body).await?;
+        let (status, _, response) = raw_project(router, method, path, Some(MEMORY_TEST_PROJECT), body).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {response:?}");
     }
-    let orphan: (String, Option<String>) = sqlx::query_as("SELECT status,org_id FROM public.scarlett_schedules WHERE id='legacy-orphan'").fetch_one(&fx.pool).await?;
-    assert_eq!(orphan, ("paused".to_owned(), None));
-    let (status, hidden) = send(&router, Method::GET, "/api/schedules/legacy-orphan", None).await?;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    Ok(())
+}
+
+async fn assert_migrated_claim_fires_once(fx: &Fixture, router: &Router) -> TestResult {
+    let scope = scarlett_schedules::ProjectScope { org: "local".into(), project: uuid::Uuid::parse_str(V1_PROJECT)? };
+    let mut projects = crate::units::agent_controller::test_support::storage_at(&fx.url);
+    projects.pool = fx.pool.clone();
+    let service = crate::units::schedules::schedules::service(&projects);
+    assert_eq!(service.dispatch_due(&scope).await.map_err(|error| format!("{error:?}"))?, 1);
+    assert_eq!(service.dispatch_due(&scope).await.map_err(|error| format!("{error:?}"))?, 0);
+    let (status, history) = send(router, Method::GET, "/api/schedules/legacy-pending/triggers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert_eq!(history["triggers"].as_array().ok_or("missing triggers")?.len(), 1);
+    assert_eq!(history["triggers"][0]["outcome"], "published");
+    assert_eq!(history["triggers"][0]["scheduledFireAt"], 1700000000000_i64);
+    let run_id = history["triggers"][0]["runId"].as_str().ok_or("missing run id")?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name='code-agent-input-processor' AND run_id=$1 AND project_id=$2")
+        .bind(run_id).bind(V1_PROJECT).fetch_one(&fx.pool).await?;
+    assert_eq!(count, 1);
+    let (status, schedule) = send(router, Method::GET, "/api/schedules/legacy-pending", None).await?;
+    assert_eq!(status, StatusCode::OK, "{schedule}");
+    assert_eq!(schedule["nextFireAt"], 4102444800000_i64);
     Ok(())
 }
 
@@ -75,6 +108,93 @@ async fn report_schedule_round_trips_through_production_handler() -> TestResult 
     assert_eq!(status, StatusCode::OK, "{fetched}");
     assert_eq!(fetched["reportKind"], "daily");
     assert_eq!(fetched["cron"], "0 8 * * *");
+    Ok(())
+}
+
+#[tokio::test]
+async fn schedule_history_checks_visibility_before_query_validation() -> TestResult {
+    let fx = fixture().await?;
+    let router = stored_router(&fx).await?;
+    let body = json!({"id":"history-visible","reportKind":"daily","cron":"0 8 * * *"});
+    let (status, created) = send(&router, Method::POST, "/api/schedules", Some(body)).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().ok_or("missing schedule id")?;
+    let visible_path = format!("/api/schedules/{id}/triggers");
+    let (status, history) = send(&router, Method::GET, &visible_path, None).await?;
+    assert_eq!((status, history), (StatusCode::OK, json!({"triggers":[]})));
+    let invalid_query = format!("{visible_path}?limit=invalid");
+    let (status, _) = send(&router, Method::GET, &invalid_query, None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for path in [
+        "/api/schedules/report_missing/triggers",
+        "/api/schedules/report_missing/triggers?limit=invalid",
+    ] {
+        let (status, body) = send(&router, Method::GET, path, None).await?;
+        assert_eq!((status, body), (StatusCode::NOT_FOUND, json!({"error":"Schedule not found"})));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_shot_schedules_reject_invalid_timezones_on_create_and_update() -> TestResult {
+    let fx = fixture().await?;
+    let router = stored_router(&fx).await?;
+    let run_at = chrono::Utc::now().timestamp_millis() + 86_400_000;
+    let mut body = json!({"id":"one-shot-timezone","reportKind":"daily","runAt":run_at,"timezone":"Nowhere/Invalid"});
+    let (status, rejected) = send(&router, Method::POST, "/api/schedules", Some(body.clone())).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected["error"], "schedules.create: Invalid timezone: Nowhere/Invalid");
+    body["timezone"] = json!("UTC");
+    let (status, created) = send(&router, Method::POST, "/api/schedules", Some(body)).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().ok_or("missing schedule id")?;
+    let path = format!("/api/schedules/{id}");
+    let (status, rejected) = send(&router, Method::PATCH, &path, Some(json!({"timezone":"Nowhere/Invalid"}))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected["error"], "schedules.update: Invalid timezone: Nowhere/Invalid");
+    let (status, stored) = send(&router, Method::GET, &path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["timezone"], "UTC");
+    assert_eq!(stored["nextFireAt"], run_at);
+    Ok(())
+}
+
+#[tokio::test]
+async fn schedule_list_cursor_preserves_order_when_the_boundary_row_is_deleted() -> TestResult {
+    let fx = fixture().await?;
+    let router = stored_router(&fx).await?;
+    let mut ids = Vec::with_capacity(3);
+    for id in ["paged-c", "paged-a", "paged-b"] {
+        let body = json!({"id":id,"reportKind":"daily","cron":"0 8 * * *"});
+        let (status, created) = send(&router, Method::POST, "/api/schedules", Some(body)).await?;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        ids.push(created["id"].as_str().ok_or("missing schedule id")?.to_owned());
+    }
+    ids.sort_unstable();
+    let result = sqlx::query("UPDATE public.scarlett_schedules SET created_at=1 WHERE org_id='local' AND project_id=$1")
+        .bind(uuid::Uuid::parse_str(V1_PROJECT)?)
+        .execute(&fx.pool).await?;
+    assert_eq!(result.rows_affected(), 3);
+    let (status, headers, bytes) = raw(&router, Method::GET, "/api/schedules?limit=1", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    let first: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(first.as_object().ok_or("expected schedule list envelope")?.len(), 1);
+    assert_eq!(first["schedules"].as_array().ok_or("expected schedule list")?.len(), 1);
+    assert_eq!(first["schedules"][0]["id"], ids[0]);
+    let cursor = headers.get("x-next-cursor").ok_or("missing schedule cursor")?.to_str()?;
+    let (status, deleted) = send(&router, Method::DELETE, &format!("/api/schedules/{}", ids[0]), None).await?;
+    assert!(status.is_success(), "{deleted}");
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("cursor", cursor);
+    query.append_pair("limit", "2");
+    let path = format!("/api/schedules?{}", query.finish());
+    let (status, headers, bytes) = raw(&router, Method::GET, &path, None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get("x-next-cursor").is_none());
+    let last: Value = serde_json::from_slice(&bytes)?;
+    let last = last["schedules"].as_array().ok_or("expected schedule list")?;
+    assert_eq!(last.iter().map(|row| row["id"].as_str()).collect::<Vec<_>>(),
+        vec![Some(ids[1].as_str()), Some(ids[2].as_str())]);
     Ok(())
 }
 

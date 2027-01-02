@@ -38,10 +38,10 @@ struct Deferral {
 async fn load(project: String, item: Option<String>, alternate: Option<String>) -> Result<Capacity, ApiError> {
     let path = format!("{PROJECTS}/{}/capacity-holds", encode(&project));
     let filters = item.as_ref().map_or_else(String::new, |id| format!("?item={}", encode(id)));
-    let mut snapshot = api::get::<Capacity>(&format!("{path}{filters}")).await?;
+    let mut snapshot = api::get_project::<Capacity>(&format!("{path}{filters}"), &project).await?;
     if let Some(other) = alternate.filter(|other| Some(other) != item.as_ref()) {
         if snapshot.holds.is_empty() {
-            snapshot.holds = api::get::<Capacity>(&format!("{path}?item={}", encode(&other))).await?.holds;
+            snapshot.holds = api::get_project::<Capacity>(&format!("{path}?item={}", encode(&other)), &project).await?.holds;
         }
     }
     if let Some(item) = item {
@@ -94,8 +94,7 @@ fn CapacityRows(project_id: String, snapshot: Capacity, refresh: EventHandler<()
                             p { "Eligible again on {until} UTC" }
                         }
                         if snapshot.can_manage {
-                            let url = item_action(&project_id, &row.work_item_id, "resume");
-                            Resume { url, refresh }
+                            Resume { url: item_action(&project_id, &row.work_item_id, "resume"), project_id: project_id.clone(), refresh }
                         }
                     }
                 }
@@ -132,12 +131,12 @@ fn HoldRow(project_id: String, hold: Hold, can_manage: bool, deferred: bool, ref
         if can_manage && !deferred {
             details {
                 summary { "Defer work item" }
-                ActionForm { url: item_action(&project_id, &hold.work_item_id, "defer"), refresh }
+                ActionForm { url: item_action(&project_id, &hold.work_item_id, "defer"), project_id: project_id.clone(), refresh }
             }
             if hold.reason == "capacity" {
                 details {
                     summary { "Grant extra {units_label(&hold)}" }
-                    ActionForm { url: format!("{PROJECTS}/{}/capacity-grants", encode(&project_id)), hold, refresh }
+                    ActionForm { url: format!("{PROJECTS}/{}/capacity-grants", encode(&project_id)), project_id, hold, refresh }
                 }
             }
         }
@@ -154,27 +153,28 @@ enum ActionState {
 }
 
 #[component]
-fn Resume(url: String, refresh: EventHandler<()>) -> Element {
+fn Resume(url: String, project_id: String, refresh: EventHandler<()>) -> Element {
     let mut state = use_signal(ActionState::default);
     rsx! {
         button { r#type: "button", disabled: matches!(*state.read(), ActionState::Sending),
             onclick: move |_| {
                 let url = url.clone();
                 state.set(ActionState::Sending);
-                spawn(async move { finish(&mut state, api::post_bare(&url).await, refresh); });
+                let project_id = project_id.clone();
+                spawn(async move { finish(&mut state, api::post_bare_for_project(&url, Some(&project_id)).await, refresh); });
             }, "Resume work item"
         }
         ActionStatus { state }
     }
 }
 
-async fn submit(url: &str, data: &Value, key: Option<&str>) -> Result<Value, ApiError> {
+async fn submit(url: &str, project: &str, data: &Value, key: Option<&str>) -> Result<Value, ApiError> {
     if let Some(key) = key {
         let response = Request::post(url).header("accept", "application/json")
-            .header("idempotency-key", key).json(data)?.send().await?;
+            .header("x-scarlett-project", project).header("idempotency-key", key).json(data)?.send().await?;
         api::decode(response).await
     } else {
-        api::post(url, data).await
+        api::post_project(url, project, data).await
     }
 }
 
@@ -195,7 +195,7 @@ fn ActionStatus(state: Signal<ActionState>) -> Element {
 }
 
 #[component]
-fn ActionForm(url: String, #[props(default)] hold: Option<Hold>, refresh: EventHandler<()>) -> Element {
+fn ActionForm(url: String, project_id: String, #[props(default)] hold: Option<Hold>, refresh: EventHandler<()>) -> Element {
     let mut state = use_signal(ActionState::default);
     let mut retry = use_signal(|| None::<(Value, String)>);
     let grant = hold.is_some();
@@ -204,7 +204,10 @@ fn ActionForm(url: String, #[props(default)] hold: Option<Hold>, refresh: EventH
             onsubmit: move |event| {
                 event.prevent_default();
                 let values = event.values();
-                let value = |name| values.get(name).map(|field| field.as_value()).unwrap_or_default();
+                let value = |name: &str| values.iter().find_map(|(key, field)| match field {
+                    dioxus::html::FormValue::Text(text) if key == name => Some(text.as_str()),
+                    _ => None,
+                }).unwrap_or_default();
                 let reason = value("reason");
                 let (data, key) = if let Some(hold) = &hold {
                     let Some(units) = value("units").parse::<i64>().ok().filter(|n| (1..=10_000).contains(n)) else {
@@ -226,7 +229,8 @@ fn ActionForm(url: String, #[props(default)] hold: Option<Hold>, refresh: EventH
                 };
                 let url = url.clone();
                 state.set(ActionState::Sending);
-                spawn(async move { finish(&mut state, submit(&url, &data, key.as_deref()).await, refresh); });
+                let project_id = project_id.clone();
+                spawn(async move { finish(&mut state, submit(&url, &project_id, &data, key.as_deref()).await, refresh); });
             },
             if grant {
                 label { "Additional capacity" input { name: "units", r#type: "number", min: "1", max: "10000", required: true } }
@@ -246,15 +250,17 @@ fn ActionForm(url: String, #[props(default)] hold: Option<Hold>, refresh: EventH
 mod tests {
     use super::*;
 
-    fn render(can_manage: bool) -> String {
+    fn fixture(can_manage: bool) -> Element {
         let snapshot = Capacity { can_manage, holds: vec![Hold {
             work_item_id: "planned-item".to_owned(), lane: "work".to_owned(), tier: "fast".to_owned(),
             period: "2027-01-01".to_owned(), unit_kind: "items".to_owned(), units_needed: 1,
             units_free: 0, reason: "capacity".to_owned(),
         }], ..Default::default() };
-        let mut dom = VirtualDom::new_with_props(CapacityRows, CapacityRowsProps {
-            project_id: "project".to_owned(), snapshot, refresh: EventHandler::new(|()| {}),
-        });
+        rsx! { CapacityRows { project_id: "project".to_owned(), snapshot, refresh: move |_| {} } }
+    }
+
+    fn render(can_manage: bool) -> String {
+        let mut dom = VirtualDom::new_with_props(fixture, can_manage);
         dom.rebuild_in_place();
         dioxus_ssr::render(&dom)
     }

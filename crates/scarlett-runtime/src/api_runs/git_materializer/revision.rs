@@ -88,11 +88,13 @@ impl GitSource {
     pub fn open(mirror: TrustedMirror) -> Result<Self, MaterializeError> {
         let mirror_for_source = mirror.clone();
         match mirror_for_source.source()? {
-            MirrorSource::Mirror(path) => Ok(Self {
-                mirror,
-                root: SourceRoot::Mirror(path.to_path_buf()),
-                auth: None,
-            }),
+            MirrorSource::Mirror(path) => {
+                let mut git_dir = path.join(".git");
+                if !git_dir.is_dir() {
+                    git_dir.pop();
+                }
+                Ok(Self { mirror, root: SourceRoot::Mirror(git_dir), auth: None })
+            }
             MirrorSource::Remote(url) => {
                 let directory = tempfile::tempdir()
                     .map_err(|error| MaterializeError::Mapping(error.to_string()))?;
@@ -347,13 +349,17 @@ fn run_git(
 ) -> Result<GitOutput, MaterializeError> {
     let mut command = Command::new("git");
     if let Some(root) = root {
-        command.arg("-C").arg(root);
+        command.arg("--git-dir").arg(root);
     }
     command.args(args);
     command
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("HOME", "/nonexistent")
+        .env("XDG_CONFIG_HOME", "/nonexistent")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_ASKPASS")
         .env_remove("SSH_ASKPASS")
         .env_remove("GIT_CONFIG_GLOBAL")
@@ -544,7 +550,9 @@ mod tests {
     fn goal_file_reads_only_the_pinned_blob_and_rejects_unsafe_paths() -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         let git = |args: &[&str]| -> Result<Vec<u8>, MaterializeError> {
-            let output = run_git(Some(root.path()), args, None, MAX_REF_OUTPUT, GIT_TIMEOUT)?;
+            let directory = path_string(root.path())?;
+            let args: Vec<&str> = ["-C", directory.as_str()].into_iter().chain(args.iter().copied()).collect();
+            let output = run_git(None, &args, None, MAX_REF_OUTPUT, GIT_TIMEOUT)?;
             if !output.status.success() {
                 return Err(git_failure("fixture", &output.stderr));
             }

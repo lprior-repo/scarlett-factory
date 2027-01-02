@@ -157,10 +157,13 @@ pub(super) async fn resolve(
             )
     })
     .ok_or(StoredAgentError::NotFound)?;
-    config["resolvedVersionId"]
+    let resolved_version = config["resolvedVersionId"]
         .as_str()
         .filter(|version| !version.is_empty())
         .ok_or(StoredAgentError::Unsupported("published agent version"))?;
+    if !pinned && config["activeVersionId"].as_str() != Some(resolved_version) {
+        return Err(StoredAgentError::Unsupported("published agent version"));
+    }
     if options.network {
         for field in ["agents", "workflows", "tools"] {
             let entries = &config[field];
@@ -185,8 +188,19 @@ pub(super) async fn resolve(
         options.query,
     )
     .map_err(StoredAgentError::RequestContext)?;
-    let tool_policy = ToolPolicy::resolve(&config, ToolSupport::NativeListings)
-        .map_err(StoredAgentError::Unsupported)?;
+    let tool_policy = if options.network
+        && config["tools"].as_object().is_some_and(|tools| {
+            tools.values().all(|tool| tool["id"].as_str().is_some_and(|id| {
+                id == "run-workflow" || super::super::agents::listing_name(id).is_some()
+            }))
+        })
+    {
+        let policy = json!({"defaultOptions": config["defaultOptions"]});
+        ToolPolicy::resolve(&policy, ToolSupport::NativeListings)
+    } else {
+        ToolPolicy::resolve(&config, ToolSupport::NativeListings)
+    }
+    .map_err(StoredAgentError::Unsupported)?;
     check_config(&config, options.compose, options.network, options.processors)?;
     let model = Selections::generation_config(options.selections, scope, agent_id, &mut config, pinned)
         .await

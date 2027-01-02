@@ -1,4 +1,5 @@
-use super::request_gate::local_request;
+use super::contract::ApiPrincipal;
+use super::request_auth::{RequestAuth, resolve_request_auth};
 use super::source_control_reads::date_string;
 use super::source_control_session_create::{
     CreateError, NewSession, by_session_id, create, parse_create_body,
@@ -14,16 +15,6 @@ use chrono::{DateTime, Utc};
 use scarlett_runtime::session_runtime::{SessionError, SessionRegistry, SessionSpec};
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgExecutor, PgPool};
-
-pub(super) struct Tenant {
-    pub(super) org: &'static str,
-    pub(super) user: &'static str,
-}
-
-pub(super) const LOCAL_TENANT: Tenant = Tenant {
-    org: "local",
-    user: "local",
-};
 
 const REPOSITORY: &str = "SELECT pr.id::text AS id, COALESCE(pr.branch, r.default_branch) AS default_branch, \
 c.factory_project_id FROM factory_project_repositories pr \
@@ -106,19 +97,25 @@ fn is_pg_uuid(text: &str) -> bool {
 pub(super) async fn project_repository(
     executor: impl PgExecutor<'_>,
     integrations: &[&str],
-    tenant: &Tenant,
+    auth: &RequestAuth,
+    principal: Option<&ApiPrincipal>,
     id: &str,
 ) -> Result<Lookup<Repository>, sqlx::Error> {
     if !is_pg_uuid(id) {
         return Ok(Lookup::Malformed);
     }
     let found = sqlx::query_as::<_, Repository>(REPOSITORY)
-        .bind(tenant.org)
+        .bind(&auth.org_id)
         .bind(id)
         .bind(integrations)
         .fetch_optional(executor)
         .await?;
-    Ok(found.map_or(Lookup::Missing, Lookup::Found))
+    Ok(found.filter(|repo| {
+        uuid::Uuid::parse_str(&repo.factory_project_id).is_ok_and(|project| {
+            auth.project_id.is_none_or(|selected| selected == project)
+                && principal.is_none_or(|principal| principal.allows_project(project))
+        })
+    }).map_or(Lookup::Missing, Lookup::Found))
 }
 
 pub(super) fn internal_error(headers: &HeaderMap) -> Response {
@@ -143,28 +140,31 @@ pub(super) fn malformed_id(id: &str, headers: &HeaderMap) -> Response {
 async fn sessions(
     pool: &PgPool,
     integrations: &[&str],
-    tenant: &Tenant,
+    auth: &RequestAuth,
+    principal: Option<&ApiPrincipal>,
     id: &str,
 ) -> Result<Lookup<Value>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let repository = match project_repository(&mut *tx, integrations, tenant, id).await? {
+    let repository = match project_repository(&mut *tx, integrations, auth, principal, id).await? {
         Lookup::Found(repository) => repository,
         Lookup::Missing => return Ok(Lookup::Missing),
         Lookup::Malformed => return Ok(Lookup::Malformed),
     };
     let rows = sqlx::query_as::<_, Session>(&format!(
-        "SELECT {SESSION_COLUMNS} FROM source_control_sessions s WHERE s.project_repository_id = $1"
+        "SELECT {SESSION_COLUMNS} FROM source_control_sessions s WHERE s.project_repository_id = $1 AND s.org_id = $2 AND s.factory_project_id::text = $3"
     ))
     .bind(&repository.id)
+    .bind(&auth.org_id)
+    .bind(&repository.factory_project_id)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
     let listed = rows
         .iter()
-        .filter(|session| !is_private(session) || session.user_id == tenant.user)
+        .filter(|session| !is_private(session) || session.user_id == auth.user_id)
         .map(wire)
         .collect::<Vec<_>>();
     Ok(Lookup::Found(json!({ "sessions": listed })))
@@ -219,17 +219,19 @@ pub(super) async fn source_control_sessions(
     Path(project_repository_id): Path<String>,
     request: Request,
 ) -> Response {
-    if !local_request(&request) {
+    let Ok(auth) = resolve_request_auth(&request) else {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized", "reason": "auth_required"}),
             request.headers(),
         );
-    }
+    };
+    let principal = request.extensions().get::<ApiPrincipal>();
     match sessions(
         &storage.pool,
         session_integrations(&storage, &request),
-        &LOCAL_TENANT,
+        &auth,
+        principal,
         &project_repository_id,
     )
     .await
@@ -255,17 +257,19 @@ pub(super) async fn create_source_control_session(
     Path(project_repository_id): Path<String>,
     request: Request,
 ) -> Response {
-    if !local_request(&request) {
+    let Ok(auth) = resolve_request_auth(&request) else {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized", "reason": "auth_required"}),
             request.headers(),
         );
-    }
+    };
+    let principal = request.extensions().get::<ApiPrincipal>();
     let repository = match project_repository(
         &storage.pool,
         session_integrations(&storage, &request),
-        &LOCAL_TENANT,
+        &auth,
+        principal,
         &project_repository_id,
     )
     .await
@@ -316,7 +320,7 @@ pub(super) async fn create_source_control_session(
     let requested = draft.requested_session_id.is_some();
     if requested {
         match by_session_id(&storage.pool, session_id).await {
-            Ok(Some(existing)) if differs(&existing, &repository.id, branch) => {
+            Ok(Some(existing)) if differs(&existing, &repository.id, branch, &auth) => {
                 return conflict(headers);
             }
             Ok(Some(existing)) => return answer(&storage.sessions, &existing, headers).await,
@@ -328,8 +332,8 @@ pub(super) async fn create_source_control_session(
         session_id,
         project_repository_id: &repository.id,
         factory_project_id: &repository.factory_project_id,
-        org_id: LOCAL_TENANT.org,
-        user_id: LOCAL_TENANT.user,
+        org_id: &auth.org_id,
+        user_id: &auth.user_id,
         branch,
         base_branch: &draft.base_branch,
         title: draft.title.as_deref(),
@@ -356,17 +360,17 @@ pub(super) async fn create_source_control_session(
             return internal_error(headers);
         }
     };
-    if requested && (differs(&session, &repository.id, branch) || session.session_id != session_id)
+    if requested && (differs(&session, &repository.id, branch, &auth) || session.session_id != session_id)
     {
         return conflict(headers);
     }
     answer(&storage.sessions, &session, headers).await
 }
 
-fn differs(session: &Session, repository_id: &str, branch: &str) -> bool {
+fn differs(session: &Session, repository_id: &str, branch: &str, auth: &RequestAuth) -> bool {
     session.project_repository_id.as_deref() != Some(repository_id)
-        || session.org_id != LOCAL_TENANT.org
-        || session.user_id != LOCAL_TENANT.user
+        || session.org_id != auth.org_id
+        || session.user_id != auth.user_id
         || session.branch != branch
 }
 
@@ -413,12 +417,13 @@ async fn start_conversation(
         resource_explicit: false,
         org_id: Some(session.org_id.clone()),
         thread_id: None,
-        project_id: None,
+        project_id: factory.map(str::to_owned),
         initial_state: Map::new(),
     })?;
     if let Some(factory) = factory {
         let mut updates = Map::new();
         updates.insert("factoryProjectId".to_owned(), json!(factory));
+        updates.insert("factoryOrgId".to_owned(), json!(session.org_id));
         if let Some(repository) = &session.project_repository_id {
             updates.insert("projectRepositoryId".to_owned(), json!(repository));
         }

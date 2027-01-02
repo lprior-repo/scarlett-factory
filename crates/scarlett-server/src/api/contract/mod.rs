@@ -501,7 +501,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::AgentApi)
                 .count(),
-            5
+            0
         );
         assert_eq!(
             OPERATIONS

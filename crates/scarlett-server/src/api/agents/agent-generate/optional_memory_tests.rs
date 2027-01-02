@@ -39,13 +39,13 @@ async fn absent_model_settings_leave_provider_defaults_unset() -> Result<(), Box
 
 #[tokio::test]
 async fn model_settings_reach_provider_and_override_saved_defaults() -> Result<(), Box<dyn Error>> {
-    use crate::units::contract::agent_api::stored_scope::test_support::{ORG, PROJECT};
+    use crate::units::contract::agent_api::stored_scope::test_support::PROJECT;
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
     sqlx::query(r#"UPDATE scarlett_agent_versions SET "defaultOptions"=$1 WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3"#)
         .bind(json!({"modelSettings":{"temperature":0.2,"topP":0.7}}))
-        .bind(ORG).bind(PROJECT).execute(&pool).await?;
+        .bind("local").bind(PROJECT).execute(&pool).await?;
     let provider = Loopback::start().await?;
     let router = provider.router(router);
     let (status, response) = generate(&router, "stored-native-agent", json!({"modelSettings":{"temperature":0.6}})).await?;

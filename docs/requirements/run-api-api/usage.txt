@@ -1,1 +1,1 @@
-run-api-api:GET /api/v1/usage | covered | usage | docs/public/api-reference/run-api-api.yaml:5452 | FB15 getAggregateUsage | scarlett-server::dev$units::run_api::insights::http_tests::usage_operations_answer_from_existing_surface | Checks empty project reports zero runs.
+run-api-api:GET /api/v1/usage | covered | usage | docs/requirements/source/api-operations.txt:552 | GET /api/v1/usage | scarlett-server::dev$units::run_api::insights::http_tests::usage_operations_answer_from_existing_surface | Checks empty project reports zero runs.

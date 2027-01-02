@@ -36,7 +36,7 @@ const LINKED_TARGET_SQL: &str = "SELECT c.id::text AS connection_id, r.external_
 pub(super) struct LinkedTarget {
     pub(super) connection_id: String,
     pub(super) external_id: String,
-    slug: String,
+    pub(super) slug: String,
     connection_host: Option<String>,
     target_host: Option<String>,
     connection_type: Option<String>,
@@ -74,6 +74,12 @@ pub(in crate::units) async fn handle(
             request.headers(),
         );
     };
+    let Ok(project) = uuid::Uuid::parse_str(&factory_project_id) else {
+        return respond(error(StatusCode::BAD_REQUEST, "invalid_factory_project_id"), request.headers());
+    };
+    if !super::project_allowed(&request, project) {
+        return respond(error(StatusCode::FORBIDDEN, "gitlab_project_scope_mismatch"), request.headers());
+    }
     match owns_project(&storage.pool, factory_project_id.as_ref()).await {
         Ok(true) => {}
         Ok(false) => {

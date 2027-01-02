@@ -304,9 +304,10 @@ async fn read_suspended(
     });
     let mut matches = Vec::new();
     let mut total = 0;
-    let approvals=sqlx::query_as::<_,(String,Option<String>,Option<String>,DateTime<Utc>,Option<Value>)>(r#"WITH candidates AS MATERIALIZED (
+    let approvals=sqlx::query_as::<_,(String,Option<String>,Option<String>,DateTime<Utc>,Option<Value>,Option<String>)>(r#"WITH candidates AS MATERIALIZED (
       SELECT run_id,"resourceId",COALESCE(snapshot#>>'{input,memory,thread,id}',snapshot#>>'{input,memory,thread}') AS thread,
         COALESCE("updatedAtZ","updatedAt" AT TIME ZONE 'UTC') AS updated,
+        snapshot->>'round' AS round,
         CASE WHEN snapshot->>'status'='resuming' THEN jsonb_build_array(snapshot->'rollbackCall') ELSE
           jsonb_path_query_array(snapshot,'$.calls[*] ? (@.requiresApproval == true && (!exists(@.approved) || @.approved == null) && (!exists(@.executionUncertain) || @.executionUncertain != true))') END AS calls
       FROM public.scarlett_workflow_snapshot AS approval
@@ -331,18 +332,21 @@ async fn read_suspended(
         AND ($6::timestamptz IS NULL OR "createdAt" AT TIME ZONE 'UTC'>=$6)
         AND ($7::timestamptz IS NULL OR "createdAt" AT TIME ZONE 'UTC'<=$7)
       ORDER BY "createdAt" DESC,run_id LIMIT 501)
-      SELECT run_id,"resourceId",thread,updated,CASE WHEN sum(octet_length(calls::text)) OVER()<=8388608 THEN calls END
+      SELECT run_id,"resourceId",thread,updated,CASE WHEN sum(octet_length(calls::text)) OVER()<=8388608 THEN calls END,round
       FROM candidates ORDER BY updated DESC,run_id"#)
       .bind(super::agent_generate::approval::WORKFLOW).bind(owner).bind(agent_id).bind(resource_id).bind(thread_id).bind(from_date).bind(to_date).bind(tenant.org_id()).bind(tenant.project_id().to_string()).fetch_all(pool).await?;
     if approvals.len() + rows.len() > 500 {
         return Err(SuspendedWorkflowReadError::Budget);
     }
-    for (run_id, resource, thread, updated, calls) in approvals {
-        let calls = calls.ok_or(SuspendedWorkflowReadError::Budget)?;
+    for (run_id, resource, thread, updated, calls, round) in approvals {
+        let mut calls = calls.ok_or(SuspendedWorkflowReadError::Budget)?;
         let index = total;
         total += 1;
         if range.as_ref().is_some_and(|page| !page.contains(&index)) {
             continue;
+        }
+        if let (Some(round), Some(calls)) = (round.and_then(|value| value.parse().ok()), calls.as_array_mut()) {
+            super::agent_generate::approval::bind_legacy_calls(&run_id, round, calls);
         }
         matches.push(suspended_run(
             run_id,

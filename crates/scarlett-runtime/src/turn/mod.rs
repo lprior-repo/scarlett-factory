@@ -51,16 +51,30 @@ pub mod turn_task_tools;
 pub mod turn_wire;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FactoryError(pub String, Option<u16>);
+pub struct FactoryError(pub String, Option<u16>, Option<AgentGoalApproval>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgentGoalApproval {
+    pub call_id: uuid::Uuid,
+    pub approval_id: uuid::Uuid,
+}
 
 impl FactoryError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into(), None)
+        Self(message.into(), None, None)
+    }
+
+    pub(crate) fn goal_approval(approval: AgentGoalApproval) -> Self {
+        Self("Goal budget needs owner approval".into(), None, Some(approval))
+    }
+
+    pub fn agent_goal_approval(&self) -> Option<AgentGoalApproval> {
+        self.2
     }
 
     /// A provider's reply that refused the request, with its HTTP status.
     pub fn answered(message: impl Into<String>, status: Option<u16>) -> Self {
-        Self(message.into(), status)
+        Self(message.into(), status, None)
     }
 
     /// The HTTP status a provider answered with. A status quoted in the text

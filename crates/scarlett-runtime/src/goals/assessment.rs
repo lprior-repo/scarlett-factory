@@ -101,9 +101,9 @@ pub(super) async fn assessment(
     objective: &scarlett_core::goals::Objective,
     key_result_id: &str,
     until: Option<DateTime<Utc>>,
-) -> Result<Option<Assessment>, GoalReadError> {
-    let row = sqlx::query_as::<_, (String, String, DateTime<Utc>)>(
-        "SELECT verdict, assessor, assessed_at FROM public.factory_goal_assessment_history \
+) -> Result<Option<(Assessment, i64)>, GoalReadError> {
+    let row = sqlx::query_as::<_, (String, String, DateTime<Utc>, i64)>(
+        "SELECT verdict, assessor, assessed_at, id FROM public.factory_goal_assessment_history \
          WHERE org_id=$1 AND project_id=$2 AND objective_id=$3 AND key_result_id=$4 AND objective_since=$5 \
          AND ($6::timestamptz IS NULL OR assessed_at < $6) ORDER BY assessed_at DESC, id DESC LIMIT 1",
     )
@@ -115,12 +115,12 @@ pub(super) async fn assessment(
     .bind(until)
     .fetch_optional(pool)
     .await?;
-    row.map(|(verdict, assessor, assessed_at)| {
+    row.map(|(verdict, assessor, assessed_at, id)| {
         let judgment = match verdict.as_str() {
             "meets_expectation" => Judgment::MeetsExpectation,
             "needs_work" => Judgment::NeedsWork,
             _ => return Err(GoalReadError::InvalidAssessment),
         };
-        Ok(Assessment { judgment, assessor, assessed_at })
+        Ok((Assessment { judgment, assessor, assessed_at }, id))
     }).transpose()
 }

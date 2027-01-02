@@ -1,1 +1,1 @@
-agent-api-reference:https://docs.example.com/reference/classifier/classifier | pending | classifier | docs/src/content/en/reference/sidebars.js:148 | Classifier | - | not built: Add a typed classification primitive that constrains model output to configured labels.
+agent-api-reference:https://docs.example.com/reference/classifier/classifier | pending | classifier | docs/requirements/source/agent-and-screen-behaviors.txt:168 | Classifier | - | not built: Add a typed classification primitive that constrains model output to configured labels.

@@ -61,7 +61,7 @@ pub async fn sessions(world: &World) -> anyhow::Result<()> {
     let row = "//section[@aria-label='Account sessions']//li[contains(.,'session-revocation-fixture')]";
     let revoke = format!("{row}//button[normalize-space(.)='Revoke']");
     world.find(&revoke).await?;
-    world.fail("/api/v1/auth/sessions/cli", 403).await?;
+    world.fail("/api/v1/auth/sessions/", 403).await?;
     world.click(&revoke).await?;
     world.wait_text("Could not revoke session (HTTP 403).").await?;
     world.find(row).await?;

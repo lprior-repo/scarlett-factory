@@ -735,13 +735,15 @@ mod tests {
         values.memory = Some("4GB".into());
         assert_eq!(values.settings().network.mode, "allow_all");
         assert!(values.settings().network.allow.is_empty());
+        assert!(!values.has_non_default_advanced());
         values.block_network = true;
         assert_eq!(values.settings().network.mode, "block");
         assert!(values.settings().network.allow.is_empty());
+        assert!(values.has_non_default_advanced());
         values.block_network = false;
         assert_eq!(values.settings().network.mode, "allow_all");
         assert!(values.settings().network.allow.is_empty());
-        assert!(values.has_non_default_advanced());
+        assert!(!values.has_non_default_advanced());
     }
 
     #[test]

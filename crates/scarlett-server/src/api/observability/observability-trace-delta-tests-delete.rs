@@ -331,7 +331,7 @@ async fn delete_rejects_untrusted_oversized_and_invalid_input_without_mutating_s
     let denied = delete_request(&router, valid.clone(), Some("https://outside.example")).await?;
     assert_eq!(
         response_json(denied, StatusCode::UNAUTHORIZED).await?,
-        json!({"error":"unauthorized"})
+        json!({"error":"Authentication required."})
     );
     let mut oversized = valid;
     oversized.extend(std::iter::repeat_n(' ', 262_144));

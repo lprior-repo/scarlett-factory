@@ -3,8 +3,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 
 use crate::domain::*;
-use crate::events::{TaskNotification, apply_notification_time};
-use crate::memory::{snapshot_event, task_event};
+use crate::events::{TaskNotification, apply_notification_time, snapshot_event, task_event};
 use crate::ports::*;
 use crate::postgres_queue::{
     enqueue_due_postgres, enqueue_manual_postgres, finish_pending_postgres, renew_pending_postgres,
@@ -539,7 +538,17 @@ impl ScheduleStore for PostgresStore {
                 .push(" AND target->>'name' = ")
                 .push_bind(name.clone());
         }
-        query.push(" ORDER BY created_at ASC, id ASC");
+        if let Some(cursor) = &filter.cursor {
+            query
+                .push(" AND (created_at, id) > (")
+                .push_bind(cursor.created_at)
+                .push(", ")
+                .push_bind(physical_id(scope, &cursor.id))
+                .push(")");
+        }
+        query
+            .push(" ORDER BY created_at ASC, id ASC LIMIT ")
+            .push_bind(i64::from(filter.page_size()) + 1);
         let rows = query
             .build()
             .fetch_all(&self.pool)
@@ -614,14 +623,19 @@ impl ScheduleStore for PostgresStore {
 
     async fn delete(&self, scope: &ProjectScope, id: &str) -> Result<bool, PortError> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
-        let deleted = sqlx::query("DELETE FROM public.scarlett_schedules WHERE org_id = $1 AND project_id = $2 AND id = $3")
-            .bind(&scope.org).bind(scope.project).bind(physical_id(scope, id)).execute(&mut *tx).await.map_err(internal)?.rows_affected() != 0;
-        if deleted {
-            sqlx::query("DELETE FROM public.scarlett_schedule_triggers WHERE org_id = $1 AND project_id = $2 AND schedule_id = $3")
-                .bind(&scope.org).bind(scope.project).bind(physical_id(scope, id)).execute(&mut *tx).await.map_err(internal)?;
+        let id = physical_id(scope, id);
+        let generation: Option<uuid::Uuid> = sqlx::query_scalar(
+            "DELETE FROM public.scarlett_schedules WHERE org_id=$1 AND project_id=$2 AND id=$3 RETURNING generation",
+        )
+        .bind(&scope.org).bind(scope.project).bind(&id)
+        .fetch_optional(&mut *tx).await.map_err(internal)?;
+        if let Some(generation) = generation {
+            sqlx::query("DELETE FROM public.scarlett_schedule_triggers WHERE org_id=$1 AND project_id=$2 AND schedule_id=$3 AND schedule_generation=$4 AND outcome='pending'")
+                .bind(&scope.org).bind(scope.project).bind(&id).bind(generation)
+                .execute(&mut *tx).await.map_err(internal)?;
         }
         tx.commit().await.map_err(internal)?;
-        Ok(deleted)
+        Ok(generation.is_some())
     }
 
     async fn list_triggers(
@@ -630,32 +644,16 @@ impl ScheduleStore for PostgresStore {
         schedule_id: &str,
         filter: &TriggerFilter,
     ) -> Result<Vec<Trigger>, PortError> {
-        let mut query = QueryBuilder::<Postgres>::new("SELECT ");
-        query
-            .push(TRIGGER_COLUMNS)
-            .push(" FROM public.scarlett_schedule_triggers WHERE org_id = ")
-            .push_bind(scope.org.clone());
-        query
-            .push(" AND project_id = ")
-            .push_bind(scope.project)
-            .push(" AND schedule_id = ")
-            .push_bind(physical_id(scope, schedule_id));
-        if let Some(from) = filter.from_actual_fire_at {
-            query.push(" AND actual_fire_at >= ").push_bind(from);
-        }
-        if let Some(to) = filter.to_actual_fire_at {
-            query.push(" AND actual_fire_at < ").push_bind(to);
-        }
-        query.push(" ORDER BY actual_fire_at DESC, id DESC");
-        if let Some(limit) = filter.limit {
-            query.push(" LIMIT ").push_bind(i64::from(limit));
-        }
-        let rows = query
-            .build()
-            .fetch_all(&self.pool)
-            .await
-            .map_err(internal)?;
-        rows.iter().map(trigger_row).collect()
+        crate::postgres_queue::trigger_history(&mut *self.pool.acquire().await.map_err(internal)?, scope, &physical_id(scope, schedule_id), None, filter).await
+    }
+
+    async fn list_triggers_for_schedule(
+        &self,
+        scope: &ProjectScope,
+        expected: &Schedule,
+        filter: &TriggerFilter,
+    ) -> Result<Vec<Trigger>, PortError> {
+        crate::postgres_queue::authorized_trigger_history(self, scope, expected, filter).await
     }
 
     async fn enqueue_due(

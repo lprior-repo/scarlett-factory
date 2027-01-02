@@ -5,7 +5,7 @@ async fn stored_agent_masks_configured_identifiers_before_provider_call() -> Res
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     sqlx::query(r#"UPDATE scarlett_agent_versions SET "inputProcessors"=$1 WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3"#)
         .bind(json!([{"type":"step","step":{"id":"redact","providerId":"personal-data-filter","enabledPhases":["processInput"],"config":{"patterns":["[a-z]+@[a-z]+\\.[a-z]+"]}}}]))
         .bind(scope.org_id()).bind(scope.project_id()).execute(&pool).await?;
@@ -37,7 +37,7 @@ async fn stored_agent_executes_registered_processor_and_rejects_unknown() -> Res
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     let mut registry = crate::units::processor_registry::ProcessorRegistry::builtins();
     registry.register("prefix", Arc::new(PrefixProcessor));
     let provider = Loopback::start().await?;
@@ -69,7 +69,7 @@ async fn personal_data_filter_covers_instructions_context_and_both_message_field
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     sqlx::query(r#"UPDATE scarlett_agent_versions SET "inputProcessors"=$1 WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3"#)
         .bind(json!([{"type":"step","step":{"providerId":"personal-data-filter","enabledPhases":["processInput"],"config":{"patterns":["secret"]}}}]))
         .bind(scope.org_id()).bind(scope.project_id()).execute(&pool).await?;
@@ -101,7 +101,7 @@ async fn malformed_personal_data_config_never_reaches_provider() -> Result<(), B
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     let provider = Loopback::start().await?;
     let router = provider.router(router);
     for config in [json!({"patterns":["["]}), json!({"patterns":["secret"],"extra":true})] {
@@ -128,7 +128,7 @@ async fn stored_agent_applies_all_personal_data_processors() -> Result<(), Box<d
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     sqlx::query(r#"UPDATE scarlett_agent_versions SET "inputProcessors"=$1 WHERE id='ver-stored-native' AND org_id=$2 AND project_id=$3"#)
         .bind(json!([
             {"type":"step","step":{"id":"email","providerId":"personal-data-filter","enabledPhases":["processInput"],"config":{"patterns":["alice@example\\.com"]}}},

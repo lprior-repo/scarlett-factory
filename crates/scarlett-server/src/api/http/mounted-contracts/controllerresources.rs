@@ -1,6 +1,6 @@
 use super::*;
 
-const RESOURCE_SESSION: &str = "00000000-0000-4000-8000-00000000c101";
+const RESOURCE_SESSION: &str = V1_PROJECT;
 const RESOURCE_PEER_SESSION: &str = "mounted-controllerresources-peer";
 const RESOURCE_THREAD: &str = "mounted-controllerresources-thread";
 const RESOURCE_PEER_THREAD: &str = "mounted-controllerresources-peer-thread";
@@ -10,12 +10,6 @@ const RESOURCE_SWITCHED_THREAD: &str = "mounted-controllerresources-switched-thr
 async fn controller_resource_switch_reads_back_and_stays_session_scoped() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Mounted resource target', now(), now())",
-    )
-    .bind(RESOURCE_SESSION)
-    .execute(&fx.pool)
-    .await?;
     let historical_resource = "00000000-0000-4000-8000-00000000c102";
     sqlx::query(
         "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Historical resource', now(), now())",

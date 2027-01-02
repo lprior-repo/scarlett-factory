@@ -20,6 +20,7 @@ impl ReviewTools {
         let contract = self.contract.as_ref().map(|contract| json!({
             "version":contract.version, "clause":contract.clause, "hypothesis":contract.hypothesis,
             "clauses":contract.draft["contract"]["clauses"],
+            "verification":contract.draft.get("verification"),
         }));
         let diff = &self.change.diff;
         if offset > through || !diff.is_char_boundary(offset) {

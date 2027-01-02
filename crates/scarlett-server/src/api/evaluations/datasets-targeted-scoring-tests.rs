@@ -306,7 +306,19 @@ async fn targeted_scoring_response_and_retry_read_one_committed_score() -> TestR
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut gateway = Gateway::start().await?;
     let runtime = ScoringRuntime::new(gateway.config.clone());
-    let (router, pool, item) = setup(&db, &runtime).await?;
+    let (router, pool) = project_fixture(&db).await?;
+    let router = router.layer(Extension(runtime.clone()));
+    let pin = publish_judge(&router).await?;
+    let item = add(&router, json!({"input":{"phase":"outputStep","messages":[],"text":"fixture answer"}})).await?;
+    let body = |version: &str| json!({
+        "id":"targeted","start":false,"targetType":"workflow","targetId":TARGET,
+        "scorerIds":[JUDGE],"scorerVersions":{(JUDGE):version}
+    });
+    let path = "/api/datasets/ds/experiments";
+    let (status, _) = request_project(&router, Method::POST, path, body(&pin), FOREIGN_PROJECT_ID).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(&router, Method::POST, path, &body("unknown-version").to_string(), None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     sqlx::raw_sql(
         r#"INSERT INTO scarlett_scorer_definition_versions
            (id,"scorerDefinitionId","versionNumber",name,type,model,instructions,"createdAt")
@@ -317,6 +329,7 @@ async fn targeted_scoring_response_and_retry_read_one_committed_score() -> TestR
     )
     .execute(&pool)
     .await?;
+    ok(&router, Method::POST, path, body(&pin)).await?;
     let first_worker = Worker::start(&pool, runtime);
     let second_worker = Worker::start(&pool, ScoringRuntime::new(gateway.config.clone()));
     let first = post_item(&router, &item, 3);

@@ -439,20 +439,19 @@ fn openai_responses_selects_retention_from_catalog_and_degrades_gracefully() {
             .all(|item| item.pointer("/content/0/prompt_cache_breakpoint").is_none())
     );
 
-    // 2. Older model o3 supports Short only -> prompt_cache_retention: "in_memory".
-    let body = multi_turn_body("o3", false);
+    let body = multi_turn_body("gpt-4o", false);
     let (request, model_name) = match rig_request(&body) {
         Ok(result) => result,
         Err(error) => panic!("rig_request failed: {error}"),
     };
-    let request = openai_session_request(request, model_name, Some("low"), Some("sess-o3"));
+    let request = openai_session_request(request, model_name, Some("low"), Some("sess-4o"));
     let wire = ResponsesWire::new(OpenAIConfig::new("test-key"), model_name);
     let encoded = match wire.encode(request, Mode::Streaming) {
         Ok(encoded) => encoded,
-        Err(error) => panic!("o3 Responses encode failed: {error}"),
+        Err(error) => panic!("gpt-4o Responses encode failed: {error}"),
     };
     let json = decode_encoded_json(encoded);
-    assert_eq!(json["prompt_cache_key"], "scarlett:sess-o3");
+    assert_eq!(json["prompt_cache_key"], "scarlett:sess-4o");
     assert_eq!(json["prompt_cache_retention"], "in_memory");
     assert!(json.get("prompt_cache_options").is_none());
 

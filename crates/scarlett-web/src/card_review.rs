@@ -104,6 +104,9 @@ pub(super) fn CardReview(card: ReadSignal<Card>) -> Element {
                 }
                 ReviewBadge { verdict: review.verdict }
             }
+            if let Some(reason) = &card.metadata.review_comment_failure {
+                p { class: "description", role: "status", "{reason}" }
+            }
             if let Some(findings) = review.findings {
                 h4 { "Review findings" }
                 p { class: "description", "{findings}" }

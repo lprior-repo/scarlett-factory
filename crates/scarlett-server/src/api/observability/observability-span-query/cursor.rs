@@ -14,6 +14,7 @@ pub(super) enum CursorError {
 }
 
 pub(super) struct Cursor {
+    pub organization_id: Option<String>,
     pub resource_id: Option<String>,
     pub trace_id: String,
     pub span_id: String,
@@ -131,10 +132,11 @@ pub(super) fn decode_cursor(
     if envelope_binding != binding {
         return Err(CursorError::Conflict);
     }
-    if organization_id.as_deref() != Some(org) {
+    if organization_id.as_deref().unwrap_or("local") != org {
         return Err(CursorError::Conflict);
     }
     Ok(Some(Cursor {
+        organization_id,
         resource_id,
         trace_id,
         span_id,

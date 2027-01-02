@@ -96,6 +96,8 @@ impl QueryReader {
         let value = self.text(key);
         if value.is_none() && self.issues.len() == repeated {
             self.issue(key, "Invalid input: expected string, received undefined");
+        } else if value.as_deref() == Some("") {
+            self.issue(key, "Too small: expected string to have >=1 characters");
         }
         value.unwrap_or_default()
     }

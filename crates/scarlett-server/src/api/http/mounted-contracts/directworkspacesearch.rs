@@ -523,6 +523,117 @@ async fn direct_workspace_symbol_search_finds_declarations_not_mentions() -> Tes
 }
 
 #[tokio::test]
+async fn decision_agent_and_workspace_share_explained_retry_evidence() -> TestResult {
+    let fixture = Fixture::new().await?;
+    initialize_search_checkout(&fixture.checkout)?;
+    fs::write(fixture.checkout.join("retry.rs"), "fn retry() { reserve(); settle(); client.publish(); recover(); }\n")?;
+    fs::write(fixture.checkout.join("ledger.rs"), "fn reserve() {}\nfn settle() { assert!(posted()); }\nfn recover() {}\n")?;
+    fs::write(fixture.checkout.join("cases.rs"), "#[test]\nfn idempotent() { retry(); }\n")?;
+    for args in [vec!["add", "retry.rs", "ledger.rs", "cases.rs"], vec!["commit", "-q", "-m", "Guard replay transitions"]] {
+        let output = std::process::Command::new("git").current_dir(&fixture.checkout)
+            .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "core.hooksPath=/dev/null"])
+            .args(args).output()?;
+        assert!(output.status.success(), "{:?}", output.stderr);
+    }
+    fs::write(fixture.checkout.join("cases.rs"), "#[test]\nfn idempotent() { retry(); retry(); }\n")?;
+    fixture.publish().await?;
+    let suffix = format!("/tools/search_content/execute?workspaceId={}", fixture.binding.key());
+    let query = json!({"data":{"pattern":"retry","decisionPackage":true,"structuralPattern":"fn retry(){reserve();settle();client.publish();recover();}","contextBytes":16384}});
+    let (status, web) = fixture.request(Method::POST, &format!("/api{suffix}"), Some(query.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{web}");
+    let (status, agent) = fixture.request(Method::POST, &format!("/api/agents/code-agent{suffix}"), Some(query)).await?;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+    assert_eq!(agent, web);
+    let matches = agent["matches"].as_array().ok_or("missing ranked matches")?;
+    let retry = matches.iter().find(|row| row["source"] == "retry.rs").ok_or("retry missing")?;
+    for kind in ["literal", "symbol", "structural"] {
+        assert!(retry["kinds"].as_array().is_some_and(|kinds| kinds.contains(&json!(kind))));
+    }
+    for kind in ["reservation", "settlement", "external write", "recovery"] {
+        assert!(retry["edges"]["effects"].to_string().contains(kind));
+    }
+    assert!(retry["edges"]["unresolved"].to_string().contains("unknown: retry.rs:1 publish"));
+    assert!(retry["edges"]["callers"].to_string().contains("idempotent"));
+    assert!(retry["edges"]["tests"].to_string().contains("cases.rs:2"));
+    assert!(agent["results"]["dependency"].as_str().is_some_and(|paths| paths.contains("ledger.rs:2")));
+    assert!(matches.iter().any(|row| row["edges"]["invariants"].to_string().contains("posted")));
+    assert!(matches.iter().all(|row| row["reason"].as_str().is_some_and(|s| !s.is_empty())));
+    assert_eq!(agent["history"][0]["excerpt"], "Guard replay transitions");
+    assert!(agent["workingDiff"]["excerpt"].as_str().is_some_and(|patch| patch.contains("retry(); retry();")));
+    assert!(serde_json::to_vec(&agent)?.len() <= 16384);
+    Ok(())
+}
+
+#[tokio::test]
+async fn decision_pins_required_files_pages_snapshots_and_rechecks_access() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    let original = format!("{}retained evidence", "context line\n".repeat(500));
+    fs::write(fixture.checkout.join("rule.md"), &original)?;
+    fs::write(fixture.checkout.join("work.rs"), "fn change_it() {}\n")?;
+    fs::write(fixture.checkout.join(".gitignore"), "ignored.rs\n")?;
+    fs::write(fixture.checkout.join("ignored.rs"), "fn change_it() {}\n")?;
+    let path = format!("/api/tools/search_content/execute?workspaceId={}", fixture.binding.key());
+    let query = json!({"data":{"decisionPackage":true,"pattern":"change_it","mandatoryPaths":["rule.md"],
+        "contextBytes":4096,"minGain":100,"observations":[{"callId":"read-1","tool":"view","arguments":"rule.md","result":original}]}});
+    let (status, response) = fixture.request(Method::POST, &path, Some(query.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["matches"][0]["source"], "rule.md");
+    assert_eq!(response["matches"][0]["mandatory"], true);
+    assert_eq!(response["context"]["missedEvidence"], 1);
+    assert_eq!(response["observations"][0]["callId"], "read-1");
+    let digest = response["matches"][0]["evidenceRef"].as_str().ok_or("reference absent")?;
+    assert_eq!(response["observations"][0]["result"]["evidenceRef"], digest);
+    assert!(!response.to_string().contains("retained evidence"));
+    assert!(serde_json::to_vec(&response)?.len() <= 4096);
+    let (status, _) = fixture.request(Method::POST, &path, Some(query)).await?;
+    assert_eq!(status, StatusCode::OK);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_search_evidence WHERE org_id='local' AND project_id=$1::uuid AND workspace_id=$2 AND user_id='local' AND digest=$3")
+        .bind(PROJECT).bind(fixture.binding.key()).bind(digest).fetch_one(&fixture.pool).await?;
+    assert_eq!(count, 1);
+    fs::write(fixture.checkout.join("rule.md"), "replacement")?;
+    let page = |offset: usize| json!({"data":{"pattern":"change_it","decisionPackage":true,"evidenceRef":digest,"offset":offset}});
+    let (status, first) = fixture.request(Method::POST, &path, Some(page(0))).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["nextOffset"], 4096);
+    let (status, last) = fixture.request(Method::POST, &path, Some(page(4096))).await?;
+    assert_eq!(status, StatusCode::OK, "{last}");
+    assert_eq!(format!("{}{}", first["content"].as_str().ok_or("missing first page")?, last["content"].as_str().ok_or("missing last page")?), original);
+    let (status, denied) = fixture.request_project(Method::POST, &path, Some(page(4096)), OTHER_PROJECT).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
+    assert!(!denied.to_string().contains("retained evidence"));
+    for required in ["ignored.rs", "missing.rs", "client_secret.json"] {
+        let (status, body) = fixture.request(Method::POST, &path, Some(json!({"data":{"pattern":"change_it","decisionPackage":true,"mandatoryPaths":[required]}}))).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn decision_falls_back_after_bad_prediction_and_refuses_to_drop_required_context() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    fs::write(fixture.checkout.join("retry.rs"), "fn retry() {}\n")?;
+    let url = format!("/api/tools/search_content/execute?workspaceId={}", fixture.binding.key());
+    let search = json!({"data":{"pattern":"retry","decisionPackage":true}});
+    let (status, package) = fixture.request(Method::POST, &url, Some(search.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{package}");
+    let feedback = json!({"data":{"pattern":"retry","decisionPackage":true,"feedback":{"decisionId":package["decisionId"],"realizedGain":0,"missedEvidence":1}}});
+    let (status, result) = fixture.request(Method::POST, &url, Some(feedback)).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["error"], -98);
+    let (status, fallback) = fixture.request(Method::POST, &url, Some(search)).await?;
+    assert_eq!(status, StatusCode::OK, "{fallback}");
+    assert_eq!(fallback["context"]["ordering"], "deterministic");
+    let too_large = json!({"data":{"pattern":"retry","decisionPackage":true,"contextBytes":2048,"contract":"x".repeat(1900),"mandatoryPaths":["retry.rs"]}});
+    let (status, body) = fixture.request(Method::POST, &url, Some(too_large)).await?;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+    assert!(body.get("matches").is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn decision_search_combines_workspace_evidence_and_reports_unavailable_sources() -> TestResult {
     let fixture = Fixture::new().await?;
     fixture.publish().await?;

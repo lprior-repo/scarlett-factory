@@ -1,6 +1,6 @@
 use super::*;
 
-const NEXT: &str = r#"SELECT r.id::text, i.external_id, r.external_id, r.slug
+const NEXT: &str = r#"SELECT concat(r.id::text, ':', p.id::text), i.external_id, r.external_id, r.slug, s.org_id, s.factory_project_id
  FROM source_control_installations i
  JOIN source_control_repositories r ON r.installation_id=i.id::text
  JOIN factory_project_repositories pr ON pr.repository_id=r.id::text
@@ -8,9 +8,9 @@ const NEXT: &str = r#"SELECT r.id::text, i.external_id, r.external_id, r.slug
    AND c.integration_id=i.integration_id AND c.installation_id=i.id::text
  JOIN projects p ON p.id::text=c.factory_project_id AND p.org_id=i.org_id
  JOIN intake_source_subscriptions s ON s.org_id=p.org_id AND s.factory_project_id=p.id::text
-   AND s.integration_id=i.integration_id AND lower(s.source_id)=lower(r.slug)
- WHERE i.org_id='local' AND i.integration_id='github' AND r.id::text >= $1
- ORDER BY r.id::text LIMIT 1"#;
+   AND s.integration_id=i.integration_id AND (lower(s.source_id)=lower(r.slug) OR s.source_id=r.id::text)
+ WHERE i.integration_id='github' AND concat(r.id::text, ':', p.id::text) COLLATE "C" >= $1
+ ORDER BY concat(r.id::text, ':', p.id::text) COLLATE "C" LIMIT 1"#;
 
 #[derive(Default)]
 struct Cursor {
@@ -18,7 +18,7 @@ struct Cursor {
     page: u32,
 }
 
-fn event(issue: Value, installation: u64, repository: u64, slug: &str) -> Option<ParsedWebhook> {
+pub(super) fn event(issue: Value, installation: u64, repository: u64, slug: &str) -> Option<ParsedWebhook> {
     if issue.get("pull_request").is_some() || issue["state"] != "open" {
         return None;
     }
@@ -45,8 +45,8 @@ async fn page(
     cursor: &mut Cursor,
 ) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
     let pool = &storage.pool;
-    let Some((key, installation, repository, slug)) =
-        sqlx::query_as::<_, (String, String, String, String)>(NEXT)
+    let Some((key, installation, repository, slug, org, project)) =
+        sqlx::query_as::<_, (String, String, String, String, String, String)>(NEXT)
             .bind(&cursor.repository)
             .fetch_optional(pool)
             .await?
@@ -62,10 +62,7 @@ async fn page(
     // Advance on failure too so an inaccessible installation cannot starve the others.
     cursor.repository = format!("{key}~");
     cursor.page = 1;
-    let Some(config) = get_config(pool, "local", &["github"], true).await? else {
-        return Ok(0);
-    };
-    if intake_selects(&config, &slug) != Some(true) {
+    if !github_issues::subscribed(pool, &org, &project, &installation, &repository, &slug).await? {
         return Ok(0);
     }
     let iid = installation.parse::<u64>()?;
@@ -76,23 +73,16 @@ async fn page(
     let path = format!(
         "/repositories/{rid}/issues?state=open&sort=created&direction=asc&per_page=30&page={page}"
     );
-    let mut response = storage
-        .github_get("local", iid as f64, &path)
+    let response = storage
+        .github_get(&org, iid as f64, &path)
         .await
         .ok_or("GitHub issue listing failed")?
         .error_for_status()?;
-    let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        if chunk.len() > (8 * 1024 * 1024usize).saturating_sub(data.len()) {
-            return Err("GitHub issue page too large".into());
-        }
-        data.extend_from_slice(&chunk);
-    }
-    let issues: Vec<Value> = serde_json::from_slice(&data)?;
-    let more = issues.len() == 30;
-    let mut linked =
-        linked_projects(pool, "github", Some(&installation), &repository, None).await?;
-    linked.retain(|(org, _)| org == "local");
+    let more = crate::units::github_collaborator::has_next_page(&response);
+    let issues: Vec<Value> = crate::units::github_collaborator::read_json(response).await
+        .ok_or("Invalid GitHub issue page")?;
+    if issues.len() > 30 { return Err("GitHub returned too many issues".into()); }
+    let linked = [(org, project)];
     let mut count = 0;
     for issue in issues {
         let Some(parsed) = event(issue, iid, rid, &slug) else {
@@ -112,7 +102,7 @@ async fn page(
             count += 1;
         }
     }
-    if more {
+    if more && page < 100 {
         cursor.repository = key;
         cursor.page = page.checked_add(1).ok_or("GitHub page overflow")?;
     }

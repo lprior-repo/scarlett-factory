@@ -3,7 +3,7 @@ use axum::body::to_bytes;
 use axum::extract::{Path, Query, Request, rejection::PathRejection};
 use axum::http::StatusCode;
 use axum::response::Response;
-use scarlett_runtime::goals::{RecordOutcomeSample, outcome_samples, record_outcome_sample};
+use scarlett_runtime::goals::{GoalReadError, RecordOutcomeSample, outcome_samples, record_finished_check, record_outcome_sample};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -35,6 +35,21 @@ pub(in super::super) async fn list(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HistoricalBenchmark {
+    check_id: uuid::Uuid,
+    expected_delta: f64,
+    budget_met: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OutcomeWrite {
+    Sample(RecordOutcomeSample),
+    Benchmark(HistoricalBenchmark),
+}
+
 pub(in super::super) async fn record(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
@@ -54,12 +69,19 @@ pub(in super::super) async fn record(
     let Ok(bytes) = to_bytes(request.into_body(), 2048).await else {
         return error(StatusCode::BAD_REQUEST, "Sample body is unreadable or too large");
     };
-    let Ok(input) = serde_json::from_slice::<RecordOutcomeSample>(&bytes) else {
+    let Ok(input) = serde_json::from_slice::<OutcomeWrite>(&bytes) else {
         return error(StatusCode::BAD_REQUEST, "Invalid outcome sample");
     };
-    match record_outcome_sample(&storage.pool, &file, scope.org_id(), &scope.project_id().to_string(), &input).await {
+    let project = scope.project_id().to_string();
+    let sample = match input {
+        OutcomeWrite::Sample(input) => record_outcome_sample(&storage.pool, &file, scope.org_id(), &project, &input).await,
+        OutcomeWrite::Benchmark(input) => record_finished_check(&storage.pool, &file, scope.org_id(), &project,
+            input.check_id, input.expected_delta, input.budget_met).await,
+    };
+    match sample {
         Ok(Some(sample)) => native_json(StatusCode::CREATED, json!(sample), &headers),
         Ok(None) => error(StatusCode::NOT_FOUND, "Goal or work item not found, or sample already exists"),
+        Err(GoalReadError::InvalidOutcomeComparison) => error(StatusCode::CONFLICT, "Outcome comparison conflicts with stored evidence"),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Could not record outcome sample"),
     }
 }

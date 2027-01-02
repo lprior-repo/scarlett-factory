@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use rig_reqwest::reqwest::header::HeaderMap;
+use scarlett_runtime::outbound_http::{self, AddressError, AddressPolicy, PinnedEndpoint};
 use serde_json::{Value, json};
 
 use super::catalog_custom_reads::url_problem;
@@ -55,7 +56,13 @@ pub(super) fn hosted_on_platform() -> bool {
 pub(super) struct TurnProvider {
     pub(super) url: String,
     pub(super) headers: HeaderMap,
+    pub(super) pinned: PinnedEndpoint,
     pub(super) redactor: TurnErrorRedactor,
+}
+
+async fn pin_endpoint(url: &url::Url, hosted: bool) -> Result<PinnedEndpoint, AddressError> {
+    let policy = if hosted { AddressPolicy::Public } else { AddressPolicy::Local };
+    outbound_http::resolve(url, policy).await
 }
 
 pub(super) enum TurnProviderError {
@@ -65,14 +72,8 @@ pub(super) enum TurnProviderError {
     Invalid,
 }
 
-pub(super) fn turn_endpoint_problem(url: &str, hosted: bool) -> bool {
-    turn_selection_problem(url, hosted) || check_client::validate_url(url).is_err()
-}
-
 pub(super) fn turn_selection_problem(url: &str, hosted: bool) -> bool {
-    hosted
-        || url_problem(url, hosted).is_some()
-        || draft::ConnectionDraft::stored(url).is_err()
+    hosted || draft::ConnectionDraft::stored(url).is_err()
         || !url::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
 }
 
@@ -176,7 +177,8 @@ pub(super) async fn turn_provider_for(
     provider_id: &str,
     owner: Option<&str>,
 ) -> Result<TurnProvider, TurnProviderError> {
-    ensure_custom_turn_supported(hosted_on_platform())?;
+    let hosted = hosted_on_platform();
+    ensure_custom_turn_supported(hosted)?;
     let personal = owner.is_some();
     let row = persist::lookup_owner_for(
         &storage.pool,
@@ -191,11 +193,10 @@ pub(super) async fn turn_provider_for(
         _ => TurnProviderError::Invalid,
     })?
     .ok_or(TurnProviderError::UnavailableScope)?;
-    if turn_endpoint_problem(&row.url, hosted_on_platform()) {
-        return Err(TurnProviderError::Invalid);
-    }
     let connection =
         draft::ConnectionDraft::stored(&row.url).map_err(|_| TurnProviderError::Invalid)?;
+    let endpoint = check_client::validate_url(&row.url).map_err(|_| TurnProviderError::Invalid)?;
+    let pinned = pin_endpoint(&endpoint, hosted).await.map_err(|_| TurnProviderError::Invalid)?;
     let decoded = row
         .decode(&storage.sandbox_env_key)
         .map_err(|_| TurnProviderError::Invalid)?;
@@ -208,6 +209,7 @@ pub(super) async fn turn_provider_for(
     Ok(TurnProvider {
         url: row.url.clone(),
         headers,
+        pinned,
         redactor: TurnErrorRedactor(std::sync::Arc::new(diagnostics::Secrets::new(
             resolved.api_key,
             &resolved.headers,
@@ -269,8 +271,7 @@ pub(super) async fn save(
         return custom_providers_unavailable(&parts.headers);
     }
     let verified = if draft.check {
-        let client = &storage.provider_check_client;
-        match check_route::verify_save(client, &storage.pool, key, &draft).await {
+        match check_route::verify_save(&storage.pool, key, &draft).await {
             Ok(verified) => Some(verified),
             Err(error) => return error.response(&parts.headers),
         }

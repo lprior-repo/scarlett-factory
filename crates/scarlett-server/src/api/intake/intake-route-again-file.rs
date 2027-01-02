@@ -282,6 +282,13 @@ fn split_metadata<'a>(
             }
         }
     }
+    use scarlett_runtime::adapters::work_plan_admission::{FlowItem, classify_filing};
+    let default_flow = match kind {
+        "finding" => FlowItem::Defect,
+        "dependabot-alert" | "vulnerability" => FlowItem::Risk,
+        _ => FlowItem::Triage,
+    };
+    classify_filing(&mut board, default_flow);
     (provider, board)
 }
 

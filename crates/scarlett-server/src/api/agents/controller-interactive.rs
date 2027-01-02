@@ -181,12 +181,22 @@ impl InteractiveTools {
         self.offered.iter().filter_map(|name| match *name {
             super::repository::READ => Some(super::repository::read_schema()),
             "factory_write_plan" => Some(json!({"type":"function","function":{
-                "name":"factory_write_plan", "description":"Write a private Markdown plan or a JSON contract draft. Pass their paths to submit_plan.",
+                "name":"factory_write_plan", "description":"Write a private Markdown plan or a JSON contract draft. Pass their paths to submit_plan. For a contract provide contract, types, invariants, acceptance_test and verification. verification requires editablePaths (1–32 relative file names), effects (array, empty for pure code), limits, and clauses in order. Each has number, example, counterexample, assumptions, bounds, rust (qualified symbol), check and model. For stateful work model has kind temporal, definition, action, progress, failures and gaps; otherwise supply kind gap with reason for independent review. Use strings up to 512 bytes; 16 KiB total for verification. Never include private holdouts.",
                 "parameters":{"type":"object","required":["name","content"],"additionalProperties":false,
                     "properties":{"name":{"type":"string","description":"Filename stem; add .contract.json for a contract draft"},"content":{"type":"string","minLength":1}}}
             }})),
             "submit_plan" => scarlett_runtime::turn::builtin_tools::controller_tool_schema(name).map(|mut schema| {
-                schema["function"]["parameters"]["properties"]["contractPath"] = json!({"type":"string","description":"Path to the contract JSON draft alongside the plan"});
+                schema["function"]["parameters"]["properties"]["contractPath"] = json!({"type":"string","description":"Path to the contract JSON draft alongside the plan. Each numbered clause needs enabled Rust #[test] functions named spec_NNN_example_* and spec_NNN_property_*."});
+                let child_fields = json!({"estimatedChangedLines":{"type":"integer","minimum":1},"estimatedModules":{"type":"integer","minimum":1}});
+                schema["function"]["parameters"]["properties"]["scope"] = json!({
+                    "type":"object","description":"Implementation scope. If above 300 lines and one module, break the work into 2–16 bounded child work items.",
+                    "required":["estimatedChangedLines","estimatedModules"],"additionalProperties":false,
+                    "properties":{"estimatedChangedLines":child_fields["estimatedChangedLines"],"estimatedModules":child_fields["estimatedModules"],
+                        "children":{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,
+                            "required":["title","description","estimatedChangedLines","estimatedModules"],"properties":{
+                                "title":{"type":"string","maxLength":256},"description":{"type":"string","maxLength":8192},
+                                "estimatedChangedLines":child_fields["estimatedChangedLines"],"estimatedModules":child_fields["estimatedModules"]}}}}
+                });
                 schema
             }),
             name => scarlett_runtime::turn::builtin_tools::controller_tool_schema(name),
@@ -292,6 +302,12 @@ impl InteractiveTools {
             && !plan.trim().is_empty()
         {
             let mut payload = json!({"path":path,"plan":plan,"openDecisions":decisions});
+            if let Some(scope) = args.get("scope") {
+                match crate::units::run_outcome::plan_scope::Scope::parse(scope) {
+                    Ok(scope) => payload["scope"] = json!(scope),
+                    Err(message) => return reject(&message),
+                }
+            }
             if let Some(contract_path) = args.get("contractPath") {
                 let Some(contract_path) = contract_path.as_str() else {
                     return reject("Contract path must be a string.");
@@ -310,7 +326,7 @@ impl InteractiveTools {
                 };
                 let draft = match contract_draft::ContractDraft::parse(&content) {
                     Ok(draft) => draft,
-                    Err(message) => return reject(message),
+                    Err(message) => return reject(&message),
                 };
                 payload["contractPath"] = json!(contract_path);
                 payload["contractDraft"] = json!(draft);

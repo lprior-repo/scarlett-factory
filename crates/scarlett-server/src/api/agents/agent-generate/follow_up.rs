@@ -38,6 +38,11 @@ pub(super) async fn complete(
     mut response: (HeaderMap, Value),
 ) -> Result<(HeaderMap, Value), Response> {
     loop {
+        if matches!(provider, AgentProvider::Native(WireKind::OpenAi))
+            && scarlett_runtime::turn::responses_tool_loop::has_tool_calls(&response.1)
+        {
+            return Ok(response);
+        }
         let pending = guard.take_follow_ups();
         if pending.is_empty() {
             return Ok(response);
@@ -56,6 +61,7 @@ pub(super) async fn complete(
         if let Some(run) = run.as_deref_mut() {
             run.append_follow_ups(&text, pending);
         }
+        http.advance_funded_call().map_err(|error| super::provider_transport_error(&error, headers))?;
         response = response_text::send(http, wire, headers).await?;
     }
 }

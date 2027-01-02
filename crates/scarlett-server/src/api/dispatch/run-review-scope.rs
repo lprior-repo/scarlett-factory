@@ -11,6 +11,7 @@ use super::session_repository::StoredRunCard;
 
 pub(super) async fn review_branch(
     pool: &PgPool,
+    org: &str,
     item: &str,
     project: &str,
 ) -> Result<Option<String>, sqlx::Error> {
@@ -19,12 +20,13 @@ pub(super) async fn review_branch(
          FROM factory_board_items b JOIN factory_work_item_sources s
             ON s.work_item_id = b.work_item_id AND s.org_id = b.org_id
             AND s.factory_project_id = b.factory_project_id
-         WHERE b.id = $1::uuid AND b.org_id = 'local' AND b.factory_project_id = $2
+         WHERE b.id = $1::uuid AND b.org_id = $3 AND b.factory_project_id = $2
             AND s.role = 'attached' AND s.source_type = 'pull-request'
          ORDER BY s.created_at, s.id LIMIT 1",
     )
     .bind(item)
     .bind(project)
+    .bind(org)
     .fetch_optional(pool)
     .await?;
     Ok(source.and_then(|source| attached_branch(item, &source)))

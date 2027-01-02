@@ -1,6 +1,7 @@
 //! Pre-ledger rows read through the mounted handlers after startup.
 
 use super::*;
+use crate::units::stored_resources::test_support::PROJECT as STORED_PROJECT;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use sqlx::PgPool;
 use std::time::Duration;
@@ -90,7 +91,7 @@ async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
     assert_eq!(response["usage"]["total_tokens"], 5);
     assert_eq!(response["conversation_id"], "thread-1");
 
-    let (status, active) = send(
+    let (status, active) = scoped_send(
         &old.router,
         Method::GET,
         "/api/agent-controller/code/active-runs",
@@ -149,15 +150,15 @@ async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
     let stored =
         crate::units::stored_resources::test_support::mount(&old.pool, old.router.clone()).await?;
     let house_style = "/api/stored/prompt-blocks/house-style";
-    let (status, hidden) = send(&stored, Method::GET, house_style, None).await?;
+    let (status, hidden) = scoped_send(&stored, Method::GET, house_style, None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
     sqlx::query(
         r#"UPDATE scarlett_prompt_blocks SET "organizationId"='local',"projectId"=$1 WHERE id='house-style'"#,
     )
-    .bind(crate::units::stored_resources::test_support::PROJECT)
+    .bind(STORED_PROJECT)
     .execute(&old.pool)
     .await?;
-    let (status, block) = send(&stored, Method::GET, house_style, None).await?;
+    let (status, block) = scoped_send(&stored, Method::GET, house_style, None).await?;
     assert_eq!(status, StatusCode::OK, "{block}");
     assert_eq!(block["content"], "Be brief.");
     assert_eq!(block["metadata"]["tag"], "kept");
@@ -177,7 +178,7 @@ async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
     assert_eq!(status, StatusCode::OK, "{replayed}");
     assert_eq!(replayed["id"], "item");
 
-    let (status, usage) = send(
+    let (status, usage) = scoped_send(
         &old.router,
         Method::POST,
         "/api/observability/traces/aggregate",
@@ -194,6 +195,17 @@ async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
         "{usage}"
     );
     Ok(())
+}
+
+async fn scoped_send(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let project = if path.starts_with("/api/stored/") { STORED_PROJECT } else { PROJECT };
+    let (status, _, bytes) = raw_project(router, method, path, Some(project), body).await?;
+    Ok((status, serde_json::from_slice(&bytes)?))
 }
 
 async fn send_request(router: &Router, request: Request<Body>) -> TestResult<(StatusCode, Value)> {
@@ -220,9 +232,12 @@ async fn imported_workflows_remain_readable_without_remote_dispatch_and_schedule
     .await?;
     let step: Value = serde_json::from_slice(&step)?;
     assert_eq!(status, StatusCode::CONFLICT, "{step}");
-    let graph: String = sqlx::query_scalar("SELECT graph::text FROM scarlett_workflow_definitions")
-        .fetch_one(&old.pool)
-        .await?;
+    let graph: String = sqlx::query_scalar(
+        "SELECT graph::text FROM scarlett_workflow_definitions WHERE id = 'owner-report' AND org_id = 'local' AND project_id = $1::uuid",
+    )
+    .bind(PROJECT)
+    .fetch_one(&old.pool)
+    .await?;
     assert!(graph.contains("scarlett__resourceId"), "{graph}");
 
     let (status, _, replay) = raw_project(

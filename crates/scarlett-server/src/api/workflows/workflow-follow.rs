@@ -760,7 +760,7 @@ mod tests {
         let initial = body.next().await.ok_or("missing initial v2 frame")??;
         assert_eq!(
             types(&frames(&initial)?),
-            ["workflow-start", "workflow-step-start"]
+            ["workflow-start", "workflow-state", "workflow-step-start"]
         );
 
         let mut tx = pool.begin().await?;
@@ -833,7 +833,7 @@ mod tests {
         let mut tx = pool.begin().await?;
         checkpoint(&mut tx, run_id, "success", Some("success")).await?;
         tx.commit().await?;
-        let mut body = open_v2(&pool, run_id, 2).await;
+        let mut body = open_v2(&pool, run_id, 3).await;
         let resumed = timeout(TEST_TIMEOUT, body.next())
             .await?
             .ok_or("offset observer omitted cached suffix")??;
@@ -842,7 +842,7 @@ mod tests {
         assert_eq!(resumed[0]["payload"]["output"], json!({"value":42}));
         assert!(timeout(TEST_TIMEOUT, body.next()).await?.is_none());
 
-        let mut past_end = open_v2(&pool, run_id, 4).await;
+        let mut past_end = open_v2(&pool, run_id, 5).await;
         assert!(timeout(TEST_TIMEOUT, past_end.next()).await?.is_none());
         Ok(())
     }

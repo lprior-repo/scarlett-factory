@@ -28,16 +28,19 @@ pub(super) enum Outcome {
 pub(super) async fn delete(
     pool: &PgPool,
     org: &str,
+    project: Option<&str>,
     id: &str,
     headers: &HeaderMap,
 ) -> Result<Outcome, Error> {
     let project: Option<String> = sqlx::query_scalar(
         "SELECT b.factory_project_id FROM factory_board_items b \
          JOIN projects p ON p.org_id = b.org_id AND p.id::text = b.factory_project_id \
-         WHERE b.org_id = $1 AND b.id = $2::uuid",
+         WHERE b.org_id = $1 AND b.id = $2::uuid
+           AND ($3::text IS NULL OR b.factory_project_id = $3)",
     )
     .bind(org)
     .bind(id)
+    .bind(project)
     .fetch_optional(pool)
     .await?;
     let Some(project) = project else {

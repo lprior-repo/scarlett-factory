@@ -44,7 +44,7 @@ pub(super) fn monthly_goals(report: &MonthlyGoals) -> Element {
         }
         p { "Improvement allocation: {report.improvement_started} of {report.total_started} started cards · target {report.improvement_share_percent}%" }
         table { aria_label: "Monthly key results by goal",
-            thead { tr { th { "Goal" } th { "Key results" } } }
+            thead { tr { th { "Goal" } th { "Key results" } th { "Merged" } th { "Work mix" } th { "Flow time P50" } th { "Spend" } } }
             tbody {
                 for goal in &report.goals {
                     tr { key: "{goal.id}",
@@ -68,6 +68,11 @@ pub(super) fn monthly_goals(report: &MonthlyGoals) -> Element {
                                     }
                                 }
                             }
+                        }
+                        if let Some(flow) = &goal.flow {
+                            super::GoalFlowCells { flow: flow.clone(), comparison: "the prior monthly review" }
+                        } else {
+                            td { colspan: "4", "Delivery not measured" }
                         }
                     }
                 }

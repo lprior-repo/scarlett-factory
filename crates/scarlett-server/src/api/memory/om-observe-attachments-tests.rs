@@ -55,6 +55,7 @@ impl Fixture {
     async fn start_with_catalog_state(catalog_state: CatalogState) -> TestResult<Self> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let mut storage = storage_at(&db.url());
+        storage.integrations = &["github"];
         storage.native_features = true;
         storage.catalog_state = catalog_state;
         storage.cold_model_catalog = false;
@@ -368,11 +369,15 @@ async fn live_model_and_shared_local_provider_affect_projection_not_row_address(
     .bind(FACTORY)
     .execute(&fixture.pool)
     .await?;
+    sqlx::raw_sql(include_str!("../../../tests/fixtures/sql/controller-draft-project-fixtures.sql"))
+        .execute(&fixture.pool).await?;
+    sqlx::query("UPDATE factory_project_source_control_connections SET factory_project_id=$1 WHERE id='5c000000-0000-4000-8000-0000000000d1'")
+        .bind(FACTORY).execute(&fixture.pool).await?;
     let (status, created) = fixture
         .send(
             Method::POST,
             "/api/agent-controller/code/sessions",
-            r#"{"sessionId":"om-live","resourceId":"local"}"#,
+            &json!({"sessionId":"om-live","resourceId":"local","factoryProjectId":FACTORY}).to_string(),
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{created}");

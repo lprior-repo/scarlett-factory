@@ -244,9 +244,7 @@ async fn upsert_comment_writes_nothing_when_the_body_already_matches() {
 }
 
 #[tokio::test]
-async fn upsert_comment_recognises_bot_comments_without_the_viewer() {
-    // /user answers 403 for an installation token: the viewer is unknown, so
-    // ownership falls back to bot-authored comments.
+async fn upsert_comment_only_updates_the_configured_app_bot() {
     let existing = json!({
         "id": 42,
         "body": "scarlett-review\nverdict: approve",
@@ -260,14 +258,14 @@ async fn upsert_comment_recognises_bot_comments_without_the_viewer() {
             json!({"message": "Resource not accessible"}).to_string(),
         ),
         _ if full_path.starts_with("/repos/o/r/issues/7/comments") => {
-            (200, json!([existing.clone()]).to_string())
+            (200, json!([{"id":41,"body":"scarlett-review","user":{"login":"other[bot]","type":"Bot"}},existing.clone()]).to_string())
         }
         _ => (500, "unexpected request".to_owned()),
     })
     .await;
-    fixture
-        .access()
-        .upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
+    let mut access = fixture.access();
+    access.app_login = Some("scarlett-app[bot]".to_owned());
+    access.upsert_comment("o/r", 7, "scarlett-review", "verdict: approve")
         .await
         .unwrap_or_else(|e| {
             panic!(

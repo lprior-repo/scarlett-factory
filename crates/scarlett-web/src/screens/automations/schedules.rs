@@ -216,8 +216,8 @@ fn load_trigger_page(
 }
 
 #[component]
-pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> Element {
-    let params = super::common_ui::current_query();
+pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>, query: String) -> Element {
+    let params = super::common::QueryParams::parse(&query);
     let search = params.value("q");
     let sort = ScheduleSort::from_query(&params.value("sort"));
     let ascending = params.value("direction") == "asc";
@@ -247,6 +247,9 @@ pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> E
         schedules_path(&project_id)
     };
     let rows = sorted_schedules(values, &search, sort, ascending);
+    let navigator = use_navigator();
+    let search_path = base.clone();
+    let search_params = params.clone();
 
     rsx! {
         main { class: "automations-page", "data-testid": "schedules-list-screen",
@@ -254,7 +257,10 @@ pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> E
             form { class: "automations-filters", onsubmit: |event| event.prevent_default(),
                 label { r#for: "schedule-search", "Search schedules" }
                 input { id: "schedule-search", r#type: "search", placeholder: "Search by id or workflow", value: "{search}",
-                    oninput: move |event| super::common_ui::replace_query(base.clone(), &super::common_ui::current_query(), &[("q", Some(event.value()))]) }
+                    oninput: move |event| {
+                        let query = search_params.update(&[("q", Some(event.value()))]);
+                        let _ = navigator.replace(super::common::with_query(&search_path, &query));
+                    } }
             }
             if let Some(Err(cause)) = loaded.as_ref() {
                 if let Some(element) = access_error(cause) {
@@ -271,12 +277,12 @@ pub fn SchedulesListScreen(project_id: String, workflow_id: Option<String>) -> E
                 div { class: "automations-table-scroll",
                     table { class: "automations-table", "data-testid": "schedules-list",
                         thead { tr {
-                            SortHeader { label: "Target".to_owned(), sort_key: ScheduleSort::Target, active: sort, ascending, path: base.clone() }
+                            SortHeader { label: "Target".to_owned(), sort_key: ScheduleSort::Target, active: sort, ascending, path: base.clone(), params: params.clone() }
                             th { "Schedule ID" }
                             th { "Schedule" }
-                            SortHeader { label: "Status".to_owned(), sort_key: ScheduleSort::Status, active: sort, ascending, path: base.clone() }
-                            SortHeader { label: "Next fire".to_owned(), sort_key: ScheduleSort::NextFire, active: sort, ascending, path: base.clone() }
-                            SortHeader { label: "Last run".to_owned(), sort_key: ScheduleSort::LastFire, active: sort, ascending, path: base.clone() }
+                            SortHeader { label: "Status".to_owned(), sort_key: ScheduleSort::Status, active: sort, ascending, path: base.clone(), params: params.clone() }
+                            SortHeader { label: "Next fire".to_owned(), sort_key: ScheduleSort::NextFire, active: sort, ascending, path: base.clone(), params: params.clone() }
+                            SortHeader { label: "Last run".to_owned(), sort_key: ScheduleSort::LastFire, active: sort, ascending, path: base.clone(), params: params.clone() }
                         } }
                         tbody {
                             for schedule in rows {
@@ -313,10 +319,10 @@ fn SortHeader(
     active: ScheduleSort,
     ascending: bool,
     path: String,
+    params: super::common::QueryParams,
 ) -> Element {
     let selected = active == sort_key;
     let next_ascending = if selected { !ascending } else { true };
-    let params = super::common_ui::current_query();
     let destination = super::common::with_query(
         &path,
         &params.update(&[

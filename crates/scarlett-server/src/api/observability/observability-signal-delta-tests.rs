@@ -216,9 +216,7 @@ fn assert_exact_keys(body: &Value, expected: &[&str]) {
 }
 
 fn cursor_xact(cursor: &str) -> i64 {
-    let (xact, _) = cursor
-        .split_once(':')
-        .unwrap_or_else(|| panic!("cursor {cursor} malformed"));
+    let xact = cursor.split_once(':').map_or(cursor, |(xact, _)| xact);
     xact.parse()
         .unwrap_or_else(|_| panic!("cursor xact {xact} not numeric"))
 }
@@ -232,7 +230,7 @@ async fn bootstrap_cursor(router: &Router, resource: &str) -> Result<String, Box
 }
 
 #[tokio::test]
-async fn signal_delta_bootstrap_covers_all_four_resources_with_empty_page_zero_cursor_and_default_limit()
+async fn signal_delta_bootstrap_returns_a_bare_horizon_and_default_limit()
 -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
@@ -259,14 +257,10 @@ async fn signal_delta_bootstrap_covers_all_four_resources_with_empty_page_zero_c
         let cursor = body["deltaCursor"]
             .as_str()
             .ok_or_else(|| format!("{resource}: deltaCursor missing"))?;
-        let (xact, cursor_id) = cursor
-            .split_once(':')
-            .ok_or_else(|| format!("{resource}: cursor malformed: {cursor}"))?;
         assert!(
-            xact.bytes().all(|b| b.is_ascii_digit()),
-            "{resource}: xact not digits: {xact}"
+            cursor.parse::<u64>().is_ok(),
+            "{resource}: expected a bare transaction horizon, got {cursor}"
         );
-        assert_eq!(cursor_id, "0", "{resource}: bootstrap cursor id must be 0");
     }
     Ok(())
 }
@@ -485,10 +479,9 @@ async fn signal_delta_limit_one_pages_in_exact_change_order_across_fresh_routers
         page2["deltaCursor"].as_str(),
         Some(format!("{b_xact}:{b_cursor}").as_str())
     );
-    assert!(
-        cursor_xact(&cursor1) <= cursor_xact(&format!("{b_xact}:{b_cursor}")),
-        "xact must not regress across pages"
-    );
+    assert_eq!(cursor_xact(&cursor1), cursor_xact(&format!("{b_xact}:{b_cursor}")));
+    let replay = get_delta(&router2, "scores", &format!("mode=delta&after={b_xact}:{b_cursor}&limit=1")).await?;
+    assert_eq!(replay["scores"], json!([]));
     Ok(())
 }
 

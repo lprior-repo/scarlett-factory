@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, types::Json};
 
 use super::ProjectReads;
+use super::contract::{ProjectScope, agent_api::stored_scope::StoredScope};
 use super::decision_kickoff::{DecisionRegistration, commit_registration};
 use super::feed_events::{Feed, bump_board_version};
 use super::factory_run_start_session::{self, CreateSession};
@@ -17,7 +18,6 @@ use super::work_item_parent::{self, Relation};
 use super::work_item_patch_store::{normalize_split_older_review, older_review_in_use};
 use super::work_item_split_migration::insert_split_card;
 
-const LOCAL: &str = "local";
 const TARGET_INSTRUCTION: &str = "Target repository: ";
 const UNNAMED_INSTRUCTION: &str = "This card names no repository.";
 
@@ -35,8 +35,9 @@ pub(super) trait RunStartController {
     async fn thread_resource(
         &self,
         thread_id: &str,
+        scope: &StoredScope,
     ) -> Result<Option<Option<String>>, ControllerError>;
-    async fn opened_resource(&self, session: &str) -> Result<Option<String>, ControllerError>;
+    async fn opened_resource(&self, session: &str, scope: &StoredScope, owner: &str) -> Result<Option<String>, ControllerError>;
     async fn create_session(
         &self,
         request: &CreateSession<'_>,
@@ -45,12 +46,6 @@ pub(super) trait RunStartController {
         &self,
         session: &str,
         state: Map<String, Value>,
-    ) -> Result<(), ControllerError>;
-    async fn rename_thread(
-        &self,
-        thread: &str,
-        title: &str,
-        pin: bool,
     ) -> Result<(), ControllerError>;
     async fn set_tool_policy(
         &self,
@@ -78,23 +73,35 @@ impl RunStartController for LiveController {
     async fn thread_resource(
         &self,
         thread_id: &str,
+        scope: &StoredScope,
     ) -> Result<Option<Option<String>>, ControllerError> {
         Ok(
-            sqlx::query_scalar("SELECT \"resourceId\" FROM scarlett_threads WHERE id = $1")
+            sqlx::query_scalar("SELECT t.\"resourceId\" FROM scarlett_threads t WHERE id = $1 AND (
+                (t.org_id = $2 AND t.project_id = $3) OR (t.org_id IS NULL AND t.project_id IS NULL
+                AND EXISTS (SELECT 1 FROM source_control_sessions s WHERE s.session_id = t.id
+                    AND s.org_id = $2 AND s.factory_project_id::text = $3::uuid::text)))")
                 .bind(thread_id)
+                .bind(scope.org_id())
+                .bind(scope.project_id())
                 .fetch_optional(&self.pool)
                 .await?,
         )
     }
 
-    async fn opened_resource(&self, session: &str) -> Result<Option<String>, ControllerError> {
-        if let Some(live) = self.sessions.get_session(session) {
+    async fn opened_resource(&self, session: &str, scope: &StoredScope, owner: &str) -> Result<Option<String>, ControllerError> {
+        if let Some(live) = self.sessions.get_session(session)
+            && live.owner_id() == owner
+            && live.state().value("factoryOrgId").as_ref().and_then(Value::as_str) == Some(scope.org_id())
+        {
             return Ok(Some(live.resource_id().to_owned()));
         }
         Ok(sqlx::query_scalar(
-            "SELECT user_id FROM source_control_sessions WHERE session_id = $1 AND visibility = 'private'",
+            "SELECT user_id FROM source_control_sessions WHERE session_id = $1 AND org_id = $2 AND factory_project_id::text = $3 AND user_id = $4 AND visibility = 'private'",
         )
         .bind(session)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
+        .bind(owner)
         .fetch_optional(&self.pool)
         .await?)
     }
@@ -134,19 +141,11 @@ impl RunStartController for LiveController {
         Ok(())
     }
 
-    async fn rename_thread(
-        &self,
-        thread: &str,
-        title: &str,
-        pin: bool,
-    ) -> Result<(), ControllerError> {
-        factory_run_start_session::rename_thread(&self.pool, thread, title, pin).await?;
-        Ok(())
-    }
+
 }
 
 pub(super) struct StartRequest<'a> {
-    pub(super) project: &'a str,
+    pub(super) scope: &'a StoredScope,
     pub(super) session: &'a str,
     pub(super) thread_title: &'a str,
     pub(super) kickoff_key: &'a str,
@@ -174,18 +173,17 @@ pub(super) struct Accepted {
 
 pub(super) enum Started {
     Prepared(Value),
+    NotFound,
     Refused(String),
     Superseded,
     OlderConflict,
 }
 
-pub(super) const SUPERSEDED_MESSAGE: &str =
-    "Factory run binding was superseded before preparation.";
-
-pub(super) const OLDER_CONFLICT_MESSAGE: &str =
-    "This run-start key predates durable receipts and cannot be replayed safely.";
+pub(super) const SUPERSEDED_MESSAGE: &str = "Factory run binding was superseded before preparation.";
+pub(super) const OLDER_CONFLICT_MESSAGE: &str = "This run-start key predates durable receipts and cannot be replayed safely.";
 
 enum Rejection {
+    NotFound,
     Refused(String),
     Superseded,
     OlderConflict,
@@ -218,19 +216,18 @@ pub(super) async fn start(
         )));
     }
     let pool = &storage.pool;
-    let scope = session_scope(pool, request.project).await?;
+    let scope = session_scope(pool, request.scope).await?;
     let untrusted = accepted.untrusted_checkout || accepted.externally_authored;
-    let existing = controller.thread_resource(request.session).await?;
-    let missing_thread = existing.is_none();
+    let existing = controller.thread_resource(request.session, request.scope).await?;
     let existing = match existing {
-        None => controller.opened_resource(request.session).await?.map(Some),
+        None => controller.opened_resource(request.session, request.scope, &source.owner).await?.map(Some),
         found => found,
     };
     let resource = match existing {
         Some(Some(resource)) if resource == request.session => resource,
         existing if !untrusted => existing
             .flatten()
-            .unwrap_or_else(|| request.project.to_owned()),
+            .unwrap_or_else(|| request.scope.project_key().to_owned()),
         Some(_) => {
             return Ok(Started::Refused(format!(
                 "Session {} already shares memory with this Factory, so it cannot run untrusted content. Start the run in a new session.",
@@ -244,7 +241,7 @@ pub(super) async fn start(
 
     {
         let mut tx = pool.begin().await?;
-        if !kickoff_scope_is_available(&mut tx, request.project, request.kickoff_key).await? {
+        if !kickoff_scope_is_available(&mut tx, request.scope, request.kickoff_key).await? {
             tx.rollback().await?;
             return Ok(Started::Superseded);
         }
@@ -261,27 +258,19 @@ pub(super) async fn start(
             Ok(Some(_)) => {}
             Ok(None) => {}
             Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
+            Err(Rejection::NotFound) => return Ok(Started::NotFound),
             Err(Rejection::Superseded) => return Ok(Started::Superseded),
             Err(Rejection::OlderConflict) => return Ok(Started::OlderConflict),
         }
     }
 
-    if missing_thread || request.message.is_some() {
-        super::agent_controller::ensure_thread(
-            pool,
-            request.session,
-            &resource,
-            &source.link,
-        )
-        .await?;
-    }
     let existing_instructions = controller
         .create_session(&CreateSession {
             owner: &source.owner,
-            org: LOCAL,
+            org: request.scope.org_id(),
             session: request.session,
             resource: &resource,
-            project: request.project,
+            project: request.scope.project_key(),
         })
         .await?;
     let mut instructions = existing_instructions
@@ -294,9 +283,9 @@ pub(super) async fn start(
         .collect::<Vec<_>>();
     instructions.push(Value::String(accepted.card.repository.instruction()));
     let mut state = Map::from_iter([
-        ("factoryProjectId".to_owned(), json!(request.project)),
+        ("factoryProjectId".to_owned(), json!(request.scope.project_key())),
         ("projectRepositoryId".to_owned(), json!(source.link)),
-        ("factoryOrgId".to_owned(), json!(LOCAL)),
+        ("factoryOrgId".to_owned(), json!(request.scope.org_id())),
         ("factoryModelScope".to_owned(), json!(scope)),
         ("factoryOwnerUserId".to_owned(), json!(source.owner)),
         ("pluginInstructions".to_owned(), Value::Array(instructions)),
@@ -321,9 +310,6 @@ pub(super) async fn start(
     controller
         .set_tool_policy(request.session, "factory_report_outcome", "allow")
         .await?;
-    controller
-        .rename_thread(request.session, request.thread_title, false)
-        .await?;
 
     let pin_worker = request.role == "work" && !untrusted;
     let prepared = match prepare_with_retry(
@@ -338,21 +324,22 @@ pub(super) async fn start(
     {
         Ok(prepared) => prepared,
         Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
+        Err(Rejection::NotFound) => return Ok(Started::NotFound),
         Err(Rejection::Superseded) => return Ok(Started::Superseded),
         Err(Rejection::OlderConflict) => return Ok(Started::OlderConflict),
     };
     if !prepared.replayed {
-        feed.touch(request.project);
+        feed.touch(request.scope.project_key());
     }
     Ok(Started::Prepared(prepared.response))
 }
 
-async fn session_scope(pool: &PgPool, project: &str) -> Result<&'static str, sqlx::Error> {
+async fn session_scope(pool: &PgPool, scope: &StoredScope) -> Result<&'static str, sqlx::Error> {
     let scope: Option<String> = sqlx::query_scalar(
         "SELECT model_scope FROM projects WHERE id = $1::uuid AND org_id = $2",
     )
-    .bind(project)
-    .bind(LOCAL)
+    .bind(scope.project_id())
+    .bind(scope.org_id())
     .fetch_one(pool)
     .await?;
     Ok(match scope.as_deref() {
@@ -414,7 +401,7 @@ fn request_fingerprint(
     resource: &str,
 ) -> String {
     let payload = canonical_json(json!({
-        "project": request.project,
+        "project": request.scope.project_key(),
         "sessionId": request.session,
         "threadTitle": request.thread_title,
         "kickoffKey": request.kickoff_key,
@@ -504,15 +491,17 @@ const STORED_CARD: &str = "\
            b.metadata::jsonb ->> 'workerModelId' AS worker_model, \
            b.sessions::jsonb AS sessions, b.revision::bigint AS revision, \
            (SELECT s.source_type FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id \
+              AND s.org_id = b.org_id AND s.factory_project_id = b.factory_project_id \
             ORDER BY s.role IS NOT DISTINCT FROM 'attached', s.created_at, s.id LIMIT 1) AS primary_type \
     FROM factory_board_items b \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
+        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
     WHERE b.id::text = $1 AND b.org_id = $2 AND b.factory_project_id = $3";
 
 async fn stored_card(
     connection: &mut PgConnection,
     id: &str,
-    project: &str,
+    scope: &StoredScope,
     lock: bool,
 ) -> Result<Option<StoredCard>, sqlx::Error> {
     let sql = if lock {
@@ -522,8 +511,8 @@ async fn stored_card(
     };
     sqlx::query_as(&sql)
         .bind(id)
-        .bind(LOCAL)
-        .bind(project)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .fetch_optional(connection)
         .await
 }
@@ -549,8 +538,8 @@ async fn expected_binding_live(
            AND work_item_id = $4 AND role = $5 AND status = 'active'",
     )
     .bind(expected)
-    .bind(LOCAL)
-    .bind(request.project)
+    .bind(request.scope.org_id())
+    .bind(request.scope.project_key())
     .bind(card)
     .bind(request.role)
     .fetch_optional(tx)
@@ -566,15 +555,15 @@ const SOURCE_CARD_SQL: &str = "SELECT b.id::text FROM factory_work_item_sources 
 
 async fn source_card_id(
     tx: &mut PgConnection,
-    project: &str,
+    scope: &StoredScope,
     source: Option<&Value>,
 ) -> Result<Option<String>, sqlx::Error> {
     let Some(key) = external_source_key(source) else {
         return Ok(None);
     };
     sqlx::query_scalar(SOURCE_CARD_SQL)
-        .bind(LOCAL)
-        .bind(project)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .bind(key)
         .fetch_optional(tx)
         .await
@@ -601,7 +590,7 @@ fn js_string(value: Option<&Value>) -> String {
 
 async fn kickoff_scope_is_available(
     tx: &mut PgConnection,
-    project: &str,
+    scope: &StoredScope,
     kickoff_key: &str,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query(
@@ -617,8 +606,8 @@ async fn kickoff_scope_is_available(
          )",
     )
     .bind(kickoff_key)
-    .bind(LOCAL)
-    .bind(project)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
     .fetch_one(&mut *tx)
     .await?;
     Ok(!conflicting_scope)
@@ -636,8 +625,8 @@ async fn pending_start_replay(
             WHERE org_id = $1 AND factory_project_id = $2 AND kickoff_key = $3
             LIMIT 1 FOR UPDATE"#,
     )
-    .bind(LOCAL)
-    .bind(request.project)
+    .bind(request.scope.org_id())
+    .bind(request.scope.project_key())
     .bind(request.kickoff_key)
     .fetch_optional(&mut *tx)
     .await?;
@@ -682,8 +671,8 @@ async fn pending_start_replay(
               AND status = 'active' FOR SHARE"#,
     )
     .bind(&binding_id)
-    .bind(LOCAL)
-    .bind(request.project)
+    .bind(request.scope.org_id())
+    .bind(request.scope.project_key())
     .fetch_optional(&mut *tx)
     .await?;
     let Some((work_item, role, thread, bound_resource, session, branch)) = binding else {
@@ -692,7 +681,7 @@ async fn pending_start_replay(
     let requested_item_matches = if let Some(card) = request.card {
         work_item == card
     } else if external_source_key(request.input.get("externalSource")).is_some() {
-        source_card_id(tx, request.project, request.input.get("externalSource"))
+        source_card_id(tx, request.scope, request.input.get("externalSource"))
             .await?
             .as_deref()
             == Some(work_item.as_str())
@@ -708,7 +697,7 @@ async fn pending_start_replay(
     {
         return Ok(Err(Rejection::Superseded));
     }
-    let Some(card) = stored_card(tx, &work_item, request.project, false).await? else {
+    let Some(card) = stored_card(tx, &work_item, request.scope, false).await? else {
         return Ok(Err(Rejection::Superseded));
     };
     if !card.joined {
@@ -736,8 +725,8 @@ async fn prepare(
     pin_worker: bool,
     fingerprint: Option<&str>,
 ) -> Result<Result<Prepared, Rejection>, sqlx::Error> {
-    let project = request.project;
-    if !kickoff_scope_is_available(tx, project, request.kickoff_key).await? {
+    let project = request.scope.project_key();
+    if !kickoff_scope_is_available(tx, request.scope, request.kickoff_key).await? {
         return Ok(Err(Rejection::Superseded));
     }
     match pending_start_replay(tx, request, source, resource, fingerprint).await? {
@@ -751,24 +740,26 @@ async fn prepare(
         "sessionId": request.session,
         "branch": source.branch,
         "threadId": request.session,
-        "startedBy": LOCAL,
+        "startedBy": request.scope.user_id(),
     });
     let existing = match request.card {
-        Some(card) => stored_card(tx, card, project, true).await?,
-        None => match source_card_id(tx, project, request.input.get("externalSource")).await? {
-            Some(card) => stored_card(tx, &card, project, true).await?,
+        Some(card) => stored_card(tx, card, request.scope, true).await?,
+        None => match source_card_id(tx, request.scope, request.input.get("externalSource")).await? {
+            Some(card) => stored_card(tx, &card, request.scope, true).await?,
             None => None,
         },
     };
     let (item, revision, worker_model) = match existing {
+        None if request.card.is_some() => return Ok(Err(Rejection::NotFound)),
         Some(card) if !card.joined => {
             return Ok(Err(Rejection::Refused(orphan(&card))));
         }
         Some(card) => {
-            let revision = update_sessions(tx, &card, request.role, session, now).await?;
+            let revision = update_sessions(tx, request.scope, &card, request.role, session, now).await?;
             if request.deferred.is_some() {
                 super::manual_run_consent::attach_prepared_revision(
                     tx,
+                    request.scope.org_id(),
                     project,
                     request.kickoff_key,
                     &card.id,
@@ -792,14 +783,14 @@ async fn prepare(
             Err(message) => return Ok(Err(Rejection::Refused(message))),
         },
     };
-    if scarlett_runtime::pg::planning_deferrals::blocks_claim(tx, LOCAL, project, &item).await? {
+    if scarlett_runtime::pg::planning_deferrals::blocks_claim(tx, request.scope.org_id(), project, &item).await? {
         return Ok(Err(Rejection::Refused("The work item is deferred in planning.".into())));
     }
     if request.role == "work" && !admitted_work(tx, request, &item).await? {
         return Ok(Err(Rejection::Refused(work_plan_admission::REFUSED.into())));
     }
     let locked = match scarlett_runtime::pg::clause_contracts::lock_for_dispatch(
-        tx, LOCAL, project, &item, request.skill,
+        tx, request.scope.org_id(), project, &item, request.skill,
     ).await? {
         Ok(locked) => locked,
         Err(reason) => return Ok(Err(Rejection::Refused(reason.into()))),
@@ -822,7 +813,7 @@ async fn prepare(
           OR (work_item_id = $6 AND role = $7) \
           OR (work_item_id = $6 AND session_id = $3))",
     )
-    .bind(LOCAL)
+    .bind(request.scope.org_id())
     .bind(project)
     .bind(request.session)
     .bind(now)
@@ -837,7 +828,7 @@ async fn prepare(
          VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $5, $7, 'active', $8, NULL, $9) \
          RETURNING id::text",
     )
-    .bind(LOCAL)
+    .bind(request.scope.org_id())
     .bind(project)
     .bind(&item)
     .bind(request.role)
@@ -859,7 +850,7 @@ async fn prepare(
              CASE WHEN $5 IS NULL THEN NULL ELSE 1 END,
              NULL, NULL)",
     )
-    .bind(LOCAL)
+    .bind(request.scope.org_id())
     .bind(project)
     .bind(&binding)
     .bind(request.kickoff_key)
@@ -869,8 +860,15 @@ async fn prepare(
     .bind(Json(&response))
     .execute(&mut *tx)
     .await?;
-    factory_run_start_session::bind_work_item(tx, request.session, resource, &item, pinned).await?;
-    bump_board_version(&mut *tx, LOCAL, project).await?;
+    super::agent_controller::lifecycle::ensure_thread_on(
+        tx, request.session, resource, &source.link, &source.owner,
+        Some(&ProjectScope::new(request.scope.org_id(), request.scope.project_id())),
+    ).await?;
+    factory_run_start_session::bind_work_item(tx, &CreateSession {
+        owner: &source.owner, org: request.scope.org_id(), session: request.session,
+        resource, project,
+    }, &item, pinned, request.thread_title).await?;
+    bump_board_version(&mut *tx, request.scope.org_id(), project).await?;
     Ok(Ok(Prepared {
         response,
         replayed: false,
@@ -879,14 +877,16 @@ async fn prepare(
 
 async fn admitted_work(tx: &mut PgConnection, request: &StartRequest<'_>, item: &str) -> Result<bool, sqlx::Error> {
     match request.deferred {
+        Some(registration) if request.expected_binding.is_some() => registration.admit_recovery(tx).await,
         Some(registration) => registration.admit_work(tx, item).await,
         None if request.expected_binding.is_some() => Ok(true),
-        None => Ok(work_plan_admission::admit(tx, LOCAL, request.project, item).await?.is_some()),
+        None => Ok(work_plan_admission::admit(tx, request.scope.org_id(), request.scope.project_key(), item).await?.is_some()),
     }
 }
 
 async fn update_sessions(
     tx: &mut PgConnection,
+    scope: &StoredScope,
     card: &StoredCard,
     role: &str,
     session: Value,
@@ -898,13 +898,7 @@ async fn update_sessions(
     };
     sessions.insert(role.to_owned(), session);
     let review_in_use = if card.board.as_deref() == Some("review") {
-        let project: String = sqlx::query_scalar(
-            "SELECT factory_project_id FROM factory_board_items WHERE id::text = $1",
-        )
-        .bind(&card.id)
-        .fetch_one(&mut *tx)
-        .await?;
-        older_review_in_use(tx, LOCAL, &project).await?
+        older_review_in_use(tx, scope.org_id(), scope.project_key()).await?
     } else {
         false
     };
@@ -923,16 +917,17 @@ async fn update_sessions(
              stage_history = CASE WHEN $5 THEN $8 ELSE stage_history END, \
              changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), \
                  date_trunc('milliseconds', changed_at) + interval '1 millisecond') \
-         WHERE id::text = $1 AND org_id = $2 RETURNING revision::bigint",
+         WHERE id::text = $1 AND org_id = $2 AND factory_project_id = $9 RETURNING revision::bigint",
     )
     .bind(&card.id)
-    .bind(LOCAL)
+    .bind(scope.org_id())
     .bind(Json(Value::Object(sessions)))
     .bind(now)
     .bind(normalized)
     .bind(placement["board"].as_str())
     .bind(Json(placement["stages"].clone()))
     .bind(Json(placement["stage_history"].clone()))
+    .bind(scope.project_key())
     .fetch_one(&mut *tx)
     .await
 }
@@ -949,7 +944,7 @@ async fn insert_card(
         .await?;
     let parent = input.get("parentWorkItemId").and_then(Value::as_str);
     if let Some(parent) = parent {
-        match work_item_parent::validate(tx, LOCAL, request.project, &id, parent).await? {
+        match work_item_parent::validate(tx, request.scope.org_id(), request.scope.project_key(), &id, parent).await? {
             Relation::Valid => {}
             Relation::Invalid(message) => return Ok(Err(message.to_owned())),
         }
@@ -960,13 +955,19 @@ async fn insert_card(
         .as_array()
         .into_iter()
         .flatten()
-        .map(|stage| json!({"stage": stage, "enteredAt": stamp, "by": LOCAL}))
+        .map(|stage| json!({"stage": stage, "enteredAt": stamp, "by": request.scope.user_id()}))
         .collect::<Vec<_>>();
     let field = |key: &str| input.get(key).cloned().unwrap_or(Value::Null);
+    let mut metadata = input.get("metadata").and_then(Value::as_object).cloned().unwrap_or_default();
+    work_plan_admission::classify_filing(&mut metadata, work_plan_admission::FlowItem::Triage);
+    if let Some(parent) = parent {
+        metadata.insert("planType".into(), json!("unplanned"));
+        metadata.insert("discoveredFrom".into(), json!(parent));
+    }
     let row = json!({
         "id": id,
-        "org_id": LOCAL,
-        "factory_project_id": request.project,
+        "org_id": request.scope.org_id(),
+        "factory_project_id": request.scope.project_key(),
         "board": field("board"),
         "external_source": field("externalSource"),
         "parent_work_item_id": parent,
@@ -975,13 +976,13 @@ async fn insert_card(
         "stages": stages,
         "stage_history": history,
         "sessions": {request.role: session},
-        "metadata": field("metadata"),
+        "metadata": metadata,
         "triage_type": null,
         "accepted_at": null,
         "autonomy_armed_at": null,
         "plans_preapproved_at": null,
         "revision": 1,
-        "created_by": LOCAL,
+        "created_by": request.scope.user_id(),
         "created_at": stamp,
         "updated_at": stamp,
     });

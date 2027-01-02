@@ -1,20 +1,23 @@
-use chrono::{Datelike, NaiveDate, TimeZone};
-use scarlett_core::daily::{due, reviews::MonthlyCapacity};
+use chrono::{Datelike, NaiveDate};
+use scarlett_core::daily::reviews::MonthlyCapacity;
 use sqlx::PgPool;
 
-pub(super) async fn report<Z: TimeZone>(
-    pool: &PgPool, org: &str, project: &str, date: NaiveDate, zone: &Z,
+pub(super) async fn report(
+    pool: &PgPool, org: &str, project: &str, date: NaiveDate,
 ) -> Result<Vec<MonthlyCapacity>, sqlx::Error> {
     let Some(end) = date.with_day(1) else { return Ok(Vec::new()) };
     let Some(start) = end.pred_opt().and_then(|day| day.with_day(1)) else { return Ok(Vec::new()) };
     let Some(prior) = start.pred_opt().and_then(|day| day.with_day(1)) else { return Ok(Vec::new()) };
-    let (prior, from, to) = (due(prior, zone), due(start, zone), due(end, zone));
+    let (prior, from, to) = (prior.and_time(chrono::NaiveTime::MIN).and_utc(),
+        start.and_time(chrono::NaiveTime::MIN).and_utc(),
+        end.and_time(chrono::NaiveTime::MIN).and_utc());
     let rows: Vec<(String, String, i64, i64, i64)> = sqlx::query_as(
         "WITH weights AS (SELECT * FROM unnest($6::text[],$7::bigint[]) AS w(size,weight)), \
+         landings AS (SELECT lane, COALESCE(route_variant,landing_tier) AS landing_tier, work_item_id, landed_at, run_id, size \
+         FROM public.factory_work_item_landings WHERE org_id=$1 AND factory_project_id=$2 AND planned AND lane IS NOT NULL AND landed_at < $5), \
          items AS (SELECT DISTINCT ON (l.lane,l.landing_tier,l.work_item_id) l.lane,l.landing_tier,l.work_item_id,l.landed_at,w.weight \
-         FROM public.factory_work_item_landings l JOIN weights w ON w.size=l.size \
-         WHERE l.org_id=$1 AND l.factory_project_id=$2 AND l.planned AND l.lane IS NOT NULL \
-         AND l.landing_tier IS NOT NULL AND l.landed_at < $5 ORDER BY l.lane,l.landing_tier,l.work_item_id,l.landed_at) \
+         FROM landings l JOIN weights w ON w.size=l.size \
+         WHERE l.landing_tier IS NOT NULL ORDER BY l.lane,l.landing_tier,l.work_item_id,l.landed_at,l.run_id) \
          SELECT lane,landing_tier,count(*),COALESCE(sum(weight) FILTER (WHERE landed_at >= $3),0)::bigint, \
          COALESCE(sum(weight) FILTER (WHERE landed_at >= $4 AND landed_at < $3),0)::bigint \
          FROM items GROUP BY lane,landing_tier ORDER BY lane,landing_tier LIMIT 500",

@@ -190,6 +190,10 @@ where
         self.inner.creation_requester()
     }
 
+    fn approved_creation_target(&self) -> Option<&crate::pg::source_control_target::SourceControlTarget> {
+        self.inner.approved_creation_target()
+    }
+
     fn enqueue_pull_request_creation(
         &self,
         scope: &RunScope,

@@ -11,7 +11,7 @@ impl Drop for Provider {
 }
 
 #[tokio::test]
-async fn stored_agent_output_is_consumed_by_tool_and_replayed() {
+async fn stored_agent_output_is_consumed_by_tool_and_replayed() -> anyhow::Result<()> {
     let id = "agent-tool-flow";
     let run_id = "agent-tool-flow-run";
     let output = json!({"content":"A passage from the agent.","mediaType":"text/plain","maxChunkChars":256});
@@ -19,15 +19,15 @@ async fn stored_agent_output_is_consumed_by_tool_and_replayed() {
         {"id":"compose","type":"agent","agentId":"workflow-writer","outputSchema":{"type":"object","properties":{"content":{"type":"string"},"mediaType":{"type":"string"},"maxChunkChars":{"type":"integer"}},"required":["content","mediaType","maxChunkChars"]}},
         {"id":"chunk","type":"tool","toolId":"chunk-document"}
     ]));
-    let (_db, storage, definition) = native_tests::fixture(id, definition, run_id).await;
-    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await.expect("connection")).await.expect("schema");
-    let project = uuid::Uuid::parse_str(native_tests::PROJECT).expect("project");
+    let (_db, storage, definition) = native_tests::try_fixture(id, definition, run_id).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    let project = uuid::Uuid::parse_str(native_tests::PROJECT)?;
     sqlx::query(r#"INSERT INTO scarlett_agents (id,status,"activeVersionId","authorId","createdAt","updatedAt",org_id,project_id) VALUES ('workflow-writer','published','workflow-writer-v1','local',now(),now(),'local',$1)"#)
-        .bind(project).execute(&storage.pool).await.expect("agent");
+        .bind(project).execute(&storage.pool).await?;
     sqlx::query(r#"INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt",org_id,project_id) VALUES ('workflow-writer-v1','workflow-writer',1,'Writer','Write the passage',$1,now(),'local',$2)"#)
-        .bind(json!({"provider":"openai","name":"gpt-4o-mini"})).bind(project).execute(&storage.pool).await.expect("agent version");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("listener");
-    let base = format!("http://{}/v1", listener.local_addr().expect("address"));
+        .bind(json!({"provider":"openai","name":"gpt-4o-mini"})).bind(project).execute(&storage.pool).await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
     let text = output.to_string();
     let app = Router::new().route("/v1/responses", post(move || {
         let text = text.clone();
@@ -42,20 +42,21 @@ async fn stored_agent_output_is_consumed_by_tool_and_replayed() {
     headers.insert("host", axum::http::HeaderValue::from_static("localhost"));
     headers.insert("origin", axum::http::HeaderValue::from_static("http://localhost"));
     let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
-    let result = start(&services, MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id, project_id: Some(native_tests::PROJECT) }, &json!({"inputData":{"prompt":"Write a short passage"}}), false).await.expect("run");
+    let result = native_tests::checked(start(&services, MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id, project_id: Some(native_tests::PROJECT) }, &json!({"inputData":{"prompt":"Write a short passage"}}), false).await).await?;
     assert_eq!(result["status"], "success", "{result}");
     assert_eq!(result["steps"]["compose"]["output"], output);
     assert_eq!(result["steps"]["chunk"]["input"], output);
     assert_eq!(result["result"], json!({"chunks":["A passage from the agent."]}));
-    let digest = engine::fingerprint(&definition).expect("fingerprint");
-    let events = journal::read(&storage.pool, journal::RunKey { workflow: id, run: run_id, digest: &digest }).await.expect("journal");
-    let restored = replay::inspect(&events).expect("replay");
+    let digest = engine::fingerprint(&definition).map_err(anyhow::Error::msg)?;
+    let events = journal::read(&storage.pool, journal::RunKey { workflow: id, run: run_id, digest: &digest }).await?;
+    let restored = replay::inspect(&events).map_err(anyhow::Error::msg)?;
     assert_eq!(restored["steps"]["compose"]["output"], output);
     assert_eq!(restored["result"], result["result"]);
+    Ok(())
 }
 
 #[tokio::test]
-async fn interrupted_agent_is_not_invoked_again() {
+async fn interrupted_agent_is_not_invoked_again() -> anyhow::Result<()> {
     use scarlett_runtime::pg::workflow_owner_leases::{claim_run_ownership, release_run_ownership};
     let id = "agent-restart";
     let run_id = "agent-restart-run";
@@ -66,20 +67,22 @@ async fn interrupted_agent_is_not_invoked_again() {
             {"id":"chunk","type":"tool","toolId":"chunk-document"}
         ]}
     ]));
-    let (_db, storage, definition) = native_tests::fixture(id, definition, run_id).await;
-    let digest = engine::fingerprint(&definition).expect("fingerprint");
+    let (_db, storage, definition) = native_tests::try_fixture(id, definition, run_id).await?;
+    let digest = engine::fingerprint(&definition).map_err(anyhow::Error::msg)?;
     let key = journal::RunKey { workflow: id, run: run_id, digest: &digest };
-    let owner = claim_run_ownership(&storage.pool, run_id, "first-owner", 60000, false, None).await.expect("claim").record.expect("owner");
+    let owner = claim_run_ownership(&storage.pool, run_id, "first-owner", 60000, false, None).await?.record.ok_or_else(|| anyhow::anyhow!("owner"))?;
     let fence = RunWriteFence { run_id, owner_id: &owner.owner_id, generation: owner.generation };
     let mut header = execution_header(&json!({"runId":run_id,"status":"running","steps":{},"stepExecutionPath":[],"input":input}), None, &definition, Utc::now());
     header["scarlettEngine"] = json!("scarlett-v1");
     header["scarlettDigest"] = json!(&digest);
     sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running',header=$3 WHERE workflow_name=$1 AND run_id=$2 AND project_id=$4")
-        .bind(id).bind(run_id).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await.expect("running");
-    journal::append(&storage.pool, key, fence, 1, &native::admitted(&definition, &input, &json!({"inputData":input}))).await.expect("admission");
-    journal::append(&storage.pool, key, fence, 2, &json!({"type":"started","index":0,"startedAtMs":1})).await.expect("started");
-    journal::append(&storage.pool, key, fence, 3, &json!({"type":"progress","index":0,"instancePath":"0/0","startedAtMs":1,"id":"compose","key":"compose"})).await.expect("effect started");
-    release_run_ownership(&storage.pool, run_id, owner.generation, &owner.owner_id).await.expect("release");
+        .bind(id).bind(run_id).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await?;
+    journal::append(&storage.pool, key, fence, 1, &native::admitted(&definition, &input, &json!({"inputData":input}))).await?;
+    journal::append(&storage.pool, key, fence, 2, &json!({"type":"started","index":0,"startedAtMs":1})).await?;
+    journal::append(&storage.pool, key, fence, 3, &json!({"type":"progress","index":0,"instancePath":"0/0","startedAtMs":1,"id":"compose","key":"compose"})).await?;
+    release_run_ownership(&storage.pool, run_id, owner.generation, &owner.owner_id).await?;
+    let project = uuid::Uuid::parse_str(native_tests::PROJECT)?;
+    let base = "http://127.0.0.1:9/v1".to_owned();
     let mut extensions = axum::http::Extensions::new();
     extensions.insert(crate::connection_metadata::loopback());
     extensions.insert(StoredScope::new("local", project, "local"));
@@ -89,16 +92,17 @@ async fn interrupted_agent_is_not_invoked_again() {
     headers.insert("origin", axum::http::HeaderValue::from_static("http://localhost"));
     let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
     let run = MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id, project_id: Some(native_tests::PROJECT) };
-    let result = start(&services, run, &json!({"inputData":input}), true).await.expect("restart");
+    let result = native_tests::checked(start(&services, run, &json!({"inputData":input}), true).await).await?;
     assert_eq!(result["status"], "suspended", "{result}");
     assert_eq!(result["suspendPayload"]["reason"], "effect_outcome_uncertain");
     assert_eq!(result["suspendedPaths"], json!({"compose":"0/0"}));
     let detail = scarlett_runtime::pg::workflow_snapshot_compat::read_v2_workflow_run_detail_project(
         &storage.pool, id, run_id, native_tests::PROJECT, None,
-    ).await.expect("checkpoint").expect("persisted run");
+    ).await?.ok_or_else(|| anyhow::anyhow!("persisted run"))?;
     assert_eq!(detail.snapshot["status"], "suspended");
     assert_eq!(detail.snapshot["context"]["compose"]["suspendPayload"]["reason"], "effect_outcome_uncertain");
-    let events = journal::read(&storage.pool, key).await.expect("journal");
+    let events = journal::read(&storage.pool, key).await?;
     assert_eq!(events.iter().filter(|event| event["instancePath"] == "0/0" && event["id"] == "compose").count(), 1);
-    assert_eq!(replay::inspect(&events).expect("replay")["status"], "in_flight");
+    assert_eq!(replay::inspect(&events).map_err(anyhow::Error::msg)?["status"], "in_flight");
+    Ok(())
 }

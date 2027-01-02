@@ -329,6 +329,8 @@ mod editorsettings;
 mod enhanceprompt;
 #[path = "mounted-contracts/globaltools.rs"]
 mod globaltools;
+#[path = "mounted-contracts/tool_catalog.rs"]
+mod tool_catalog;
 #[path = "mounted-contracts/logs.rs"]
 mod logs;
 #[path = "mounted-contracts/mcpbuiltin.rs"]
@@ -424,6 +426,8 @@ mod builderdiscover;
 mod controllerrun;
 #[path = "mounted-contracts/controllerstate.rs"]
 mod controllerstate;
+#[path = "mounted-contracts/clarity.rs"]
+mod clarity;
 #[path = "mounted-contracts/costreads.rs"]
 mod costreads;
 #[path = "mounted-contracts/datasetgenerate.rs"]
@@ -464,6 +468,8 @@ mod projectcrud;
 mod projectintake;
 #[path = "mounted-contracts/projectsignals.rs"]
 mod projectsignals;
+#[path = "mounted-contracts/lane_capacity.rs"]
+mod lane_capacity;
 #[path = "mounted-contracts/projectskills.rs"]
 mod projectskills;
 #[path = "mounted-contracts/projectsources.rs"]
@@ -507,6 +513,8 @@ use providerchild::run_with_provider;
 mod datasetmodel;
 #[path = "mounted-contracts/manualrunstart.rs"]
 mod manualrunstart;
+#[path = "mounted-contracts/signedaccess.rs"]
+mod signedaccess;
 #[path = "mounted-contracts/providerprobe.rs"]
 mod providerprobe;
 #[path = "mounted-contracts/workflowhistory.rs"]

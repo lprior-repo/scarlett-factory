@@ -1,8 +1,8 @@
 use super::*;
 
 #[tokio::test]
-async fn settings_goal_overrides_workflow_and_file_goal_is_frozen() {
-    let pool = db_pool().await;
+async fn settings_goal_overrides_workflow_and_file_goal_is_frozen() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, scope) = isolated_app(pool.clone());
     seed_environment(&pool, &scope, "default", "marker").await;
     let workflow = WorkflowVersion {
@@ -29,6 +29,7 @@ async fn settings_goal_overrides_workflow_and_file_goal_is_frozen() {
         let native = scarlett_runtime::api_runs::get(
             &pool, &native_scope, scarlett_runtime::api_runs::ulid_to_uuid(id.0),
         ).await.unwrap();
-        assert_eq!(native.context.unwrap()["goal"], expected);
+        assert_eq!(native.context.ok_or("missing native run context")?["goal"], expected);
     }
+    Ok(())
 }

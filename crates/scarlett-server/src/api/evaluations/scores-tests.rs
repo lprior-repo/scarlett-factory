@@ -19,6 +19,9 @@ const SCORE_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 #[path = "stored-judge-mounted-tests.rs"]
 mod stored_judge;
 
+#[path = "scores-registry-budget-tests.rs"]
+mod registry_budget;
+
 #[path = "../stored_resources/stored-version-parent-tests.rs"]
 mod stored_version_parent;
 
@@ -54,18 +57,18 @@ async fn scorer_registry_lists_only_registered_and_agent_or_workflow_attached_st
             ('version-attached','judge-attached',1,'Attached','Attached judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score attached',now()),
             ('version-workflow','judge-workflow',1,'Workflow','Workflow judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score workflow',now());
         INSERT INTO scarlett_agents
-            (id,status,"activeVersionId","authorId",visibility,"createdAt","updatedAt")
-        VALUES ('attached-agent','published','attached-agent-version','local','private',now(),now());
+            (id,status,"activeVersionId","authorId",visibility,org_id,project_id,"createdAt","updatedAt")
+        VALUES ('attached-agent','published','attached-agent-version','local','private','local','a1000000-0000-4000-8000-000000000011',now(),now());
         INSERT INTO scarlett_agent_versions
-            (id,"agentId","versionNumber",name,instructions,model,scorers,"createdAt")
+            (id,"agentId","versionNumber",name,instructions,model,scorers,org_id,project_id,"createdAt")
         VALUES
             ('attached-agent-version','attached-agent',1,'Attached Agent','Use the judge','{}',
-             '{"quality":{"scorer":"judge-attached","sampling":{"type":"ratio","rate":1}}}',now());
+             '{"quality":{"scorer":"judge-attached","sampling":{"type":"ratio","rate":1}}}','local','a1000000-0000-4000-8000-000000000011',now());
         ALTER TABLE public.scarlett_workflow_definitions
             ADD COLUMN IF NOT EXISTS "organizationId" text,
             ADD COLUMN IF NOT EXISTS "projectId" text;
         INSERT INTO scarlett_workflow_definitions
-            (id,"inputSchema","outputSchema",graph,status,source,"organizationId","projectId","createdAt","updatedAt")
+            (id,"inputSchema","outputSchema",graph,status,source,org_id,project_id,"createdAt","updatedAt")
         VALUES
             ('attached-workflow','{}','{}',
              '[{"type":"step","step":{"id":"score","scorers":{"quality":{"scorer":"judge-workflow","sampling":{"type":"ratio","rate":1}}}}}]',
@@ -132,7 +135,7 @@ async fn scorer_registry_isolates_stored_definitions_and_workflow_ids_by_project
             ('version-null','judge-null',1,'Null','Null judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score null',now()),
             ('version-other-org','judge-other-org',1,'Other','Other judge','llm-judge','{"provider":"openai","name":"gpt-4o-mini"}','Score other',now());
         INSERT INTO scarlett_workflow_definitions
-            (id,"inputSchema","outputSchema",graph,status,source,"organizationId","projectId","createdAt","updatedAt")
+            (id,"inputSchema","outputSchema",graph,status,source,org_id,project_id,"createdAt","updatedAt")
         VALUES
             ('wf-a','{}','{}',
              '[{"type":"step","step":{"id":"score","scorers":{"quality":{"scorer":"judge-a"},"cross":{"scorer":"judge-b"}}}}]',
@@ -201,7 +204,9 @@ async fn scorer_registry_isolates_stored_definitions_and_workflow_ids_by_project
 async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
     let storage = crate::units::agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
-    let router = crate::units::test_app(storage);
+    let router = crate::units::test_app(storage).layer(axum::Extension(
+        crate::units::observability_store::LocalObservabilityForTest,
+    ));
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     seed_projects(&pool).await?;
     Ok((router, pool))
@@ -432,9 +437,6 @@ async fn span_scores_read_scoped_scorer_rows_with_and_without_telemetry()
     assert!(body.get("deltaCursor").is_none());
 
     crate::units::observability_store::install(&pool).await?;
-    let router = router.layer(axum::Extension(
-        crate::units::observability_store::LocalObservabilityForTest,
-    ));
     for (page, id) in [(0, "later"), (1, "earlier")] {
         let path = format!("{uri}?page={page}&perPage=1&traceId=other&spanId=other");
         let (status, body) = send(&router, Method::GET, &path, None).await?;
@@ -592,9 +594,8 @@ async fn local_post_persists_and_readback_all_selectors() -> Result<(), Box<dyn 
     assert_eq!(row.2.as_deref(), Some(LOCAL_PROJECT_ID));
     assert_eq!(row.3.as_deref(), Some(OTHER_PROJECT_ID));
 
-    // The outer registry mounts only POST /api/scores; GET there is 404, not the handler branch.
     let (status, body) = send(&router, Method::GET, "/api/scores", None).await?;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{body}");
 
     for uri in [
         format!("/api/scores/run/{run_id}"),
@@ -1234,7 +1235,7 @@ async fn pagination_decodes_and_validates_before_entity_lookup() -> Result<(), B
         body["issues"],
         json!([{
             "field": "entityType",
-            "message": "Invalid option: expected one of AGENT|WORKFLOW|TRAJECTORY|STEP|SCORER|PROCESSOR|EXTERNAL|CUSTOM|agent_run|scorer_run|classifier_evaluation|scorer_step|generic|model_generation|model_step|model_inference|model_chunk|mcp_tool_call|mcp_server_request|processor_run|tool_call|client_tool_call|provider_tool_call|workflow_run|workflow_step|workflow_conditional|workflow_conditional_eval|workflow_parallel|workflow_loop|workflow_sleep|workflow_wait_event|memory_operation|workspace_action|rag_ingestion|rag_embedding|rag_vector_operation|rag_action|graph_action|mapping|skill_resolution|skill_action"
+            "message": "Invalid option: expected one of AGENT|AGENT-CONTROLLER|WORKFLOW|TRAJECTORY|STEP|SCORER|PROCESSOR|EXTERNAL|CUSTOM|agent_signal|agent_run|scorer_run|classifier_evaluation|scorer_step|generic|model_generation|model_step|model_inference|model_chunk|mcp_tool_call|mcp_server_request|processor_run|tool_call|client_tool_call|provider_tool_call|workflow_run|workflow_step|workflow_conditional|workflow_conditional_eval|workflow_parallel|workflow_loop|workflow_sleep|workflow_wait_event|memory_operation|workspace_action|rag_ingestion|rag_embedding|rag_vector_operation|rag_action|graph_action|mapping|skill_resolution|skill_action"
         }])
     );
 

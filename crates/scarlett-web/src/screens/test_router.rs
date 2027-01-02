@@ -1,9 +1,7 @@
-    use std::cell::RefCell;
     use std::rc::Rc;
     use std::sync::Mutex;
 
-    use dioxus::core::Mutation;
-    use dioxus::history::MemoryHistory;
+    use dioxus::history::{History, MemoryHistory};
     use dioxus::prelude::*;
 
     use super::workspaces::api::{SandboxApi, WorkspaceApi};
@@ -11,29 +9,8 @@
     use super::workspaces::terminal::{TerminalApi, TerminalEvents, TerminalSocketBox};
     use super::workspaces::{ClientError, Registration, Workspace, WorkspaceInfo, registration, routes};
     use super::*;
+    use crate::playground::routed_tests::{change, settle};
     use crate::workflow_runs::WorkflowSegment;
-
-    fn texts(mutations: dioxus::core::Mutations) -> Vec<String> {
-        mutations
-            .edits
-            .into_iter()
-            .filter_map(|edit| match edit {
-                Mutation::CreateTextNode { value, .. } | Mutation::SetText { value, .. } => {
-                    Some(value)
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn settle(dom: &mut VirtualDom) -> Vec<String> {
-        let mut text = Vec::new();
-        for _ in 0..12 {
-            text.extend(texts(dom.render_immediate_to_vec()));
-            dom.process_events();
-        }
-        text
-    }
 
     #[derive(Default)]
     struct FakeSandbox {
@@ -290,38 +267,39 @@
         }
     }
 
-    #[derive(Clone, PartialEq)]
-    struct FixtureProps {
-        apis: FixtureApisHolder,
-        sandbox: bool,
-    }
-
-    thread_local! {
-        static FIXTURE_HISTORY: RefCell<Option<Rc<MemoryHistory>>> = const { RefCell::new(None) };
-        static FIXTURE_PROJECT: RefCell<Option<Signal<Option<String>>>> = const { RefCell::new(None) };
+    #[derive(Clone, PartialEq, Routable)]
+    enum RunFixtureRoute {
+        #[route("/sandbox")]
+        FixtureSandbox {},
+        #[route("/terminal")]
+        FixtureTerminal {},
     }
 
     #[component]
-    fn RunScreenFixture(props: FixtureProps) -> Element {
+    fn FixtureSandbox() -> Element {
+        rsx! { RunSandbox { workflow_id: WorkflowSegment("wf".into()), run_id: WorkflowSegment("run-one".into()), mode: None } }
+    }
+
+    #[component]
+    fn FixtureTerminal() -> Element {
+        rsx! { RunTerminal { workflow_id: WorkflowSegment("wf".into()), run_id: WorkflowSegment("run-one".into()), project: None } }
+    }
+
+    #[component]
+    fn RunScreenFixture(apis: FixtureApisHolder, sandbox: bool) -> Element {
         let selected = use_signal(|| None::<String>);
-        FIXTURE_PROJECT.with(|slot| *slot.borrow_mut() = Some(selected));
         use_context_provider(|| SelectedProject(selected));
         let fixture = FixtureApis {
-            sandbox: props.apis.sandbox.clone(),
-            terminal: props.apis.terminal.clone(),
+            sandbox: apis.sandbox.clone(),
+            terminal: apis.terminal.clone(),
         };
         use_context_provider(|| fixture_screens(&fixture));
-        let history = Rc::new(MemoryHistory::with_initial_path(
-            "/workflows/wf/runs/run-one/sandbox",
-        ));
-        FIXTURE_HISTORY.with(|slot| *slot.borrow_mut() = Some(history.clone()));
-        dioxus::history::provide_history_context(history);
-        let workflow_id = WorkflowSegment::try_from("wf".to_owned()).unwrap();
-        let run_id = WorkflowSegment::try_from("run-one".to_owned()).unwrap();
-        if props.sandbox {
-            rsx! { RunSandbox { workflow_id, run_id, mode: None } }
-        } else {
-            rsx! { RunTerminal { workflow_id, run_id, project: None } }
+        let path = if sandbox { "/sandbox" } else { "/terminal" };
+        rsx! {
+            dioxus::router::components::HistoryProvider {
+                history: move |_| Rc::new(MemoryHistory::with_initial_path(path)) as Rc<dyn History>,
+                Router::<RunFixtureRoute> {}
+            }
         }
     }
 
@@ -332,75 +310,29 @@
         };
         let dom = VirtualDom::new_with_props(
             RunScreenFixture,
-            FixtureProps {
-                apis: apis.clone(),
-                sandbox,
-            },
+            RunScreenFixtureProps { apis: apis.clone(), sandbox },
         );
         (dom, apis)
-    }
-
-    fn change_event(value: &str) -> Rc<dioxus::html::FormData> {
-        Rc::new(dioxus::html::FormData::new(TestFormData {
-            value: value.to_owned(),
-        }))
-    }
-
-    struct TestFormData {
-        value: String,
-    }
-
-    impl dioxus::html::HasFormData for TestFormData {
-        fn value(&self) -> String {
-            self.value.clone()
-        }
-
-        fn valid(&self) -> bool {
-            true
-        }
-
-        fn values(&self) -> Vec<(String, dioxus::html::FormValue)> {
-            Vec::new()
-        }
-
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-    }
-
-    impl dioxus::html::HasFileData for TestFormData {
-        fn files(&self) -> Vec<dioxus::html::FileData> {
-            Vec::new()
-        }
-    }
-
-    fn select_project(dom: &VirtualDom, value: &str) {
-        dom.handle_event(
-            "onchange",
-            change_event(value),
-            dioxus::core::ElementId(2),
-            true,
-        );
     }
 
     #[test]
     fn choosing_a_project_mounts_the_sandbox_screen() {
         let (mut dom, apis) = run_screen_dom(true);
-        dom.rebuild_in_place();
-        let text = settle(&mut dom);
-        assert!(
-            text.iter().any(|text| text.contains("Project required")),
-            "picker should be shown before selection: {text:?}"
-        );
+        dom.rebuild_to_vec();
+        settle(&mut dom);
+        let text = dioxus_ssr::render(&dom);
+        assert!(text.contains("Project required"), "{text}");
+        assert!(text.contains("Project One"), "{text}");
         assert!(apis.sandbox.details_calls.lock().unwrap().is_empty());
-        select_project(&dom, "project-one");
-        let text = settle(&mut dom);
+        change(&dom, "select", "project-one");
+        settle(&mut dom);
+        let text = dioxus_ssr::render(&dom);
         assert_eq!(
             apis.sandbox.details_calls.lock().unwrap().as_slice(),
             ["run-one".to_owned()]
         );
         assert!(
-            text.iter().any(|text| text.contains("No sandbox")),
+            text.contains("No sandbox"),
             "sandbox screen should mount after selection: {text:?}"
         );
     }
@@ -408,10 +340,13 @@
     #[test]
     fn choosing_a_project_mounts_the_terminal_screen() {
         let (mut dom, apis) = run_screen_dom(false);
-        dom.rebuild_in_place();
+        dom.rebuild_to_vec();
         settle(&mut dom);
+        let text = dioxus_ssr::render(&dom);
+        assert!(text.contains("Project required"), "{text}");
+        assert!(text.contains("Project One"), "{text}");
         assert!(apis.terminal.calls.lock().unwrap().is_empty());
-        select_project(&dom, "project-one");
+        change(&dom, "select", "project-one");
         settle(&mut dom);
         assert_eq!(
             apis.terminal.calls.lock().unwrap().as_slice(),

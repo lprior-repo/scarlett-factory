@@ -1,4 +1,4 @@
-use super::{Cursor, IDLE_LIMIT, Journal, MAX_EVENTS, WORKFLOW, status};
+use super::{Cursor, IDLE_LIMIT, Journal, WORKFLOW, status};
 use axum::http::{HeaderMap, StatusCode};
 use super::super::agent_subscribe::lease;
 use replay_db_rs::{ReplayDb, ToolPaths};
@@ -303,68 +303,64 @@ async fn replay_continues_past_suspension_and_error_frames() -> TestResult {
 }
 
 #[tokio::test]
-async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
+async fn live_stream_overflow_emits_one_bounded_terminal_and_journals_it() -> TestResult {
+    use axum::body::{Bytes, to_bytes};
+    use futures_util::{StreamExt, stream};
+    use scarlett_runtime::turn::rig_http::StreamReply;
+    use super::super::agent_generate::stream::relay_for_test;
+
     let (_db, pool) = fixture().await?;
     create_schema(&pool, "jsonb").await?;
     seed_run(&pool, "jsonb", "overflow", "suspended").await?;
-    sqlx::query(
-        "UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(jsonb_set(jsonb_set(snapshot,'{count}',to_jsonb($2::int)),'{bytes}','0'::jsonb),'{threadId}','null'::jsonb) WHERE workflow_name=$1 AND run_id=$3",
-    )
-    .bind(WORKFLOW)
-    .bind(MAX_EVENTS - 1)
-    .bind("overflow")
-    .execute(&pool)
-    .await?;
-    let mut journal = Journal::open(
-        true,
-        &pool,
-        AGENT,
-        "overflow",
-        OWNER,
-        None,
-        &tenant(),
-        &Default::default(),
-    )
-    .await
-    .map_err(|_| "could not resume journal")?;
-    let mut chunk = String::from("data: {\"type\":\"first\"}\n\ndata: {\"type\":\"second\"}\n\n");
-    assert!(journal.append(&mut chunk, "running").await.is_err());
-    assert!(chunk.contains("first"));
-    assert!(!chunk.contains("second"));
-    assert_eq!(
-        status(&pool, AGENT, "overflow", OWNER, &tenant()).await?,
-        Some(false)
-    );
-    let (count, truncated): (i32, bool) = sqlx::query_as(
-        "SELECT (snapshot->>'count')::int, snapshot->>'replayTruncated'='true' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2",
-    )
-    .bind(WORKFLOW)
-    .bind("overflow")
-    .fetch_one(&pool)
-    .await?;
-    assert_eq!(count, MAX_EVENTS);
-    assert!(truncated);
-    let mut cursor = Cursor {
-        pool: pool.clone(),
-        tenant: tenant(),
-        run_id: "overflow".to_owned(),
-        owner: OWNER.to_owned(),
-        agent_id: AGENT.to_owned(),
-        offset: f64::from(MAX_EVENTS - 1),
-        unnumbered_seq: None,
-        idle: Instant::now() + Duration::from_secs(1),
-        truncation_reported: false,
-        closed: false,
-    };
-    let first = cursor.next().await?.ok_or("missing accepted event")?;
-    assert!(first.contains("\"type\":\"first\""));
-    assert!(first.contains("\"index\":65535"));
-    let terminal = cursor
-        .next()
-        .await?
-        .ok_or("missing replay truncation event")?;
-    assert!(terminal.contains("Agent event journal limit exceeded"));
-    assert_eq!(cursor.next().await?, None);
+    let prior_bytes = super::MAX_RUN_BYTES - 4_096;
+    sqlx::query("UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || jsonb_build_object('count',0,'bytes',$3::bigint,'threadId',NULL) WHERE workflow_name=$1 AND run_id=$2")
+        .bind(WORKFLOW).bind("overflow").bind(prior_bytes as i64).execute(&pool).await?;
+    let headers = HeaderMap::new();
+    let journal = Journal::open(true, &pool, AGENT, "overflow", OWNER, None, &tenant(), &headers)
+        .await.map_err(|_| "could not resume journal")?;
+    let first = Bytes::from_static(b"data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg\",\"delta\":\"seen\"}\n\n");
+    let later = Bytes::from(format!("data: {}\n\n", json!({
+        "type":"response.output_text.delta","item_id":"msg","delta":"x".repeat(5_000)
+    })));
+    let (release, held) = tokio::sync::oneshot::channel();
+    let upstream = StreamReply { status: 200, headers: HeaderMap::new(), body: Box::pin(
+        stream::iter([Ok(first)]).chain(stream::once(async move { let _ = held.await; Ok(later) }))
+    ) };
+    let response = relay_for_test(upstream, journal, &headers, "overflow").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+    let mut visible_bytes = 0;
+    let mut saw_text = false;
+    for _ in 0..4 {
+        let frame = tokio::time::timeout(Duration::from_secs(5), body.next()).await?
+            .ok_or("missing initial chunk")??;
+        visible_bytes += frame.len();
+        if std::str::from_utf8(&frame)?.contains("seen") {
+            saw_text = true;
+            break;
+        }
+    }
+    assert!(saw_text, "the client must see text before overflow");
+    release.send(()).map_err(|_| "provider dropped before overflow")?;
+    let rest = tokio::time::timeout(Duration::from_secs(5), to_bytes(axum::body::Body::from_stream(body), 4_096)).await??;
+    let wire = std::str::from_utf8(&rest)?;
+    let events: Vec<Value> = wire.lines().filter_map(|line| line.strip_prefix("data: "))
+        .filter(|data| *data != "[DONE]").map(serde_json::from_str).collect::<Result<_, _>>()?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["type"], "error");
+    assert_eq!(events[0]["payload"]["error"]["message"], "Agent event journal limit exceeded");
+    assert!(wire.ends_with(super::DONE));
+    assert_eq!(wire.matches(super::DONE).count(), 1);
+    assert!(prior_bytes + visible_bytes + rest.len() <= super::MAX_RUN_BYTES);
+    let (status, bytes): (String, i64) = sqlx::query_as(
+        "SELECT snapshot->>'status',(snapshot->>'bytes')::bigint FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2",
+    ).bind(WORKFLOW).bind("overflow").fetch_one(&pool).await?;
+    assert_eq!(status, "failed");
+    assert_eq!(bytes as usize, prior_bytes + visible_bytes + rest.len());
+    let durable: Value = sqlx::query_scalar(
+        "SELECT payload - 'journaledAt' FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2 AND payload->>'type'='error'",
+    ).bind(WORKFLOW).bind("overflow").fetch_one(&pool).await?;
+    assert_eq!(durable, events[0]);
     Ok(())
 }
 
@@ -845,35 +841,33 @@ async fn crash_recovery_aborts_only_unleased_running_journals() -> TestResult {
 }
 
 #[tokio::test]
-async fn abort_request_fences_renewal_and_append() -> TestResult {
-    let (_db, pool) = fixture().await?;
+async fn fenced_task_mutation_leaves_preexisting_task_rows_unchanged() -> TestResult {
+    use crate::units::scarlett_task_store::answer_for_run;
+    use crate::units::scarlett_task_tools::TaskTool;
+
+    let (db, pool) = fixture().await?;
     create_schema(&pool, "jsonb").await?;
-    let mut journal = Journal::open(
-        false,
-        &pool,
-        AGENT,
-        "abort-run",
-        OWNER,
-        Some(("local", "abort-thread")),
-        &tenant(),
-        &HeaderMap::new(),
-    )
-    .await
-    .map_err(|_| "could not open journal")?;
-    assert!(
-        lease::request_abort(&pool, AGENT, Some("local"), "abort-thread", Some("abort-run"))
-            .await?
-    );
-    let mut chunk = String::from("data: {\"type\":\"after-abort\"}\n\n");
-    assert!(journal.append(&mut chunk, "running").await.is_err());
-    let events: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2",
-    )
-    .bind(WORKFLOW)
-    .bind("abort-run")
-    .fetch_one(&pool)
-    .await?;
-    assert_eq!(events, 0);
+    sqlx::query(r#"CREATE TABLE scarlett_thread_state (
+        "threadId" text NOT NULL, type text NOT NULL, value jsonb, "createdAt" timestamp,
+        "createdAtZ" timestamptz, "updatedAt" timestamp, "updatedAtZ" timestamptz,
+        org_id text, project_id uuid, PRIMARY KEY ("threadId", type))"#).execute(&pool).await?;
+    let scope = tenant();
+    let journal = Journal::open(false, &pool, AGENT, "abort-run", OWNER,
+        Some(("local", "abort-thread")), &scope, &HeaderMap::new())
+        .await.map_err(|_| "could not open journal")?;
+    let fence = journal.lease().ok_or("missing thread lease")?;
+    let first = json!({"tasks":[{"content":"Keep this task","status":"pending","activeForm":"Keeping"}]});
+    let second = json!({"tasks":[{"content":"Do not add","status":"pending","activeForm":"Adding"}]});
+    let accepted = answer_for_run(&pool, &scope, "abort-thread", TaskTool::Write, &first, Some(&fence)).await;
+    assert_eq!(accepted["isError"], false, "{accepted}");
+    let remote = PgPool::connect(&db.url()).await?;
+    assert!(lease::request_abort_run_scoped(&remote, (scope.org_id(), scope.project_id()), AGENT, "abort-run").await?);
+    let rejected = answer_for_run(&pool, &scope, "abort-thread", TaskTool::Write, &second, Some(&fence)).await;
+    assert_eq!(rejected["isError"], true, "{rejected}");
+    let saved: Value = sqlx::query_scalar(
+        "SELECT value FROM scarlett_thread_state WHERE \"threadId\"='abort-thread' AND type='task'",
+    ).fetch_one(&pool).await?;
+    assert_eq!(saved, accepted["tasks"]);
     Ok(())
 }
 

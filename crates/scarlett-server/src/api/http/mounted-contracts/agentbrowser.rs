@@ -59,7 +59,7 @@ async fn unsupported_browser_routes_reject_agents_even_when_runtime_is_enabled()
         ),
     ] {
         let body = (method == Method::POST).then(|| json!({"threadId":"mounted-thread"}));
-        let (status, _, body) = raw(&router, method, path, body).await?;
+        let (status, _, body) = raw_project(&router, method, path, Some(V1_PROJECT), body).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body:?}");
         assert!(
             String::from_utf8_lossy(&body).contains("No browser session for this agent"),

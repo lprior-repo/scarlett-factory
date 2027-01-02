@@ -13,7 +13,8 @@ mod issue_result;
 mod mr_read;
 #[path = "gitlab-mr-actions.rs"]
 mod mr_actions;
-pub(in crate::units) use mr_actions::{handle as handle_merge_request_action, ensure_schema as ensure_action_schema};
+pub(in crate::units) use mr_actions::handle as handle_merge_request_action;
+pub(crate) use mr_actions::ensure_schema as ensure_action_schema;
 #[path = "gitlab-mr-result.rs"]
 mod mr_result;
 #[path = "gitlab-notes.rs"]
@@ -128,6 +129,8 @@ pub(crate) struct DirectGitLab {
     client: Client,
     user_url: Url,
     projects_url: Url,
+    #[cfg(target_os = "linux")]
+    base_url: Url,
     endpoint_host: String,
     token: HeaderValue,
     oauth: bool,
@@ -135,7 +138,32 @@ pub(crate) struct DirectGitLab {
     current_username: OnceCell<String>,
 }
 
+#[cfg(target_os = "linux")]
+pub(in crate::units) async fn approved_push(pool: &PgPool, project: &str, link: &str, connection: &str, slug: &str) -> sqlx::Result<bool> {
+    let target = mr_read::linked_target(pool, project, link).await?;
+    Ok(target.is_some_and(|target| target.connection_id == connection && target.slug == slug
+        && mr_read::supported_connection(&target)))
+}
+
 impl DirectGitLab {
+    #[cfg(target_os = "linux")]
+    pub(in crate::units) fn push_workspace(&self, dir: &std::path::Path, oid: &str, slug: &str, branch: &str) -> bool {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        if slug.len() > 1024 || !slug.contains('/') || !slug.split('/').all(|part| {
+            !matches!(part, "" | "." | "..") && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        }) {
+            return false;
+        }
+        let Ok(token) = self.token.to_str() else { return false };
+        let mut remote = self.base_url.clone();
+        remote.set_query(None);
+        remote.set_fragment(None);
+        let path = format!("{}/{slug}.git", remote.path().trim_end_matches('/'));
+        remote.set_path(&path);
+        let encoded = STANDARD.encode(format!("oauth2:{token}"));
+        crate::units::github_collaborator::push_exact(dir, oid, remote.as_str(), &encoded, branch)
+    }
+
     pub(crate) fn bind_oauth(mut self, id: uuid::Uuid) -> Self {
         self.oauth_connection_id = Some(id);
         self
@@ -145,7 +173,7 @@ impl DirectGitLab {
         self.oauth_connection_id
     }
 
-    pub(super) fn endpoint_host(&self) -> &str {
+    pub(in crate::units) fn endpoint_host(&self) -> &str {
         &self.endpoint_host
     }
 
@@ -185,6 +213,8 @@ impl DirectGitLab {
             client,
             user_url: config.user_url,
             projects_url: config.projects_url,
+            #[cfg(target_os = "linux")]
+            base_url: config.base_url,
             endpoint_host: config.endpoint_host,
             token,
             oauth,
@@ -277,7 +307,7 @@ impl DirectGitLab {
             .cloned()
     }
 
-    async fn read_current_username(&self) -> Option<String> {
+    pub(super) async fn read_current_username(&self) -> Option<String> {
         let (status, body) = self.request(self.user_url.clone()).await.ok()?;
         if !status.is_success() || status == StatusCode::NO_CONTENT {
             return None;
@@ -582,6 +612,12 @@ async fn owns_project(pool: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
     .await
 }
 
+fn project_allowed(request: &Request, project: uuid::Uuid) -> bool {
+    resolve_request_auth(request).is_ok_and(|auth| auth.project_id.is_none_or(|scope| scope == project))
+        && request.extensions().get::<crate::units::contract::principal::ApiPrincipal>()
+            .is_none_or(|principal| principal.allows_project(project))
+}
+
 fn local_project_id(request: &Request) -> Option<Cow<'_, str>> {
     let query = request.uri().query()?;
     let (_, value) =
@@ -758,11 +794,25 @@ fn fetch_message(error: &reqwest::Error, fallback: &'static str) -> &'static str
     }
 }
 
-async fn discovery(storage: &ProjectReads, request: &Request, method: Method) -> Option<std::sync::Arc<DirectGitLab>> {
-    if request.method() != method {
-        return None;
-    }
-    storage.live_gitlab(LOCAL).await.ok().flatten()
+pub(in crate::units) async fn linked_client(
+    storage: &ProjectReads,
+    org: &str,
+    project: &str,
+    host: &str,
+    repository: &str,
+) -> sqlx::Result<Option<std::sync::Arc<DirectGitLab>>> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT DISTINCT c.id::text, i.provider_metadata->>'host'
+        FROM factory_project_source_control_connections c
+        JOIN factory_project_repositories pr ON pr.connection_id=c.id::text
+        JOIN source_control_repositories r ON r.id::text=pr.repository_id AND r.installation_id=c.installation_id
+        JOIN source_control_installations i ON i.id::text=c.installation_id AND i.org_id=$1 AND i.integration_id='gitlab'
+        WHERE c.factory_project_id=$2 AND c.integration_id='gitlab' AND r.external_id=$3
+          AND lower(i.provider_metadata->>'host')=$4 LIMIT 2")
+        .bind(org).bind(project).bind(repository).bind(host).fetch_all(&storage.pool).await?;
+    let [(connection, _)] = rows.as_slice() else {
+        return Ok(None);
+    };
+    storage.gitlab_for(org, project, connection).await
 }
 
 pub(super) async fn handle(
@@ -770,12 +820,17 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(status) = discovery(&storage, &request, Method::GET).await else {
+    if request.method() != Method::GET {
         return crate::units::route_registry_api::fallback(State(original), request).await;
-    };
+    }
     if let Some(refusal) = tenant_refusal(&request) {
         return respond(refusal, request.headers());
     }
+    let status = match storage.live_gitlab(LOCAL).await {
+        Ok(Some(client)) => client,
+        Ok(None) => return crate::units::route_registry_api::fallback(State(original), request).await,
+        Err(cause) => return respond(store_failure("GitLab credential lookup", &cause), request.headers()),
+    };
     let result = status.request(status.user_url.clone()).await;
     let outcome = match &result {
         Ok((status, body)) => TransportOutcome::Response {

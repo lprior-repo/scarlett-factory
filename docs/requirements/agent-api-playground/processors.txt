@@ -1,2 +1,2 @@
-agent-api-playground:/processors | pending | processors | packages/playground/src/App.tsx:414 | - | - | built, needs test: Assert navigation opens the /processors equivalent and renders its data and controls.
-agent-api-playground:/processors/:processorId | pending | processors | packages/playground/src/App.tsx:416 | - | - | built, needs test: Assert navigation opens the /processors/:processorId equivalent and renders its data and controls.
+agent-api-playground:/processors | pending | processors | docs/requirements/source/agent-and-screen-behaviors.txt:32 | Open /processors | - | built, needs test: Assert navigation opens the /processors equivalent and renders its data and controls.
+agent-api-playground:/processors/:processorId | pending | processors | docs/requirements/source/agent-and-screen-behaviors.txt:33 | Open /processors/:processorId | - | built, needs test: Assert navigation opens the /processors/:processorId equivalent and renders its data and controls.

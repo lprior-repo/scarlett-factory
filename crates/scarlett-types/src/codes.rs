@@ -23,7 +23,7 @@ code_enum! {
 }
 
 code_enum! {
-    FlowItem { Feature, Defect, Risk, Debt, Improvement }
+    FlowItem { Feature, Defect, Risk, Debt, Improvement, Triage }
 }
 
 code_enum! {

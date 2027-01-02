@@ -166,6 +166,10 @@ impl Checkout {
         Ok(matches(&index, &query, limit as f64, min_score))
     }
 
+    pub fn search_path_allowed(path: &str) -> bool {
+        workspace_path_allowed(path)
+    }
+
     pub fn search_workspace_keywords(
         &self,
         query: &str,
@@ -444,11 +448,13 @@ fn sensitive_part_allowed(part: &str) -> bool {
     ) {
         return false;
     }
-    if lower.starts_with(".env")
-        && !matches!(
-            lower.as_str(),
-            ".env.example" | ".env.sample" | ".env.template"
-        )
+    if lower == ".env"
+        || (lower.starts_with(".env.")
+            && !matches!(
+                lower.as_str(),
+                ".env.example" | ".env.sample" | ".env.template"
+            ))
+        || lower.starts_with(".envrc")
     {
         return false;
     }
@@ -469,7 +475,9 @@ fn sensitive_part_allowed(part: &str) -> bool {
     }
     if matches!(
         stem,
-        "secret"
+        "credential"
+            | "credentials"
+            | "secret"
             | "secrets"
             | "authorized_keys"
             | "id_rsa"

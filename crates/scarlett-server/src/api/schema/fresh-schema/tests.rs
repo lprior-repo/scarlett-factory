@@ -149,6 +149,10 @@ fn created_tables_match_the_pinned_manifest() {
 
 fn installed_tables(mut base: Vec<String>) -> Vec<String> {
     base.extend([
+        "engineering_finding_revisions".to_owned(),
+        "engineering_inputs".to_owned(),
+        "engineering_work".to_owned(),
+        "engineering_notices".to_owned(),
         "scarlett_protected_publication_effects".to_owned(),
         "scarlett_schema_upgrades".to_owned(),
         "scarlett_project_classifiers".to_owned(),
@@ -184,6 +188,16 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_api_environments".to_owned(),
         "scarlett_api_mcp_servers".to_owned(),
         "factory_publication_receipts".to_owned(),
+        "factory_trial_manifests".to_owned(),
+        "factory_trial_acceptances".to_owned(),
+        "factory_trial_accepted_integrations".to_owned(),
+        "factory_benchmark_plans".to_owned(),
+        "factory_benchmark_reports".to_owned(),
+        "factory_scheduler_workers".to_owned(),
+        "factory_scheduler_partitions".to_owned(),
+        "factory_scheduler_grants".to_owned(),
+        "factory_scheduler_decisions".to_owned(),
+        "factory_scheduler_measurements".to_owned(),
         "scarlett_worker_identities".to_owned(),
         "scarlett_api_automations".to_owned(),
         "scarlett_api_automation_triggers".to_owned(),

@@ -229,7 +229,9 @@ fn legacy_copy(window: &web_sys::Window, value: &str) -> bool {
         return false;
     }
     textarea.select();
-    let copied = document.exec_command("copy").unwrap_or(false);
+    let copied = document
+        .dyn_ref::<web_sys::HtmlDocument>()
+        .is_some_and(|document| document.exec_command("copy").unwrap_or(false));
     textarea.remove();
     copied
 }

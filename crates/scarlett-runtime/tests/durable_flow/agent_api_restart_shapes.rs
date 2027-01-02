@@ -210,22 +210,26 @@ async fn restart_preserves_completed_fanout_in_authored_loop() -> Test {
     let pool = &db.pool;
     owner::install(pool).await?;
     budget(pool).await?;
-    let source = r#"entry: head
+    let source = r#"entry: batch
 finish: done
 nodes:
-  head: {step: noop, join: any, budget: {max_firings: 2}, next: each}
-  each:
-    step: model
-    config: {prompt: item, input: '${{ item }}'}
+  batch:
+    step: workflow
+    join: any
     budget: {max_firings: 2}
-    for_each: {items: [1, 2], parallel: true, max_parallel: 2, until: gather}
-    next: gather
-  gather:
-    step: noop
-    join: all
-    budget: {max_firings: 2}
+    config:
+      workflow: |
+        entry: each
+        finish: gather
+        nodes:
+          each:
+            step: model
+            config: {prompt: item, input: '${{ item }}'}
+            for_each: {items: [1, 2], parallel: true, max_parallel: 2, until: gather}
+            next: gather
+          gather: {step: noop, join: all}
     select:
-      - {when: '${{ generation < 1 }}', to: head, back: true}
+      - {when: '${{ generation < 1 }}', to: batch, back: true}
       - {to: done}
   done: {step: noop}
 "#;
@@ -249,13 +253,29 @@ nodes:
     }
     assert_eq!(completed.len(), 3);
     let held = held.ok_or("unfinished loop iteration was not claimed")?;
+    assert_ne!(held.run_id, completed[0].run_id);
     for _ in 0..4 { first.tick(pool).await?; }
     drop(first);
     lapse(pool).await?;
-    assert_eq!(owner::restart(pool, PROJECT, run).await?, Restarted::Resumed { requeued: vec![held], failed: vec![] });
+    assert_eq!(owner::restart(pool, PROJECT, held.run_id).await?, Restarted::Resumed { requeued: vec![held], failed: vec![] });
     let mut second = Fleet::new(pool, "cyclic-second");
-    assert_eq!(second.drive(pool, run).await?.len(), 1);
+    let mut resumed = 0;
+    for _ in 0..400 {
+        second.tick(pool).await?;
+        while let Some(claim) = steps::claim(pool, "model", PROJECT, "cyclic-successor", 30_000).await? {
+            assert_eq!(claim.key, held);
+            let job: Job = serde_json::from_str(&claim.body)?;
+            let outcome = Outcome::new(Status::Success, job.config["input"].clone());
+            assert!(steps::complete(pool, &claim, &results::finish(claim.key, outcome)?).await?);
+            resumed += 1;
+        }
+        if status(pool, run).await? != "running" { break; }
+    }
+    assert_eq!(resumed, 1);
     assert_eq!(status(pool, run).await?, "success");
+    let children: i64 = sqlx::query_scalar("SELECT count(*) FROM flow.run WHERE project_id=$1 AND parent_run=$2")
+        .bind(PROJECT).bind(run).fetch_one(pool).await?;
+    assert_eq!(children, 2);
     for key in completed {
         let claims: i64 = sqlx::query_scalar("SELECT claim_no FROM flow.step WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4")
             .bind(key.run_id).bind(key.execution).bind(key.firing).bind(key.attempt)

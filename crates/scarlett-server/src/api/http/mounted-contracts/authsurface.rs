@@ -162,6 +162,8 @@ async fn mounted_me_is_public_and_null_without_session() -> TestResult {
 
 #[tokio::test]
 async fn mounted_auth_dispatch_returns_exact_scarlett_json_errors() -> TestResult {
+    let fx = fixture().await?;
+    let scoped = router_for(&fx).await?;
     let router = databaseless_app();
     for (method, path, expected_status, expected_body) in [
         (
@@ -291,7 +293,12 @@ async fn mounted_auth_dispatch_returns_exact_scarlett_json_errors() -> TestResul
             json!({"error":"Method not allowed"}),
         ),
     ] {
-        let (status, headers, bytes) = raw(&router, method.clone(), path, None).await?;
+        let app = if path == "/api/auth/permission-patterns" || path.starts_with("/api/auth/roles/") {
+            &scoped
+        } else {
+            &router
+        };
+        let (status, headers, bytes) = raw(app, method.clone(), path, None).await?;
         assert_eq!(status, expected_status, "{method} {path}: {bytes:?}");
         assert_eq!(
             serde_json::from_slice::<Value>(&bytes)?,
@@ -310,6 +317,12 @@ async fn mounted_auth_dispatch_returns_exact_scarlett_json_errors() -> TestResul
 async fn mounted_non_loopback_auth_dispatch_preserves_handler_and_loopback_errors() -> TestResult {
     let router = databaseless_app();
     for (method, path, expected_status, expected_body) in [
+        (
+            Method::GET,
+            "/api/auth/capabilities",
+            StatusCode::OK,
+            json!({"enabled":false,"login":null}),
+        ),
         (
             Method::POST,
             "/api/auth/capabilities",
@@ -344,25 +357,25 @@ async fn mounted_non_loopback_auth_dispatch_preserves_handler_and_loopback_error
             Method::GET,
             "/api/auth/permission-patterns",
             StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
+            json!({"error":"Authentication required."}),
         ),
         (
             Method::POST,
             "/api/auth/permission-patterns",
             StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
+            json!({"error":"Authentication required."}),
         ),
         (
             Method::POST,
             "/api/auth/roles/admin/permissions",
             StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
+            json!({"error":"Authentication required."}),
         ),
         (
             Method::GET,
             "/api/auth/roles/admin/permissions/extra",
             StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
+            json!({"error":"Authentication required."}),
         ),
     ] {
         let request = Request::builder()
@@ -389,7 +402,8 @@ async fn mounted_non_loopback_auth_dispatch_preserves_handler_and_loopback_error
 
 #[tokio::test]
 async fn mounted_unknown_non_auth_api_routes_keep_the_outer_plain_text_404() -> TestResult {
-    let router = databaseless_app();
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
     let (status, headers, bytes) = raw(
         &router,
         Method::GET,

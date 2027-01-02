@@ -18,6 +18,8 @@ use scarlett_core::lease::LeasePool;
 use scarlett_runtime::artifacts::rejection::{RejectionCode, VerificationRejection};
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
+#[path = "change-evidence.rs"]
+mod change_evidence;
 
 use super::{Original, native_json};
 
@@ -275,9 +277,11 @@ async fn review(
     native_json(status, snapshot, &headers)
 }
 
+
 pub(super) fn routes() -> Router<Original> {
     Router::new()
         .route("/web/verification", get(status))
+        .route("/web/verification/evidence", get(change_evidence::evidence))
         .route("/web/verification/review", post(review))
         .with_state(Arc::new(Board {
             runner: Runner::configured(),

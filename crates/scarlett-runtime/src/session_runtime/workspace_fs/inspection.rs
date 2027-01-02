@@ -17,6 +17,8 @@ pub enum Query<'a> {
     Changed(&'a str),
     Stats(&'a str),
     Patches(&'a str),
+    SearchHistory(&'a [String]),
+    SearchDiff(&'a [String]),
 }
 
 pub struct Output {
@@ -95,6 +97,23 @@ impl Inspection<'_> {
                 command
                     .stdin(Stdio::piped())
                     .args(["check-ignore", "--no-index", "--stdin", "-z"])
+            }
+            Query::SearchHistory(paths) | Query::SearchDiff(paths) => {
+                if paths.is_empty() || paths.len() > 24 || paths.iter().any(|path| {
+                    !Checkout::search_path_allowed(path)
+                        || !super::WorkspacePath::parse(path).is_ok_and(|p| p.as_str() == path)
+                }) {
+                    return Err(FsError::Unsafe);
+                }
+                command.arg("--literal-pathspecs");
+                if matches!(query, Query::SearchHistory(_)) {
+                    command.args(["log", "-16", "--format=%H%x00%s", "--no-show-signature",
+                        "--no-ext-diff", "--no-textconv", "HEAD", "--"]);
+                } else {
+                    command.args(["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                        "--no-color", "--unified=1", "HEAD", "--"]);
+                }
+                command.args(paths)
             }
             Query::Head => command.args(["rev-parse", "--verify", "HEAD^{commit}"]),
             Query::Base(branch) => {

@@ -1,1 +1,1 @@
-run-api-web:ask-scarlett | pending | ask-scarlett | apps/run-api-web/app/router.tsx:118 | AskRunApi | - | built, needs test: Assert navigation opens the ask-scarlett equivalent and renders its data and controls.
+run-api-web:ask-scarlett | pending | ask-scarlett | docs/requirements/source/agent-and-screen-behaviors.txt:579 | Open ask-scarlett | - | built, needs test: Assert navigation opens the ask-scarlett equivalent and renders its data and controls.

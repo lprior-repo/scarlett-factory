@@ -59,6 +59,12 @@ impl ProviderRegistryConfig {
         }
     }
 
+    pub(super) fn start_revocation_retries(&self, pool: PgPool, shutdown: tokio::sync::watch::Receiver<bool>) {
+        if self.composio.is_some() {
+            tokio::spawn(revoke::run(pool, self.clone(), shutdown));
+        }
+    }
+
     #[cfg(test)]
     fn new(path: Option<PathBuf>) -> Self {
         Self {
@@ -564,6 +570,9 @@ async fn processor_provider_read(path: &str, request: Request, config: &Provider
 
 fn project_auth(request: &Request) -> Result<RequestAuth, Response> {
     let auth = resolve_request_auth(request).map_err(|reason| request_auth_error(reason, request.headers()))?;
+    if request.extensions().get::<crate::units::contract::principal::ApiPrincipal>().is_some_and(|principal| principal.require_user().is_err()) {
+        return Err(error(StatusCode::FORBIDDEN, "User required", request.headers()));
+    }
     if auth.project_id.is_none() {
         return Err(error(StatusCode::FORBIDDEN, "Project required", request.headers()));
     }
@@ -907,8 +916,8 @@ mod configured_registry_tests {
             None,
         )
         .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"ok":true}));
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, json!({"error":"Provider adapter unavailable"}));
         let (status, body) = get(
             configured.clone(),
             "/api/tool-providers/sample-tools/auth-status/sample-auth",
@@ -916,7 +925,7 @@ mod configured_registry_tests {
         )
         .await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body, json!({"error":"Provider connection adapter unavailable"}));
+        assert_eq!(body, json!({"error":"Provider adapter unavailable"}));
 
         let (status, body) = get(
             configured.clone(),
@@ -925,7 +934,7 @@ mod configured_registry_tests {
         )
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
-        assert_eq!(body, json!({"error":"unauthorized"}));
+        assert_eq!(body, json!({"error":"Authentication required."}));
         db.stop().await.expect("stop isolated PostgreSQL");
     }
 }

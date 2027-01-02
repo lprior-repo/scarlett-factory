@@ -58,8 +58,9 @@ pub(super) fn CancelRun(target: RunTarget, execution: i32) -> Element {
                     if state() != Cancellation::Confirming { return; }
                     state.set(Cancellation::Sending);
                     let path = format!("{}/cancel", target.path());
+                    let project = target.project.clone();
                     spawn(async move {
-                        let result = api::post::<CancelResponse>(&path, &serde_json::json!({"execution": execution})).await;
+                        let result = api::post_project::<CancelResponse>(&path, &project, &serde_json::json!({"execution": execution})).await;
                         state.set(match result {
                             Ok(response) if response.queued => Cancellation::Queued,
                             Err(api::ApiError::Http { status: 409, .. }) => Cancellation::Rejected,

@@ -1,1 +1,1 @@
-agent-api-reference:https://docs.example.com/reference/workers/overview | pending | workers | docs/src/content/en/reference/sidebars.js:863 | Overview | - | built, needs test: Assert a registered worker claims and completes its assigned work independently of the API server.
+agent-api-reference:https://docs.example.com/reference/workers/overview | pending | workers | docs/requirements/source/agent-and-screen-behaviors.txt:533 | Overview | - | built, needs test: Assert a registered worker claims and completes its assigned work independently of the API server.

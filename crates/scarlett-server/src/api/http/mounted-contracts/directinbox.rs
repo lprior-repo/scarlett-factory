@@ -1,7 +1,24 @@
 use super::*;
 use sqlx::PgPool;
 async fn call(router: &Router, path: &str, data: Value) -> TestResult<(StatusCode, Value)> {
-    send(router, Method::POST, path, Some(json!({"data":data}))).await
+    if !path.starts_with("/api/agents/") {
+        return send(router, Method::POST, path, Some(json!({"data":data}))).await;
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let payload = json!({"data":data,"toolCallId":id});
+    let (status, pending) = send(router, Method::POST, path, Some(payload.clone())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{pending}");
+    assert_eq!(pending["status"], "requires-approval");
+    assert_eq!(pending["toolCallId"], id);
+    let (status, approved) = send(
+        router,
+        Method::POST,
+        "/api/agents/code-agent/approve-tool-call",
+        Some(json!({"runId":pending["runId"],"toolCallId":id})),
+    ).await?;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved["accepted"], true);
+    send(router, Method::POST, path, Some(payload)).await
 }
 async fn seed_thread(pool: &PgPool, thread_id: &str, resource_id: &str) -> TestResult {
     sqlx::query(

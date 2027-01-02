@@ -782,12 +782,12 @@ fn apply_event(transcript: &mut Transcript, event: SessionEvent) {
         "run.session.turn.started" => {
             transcript.active_turn = (!turn_id.is_empty()).then_some(turn_id.clone());
             transcript.active_input = property(&event, "input").map(str::to_owned);
-            if let Some(index) = transcript.messages.iter().position(|message| {
-                matches!(message, Message::User { turn_id: id, .. } if id.is_empty())
+            if let Some(optimistic_id) = transcript.messages.iter_mut().find_map(|message| {
+                match message {
+                    Message::User { turn_id: id, .. } if id.is_empty() => Some(id),
+                    _ => None,
+                }
             }) {
-                let Message::User { turn_id: optimistic_id, .. } = &mut transcript.messages[index] else {
-                    unreachable!()
-                };
                 *optimistic_id = turn_id.clone();
             } else if let Some(input) = transcript.active_input.clone() {
                 push_message(
@@ -816,35 +816,38 @@ fn apply_event(transcript: &mut Transcript, event: SessionEvent) {
         }
         "run.session.assistant_delta" => {
             if let Some(delta) = property(&event, "delta") {
-                let (text, _) = assistant_mut(transcript, &turn_id);
-                text.push_str(delta);
+                update_assistant(transcript, &turn_id, |text, _| text.push_str(delta));
             }
         }
         "run.session.assistant_message" => {
-            let (assistant_text, _) = assistant_mut(transcript, &turn_id);
-            if let Some(text) = property(&event, "text") {
-                if assistant_text != text {
+            update_assistant(transcript, &turn_id, |assistant_text, _| {
+                if let Some(text) = property(&event, "text")
+                    && assistant_text != text
+                {
                     *assistant_text = text.to_owned();
                 }
-            }
+            });
         }
         "run.session.tool_call.started" => {
             let id = property(&event, "tool_call_id").unwrap_or_default().to_owned();
             let name = property(&event, "tool_name").unwrap_or("tool").to_owned();
             let arguments = event.properties.get("arguments").cloned();
-            let (_, tools) = assistant_mut(transcript, &turn_id);
-            if let Some(tool) = tools.iter_mut().find(|tool| tool.id == id) {
-                tool.name = name;
-                tool.arguments = arguments;
-            } else {
-                tools.push(ToolCall {
-                    id,
-                    name,
-                    arguments,
-                    ..ToolCall::default()
-                });
-            }
-            trim_tools(transcript, &turn_id);
+            update_assistant(transcript, &turn_id, |_, tools| {
+                if let Some(tool) = tools.iter_mut().find(|tool| tool.id == id) {
+                    tool.name = name;
+                    tool.arguments = arguments;
+                } else {
+                    tools.push(ToolCall {
+                        id,
+                        name,
+                        arguments,
+                        ..ToolCall::default()
+                    });
+                }
+                if tools.len() > 64 {
+                    tools.drain(..tools.len() - 64);
+                }
+            });
         }
         "run.session.tool_call.completed" => {
             let id = property(&event, "tool_call_id").unwrap_or_default();
@@ -854,21 +857,22 @@ fn apply_event(transcript: &mut Transcript, event: SessionEvent) {
                 .get("is_error")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let (_, tools) = assistant_mut(transcript, &turn_id);
-            if let Some(tool) = tools.iter_mut().find(|tool| tool.id == id) {
-                tool.output = output;
-                tool.failed = failed;
-                tool.completed = true;
-            } else {
-                tools.push(ToolCall {
-                    id: id.to_owned(),
-                    name: property(&event, "tool_name").unwrap_or("tool").to_owned(),
-                    output,
-                    failed,
-                    completed: true,
-                    ..ToolCall::default()
-                });
-            }
+            update_assistant(transcript, &turn_id, |_, tools| {
+                if let Some(tool) = tools.iter_mut().find(|tool| tool.id == id) {
+                    tool.output = output;
+                    tool.failed = failed;
+                    tool.completed = true;
+                } else {
+                    tools.push(ToolCall {
+                        id: id.to_owned(),
+                        name: property(&event, "tool_name").unwrap_or("tool").to_owned(),
+                        output,
+                        failed,
+                        completed: true,
+                        ..ToolCall::default()
+                    });
+                }
+            });
         }
         "run.session.turn.failed" => {
             let message = property(&event, "error").unwrap_or("The turn failed.").to_owned();
@@ -890,47 +894,36 @@ fn apply_event(transcript: &mut Transcript, event: SessionEvent) {
     trim_transcript(transcript);
 }
 
-fn assistant_mut<'a>(transcript: &'a mut Transcript, turn_id: &str) -> (&'a mut String, &'a mut Vec<ToolCall>) {
-    if let Some(index) = transcript.messages.iter().position(|message| {
-        matches!(message, Message::Assistant { turn_id: id, .. } if id == turn_id)
-    }) {
-        let Message::Assistant { text, tools, .. } = &mut transcript.messages[index] else {
-            unreachable!()
-        };
-        return (text, tools);
+fn update_assistant(
+    transcript: &mut Transcript,
+    turn_id: &str,
+    update: impl FnOnce(&mut String, &mut Vec<ToolCall>),
+) {
+    for message in &mut transcript.messages {
+        if let Message::Assistant { turn_id: id, text, tools } = message
+            && id == turn_id
+        {
+            update(text, tools);
+            return;
+        }
     }
-    push_message(
-        transcript,
-        Message::Assistant {
-            turn_id: turn_id.to_owned(),
-            text: String::new(),
-            tools: Vec::new(),
-        },
-    );
-    let message = transcript.messages.last_mut().expect("message was just pushed");
-    let Message::Assistant { text, tools, .. } = message else {
-        unreachable!()
-    };
-    (text, tools)
+    let mut text = String::new();
+    let mut tools = Vec::new();
+    update(&mut text, &mut tools);
+    append_message(transcript, Message::Assistant { turn_id: turn_id.to_owned(), text, tools });
 }
 
 fn push_message(transcript: &mut Transcript, message: Message) {
     transcript.chars = transcript
         .chars
         .saturating_add(message.text().chars().count());
+    append_message(transcript, message);
+}
+
+fn append_message(transcript: &mut Transcript, message: Message) {
     transcript.messages.push(message);
     if transcript.messages.len() > MAX_MESSAGES {
         transcript.messages.remove(0);
-    }
-}
-
-fn trim_tools(transcript: &mut Transcript, turn_id: &str) {
-    if let Some(Message::Assistant { tools, .. }) = transcript.messages.iter_mut().find(|message| {
-        matches!(message, Message::Assistant { turn_id: id, .. } if id == turn_id)
-    }) {
-        if tools.len() > 64 {
-            tools.drain(..tools.len() - 64);
-        }
     }
 }
 

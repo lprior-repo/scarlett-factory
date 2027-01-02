@@ -48,7 +48,18 @@ const ADDITIVE_INDEXES: [(&str, &str); 3] = [
     ),
 ];
 
-const PERFORMANCE_INDEXES: [(&str, &str); 8] = [
+const PERFORMANCE_INDEXES: [(&str, &str); 10] = [
+    (
+        "scarlett_session_run_start_page_idx",
+        "public.scarlett_api_sessions (org_id, project_id, run_id, recorded_at_ms DESC, session_id DESC) \
+         WHERE seq=1 AND event_name='run.session.created'",
+    ),
+    (
+        "scarlett_session_latest_lifecycle_idx",
+        "public.scarlett_api_sessions (org_id, project_id, session_id, seq DESC) \
+         WHERE event_name IN ('run.session.turn.started','run.session.turn.failed', \
+         'run.session.turn.succeeded','run.session.turn.interrupted')",
+    ),
     (
         "factory_projects_org_updated_id_idx",
         "public.projects (org_id, updated_at DESC, id ASC)",
@@ -243,9 +254,17 @@ async fn initialize(
         .execute(&mut *transaction)
         .await?;
     sqlx::raw_sql(include_str!("../../../../../migrations/0540-post-merge-checks.sql"))
+        .execute(&mut *transaction).await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0572-station-learning-inputs.sql"))
         .execute(&mut *transaction)
         .await?;
     sqlx::raw_sql(include_str!("../../../../../migrations/0566-station-flow.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0573-station-external-work.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0578-controller-gate-station.sql"))
         .execute(&mut *transaction)
         .await?;
     sqlx::raw_sql(include_str!(
@@ -367,9 +386,6 @@ async fn initialize(
     )
     .execute(&mut *transaction)
     .await?;
-    sqlx::query("ALTER TABLE public.scarlett_tool_provider_connections ADD COLUMN IF NOT EXISTS revoking boolean NOT NULL DEFAULT false")
-        .execute(&mut *transaction)
-        .await?;
     for (name, definition) in ADDITIVE_INDEXES {
         ensure_index(&mut transaction, name, definition).await?;
     }

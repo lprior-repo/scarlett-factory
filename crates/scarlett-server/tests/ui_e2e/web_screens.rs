@@ -163,7 +163,7 @@ pub async fn settings_index_redirects_to_account(world: &World) -> anyhow::Resul
     until("the selected factory account settings", || async {
         Ok((world.path().await? == account).then_some(()))
     }).await?;
-    world.find("//main[@class='settings-body']//p[@role='status' and normalize-space(.)='Authentication is not enabled for this deployment.']").await?;
+    world.find("//main[@class='settings-body']//dl[dt[normalize-space(.)='Account ID'] and dd[normalize-space(.)='local']]/dd[normalize-space(.)='Local user']").await?;
     world.click("//nav[@aria-label='Settings sections']//a[normalize-space(.)='Preferences']").await?;
     world.wait_path(&format!("/factories/{project}/settings/preferences")).await?;
     let theme = "//*[@id='settings-theme']";

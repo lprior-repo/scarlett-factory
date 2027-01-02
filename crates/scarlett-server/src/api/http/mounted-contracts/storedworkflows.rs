@@ -350,13 +350,9 @@ async fn save_workflow_persists_and_reads_back_definition() -> TestResult {
         "outputSchema": {"type": "object", "properties": {"text": {"type": "string"}}},
         "graph": [{"type": "sleep", "id": "wait", "duration": 1}]
     });
-    let (status, body) = send(
-        &router,
-        Method::POST,
-        SAVE_WORKFLOW_EXECUTE,
-        Some(json!({"data": definition})),
-    )
-    .await?;
+    let (status, body) = super::agentworkflowmanagement::execute_approved_workflow_tool(
+        &router, SAVE_WORKFLOW_EXECUTE, "save-workflow-contract", json!({"data": definition}),
+    ).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({"ok": true, "id": id}));
     let reloaded = router_for(&fx).await?;
@@ -499,7 +495,9 @@ async fn save_workflow_rejects_invalid_definition_without_persisting() -> TestRe
         Some(json!({"data": {"id": id, "inputSchema": {"type": "object"}, "outputSchema": {"type": "object"}, "graph": []}})),
     ).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["error"], "Invalid workflow definition");
+    assert_eq!(body["error"], "Invalid tool arguments");
+    assert!(body["issues"].as_array().is_some_and(|issues| issues.iter().any(|issue|
+        issue.as_str().is_some_and(|message| message.starts_with("data.graph:")))), "{body}");
     let (status, missing) = send(
         &router,
         Method::GET,

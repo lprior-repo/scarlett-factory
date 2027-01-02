@@ -36,6 +36,22 @@ pub(super) fn router() -> Router<Original> {
                 },
             ),
         )
+        .route(
+            "/auth/gitlab/test",
+            axum::routing::post(
+                |Extension(storage): Extension<ProjectReads>, request: Request| async move {
+                    gitlab_oauth::test_connection(storage, request).await
+                },
+            ),
+        )
+        .route(
+            "/auth/gitlab/disconnect",
+            axum::routing::post(
+                |Extension(storage): Extension<ProjectReads>, request: Request| async move {
+                    gitlab_oauth::disconnect(storage, request).await
+                },
+            ),
+        )
 }
 
 pub(super) fn fallback_routes() -> Router<Original> {

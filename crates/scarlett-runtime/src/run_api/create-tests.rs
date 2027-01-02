@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use jiff::Timestamp;
 
 use super::*;
-use crate::run_api::github::{CreatePullRequest, PullRequest};
+use crate::run_api::github::{CreatePullRequest, PullRequest, PullRequestDetails};
 use crate::run_api::store::{CreateValidationError, RunFacadeError, RunPullRequestInputs, RunScope};
 
 #[derive(Clone)]
@@ -103,6 +103,11 @@ impl GithubClient for FakeGithub {
         async move { Err(GithubError::Http("unused".to_owned())) }
     }
 
+    fn check_integration(
+        &self, _owner: &str, _repo: &str, _number: u64, _candidate: &PullRequestDetails,
+    ) -> impl Future<Output = Result<bool, GithubError>> + Send {
+        async { Err(GithubError::Unavailable("integration checks unavailable".into())) }
+    }
     fn merge_pull_request(
         &self,
         _owner: &str,
@@ -172,7 +177,7 @@ fn scope(run: u64) -> RunScope {
     RunScope {
         org_id: "create-worker".to_owned(),
         project_id: "project-a".to_owned(),
-        run_id: uuid::Uuid::from_u64_pair(0, run),
+        run_id: uuid::Uuid::new_v4(),
         external_id: format!("external-{run}"),
     }
 }

@@ -65,13 +65,6 @@ CREATE TABLE factory_pending_starts (
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL
 );
-CREATE TABLE factory_run_bindings (
-    id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL,
-    work_item_id text NOT NULL
-);
-CREATE TABLE factory_board_items (
-    id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL, metadata jsonb
-);
 ";
 
 fn disposable_test_url(opt_in: Option<&str>, url: Option<&str>) -> Result<String, Box<dyn Error>> {
@@ -205,6 +198,8 @@ async fn fresh_pool(label: &str) -> Result<(PgPool, String, SchemaCleanup), Box<
             .connect(&url)
             .await?;
         sqlx::raw_sql(DDL).execute(&pool).await?;
+        sqlx::raw_sql(include_str!("../pg/support/dispatch_capacity_schema.sql")).execute(&pool).await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/0567-planning-deferrals.sql")).execute(&pool).await?;
         Ok::<_, sqlx::Error>(pool)
     }
     .await;
@@ -481,7 +476,7 @@ async fn future_decision_does_not_block_ready_decision_across_workers() -> TestR
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn supported_cycle_claims_only_configured_org() -> TestResult {
+async fn supported_cycle_claims_scoped_rows_for_each_organization() -> TestResult {
     let (pool, schema, cleanup) = fresh_pool("supported-org-scope").await?;
     for (n, org, project) in [(1, "local", "proj-local"), (2, "org-1", "proj-foreign")] {
         sqlx::query(
@@ -519,12 +514,14 @@ async fn supported_cycle_claims_only_configured_org() -> TestResult {
         .await?;
     }
 
-    let mut dispatcher = Dispatcher::new("owner-a", pool.clone()).with_supported_claims("local");
+    let mut dispatcher = Dispatcher::new("owner-a", pool.clone()).with_supported_claims();
     let claims = dispatcher.run_cycle(T0).await?;
-    assert_eq!(claimed_ids(&claims), vec![uuid(1)]);
-    assert_eq!(claims.pending_starts.len(), 1);
-    assert_eq!(claims.pending_starts[0].id, uuid(11));
-    assert_eq!(claims.slots.run, 2);
+    assert_eq!(claimed_ids(&claims), vec![uuid(1), uuid(2)]);
+    let mut scope: Vec<_> = claims.pending_starts.iter()
+        .map(|row| (row.org_id.as_str(), row.factory_project_id.as_str())).collect();
+    scope.sort_unstable();
+    assert_eq!(scope, [("local", "proj-local"), ("org-1", "proj-foreign")]);
+
 
     let decision_rows: Vec<(String, String, i32)> = sqlx::query_as(
         "SELECT org_id, status, attempts FROM factory_deferred_decisions ORDER BY id",
@@ -535,7 +532,7 @@ async fn supported_cycle_claims_only_configured_org() -> TestResult {
         decision_rows,
         vec![
             ("local".to_owned(), "leased".to_owned(), 1),
-            ("org-1".to_owned(), "pending".to_owned(), 0),
+            ("org-1".to_owned(), "leased".to_owned(), 1),
         ]
     );
 
@@ -547,7 +544,7 @@ async fn supported_cycle_claims_only_configured_org() -> TestResult {
         pending_rows,
         vec![
             ("local".to_owned(), "leased".to_owned(), 1),
-            ("org-1".to_owned(), "pending".to_owned(), 0),
+            ("org-1".to_owned(), "leased".to_owned(), 1),
         ]
     );
 

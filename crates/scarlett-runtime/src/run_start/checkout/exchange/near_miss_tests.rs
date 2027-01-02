@@ -21,6 +21,7 @@ async fn holdout_rejection_files_one_scoped_defect_with_clause_evidence() -> Res
     let owner = "holdout-worker";
     sqlx::raw_sql(include_str!("../../../../../../migrations/verification-rejections.sql")).execute(&pool).await?;
     sqlx::raw_sql(include_str!("../../../../../../migrations/0512-verification-holdout-misses.sql")).execute(&pool).await?;
+    sqlx::raw_sql(include_str!("../../../../../../migrations/0577-contract-holdout-evidence.sql")).execute(&pool).await?;
     sqlx::query("INSERT INTO factory_work_items(id,org_id,factory_project_id,title,created_at,updated_at) VALUES ($1::uuid,'org',$2,'Parent',now(),now())").bind(&work).bind(&project).execute(&pool).await?;
     sqlx::query("INSERT INTO factory_board_items(id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,created_by,created_at,updated_at) VALUES($1::uuid,'org',$2,$3,'holdout-fixture','[]','[]','{}','test',now(),now())").bind(&card).bind(&project).bind(&work).execute(&pool).await?;
     sqlx::query("INSERT INTO board_phases(id,org_id,factory_project_id,board_key,phase_key,position,name,kind) VALUES(gen_random_uuid(),'org',$1,'holdout-fixture','inbox',0,'Inbox','resting')").bind(&project).execute(&pool).await?;
@@ -43,11 +44,17 @@ async fn holdout_rejection_files_one_scoped_defect_with_clause_evidence() -> Res
     let lease = PublicationLease { task_id:task.clone(), generation:1, worker_id:owner.into(), worker_principal:owner.into(), pool:pool.clone() };
     let checkout: Checkout = provision_workspace(mapping, temp, None, Some(lease))?;
     let request = VerificationRequest { request_id:uuid::Uuid::new_v4().simple().to_string(), tree:"a".repeat(40), base, package:"fixture".into(), passed:1, artifact_id:"b".repeat(64), contract_test:None, task_id:task, generation:1, worker_id:owner.into(), repository:"fixture".into(), branch:"scarlett/fixture".into(), expires:chrono::Utc::now().timestamp()+60 };
+    let mut request = request;
+    let digest = "c".repeat(64);
+    let clause = format!("contract:{digest}");
+    request.contract_test = Some(digest);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    assert!(near_miss::record(&checkout, &request, &format!("contract:{}", "d".repeat(64)), deadline).await.is_err());
     for _ in 0..2 {
-        near_miss::record(&checkout, &request, "spec_007", tokio::time::Instant::now()+Duration::from_secs(10)).await?;
+        near_miss::record(&checkout, &request, &clause, deadline).await?;
     }
     let rows: Vec<(String,String,String)> = sqlx::query_as("SELECT metadata->>'flowItem',metadata->>'discoveryKind',metadata->>'evidence' FROM factory_board_items WHERE org_id='org' AND factory_project_id=$1 AND parent_board_item_id=$2")
         .bind(&project).bind(&card).fetch_all(&pool).await?;
-    assert_eq!(rows, vec![("defect".into(), "holdout_failure".into(), format!("Independent holdout failed for clause spec_007 at tree {}", request.tree))]);
+    assert_eq!(rows, vec![("defect".into(), "holdout_failure".into(), clause)]);
     Ok(())
 }

@@ -1,2 +1,2 @@
-agent-api-playground:/intelligence | approved-exclusion | intelligence | packages/playground/src/App.tsx:313 | - | - | U-3
-agent-api-playground:/intelligence/entities/:entityType/:entityId | approved-exclusion | intelligence | packages/playground/src/App.tsx:317 | - | - | U-3
+agent-api-playground:/intelligence | approved-exclusion | intelligence | docs/requirements/source/agent-and-screen-behaviors.txt:23 | Open /intelligence | - | U-3
+agent-api-playground:/intelligence/entities/:entityType/:entityId | approved-exclusion | intelligence | docs/requirements/source/agent-and-screen-behaviors.txt:24 | Open /intelligence/entities/:entityType/:entityId | - | U-3

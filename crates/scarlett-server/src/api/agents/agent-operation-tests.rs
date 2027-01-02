@@ -516,7 +516,7 @@ async fn every_project_operation_requires_a_selected_project() -> TestResult {
             (status, answer),
             (
                 StatusCode::BAD_REQUEST,
-                json!({"error":"Select a project with X-Scarlett-Project."})
+                json!({"error":"Select a project with X-Scarlett-Project.","code":"project_required"})
             ),
             "{path}"
         );

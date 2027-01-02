@@ -112,6 +112,8 @@ mod catalog_routes;
 pub(crate) mod custom_provider_readiness;
 #[path = "../models/custom-providers.rs"]
 mod custom_providers;
+#[path = "../decisions/clarity.rs"]
+mod clarity;
 #[path = "../decisions/decision-actions.rs"]
 mod decision_actions;
 #[path = "../decisions/decision-attention.rs"]
@@ -630,6 +632,8 @@ mod session_reads;
 mod session_reads_project;
 #[path = "../sessions/session-repository.rs"]
 mod session_repository;
+#[path = "../work_items/rust-gates.rs"]
+mod rust_gates;
 #[path = "../sessions/session-rows.rs"]
 mod session_rows;
 #[path = "../sessions/session-thread-move.rs"]
@@ -784,6 +788,11 @@ pub(crate) use background_tasks_api::BackgroundTaskReads;
 #[cfg(test)]
 pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
     let runtime = DispatchRuntime::new(storage.pool.clone(), tokio::sync::watch::channel(false).1);
+    test_app_with_runtime(storage, runtime)
+}
+
+#[cfg(test)]
+pub(crate) fn test_app_with_runtime(storage: ProjectReads, runtime: DispatchRuntime) -> axum::Router {
     router(
         storage,
         Default::default(),
@@ -933,6 +942,7 @@ pub struct ProjectReads {
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,
     pub provider_check_client: reqwest::Client,
     pub(crate) gitlab: Option<Arc<gitlab::DirectGitLab>>,
+    pub(crate) github_endpoint: crate::github_endpoint::GithubEndpoint,
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub(crate) github_token: Option<Arc<github_collaborator::GithubTokenAuth>>,

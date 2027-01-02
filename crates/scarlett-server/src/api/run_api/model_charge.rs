@@ -27,7 +27,7 @@ impl Charge {
             &request.model,
             "run-api-completion",
             &uuid::Uuid::new_v4().to_string(),
-        );
+        ).map_err(|error| LlmFailure { kind: "cost_refused".to_owned(), message: error.to_string() })?;
         let settlement = match funding {
             Some(funding) => Some(reserve(funding, request).await?),
             None => None,

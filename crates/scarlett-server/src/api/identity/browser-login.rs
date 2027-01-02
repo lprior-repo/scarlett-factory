@@ -18,7 +18,7 @@ use crate::units::contract::principal::{SESSION_COOKIE, hash_token};
 use crate::units::run_api::access::SESSION_LIFETIME;
 
 #[derive(Clone, Copy)]
-pub(super) struct Policy {
+pub(in crate::units) struct Policy {
     pub enabled: bool,
     pub signup: bool,
 }

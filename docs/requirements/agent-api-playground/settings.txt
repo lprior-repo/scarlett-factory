@@ -1,1 +1,1 @@
-agent-api-playground:/settings | pending | settings | packages/playground/src/App.tsx:294 | - | - | built, needs test: Assert navigation opens the /settings equivalent and renders its data and controls.
+agent-api-playground:/settings | pending | settings | docs/requirements/source/agent-and-screen-behaviors.txt:38 | Open /settings | - | built, needs test: Assert navigation opens the /settings equivalent and renders its data and controls.

@@ -29,6 +29,19 @@ const TREND: &str = "WITH integrations AS (
         WHERE t.org_id=$1 AND t.factory_project_id=$2 AND t.work_item_id=i.work_item_id
             AND t.pending_start_id=i.cost_pending_start_id
     ) charge
+    UNION ALL
+    SELECT c.objective_id,c.key_result_id,l.landed_at >= $4 AS current,
+        CASE WHEN c.status IN ('passed','failed') AND c.settled_at < $6
+             AND c.result->'comparisonRecorded'='true'::jsonb
+             THEN sign(c.expected_delta)::numeric * c.outcome_change::numeric END AS movement,
+        CASE WHEN l.costs_complete THEN l.cost_usd END AS usd
+    FROM public.factory_work_item_landings l
+    JOIN public.scarlett_post_merge_checks c ON c.org_id=l.org_id AND c.project_id=l.factory_project_id
+        AND c.run_id=l.run_id AND c.work_item_id=l.work_item_id AND c.merge_commit_sha=l.merge_commit_sha
+    WHERE l.org_id=$1 AND l.factory_project_id=$2 AND l.landed_at >= $3 AND l.landed_at < $5
+        AND c.expected_delta IS NOT NULL AND c.objective_id IS NOT NULL AND c.key_result_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM integrations i WHERE i.work_item_id=l.work_item_id
+            AND i.commit_sha=l.merge_commit_sha AND i.objective_id=c.objective_id AND i.key_result_id=c.key_result_id)
 ), ratios AS (
     SELECT objective_id,key_result_id,current,
         CASE WHEN count(movement)=count(*) AND count(usd)=count(*) AND sum(movement)>0

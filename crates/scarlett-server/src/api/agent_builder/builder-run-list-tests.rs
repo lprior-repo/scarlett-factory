@@ -686,7 +686,7 @@ async fn runs_list_reads_older_text_rows_only_after_explicit_import() -> TestRes
         INSERT INTO public.factory_run_bindings
             (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
              session_id, branch, status, created_at)
-        VALUES ('33333333-3333-4333-8333-333333333333', 'org', $1::uuid, 'legacy', 'legacy', '',
+        VALUES ('33333333-3333-4333-8333-333333333333', 'local', $1::uuid, 'legacy', 'legacy', '',
                 'legacy-list-owner', '', 'legacy', 'active', now())
     "#).bind(PROJECT).execute(&pool).await?;
     let query = format!("{TEMPLATE_PATH}?summary=true&status=suspended&toDate=1970-01-01");

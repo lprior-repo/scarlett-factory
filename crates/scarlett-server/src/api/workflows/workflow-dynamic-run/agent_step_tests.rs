@@ -18,7 +18,9 @@ async fn agent_step_consumes_previous_output_and_persists_generated_text() -> Re
     let app = Router::new().route("/v1/responses", post(move |Json(body): Json<Value>| {
         let captured = captured.clone();
         async move {
-            captured.lock().expect("capture lock").push(body);
+            if let Ok(mut requests) = captured.lock() {
+                requests.push(body);
+            }
             Json(json!({"id":"response-workflow","output":[{"type":"message","id":"message-workflow","role":"assistant","content":[{"type":"output_text","text":"Generated workflow answer."}]}],"status":"completed","usage":{"input_tokens":4,"output_tokens":3,"total_tokens":7}}))
         }
     }));
@@ -50,9 +52,10 @@ async fn agent_step_consumes_previous_output_and_persists_generated_text() -> Re
     assert_eq!(result["status"], "success");
     assert_eq!(result["steps"]["answer"]["input"], json!({"prompt":"A distinct workflow prompt."}));
     assert_eq!(result["result"], json!({"text":"Generated workflow answer."}));
-    let requests = seen.lock().expect("capture lock");
-    assert!(requests.iter().any(|request| request["input"].to_string().contains("A distinct workflow prompt.")));
-    drop(requests);
+    {
+        let requests = seen.lock().map_err(|_| anyhow::anyhow!("capture lock poisoned"))?;
+        assert!(requests.iter().any(|request| request["input"].to_string().contains("A distinct workflow prompt.")));
+    }
     let digest = scarlett_core::workflows::engine::fingerprint(&definition)?;
     let records = journal::read(&storage.pool, journal::RunKey { workflow: id, run: run_id, digest: &digest }).await?;
     let persisted = replay::inspect(&records)?;

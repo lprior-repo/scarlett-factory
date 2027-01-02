@@ -5,7 +5,7 @@ async fn reasoning_model_stream_remembers_prior_turn() -> Result<(), Box<dyn Err
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
-    let scope = crate::units::contract::agent_api::stored_scope::test_support::scope();
+    let scope = crate::units::contract::agent_api::stored_scope::StoredScope::new("local", crate::units::contract::agent_api::stored_scope::test_support::PROJECT, "local");
     sqlx::query(r#"UPDATE scarlett_agent_versions SET model = $1 WHERE id = 'ver-stored-native' AND org_id = $2 AND project_id = $3"#)
         .bind(json!({"provider":"openai","name":"o4-mini"}))
         .bind(scope.org_id()).bind(scope.project_id())

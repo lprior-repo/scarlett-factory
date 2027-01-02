@@ -6,6 +6,28 @@ const LIST_PATH: &str = "/api/agents/code-agent/tools/list-workflows/execute";
 const GET_PATH: &str = "/api/agents/code-agent/tools/get-workflow/execute";
 const DELETE_PATH: &str = "/api/agents/code-agent/tools/delete-workflow/execute";
 
+pub(super) async fn execute_approved_workflow_tool(
+    router: &Router,
+    path: &str,
+    call_id: &str,
+    mut payload: Value,
+) -> TestResult<(StatusCode, Value)> {
+    payload["toolCallId"] = json!(call_id);
+    let (status, pending) = send(router, Method::POST, path, Some(payload.clone())).await?;
+    if status != StatusCode::ACCEPTED {
+        return Ok((status, pending));
+    }
+    assert_eq!(pending["status"], "requires-approval", "{pending}");
+    assert_eq!(pending["toolCallId"], call_id, "{pending}");
+    let (agent, _) = path.split_once("/tools/").ok_or("missing agent tool path")?;
+    let run_id = pending["runId"].as_str().ok_or("missing approval run ID")?;
+    let (status, approved) = send(router, Method::POST, &format!("{agent}/approve-tool-call"),
+        Some(json!({"runId":run_id,"toolCallId":call_id}))).await?;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved["accepted"], true);
+    send(router, Method::POST, path, Some(payload)).await
+}
+
 #[tokio::test]
 async fn agent_workflow_tools_read_and_delete_a_saved_definition() -> TestResult {
     let fx = fixture().await?;
@@ -18,13 +40,9 @@ async fn agent_workflow_tools_read_and_delete_a_saved_definition() -> TestResult
         "graph": [{"type": "sleep", "id": "pause", "duration": 1}]
     });
 
-    let (status, saved) = send(
-        &router,
-        Method::POST,
-        SAVE_PATH,
-        Some(json!({"data": definition})),
-    )
-    .await?;
+    let (status, saved) = execute_approved_workflow_tool(
+        &router, SAVE_PATH, "save-definition", json!({"data": definition}),
+    ).await?;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["id"], WORKFLOW_ID);
 
@@ -59,13 +77,9 @@ async fn agent_workflow_tools_read_and_delete_a_saved_definition() -> TestResult
     assert_eq!(detail["outputSchema"], definition["outputSchema"]);
     assert_eq!(detail["graph"], definition["graph"]);
 
-    let (status, deleted) = send(
-        &router,
-        Method::POST,
-        DELETE_PATH,
-        Some(json!({"data": {"id": WORKFLOW_ID}})),
-    )
-    .await?;
+    let (status, deleted) = execute_approved_workflow_tool(
+        &router, DELETE_PATH, "delete-definition", json!({"data": {"id": WORKFLOW_ID}}),
+    ).await?;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert_eq!(deleted, json!({"ok": true, "id": WORKFLOW_ID}));
 
@@ -97,16 +111,14 @@ async fn get_workflow_requires_an_id_and_delete_is_idempotent() -> TestResult {
     let (status, invalid) =
         send(&router, Method::POST, GET_PATH, Some(json!({"data": {}}))).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(invalid["issues"][0]["field"], "id");
+    assert_eq!(invalid["issues"], json!(["data.id: is required"]));
 
-    let (status, deleted) = send(
-        &router,
-        Method::POST,
-        DELETE_PATH,
-        Some(json!({"data": {"id": "never-saved-workflow"}})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{deleted}");
-    assert_eq!(deleted, json!({"ok": true, "id": "never-saved-workflow"}));
+    for call_id in ["delete-missing-first", "delete-missing-again"] {
+        let (status, deleted) = execute_approved_workflow_tool(
+            &router, DELETE_PATH, call_id, json!({"data": {"id": "never-saved-workflow"}}),
+        ).await?;
+        assert_eq!(status, StatusCode::OK, "{deleted}");
+        assert_eq!(deleted, json!({"ok": true, "id": "never-saved-workflow"}));
+    }
     Ok(())
 }

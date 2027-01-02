@@ -797,22 +797,18 @@ fn older_binding(
     predicate: Option<&ThreadPredicate>,
     scope: &ObservabilityScope,
 ) -> String {
+    let mut trace_object = Map::new();
+    trace_object.insert("timeRange".to_owned(), json!({"from":from,"to":to}));
+    if let Some(traces) = traces {
+        trace_object.insert("where".to_owned(), trace_predicate_value(traces));
+    }
     let mut material = json!({
         "result":"threads","projectId":scope.project_id(),
-        "traces":{"timeRange":{"from":from,"to":to}},
+        "traces":Value::Object(trace_object),
         "orderBy":{"field":"threadId","direction":"asc"},
     });
-    if let Some(object) = material.as_object_mut() {
-        if let Some(traces) = traces {
-            object
-                .get_mut("traces")
-                .and_then(Value::as_object_mut)
-                .expect("traces object is created above")
-                .insert("where".to_owned(), trace_predicate_value(traces));
-        }
-        if let Some(predicate) = predicate {
-            object.insert("where".to_owned(), thread_predicate_value(predicate));
-        }
+    if let Some(predicate) = predicate {
+        material["where"] = thread_predicate_value(predicate);
     }
     digest(&material)
 }

@@ -2,6 +2,8 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 
 use crate::{api, api::ApiError};
+#[path = "change_evidence.rs"]
+mod change_evidence;
 use scarlett_core::contracts::verification_certificate::Certificate;
 pub(crate) use scarlett_core::contracts::verification_certificate::Outcome;
 
@@ -66,6 +68,7 @@ pub(super) fn Verification(project_id: String) -> Element {
     });
     let mut busy = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
+    let evidence_project = project_id.clone();
     let action = move |_| {
         let project_id = project_id.clone();
         async move {
@@ -88,6 +91,7 @@ pub(super) fn Verification(project_id: String) -> Element {
     rsx! {
         section { class: "settings-group", "aria-labelledby": "settings-verification",
             h1 { id: "settings-verification", "Factory verification" }
+            change_evidence::ChangeEvidence { key: "{evidence_project}", project_id: evidence_project.clone() }
             p { "Runs deterministic checks against the Verified Factory workspace and reports its latest certificate." }
             match &*state.read() {
                 None => rsx! { p { role: "status", "Loading verification status…" } },

@@ -284,13 +284,13 @@ mod tests {
         };
         let with_available = values_from_run(
             &run,
-            Some(&settings),
             None,
+            Some(&settings),
             std::slice::from_ref(&available),
         );
         assert_eq!(with_available.environment_id, "docker");
         let without_available =
-            values_from_run(&run, Some(&settings), None, std::slice::from_ref(&local));
+            values_from_run(&run, None, Some(&settings), std::slice::from_ref(&local));
         assert_eq!(without_available.environment_id, "");
     }
 }

@@ -11,11 +11,14 @@ struct Route {
 }
 
 const ROUTES: &[Route] = &[
+    #[cfg(target_os = "linux")]
+    Route { path: "/web/gitlab/projects/{id}/push", methods: &["POST"] },
     Route { path: "/web/gitlab/projects/{id}/pr", methods: &["POST"] },
     Route { path: "/web/gitlab/projects/{id}/prs/{number}", methods: &["GET", "PATCH"] },
     Route { path: "/web/gitlab/projects/{id}/prs/{number}/merge", methods: &["POST"] },
     Route { path: "/web/gitlab/projects/{id}/prs/{number}/discussions", methods: &["GET", "POST"] },
     Route { path: "/web/gitlab/projects/{id}/prs/{number}/pipelines", methods: &["GET", "POST"] },
+    Route { path: "/web/gitlab/projects/{id}/pipelines/{pipeline}/jobs", methods: &["GET"] },
     Route {
         path: "/web/verification",
         methods: &["GET"],
@@ -103,6 +106,12 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     let path = request.uri().path();
     if install_path(path) {
         return install_gate(request);
+    }
+    if request.method() == Method::GET && matches!(path, "/auth/github/connect" | "/auth/github/callback") {
+        return None;
+    }
+    if !local_host(request) && super::browser::ticketed_stream(request) {
+        return None;
     }
     let method = request.method().as_str();
     let (first, allowed) = matching_routes(path, method);
@@ -369,6 +378,7 @@ const BROWSER_READ_PATHS: &[&str] = &[
     "/web/gitlab/projects/{id}/prs/{number}",
     "/web/gitlab/projects/{id}/prs/{number}/discussions",
     "/web/gitlab/projects/{id}/prs/{number}/pipelines",
+    "/web/gitlab/projects/{id}/pipelines/{pipeline}/jobs",
     "/web/factory/projects/{id}/run-queue",
     "/web/factory/projects/{id}/session-rows",
     "/web/factory/projects/{id}/work-items",
@@ -377,8 +387,14 @@ const BROWSER_READ_PATHS: &[&str] = &[
     "/web/factory/projects/{id}/health/thresholds",
     "/web/factory/projects/{id}/metrics",
     "/web/factory/projects/{id}/daily",
+    "/web/factory/projects/{id}/review-decisions",
+    "/web/factory/projects/{id}/fleet",
     "/web/factory/projects/{id}/capacity-holds",
+    "/web/factory/projects/{id}/routing-review",
     "/web/factory/projects/{id}/events",
+    "/web/factory/projects/{id}/interviews",
+    "/web/factory/projects/{id}/goals/roadmap",
+    "/web/factory/projects/{id}/spec-trace",
     "/web/factory/projects/{id}/goals",
     "/web/verification",
 ];

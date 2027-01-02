@@ -71,7 +71,7 @@ async fn load_preview(
 ) {
     let path = format!("/api/flow/{}/preview", api::encode(&requested_project));
     let response =
-        api::post::<PreviewResponse>(&path, &serde_json::json!({"source": source})).await;
+        api::post_project::<PreviewResponse>(&path, &requested_project, &serde_json::json!({"source": source})).await;
     if *state.project.peek() != requested_project
         || *state.revision.peek() != requested_revision
         || *state.source.peek() != source

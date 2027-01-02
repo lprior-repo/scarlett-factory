@@ -39,6 +39,9 @@ mod transport;
 mod chat;
 use chat::ChatState;
 pub(super) use transport::relay;
+use transport::Delivery;
+#[cfg(test)]
+pub(in crate::units) use transport::relay_for_test;
 
 const DONE: &str = "data: [DONE]\n\n";
 
@@ -564,85 +567,7 @@ struct Relay {
     events: Option<(scarlett_runtime::stream::run_events::RunEvents, scarlett_runtime::stream::run_events::RunTopic)>,
 }
 
-#[derive(Clone, Copy)]
-enum Delivery {
-    More,
-    Suspended,
-    Complete,
-    ProviderFailed,
-    Failed,
-    Aborted,
-}
-
 impl Relay {
-    async fn next(mut self) -> (Result<String, StreamFailure>, Option<Self>) {
-        let (mut result, mut delivery) = if let Some(guard) = self.subscription.as_ref() {
-            let cancelled = guard.cancelled();
-            tokio::select! {
-                biased;
-                _=cancelled=>{
-                    let mut out=String::new();
-                    event(&mut out,json!({"type":"abort","runId":self.projection.run_id,"from":"AGENT","payload":{}}));
-                    out.push_str(DONE);
-                    (Ok(out),Delivery::Aborted)
-                }
-                result=self.advance()=>result,
-            }
-        } else {
-            self.advance().await
-        };
-        let status = match delivery {
-            Delivery::More => "running",
-            Delivery::Suspended => "suspended",
-            Delivery::Complete => "success",
-            Delivery::ProviderFailed | Delivery::Failed => "failed",
-            Delivery::Aborted => "aborted",
-        };
-        if let Some(journal) = &mut self.journal {
-            let mut empty = String::new();
-            if let Err(error) = journal
-                .append(result.as_mut().unwrap_or(&mut empty), status)
-                .await
-            {
-                tracing::error!(%error,"Agent journal append failed");
-                if let Some(guard) = self.subscription.take() {
-                    guard.finish("failed");
-                }
-                return (Err(StreamFailure::Storage), None);
-            }
-        }
-        if matches!(delivery, Delivery::Complete | Delivery::ProviderFailed)
-            && let Some(approval) = &self.approval
-            && let Err(error) = approval.release_checkpoint().await
-        {
-            tracing::warn!(%error, "Agent approval settlement could not be persisted");
-            if matches!(delivery, Delivery::Complete) {
-                result = self
-                    .projection
-                    .failure(String::new(), StreamFailure::Storage);
-                delivery = Delivery::Failed;
-            }
-        }
-        if let (Some((events, topic)), Ok(output)) = (&self.events, &result) {
-            for line in output.lines().filter_map(|line| line.strip_prefix("data: ")) {
-                if let Ok(event) = serde_json::from_str::<Value>(line) {
-                    events.publish(topic, event).await;
-                }
-            }
-        }
-        if matches!(delivery, Delivery::More) {
-            return (result, Some(self));
-        }
-        if let Some(guard) = self.subscription.take() {
-            guard.finish(if matches!(delivery, Delivery::Complete) {
-                "completed"
-            } else {
-                status
-            });
-        }
-        (result, None)
-    }
-
     async fn advance(&mut self) -> (Result<String, StreamFailure>, Delivery) {
         let mut out = String::new();
         if let Err(error) = self.restart_pending().await {
@@ -694,6 +619,9 @@ impl Relay {
                 }
             }
             ControlFlow::Break(End::Complete(completion)) => {
+                if let Err(error) = self.settle_task_runner(&completion).await {
+                    return (self.projection.failure(out, error), Delivery::Failed);
+                }
                 let pending = self
                     .subscription
                     .as_ref()
@@ -739,6 +667,9 @@ impl Relay {
                     }
                     if let Some(memory) = &mut self.memory {
                         memory.run_mut().append_follow_ups(text, pending);
+                    }
+                    if retry.http.advance_funded_call().is_err() {
+                        return (self.projection.failure(out, StreamFailure::Invalid), Delivery::Failed);
                     }
                     retry.pending = true;
                     return (Ok(out), Delivery::More);

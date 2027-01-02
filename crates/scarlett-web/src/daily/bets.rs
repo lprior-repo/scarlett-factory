@@ -31,18 +31,20 @@ pub(super) fn Scorecard(scorecard: GoalBetScorecard, project_id: String, refresh
         });
     };
     let mut confirmed = submit.clone();
+    let mut partial = submit.clone();
     let mut refuted = submit.clone();
     let confirmed_share = scorecard.confirmed_percent.map_or_else(|| "Not measured".to_owned(), percent);
     let refuted_share = scorecard.refuted_percent.map_or_else(|| "Not measured".to_owned(), percent);
     rsx! {
         article {
             h4 { "{scorecard.title}" }
-            p { "Confirmed: {scorecard.confirmed} ({confirmed_share}); refuted: {scorecard.refuted} ({refuted_share}); inconclusive: {scorecard.inconclusive}" }
+            p { "Confirmed: {scorecard.confirmed} ({confirmed_share}); partial: {scorecard.partial}; refuted: {scorecard.refuted} ({refuted_share}); inconclusive: {scorecard.inconclusive}" }
             if scorecard.rethink_strategy { p { "Repeated refutes: rethink this goal's strategy." } }
             if let Some(error) = failure() { ErrorNotice { message: format!("Could not save verdict: {error}") } }
             if editable {
                 label { "Work item ID" input { value: "{work_item}", oninput: move |event| work_item.set(event.value()) } }
                 button { r#type: "button", disabled: saving(), onclick: move |_| confirmed(BetVerdict::Confirmed), "Confirm" }
+                button { r#type: "button", disabled: saving(), onclick: move |_| partial(BetVerdict::Partial), "Partial" }
                 button { r#type: "button", disabled: saving(), onclick: move |_| refuted(BetVerdict::Refuted), "Refute" }
                 button { r#type: "button", disabled: saving(), onclick: move |_| submit(BetVerdict::Inconclusive), "Inconclusive" }
             }
@@ -55,7 +57,7 @@ mod tests {
     use super::*;
 
     fn fixture(_: ()) -> Element {
-        let scorecard = GoalBetScorecard { objective_id: "delivery".into(), title: "Reliable delivery".into(), confirmed: 1, refuted: 2, inconclusive: 1, confirmed_percent: Some(100.0 / 3.0), refuted_percent: Some(200.0 / 3.0), rethink_strategy: true };
+        let scorecard = GoalBetScorecard { objective_id: "delivery".into(), title: "Reliable delivery".into(), confirmed: 1, refuted: 2, partial: 1, inconclusive: 1, confirmed_percent: Some(100.0 / 3.0), refuted_percent: Some(200.0 / 3.0), rethink_strategy: true };
         rsx! { Scorecard { scorecard, project_id: "project", refresh: move |_| {}, editable: true } }
     }
 
@@ -64,7 +66,7 @@ mod tests {
         let mut dom = VirtualDom::new_with_props(fixture, ());
         dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
-        assert!(html.contains("Confirmed: 1 (33.3%); refuted: 2 (66.6%); inconclusive: 1"));
+        assert!(html.contains("Confirmed: 1 (33.3%); partial: 1; refuted: 2 (66.6%); inconclusive: 1"));
         assert!(html.contains("Repeated refutes: rethink this goal"));
         assert!(html.contains("Work item ID"));
     }

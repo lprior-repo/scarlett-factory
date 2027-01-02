@@ -136,7 +136,7 @@ async fn approval_slots(
          JOIN factory_cost_budgets b ON b.id=a.budget_id \
          WHERE a.org_id=$1 AND a.project_id=$2 AND a.pending_start_id=$3 AND a.budget_id=$4 \
            AND a.consumed_at IS NULL AND a.status IN ('pending','approved') AND a.expires_at>$5 \
-           AND b.org_id=$1 AND b.project_id=$2 AND b.tier=$6 \
+           AND b.org_id=$1 AND (b.project_id=$2 OR (b.owner_scope AND b.owner_id=a.owner_id)) AND b.tier=$6 \
          ORDER BY a.created_at DESC,a.id DESC FOR UPDATE OF a",
     )
     .bind(&identity.org_id)
@@ -231,6 +231,7 @@ struct PlannedDispatch {
 enum Planned {
     Skip,
     Ready(PlannedDispatch),
+    Blocked(Uuid),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -265,6 +266,11 @@ async fn plan_dispatch(
         to_db(context.at)?,
     )
     .await?;
+    if let Some((id, start, _)) = cost_goal_budget::blocker(tx,&identity.org_id,project,&identity.work_item_id,context.at).await?
+        && start != Some(pending)
+    {
+        return Ok(Planned::Blocked(id));
+    }
     let required = required_budgets(tx, identity, context).await?;
     let mut plans = Vec::with_capacity(required.len());
     for required_budget in &required {
@@ -290,8 +296,10 @@ pub async fn decide_dispatch_in(
     identity: &AttemptIdentity,
     context: DispatchCostContext<'_>,
 ) -> Result<DispatchDecision, CostError> {
-    let Planned::Ready(planned) = plan_dispatch(tx, identity, context).await? else {
-        return Ok(DispatchDecision::Skipped);
+    let planned = match plan_dispatch(tx,identity,context).await? {
+        Planned::Skip => return Ok(DispatchDecision::Skipped),
+        Planned::Blocked(_) => return Ok(DispatchDecision::ApprovalRequired),
+        Planned::Ready(planned) => planned,
     };
     let mut approvals = Vec::with_capacity(planned.plans.len());
     for plan in &planned.plans {
@@ -328,13 +336,16 @@ pub async fn request_dispatch_approval_in(
     identity: &AttemptIdentity,
     context: DispatchCostContext<'_>,
 ) -> Result<CostApproval, CostError> {
-    let Planned::Ready(planned) = plan_dispatch(tx, identity, context).await? else {
-        return Err(CostError::NotFound);
+    let planned = match plan_dispatch(tx,identity,context).await? {
+        Planned::Skip => return Err(CostError::NotFound),
+        Planned::Blocked(id) => return approval_dto(lock_approval(tx,&identity.org_id,context.project_id,id).await?,context.at),
+        Planned::Ready(planned) => planned,
     };
     let mut first = None;
     for (required_budget, plan) in planned.required.iter().zip(planned.plans) {
         let Plan::Request(existing) = plan else { continue };
-        let approval = request_budget(
+        if first.is_some() && existing.is_none() { continue; }
+        let decision = request_budget(
             tx,
             identity,
             context,
@@ -345,9 +356,7 @@ pub async fn request_dispatch_approval_in(
             existing,
         )
         .await?;
-        if first.is_none() {
-            first = Some(approval);
-        }
+        first.get_or_insert(decision);
     }
     first.ok_or(CostError::NotFound)
 }

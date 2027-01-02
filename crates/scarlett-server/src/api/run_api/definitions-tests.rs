@@ -5,6 +5,7 @@ use std::str::FromStr;
 use axum::body::to_bytes;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Request};
+use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::api_runs::definitions::{AuthMethod, CreatedRun, PreparedDefinition};
 use scarlett_runtime::api_runs::versions::WorkflowVersionId;
 use tower::ServiceExt;
@@ -136,54 +137,13 @@ fn lazy_pool() -> PgPool {
         .unwrap()
 }
 
-// Serializes the idempotent DDL so parallel tests cannot race each other.
-static MIGRATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-async fn db_pool() -> PgPool {
-    let _migration = MIGRATION.lock().await;
-    let url = std::env::var("SCARLETT_PG_TEST_URL").expect("SCARLETT_PG_TEST_URL is required");
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .connect(&url)
-        .await
-        .unwrap();
-    scarlett_runtime::flow::owner::install(&pool).await.unwrap();
-    sqlx::raw_sql(include_str!("../../../../../migrations/0100-api-runs.sql"))
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::raw_sql(include_str!(
-        "../../../../../migrations/0120-api-workflow-versions.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
-    for migration in [
-        include_str!("../../../../../migrations/0537-run-definition-models.sql"),
-        include_str!("../../../../../migrations/0130-api-blobs.sql"),
-        include_str!("../../../../../migrations/0255-api-run-changes.sql"),
-        include_str!("../../../../../migrations/0456-run-admission.sql"),
-    ] {
-        sqlx::raw_sql(migration).execute(&pool).await.unwrap();
-    }
-    sqlx::raw_sql(include_str!(
-        "../../../../../migrations/0170-fb12-catalog.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::raw_sql(include_str!(
-        "../../../../../migrations/0472-run-configuration-revisions.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::raw_sql(include_str!(
-        "../../../../../migrations/0491-run-environment-local-policy.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool
+async fn db_pool() -> TestResult<(ReplayDb, PgPool)> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    Ok((db, pool))
 }
 
 fn app_with_runs(pool: PgPool, runs: Arc<FakeRuns>) -> Router {
@@ -519,8 +479,8 @@ async fn render_returns_svg_content_type() {
 }
 
 #[tokio::test]
-async fn db_run_graph_returns_saved_workflow_image() {
-    let pool = db_pool().await;
+async fn db_run_graph_returns_saved_workflow_image() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, scope) = isolated_app(pool.clone());
     seed_environment(&pool, &scope, "default", "graph-test").await;
     let version = create_version_in(&pool, &scope).await;
@@ -561,6 +521,7 @@ async fn db_run_graph_returns_saved_workflow_image() {
         .execute(&pool).await.unwrap();
     let (status, _, _) = send(app, "GET", &format!("/api/v1/runs/{id}/graph"), None).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
 }
 
 #[tokio::test]
@@ -613,7 +574,7 @@ async fn saved_run_text(pool: &PgPool, scope: &ProjectScope, run_id: Ulid) -> St
     .unwrap();
     stored.push_str(&context.unwrap_or_default());
     let pending: Option<String> = sqlx::query_scalar(
-        "SELECT row_to_json(d)::text FROM public.scarlett_api_run_definitions d WHERE d.org = $1 AND d.project_id = $2 AND d.run_id = $3",
+        "SELECT row_to_json(d)::text FROM public.scarlett_api_run_definitions d WHERE d.org = $1 AND d.project_id = $2::uuid AND d.run_id = $3",
     )
     .bind(scope.org())
     .bind(scope.project().to_string())
@@ -643,8 +604,8 @@ async fn saved_run_text(pool: &PgPool, scope: &ProjectScope, run_id: Ulid) -> St
 }
 
 #[tokio::test]
-async fn db_create_run_persists_references_without_secret_values() {
-    let pool = db_pool().await;
+async fn db_create_run_persists_references_without_secret_values() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, scope) = isolated_app(pool.clone());
     let before = "before-secret-marker";
     let after = "after-secret-marker";
@@ -766,11 +727,12 @@ async fn db_create_run_persists_references_without_secret_values() {
         }
         other => panic!("expected a missing environment revision, got {other}"),
     }
+    Ok(())
 }
 
 #[tokio::test]
-async fn db_run_resolution_never_uses_a_foreign_project_revision() {
-    let pool = db_pool().await;
+async fn db_run_resolution_never_uses_a_foreign_project_revision() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, scope) = isolated_app(pool.clone());
     seed_environment(&pool, &scope, "default", "own-secret").await;
     let foreign = ProjectScope::new(scope.org().to_owned(), Uuid::new_v4());
@@ -800,11 +762,12 @@ async fn db_run_resolution_never_uses_a_foreign_project_revision() {
     let saved = saved_run_text(&pool, &scope, run_id).await;
     assert!(!saved.contains("foreign-secret"));
     assert!(!saved.contains("own-secret"));
+    Ok(())
 }
 
 #[tokio::test]
-async fn db_run_pins_mcp_server_revision_without_saving_headers() {
-    let pool = db_pool().await;
+async fn db_run_pins_mcp_server_revision_without_saving_headers() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, scope) = isolated_app(pool.clone());
     seed_environment(&pool, &scope, "default", "environment-secret").await;
     let secret = "**redacted**";
@@ -922,6 +885,7 @@ async fn db_run_pins_mcp_server_revision_without_saving_headers() {
         }
         other => panic!("expected a missing MCP revision, got {other}"),
     }
+    Ok(())
 }
 
 #[tokio::test]
@@ -937,8 +901,8 @@ async fn unavailable_run_integration_uses_service_unavailable() {
 }
 
 #[tokio::test]
-async fn db_missing_and_foreign_environments_are_indistinguishable() {
-    let pool = db_pool().await;
+async fn db_missing_and_foreign_environments_are_indistinguishable() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let scope = test_authority().scope();
     seed_environment(&pool, &scope, "default", "local").await;
     let foreign = ProjectScope::new(scope.org().to_owned(), Uuid::new_v4());
@@ -958,7 +922,7 @@ async fn db_missing_and_foreign_environments_are_indistinguishable() {
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert!(runs.created.lock().unwrap().is_empty());
         let pending: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM scarlett_api_run_definitions WHERE org = $1 AND project_id = $2",
+            "SELECT count(*) FROM scarlett_api_run_definitions WHERE org = $1 AND project_id = $2::uuid",
         )
         .bind(scope.org())
         .bind(scope.project().to_string())
@@ -975,11 +939,12 @@ async fn db_missing_and_foreign_environments_are_indistinguishable() {
         ));
     }
     assert_eq!(responses[0], responses[1]);
+    Ok(())
 }
 
 #[tokio::test]
-async fn db_unknown_version_is_not_found() {
-    let pool = db_pool().await;
+async fn db_unknown_version_is_not_found() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let intent = RunIntent {
         workflow_version_id: WorkflowVersionId::from_bytes(b"unknown-version"),
         target: scarlett_runtime::api_runs::definitions::RunTarget::None {},
@@ -1000,22 +965,24 @@ async fn db_unknown_version_is_not_found() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(body["errors"][0]["code"], "workflow_version_not_found");
+    Ok(())
 }
 
 #[tokio::test]
-async fn db_run_rejects_non_ascii_version_identifier_without_panicking() {
-    let pool = db_pool().await;
-    let mut intent = serde_json::to_value(run_intent(WorkflowVersionId::from_bytes(b"valid"), None)).unwrap();
+async fn db_run_rejects_non_ascii_version_identifier_without_panicking() -> TestResult {
+    let (_db, pool) = db_pool().await?;
+    let mut intent = serde_json::to_value(run_intent(WorkflowVersionId::from_bytes(b"valid"), None))?;
     intent["workflow_version_id"] = json!(format!("a{}{}", "é", "a".repeat(61)));
     let (status, _, bytes) = send(app(pool), "POST", "/api/v1/runs", Some(intent)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    let body: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(body["errors"][0]["code"], "run_intent_invalid");
+    Ok(())
 }
 
 #[tokio::test]
-async fn db_workflow_version_create_is_idempotent() {
-    let pool = db_pool().await;
+async fn db_workflow_version_create_is_idempotent() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let version = json!({
         "entrypoint": "workflow.yaml",
         "files": { "workflow.yaml": valid_yaml() },
@@ -1040,4 +1007,5 @@ async fn db_workflow_version_create_is_idempotent() {
     assert_eq!(second_status, StatusCode::CREATED);
     let second: Value = serde_json::from_slice(&second_bytes).unwrap();
     assert_eq!(first["workflow_version_id"], second["workflow_version_id"]);
+    Ok(())
 }

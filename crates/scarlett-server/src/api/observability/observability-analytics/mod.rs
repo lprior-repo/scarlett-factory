@@ -66,15 +66,12 @@ pub(super) async fn assert_queued_admission_busy(
     let permits = OBSERVABILITY_ADMISSION
         .acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32)
         .await?;
-    tokio::time::pause();
-    let response = router.clone().oneshot(request);
-    tokio::pin!(response);
-    assert!(futures_util::poll!(&mut response).is_pending());
-    tokio::time::advance(std::time::Duration::from_secs(5)).await;
-    let response = response.await;
-    tokio::time::resume();
+    let response = tokio::time::timeout(
+        QUERY_DEADLINE + std::time::Duration::from_secs(3),
+        router.clone().oneshot(request),
+    )
+    .await??;
     drop(permits);
-    let response = response?;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         response

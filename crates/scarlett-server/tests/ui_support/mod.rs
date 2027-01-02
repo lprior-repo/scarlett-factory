@@ -133,6 +133,7 @@ pub struct Support {
     closed: AtomicBool,
     allow_requests: std::sync::Arc<std::sync::Mutex<Option<AllowedRequest>>>,
     database: Database,
+    server_options: ServerOptions,
 }
 
 #[derive(Clone, Debug)]
@@ -335,7 +336,7 @@ async fn start_server_with_options(
             .env("PATH", std::env::var_os("PATH").context("PATH missing for server")?)
             .env("HOME", home.path())
             .env("DATABASE_URL", database_url)
-            .env("FACTORY_CREDENTIAL_ENCRYPTION_KEY", encryption_key())
+
             .env("SCARLETT_SKIP_DOTENV", "true")
             .env("SCARLETT_OFFLINE", "true")
             .env("SCARLETT_AUTO_REFRESH_PROVIDERS", "false")
@@ -516,7 +517,11 @@ impl Support {
         Self::with_options_inner(viewport, ServerOptions::default()).await
     }
 
-    async fn with_options_inner(viewport: (u32, u32), options: ServerOptions) -> anyhow::Result<Self> {
+    async fn with_options_inner(viewport: (u32, u32), mut options: ServerOptions) -> anyhow::Result<Self> {
+        let key = "FACTORY_CREDENTIAL_ENCRYPTION_KEY";
+        if !options.extra_env.iter().any(|(name, _)| name == key) {
+            options.extra_env.push((key.to_owned(), encryption_key()));
+        }
         anyhow::ensure!(matches!(tokio::runtime::Handle::current().runtime_flavor(), tokio::runtime::RuntimeFlavor::MultiThread), "ui_support requires a multi_thread tokio runtime");
         require_browser()?;
         let dist = bundle_dir()?;
@@ -551,6 +556,7 @@ impl Support {
             closed: AtomicBool::new(false),
             allow_requests: std::sync::Arc::new(std::sync::Mutex::new(None)),
             database,
+            server_options: options,
         };
         if viewport != DEFAULT_VIEWPORT {
             if let Err(error) = support.set_viewport(viewport.0, viewport.1).await {

@@ -1,4 +1,6 @@
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque};
+#[cfg(target_arch = "wasm32")]
+use std::rc::Rc;
 
 use dioxus::prelude::*;
 use serde::Deserialize;
@@ -6,6 +8,9 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{Event, EventSource, MessageEvent};
 
 use crate::api::{self, MoveResult};
+
+mod project_stream;
+pub(crate) use project_stream::{StreamEvent, use_project_events};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,10 +59,12 @@ pub(super) fn use_project_feed(id: &str) -> ProjectFeed {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn use_events(_: &str, _: impl FnOnce(&mut Feed) -> Result<(), JsValue>) {}
+
+#[cfg(target_arch = "wasm32")]
 pub(super) fn use_events(path: &str, setup: impl FnOnce(&mut Feed) -> Result<(), JsValue>) {
     use_hook(|| {
-        #[cfg(test)]
-        if !cfg!(target_arch = "wasm32") { return None; }
         Feed::open(path, setup)
             .map_err(|error| tracing::warn!(?error, "Couldn't listen to Factory changes"))
             .ok()
@@ -74,10 +81,12 @@ type Listener = Closure<dyn FnMut(Event)>;
 pub(super) struct Feed {
     source: RefCell<EventSource>,
     listeners: Vec<(&'static str, Listener)>,
+    #[cfg(target_arch = "wasm32")]
     page: Vec<(&'static str, Listener)>,
 }
 
 impl Feed {
+    #[cfg(target_arch = "wasm32")]
     fn open(
         path: &str,
         setup: impl FnOnce(&mut Feed) -> Result<(), JsValue>,
@@ -110,6 +119,7 @@ impl Feed {
         Ok(feed)
     }
 
+    #[cfg(target_arch = "wasm32")]
     fn resume(&self) -> Result<(), JsValue> {
         let mut source = self.source.borrow_mut();
         if source.ready_state() == EventSource::CLOSED {
@@ -135,6 +145,7 @@ impl Feed {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 impl Drop for Feed {
     fn drop(&mut self) {
         self.source.get_mut().close();

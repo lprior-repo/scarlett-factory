@@ -110,6 +110,56 @@ pub async fn approve_tool(world: &World) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub async fn reject_tool(world: &World) -> anyhow::Result<()> {
+    let thread = world.seed("thread_id")?;
+    let path = format!("/factories/{}/user/threads/{thread}", world.project);
+    let prompt = "Read the project readme only if I approve.";
+    let finished = "I continued without reading the file.";
+    let before = world.provider.requests().len();
+    world.provider.script([
+        Reply::tool("factory_read_file", json!({"path":"README.md"})),
+        Reply::text(finished),
+    ]);
+    world.goto(&path).await?;
+    world.settled().await?;
+    world.fill("//*[@id='session-message']", prompt).await?;
+    world.click(&button("Send message")).await?;
+    let approval = "//section[@data-tool-approval='pending'][@data-tool-name='factory_read_file']";
+    world.find(approval).await?;
+    let call = world.attribute(approval, "data-tool-call-id").await?
+        .ok_or_else(|| anyhow::anyhow!("approval omitted call ID"))?;
+    let mark = world.mark().await?;
+    world.click(&button("Deny")).await?;
+    world.gone(approval).await?;
+    world.wait_text("Request denied.").await?;
+    world.wait_text(finished).await?;
+    assert_eq!(world.sent(mark, "POST", "/tool-approval").await?, 1);
+    let requests = world.provider.requests();
+    let [initial, resumed] = &requests[before..] else { anyhow::bail!("expected one provider turn and one resume") };
+    assert_eq!(initial["model"], "scripted");
+    assert!(initial["messages"].to_string().contains(prompt));
+    let invocations = denied_invocations(world, &thread, &call).await?;
+    let [invocation] = invocations.as_slice() else { anyhow::bail!("expected exactly one persisted tool decision") };
+    assert_eq!(invocation["state"], "output-denied");
+    assert_eq!(invocation["toolName"], "factory_read_file");
+    assert_eq!(invocation["args"], json!({"path":"README.md"}));
+    assert_eq!(invocation["approval"]["approved"], false);
+    let reason = invocation["approval"]["reason"].as_str().filter(|reason| !reason.is_empty());
+    assert!(reason.is_some_and(|reason| resumed["messages"].as_array().is_some_and(|messages| messages.iter().any(|message| {
+        message["role"] == "tool" && message["tool_call_id"] == call && message["content"].to_string().contains(reason)
+    }))));
+    world.reload().await?;
+    world.wait_text(finished).await?;
+    world.gone(approval).await
+}
+
+async fn denied_invocations(world: &World, thread: &str, call: &str) -> anyhow::Result<Vec<serde_json::Value>> {
+    Ok(sqlx::query_scalar("SELECT part->'toolInvocation' FROM scarlett_messages,
+        LATERAL jsonb_array_elements(content::jsonb->'parts') AS part
+        WHERE thread_id=$1 AND part->'toolInvocation'->>'toolCallId'=$2")
+        .bind(thread).bind(call).fetch_all(&world.pool).await?)
+}
+
 pub async fn workflow_run(world: &World) -> anyhow::Result<()> {
     let workflow = world.seed("workflow_id")?;
     world.goto(&format!("/workflows/{workflow}")).await?;

@@ -29,9 +29,12 @@ async fn tick(storage: &ProjectReads) -> sqlx::Result<u64> {
     }
     let now = Utc::now().timestamp_millis();
     let claimed = sqlx::query(
-        "UPDATE scarlett_schedules SET last_fire_at=next_fire_at, next_fire_at=($1::bigint/60000+1)*60000,updated_at=$1
-         WHERE id='__scarlett_notification_dispatch' AND status='active' AND next_fire_at<=$1
-           AND metadata->>'feature'='notifications' AND target->>'workflowId'='__scarlett_notification_dispatcher'",
+        "UPDATE scarlett_schedules SET status='active',last_fire_at=next_fire_at,
+                next_fire_at=($1::bigint/60000+1)*60000,updated_at=$1
+         WHERE id='__scarlett_notification_dispatch' AND status IN ('active','paused') AND next_fire_at<=$1
+           AND org_id IS NULL AND project_id IS NULL AND owner_user_id IS NULL
+           AND metadata @> '{\"feature\":\"notifications\",\"internal\":true}'::jsonb
+           AND target->>'workflowId'='__scarlett_notification_dispatcher'",
     )
     .bind(now)
     .execute(&storage.pool)

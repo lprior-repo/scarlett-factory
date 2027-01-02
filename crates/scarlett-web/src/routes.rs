@@ -666,8 +666,8 @@ pub(crate) enum Route {
         group: Option<String>,
         fragment: String,
     },
-    #[route("/factories/:project_id/schedules")]
-    Schedules { project_id: String },
+    #[route("/factories/:project_id/schedules?:..query")]
+    Schedules { project_id: String, query: String },
     #[route("/factories/:project_id/automations")]
     Automations { project_id: String },
     #[route("/factories/:project_id/automations/new")]
@@ -681,10 +681,11 @@ pub(crate) enum Route {
         project_id: String,
         schedule_id: String,
     },
-    #[route("/factories/:project_id/workflows/:workflow_id/schedules")]
+    #[route("/factories/:project_id/workflows/:workflow_id/schedules?:..query")]
     WorkflowSchedules {
         project_id: String,
         workflow_id: String,
+        query: String,
     },
     #[route("/factories/:project_id/scorers?:q&:source&:sort&:dir")]
     ScorersList {
@@ -1789,37 +1790,41 @@ mod tests {
     }
 
     #[test]
-    fn workflow_source_routes_preserve_native_ids() {
+    fn workflow_source_routes_preserve_native_ids() -> Result<(), &'static str> {
         for path in ["/workflows/flow", "/workflows/agent"] {
             let parsed = route(path);
             assert!(matches!(parsed, Route::WorkflowDefinition { .. }));
             assert_eq!(parsed.to_string(), path);
         }
-        for path in ["/workflows/flow/build", "/workflows/agent/build"] {
+        for (path, canonical) in [
+            ("/workflows/flow/build", "/workflows/flow/build"),
+            ("/workflows/agent/build", "/workflows/agent/build?"),
+        ] {
             let parsed = route(path);
-            assert_eq!(parsed.to_string(), path);
+            assert_eq!(parsed.to_string(), canonical);
+            assert_eq!(route(canonical), parsed);
             assert!(!matches!(
                 parsed,
                 Route::WorkflowDefinition { .. } | Route::NotFound { .. }
             ));
         }
         let native = Route::WorkflowDefinition {
-            workflow_id: "run_api".parse().unwrap(),
+            workflow_id: "flow".parse()?,
         };
         assert_eq!(native.to_string(), "/workflows/flow");
         assert_eq!(route("/workflows/flow"), native);
         for path in [
             "/workflows",
             "/workflows?source=scarlett",
-            "/workflows?source=flow",
-            "/workflows?source=flow&workflow_id=build%252Frelease",
-            "/workflows?source=agent",
+            "/workflows?source=run_api",
+            "/workflows?source=run_api&workflow_id=build%252Frelease",
+            "/workflows?source=agent_api",
         ] {
             let parsed = route(path);
             assert_eq!(route(&parsed.to_string()), parsed);
         }
         assert!(matches!(
-            route("/workflows?source=flow&workflow_id=build%252Frelease"),
+            route("/workflows?source=run_api&workflow_id=build%252Frelease"),
             Route::Workflows {
                 source: Some(source),
                 workflow_id: Some(workflow_id),
@@ -1833,11 +1838,12 @@ mod tests {
             route("/workflows/agent/build"),
             Route::AgentApiWorkflowDefinition { id, .. } if id.as_str() == "build"
         ));
+        Ok(())
     }
 
     #[test]
-    fn workflow_routes_round_trip_reserved_characters() {
-        let id = crate::workflow_runs::WorkflowSegment::try_from("a/b&c=d%e f".to_owned()).unwrap();
+    fn workflow_routes_round_trip_reserved_characters() -> Result<(), &'static str> {
+        let id = crate::workflow_runs::WorkflowSegment::try_from("a/b&c=d%e f".to_owned())?;
         let encoded = "a%252Fb%2526c%253Dd%2525e%2520f";
         let definition = Route::WorkflowDefinition {
             workflow_id: id.clone(),
@@ -1857,10 +1863,11 @@ mod tests {
         };
         assert!(run.to_string().contains("run_id="));
         assert_eq!(route(&run.to_string()), run);
+        Ok(())
     }
 
     #[test]
-    fn factory_workflow_routes_keep_the_selected_project() {
+    fn factory_workflow_routes_keep_the_selected_project() -> Result<(), &'static str> {
         assert_eq!(
             route("/factories/f1/workflows"),
             Route::FactoryWorkflows {
@@ -1873,14 +1880,14 @@ mod tests {
             route("/factories/f1/workflows/team%2Fworkflow"),
             Route::FactoryWorkflowDefinition {
                 project_id: "f1".into(),
-                workflow_id: "team/workflow".parse().unwrap(),
+                workflow_id: "team/workflow".parse()?,
             }
         );
         assert_eq!(
             route("/factories/f1/workflows/wf/runs?page=2"),
             Route::FactoryWorkflowRuns {
                 project_id: "f1".into(),
-                workflow_id: "wf".parse().unwrap(),
+                workflow_id: "wf".parse()?,
                 page: Some(2),
             }
         );
@@ -1888,20 +1895,21 @@ mod tests {
             route("/factories/f1/workflows/wf/runs/run1"),
             Route::FactoryWorkflowRun {
                 project_id: "f1".into(),
-                workflow_id: "wf".parse().unwrap(),
-                run_id: "run1".parse().unwrap(),
+                workflow_id: "wf".parse()?,
+                run_id: "run1".parse()?,
             }
         );
         let scoped = Route::FactoryWorkflowRun {
             project_id: "f1".into(),
-            workflow_id: "wf".parse().unwrap(),
-            run_id: "run1".parse().unwrap(),
+            workflow_id: "wf".parse()?,
+            run_id: "run1".parse()?,
         };
         assert_eq!(route(&scoped.to_string()), scoped);
+        Ok(())
     }
 
     #[test]
-    fn observability_routes_round_trip_filters_and_project() {
+    fn observability_routes_round_trip_filters_and_project() -> Result<(), &'static str> {
         let filters = crate::screens::workflows::ObservabilityFilters {
             entity_id: Some("a/b&c=d%e f".into()),
             span_name: Some("step/one".into()),
@@ -1916,11 +1924,11 @@ mod tests {
         assert_eq!(scoped.project_id(), Some("project one"));
         assert_eq!(route(&scoped.to_string()), scoped);
         let trace = Route::ObservabilityTrace {
-            trace_id: crate::workflow_runs::WorkflowSegment::try_from("trace/a&b".to_owned())
-                .unwrap(),
+            trace_id: crate::workflow_runs::WorkflowSegment::try_from("trace/a&b".to_owned())?,
             filters,
         };
         assert_eq!(route(&trace.to_string()), trace);
+        Ok(())
     }
 
     #[test]

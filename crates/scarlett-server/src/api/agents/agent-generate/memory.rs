@@ -93,6 +93,10 @@ impl Run {
         self.active_observations
     }
 
+    pub(super) fn tool_lease(&self) -> Option<&super::super::agent_subscribe::lease::ThreadLease> {
+        self.lease.as_ref()
+    }
+
     pub(super) fn task_thread(&self) -> Option<&str> {
         self.owns_thread.then_some(&self.thread)
     }
@@ -1415,6 +1419,10 @@ impl StreamTurn {
 
     pub(super) fn tool_message_id(&self) -> Option<&str> {
         self.run.task_steps.first().map(|step| step.id.as_str())
+    }
+
+    pub(super) fn tool_lease(&self) -> Option<&super::super::agent_subscribe::lease::ThreadLease> {
+        self.lease.as_ref()
     }
 
     pub(super) fn task_scope(&self) -> Option<(&PgPool, &MemoryScope, &str)> {

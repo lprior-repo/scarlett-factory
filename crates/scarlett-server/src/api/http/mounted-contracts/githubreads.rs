@@ -178,7 +178,8 @@ async fn github_project_pull_reads_paginated_checks_for_the_live_head_in_its_lin
     storage.github_token = Some(Arc::new(crate::units::github_collaborator::GithubTokenAuth::loopback_fixture(address)?));
     let router = crate::units::test_app(storage);
     let path = format!("/web/github/projects/{id}/prs/9?include=checkRuns");
-    let (status, body) = send(&router, Method::GET, &path, None).await?;
+    let (status, _, bytes) = raw_project(&router, Method::GET, &path, Some(V1_PROJECT), None).await?;
+    let body: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["checkRuns"], json!([
         {"id":71,"name":"unit","status":"completed","conclusion":"success"},
@@ -293,6 +294,33 @@ async fn github_status_startup_migration_is_idempotent_and_preserves_installatio
     assert!(unique_index);
     Ok(())
 }
+#[tokio::test]
+async fn github_pat_test_uses_current_credential_without_falling_back_after_revocation() -> TestResult {
+    let fx = fixture().await?;
+    let upstream = Router::new().route("/user", axum::routing::get(|headers: HeaderMap| async move {
+        if headers.get(header::AUTHORIZATION).is_some_and(|value| value == "Bearer synthetic-reviewer") {
+            Ok(Json(json!({"id":29,"login":"fixture"})))
+        } else {
+            Err(StatusCode::UNAUTHORIZED)
+        }
+    }));
+    let (address, server) = serve_github(upstream).await?;
+    let mut storage = crate::units::agent_controller::test_support::storage_at(&fx.url);
+    storage.github_token = Some(Arc::new(crate::units::github_collaborator::GithubTokenAuth::loopback_fixture(address)?));
+    let router = crate::units::test_app(storage);
+    let path = "/web/github/pat/test?kind=reviewer";
+    assert_eq!(send(&router, Method::POST, path, None).await?, (StatusCode::NOT_FOUND, json!({"connected":false})));
+    for (token, expected) in [("synthetic-reviewer", StatusCode::OK), ("synthetic-replacement", StatusCode::BAD_GATEWAY)] {
+        let (status, _) = send(&router, Method::POST, "/web/github/pat", Some(json!({"kind":"reviewer","token":token}))).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(send(&router, Method::POST, path, None).await?, (expected, json!({"connected":expected == StatusCode::OK})));
+    }
+    assert_eq!(send(&router, Method::DELETE, "/web/github/pat?kind=reviewer", None).await?.0, StatusCode::OK);
+    assert_eq!(send(&router, Method::POST, path, None).await?, (StatusCode::NOT_FOUND, json!({"connected":false})));
+    server.abort();
+    Ok(())
+}
+
 #[tokio::test]
 async fn github_pat_routes_store_only_synthetic_secret_and_delete_one_kind() -> TestResult {
     let fx = fixture().await?;

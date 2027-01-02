@@ -5,7 +5,7 @@ use tower::ServiceExt as _;
 const SEND: &str = "/api/agents/code-agent/send-tool-approval";
 const RUN: &str = "review-after-restart";
 
-async fn suspend(router: &Router) -> TestResult<u64> {
+async fn suspend(router: &Router) -> TestResult<(u64, Value)> {
     let mut body = generate_body(Some((THREAD, RESOURCE)));
     body["requireToolApproval"] = json!(true);
     body["runId"] = json!(RUN);
@@ -31,9 +31,91 @@ async fn suspend(router: &Router) -> TestResult<u64> {
     );
     let last = frames.last().ok_or("no suspension")?;
     assert_eq!(last["payload"]["finishReason"], "suspended");
-    last["index"]
-        .as_u64()
-        .ok_or_else(|| "missing event index".into())
+    Ok((last["index"].as_u64().ok_or("missing event index")?, approval_binding(std::str::from_utf8(&bytes)?)?))
+}
+
+const FOLLOW_UP_RUN: &str = "approved-buffered-follow-up";
+pub(super) const FOLLOW_UP_MESSAGE: &str = "Include this follow-up after the approved tool result.";
+
+async fn approve_with_pending_follow_up(fx: &Fixture, router: &Router, binding: Value) -> TestResult<Value> {
+    let mut barrier = fx.pool.begin().await?;
+    sqlx::query("LOCK TABLE scarlett_messages IN ACCESS EXCLUSIVE MODE").execute(&mut *barrier).await?;
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *barrier).await?;
+    let approval = {
+        let router = router.clone();
+        tokio::spawn(async move {
+            send(&router, Method::POST, &task_decision_route("generate", true), Some(json!({
+                "runId":FOLLOW_UP_RUN,"toolCallId":"call-task","approvalBinding":binding
+            }))).await.map_err(|error| error.to_string())
+        })
+    };
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))"
+            ).bind(blocker).fetch_one(&fx.pool).await?;
+            if waiting { return Ok::<_, sqlx::Error>(()); }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await??;
+    let (status, receipt) = send(router, Method::POST, "/api/agents/code-agent/send-message", Some(json!({
+        "resourceId":RESOURCE,"threadId":THREAD,"message":FOLLOW_UP_MESSAGE
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    assert_eq!(receipt["runId"], FOLLOW_UP_RUN, "{receipt}");
+    barrier.commit().await?;
+    let (status, pending) = timeout(Duration::from_secs(5), approval).await???;
+    assert_eq!(status, StatusCode::OK, "{pending}");
+    Ok(pending)
+}
+
+fn assert_follow_up_after_tool(request: &Value) -> TestResult {
+    let input = request["input"].as_array().ok_or("missing continuation items")?;
+    let result = input.iter().position(is_result).ok_or("missing approved result")?;
+    let indices: Vec<_> = input.iter().enumerate().filter(|(_, item)| {
+        item["role"] == "user" && item["content"][0]["text"] == FOLLOW_UP_MESSAGE
+    }).map(|(index, _)| index).collect();
+    assert_eq!(indices.len(), 1, "{input:?}");
+    assert!(result < indices[0], "{input:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approved_buffered_task_keeps_delivered_follow_up_after_restart() -> TestResult {
+    let fx = fixture().await?;
+    seed_thread(&fx).await?;
+    audit_task_writes(&fx).await?;
+    let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
+    let router = routed(router_for(&fx).await?, base.clone());
+    let binding = suspend_task(&router, "generate", FOLLOW_UP_RUN, generate_body(Some((THREAD, RESOURCE)))).await?;
+    let suspended = approve_with_pending_follow_up(&fx, &router, binding).await?;
+    assert_eq!(suspended["finishReason"], "suspended", "{suspended}");
+    assert_eq!(writes(&fx).await?, 1);
+    assert!(stored_tasks(&fx).await?.is_some());
+    let checkpoint: Value = sqlx::query_scalar("SELECT snapshot FROM scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2")
+        .bind(NATIVE_AGENT_APPROVAL).bind(FOLLOW_UP_RUN).fetch_one(&fx.pool).await?;
+    assert_follow_up_after_tool(&checkpoint["wire"])?;
+    assert_eq!(checkpoint["delivered"].as_array().map(Vec::len), Some(1));
+    drop(router);
+    let router = routed(router_for(&fx).await?, base);
+    let (status, pending) = send(&router, Method::GET, "/api/agents/code-agent/suspended-runs", None).await?;
+    assert_eq!(status, StatusCode::OK, "{pending}");
+    let call = &pending["runs"][0]["toolCalls"][0];
+    assert_eq!(call["toolCallId"], "call-follow-up");
+    let (status, final_reply) = send(&router, Method::POST, &task_decision_route("generate", true), Some(json!({
+        "runId":FOLLOW_UP_RUN,"toolCallId":call["toolCallId"],"approvalBinding":call["approvalBinding"]
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{final_reply}");
+    assert_eq!(final_reply["text"], "Task persisted");
+    assert_eq!(writes(&fx).await?, 1);
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id=$1 AND role='user' AND position($2 in content)>0")
+        .bind(THREAD).bind(FOLLOW_UP_MESSAGE).fetch_one(&fx.pool).await?;
+    assert_eq!(saved, 1);
+    let requests = requests.lock().map_err(|_| "request capture poisoned")?;
+    assert_eq!(requests.len(), 3);
+    assert_follow_up_after_tool(&requests[1])?;
+    assert_follow_up_after_tool(&requests[2])?;
+    Ok(())
 }
 
 fn decode(bytes: &[u8]) -> TestResult<Vec<Value>> {
@@ -61,9 +143,9 @@ async fn scoped_approval_rejects_unknown_foreign_and_repeated_decisions() -> Tes
         audit_task_writes(&fx).await?;
         let (base, requests, _server) = mock_provider("task_write", WRITE).await?;
         let router = routed(router_for(&fx).await?, base);
-        let last = suspend(&router).await?;
+        let (last, binding) = suspend(&router).await?;
         let decision = json!({"resourceId":RESOURCE,"threadId":THREAD,
-            "toolCallId":"call-task","approved":approved});
+            "toolCallId":"call-task","approved":approved,"approvalBinding":binding});
         for field in ["resourceId", "threadId", "toolCallId"] {
             let mut foreign = decision.clone();
             foreign[field] = json!("unknown");

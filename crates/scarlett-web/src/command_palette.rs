@@ -1,8 +1,13 @@
 use dioxus::html::input_data::keyboard_types::Key;
 use dioxus::prelude::*;
+#[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
-use wasm_bindgen::{JsCast, closure::Closure};
-use web_sys::{HtmlDialogElement, KeyboardEvent};
+use wasm_bindgen::JsCast;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::closure::Closure;
+use web_sys::HtmlDialogElement;
+#[cfg(target_arch = "wasm32")]
+use web_sys::KeyboardEvent;
 
 use crate::{
     api, features,
@@ -248,12 +253,13 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     }
 }
 
-#[cfg_attr(test, allow(dead_code))]
+#[cfg(target_arch = "wasm32")]
 struct Shortcut {
     window: web_sys::Window,
     handler: Closure<dyn FnMut(KeyboardEvent)>,
 }
 
+#[cfg(target_arch = "wasm32")]
 impl Drop for Shortcut {
     fn drop(&mut self) {
         if let Err(error) = self
@@ -265,7 +271,10 @@ impl Drop for Shortcut {
     }
 }
 
-#[cfg_attr(test, allow(dead_code))]
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn use_shortcuts(_: Signal<bool>) {}
+
+#[cfg(target_arch = "wasm32")]
 pub(super) fn use_shortcuts(mut is_open: Signal<bool>) {
     use_hook(move || {
         let window = web_sys::window()?;

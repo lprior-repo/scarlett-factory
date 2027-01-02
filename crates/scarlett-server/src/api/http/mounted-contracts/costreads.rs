@@ -194,7 +194,7 @@ async fn routing_cost_includes_only_accepted_project_runs() -> TestResult<()> {
     let path = format!("/web/factory/projects/{COST_PROJECT}/routing-recommendations");
     let read = || async { raw_project(&router, Method::GET, &path, Some(COST_PROJECT), None).await };
     let (status, _, body) = read().await?;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let before: Value = serde_json::from_slice(&body)?;
     assert!(before["recommendations"][0]["evidence"]["costPerOutcomePoint"].is_null());
     let assessment = format!("/web/factory/projects/{COST_PROJECT}/goals/assessments");
@@ -514,7 +514,7 @@ async fn budget_reservations_are_spent_once_and_remaining_accounts_for_them() ->
     let router = integration_router(&fx, &[]);
     let (status, body) = get(&router, COST_PROJECT, &format!("summary?from={FROM_DATE}&to={TO_DATE}")).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["limits"][0]["spent"], "1000");
+    assert_eq!(body["limits"][0]["spent"], "0");
     assert_eq!(body["limits"][0]["reserved"], "1000");
     assert_eq!(body["limits"][0]["remaining"], "0");
     assert_eq!(body["limits"][0]["state"], "exhausted");

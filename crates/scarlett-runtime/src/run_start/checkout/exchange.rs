@@ -275,6 +275,28 @@ fn wait_limit(configured: Option<&str>) -> Result<u64, String> {
     }
 }
 
+async fn bind_verification_lease(
+    checkout: &Checkout,
+    request: &VerificationRequest,
+) -> Result<(), VerificationFailure> {
+    let lease = checkout.publication_lease.as_ref()
+        .ok_or("Automated publication requires a durable worker lease")?;
+    let generation = i64::try_from(request.generation)
+        .map_err(|_| "Invalid verification lease generation")?;
+    let bound: Option<bool> = sqlx::query_scalar(
+        "UPDATE factory_pending_starts SET verification_repository=$4, verification_base=$5
+         WHERE id=$1::uuid AND claim_generation=$2 AND lease_owner=$3
+           AND status='leased' AND lease_expires_at>clock_timestamp()
+           AND org_id=$6 AND factory_project_id=$7
+           AND (observed_parent IS NULL OR observed_parent=$5) RETURNING true"
+    ).bind(&request.task_id).bind(generation).bind(&request.worker_id)
+        .bind(&request.repository).bind(&request.base).bind(&checkout.mapping.org_id)
+        .bind(&checkout.mapping.factory_project_id).fetch_optional(&lease.pool)
+        .await.map_err(|_| "Could not bind the verification request lease")?;
+    bound.ok_or("The verification request lease is no longer active")?;
+    Ok(())
+}
+
 fn verification_request(
     checkout: &Checkout,
     tree: &str,
@@ -434,6 +456,7 @@ impl Checkout {
         };
         let (limit, seconds, root) = verification_wait(self, &requests, turn_ends)?;
         let mut request = verification_request(self, tree, branch, package, passed, seconds)?;
+        bind_verification_lease(self, &request).await?;
         if let Some(lease) = &self.publication_lease {
             if let Some(contract) = crate::pg::clause_contracts::task_contract(
                 &lease.pool, &self.mapping.org_id, &self.mapping.factory_project_id,
@@ -473,7 +496,8 @@ impl Checkout {
                     return Err(VerificationFailure::Holdout(detail));
                 }
                 Ok(Some(VerificationAnswer::Rejected { code, detail })) => {
-                    return Err(rejected_answer(code, &detail));
+                    near_miss::record_diagnostic(self, &request, code, &detail, deadline).await?;
+                    return Err(rejected_answer(code, code.safe_message()));
                 }
                 Err(_) => {
                     return Err("The independent verifier returned an unreadable answer".into());
@@ -512,6 +536,8 @@ pub struct VerifiedRepository {
     trusted_ref: String,
     #[serde(default)]
     toolchain: Option<Toolchain>,
+    #[serde(default)]
+    moon_ci: Option<PathBuf>,
     packages: Vec<VerifiedPackage>,
 }
 
@@ -533,6 +559,8 @@ pub struct VerifiedPackage {
     holdouts: Vec<HoldoutFile>,
     #[serde(default)]
     replay: Vec<HoldoutFile>,
+    #[serde(default)]
+    pub(crate) rust_gate: crate::cli::verify::gate_policy::Policy,
 }
 
 #[derive(Debug, Deserialize)]
@@ -540,6 +568,8 @@ pub struct VerifiedPackage {
 struct HoldoutFile {
     clause: String,
     file: PathBuf,
+    #[serde(default)]
+    replacements: Vec<PathBuf>,
 }
 
 /// One hidden integration test file and the requirement it checks.
@@ -548,9 +578,20 @@ pub struct Holdout {
     pub source: Vec<u8>,
 }
 
+fn read_case(clause: &str, file: &Path) -> Result<Holdout, String> {
+    let (source, metadata) = read_regular(file, MAX_HOLDOUT_BYTES)
+        .map_err(|_| format!("holdout test {clause} is unavailable"))?;
+    if metadata.permissions().mode() & 0o077 != 0 || source.is_empty() {
+        return Err(format!("holdout test {clause} must be private to the verifier account"));
+    }
+    Ok(Holdout { clause: clause.to_owned(), source })
+}
+
 impl VerifiedPackage {
     pub fn holdout_files(&self) -> impl Iterator<Item = &Path> {
-        self.holdouts.iter().chain(&self.replay).map(|holdout| holdout.file.as_path())
+        self.holdouts.iter().chain(&self.replay).flat_map(|case| {
+            std::iter::once(case.file.as_path()).chain(case.replacements.iter().map(PathBuf::as_path))
+        })
     }
 
     /// Only the verifier may call this: the server must not hold the contents.
@@ -558,27 +599,36 @@ impl VerifiedPackage {
         self.holdouts
             .iter()
             .chain(&self.replay)
-            .map(|HoldoutFile { clause, file }| {
-                let (source, metadata) = read_regular(file, MAX_HOLDOUT_BYTES)
-                    .map_err(|error| format!("holdout test {clause} is unavailable: {error}"))?;
-                if metadata.permissions().mode() & 0o077 != 0 {
-                    return Err(format!(
-                        "holdout test {clause} must be private to the verifier account"
-                    ));
-                }
-                Ok(Holdout {
-                    clause: clause.clone(),
-                    source,
-                })
-            })
+            .map(|case| read_case(&case.clause, &case.file))
             .collect()
+    }
+
+    pub(crate) fn rotated_cases(&self, promoted: &[Holdout]) -> Result<Vec<Holdout>, String> {
+        let mut cases = Vec::new();
+        for case in self.holdouts.iter().chain(&self.replay) {
+            let mut selected = None;
+            for file in std::iter::once(&case.file).chain(&case.replacements) {
+                let item = read_case(&case.clause, file)?;
+                if !promoted.iter().any(|old| old.source == item.source) {
+                    selected = Some(item);
+                    break;
+                }
+            }
+            cases.push(selected.ok_or_else(|| format!("a new private case is required for clause {}", case.clause))?);
+        }
+        Ok(cases)
+    }
+
+    pub(crate) fn can_promote(&self, clause: &str) -> bool {
+        self.holdouts.iter().any(|case| case.clause == clause)
     }
 
     fn validate_holdouts(&self) -> Result<(), String> {
         let mut clauses = BTreeSet::new();
         let valid = self.holdouts.len().saturating_add(self.replay.len()) <= MAX_HOLDOUTS
-            && self.holdouts.iter().chain(&self.replay).all(|HoldoutFile { clause, file }| {
-                near_miss::valid_clause(clause) && file.is_absolute() && clauses.insert(clause)
+            && self.holdouts.iter().chain(&self.replay).all(|case| {
+                near_miss::valid_clause(&case.clause) && case.file.is_absolute() && clauses.insert(&case.clause)
+                    && case.replacements.len() <= 8 && case.replacements.iter().all(|file| file.is_absolute())
             });
         valid.then_some(()).ok_or_else(|| {
             format!(
@@ -629,6 +679,9 @@ impl VerifierPolicy {
             {
                 return Err("verifier trusted_ref must be a refs/heads/ branch outside the scarlett/ candidate namespace".into());
             }
+            if repository.moon_ci.as_ref().is_some_and(|executable| !executable.is_absolute()) {
+                return Err("verifier moon_ci executable must be an absolute path".into());
+            }
             if repository.packages.is_empty()
                 || !repository
                     .packages
@@ -649,6 +702,7 @@ impl VerifierPolicy {
             }
             for package in &repository.packages {
                 package.validate_holdouts()?;
+                package.rust_gate.validate()?;
                 if let Some(editable) = &package.editable {
                     candidate::validate_patterns(editable).map_err(|error| {
                         format!("verifier policy, package {:?}: {error}", package.name)
@@ -672,12 +726,20 @@ impl VerifierPolicy {
 }
 
 impl VerifiedRepository {
+    pub(crate) fn project_scope(&self) -> (&str, &str) {
+        (&self.org_id, &self.factory_project_id)
+    }
+
     pub fn mirror_path(&self) -> &Path {
         &self.mirror_path
     }
 
     pub fn toolchain(&self) -> Option<&Toolchain> {
         self.toolchain.as_ref()
+    }
+
+    pub(crate) fn moon_ci(&self) -> Option<&Path> {
+        self.moon_ci.as_deref()
     }
 
     pub fn trusted_ref(&self) -> &str {
@@ -719,6 +781,27 @@ mod tests {
     use super::*;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn a_promoted_case_cannot_be_reused_as_private_evidence() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let original = dir.path().join("original.rs");
+        let next = dir.path().join("next.rs");
+        for (file, source) in [(&original,"old"), (&next,"new")] {
+            fs::write(file,source)?;
+            fs::set_permissions(file,fs::Permissions::from_mode(0o600))?;
+        }
+        let package: VerifiedPackage = serde_json::from_value(serde_json::json!({
+            "name":"fixture","required_tests":["public"],
+            "holdouts":[{"clause":"round-trip","file":original,"replacements":[next]}]
+        }))?;
+        let mut promoted = package.read_holdouts()?;
+        let rotated = package.rotated_cases(&promoted)?;
+        assert_eq!(rotated.first().map(|item| item.source.as_slice()),Some(b"new".as_slice()));
+        promoted.extend(rotated);
+        assert!(package.rotated_cases(&promoted).is_err());
+        Ok(())
+    }
 
     fn request() -> VerificationRequest {
         VerificationRequest {

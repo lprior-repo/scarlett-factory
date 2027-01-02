@@ -2132,12 +2132,14 @@ mod tests {
                     {"principal": "audience:$orgId:public", "role": "none"}
                 ]
             },
-            "audience:$orgId:public": {}
+            "audience:$orgId:public": {},
+            "org:$orgId": {}
         }));
         assert_eq!(role(&compiled, &["org:acme"], "team:acme:eng", None), Some(KnowledgeRole::Viewer));
         assert_eq!(role(&compiled, &["team:acme:eng"], "team:acme:eng", None), Some(KnowledgeRole::Editor));
+        assert_eq!(role(&compiled, &["audience:acme:public"], "team:acme:eng", None), None);
         assert_eq!(
-            role(&compiled, &["audience:acme:public"], "team:acme:eng", None),
+            role(&compiled, &["org:acme", "audience:acme:public"], "team:acme:eng", None),
             None
         );
         let denials = compiled.denials_on(&held(&["audience:acme:public"]), "team:acme:eng", ParentAddress::Unknown);
@@ -2357,7 +2359,11 @@ mod tests {
         );
         assert!(parse_page_ref("#key").is_none());
         assert!(parse_page_ref("org:acme#").is_none());
-        assert!(parse_page_ref("org:acme#a/b#c").is_some());
+        assert!(parse_page_ref("org:acme#a/b#c").is_none());
+        assert_eq!(
+            parse_page_ref("org:acme#a/b~23c"),
+            Some(("org:acme".to_owned(), held(&["a", "b~23c"])))
+        );
         assert!(parse_page_ref("org:acme#a b").is_some());
         assert!(parse_page_ref("org:acme#a/b%2Fc").is_none());
         assert_eq!(

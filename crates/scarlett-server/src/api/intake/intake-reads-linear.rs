@@ -24,7 +24,7 @@ pub(super) async fn status(storage: &ProjectReads, request: Request) -> Response
         );
     }
     let token = match if storage.integrations.contains(&"linear") {
-        token(storage).await
+        token(storage, "local").await
     } else {
         Ok(None)
     } {
@@ -91,8 +91,9 @@ pub(super) async fn status(storage: &ProjectReads, request: Request) -> Response
 
 pub(super) async fn list_sources(
     storage: &ProjectReads,
+    org: &str,
 ) -> Result<Vec<serde_json::Map<String, Value>>, String> {
-    let Some(token) = token(storage).await? else {
+    let Some(token) = token(storage, org).await? else {
         return Ok(Vec::new());
     };
     tokio::task::spawn_blocking(move || {
@@ -119,13 +120,14 @@ pub(super) async fn list_sources(
 
 pub(super) async fn list_items(
     storage: &ProjectReads,
+    org: &str,
     source_ids: Vec<String>,
     cursor: Option<String>,
 ) -> Result<Value, String> {
     if source_ids.is_empty() {
         return Ok(json!({"items":[],"nextCursor":null}));
     }
-    let Some(token) = token(storage).await? else {
+    let Some(token) = token(storage, org).await? else {
         return Ok(json!({"items":[],"nextCursor":null}));
     };
     tokio::task::spawn_blocking(move || {
@@ -157,16 +159,17 @@ pub(super) async fn list_items(
     .map_err(|error| format!("Linear item read failed: {error}"))?
 }
 
-async fn token(storage: &ProjectReads) -> Result<Option<String>, String> {
-    if let Some(token) = ["LINEAR_API_KEY", "LINEAR_ACCESS_TOKEN"]
+async fn token(storage: &ProjectReads, org: &str) -> Result<Option<String>, String> {
+    if org == "local" && let Some(token) = ["LINEAR_API_KEY", "LINEAR_ACCESS_TOKEN"]
         .into_iter()
         .find_map(|name| crate::launch_environment::var(name).filter(|value| !value.is_empty()))
     {
         return Ok(Some(token));
     }
     let stored = sqlx::query_scalar::<_, sqlx::types::Json<Value>>(
-        "SELECT data FROM integration_connections WHERE integration_id='linear' AND org_id='local' ORDER BY updated_at DESC LIMIT 1",
+        "SELECT data FROM integration_connections WHERE integration_id='linear' AND org_id=$1 ORDER BY updated_at DESC LIMIT 1",
     )
+    .bind(org)
     .fetch_optional(&storage.pool)
     .await
     .map_err(|error| error.to_string())?;
@@ -238,9 +241,10 @@ async fn token(storage: &ProjectReads) -> Result<Option<String>, String> {
         .encrypt(&updated.to_value())
         .map_err(|_| "could not encrypt Linear connection".to_owned())?;
     sqlx::query(
-        "UPDATE integration_connections SET data=$1, updated_at=now() WHERE id=(SELECT id FROM integration_connections WHERE integration_id='linear' AND org_id='local' ORDER BY updated_at DESC LIMIT 1)",
+        "UPDATE integration_connections SET data=$1, updated_at=now() WHERE id=(SELECT id FROM integration_connections WHERE integration_id='linear' AND org_id=$2 ORDER BY updated_at DESC LIMIT 1)",
     )
     .bind(sqlx::types::Json(Value::String(encrypted)))
+    .bind(org)
     .execute(&storage.pool)
     .await
     .map_err(|error| error.to_string())?;

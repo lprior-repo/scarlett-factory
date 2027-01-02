@@ -33,6 +33,10 @@ struct Artifact {
     sha256: String,
 }
 fn parse_args() -> Result<Args, String> {
+    parse_cli(env::args_os().skip(1))
+}
+
+fn parse_cli(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Args, String> {
     let mut mode = None;
     let mut rollback = None;
     let mut baseline_dispatch = None;
@@ -43,7 +47,6 @@ fn parse_args() -> Result<Args, String> {
     let mut shadow_kernel = None;
     let mut trial_org = None;
     let mut trial_id = None;
-    let mut args = env::args_os().skip(1);
     while let Some(option) = args.next() {
         let option = option
             .into_string()
@@ -827,7 +830,9 @@ async fn compare_cohorts(args: &Args) -> Result<Value, String> {
     let Some(speedup) = report.measured_speedup else {
         return Err("matched quality and complete measured cost are required".to_owned());
     };
-    if speedup < 1.0 || report.candidate.integrations_per_hour < report.baseline.integrations_per_hour {
+    if speedup < 1.0 || report.productivity_ratio.is_none_or(|ratio| ratio < 1.0)
+        || report.candidate.integrations_per_hour < report.baseline.integrations_per_hour
+    {
         return Err("cohort productivity or integration throughput regressed".to_owned());
     }
     Ok(json!({"trial_org": org, "trial_id": trial, "measured_speedup": speedup,
@@ -836,6 +841,13 @@ async fn compare_cohorts(args: &Args) -> Result<Value, String> {
 #[cfg(test)]
 mod shadow_scheduler_gate_tests {
     use super::*;
+    #[test]
+    fn promotion_rejects_caller_supplied_cohort_reports() {
+        let result = parse_cli(["--mode", "offline", "--baseline-cohort", "forged.json"]
+            .into_iter().map(std::ffi::OsString::from));
+        assert_eq!(result.err().as_deref(), Some("unknown option \"--baseline-cohort\""));
+    }
+
     #[test]
     fn dispatch_correctness_requires_shadow_comparison_evidence() {
         let report = json!({

@@ -66,15 +66,28 @@ async fn create_snapshot(
     ))
     .execute(&mut **tx)
     .await?;
-    sqlx::query(&format!(
-        "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"resourceId\" TEXT, \
-         ADD COLUMN IF NOT EXISTS \"createdAtZ\" TIMESTAMPTZ, \
-         ADD COLUMN IF NOT EXISTS \"updatedAtZ\" TIMESTAMPTZ, \
-         ADD COLUMN IF NOT EXISTS project_id TEXT, \
-         ALTER COLUMN \"createdAtZ\" SET DEFAULT NOW(), ALTER COLUMN \"updatedAtZ\" SET DEFAULT NOW()",
-    ))
+    let complete: bool = sqlx::query_scalar(
+        "SELECT count(*) = 4 FROM pg_attribute a
+         LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+         WHERE a.attrelid = to_regclass($1) AND NOT a.attisdropped
+           AND (a.attname IN ('resourceId', 'project_id')
+                OR (a.attname IN ('createdAtZ', 'updatedAtZ')
+                    AND pg_get_expr(d.adbin, d.adrelid) = 'now()'))",
+    )
+    .bind(table)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !complete {
+        sqlx::query(&format!(
+            "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"resourceId\" TEXT, \
+             ADD COLUMN IF NOT EXISTS \"createdAtZ\" TIMESTAMPTZ, \
+             ADD COLUMN IF NOT EXISTS \"updatedAtZ\" TIMESTAMPTZ, \
+             ADD COLUMN IF NOT EXISTS project_id TEXT, \
+             ALTER COLUMN \"createdAtZ\" SET DEFAULT NOW(), ALTER COLUMN \"updatedAtZ\" SET DEFAULT NOW()",
+        ))
         .execute(&mut **tx)
         .await?;
+    }
     let constraint = "public_scarlett_workflow_snapshot_workflow_name_run_id_key";
     sqlx::query(&format!(
         "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{constraint}' AND connamespace = (SELECT oid FROM pg_namespace WHERE nspname = '{schema}')) AND NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = '{constraint}' AND schemaname = '{schema}') THEN ALTER TABLE {table} ADD CONSTRAINT {constraint} UNIQUE (workflow_name, run_id); END IF; IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON i.indexrelid = c.oid JOIN pg_namespace n ON c.relnamespace = n.oid WHERE c.relname = '{constraint}' AND n.nspname = '{schema}' AND NOT i.indisreplident) THEN ALTER TABLE {table} REPLICA IDENTITY USING INDEX {constraint}; END IF; END $$"
@@ -90,15 +103,24 @@ async fn create_runs(tx: &mut Transaction<'_, Postgres>, table: &str) -> Result<
     ))
     .execute(&mut **tx)
     .await?;
-    sqlx::query(&format!(
-        "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"stateSeq\" INTEGER NOT NULL DEFAULT 0, \
-         ADD COLUMN IF NOT EXISTS \"statePatchCount\" INTEGER NOT NULL DEFAULT 0, \
-         ADD COLUMN IF NOT EXISTS \"statePatchBytes\" INTEGER NOT NULL DEFAULT 0, \
-         ADD COLUMN IF NOT EXISTS \"stateBytes\" INTEGER, \
-         ADD COLUMN IF NOT EXISTS project_id TEXT"
-    ))
-    .execute(&mut **tx)
+    let complete: bool = sqlx::query_scalar(
+        "SELECT count(*) = 5 FROM pg_attribute WHERE attrelid = to_regclass($1) AND NOT attisdropped
+          AND attname IN ('stateSeq', 'statePatchCount', 'statePatchBytes', 'stateBytes', 'project_id')",
+    )
+    .bind(table)
+    .fetch_one(&mut **tx)
     .await?;
+    if !complete {
+        sqlx::query(&format!(
+            "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"stateSeq\" INTEGER NOT NULL DEFAULT 0, \
+             ADD COLUMN IF NOT EXISTS \"statePatchCount\" INTEGER NOT NULL DEFAULT 0, \
+             ADD COLUMN IF NOT EXISTS \"statePatchBytes\" INTEGER NOT NULL DEFAULT 0, \
+             ADD COLUMN IF NOT EXISTS \"stateBytes\" INTEGER, \
+             ADD COLUMN IF NOT EXISTS project_id TEXT"
+        ))
+        .execute(&mut **tx)
+        .await?;
+    }
     Ok(())
 }
 
@@ -111,11 +133,20 @@ async fn create_entries(
     ))
     .execute(&mut **tx)
     .await?;
-    sqlx::query(&format!(
-        "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS first_seq INTEGER"
-    ))
-    .execute(&mut **tx)
+    let complete: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1)
+                        AND attname = 'first_seq' AND NOT attisdropped)",
+    )
+    .bind(table)
+    .fetch_one(&mut **tx)
     .await?;
+    if !complete {
+        sqlx::query(&format!(
+            "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS first_seq INTEGER"
+        ))
+        .execute(&mut **tx)
+        .await?;
+    }
     Ok(())
 }
 
@@ -241,12 +272,21 @@ async fn create_default_indexes(
             "workflow_name, run_id, kind, step_id, seq",
         ),
     ];
+    let existing: Vec<String> = sqlx::query_scalar(
+        "SELECT indexname::text FROM pg_indexes WHERE schemaname = $1
+          AND tablename IN ('scarlett_workflow_runs', 'scarlett_workflow_snapshot', 'scarlett_workflow_run_entries')",
+    )
+    .bind(schema)
+    .fetch_all(&mut **tx)
+    .await?;
     for (name, table, columns) in defs {
-        sqlx::query(&format!(
-            "CREATE INDEX IF NOT EXISTS \"{name}\" ON {table} ({columns})"
-        ))
-        .execute(&mut **tx)
-        .await?;
+        if !existing.iter().any(|index| index == name) {
+            sqlx::query(&format!(
+                "CREATE INDEX IF NOT EXISTS \"{name}\" ON {table} ({columns})"
+            ))
+            .execute(&mut **tx)
+            .await?;
+        }
     }
     ensure_state_base_index(tx, schema, entries).await?;
     let snapshot_jsonb: bool = sqlx::query_scalar(
@@ -256,12 +296,14 @@ async fn create_default_indexes(
     .bind(SNAPSHOT)
     .fetch_one(&mut **tx)
     .await?;
-    if snapshot_jsonb {
+    if snapshot_jsonb && !existing.iter().any(|index| index == "scarlett_workflow_snapshot_name_status_createdat_idx") {
         sqlx::query(&format!(
             "CREATE INDEX IF NOT EXISTS scarlett_workflow_snapshot_name_status_createdat_idx ON {snapshot} (workflow_name, (snapshot ->> 'status'), \"createdAt\" DESC)"
         ))
         .execute(&mut **tx)
         .await?;
+    }
+    if snapshot_jsonb && !existing.iter().any(|index| index == "scarlett_workflow_snapshot_threadid_idx") {
         sqlx::query(&format!(
             "CREATE INDEX IF NOT EXISTS scarlett_workflow_snapshot_threadid_idx ON {snapshot} ((COALESCE(jsonb_path_query_first(snapshot, '$.context.* ? (@.status == \"suspended\").suspendPayload.__streamState.messageList.memoryInfo.threadId') #>> '{{}}', snapshot #>> '{{context,input,messageListState,memoryInfo,threadId}}')))"
         ))

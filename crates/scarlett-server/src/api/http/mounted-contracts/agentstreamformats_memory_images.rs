@@ -77,24 +77,25 @@ async fn memory_stream_preserves_image_and_returns_scope_then_recalls_image() ->
     body["memory"] = json!({"thread":THREAD,"resource":RESOURCE});
     let url = "http://example.invalid/image.png?name=a%26b#view";
     body["messages"] = json!([{"role":"user","content":[
-        {"type":"file","data":uri}, {"type":"image","url":url}
+        {"type":"text","text":"Compare these images"}, {"type":"file","data":uri}, {"type":"image","url":url}
     ]}]);
     let path = "/api/agents/code-agent/stream";
     let (status, _, bytes) = raw(&router, Method::POST, path, Some(body.clone())).await?;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
     let events = frames(&bytes)?;
     let finish = events.iter().find(|event| event["type"] == "finish").ok_or("missing finish event")?;
     assert_eq!(finish["payload"]["response"]["threadId"], THREAD);
     assert_eq!(finish["payload"]["response"]["resourceId"], RESOURCE);
-    assert_eq!(finish["payload"]["messages"]["user"][0]["content"][0]["data"], uri);
+    assert!(finish["payload"]["messages"]["user"][0]["content"].as_array().is_some_and(|parts| parts.iter().any(|part| part["data"] == uri)));
     let (status, memory) = send(&router, Method::GET, &format!("/api/memory/threads/{THREAD}/messages?resourceId={RESOURCE}"), None).await?;
     assert_eq!(status, StatusCode::OK, "{memory}");
     assert!(memory["messages"].as_array().is_some_and(|messages| {
         messages.iter().any(|message| {
-            message["role"] == "user" && message["content"]["parts"][0]["data"] == uri
+            message["role"] == "user" && message["content"]["parts"].as_array().is_some_and(|parts| parts.iter().any(|part| part["data"] == uri))
         })
     }), "{memory}");
     body["messages"] = json!("Describe the earlier image");
+    body["runId"] = json!("recall-image-memory");
     body["memory"]["readOnly"] = json!(true);
     let (status, _, bytes) = raw(&router, Method::POST, path, Some(body)).await?;
     server.abort();

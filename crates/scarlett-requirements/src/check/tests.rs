@@ -1,4 +1,4 @@
-use super::{CheckInput, Checkout, Violation, check, check_checkouts, check_run};
+use super::{CheckInput, Violation, check, check_run};
 use crate::error::RequirementError;
 use crate::exclusions::Exclusions;
 use crate::extract::{Extracted, Extraction, SourceSet};
@@ -65,7 +65,7 @@ fn run(
         manifest: &manifest(count),
         live: &Extraction {
             rows: live,
-            witnesses: Vec::new(),
+            ..Extraction::default()
         },
         design_sha256: "sum",
         inventory: &inventory(),
@@ -162,7 +162,7 @@ fn proposed_exclusion_fails_but_approved_with_reason_passes() {
 }
 
 #[test]
-fn removed_upstream_row_fails() {
+fn removed_source_row_fails() {
     let rows = [
         row("GET /", Status::ApprovedExclusion, &[], "U-3"),
         row("GET /gone", Status::ApprovedExclusion, &[], "U-3"),
@@ -171,14 +171,14 @@ fn removed_upstream_row_fails() {
         run(&rows, 2, live(&["GET /"]), None),
         vec![
             "count-mismatch run-api-api",
-            "removed-upstream run-api-api:GET /gone",
+            "removed-source run-api-api:GET /gone",
             "unapproved-exclusion run-api-api:GET /gone"
         ]
     );
 }
 
 #[test]
-fn upstream_row_absent_from_ledger_fails() {
+fn declared_row_absent_from_ledger_fails() {
     let rows = [row("GET /", Status::ApprovedExclusion, &[], "U-3")];
     assert_eq!(
         run(&rows, 1, live(&["GET /", "GET /new"]), None),
@@ -256,33 +256,4 @@ fn results_from_another_commit_or_a_dirty_tree_fail() -> Result<(), RequirementE
     assert_eq!(kinds("later", true), vec!["stale-results"]);
     assert_eq!(kinds("head", false), vec!["dirty-checkout"]);
     Ok(())
-}
-
-#[test]
-fn source_checkout_at_another_commit_fails() {
-    let checkouts = [
-        Checkout {
-            name: "run_api",
-            head: "bbb".into(),
-            clean: false,
-            pin: "bbb",
-        },
-        Checkout {
-            name: "agent_api",
-            head: "ccc".into(),
-            clean: true,
-            pin: "aaa",
-        },
-    ];
-    let kinds: Vec<String> = check_checkouts(&checkouts)
-        .into_iter()
-        .map(|v| format!("{} {} {}", v.kind, v.id, v.detail))
-        .collect();
-    assert_eq!(
-        kinds,
-        vec![
-            "dirty-checkout run_api checkout has uncommitted files",
-            "source-pin agent_api checkout is at ccc, manifest pins aaa"
-        ]
-    );
 }

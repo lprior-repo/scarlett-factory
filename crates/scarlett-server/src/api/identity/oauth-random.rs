@@ -65,40 +65,47 @@ fn lab_stream() -> Option<&'static Mutex<LabStream>> {
     LAB.as_ref()
 }
 
-fn fill(out: &mut [u8]) {
-    match lab_stream() {
-        Some(stream) => stream
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .fill(out),
-        None => SystemRandom::new()
-            .fill(out)
-            .expect("the OS random source is available"),
+#[derive(Debug, thiserror::Error)]
+pub(super) enum RandomError {
+    #[error("the OS random source is unavailable")]
+    System,
+    #[error("the configured lab random stream is poisoned")]
+    Lab,
+}
+
+impl RandomError {
+    pub(super) fn response(self, headers: &axum::http::HeaderMap) -> axum::response::Response {
+        tracing::error!(error = %self, "OAuth random source failed");
+        super::native_json(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            serde_json::json!({"error":"OAuth random source unavailable"}),
+            headers,
+        )
     }
 }
 
-pub(super) fn pkce() -> (String, String) {
-    let mut bytes = [0_u8; 32];
-    fill(&mut bytes);
-    let verifier = URL_SAFE_NO_PAD.encode(bytes);
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    (verifier, challenge)
+fn fill(out: &mut [u8]) -> Result<(), RandomError> {
+    if let Some(stream) = lab_stream() {
+        stream.lock().map_err(|_| RandomError::Lab)?.fill(out);
+        return Ok(());
+    }
+    SystemRandom::new().fill(out).map_err(|_| RandomError::System)
 }
 
-pub(super) fn random_uuid() -> String {
+pub(super) fn pkce() -> Result<(String, String), RandomError> {
+    let mut bytes = [0_u8; 32];
+    fill(&mut bytes)?;
+    let verifier = URL_SAFE_NO_PAD.encode(bytes);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    Ok((verifier, challenge))
+}
+
+pub(super) fn random_uuid() -> Result<String, RandomError> {
     let mut bytes = [0_u8; 16];
-    fill(&mut bytes);
+    fill(&mut bytes)?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    )
+    Ok(uuid::Uuid::from_bytes(bytes).to_string())
 }
 
 #[cfg(test)]
@@ -123,7 +130,7 @@ mod tests {
 
     #[test]
     fn uuid_has_version_four_and_variant_bits() {
-        let uuid = random_uuid();
+        let uuid = random_uuid().expect("UUID random source");
         assert_eq!(uuid.len(), 36);
         assert_eq!(&uuid[14..15], "4");
         assert!(matches!(&uuid[19..20], "8" | "9" | "a" | "b"));
@@ -131,7 +138,7 @@ mod tests {
 
     #[test]
     fn pkce_challenge_is_s256_of_verifier() {
-        let (verifier, challenge) = pkce();
+        let (verifier, challenge) = pkce().expect("PKCE random source");
         assert_eq!(verifier.len(), 43);
         assert_eq!(
             challenge,

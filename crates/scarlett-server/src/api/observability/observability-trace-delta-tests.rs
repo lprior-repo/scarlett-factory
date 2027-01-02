@@ -90,7 +90,7 @@ pub(in crate::units) async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     .await?;
     crate::units::observability_store::install(&pool).await?;
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ('11111111-1111-1111-1111-111111111111'::uuid, 'org', 'test', '11111111-1111-1111-1111-111111111111') ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ('11111111-1111-1111-1111-111111111111'::uuid, 'local', 'local', '11111111-1111-1111-1111-111111111111') ON CONFLICT (id) DO NOTHING",
     )
     .execute(&pool)
     .await?;

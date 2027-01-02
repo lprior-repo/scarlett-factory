@@ -5,7 +5,7 @@ use scarlett_runtime::pg::{
 };
 
 #[tokio::test]
-async fn loop_limit_survives_takeover_and_uses_latest_output() {
+async fn loop_limit_survives_takeover_and_uses_latest_output() -> anyhow::Result<()> {
     for (kind, keep_going) in [("dowhile", true), ("dountil", false)] {
         for terminate in [false, true] {
             let id = "bounded-loop";
@@ -18,11 +18,11 @@ async fn loop_limit_survives_takeover_and_uses_latest_output() {
                  "step":{"id":"decision","type":"mapping","mapConfig":map}},
                 {"id":"finish","type":"sleep","duration":0}
             ]));
-            let (_db, storage, workflow) = native_tests::fixture(id, definition, run).await;
-            let digest = engine::fingerprint(&workflow).expect("fingerprint");
+            let (_db, storage, workflow) = native_tests::try_fixture(id, definition, run).await?;
+            let digest = engine::fingerprint(&workflow).map_err(anyhow::Error::msg)?;
             let key = journal::RunKey { workflow: id, run, digest: &digest };
             let owner = claim_run_ownership(&storage.pool, run, "first-owner", 60000, false, None)
-                .await.expect("claim").record.expect("owner");
+                .await?.record.ok_or_else(|| anyhow::anyhow!("owner"))?;
             let fence = RunWriteFence { run_id: run, owner_id: &owner.owner_id, generation: owner.generation };
             let input = json!({"flag":!keep_going});
             let first = json!({"flag":keep_going});
@@ -30,15 +30,15 @@ async fn loop_limit_survives_takeover_and_uses_latest_output() {
             header["scarlettEngine"] = json!("scarlett-v1");
             header["scarlettDigest"] = json!(&digest);
             sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running',header=$3 WHERE workflow_name=$1 AND run_id=$2 AND project_id=$4")
-                .bind(id).bind(run).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await.expect("running");
-            journal::append(&storage.pool, key, fence, 1, &native::admitted(&workflow, &input, &json!({"inputData":input}))).await.expect("admission");
-            journal::append(&storage.pool, key, fence, 2, &json!({"type":"started","index":0,"startedAtMs":1})).await.expect("start");
-            journal::append(&storage.pool, key, fence, 3, &json!({"type":"progress","index":0,"instancePath":"0/0","id":"decision","key":"decision@0/0","startedAtMs":1,"step":{"status":"success","input":input,"output":first,"startedAt":1,"endedAt":2,"instancePath":"0/0"}})).await.expect("first iteration");
-            release_run_ownership(&storage.pool, run, owner.generation, &owner.owner_id).await.expect("release");
-            recovery::recover_one(&storage, id, run).await.expect("takeover");
-            let detail = read_v2_workflow_run_detail(&storage.pool, id, run).await.expect("read").expect("run");
-            let records = journal::read(&storage.pool, key).await.expect("journal");
-            let replay = scarlett_runtime::workflow::replay::inspect(&records).expect("replay");
+                .bind(id).bind(run).bind(header).bind(native_tests::PROJECT).execute(&storage.pool).await?;
+            journal::append(&storage.pool, key, fence, 1, &native::admitted(&workflow, &input, &json!({"inputData":input}))).await?;
+            journal::append(&storage.pool, key, fence, 2, &json!({"type":"started","index":0,"startedAtMs":1})).await?;
+            journal::append(&storage.pool, key, fence, 3, &json!({"type":"progress","index":0,"instancePath":"0/0","id":"decision","key":"decision@0/0","startedAtMs":1,"step":{"status":"success","input":input,"output":first,"startedAt":1,"endedAt":2,"instancePath":"0/0"}})).await?;
+            release_run_ownership(&storage.pool, run, owner.generation, &owner.owner_id).await?;
+            recovery::recover_one(&storage, id, run).await.map_err(anyhow::Error::msg)?;
+            let detail = read_v2_workflow_run_detail(&storage.pool, id, run).await?.ok_or_else(|| anyhow::anyhow!("run"))?;
+            let records = journal::read(&storage.pool, key).await?;
+            let replay = scarlett_runtime::workflow::replay::inspect(&records).map_err(anyhow::Error::msg)?;
             assert_eq!(records.iter().filter(|event| event["id"] == "decision" && event.get("step").is_some()).count(), 2);
             assert_eq!(detail.snapshot["steps"]["decision@0/1"]["input"], first);
             assert_eq!(detail.snapshot["steps"]["decision@0/1"]["output"], json!({"flag":next}));
@@ -55,4 +55,5 @@ async fn loop_limit_survives_takeover_and_uses_latest_output() {
             }
         }
     }
+    Ok(())
 }

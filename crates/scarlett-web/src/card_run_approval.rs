@@ -143,14 +143,18 @@ pub(super) fn CardRunApproval(
         api::encode(&session_id)
     );
     let event_thread = thread_id.clone();
-    feed::use_events(&stream_path, move |events| {
-        events.listen("open", move |_| state.set(ApprovalState::default()))?;
-        events.listen("message", move |event| {
-            if let Some(frame) = feed::decode::<Frame>(event) {
+    let failure = feed::use_project_events(stream_path, project_id.clone(), move |event| match event {
+        feed::StreamEvent::Open => state.set(ApprovalState::default()),
+        feed::StreamEvent::Frame("message", data) => {
+            if let Ok(frame) = serde_json::from_str::<Frame>(data) {
                 state.write().apply(frame, &event_thread);
             }
-        })
+        }
+        feed::StreamEvent::Frame(_, _) => {}
     });
+    if let Some(message) = failure() {
+        return rsx! { crate::shell::ErrorNotice { message } };
+    }
 
     let Some(pending) = state.read().pending.clone() else {
         return rsx! {};

@@ -1,19 +1,20 @@
 use super::*;
 
 #[tokio::test]
-async fn workflow_reads_return_the_saved_definition_and_its_runs_with_project_isolation() {
-    let pool = db_pool().await;
+async fn workflow_reads_return_the_saved_definition_and_its_runs_with_project_isolation() -> TestResult {
+    let (_db, pool) = db_pool().await?;
     let (app, scope) = isolated_app(pool.clone());
+    seed_environment(&pool, &scope, "default", "workflow-read-test").await;
     let stored = create_version_in(&pool, &scope).await;
     let (status, _, bytes) = send(
         app.clone(),
         "POST",
         "/api/v1/runs",
-        Some(serde_json::to_value(run_intent(stored.id, None)).unwrap()),
+        Some(serde_json::to_value(run_intent(stored.id, None))?),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let created: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{}", String::from_utf8_lossy(&bytes));
+    let created: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(created["workflow"]["slug"], "example");
     let (status, _, bytes) = send(app.clone(), "GET", "/api/v1/workflows", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -60,4 +61,5 @@ async fn workflow_reads_return_the_saved_definition_and_its_runs_with_project_is
         let (status, _, _) = send(foreign.clone(), "GET", path, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
+    Ok(())
 }

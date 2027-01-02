@@ -3,6 +3,8 @@ use chrono::{DateTime, Days, NaiveTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod anti_patterns;
+pub mod cadence;
 pub mod merge_flow;
 pub mod reviews;
 
@@ -114,6 +116,22 @@ pub struct DailyGoal {
     pub id: String,
     pub title: String,
     pub key_results: Vec<DailyKeyResult>,
+    pub flow: GoalFlow,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalFlow {
+    pub merged: Measure,
+    pub features: Measure,
+    pub defects: Measure,
+    pub risks: Measure,
+    pub debt: Measure,
+    pub improvements: Measure,
+    pub median_ms: Measure,
+    #[serde(default)]
+    pub consistently_fast: bool,
+    pub spend_usd: Measure,
+    pub completed_runs: Measure,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,9 +139,13 @@ pub struct DailyKeyResult {
     pub id: String,
     #[serde(default)]
     pub project_wide: bool,
-    pub target_percent: f64,
+    pub target_percent: Option<f64>,
     pub current_percent: Option<f64>,
     pub previous_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment: Option<crate::goals::Assessment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_assessment: Option<crate::goals::Assessment>,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Station {
@@ -161,11 +183,15 @@ pub struct DailyReport {
     pub later: Option<NaiveDate>,
     pub goals: Vec<DailyGoal>,
     #[serde(default)]
+    pub decisions: DailyDecisions,
+    #[serde(default)]
     pub planning_budgets: Vec<DailyPlanningBudget>,
     #[serde(default)]
     pub work_mixes: Vec<DailyWorkMix>,
     #[serde(default)]
     pub lane_defect_alerts: Vec<LaneDefectAlert>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_vs_actual: Option<DailyPlan>,
     #[serde(default)]
     pub weekly_near_misses: Vec<NearMissReview>,
     #[serde(default)]
@@ -183,7 +209,16 @@ pub struct DailyReport {
     pub failures: Vec<Failure>,
     #[serde(default)]
     pub station_failures: Vec<StationFailure>,
+    #[serde(default)]
+    pub quality: crate::controller_action::QualityReport,
     pub boards: Vec<DailyBoard>,
+    #[serde(default)]
+    pub merge_flow: merge_flow::MergeFlow,
+    pub flow_quality: FlowQuality,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_health: Option<MainHealth>,
+    #[serde(default)]
+    pub budget_signals: Vec<BudgetSignal>,
     #[serde(default)]
     pub weeks: Vec<Week>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,9 +226,15 @@ pub struct DailyReport {
     #[serde(default)]
     pub weekly_feedback: Vec<reviews::WeeklyFeedback>,
     #[serde(default)]
+    pub weekly_goal_comparison: Vec<DailyGoal>,
+    #[serde(default)]
+    pub quarterly_goal_comparison: Vec<DailyGoal>,
+    #[serde(default)]
     pub weekly_improvements: Vec<reviews::WeeklyImprovement>,
     #[serde(default)]
     pub weekly_bet_scorecards: Vec<reviews::GoalBetScorecard>,
+    #[serde(default)]
+    pub bets: BetActivity,
     #[serde(default)]
     pub weekly_routing: Vec<reviews::TierRoutingReview>,
     #[serde(default)]
@@ -210,6 +251,63 @@ pub struct DailyReport {
     pub monthly_outcome_costs: Vec<reviews::MonthlyOutcomeCost>,
     #[serde(default)]
     pub review_replay: ReviewReplay,
+    #[serde(default)]
+    pub cadence_reviews: Vec<cadence::CadenceReview>,
+    #[serde(default)]
+    pub anti_patterns: Vec<cadence::AntiPatternSignal>,
+}
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BetActivity {
+    pub confirmed: i64,
+    pub partial: i64,
+    pub refuted: i64,
+    pub inconclusive: i64,
+    #[serde(default)]
+    pub returned: Vec<String>,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetSignal {
+    pub id: String,
+    pub goal: Option<String>,
+    pub tier: String,
+    pub unit: String,
+    pub period: String,
+    pub limit: i64,
+    pub spent: Option<i64>,
+    #[serde(default)]
+    pub change: Option<i64>,
+    pub reserved: i64,
+    pub state: String,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MainHealth {
+    pub red_since: Option<DateTime<Utc>>,
+    pub paused_lanes: Vec<String>,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowQuality {
+    pub first_pass: Measure,
+    pub escalation: Measure,
+}
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyDecisions {
+    pub pending_budgets: Vec<PendingBudgetDecision>,
+    pub aged_items: Vec<String>,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingBudgetDecision {
+    pub id: String,
+    pub goal_id: Option<String>,
+    pub tier: String,
+    pub unit: String,
+    pub increase: i64,
+    pub blocked_items: i64,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -227,6 +325,14 @@ pub struct DailyWorkMix {
     pub to: DateTime<Utc>,
     pub targets: crate::goals::PlanningTargets,
     pub counts: BTreeMap<String, i64>,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyPlan {
+    pub planned: Measure,
+    pub unplanned: Measure,
+    pub canceled: Measure,
+    pub aged: Measure,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

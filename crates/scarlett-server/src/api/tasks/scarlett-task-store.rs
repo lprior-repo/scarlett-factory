@@ -5,6 +5,7 @@ use super::scarlett_task_tools::TaskTool;
 use chrono::Utc;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use crate::units::agent_subscribe::lease::{ThreadLease, renew_in};
 use scarlett_runtime::pg::memory_api::MemoryScope;
 
 const READ_TASKS: &str = r#"SELECT "value"::text FROM scarlett_thread_state
@@ -69,7 +70,7 @@ async fn write_tasks(
         .and_then(|result| if result.rows_affected() == 1 { Ok(()) } else { Err("Task state belongs to another project".to_owned()) })
 }
 
-async fn mutate(pool: &PgPool, scope: &MemoryScope, thread_id: &str, mutation: Mutation) -> Result<Answer, String> {
+async fn mutate(pool: &PgPool, scope: &MemoryScope, thread_id: &str, mutation: Mutation, lease: Option<&ThreadLease>) -> Result<Answer, String> {
     let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
     sqlx::query(LOCK_THREAD)
         .bind(thread_id)
@@ -79,6 +80,9 @@ async fn mutate(pool: &PgPool, scope: &MemoryScope, thread_id: &str, mutation: M
     let current = read_tasks(&mut tx, scope, thread_id).await?;
     let answer = apply(current, mutation);
     if !answer.is_error {
+        if let Some(lease) = lease {
+            renew_in(&mut tx, lease).await.map_err(|error| error.to_string())?;
+        }
         write_tasks(&mut tx, scope, thread_id, &answer.tasks).await?;
     }
     tx.commit().await.map_err(|error| error.to_string())?;
@@ -133,6 +137,17 @@ fn mutation_for(tool: TaskTool, data: &Value) -> Result<Mutation, String> {
 }
 
 pub(super) async fn answer(pool: &PgPool, scope: &MemoryScope, thread_id: &str, tool: TaskTool, data: &Value) -> Value {
+    answer_for_run(pool, scope, thread_id, tool, data, None).await
+}
+
+pub(super) async fn answer_for_run(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+    tool: TaskTool,
+    data: &Value,
+    lease: Option<&ThreadLease>,
+) -> Value {
     if matches!(tool, TaskTool::Check) {
         let mut conn = match pool.acquire().await {
             Ok(conn) => conn,
@@ -144,7 +159,7 @@ pub(super) async fn answer(pool: &PgPool, scope: &MemoryScope, thread_id: &str, 
         };
     }
     let outcome = match mutation_for(tool, data) {
-        Ok(mutation) => mutate(pool, scope, thread_id, mutation).await,
+        Ok(mutation) => mutate(pool, scope, thread_id, mutation, lease).await,
         Err(message) => Err(message),
     };
     match outcome {

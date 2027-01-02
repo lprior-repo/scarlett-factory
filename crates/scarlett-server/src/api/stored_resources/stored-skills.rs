@@ -47,7 +47,7 @@ async fn resolved_skill<'e>(
     .bind(scope.user_id())
     .fetch_optional(executor)
     .await?;
-    Ok(row.map(skill_record))
+    row.map(skill_record).transpose()
 }
 
 fn may(scope: &StoredScope, action: StoredAction, skill: &Value) -> bool {
@@ -191,9 +191,9 @@ fn valid_skill_fields(
     }
     true
 }
-fn skill_record(row: sqlx::postgres::PgRow) -> Value {
-    let mut parent = value(&row, "parent");
-    let version = value(&row, "version");
+fn skill_record(row: sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
+    let mut parent = value(&row, "parent")?;
+    let version = value(&row, "version")?;
     merge(
         &mut parent,
         &version,
@@ -230,7 +230,7 @@ fn skill_record(row: sqlx::postgres::PgRow) -> Value {
             "metadata",
         ],
     );
-    parent
+    Ok(parent)
 }
 fn skill_write_response(mut skill: Value) -> Value {
     strip(&mut skill, &["resolvedVersionId", "tree"]);
@@ -248,7 +248,7 @@ async fn create_skill_version<'e>(
 ) -> Result<Value, sqlx::Error> {
     let row=sqlx::query("INSERT INTO scarlett_skill_versions (id,\"skillId\",org_id,project_id,\"versionNumber\",name,description,instructions,license,compatibility,source,\"references\",scripts,assets,files,metadata,tree,\"changedFields\",\"changeMessage\",\"createdAt\") VALUES (gen_random_uuid()::text,$1,$5,$6::uuid,COALESCE((SELECT MAX(\"versionNumber\")+1 FROM scarlett_skill_versions WHERE \"skillId\"=$1 AND org_id=$5 AND project_id=$6::uuid),1),COALESCE($2::jsonb->>'name',''),COALESCE($2::jsonb->>'description',''),COALESCE($2::jsonb->>'instructions',''),$2::jsonb->>'license',$2::jsonb->'compatibility',$2::jsonb->'source',$2::jsonb->'references',$2::jsonb->'scripts',$2::jsonb->'assets',$2::jsonb->'files',$2::jsonb->'metadata',$2::jsonb->'tree',$3,$4,now()) RETURNING to_jsonb(scarlett_skill_versions.*) AS record").bind(id).bind(config).bind(changed).bind(message).bind(scope.org_id()).bind(scope.project_key()).fetch_one(pool).await?;
     Ok(response_version(
-        value(&row, "record"),
+        value(&row, "record")?,
         &[
             "license",
             "compatibility",
@@ -365,7 +365,7 @@ async fn fetch_skills(
         let Some(favorited) = row.try_get::<Option<bool>, _>("is_favorited")? else {
             continue;
         };
-        let mut skill = skill_record(row);
+        let mut skill = skill_record(row)?;
         skill["isFavorited"] = Value::Bool(listing.favorited_only || favorited);
         skills.push(skill);
     }
@@ -514,7 +514,7 @@ async fn insert_skill(
         r#"INSERT INTO scarlett_skills (id,status,"authorId",visibility,"favoriteCount","createdAt","updatedAt",org_id,project_id)
         VALUES ($1,'draft',$2,$3,0,now(),now(),$4,$5::uuid) ON CONFLICT DO NOTHING"#,
     ).bind(id)
-    .bind(config["authorId"].as_str().unwrap_or(scope.user_id()))
+    .bind(scope.user_id())
     .bind(visibility)
     .bind(scope.org_id())
     .bind(scope.project_key())
@@ -580,15 +580,16 @@ async fn write_update(
     let failed = |error: sqlx::Error| storage_failure(&error, headers);
     let mut tx = pool.begin().await.map_err(failed)?;
     let current = writable_skill(&mut tx, scope, id, StoredAction::Edit, headers).await?;
-    let owner = changes
-        .get("authorId")
-        .and_then(Value::as_str)
-        .or_else(|| current["authorId"].as_str());
+    let owner = match changes.get("authorId") {
+        Some(Value::Null) => None,
+        Some(_) => Some(scope.user_id()),
+        None => current["authorId"].as_str(),
+    };
     let visibility = changes["visibility"]
         .as_str()
         .or_else(|| current["visibility"].as_str())
         .unwrap_or("public");
-    if owner.is_none() {
+    if owner.is_none() && visibility != "public" {
         return Err(err(
             StatusCode::BAD_REQUEST,
             "Invalid request body",

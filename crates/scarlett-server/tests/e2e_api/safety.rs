@@ -190,7 +190,9 @@ async fn an_approved_tool_call_runs_once_even_when_approved_again_after_a_restar
         "no suspended run: {}",
         waiting.text
     );
-    let approval = json!({"runId":run,"toolCallId":call});
+    let binding = waiting.json.pointer("/runs/0/toolCalls/0/approvalBinding")
+        .ok_or_else(|| anyhow::anyhow!("missing pending binding: {}", waiting.text))?;
+    let approval = json!({"runId":run,"toolCallId":call,"approvalBinding":binding});
     stack.provider().script([Reply::text("done once")]);
     let first = stack
         .post(&who, "/api/agents/once-agent/approve-tool-call", &approval)

@@ -1,2 +1,2 @@
-agent-api-playground:/traces | pending | traces | packages/playground/src/App.tsx:327 | - | - | built, needs test: Assert navigation opens the /traces equivalent and renders its data and controls.
-agent-api-playground:/traces/:traceId | pending | traces | packages/playground/src/App.tsx:333 | - | - | built, needs test: Assert navigation opens the /traces/:traceId equivalent and renders its data and controls.
+agent-api-playground:/traces | pending | traces | docs/requirements/source/agent-and-screen-behaviors.txt:45 | Open /traces | - | built, needs test: Assert navigation opens the /traces equivalent and renders its data and controls.
+agent-api-playground:/traces/:traceId | pending | traces | docs/requirements/source/agent-and-screen-behaviors.txt:46 | Open /traces/:traceId | - | built, needs test: Assert navigation opens the /traces/:traceId equivalent and renders its data and controls.

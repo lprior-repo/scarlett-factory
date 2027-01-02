@@ -15,6 +15,7 @@ pub(super) fn router(boards: Router<Original>) -> Router<Original> {
         )
         .route("/web/intake/sources", any(intake_catalog::handle))
         .route("/web/intake/items", any(intake_catalog::handle))
+        .route("/web/intake/items/import", any(intake_catalog::handle))
         .route(
             "/web/agent-controller/{controllerId}/skills/prepare",
             any(agent_skills::prepare),
@@ -86,6 +87,10 @@ pub(super) fn router(boards: Router<Original>) -> Router<Original> {
             any(session_repository::handle),
         )
         .route(
+            "/web/factory/projects/{id}/work-items/{work_item_id}/rust-gates",
+            axum::routing::get(rust_gates::handle),
+        )
+        .route(
             "/web/factory/projects/{id}/work-items/{work_item_id}/working-pull-request",
             put(work_item_working_pr::handle),
         )
@@ -145,7 +150,10 @@ pub(super) fn router(boards: Router<Original>) -> Router<Original> {
             "/web/factory/projects/{id}/run-queue",
             any(run_queue_or_original),
         )
+        .route("/web/factory/projects/{id}/fleet", any(route_registry_api::fallback).get(cost_routes::project_fleet))
+        .route("/web/factory/projects/{id}/budget-center", any(route_registry_api::fallback).get(cost_routes::budget_center).post(cost_routes::budget_center))
         .route("/web/factory/projects/{id}/capacity-holds", any(route_registry_api::fallback).get(cost_routes::capacity_holds))
+        .route("/web/factory/projects/{id}/routing-review", any(route_registry_api::fallback).get(cost_routes::routing_review).post(cost_routes::routing_review))
         .route("/web/factory/projects/{id}/capacity-grants", any(route_registry_api::fallback).post(cost_routes::capacity_grant))
         .route("/web/factory/projects/{id}/work-items/{item}/planning-defer", any(route_registry_api::fallback).post(cost_routes::planning_defer))
         .route("/web/factory/projects/{id}/work-items/{item}/planning-resume", any(route_registry_api::fallback).post(cost_routes::planning_resume))

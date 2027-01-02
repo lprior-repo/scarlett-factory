@@ -1,7 +1,7 @@
 use super::{
-    AGENT_BODY_LIMIT, Extension, HeaderMap, Method, Path, ProjectReads, REGISTRY_SNAPSHOT, Request,
+    Extension, HeaderMap, Method, Path, ProjectReads, Request,
     RequestAuth, Response, StatusCode, StoredScope, Value, agent_detail, browser, create_workflow,
-    direct_inbox, request_gate, scarlett_task_tools, json, json_type_name,
+    direct_inbox, request_gate, scarlett_task_tools, json,
     malformed_json, native_json, not_found, registry, resolve_request_auth, root_not_expected,
     root_not_object, route_gate_failure, save_workflow, serialized_read, snapshot_unavailable,
     workflow_management,
@@ -11,6 +11,8 @@ use super::{
 use super::workspace_reads;
 
 use scarlett_runtime::knowledge_context::KnowledgeExecutionContext;
+
+use super::{tool_catalog, tool_direct, tool_direct_store::Call};
 
 pub(in crate::units) fn listing_name(tool_id: &str) -> Option<&'static str> {
     [
@@ -99,7 +101,7 @@ pub(super) async fn read_tool_call(
     Ok((data, parts.headers, context))
 }
 
-fn parse_tool_body(
+pub(super) fn parse_tool_body(
     bytes: &[u8],
     headers: &HeaderMap,
 ) -> Result<serde_json::Map<String, Value>, Response> {
@@ -177,13 +179,7 @@ async fn dispatch_tool(
     if let Some(task_tool) = scarlett_task_tools::TaskTool::parse(tool_id) {
         return crate::units::native_raw_json(StatusCode::OK, task_tool.http_answer(data), headers);
     }
-    if REGISTRY_SNAPSHOT["toolDetails"].get(tool_id).is_none() {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"}),
-            headers,
-        );
-    }
+
     native_json(
         StatusCode::NOT_IMPLEMENTED,
         json!({"error": "native_route_unavailable"}),
@@ -260,6 +256,7 @@ pub(in crate::units) struct BuilderResolver<'a> {
     pub builder: &'a BuilderStore,
     pub approval: Option<&'a crate::units::agent_generate::approval::Gate>,
     pub task_tools: bool,
+    pub lease: Option<&'a crate::units::agent_subscribe::lease::ThreadLease>,
     pub task_thread: Option<&'a str>,
     pub task_scope: Option<&'a scarlett_runtime::pg::memory_api::MemoryScope>,
     pub task_read_only: bool,
@@ -276,10 +273,11 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
         round: usize,
         id: &str,
         name: &str,
+        arguments: &str,
     ) -> scarlett_runtime::turn::responses_tool_loop::Decision<'_> {
         self.approval.map_or(
             scarlett_runtime::turn::responses_tool_loop::Decision::Execute,
-            |gate| gate.decision(round, id, name),
+            |gate| gate.decision(round, id, name, arguments),
         )
     }
 
@@ -290,46 +288,36 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
         name: &str,
         arguments: &str,
     ) -> scarlett_runtime::turn::responses_tool_loop::Resolution {
-        use scarlett_runtime::turn::responses_tool_loop::Resolution;
+        if let Some(gate) = self.approval {
+            if let Some(result) = gate.executed_result(round, call_id, name, arguments) {
+                return Ok(Some(result));
+            }
+            gate.start_tool().await.map_err(|error| {
+                scarlett_runtime::turn::FactoryError::new(format!(
+                    "Could not start a tool of a resumed run: {error}"
+                ))
+            })?;
+        }
+        self.resolve(name, arguments).await
+    }
 
-        let Some(gate) = self.approval else {
-            return self.resolve(name, arguments).await;
-        };
-        if let Some(result) = gate.executed_result(round, call_id, name) {
-            return Ok(Some(result));
+    async fn checkpoint_result(
+        &self,
+        round: usize,
+        call: &scarlett_runtime::turn::responses_tool_loop::PendingCall,
+        result: &Result<Value, String>,
+    ) -> Result<(), scarlett_runtime::turn::FactoryError> {
+        if let Some(gate) = self.approval
+            && gate.call_decision(round, &call.call_id, &call.name, &call.arguments)
+            && gate.executed_result(round, &call.call_id, &call.name, &call.arguments).is_none()
+        {
+            gate.persist_executed(round, &call.call_id, &call.name, &call.arguments, result)
+                .await
+                .map_err(|error| scarlett_runtime::turn::FactoryError::new(format!(
+                    "Could not persist approved tool result: {error}"
+                )))?;
         }
-        if let Some(verdict) = gate.call_decision(round, call_id, name) {
-            return match verdict {
-                Ok(()) => {
-                    gate.start_tool().await.map_err(|error| {
-                        scarlett_runtime::turn::FactoryError::new(format!(
-                            "Could not start approved tool: {error}"
-                        ))
-                    })?;
-                    let result = match self.resolve(name, arguments).await {
-                        Ok(Some(result)) => result,
-                        Ok(None) => return Ok(None),
-                        Err(error) => return Err(error),
-                    };
-                    gate.persist_executed(round, call_id, name, &result)
-                        .await
-                        .map_err(|error| {
-                            scarlett_runtime::turn::FactoryError::new(format!(
-                                "Could not persist approved tool result: {error}"
-                            ))
-                        })?;
-                    Ok(Some(result))
-                }
-                Err(reason) => Ok(Some(Err(reason))),
-            };
-        }
-        gate.start_tool().await.map_err(|error| {
-            scarlett_runtime::turn::FactoryError::new(format!(
-                "Could not start a tool of a resumed run: {error}"
-            ))
-        })?;
-        let result: Resolution = self.resolve(name, arguments).await;
-        result
+        Ok(())
     }
 
     async fn resolve(
@@ -339,6 +327,11 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
     ) -> scarlett_runtime::turn::responses_tool_loop::Resolution {
         if !self.registered.contains(&name) {
             return Ok(None);
+        }
+        if let Some(lease) = self.lease {
+            lease.ensure_live().await.map_err(|_| {
+                scarlett_runtime::turn::FactoryError::new("Agent run lease lost")
+            })?;
         }
         if self.task_tools
             && let Some(tool) = crate::units::scarlett_task_tools::TaskTool::parse(name)
@@ -361,12 +354,13 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
                 return Ok(Some(Err("Task memory is read-only".to_owned())));
             }
             let result = if let (Some(thread), Some(scope)) = (self.task_thread, self.task_scope) {
-                crate::units::scarlett_task_store::answer(
+                crate::units::scarlett_task_store::answer_for_run(
                     &self.builder.pool,
                     scope,
                     thread,
                     tool,
                     &args,
+                    self.lease,
                 )
                 .await
             } else {
@@ -466,29 +460,38 @@ fn available_agents() -> Vec<Value> {
         .collect()
 }
 
-pub(in crate::units) async fn list_tools(request: Request) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let Some(tools) = registry().get("tools").cloned() else {
-        return snapshot_unavailable(&request);
-    };
-    native_json(StatusCode::OK, tools, request.headers())
+pub(in crate::units) async fn list_tools(Extension(storage): Extension<ProjectReads>, request: Request) -> Response {
+    catalog_read(&storage, request, None).await
 }
 
-pub(in crate::units) async fn get_tool(Path(tool_id): Path<String>, request: Request) -> Response {
+pub(in crate::units) async fn get_tool(
+    Extension(storage): Extension<ProjectReads>, Path(tool_id): Path<String>, request: Request,
+) -> Response {
+    catalog_read(&storage, request, Some(&tool_id)).await
+}
+
+async fn catalog_read(storage: &ProjectReads, request: Request, id: Option<&str>) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let registry = registry();
-    let Some(tool) = registry
-        .get("toolDetails")
-        .and_then(|tools| tools.get(&tool_id))
-        .cloned()
-    else {
-        return not_found("Tool not found".to_owned(), &request);
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(response) => return *response,
     };
-    native_json(StatusCode::OK, tool, request.headers())
+    let (parts, _) = request.into_parts();
+    let tools = match tool_catalog::load(&storage.pool, &scope, &parts, id).await {
+        Ok(tools) => tools,
+        Err(error) => return tool_direct::catalog_failure(error, &parts.headers),
+    };
+    let body = if id.is_some() {
+        let Some(tool) = tools.into_values().next() else {
+            return tool_direct::fail(StatusCode::NOT_FOUND, "Tool not found", &parts.headers);
+        };
+        tool.definition
+    } else {
+        Value::Object(tools.into_iter().map(|(key, tool)| (key, tool.definition)).collect())
+    };
+    native_json(StatusCode::OK, body, &parts.headers)
 }
 
 pub(in crate::units) async fn get_agent_tool(
@@ -557,132 +560,114 @@ pub(in crate::units) async fn execute_agent_tool(
     request: Request,
 ) -> Response {
     let Ok(auth) = resolve_request_auth(&request) else {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "unauthorized"}),
-            request.headers(),
-        );
+        return tool_direct::fail(StatusCode::UNAUTHORIZED, "unauthorized", request.headers());
     };
     if request.method() != Method::POST {
         return request_gate::not_found(&request);
     }
     let scope = match StoredScope::require(request.extensions(), request.headers()) {
         Ok(scope) => scope,
-        Err(refused) => return *refused,
+        Err(response) => return *response,
     };
-    let (parts, body) = request.into_parts();
-    let bytes = match axum::body::to_bytes(body, AGENT_BODY_LIMIT).await {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            return native_json(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                json!({"error": "Request body too large"}),
-                &parts.headers,
-            );
-        }
-    };
-    let request = Request::from_parts(parts, axum::body::Body::from(bytes.clone()));
-    let mut object = match parse_tool_body(&bytes, request.headers()) {
-        Ok(object) => object,
+    let (mut parts, mut input) = match tool_direct::parse(request).await {
+        Ok(input) => input,
         Err(response) => return response,
     };
-    let Some(data) = object.remove("data") else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "data", "message": "data is required"}]}),
-            request.headers(),
-        );
-    };
-    if let Some(context) = object.get("requestContext")
-        && !context.is_object()
-    {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "Invalid request body",
-                "issues": [{
-                    "field": "requestContext",
-                    "message": format!(
-                        "Invalid input: expected record, received {}",
-                        json_type_name(Some(context))
-                    ),
-                }]
-            }),
-            request.headers(),
-        );
-    }
-    let agent = match agent_detail(&storage, &scope, &agent_id, &serde_json::Map::new()).await {
-        Ok(Some(agent)) => agent,
-        Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
-        Err(_) => return snapshot_unavailable(&request),
-    };
-    let configured_browser = browser::enabled(&agent["browser"]);
-    let tools = if agent["source"] == "stored" {
-        match serialized_read::project(
-            &storage,
-            &scope,
-            &agent_id,
-            agent,
-            request.extensions(),
-            request.uri(),
-            Some(&auth),
-        )
-        .await
-        {
-            Ok(projected) => projected["tools"].clone(),
-            Err(_) => return snapshot_unavailable(&request),
+    #[cfg(target_os = "linux")]
+    if input.id.is_some() && tool_id == "search_content" && input.data["decisionPackage"] == true {
+        let request = Request::from_parts(parts, axum::body::Body::empty());
+        let id = match workspace_reads::workspace_id(&request) {
+            Ok(id) => id,
+            Err(response) => return response,
+        };
+        (parts, _) = request.into_parts();
+        if let Err(response) = workspace_reads::authorize_replay(&storage, &auth, &scope, &id, &parts.headers).await {
+            return response;
         }
-    } else {
-        agent["tools"].clone()
+    }
+    let call_id = input.id.take();
+    let call = call_id.as_deref().map(|id| Call { scope: &scope, agent: &agent_id, id });
+    let fingerprint = call.as_ref().map(|_| input.fingerprint(&parts, &tool_id));
+    if let (Some(call), Some(input)) = (&call, &fingerprint) {
+        match call.read(&storage.pool).await {
+            Ok(Some(snapshot)) => {
+                if let Some(response) = tool_direct::previous(&snapshot, input, &parts.headers) {
+                    return response;
+                }
+            }
+            Ok(None) => {}
+            Err(_) => return tool_direct::fail(StatusCode::INTERNAL_SERVER_ERROR, "Tool call storage unavailable", &parts.headers),
+        }
+    }
+    let tool = match tool_direct::resolve(&storage, &scope, &parts, &agent_id, &tool_id).await {
+        Ok(tool) => tool,
+        Err(response) => return response,
     };
-    if browser::tool_name(&tool_id).is_some()
-        && let Some(runtime) = if configured_browser { request.extensions().get::<std::sync::Arc<browser::Runtime>>() } else { browser::runtime(request.extensions(), &agent_id) }
+    let issues = tool.issues(&input.data);
+    if !issues.is_empty() {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid tool arguments","issues":issues}), &parts.headers);
+    }
+    if tool.approval && call.is_none() {
+        return tool_direct::fail(StatusCode::BAD_REQUEST, "toolCallId is required for tools that need approval", &parts.headers);
+    }
+    let approval = match (&call, fingerprint.as_deref()) {
+        (Some(call), Some(input)) => match tool_direct::admit(call, &storage.pool, &tool, input, &parts.headers).await {
+            Ok(approval) => approval,
+            Err(response) => return response,
+        },
+        _ => None,
+    };
+    let pool = storage.pool.clone();
+    let headers = parts.headers.clone();
+    let request = Request::from_parts(parts, axum::body::Body::empty());
+    let canonical_id = tool.definition["id"].as_str().unwrap_or(&tool_id).to_owned();
+    let response = dispatch_agent_tool(storage, &scope, &auth, &agent_id, &canonical_id, tool, input, request, approval).await;
+    match call {
+        Some(call) => tool_direct::finish(&call, &pool, response, &headers).await,
+        None => response,
+    }
+}
+
+async fn dispatch_agent_tool(
+    storage: ProjectReads, scope: &StoredScope, auth: &RequestAuth, agent: &str, id: &str,
+    tool: tool_catalog::Tool, input: tool_direct::Input, request: Request, approval: Option<uuid::Uuid>,
+) -> Response {
+    if let Some(remote) = tool.remote {
+        let headers = request.headers().clone();
+        let Some(approval) = approval else {
+            return tool_direct::fail(StatusCode::FORBIDDEN, "Tool approval is required", &headers);
+        };
+        return match remote.execute(request, &input.data, approval).await {
+            Ok(response) => response,
+            Err(error) => tool_direct::catalog_failure(error, &headers),
+        };
+    }
+    let headers = request.headers();
+    #[cfg(target_os = "linux")]
+    if tool_catalog::is_workspace(id) {
+        return workspace_reads::execute_call(&storage, auth, Some(scope), id, request, input.data).await;
+    }
+    if browser::tool_name(id).is_some()
+        && let Some(runtime) = request.extensions().get::<std::sync::Arc<browser::Runtime>>()
     {
-        let thread = object
-            .get("requestContext")
-            .and_then(|ctx| {
-                ctx.get("threadId")
-                    .or_else(|| ctx.get("scarlett__threadId"))
-            })
+        let thread = input.context.as_ref().and_then(|ctx| ctx.get("threadId").or_else(|| ctx.get("scarlett__threadId")))
             .and_then(Value::as_str);
-        let tools = runtime.tools(&scope, &agent_id, thread);
-        let (status, result) = match tools.call(&tool_id, &data).await {
-            Ok(result) => (StatusCode::OK, result),
-            Err(error) => (StatusCode::BAD_REQUEST, json!({"error":error})),
+        return match runtime.tools(scope, agent, thread).call(id, &input.data).await {
+            Ok(result) => native_json(StatusCode::OK, result, headers),
+            Err(error) => tool_direct::fail(StatusCode::BAD_REQUEST, &error, headers),
         };
-        return native_json(status, result, request.headers());
     }
-    if assigned_tool(&tools, &tool_id).is_none() {
-        return not_found("Tool not found".to_owned(), &request);
+    match id {
+        "run-workflow" => {
+            let services = crate::units::workflows::dynamic::Services {
+                storage: &storage, extensions: request.extensions(), headers,
+            };
+            workflow_management::run(&services, scope, input.data, input.context).await
+        }
+        "create-workflow" => create_workflow::execute(storage, request, input.data, input.context).await,
+        "list-workflows" | "get-workflow" | "delete-workflow" => {
+            workflow_management::execute(&storage, scope, id, &input.data, headers).await
+        }
+        _ => dispatch_tool(id, &input.data, headers, &storage, auth, Some(agent), Some(scope)).await,
     }
-    if tool_id == "run-workflow" {
-        let services = crate::units::workflows::dynamic::Services {
-            storage: &storage,
-            extensions: request.extensions(),
-            headers: request.headers(),
-        };
-        return workflow_management::run(&services, &scope, data, object.remove("requestContext"))
-            .await;
-    }
-    if tool_id == "create-workflow" {
-        return create_workflow::execute(storage, request, data, object.remove("requestContext"))
-            .await;
-    }
-    if matches!(
-        tool_id.as_str(),
-        "list-workflows" | "get-workflow" | "delete-workflow"
-    ) {
-        return workflow_management::execute(&storage, &scope, &tool_id, &data, request.headers())
-            .await;
-    }
-    dispatch_tool(
-        &tool_id,
-        &data,
-        request.headers(),
-        &storage,
-        &auth,
-        Some(&agent_id),
-        Some(&scope),
-    )
-    .await
 }

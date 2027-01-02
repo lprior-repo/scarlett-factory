@@ -132,11 +132,11 @@ type ChunkArgs<'ids, 'meta> = (Vec<&'ids str>, Vec<String>, Vec<&'meta str>);
 
 impl<'a> Upsert<'a> {
     fn parse(body: &'a Value, config: &VectorPgConfig) -> Result<Self, VectorPgError> {
-        let unknown = || VectorPgError::new(500, "Unknown error");
+        let invalid_batch = || VectorPgError::new(400, "Invalid vector upsert batch");
         let vectors = body["vectors"]
             .as_array()
             .filter(|items| !items.is_empty())
-            .ok_or_else(unknown)?;
+            .ok_or_else(invalid_batch)?;
         if vectors.len() > MAX_BATCH_ROWS {
             return Err(VectorPgError::new(
                 413,
@@ -148,7 +148,7 @@ impl<'a> Upsert<'a> {
             .any(|vector| vector_dimension(vector, config.max_dimension).is_none())
         {
             return Err(VectorPgError::new(
-                500,
+                400,
                 "Invalid upsert vector or configured maximum dimension exceeded",
             ));
         }
@@ -159,11 +159,11 @@ impl<'a> Upsert<'a> {
                 value
                     .as_array()
                     .filter(|items| items.len() == vectors.len())
-                    .ok_or_else(unknown)?
+                    .ok_or_else(invalid_batch)?
                     .iter()
                     .map(|item| {
                         if !item.is_object() {
-                            return Err(unknown());
+                            return Err(invalid_batch());
                         }
                         let text = item.to_string();
                         if i64::try_from(text.len())
@@ -186,7 +186,7 @@ impl<'a> Upsert<'a> {
             Some(value) => value
                 .as_array()
                 .filter(|ids| ids.len() == vectors.len())
-                .ok_or_else(unknown)?
+                .ok_or_else(invalid_batch)?
                 .iter()
                 .map(|id| {
                     id.as_str()

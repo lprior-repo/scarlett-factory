@@ -351,7 +351,8 @@ async fn refused_plan_exit(
     )?;
     let live = TurnTools {
         contract_author: None,
-        contract_smart: false,
+        contract_route: None,
+        workspace: None,
         interactive: interactive::InteractiveTools::new(
             Some(interactive::PlanWorkspace::Root(
                 workspace.path().to_owned(),

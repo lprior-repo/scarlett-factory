@@ -28,7 +28,7 @@ impl WriteAccess<'_> {
         let response = self
             .api_request(
                 reqwest::Method::GET,
-                format!("{}/repos/{slug}/pulls/{number}", self.api),
+                format!("{}/repos/{slug}/pulls/{number}", self.endpoint.api()),
             )
             .send()
             .await
@@ -68,14 +68,9 @@ impl WriteAccess<'_> {
         if self.token.is_empty() {
             return Err("missing GitHub token".to_owned());
         }
-        // Ownership: a personal token can identify its viewer through /user, but
-        // an installation token cannot (GitHub answers 403 there), so fall back
-        // to bot-authored comments. Anything else failing is an outage, not an
-        // unknown viewer: we would mistake our own comment for a stranger's and
-        // post a duplicate.
         let viewer = self.viewer_login().await?;
         let found = self
-            .find_own_comment(slug, number, marker, viewer.as_deref())
+            .find_own_comment(slug, number, marker, &viewer)
             .await?;
         match found {
             Some((_, existing)) if existing == body => Ok(()),
@@ -85,7 +80,7 @@ impl WriteAccess<'_> {
                 let response = self
                     .api_request(
                         reqwest::Method::PATCH,
-                        format!("{}/repos/{slug}/issues/comments/{id}", self.api),
+                        format!("{}/repos/{slug}/issues/comments/{id}", self.endpoint.api()),
                     )
                     .json(&json!({ "body": body }))
                     .send()
@@ -106,18 +101,10 @@ impl WriteAccess<'_> {
         }
     }
 
-    /// The viewer's login; `Ok(None)` only when GitHub answers 403, which is
-    /// how an installation token is refused on `/user` and means the viewer is
-    /// genuinely unknown.
-    async fn viewer_login(&self) -> Result<Option<String>, String> {
-        let response = self
-            .api_request(reqwest::Method::GET, format!("{}/user", self.api))
-            .send()
-            .await
-            .map_err(|_| "identifying the GitHub viewer failed".to_owned())?;
-        if response.status() == reqwest::StatusCode::FORBIDDEN {
-            return Ok(None);
-        }
+    async fn viewer_login(&self) -> Result<String, String> {
+        if let Some(login) = &self.app_login { return Ok(login.clone()); }
+        let response = send_read(self.api_request(reqwest::Method::GET, format!("{}/user", self.endpoint.api())))
+            .await.map_err(|_| "identifying the GitHub viewer failed".to_owned())?;
         if !response.status().is_success() {
             return Err(format!(
                 "identifying the GitHub viewer returned HTTP {}",
@@ -133,7 +120,7 @@ impl WriteAccess<'_> {
             .map(str::trim)
             .filter(|login| !login.is_empty())
             .ok_or("identifying the GitHub viewer returned no login")?;
-        Ok(Some(login.to_owned()))
+        Ok(login.to_owned())
     }
 
     /// Returns `(comment id, current body)` of the first comment of ours that
@@ -143,12 +130,12 @@ impl WriteAccess<'_> {
         slug: &str,
         number: u64,
         marker: &str,
-        viewer: Option<&str>,
+        viewer: &str,
     ) -> Result<Option<(u64, String)>, String> {
         for page in 1..=MAX_COMMENT_PAGES {
             let request = self.api_request(
                 reqwest::Method::GET,
-                format!("{}/repos/{slug}/issues/{number}/comments?per_page={COMMENT_PAGE_SIZE}&page={page}", self.api),
+                format!("{}/repos/{slug}/issues/{number}/comments?per_page={COMMENT_PAGE_SIZE}&page={page}", self.endpoint.api()),
             );
             let response = send_read(request).await
                 .map_err(|_| "listing the pull request comments failed".to_owned())?;
@@ -187,7 +174,7 @@ impl WriteAccess<'_> {
         let response = self
             .api_request(
                 reqwest::Method::POST,
-                format!("{}/repos/{slug}/issues/{number}/comments", self.api),
+                format!("{}/repos/{slug}/issues/{number}/comments", self.endpoint.api()),
             )
             .json(&json!({ "body": body }))
             .send()
@@ -201,12 +188,8 @@ impl WriteAccess<'_> {
     }
 }
 
-fn is_ours(comment: &Value, viewer: Option<&str>) -> bool {
-    let author = comment["user"]["login"].as_str().unwrap_or_default();
-    match viewer {
-        Some(login) => login.eq_ignore_ascii_case(author),
-        None => comment["user"]["type"].as_str() == Some("Bot"),
-    }
+fn is_ours(comment: &Value, viewer: &str) -> bool {
+    comment["user"]["login"].as_str().is_some_and(|author| viewer.eq_ignore_ascii_case(author))
 }
 
 #[cfg(test)]

@@ -123,24 +123,19 @@ async fn child() -> TestResult {
     assert!(events.iter().any(|event| event["type"] == "finish"));
     assert!(text.ends_with("data: [DONE]\n\n"));
 
-    // An empty supplied runId is preserved as the empty string.
-    let empty = json!({
-        "messages":[{"role":"user","content":"Say hello."}],
-        "model":"anthropic/claude-sonnet-4-5",
-        "activeTools":["list-available-agents"],
-        "runId":"",
-    });
-    let text = stream(&client, &url, &empty).await?;
-    let events = parse_events(&text)?;
-    assert!(
-        !events.is_empty(),
-        "empty runId stream produced events: {text}"
-    );
-    assert!(
-        events.iter().all(|event| event["runId"] == ""),
-        "empty runId preserved verbatim: {text}"
-    );
-    assert!(events.iter().any(|event| event["type"] == "finish"));
+    for invalid_run in [String::new(), "x".repeat(257), "é".repeat(129)] {
+        let invalid = json!({
+            "messages":[{"role":"user","content":"Must not reach provider."}],
+            "model":"anthropic/claude-sonnet-4-5",
+            "runId":invalid_run,
+        });
+        let response = timeout(WAIT, client.post(&url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(invalid.to_string()).send()).await??;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body: Value = serde_json::from_str(&timeout(WAIT, response.text()).await??)?;
+        assert_eq!(body["issues"][0]["field"], "runId");
+    }
 
     // Omitted runIds gain a fresh UUID that is stable across one response's events
     // and distinct between responses.
@@ -293,8 +288,8 @@ async fn generate_run_id_front_door_preserves_opaque_ids_over_sse() -> TestResul
     let requests = requests.lock().unwrap();
     assert_eq!(
         requests.len(),
-        8,
-        "opaque tool run plus continuation, empty run plus continuation, two omitted runs plus continuations reach the provider; the 400 must not"
+        6,
+        "only the opaque and two omitted-ID runs reach the provider; invalid IDs must send nothing"
     );
     assert!(
         requests[0]["messages"]

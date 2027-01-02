@@ -117,6 +117,26 @@ impl World {
                 self.ids.insert("sessionId".into(), id.to_owned());
             }
         }
+        self.seed_route_entities(&mut notes).await;
         Seeded { notes }
+    }
+
+    async fn seed_route_entities(&mut self, notes: &mut Vec<String>) {
+        if let Some(agent) = self.ids.get("agent_id") {
+            let thread = Uuid::new_v4().to_string();
+            if self.seed_call(notes, "playground conversation", &format!("/api/memory/threads?agentId={agent}"),
+                json!({"threadId": thread, "resourceId": "route-coverage", "title": "Route coverage conversation", "metadata": {"scarlettChat": {"agentId": agent}}}),
+            ).await.is_some() {
+                self.ids.insert("playground_thread".into(), thread);
+            }
+        }
+        let source = "version: scarlett/v1\nname: route-coverage\nwhen:\n  manual: {}\nsteps:\n  - id: prepare\n    step: noop\n";
+        let run = self.seed_call(notes, "report run", "/api/v1/runs", json!({
+            "version": 1, "cwd": "/work", "target": {"path": "route-coverage.yaml"},
+            "workflows": {"route-coverage.yaml": {"source": source, "files": {}}}
+        })).await;
+        if let Some(id) = run.as_ref().and_then(|run| run["id"].as_str()) {
+            self.ids.insert("report_run".into(), id.to_owned());
+        }
     }
 }

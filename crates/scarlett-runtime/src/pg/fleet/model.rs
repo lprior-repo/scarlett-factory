@@ -185,6 +185,8 @@ pub struct FleetStatusSnapshot {
 pub enum FleetError {
     #[error("invalid fleet schema")]
     InvalidSchema,
+    #[error("replacement model has no passing qualification against the current factory model")]
+    UnqualifiedModel,
     #[error("invalid fleet identity or request")]
     InvalidRequest,
     #[error("fleet policy does not match the persisted global policy")]
@@ -211,6 +213,9 @@ pub(crate) fn model_tier_name(tier: ModelTier) -> &'static str {
     match tier {
         ModelTier::Auto => "auto",
         ModelTier::SolLow => "sol_low",
+        ModelTier::LocalGpu => "local_gpu",
+        ModelTier::Mid => "mid",
+        ModelTier::Smart => "smart",
     }
 }
 
@@ -218,6 +223,9 @@ pub(crate) fn parse_model_tier(value: &str) -> Result<ModelTier, FleetError> {
     match value {
         "auto" => Ok(ModelTier::Auto),
         "sol_low" => Ok(ModelTier::SolLow),
+        "local_gpu" => Ok(ModelTier::LocalGpu),
+        "mid" => Ok(ModelTier::Mid),
+        "smart" => Ok(ModelTier::Smart),
         _ => Err(FleetError::InvalidState),
     }
 }

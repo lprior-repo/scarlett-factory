@@ -44,7 +44,8 @@ pub(crate) fn resolve_request_auth(request: &Request) -> Result<RequestAuth, Req
             project_id: request_project(request),
         });
     }
-    if !crate::connection_metadata::local_operator(request)
+    if super::auth::sign_in_configured(request.extensions())
+        || !crate::connection_metadata::local_operator(request)
         || !(request_gate::local_request(request)
             || request_gate::browser_read(request))
     {
@@ -67,11 +68,26 @@ pub(crate) fn resolve_native_flow_read_auth(
         });
     }
     if !crate::connection_metadata::local_operator(request)
+        || super::auth::sign_in_configured(request.extensions())
         || !request_gate::native_flow_read(request)
     {
         return Err(RequestAuthError::AuthRequired);
     }
     local_identity(request)
+}
+
+pub(super) async fn card_mutation_auth(
+    pool: &sqlx::PgPool,
+    request: Request,
+) -> Result<(RequestAuth, Option<String>, axum::http::request::Parts, axum::body::Body), super::contract::ApiError> {
+    let auth = resolve_request_auth(&request).map_err(|_| super::contract::ApiError::unauthorized())?;
+    let (parts, body) = request.into_parts();
+    let project = match parts.extensions.get::<super::contract::ApiPrincipal>() {
+        Some(principal) => Some(super::contract::ProjectScope::from_headers(pool, principal, &parts.headers)
+            .await?.project_id().to_string()),
+        None => None,
+    };
+    Ok((auth, project, parts, body))
 }
 
 fn local_identity(request: &Request) -> Result<RequestAuth, RequestAuthError> {

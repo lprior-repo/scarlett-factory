@@ -55,14 +55,7 @@ pub(super) async fn opened(
     }
     let mut targets = Vec::new();
     for (org, project) in linked {
-        let Some(config) = get_config(pool, org, &["github"], true).await? else {
-            continue;
-        };
-        if intake_selects(&config, slug) != Some(true) {
-            continue;
-        }
-        let bound:bool=sqlx::query_scalar("SELECT EXISTS (SELECT FROM intake_source_subscriptions WHERE org_id=$1 AND factory_project_id=$2 AND integration_id='github' AND lower(source_id)=lower($3))").bind(org).bind(project).bind(slug).fetch_one(pool).await?;
-        if bound {
+        if subscribed(pool, org, project, installation_id, repository_id, slug).await? {
             targets.push((org.as_str(), project.as_str()));
         }
     }
@@ -139,6 +132,7 @@ pub(super) async fn opened(
             org,
             project,
             decision: arrival.value().clone(),
+            actor: actor.clone(),
             proposal: None,
             resolution,
             evaluator: if ordered {
@@ -148,11 +142,33 @@ pub(super) async fn opened(
             },
         });
     }
-    if plans.is_empty() || apply_intake(pool, feed, &identity, &actor, &plans).await? {
+    if plans.is_empty() || apply_intake(pool, feed, &identity, &plans).await? {
         Ok(GithubIngress::Acknowledged(true))
     } else {
         Ok(GithubIngress::Acknowledged(false))
     }
+}
+
+pub(in crate::units) async fn subscribed(
+    pool: &PgPool, org: &str, project: &str, installation: &str, repository: &str, slug: &str,
+) -> sqlx::Result<bool> {
+    let source: Option<String> = sqlx::query_scalar(
+        "SELECT r.id::text FROM source_control_installations i
+         JOIN source_control_repositories r ON r.installation_id=i.id::text
+         JOIN factory_project_repositories pr ON pr.repository_id=r.id::text
+         JOIN factory_project_source_control_connections c ON c.id::text=pr.connection_id
+           AND c.installation_id=r.installation_id AND c.integration_id=i.integration_id
+           AND c.factory_project_id=$2
+         JOIN projects p ON p.id::text=c.factory_project_id AND p.org_id=i.org_id
+         JOIN intake_source_subscriptions s ON s.org_id=i.org_id AND s.integration_id='github'
+           AND (lower(s.source_id)=lower(r.slug) OR s.source_id=r.id::text)
+         WHERE i.org_id=$1 AND i.integration_id='github' AND s.factory_project_id=$2
+           AND i.external_id=$3 AND r.external_id=$4 AND lower(r.slug)=lower($5) LIMIT 1",
+    ).bind(org).bind(project).bind(installation).bind(repository).bind(slug)
+        .fetch_optional(pool).await?;
+    let Some(source) = source else { return Ok(false); };
+    let config = super::super::intake_config::github_import_config(pool, org, project).await?;
+    Ok(config.is_some_and(|config| intake_selects(&config, slug, &source) == Some(true)))
 }
 
 async fn github_issue_permission(

@@ -23,12 +23,14 @@ const ERROR_BODY_LIMIT: usize = 64 * 1024;
 #[serde(rename_all = "camelCase")]
 pub(in super::super) struct AgentRun {
     pub(super) id: String,
-    model: String,
-    item_timeout_ms: u64,
-    max_retries: u64,
+    pub(super) model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) principal: Option<String>,
+    pub(super) item_timeout_ms: u64,
+    pub(super) max_retries: u64,
     /// Read by the claim query.
     #[serde(skip_serializing_if = "Option::is_none")]
-    max_concurrency: Option<u64>,
+    pub(super) max_concurrency: Option<u64>,
     /// The authenticated project the experiment was created under. The
     /// background worker has no request extensions, so the scope is saved
     /// with the run and restored when the job is claimed. Absent means the
@@ -43,8 +45,8 @@ pub(in super::super) struct AgentRun {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in super::super) struct PersistedScope {
-    org_id: String,
-    project_id: uuid::Uuid,
+    pub(super) org_id: String,
+    pub(super) project_id: uuid::Uuid,
 }
 
 impl PersistedScope {
@@ -88,6 +90,7 @@ impl AgentRun {
             whole_number(request, "maxConcurrency", 1..=i64::MAX as u64, headers)?;
         Ok(Self {
             id: id.to_owned(),
+            principal: stored_scope.map(|scope| scope.user_id().to_owned()),
             model: turn_model(pool, selections, stored_scope, id, requested.as_deref(), headers).await?,
             item_timeout_ms,
             max_retries,
@@ -169,7 +172,7 @@ fn messages(input: &Value) -> Option<Vec<Value>> {
     input_messages(input.get("messages").unwrap_or(input))
 }
 
-fn whole_number(
+pub(super) fn whole_number(
     request: &Value,
     field: &str,
     range: std::ops::RangeInclusive<u64>,
@@ -196,7 +199,7 @@ fn whole_number(
     }
 }
 
-fn issue(headers: &HeaderMap, field: &str, message: &str) -> Response {
+pub(super) fn issue(headers: &HeaderMap, field: &str, message: &str) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]}),

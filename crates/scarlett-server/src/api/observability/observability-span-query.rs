@@ -118,25 +118,28 @@ fn validate_request(body: &Value) -> Result<SpanQueryRequest, Vec<Issue>> {
                     return Err(issues);
                 }
             };
-            let field = element_obj.get("field").and_then(Value::as_str);
-            let direction = element_obj.get("direction").and_then(Value::as_str);
-            if !field.is_some_and(|field| ORDER_FIELDS.contains(&field)) {
+            let Some(field) = element_obj
+                .get("field")
+                .and_then(Value::as_str)
+                .filter(|field| ORDER_FIELDS.contains(field))
+            else {
                 issues.push(Issue::generic(&[
                     "orderBy".to_owned(),
                     "0".to_owned(),
                     "field".to_owned(),
                 ]));
                 return Err(issues);
-            }
-            if !direction.is_some_and(|direction| direction == "asc" || direction == "desc") {
+            };
+            let Some(direction @ ("asc" | "desc")) = element_obj.get("direction").and_then(Value::as_str)
+            else {
                 issues.push(Issue::generic(&[
                     "orderBy".to_owned(),
                     "0".to_owned(),
                     "direction".to_owned(),
                 ]));
                 return Err(issues);
-            }
-            (field.unwrap().to_owned(), direction.unwrap().to_owned())
+            };
+            (field.to_owned(), direction.to_owned())
         }
         Some(_) => {
             issues.push(Issue::generic(&["orderBy".to_owned()]));

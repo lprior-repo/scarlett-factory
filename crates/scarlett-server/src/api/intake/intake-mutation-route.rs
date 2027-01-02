@@ -5,6 +5,7 @@ use axum::response::Response;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
+use super::intake_catalog::IntakeCaller;
 use super::{ProjectReads, audit_write, factory_intake_bindings, intake_config};
 
 const BODY_LIMIT: usize = 65_536;
@@ -17,7 +18,7 @@ fn error_response(
     super::native_json(status, json!({"error":error}), headers)
 }
 
-pub(super) async fn handle(storage: &ProjectReads, request: Request) -> Response {
+pub(super) async fn handle(storage: &ProjectReads, caller: &IntakeCaller, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let invalid_json =
         || error_response(StatusCode::BAD_REQUEST, "Invalid JSON body", &parts.headers);
@@ -44,12 +45,12 @@ pub(super) async fn handle(storage: &ProjectReads, request: Request) -> Response
         }
     };
     let response = if parts.uri.path() == "/web/intake/config" {
-        update_config(&storage.pool, storage.integrations, body, &parts.headers).await
+        update_config(&storage.pool, caller, storage.integrations, body, &parts.headers).await
     } else if parts.method == "PUT" {
-        put_binding(&storage.pool, storage.integrations, body, &parts.headers).await
+        put_binding(&storage.pool, caller, storage.integrations, body, &parts.headers).await
     } else {
         delete_binding(
-            &storage.pool,
+            &storage.pool, caller,
             storage.integrations,
             &parts.uri,
             &parts.headers,
@@ -71,6 +72,7 @@ pub(super) async fn handle(storage: &ProjectReads, request: Request) -> Response
 
 async fn update_config(
     pool: &PgPool,
+    caller: &IntakeCaller,
     integrations: &[&str],
     body: Option<Value>,
     headers: &axum::http::HeaderMap,
@@ -108,10 +110,6 @@ async fn update_config(
             ));
         }
     }
-    let patch = Value::Object(registered.clone());
-    intake_config::merge_config(pool, "local", &patch)
-        .await
-        .map_err(|error| error.to_string())?;
     let metadata: Map<String, Value> = registered
         .iter()
         .map(|(id, selection)| {
@@ -125,17 +123,27 @@ async fn update_config(
             )
         })
         .collect();
+    if let Some(ids) = registered.get("github").and_then(|entry| entry["sourceIds"].as_array()) {
+        for source in ids {
+            let Some(source) = source.as_str() else { continue };
+            if !super::intake_reads::github::may_select(pool, caller, source).await? {
+                return Ok(error_response(StatusCode::NOT_FOUND, "source_not_found", headers));
+            }
+        }
+    }
+    intake_config::merge_config(pool, caller.org(), caller.project(), Value::Object(registered))
+        .await.map_err(|error| error.to_string())?;
     audit(
-        pool,
+        pool, caller,
         "factory.intake.config_updated",
         "intake_config",
-        "local",
-        None,
+        caller.org(),
+        caller.project(),
         Value::Object(metadata),
         headers,
     )
     .await?;
-    let config = match intake_config::get_config(pool, "local", integrations, true)
+    let config = match intake_config::get_scoped_config(pool, caller.org(), caller.project(), integrations)
         .await
         .map_err(|error| error.to_string())?
     {
@@ -221,6 +229,7 @@ fn parse_linear_mapping(value: &Value) -> Option<Value> {
 
 async fn put_binding(
     pool: &PgPool,
+    caller: &IntakeCaller,
     integrations: &[&str],
     body: Option<Value>,
     headers: &axum::http::HeaderMap,
@@ -266,7 +275,12 @@ async fn put_binding(
         ));
     }
     let previous_project = if project.is_null() {
-        clear_source(pool, "local", integration, source).await?
+        if let Some(selected) = caller.project() {
+            factory_intake_bindings::clear_binding(pool, caller.org(), integration, source, selected)
+                .await.map_err(|error| error.to_string())?.then(|| selected.to_owned())
+        } else {
+            clear_source(pool, caller.org(), integration, source).await?
+        }
     } else {
         let Some(project_id) = project.as_str() else {
             return Ok(invalid_binding(headers));
@@ -274,13 +288,20 @@ async fn put_binding(
         if project_id.is_empty() || project_id.len() > 256 {
             return Ok(invalid_binding(headers));
         }
+        if caller.project().is_some_and(|selected| selected != project_id) {
+            return Ok(error_response(StatusCode::NOT_FOUND, "factory_project_not_found", headers));
+        }
+        if integration == "github" && !super::intake_reads::github::may_select(pool, caller, source).await? {
+            return Ok(error_response(StatusCode::NOT_FOUND, "source_not_found", headers));
+        }
         if !factory_intake_bindings::set_binding(
             pool,
-            "local",
-            "local",
+            caller.org(),
+            caller.user(),
             integration,
             source,
             project_id,
+            caller.project().is_some(),
         )
         .await
         .map_err(|error| error.to_string())?
@@ -294,7 +315,7 @@ async fn put_binding(
         Some(project_id.to_owned())
     };
     audit(
-        pool,
+        pool, caller,
         "factory.intake.binding_updated",
         "intake_source",
         &format!("{integration}:{source}"),
@@ -303,11 +324,12 @@ async fn put_binding(
         headers,
     )
     .await?;
-    bindings_response(pool, headers).await
+    bindings_response(pool, caller, headers).await
 }
 
 async fn delete_binding(
     pool: &PgPool,
+    caller: &IntakeCaller,
     integrations: &[&str],
     uri: &axum::http::Uri,
     headers: &axum::http::HeaderMap,
@@ -345,7 +367,8 @@ async fn delete_binding(
             headers,
         ));
     }
-    if !factory_intake_bindings::clear_binding(pool, "local", integration, source, project)
+    if caller.project().is_some_and(|selected| selected != project.as_ref())
+        || !factory_intake_bindings::clear_binding(pool, caller.org(), integration, source, project)
         .await
         .map_err(|error| error.to_string())?
     {
@@ -356,7 +379,7 @@ async fn delete_binding(
         ));
     }
     audit(
-        pool,
+        pool, caller,
         "factory.intake.binding_updated",
         "intake_source",
         &format!("{integration}:{source}"),
@@ -365,7 +388,7 @@ async fn delete_binding(
         headers,
     )
     .await?;
-    bindings_response(pool, headers).await
+    bindings_response(pool, caller, headers).await
 }
 
 async fn clear_source(
@@ -392,9 +415,10 @@ async fn clear_source(
 
 async fn bindings_response(
     pool: &PgPool,
+    caller: &IntakeCaller,
     headers: &axum::http::HeaderMap,
 ) -> Result<Response, String> {
-    let body = match factory_intake_bindings::get(pool, "local")
+    let body = match factory_intake_bindings::get_for_project(pool, caller.org(), caller.project())
         .await
         .map_err(|error| error.to_string())?
     {
@@ -406,6 +430,7 @@ async fn bindings_response(
 
 async fn audit(
     pool: &PgPool,
+    caller: &IntakeCaller,
     action: &str,
     target_type: &str,
     target_id: &str,
@@ -413,12 +438,12 @@ async fn audit(
     metadata: Value,
     headers: &axum::http::HeaderMap,
 ) -> Result<(), String> {
-    let project_id = project.map_or("", |value| value);
+    let project_id = caller.project().or(project).map_or("", |value| value);
     audit_write::record(
         pool,
         audit_write::Event {
-            org: "local",
-            actor: "local",
+            org: caller.org(),
+            actor: caller.user(),
             project: project_id,
             action,
             targets: json!([{"type":target_type,"id":target_id}]),

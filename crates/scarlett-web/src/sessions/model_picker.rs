@@ -395,14 +395,14 @@ pub(super) fn can_send(data: SessionData) -> bool {
         && matches!(&*data.read(), Some(Ok(_) | Err(LoadError::Catalog(_))))
 }
 
-async fn load(controller_id: &str, thread_id: &str) -> Result<SessionModels, LoadError> {
+async fn load(project: &str, controller_id: &str, thread_id: &str) -> Result<SessionModels, LoadError> {
     // Unqualified overview returns the live binding; the threadId-qualified variant
     // echoes the requested thread while serving the active thread's model/settings.
     let overview_path = format!(
         "/api/agent-controller/code/sessions/{}",
         api::encode(controller_id),
     );
-    let address = api::get::<SessionAddress>(&overview_path)
+    let address = api::get_project::<SessionAddress>(&overview_path, project)
         .await
         .map_err(|error| LoadError::Address(error.to_string()))?;
     if address.session_id != controller_id || address.resource_id.is_empty() {
@@ -422,24 +422,23 @@ async fn load(controller_id: &str, thread_id: &str) -> Result<SessionModels, Loa
         api::encode(&address.thread_id),
         api::encode(&address.session_id),
     );
-    let catalog = api::get::<ModelCatalog>(&catalog_path)
+    let catalog = api::get_project::<ModelCatalog>(&catalog_path, project)
         .await
         .map_err(|error| LoadError::Catalog(error.to_string()))?;
     Ok(SessionModels { address, catalog })
 }
 
-pub(super) fn use_session_models(controller_id: &str, thread_id: &str) -> SessionData {
+pub(super) fn use_session_models(project: &str, controller_id: &str, thread_id: &str) -> SessionData {
+    let project = project.to_owned();
     let controller_id = controller_id.to_owned();
     let thread_id = thread_id.to_owned();
-    use_resource(move || {
-        let controller_id = controller_id.clone();
-        let thread_id = thread_id.clone();
-        async move { load(&controller_id, &thread_id).await }
-    })
+    use_resource(use_reactive!(|(project, controller_id, thread_id)| async move {
+        load(&project, &controller_id, &thread_id).await
+    }))
 }
 
 #[component]
-pub(super) fn SessionModelPicker(mut data: SessionData) -> Element {
+pub(super) fn SessionModelPicker(project_id: String, mut data: SessionData) -> Element {
     let mut draft = use_signal(|| None::<String>);
     let mut saving = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
@@ -515,8 +514,9 @@ pub(super) fn SessionModelPicker(mut data: SessionData) -> Element {
                                 "selection":selected.selection.clone(),
                             });
                             let submitted = submitted_choice(&selected.selection);
+                            let project_id = project_id.clone();
                             spawn(async move {
-                                match api::put::<SavedSelection>("/web/config/session-model", &body).await {
+                                match api::put_for_project::<SavedSelection>("/web/config/session-model", &body, Some(&project_id)).await {
                                     Ok(response) => {
                                         if ack_confirmed(&response, submitted) {
                                             draft.set(None);

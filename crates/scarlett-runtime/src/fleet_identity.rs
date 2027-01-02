@@ -26,6 +26,10 @@ impl ProviderIdentity {
         let model_tier = match (provider.as_str(), model.as_str(), effort.as_deref()) {
             ("ai-deals", "auto", None) => ModelTier::Auto,
             ("openai-codex", "gpt-6.2-sol", Some("low")) => ModelTier::SolLow,
+            ("local-3090-llama", "muse-glimmer-1.5-30b", None)
+            | ("glimmer-5090", "glimmer-15-30b", None) => ModelTier::LocalGpu,
+            ("topapi", "gpt-5.6-luna", None) => ModelTier::Mid,
+            ("topapi", "gpt-6.2-sol" | "gpt-6.3-astra", None) => ModelTier::Smart,
             _ => {
                 return Err(FleetIdentityError::UnsupportedIdentity {
                     provider,
@@ -56,6 +60,16 @@ impl ProviderIdentity {
 
     pub fn model_tier(&self) -> ModelTier {
         self.model_tier
+    }
+
+    pub const fn station_tier(&self) -> Option<scarlett_types::Tier> {
+        use scarlett_types::Tier;
+        match self.model_tier {
+            ModelTier::LocalGpu => Some(Tier::Cheap),
+            ModelTier::Mid => Some(Tier::Mid),
+            ModelTier::Smart => Some(Tier::Smart),
+            ModelTier::Auto | ModelTier::SolLow => None,
+        }
     }
 
     pub fn parse_route(value: &Value) -> Result<Self, FleetIdentityError> {
@@ -210,6 +224,20 @@ mod tests {
         let sol_identity = supported_identity("openai-codex", "gpt-6.2-sol", Some("low"));
         let sol = FleetJobConfig::from_identity(&sol_identity);
         assert_eq!(sol.identity().model_tier(), ModelTier::SolLow);
+    }
+
+    #[test]
+    fn a_receipt_cannot_substitute_a_different_tier_or_provider() {
+        let identity = supported_identity("topapi", "gpt-6.2-sol", None);
+        let job = FleetJobConfig::from_identity(&identity);
+        assert!(job.verify_receipt(&json!({"provider":"topapi","model":"gpt-6.2-sol"})).is_ok());
+        for receipt in [
+            json!({"provider":"openai-codex","model":"gpt-6.2-sol","effort":"low"}),
+            json!({"provider":"topapi","model":"gpt-5.6-luna"}),
+            json!({"provider":"untrusted","model":"gpt-6.2-sol"}),
+        ] {
+            assert!(job.verify_receipt(&receipt).is_err());
+        }
     }
 
     #[test]

@@ -61,6 +61,8 @@ pub async fn thread_catalog_navigation(world: &World) -> anyhow::Result<()> {
     for index in 0..25 {
         seed_catalog_thread(world, &agent, &format!("Newer catalog conversation {index}")).await?;
     }
+    sqlx::query(r#"UPDATE scarlett_threads SET "updatedAt" = now() - interval '1 day', "updatedAtZ" = now() - interval '1 day' WHERE id = $1 AND project_id = $2"#)
+        .bind(&thread).bind(project).execute(&world.pool).await?;
     world.goto(&format!("/agents/{agent}?project={project}")).await?;
     world.settled().await?;
     world.click("//nav[@aria-label='Agent sections']//a[normalize-space(.)='Threads']").await?;

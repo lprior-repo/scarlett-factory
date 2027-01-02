@@ -15,60 +15,41 @@ fn scope(project: Uuid) -> ProjectScope {
 
 static MIGRATION: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(false);
 
-async fn pool() -> PgPool {
+async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
     pool_with(8).await
 }
 
-async fn pool_with(connections: u32) -> PgPool {
-    let url = std::env::var("SCARLETT_PG_TEST_URL").expect("SCARLETT_PG_TEST_URL is required");
+async fn pool_with(connections: u32) -> Result<PgPool, Box<dyn std::error::Error>> {
+    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(connections)
         .connect(&url)
-        .await
-        .unwrap();
+        .await?;
     let mut migrated = MIGRATION.lock().await;
     if !*migrated {
-        crate::flow::owner::install(&pool).await.unwrap();
-        sqlx::raw_sql(include_str!("../../../../migrations/0100-api-runs.sql"))
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::raw_sql(include_str!(
-            "../../../../migrations/0120-api-workflow-versions.sql"
-        ))
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::raw_sql(include_str!("../../../../migrations/0537-run-definition-models.sql"))
-            .execute(&pool)
-            .await
-            .unwrap();
+        super::super::versions::install_test_schema(&pool).await?;
         sqlx::raw_sql(include_str!(
             "../../../../migrations/0456-run-admission.sql"
         ))
         .execute(&pool)
-        .await
-        .unwrap();
+        .await?;
         sqlx::raw_sql(include_str!("../../../../migrations/0130-api-blobs.sql"))
             .execute(&pool)
-            .await
-            .unwrap();
+            .await?;
         sqlx::raw_sql(include_str!(
             "../../../../migrations/0255-api-run-changes.sql"
         ))
         .execute(&pool)
-        .await
-        .unwrap();
+        .await?;
         sqlx::raw_sql(include_str!(
             "../../../../migrations/0486-fb07-capture-coverage.sql"
         ))
         .execute(&pool)
-        .await
-        .unwrap();
+        .await?;
         *migrated = true;
     }
     drop(migrated);
-    pool
+    Ok(pool)
 }
 
 fn intent(version: WorkflowVersionId) -> RunIntent {
@@ -85,8 +66,8 @@ fn intent(version: WorkflowVersionId) -> RunIntent {
 }
 
 #[tokio::test]
-async fn freezes_exact_source_and_isolates_projects() {
-    let pool = pool().await;
+async fn freezes_exact_source_and_isolates_projects() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let first = scope(Uuid::new_v4());
     let second = scope(Uuid::new_v4());
     let version = WorkflowVersion {
@@ -95,8 +76,7 @@ async fn freezes_exact_source_and_isolates_projects() {
         workflow_dependencies: BTreeMap::new(),
     };
     let stored = super::super::versions::create(&pool, &first, &version)
-        .await
-        .unwrap();
+        .await?;
     let mut request = intent(stored.id);
     request.target = RunTarget::Git {
         repo: "example/service".to_owned(),
@@ -113,8 +93,7 @@ async fn freezes_exact_source_and_isolates_projects() {
         "Explicit server title".to_owned(),
         principal(),
     )
-    .await
-    .unwrap();
+    .await?;
     assert_eq!(definition.source, YAML);
     assert_eq!(definition.title, "Explicit server title");
     assert_eq!(definition.goal, "Ship the workflow");
@@ -127,14 +106,13 @@ async fn freezes_exact_source_and_isolates_projects() {
         get(&pool, &second, definition.run_id).await,
         Err(DefinitionError::NotFound(_))
     ));
-    let run_scope = crate::api_runs::Scope::new("org", first.project().to_string()).unwrap();
+    let run_scope = crate::api_runs::Scope::new("org", first.project().to_string())?;
     let native = crate::api_runs::get(
         &pool,
         &run_scope,
         crate::api_runs::ulid_to_uuid(definition.run_id.0),
     )
-    .await
-    .unwrap();
+    .await?;
     assert_eq!(
         native.id,
         crate::api_runs::ulid_to_uuid(definition.run_id.0)
@@ -151,15 +129,14 @@ async fn freezes_exact_source_and_isolates_projects() {
         native.settings["workflow_version_id"],
         serde_json::Value::String(stored.id.to_string())
     );
-    let context = native.context.clone().unwrap();
+    let context = native.context.as_ref().ok_or("missing native run context")?;
     assert_eq!(context["goal"], "Ship the workflow");
     assert_eq!(context["environment_id"], "default");
     assert_eq!(context["target"]["kind"], "git");
     let frozen = crate::api_runs::source(&pool, &run_scope, native.id)
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(frozen.source, YAML);
-    let foreign_scope = crate::api_runs::Scope::new("org", second.project().to_string()).unwrap();
+    let foreign_scope = crate::api_runs::Scope::new("org", second.project().to_string())?;
     assert!(matches!(
         crate::api_runs::get(&pool, &foreign_scope, native.id).await,
         Err(crate::api_runs::ApiRunError::NotFound)
@@ -177,11 +154,12 @@ async fn freezes_exact_source_and_isolates_projects() {
         .await,
         Err(DefinitionError::AlreadyExists(_))
     ));
+    Ok(())
 }
 
 #[tokio::test]
-async fn admitted_workflow_drops_disabled_pull_request_and_keeps_goal_absent() {
-    let pool = pool().await;
+async fn admitted_workflow_drops_disabled_pull_request_and_keeps_goal_absent() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let project = scope(Uuid::new_v4());
     let source = "name: No goal\npull_request:\n  enabled: false\nfinish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n";
     let workflow = WorkflowVersion {
@@ -189,14 +167,14 @@ async fn admitted_workflow_drops_disabled_pull_request_and_keeps_goal_absent() {
         files: BTreeMap::from([("workflow.yaml".to_owned(), source.to_owned())]),
         workflow_dependencies: BTreeMap::new(),
     };
-    let version = super::super::versions::create(&pool, &project, &workflow).await.unwrap();
+    let version = super::super::versions::create(&pool, &project, &workflow).await?;
     let mut request = intent(version.id);
     request.goal = None;
     let definition = freeze(&pool, &project, Ulid(ulid::Ulid::new()), &request, &version,
-        "No goal".to_owned(), principal()).await.unwrap();
-    let scope = crate::api_runs::Scope::new("org", project.project().to_string()).unwrap();
-    let run = crate::api_runs::get(&pool, &scope, crate::api_runs::ulid_to_uuid(definition.run_id.0)).await.unwrap();
-    let context = run.context.unwrap();
+        "No goal".to_owned(), principal()).await?;
+    let scope = crate::api_runs::Scope::new("org", project.project().to_string())?;
+    let run = crate::api_runs::get(&pool, &scope, crate::api_runs::ulid_to_uuid(definition.run_id.0)).await?;
+    let context = run.context.ok_or("missing run context")?;
     assert!(context["goal"].is_null());
     assert!(context["pull_request"].is_null());
     let enabled_source = source.replace("enabled: false", "enabled: true").replace("name: No goal", "name: With goal\ngoal: Ship it");
@@ -205,20 +183,21 @@ async fn admitted_workflow_drops_disabled_pull_request_and_keeps_goal_absent() {
         files: BTreeMap::from([("workflow.yaml".to_owned(), enabled_source)]),
         workflow_dependencies: BTreeMap::new(),
     };
-    let version = super::super::versions::create(&pool, &project, &enabled).await.unwrap();
+    let version = super::super::versions::create(&pool, &project, &enabled).await?;
     let mut request = intent(version.id);
     request.goal = None;
     let definition = freeze(&pool, &project, Ulid(ulid::Ulid::new()), &request, &version,
-        "With goal".to_owned(), principal()).await.unwrap();
-    let run = crate::api_runs::get(&pool, &scope, crate::api_runs::ulid_to_uuid(definition.run_id.0)).await.unwrap();
-    let context = run.context.unwrap();
+        "With goal".to_owned(), principal()).await?;
+    let run = crate::api_runs::get(&pool, &scope, crate::api_runs::ulid_to_uuid(definition.run_id.0)).await?;
+    let context = run.context.ok_or("missing run context")?;
     assert_eq!(context["goal"], "Ship it");
     assert_eq!(context["pull_request"]["enabled"], true);
+    Ok(())
 }
 
 #[tokio::test]
-async fn prepared_run_admits_with_the_callers_transaction() {
-    let pool = pool().await;
+async fn prepared_run_admits_with_the_callers_transaction() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let project = scope(Uuid::new_v4());
     let version = WorkflowVersion {
         entrypoint: "workflow.yaml".to_owned(),
@@ -226,42 +205,39 @@ async fn prepared_run_admits_with_the_callers_transaction() {
         workflow_dependencies: BTreeMap::new(),
     };
     let stored = super::super::versions::create(&pool, &project, &version)
-        .await
-        .unwrap();
-    let prepared = prepare_run(intent(stored.id), &stored).unwrap();
+        .await?;
+    let prepared = prepare_run(intent(stored.id), &stored)?;
     let run_id = prepared.run_id();
-    let mut transaction = pool.begin().await.unwrap();
+    let mut transaction = pool.begin().await?;
     let created = create_prepared_run_in(&mut transaction, &project, prepared, principal())
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(created.id, run_id);
-    transaction.rollback().await.unwrap();
+    transaction.rollback().await?;
     assert!(matches!(
         get(&pool, &project, run_id).await,
         Err(DefinitionError::NotFound(_))
     ));
 
-    let prepared = prepare_run(intent(stored.id), &stored).unwrap();
+    let prepared = prepare_run(intent(stored.id), &stored)?;
     let committed_id = prepared.run_id();
-    let mut transaction = pool.begin().await.unwrap();
+    let mut transaction = pool.begin().await?;
     create_prepared_run_in(&mut transaction, &project, prepared, principal())
-        .await
-        .unwrap();
-    transaction.commit().await.unwrap();
-    let native_scope = crate::api_runs::Scope::new("org", project.project().to_string()).unwrap();
+        .await?;
+    transaction.commit().await?;
+    let native_scope = crate::api_runs::Scope::new("org", project.project().to_string())?;
     let native = crate::api_runs::get(
         &pool,
         &native_scope,
         crate::api_runs::ulid_to_uuid(committed_id.0),
     )
-    .await
-    .unwrap();
+    .await?;
     assert_eq!(native.id, crate::api_runs::ulid_to_uuid(committed_id.0));
+    Ok(())
 }
 
 #[tokio::test]
-async fn duplicate_definition_is_rejected_before_native_replay() {
-    let pool = pool().await;
+async fn duplicate_definition_is_rejected_before_native_replay() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let project = scope(Uuid::new_v4());
     let version = WorkflowVersion {
         entrypoint: "workflow.yaml".to_owned(),
@@ -269,8 +245,7 @@ async fn duplicate_definition_is_rejected_before_native_replay() {
         workflow_dependencies: BTreeMap::new(),
     };
     let stored = super::super::versions::create(&pool, &project, &version)
-        .await
-        .unwrap();
+        .await?;
     let run_id = Ulid(ulid::Ulid::new());
     let first = freeze(
         &pool,
@@ -281,8 +256,7 @@ async fn duplicate_definition_is_rejected_before_native_replay() {
         "Explicit server title".to_owned(),
         principal(),
     )
-    .await
-    .unwrap();
+    .await?;
     let mut changed = intent(stored.id);
     changed.goal = Some("A different request".to_owned());
     assert!(matches!(
@@ -298,20 +272,20 @@ async fn duplicate_definition_is_rejected_before_native_replay() {
         .await,
         Err(DefinitionError::AlreadyExists(_))
     ));
-    let run_scope = crate::api_runs::Scope::new("org", project.project().to_string()).unwrap();
+    let run_scope = crate::api_runs::Scope::new("org", project.project().to_string())?;
     let native = crate::api_runs::get(
         &pool,
         &run_scope,
         crate::api_runs::ulid_to_uuid(first.run_id.0),
     )
-    .await
-    .unwrap();
-    assert_eq!(native.context.unwrap()["goal"], "Ship the workflow");
+    .await?;
+    assert_eq!(native.context.ok_or("missing run context")?["goal"], "Ship the workflow");
+    Ok(())
 }
 
 #[tokio::test]
-async fn invalid_native_workflow_does_not_persist_a_definition() {
-    let pool = pool().await;
+async fn invalid_native_workflow_does_not_persist_a_definition() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let project = scope(Uuid::new_v4());
     let version = WorkflowVersion {
             entrypoint: "workflow.yaml".to_owned(),
@@ -322,8 +296,7 @@ async fn invalid_native_workflow_does_not_persist_a_definition() {
             workflow_dependencies: BTreeMap::new(),
         };
     let stored = super::super::versions::create(&pool, &project, &version)
-        .await
-        .unwrap();
+        .await?;
     let run_id = Ulid(ulid::Ulid::new());
     assert!(matches!(
         freeze(
@@ -342,22 +315,24 @@ async fn invalid_native_workflow_does_not_persist_a_definition() {
         get(&pool, &project, run_id).await,
         Err(DefinitionError::NotFound(_))
     ));
+    Ok(())
 }
 
 #[tokio::test]
-async fn admission_rejects_altered_frozen_workflow_before_run_creation() {
-    let pool = pool().await;
+async fn admission_rejects_altered_frozen_workflow_before_run_creation() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let project = scope(Uuid::new_v4());
-    let mut stored = version(&pool, &project).await;
+    let mut stored = version(&pool, &project).await?;
     let run_id = Ulid(ulid::Ulid::new());
-    let mut workflow: WorkflowVersion = serde_json::from_slice(&stored.canonical_bytes).unwrap();
+    let mut workflow: WorkflowVersion = serde_json::from_slice(&stored.canonical_bytes)?;
     workflow.files.insert("workflow.yaml".to_owned(), YAML.replace("hello", "changed"));
-    stored.canonical_bytes = serde_json::to_vec(&workflow).unwrap();
+    stored.canonical_bytes = serde_json::to_vec(&workflow)?;
     assert!(matches!(
         freeze(&pool, &project, run_id, &intent(stored.id), &stored, "title".to_owned(), principal()).await,
         Err(DefinitionError::UnusableVersion(_, _))
     ));
     assert!(matches!(get(&pool, &project, run_id).await, Err(DefinitionError::NotFound(_))));
+    Ok(())
 }
 
 fn principal() -> Principal {
@@ -369,7 +344,7 @@ fn principal() -> Principal {
     )
 }
 
-async fn version(pool: &PgPool, project: &ProjectScope) -> StoredVersion {
+async fn version(pool: &PgPool, project: &ProjectScope) -> Result<StoredVersion, Box<dyn std::error::Error>> {
     super::super::versions::create(
         pool,
         project,
@@ -380,14 +355,14 @@ async fn version(pool: &PgPool, project: &ProjectScope) -> StoredVersion {
         },
     )
     .await
-    .unwrap()
+    .map_err(Into::into)
 }
 
 #[tokio::test]
-async fn recovers_a_native_run_after_metadata_creation_is_interrupted() {
-    let pool = pool().await;
+async fn recovers_a_native_run_after_metadata_creation_is_interrupted() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let project = scope(Uuid::new_v4());
-    let stored = version(&pool, &project).await;
+    let stored = version(&pool, &project).await?;
     let run_id = Ulid(ulid::Ulid::new());
     let request = intent(stored.id);
     let definition = prepare(
@@ -395,30 +370,27 @@ async fn recovers_a_native_run_after_metadata_creation_is_interrupted() {
         &request,
         &stored,
         "Explicit server title".to_owned(),
-    )
-    .unwrap();
+    )?;
     let digest = super::super::definitions_pg::digest_of(&definition, &request);
     store_definition(
-        &mut pool.acquire().await.unwrap(),
+        &mut *pool.acquire().await?,
         &project,
         &definition,
         &principal(),
         &digest,
     )
-    .await
-    .unwrap();
+    .await?;
     assert!(matches!(
         get(&pool, &project, run_id).await,
         Err(DefinitionError::NotFound(_))
     ));
-    let run_scope = Scope::new("org", project.project().to_string()).unwrap();
+    let run_scope = Scope::new("org", project.project().to_string())?;
     super::super::start(
         &pool,
         &run_scope,
         super::super::definitions_pg::start_of(&definition, &request),
     )
-    .await
-    .unwrap();
+    .await?;
     let recovered = freeze(
         &pool,
         &project,
@@ -428,35 +400,33 @@ async fn recovers_a_native_run_after_metadata_creation_is_interrupted() {
         "Explicit server title".to_owned(),
         principal(),
     )
-    .await
-    .unwrap();
+    .await?;
     assert_eq!(recovered.run_id, run_id);
     let runs = PgRunDefinitions::new(pool.clone())
         .runs(project.clone(), "test-workflow".to_owned(), 20, 0)
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(runs.0.len(), 1);
     assert_eq!(runs.0[0].id, run_id);
+    Ok(())
 }
 
 #[tokio::test]
-async fn retries_replace_only_unstarted_pending_metadata() {
-    let pool = pool().await;
+async fn retries_replace_only_unstarted_pending_metadata() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let project = scope(Uuid::new_v4());
-    let stored = version(&pool, &project).await;
+    let stored = version(&pool, &project).await?;
     let run_id = Ulid(ulid::Ulid::new());
     let first = intent(stored.id);
-    let definition = prepare(run_id, &first, &stored, "First title".to_owned()).unwrap();
+    let definition = prepare(run_id, &first, &stored, "First title".to_owned())?;
     let digest = super::super::definitions_pg::digest_of(&definition, &first);
     store_definition(
-        &mut pool.acquire().await.unwrap(),
+        &mut *pool.acquire().await?,
         &project,
         &definition,
         &principal(),
         &digest,
     )
-    .await
-    .unwrap();
+    .await?;
     let second = RunIntent {
         goal: Some("Replacement request".to_owned()),
         ..first
@@ -470,8 +440,7 @@ async fn retries_replace_only_unstarted_pending_metadata() {
         "Replacement title".to_owned(),
         principal(),
     )
-    .await
-    .unwrap();
+    .await?;
     assert_eq!(replacement.title, "Replacement title");
     assert_eq!(replacement.goal, "Replacement request");
     assert!(matches!(
@@ -488,16 +457,17 @@ async fn retries_replace_only_unstarted_pending_metadata() {
         Err(DefinitionError::AlreadyExists(_))
     ));
     assert_eq!(
-        get(&pool, &project, run_id).await.unwrap().title,
+        get(&pool, &project, run_id).await?.title,
         "Replacement title"
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn metadata_failure_happens_before_native_creation() {
-    let pool = pool().await;
+async fn metadata_failure_happens_before_native_creation() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let project = scope(Uuid::new_v4());
-    let stored = version(&pool, &project).await;
+    let stored = version(&pool, &project).await?;
     let run_id = Ulid(ulid::Ulid::new());
     let request = intent(stored.id);
     let mut definition = prepare(
@@ -505,8 +475,7 @@ async fn metadata_failure_happens_before_native_creation() {
         &request,
         &stored,
         "Explicit server title".to_owned(),
-    )
-    .unwrap();
+    )?;
     definition.workflow_version_id = WorkflowVersionId::from_bytes(b"missing-version");
     assert!(matches!(
         super::super::definitions_pg::start_native_run(
@@ -519,16 +488,17 @@ async fn metadata_failure_happens_before_native_creation() {
         .await,
         Err(DefinitionError::Database(_))
     ));
-    let run_scope = Scope::new("org", project.project().to_string()).unwrap();
+    let run_scope = Scope::new("org", project.project().to_string())?;
     assert!(matches!(
         super::super::get(&pool, &run_scope, super::super::ulid_to_uuid(run_id.0)).await,
         Err(ApiRunError::NotFound)
     ));
+    Ok(())
 }
 
 #[tokio::test]
-async fn catalogs_workflows_and_rejects_unknown_names() {
-    let pool = pool().await;
+async fn catalogs_workflows_and_rejects_unknown_names() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let project = scope(Uuid::new_v4());
     let version = WorkflowVersion {
         entrypoint: "workflow.yaml".to_owned(),
@@ -536,9 +506,8 @@ async fn catalogs_workflows_and_rejects_unknown_names() {
         workflow_dependencies: BTreeMap::new(),
     };
     super::super::versions::create(&pool, &project, &version)
-        .await
-        .unwrap();
-    let (items, has_more) = workflows(&pool, &project, 20, 0).await.unwrap();
+        .await?;
+    let (items, has_more) = workflows(&pool, &project, 20, 0).await?;
     assert!(!has_more);
     assert!(items.iter().any(|item| item.name == "Test Workflow"
         && item.slug == "test-workflow"
@@ -546,8 +515,7 @@ async fn catalogs_workflows_and_rejects_unknown_names() {
         && item.graph == YAML));
     assert_eq!(
         workflow(&pool, &project, "Test Workflow")
-            .await
-            .unwrap()
+            .await?
             .slug,
         "test-workflow"
     );
@@ -555,12 +523,13 @@ async fn catalogs_workflows_and_rejects_unknown_names() {
         workflow(&pool, &project, "does-not-exist").await,
         Err(DefinitionError::WorkflowNotFound(_))
     ));
+    Ok(())
 }
 
 #[test]
-fn validates_titles_and_targets() {
+fn validates_titles_and_targets() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(
-        normalize_title("  Explicit server title  ").unwrap(),
+        normalize_title("  Explicit server title  ")?,
         "Explicit server title"
     );
     for title in ["   ", "First\nSecond", &"x".repeat(101)] {
@@ -581,24 +550,26 @@ fn validates_titles_and_targets() {
     ));
     assert!(serde_json::from_str::<RunTarget>(r#"{"kind":"none","path":"/tmp"}"#).is_err());
     assert!(matches!(
-        serde_json::from_str::<RunTarget>(r#"{"kind":"none"}"#).unwrap(),
+        serde_json::from_str::<RunTarget>(r#"{"kind":"none"}"#)?,
         RunTarget::None {}
     ));
+    Ok(())
 }
 
 #[test]
-fn prepares_graph_counts_and_default_environment() {
+fn prepares_graph_counts_and_default_environment() -> Result<(), Box<dyn std::error::Error>> {
+    let canonical_bytes = WorkflowVersion {
+        entrypoint: "workflow.yaml".to_owned(),
+        files: BTreeMap::from([("workflow.yaml".to_owned(), YAML.to_owned())]),
+        workflow_dependencies: BTreeMap::new(),
+    }
+    .validate()?;
     let version = StoredVersion {
-        id: WorkflowVersionId::from_bytes(b"test"),
+        id: WorkflowVersionId::from_bytes(&canonical_bytes),
         entrypoint: "workflow.yaml".to_owned(),
         name: "Test Workflow".to_owned(),
         slug: "test-workflow".to_owned(),
-        canonical_bytes: serde_json::to_vec(&WorkflowVersion {
-            entrypoint: "workflow.yaml".to_owned(),
-            files: BTreeMap::from([("workflow.yaml".to_owned(), YAML.to_owned())]),
-            workflow_dependencies: BTreeMap::new(),
-        })
-        .unwrap(),
+        canonical_bytes,
         dependencies: BTreeMap::new(),
         created_at: 0,
     };
@@ -607,8 +578,7 @@ fn prepares_graph_counts_and_default_environment() {
         &intent(version.id),
         &version,
         "Explicit server title".to_owned(),
-    )
-    .unwrap();
+    )?;
     assert_eq!(prepared.graph_name, "Test Workflow");
     assert_eq!(prepared.node_count, 2);
     assert_eq!(prepared.edge_count, 1);
@@ -622,7 +592,7 @@ fn prepares_graph_counts_and_default_environment() {
         &without_goal,
         &version,
         "Untitled".to_owned(),
-    ).unwrap();
+    )?;
     let start = super::super::definitions_pg::start_of(&no_goal, &without_goal);
     assert!(start.context["goal"].is_null());
     let start = super::super::definitions_pg::start_of(&prepared, &intent(version.id));
@@ -639,48 +609,47 @@ fn prepares_graph_counts_and_default_environment() {
         Err(DefinitionError::InvalidParent(detail))
             if detail == "A run cannot be its own parent."
     ));
+    Ok(())
 }
 
 #[test]
-fn status_and_principal_serialise_like_the_public_contract() {
+fn status_and_principal_serialise_like_the_public_contract() -> Result<(), Box<dyn std::error::Error>> {
     let principal = Principal::user(
         "https://issuer.example".to_owned(),
         "subject".to_owned(),
         "octocat".to_owned(),
         AuthMethod::Github,
     );
-    let encoded = serde_json::to_value(&principal).unwrap();
+    let encoded = serde_json::to_value(&principal)?;
     assert_eq!(encoded["kind"], "user");
     assert_eq!(encoded["identity"]["issuer"], "https://issuer.example");
     assert_eq!(encoded["auth_method"], "github");
     assert_eq!(
         serde_json::to_value(RunStatus::Failed {
             reason: FailureReason::WorkflowError,
-        })
-        .unwrap(),
+        })?,
         serde_json::json!({"kind": "failed", "reason": "workflow_error"})
     );
     assert_eq!(
-        serde_json::to_value(RunStatus::Submitted).unwrap(),
+        serde_json::to_value(RunStatus::Submitted)?,
         serde_json::json!({"kind": "submitted"})
     );
     assert_eq!(
-        serde_json::to_value(RunSize::Xs).unwrap(),
+        serde_json::to_value(RunSize::Xs)?,
         serde_json::json!("XS")
     );
     assert_eq!(
-        serde_json::to_value(RunControlAction::Unpause).unwrap(),
+        serde_json::to_value(RunControlAction::Unpause)?,
         serde_json::json!("unpause")
     );
     assert_eq!(
         serde_json::to_value(Principal::System {
             system_kind: SystemActorKind::Engine,
-        })
-        .unwrap(),
+        })?,
         serde_json::json!({"kind": "system", "system_kind": "engine"})
     );
     assert_eq!(
-        serde_json::to_value(RunTiming::new(100, 60, 40)).unwrap(),
+        serde_json::to_value(RunTiming::new(100, 60, 40))?,
         serde_json::json!({
             "wall_time_ms": 100,
             "inference_time_ms": 60,
@@ -688,13 +657,14 @@ fn status_and_principal_serialise_like_the_public_contract() {
             "active_time_ms": 100
         })
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn a_single_connection_pool_still_creates_a_run() {
-    let pool = pool_with(1).await;
+async fn a_single_connection_pool_still_creates_a_run() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool_with(1).await?;
     let project = scope(Uuid::new_v4());
-    let stored = version(&pool, &project).await;
+    let stored = version(&pool, &project).await?;
     let run_id = Ulid(ulid::Ulid::new());
     let request = intent(stored.id);
     let created = tokio::time::timeout(
@@ -710,17 +680,17 @@ async fn a_single_connection_pool_still_creates_a_run() {
         ),
     )
     .await
-    .expect("run creation deadlocked on a single connection")
-    .unwrap();
+    .map_err(|error| format!("run creation deadlocked on a single connection: {error}"))??;
     assert_eq!(created.run_id, run_id);
-    assert_eq!(get(&pool, &project, run_id).await.unwrap().run_id, run_id);
+    assert_eq!(get(&pool, &project, run_id).await?.run_id, run_id);
+    Ok(())
 }
 
 #[tokio::test]
-async fn ten_simultaneous_requests_finish_on_two_connections() {
-    let pool = pool_with(2).await;
+async fn ten_simultaneous_requests_finish_on_two_connections() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool_with(2).await?;
     let project = scope(Uuid::new_v4());
-    let stored = version(&pool, &project).await;
+    let stored = version(&pool, &project).await?;
     let run_id = Ulid(ulid::Ulid::new());
     let requests = (0..10).map(|_| {
         let pool = pool.clone();
@@ -745,9 +715,9 @@ async fn ten_simultaneous_requests_finish_on_two_connections() {
         futures::future::join_all(requests),
     )
     .await
-    .expect("simultaneous run creation deadlocked on two connections");
+    .map_err(|error| format!("simultaneous run creation deadlocked on two connections: {error}"))?;
     for result in results {
-        assert_eq!(result.unwrap().run_id, run_id);
+        assert_eq!(result?.run_id, run_id);
     }
     let definitions: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM public.scarlett_api_run_definitions
@@ -756,8 +726,7 @@ async fn ten_simultaneous_requests_finish_on_two_connections() {
     .bind(project.org())
     .bind(project.project())
     .fetch_one(&pool)
-    .await
-    .unwrap();
+    .await?;
     assert_eq!(definitions, 1);
     let native: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM public.scarlett_api_runs
@@ -766,17 +735,17 @@ async fn ten_simultaneous_requests_finish_on_two_connections() {
     .bind(project.org())
     .bind(project.project().to_string())
     .fetch_one(&pool)
-    .await
-    .unwrap();
+    .await?;
     assert_eq!(native, 1);
+    Ok(())
 }
 
 #[tokio::test]
-async fn a_crash_at_each_admission_step_leaves_nothing() {
-    let pool = pool().await;
+async fn a_crash_at_each_admission_step_leaves_nothing() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = pool().await?;
     let project = scope(Uuid::new_v4());
-    let stored = version(&pool, &project).await;
-    let run_scope = Scope::new("org", project.project().to_string()).unwrap();
+    let stored = version(&pool, &project).await?;
+    let run_scope = Scope::new("org", project.project().to_string())?;
     for step in 1..=3 {
         let run_id = Ulid(ulid::Ulid::new());
         let request = intent(stored.id);
@@ -785,10 +754,9 @@ async fn a_crash_at_each_admission_step_leaves_nothing() {
             &request,
             &stored,
             "Explicit server title".to_owned(),
-        )
-        .unwrap();
+        )?;
         let digest = super::super::definitions_pg::digest_of(&definition, &request);
-        let mut transaction = pool.begin().await.unwrap();
+        let mut transaction = pool.begin().await?;
         store_definition(
             &mut transaction,
             &project,
@@ -796,8 +764,7 @@ async fn a_crash_at_each_admission_step_leaves_nothing() {
             &principal(),
             &digest,
         )
-        .await
-        .unwrap();
+        .await?;
         if step >= 2 {
             crate::api_runs::accept_in(
                 &mut transaction,
@@ -805,8 +772,7 @@ async fn a_crash_at_each_admission_step_leaves_nothing() {
                 super::super::definitions_pg::start_of(&definition, &request),
                 Some(&principal()),
             )
-            .await
-            .unwrap();
+            .await?;
         }
         if step >= 3 {
             sqlx::query(
@@ -819,10 +785,9 @@ async fn a_crash_at_each_admission_step_leaves_nothing() {
             .bind(super::super::ulid_to_uuid(run_id.0))
             .bind(run_id.to_string())
             .execute(&mut *transaction)
-            .await
-            .unwrap();
+            .await?;
         }
-        transaction.rollback().await.unwrap();
+        transaction.rollback().await?;
         assert!(
             matches!(
                 get(&pool, &project, run_id).await,
@@ -838,16 +803,17 @@ async fn a_crash_at_each_admission_step_leaves_nothing() {
             "step {step} left a native run behind"
         );
     }
+    Ok(())
 }
 
 fn pending_definition(
     stored: &StoredVersion,
     title: &str,
-) -> (PreparedDefinition, RunIntent, [u8; 32]) {
+) -> Result<(PreparedDefinition, RunIntent, [u8; 32]), Box<dyn std::error::Error>> {
     let request = intent(stored.id);
-    let definition = prepare(Ulid(ulid::Ulid::new()), &request, stored, title.to_owned()).unwrap();
+    let definition = prepare(Ulid(ulid::Ulid::new()), &request, stored, title.to_owned())?;
     let digest = super::super::definitions_pg::digest_of(&definition, &request);
-    (definition, request, digest)
+    Ok((definition, request, digest))
 }
 
 async fn store_pending(
@@ -855,17 +821,17 @@ async fn store_pending(
     project: &ProjectScope,
     definition: &PreparedDefinition,
     request: &RunIntent,
-) {
+) -> Result<(), Box<dyn std::error::Error>> {
     let digest = super::super::definitions_pg::digest_of(definition, request);
     store_definition(
-        &mut pool.acquire().await.unwrap(),
+        &mut *pool.acquire().await?,
         project,
         definition,
         &principal(),
         &digest,
     )
-    .await
-    .unwrap();
+    .await?;
+    Ok(())
 }
 
 async fn store_interrupted(
@@ -874,29 +840,28 @@ async fn store_interrupted(
     definition: &PreparedDefinition,
     request: &RunIntent,
     native_request: &RunIntent,
-) {
+) -> Result<(), Box<dyn std::error::Error>> {
     let digest = super::super::definitions_pg::digest_of(definition, request);
-    let run_scope = Scope::new(project.org(), project.project().to_string()).unwrap();
-    let mut transaction = pool.begin().await.unwrap();
+    let run_scope = Scope::new(project.org(), project.project().to_string())?;
+    let mut transaction = pool.begin().await?;
     store_definition(&mut transaction, project, definition, &principal(), &digest)
-        .await
-        .unwrap();
+        .await?;
     crate::api_runs::accept_in(
         &mut transaction,
         &run_scope,
         super::super::definitions_pg::start_of(definition, native_request),
         Some(&principal()),
     )
-    .await
-    .unwrap();
-    transaction.commit().await.unwrap();
+    .await?;
+    transaction.commit().await?;
+    Ok(())
 }
 
 async fn definition_row(
     pool: &PgPool,
     project: &ProjectScope,
     run_id: Ulid,
-) -> Option<(Option<Uuid>, bool, Option<Vec<u8>>)> {
+) -> Result<Option<(Option<Uuid>, bool, Option<Vec<u8>>)>, Box<dyn std::error::Error>> {
     sqlx::query_as(
         "SELECT native_run_id, started_at IS NOT NULL AS started, request_digest
          FROM public.scarlett_api_run_definitions
@@ -907,170 +872,10 @@ async fn definition_row(
     .bind(run_id.to_string())
     .fetch_optional(pool)
     .await
-    .unwrap()
+    .map_err(Into::into)
 }
 
-#[tokio::test]
-async fn startup_reconciliation_preserves_native_runs_and_grace_period_orphans() {
-    let pool = pool().await;
-    let org = format!("reconcile-{}", Uuid::new_v4());
-    let project = ProjectScope::new(org.as_str(), Uuid::new_v4());
-    let stored = version(&pool, &project).await;
+static DEFINITION_BACKFILL_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    let (null_definition, null_request, null_digest) = pending_definition(&stored, "Null digest");
-    store_interrupted(
-        &pool,
-        &project,
-        &null_definition,
-        &null_request,
-        &null_request,
-    )
-    .await;
-    sqlx::query(
-        "UPDATE public.scarlett_api_run_definitions SET request_digest = NULL
-         WHERE org = $1 AND project_id = $2 AND run_id = $3",
-    )
-    .bind(project.org())
-    .bind(project.project())
-    .bind(null_definition.run_id.to_string())
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    let (mismatch_definition, mismatch_request, mismatch_digest) =
-        pending_definition(&stored, "Mismatched digest");
-    let mut native_request = mismatch_request.clone();
-    native_request.goal = Some("Changed native request".to_owned());
-    let native_mismatch_digest =
-        super::super::definitions_pg::digest_of(&mismatch_definition, &native_request);
-    assert_ne!(mismatch_digest, native_mismatch_digest);
-    store_interrupted(
-        &pool,
-        &project,
-        &mismatch_definition,
-        &mismatch_request,
-        &native_request,
-    )
-    .await;
-
-    let (live_definition, live_request, live_digest) =
-        pending_definition(&stored, "Matching digest");
-    store_interrupted(
-        &pool,
-        &project,
-        &live_definition,
-        &live_request,
-        &live_request,
-    )
-    .await;
-
-    let (young_definition, young_request, young_digest) =
-        pending_definition(&stored, "Young orphan");
-    store_pending(&pool, &project, &young_definition, &young_request).await;
-    let (old_definition, old_request, _) = pending_definition(&stored, "Old orphan");
-    store_pending(&pool, &project, &old_definition, &old_request).await;
-    sqlx::query(
-        "UPDATE public.scarlett_api_run_definitions
-         SET created_at = now() - interval '2 hours'
-         WHERE org = $1 AND project_id = $2 AND run_id = $3",
-    )
-    .bind(project.org())
-    .bind(project.project())
-    .bind(old_definition.run_id.to_string())
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    let resolved = super::super::definitions_pg::reconcile_scoped(&pool, Some(org.as_str()))
-        .await
-        .unwrap();
-    assert_eq!(resolved, 4);
-
-    let (native_id, started, digest) = definition_row(&pool, &project, null_definition.run_id)
-        .await
-        .unwrap();
-    assert_eq!(
-        native_id,
-        Some(super::super::ulid_to_uuid(null_definition.run_id.0))
-    );
-    assert!(started);
-    assert_eq!(digest.as_deref(), Some(null_digest.as_slice()));
-    assert_eq!(
-        get(&pool, &project, null_definition.run_id)
-            .await
-            .unwrap()
-            .run_id,
-        null_definition.run_id
-    );
-
-    let (native_id, started, digest) = definition_row(&pool, &project, mismatch_definition.run_id)
-        .await
-        .unwrap();
-    assert_eq!(
-        native_id,
-        Some(super::super::ulid_to_uuid(mismatch_definition.run_id.0))
-    );
-    assert!(started);
-    assert_eq!(digest.as_deref(), Some(mismatch_digest.as_slice()));
-    assert!(matches!(
-        get(&pool, &project, mismatch_definition.run_id).await,
-        Err(DefinitionError::NotFound(_))
-    ));
-    let run_scope = Scope::new(project.org(), project.project().to_string()).unwrap();
-    let native = super::super::get(
-        &pool,
-        &run_scope,
-        super::super::ulid_to_uuid(mismatch_definition.run_id.0),
-    )
-    .await
-    .unwrap();
-    assert_eq!(native.context.unwrap()["goal"], "Changed native request");
-    let stored_native_digest: Vec<u8> = sqlx::query_scalar(
-        "SELECT request_digest FROM public.scarlett_api_runs
-         WHERE org = $1 AND project_id = $2 AND run_id = $3",
-    )
-    .bind(project.org())
-    .bind(project.project().to_string())
-    .bind(super::super::ulid_to_uuid(mismatch_definition.run_id.0))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(stored_native_digest, native_mismatch_digest);
-
-    let (native_id, started, digest) = definition_row(&pool, &project, live_definition.run_id)
-        .await
-        .unwrap();
-    assert_eq!(
-        native_id,
-        Some(super::super::ulid_to_uuid(live_definition.run_id.0))
-    );
-    assert!(started);
-    assert_eq!(digest.as_deref(), Some(live_digest.as_slice()));
-    assert_eq!(
-        get(&pool, &project, live_definition.run_id)
-            .await
-            .unwrap()
-            .run_id,
-        live_definition.run_id
-    );
-
-    let (native_id, started, digest) = definition_row(&pool, &project, young_definition.run_id)
-        .await
-        .unwrap();
-    assert_eq!(native_id, None);
-    assert!(!started);
-    assert_eq!(digest.as_deref(), Some(young_digest.as_slice()));
-    assert!(
-        definition_row(&pool, &project, old_definition.run_id)
-            .await
-            .is_none()
-    );
-    assert_eq!(
-        super::super::definitions_pg::reconcile_scoped(&pool, Some(org.as_str()))
-            .await
-            .unwrap(),
-        0
-    );
-}
-
+include!("definitions-reconcile-tests.rs");
 include!("definitions-reconcile-extra-tests.rs");

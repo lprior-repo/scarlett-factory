@@ -1,6 +1,14 @@
 use super::super::super::publication_receipt::{Finding, Finish, Probe, Receipt};
 use super::super::{Effects, PendingHandler, PendingStartDisposition, Runtime};
 use super::*;
+
+fn mid_audit() -> scarlett_runtime::events::run::RouteAudit {
+    scarlett_runtime::events::run::RouteAudit {
+        variant: scarlett_runtime::fleet_config::RouteTier::Escalated,
+        tier: Some(scarlett_runtime::fleet_config::StationTier::Mid),
+        model: "gpt-5.6-luna".into(), reason: "Cheap attempt limit reached", failed_tries: 3, cheap_limit: 3,
+    }
+}
 use crate::units::ProjectReads;
 use std::future::Future;
 use std::pin::Pin;
@@ -10,6 +18,9 @@ use scarlett_runtime::pg::factory_dispatch_leases::{LeaseClaim, claim_pending_st
 use scarlett_runtime::run_start::kickoff::kickoff_run_id;
 use scarlett_runtime::run_start::session::RunBinding;
 use serde_json::{Value, json};
+
+#[path = "dispatch-retry-evidence-tests.rs"]
+mod retry_tests;
 
 const ID: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
 const BINDING: &str = "3dc042b1-5d1d-4bd0-8ca1-ffdee9a38451";
@@ -141,14 +152,15 @@ impl Fixture {
         let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&database.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        Self::seed(pool, Some(database)).await
+        Self::seed(pool, Some(database), "p1").await
     }
 
     async fn seed(
         pool: PgPool,
         database: Option<replay_db_rs::ReplayDb>,
+        project: &str,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let fixture = Self::reserved(pool, database).await?;
+        let fixture = Self::reserved(pool, database, project).await?;
         fixture
             .attempt(OWNER)
             .open(&fixture.pool, &fixture.run(), STARTED, None)
@@ -159,43 +171,47 @@ impl Fixture {
     async fn reserved(
         pool: PgPool,
         database: Option<replay_db_rs::ReplayDb>,
+        project: &str,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         scarlett_runtime::events::ensure_schema(&pool).await?;
         sqlx::query(
             "INSERT INTO public.scarlett_worker_identities
              (project_id,worker_id,public_key,registered_at_ms,enrollment_id)
-             VALUES ('p1',$1,$2,1,$3)",
+             VALUES ($4,$1,$2,1,$3)",
         )
         .bind(VERIFIER)
         .bind(&[9u8; 32][..])
         .bind(ENROLLMENT)
+        .bind(project)
         .execute(&pool)
         .await?;
         sqlx::query(
             "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id,
                  role, thread_id, resource_id, session_id, branch, status, created_at)
-             VALUES ($1::uuid, 'local', 'p1', 'work1', 'build', 'thread1', 'p1',
+             VALUES ($1::uuid, 'local', $2, 'work1', 'build', 'thread1', $2,
                      'session1', 'main', 'active', now())",
         )
         .bind(BINDING)
+        .bind(project)
         .execute(&pool)
         .await?;
         sqlx::query(
             "INSERT INTO factory_pending_starts
              (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
               attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at)
-             VALUES ($1::uuid, 'local', 'p1', $3, 'decision-kickoff', 'execute', 'leased',
+             VALUES ($1::uuid, 'local', $4, $3, 'decision-kickoff', 'execute', 'leased',
                      1, 1, now(), $2, now() + interval '1 minute', now(), now())",
         )
         .bind(ID)
         .bind(OWNER)
         .bind(BINDING)
+        .bind(project)
         .execute(&pool)
         .await?;
         let record = PendingStart {
             id: ID.into(),
             org_id: "local".into(),
-            factory_project_id: "p1".into(),
+            factory_project_id: project.into(),
             binding_id: BINDING.into(),
             message: Some("execute".into()),
             kickoff_key: "decision-kickoff".into(),
@@ -224,7 +240,7 @@ impl Fixture {
             role: "build".into(),
             started_by: "local".into(),
             org_id: "local".into(),
-            factory_project_id: "p1".into(),
+            factory_project_id: self.record.factory_project_id.clone(),
             work_item_id: "work1".into(),
             work_item_name: None,
             session_id: "session1".into(),
@@ -443,7 +459,7 @@ async fn admitted_kickoff_cannot_open_after_its_binding_is_revoked()
     let lab = crate::fresh_schema::tests::Lab::open("admitted_kickoff")
         .await?
         .ok_or("requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes")?;
-    let mut fixture = Fixture::seed(lab.pool.clone(), None)
+    let mut fixture = Fixture::seed(lab.pool.clone(), None, "p1")
         .await
         .map_err(|error| error.to_string())?;
     let owner = fixture.claim(2).await.map_err(|error| error.to_string())?;
@@ -818,7 +834,7 @@ async fn card_in_work()
              stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at)
          VALUES ($2::uuid,'local',$1,$3,'work','[\"execute\"]',
              '[{\"stage\":\"execute\",\"enteredAt\":\"2000-01-01T00:00:00Z\",\"by\":\"local\"}]',
-             '{}','{}',1,'local',now(),now(),now())",
+             '{}','{\"estimatedModules\":1}',1,'local',now(),now(),now())",
     ).bind(project).bind(card).bind(work).execute(pool).await?;
 
     Ok((db, storage))
@@ -1067,6 +1083,8 @@ async fn stopped_move_releases_card(abandoned: bool) -> TestResult {
     let pool = &storage.pool;
     let (project, card) = (PROJECT, CARD);
     let (mut old, old_binding, old_run) = start_work(pool, "stopped-seat").await?;
+    sqlx::query("UPDATE factory_board_items SET metadata = metadata - 'estimatedModules' WHERE id=$1::uuid")
+        .bind(card).execute(pool).await?;
     let old_attempt = Attempt {
         record: &old,
         owner: OWNER,
@@ -1190,6 +1208,8 @@ async fn stopped_move_releases_card(abandoned: bool) -> TestResult {
         )
     );
 
+    sqlx::query("UPDATE factory_board_items SET metadata = metadata || '{\"estimatedModules\":1}'::jsonb WHERE id=$1::uuid")
+        .bind(card).execute(pool).await?;
     let (new, binding, run) = start_work(pool, "fresh-seat").await?;
     let feed = Default::default();
     let claim = OutcomeClaim::new(&new, OWNER);
@@ -1281,7 +1301,7 @@ async fn kickoff_settlement_publishes_terminal_failure_using_the_recovered_run_a
             &fixture.pool,
             &run,
             STARTED,
-            Some(scarlett_runtime::fleet_config::RouteTier::Escalated),
+            Some(mid_audit()),
         )
         .await?;
     let tier: Option<String> = sqlx::query_scalar(
@@ -1291,6 +1311,12 @@ async fn kickoff_settlement_publishes_terminal_failure_using_the_recovered_run_a
     .fetch_one(&fixture.pool)
     .await?;
     assert_eq!(tier.as_deref(), Some("escalated"));
+    let reason: (String, String, String) = sqlx::query_as("SELECT model,detail->>'reason',detail->>'failedTries' FROM scarlett.event WHERE kind='run_start' AND run_id=$1")
+        .bind(&run.kickoff_id).fetch_one(&fixture.pool).await?;
+    assert_eq!(reason, ("gpt-5.6-luna".into(), "Cheap attempt limit reached".into(), "3".into()));
+    let actual: String = sqlx::query_scalar("SELECT detail->>'routeTier' FROM scarlett.event WHERE kind='run_start' AND run_id=$1")
+        .bind(&fifth).fetch_one(&fixture.pool).await?;
+    assert_eq!(actual, "mid");
     fixture
         .attempt(&fifth_owner)
         .stage_completion(&fixture.pool, &fifth, ENDED, &bare_end(RunOutcome::Error))
@@ -1589,7 +1615,15 @@ async fn kickoff_settlement_cascades_staged_telemetry_when_receipt_is_deleted() 
 
 #[tokio::test]
 async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> TestResult {
-    let mut fixture = Fixture::start().await?;
+    let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&database.url()).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    sqlx::query("INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) VALUES ($1::uuid,'local','local','Telemetry recovery',now(),now())")
+        .bind(PROJECT).execute(&pool).await?;
+    let mut fixture = Fixture::reserved(pool, Some(database), PROJECT).await?;
+    let mut run = fixture.run();
+    run.started_by = "signed-in-user".into();
+    fixture.attempt(OWNER).open(&fixture.pool, &run, STARTED, None).await?;
     fixture.stage(bare_end(RunOutcome::Complete)).await?;
     let evidence = json!({
         "calls": [{
@@ -1602,11 +1636,12 @@ async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> T
     sqlx::query(
         "INSERT INTO scarlett.kickoff_completion_telemetry
             (run_id, org_id, factory_project_id, attempt, at_ms, evidence)
-         VALUES ($1, 'local', 'p1', 1, $2, $3)",
+         VALUES ($1, 'local', $4, 1, $2, $3)",
     )
     .bind(FIRST)
     .bind(ENDED)
     .bind(sqlx::types::Json(&evidence))
+    .bind(PROJECT)
     .execute(&fixture.pool)
     .await?;
     let current_owner = fixture.claim(1).await?;
@@ -1634,7 +1669,7 @@ async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> T
     let expected = (
         FIRST.to_owned(),
         "local".to_owned(),
-        "p1".to_owned(),
+        PROJECT.to_owned(),
         1,
         STARTED,
         ENDED,
@@ -1692,8 +1727,10 @@ async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> T
     let spans: Vec<(String, i64, i64)> = sqlx::query_as(
         r#"SELECT "spanType", (extract(epoch FROM "startedAtZ")*1000)::bigint,
                (extract(epoch FROM "endedAtZ")*1000)::bigint
-           FROM public.scarlett_ai_spans ORDER BY "parentSpanId" NULLS FIRST"#,
+           FROM public.scarlett_ai_spans WHERE "userId"='signed-in-user' AND "organizationId"='local'
+             AND project_id=$1::uuid ORDER BY "parentSpanId" NULLS FIRST"#,
     )
+    .bind(PROJECT)
     .fetch_all(&fixture.pool)
     .await?;
     assert_eq!(
@@ -1705,7 +1742,7 @@ async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> T
     );
     let metrics: Vec<(String, i32)> = sqlx::query_as(
         "SELECT payload->>'name', (payload->>'value')::int FROM scarlett_observability_events
-         WHERE kind='metric' ORDER BY payload->>'name'",
+         WHERE kind='metric' AND payload->>'userId'='signed-in-user' ORDER BY payload->>'name'",
     )
     .fetch_all(&fixture.pool)
     .await?;
@@ -1741,7 +1778,7 @@ async fn stop_before_open_retires_the_marked_binding() -> TestResult {
     let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
     let pool = PgPool::connect(&database.url()).await?;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    let fixture = Fixture::reserved(pool, Some(database)).await?;
+    let fixture = Fixture::reserved(pool, Some(database), "p1").await?;
     sqlx::query("UPDATE factory_run_bindings SET stop_requested_at=now() WHERE id=$1::uuid")
         .bind(BINDING)
         .execute(&fixture.pool)
@@ -2269,6 +2306,12 @@ async fn protected_publication_recovery_acknowledges_the_sealed_effect() -> Test
     .fetch_one(&fixture.pool)
     .await?;
     assert_eq!(protected, ("published".into(), REVISION.into(), true));
+    let checks: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT check_kind, source_repository_id, baseline_revision, verified_branch FROM scarlett_post_merge_checks
+         WHERE org_id='local' AND project_id='p1' AND merge_commit_sha=$1 ORDER BY check_kind",
+    ).bind(REVISION).fetch_all(&fixture.pool).await?;
+    assert_eq!(checks, ["benchmark", "mutation", "specification"].map(|kind|
+        (kind.into(), "repo1".into(), PARENT.into(), "main".into())));
     assert_eq!(
         publication_events(&fixture).await?,
         vec![json!({

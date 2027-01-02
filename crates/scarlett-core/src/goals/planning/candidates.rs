@@ -32,7 +32,7 @@ fn customer_kind(kind: FlowItem) -> Option<usize> {
         FlowItem::Defect => Some(1),
         FlowItem::Risk => Some(2),
         FlowItem::Debt => Some(3),
-        FlowItem::Improvement => None,
+        FlowItem::Improvement | FlowItem::Triage => None,
     }
 }
 

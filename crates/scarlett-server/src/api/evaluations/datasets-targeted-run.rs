@@ -26,6 +26,7 @@ pub(in super::super) async fn run_experiment_item(
     let selections = request.extensions().get::<std::sync::Arc<super::super::super::stored_agents::models::Selections>>().cloned();
     let project_scope = request.extensions().get::<super::super::contract::ProjectScope>().cloned();
     let scoring = request.extensions().get::<ScoringRuntime>().cloned();
+    let controller = request.extensions().get::<std::sync::Arc<crate::units::agent_controller::ControllerTurnRuntime>>().cloned();
     let auth = scoring.as_ref().map(|_| RequestAuth {
             user_id: scope.user_id().to_string(),
             org_id: scope.org_id().to_string(),
@@ -35,6 +36,7 @@ pub(in super::super) async fn run_experiment_item(
         attempt,
         mut context,
         agent_model,
+        item_timeout,
     }) = RunOptions::parse(request).await
     else {
         return failure(&headers, StatusCode::BAD_REQUEST, "Invalid request body");
@@ -44,7 +46,7 @@ pub(in super::super) async fn run_experiment_item(
         experiment: experiment_id,
         item: item_id,
     };
-    let capture = match targeted_results::capture_manual(pool, key).await {
+    let capture = match targeted_results::capture_manual(pool, key, scope).await {
         Ok(Ok(capture)) => capture,
         Ok(Err(rejection)) => return rejected(&headers, key, rejection),
         Err(error) => return storage_error(&headers, error),
@@ -75,6 +77,27 @@ pub(in super::super) async fn run_experiment_item(
     } else if let Some(agent) = agent {
         let (outcome, retries) = agent.execute(project, &capture.revision.input, Some(&Value::Object(context)), project_scope.as_ref()).await;
         (Some(outcome), retries)
+    } else if capture.binding.target_type.as_deref() == Some("agent-controller") {
+        let options = json!({"agentModel":agent_model,"itemTimeout":item_timeout});
+        let run = match super::super::managed::controller_trial::admit(scope, &options, &headers) {
+            Ok(run) => run,
+            Err(response) => return response,
+        };
+        let (outcome, retries) = super::super::managed::controller_trial::execute(
+            controller.as_deref(), project, &run, &capture.revision.input, Some(&Value::Object(context)),
+        ).await;
+        (Some(outcome), retries)
+    } else if capture.binding.target_type.as_deref() == Some("scorer") {
+        let config = scoring.as_ref().map(ScoringRuntime::config);
+        let default = crate::units::stored_judge_runtime::StoredJudgeConfig::default();
+        let outcome = crate::units::stored_judge_runtime::run_scorer_target(
+            pool, config.unwrap_or(&default), scope.org_id(), scope.project_key(),
+            (experiment_id, dataset_id, item_id, attempt),
+            capture.binding.target_id.as_deref().unwrap_or_default(), &capture.revision.input,
+        ).await.map_err(output_processor::ProcessorError::Agent);
+        (Some(outcome), 0)
+    } else if let Some(id) = capture.binding.target_id.as_deref().filter(|id| *id != output_processor::TARGET_ID) {
+        (Some(super::super::managed::execute_input_workflow(id, &capture.revision.input)), 0)
     } else {
         (Some(output_processor::execute(&capture.revision.input, &context)), 0)
     };
@@ -149,6 +172,7 @@ struct RunOptions {
     attempt: i32,
     context: Map<String, Value>,
     agent_model: Option<Value>,
+    item_timeout: Option<Value>,
 }
 
 impl RunOptions {
@@ -188,6 +212,7 @@ impl RunOptions {
             attempt,
             context,
             agent_model,
+            item_timeout: fields.remove("itemTimeout"),
         })
     }
 }
@@ -234,21 +259,8 @@ fn admit(
             format!("Target not found: {target_type} \"{target_id}\""),
         ));
     }
-    if target_type != "agent" && (target_type, target_id) != ("workflow", output_processor::TARGET_ID) {
-        return Err((
-            StatusCode::NOT_IMPLEMENTED,
-            "native_route_unavailable".to_owned(),
-        ));
-    }
     if capture.purge_metadata.is_some() {
         return Ok(());
-    }
-    if target_type == "workflow" && !output_processor::supports_input(&capture.revision.input) {
-        return Err((
-            StatusCode::NOT_IMPLEMENTED,
-            "Native output processor requires outputStep with empty messages and systemMessages"
-                .to_owned(),
-        ));
     }
     if auth.is_none() && capture.scorer_ids().is_some() {
         return Err((StatusCode::NOT_IMPLEMENTED, UNSUPPORTED_SCORING.to_owned()));

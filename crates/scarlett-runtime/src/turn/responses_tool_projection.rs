@@ -14,11 +14,6 @@ pub struct Context<'a> {
     pub estimate: Option<fn(&Value) -> Value>,
 }
 
-fn arguments_input(call: &ToolCall) -> Result<Value, FactoryError> {
-    serde_json::from_str(&call.arguments)
-        .map_err(|_| FactoryError::new("tool call arguments are not JSON"))
-}
-
 fn response_id(value: &Value) -> &str {
     match value.get("id").and_then(Value::as_str) {
         Some(id) => id,
@@ -154,22 +149,29 @@ fn db_part(
     created_at: &str,
     estimate: Option<fn(&Value) -> Value>,
 ) -> Result<Value, FactoryError> {
-    let invocation = match &call.result {
-        Err(error) => json!({
-            "args": arguments_input(call)?,
-            "toolCallId": call.call_id,
-            "toolName": call.name,
-            "errorText": error,
-            "state": "output-error",
-        }),
-        Ok(value) => json!({
-            "args": arguments_input(call)?,
-            "toolCallId": call.call_id,
-            "toolName": call.name,
-            "result": value,
-            "state": "result",
-        }),
+    let (input, raw) = match serde_json::from_str::<Value>(&call.arguments) {
+        Ok(input) => (input, None),
+        Err(_) if call.result.is_err() => (Value::Null, Some(call.arguments.as_str())),
+        Err(_) => return Err(FactoryError::new("tool call arguments are not JSON")),
     };
+    let mut invocation = json!({
+        "args": input,
+        "toolCallId": call.call_id,
+        "toolName": call.name,
+    });
+    match &call.result {
+        Err(error) => {
+            invocation["errorText"] = json!(error);
+            invocation["state"] = json!("output-error");
+            if let Some(raw) = raw {
+                invocation["rawArgs"] = json!(raw);
+            }
+        }
+        Ok(value) => {
+            invocation["result"] = value.clone();
+            invocation["state"] = json!("result");
+        }
+    }
     let provider_metadata = match estimate {
         Some(estimate) => json!({
             "openai": {"itemId": call.item_id},
@@ -191,14 +193,20 @@ fn ui_part(call: &ToolCall, db: &Value) -> Value {
     let invocation = db.get("toolInvocation");
     let input = invocation.and_then(|invocation| invocation.get("args"));
     match &call.result {
-        Err(error) => json!({
-            "callProviderMetadata": metadata,
-            "input": input,
-            "toolCallId": call.call_id,
-            "type": format!("tool-{}", call.name),
-            "errorText": error,
-            "state": "output-error",
-        }),
+        Err(error) => {
+            let mut part = json!({
+                "callProviderMetadata": metadata,
+                "input": input,
+                "toolCallId": call.call_id,
+                "type": format!("tool-{}", call.name),
+                "errorText": error,
+                "state": "output-error",
+            });
+            if let Some(raw) = invocation.and_then(|invocation| invocation.get("rawArgs")) {
+                part["rawInput"] = raw.clone();
+            }
+            part
+        }
         Ok(_) => json!({
             "callProviderMetadata": metadata,
             "input": input,

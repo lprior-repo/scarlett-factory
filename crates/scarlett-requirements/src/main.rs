@@ -25,10 +25,10 @@ mod tests_index;
 mod test_stages;
 mod text;
 
-use check::{Checkout, Violation};
+use check::Violation;
 use error::{RequirementError, Result, io_error};
 use exclusions::Exclusions;
-use extract::{SourceRoots, design, extract};
+use extract::{design, extract};
 use manifest::{MANIFEST_FILE, Manifest};
 use options::{Options, usage};
 use sha2::{Digest, Sha256};
@@ -46,39 +46,16 @@ fn design_sha256(docs: &Path) -> Result<String> {
         .collect())
 }
 
-fn checkouts<'a>(roots: &SourceRoots<'_>, manifest: &'a Manifest) -> Result<Vec<Checkout<'a>>> {
-    let checkout = |name, path: &Path, pin| {
-        Ok(Checkout {
-            name,
-            head: git::head(path)?,
-            clean: git::is_clean(path)?,
-            pin,
-        })
-    };
-    Ok(vec![
-        checkout("run_api", roots.run_api, &manifest.run_api_pin)?,
-        checkout("agent_api", roots.agent_api, &manifest.agent_api_pin)?,
-    ])
-}
-
 fn generate(options: &Options) -> Result<()> {
-    let roots = options.roots()?;
-    let (run_api_pin, agent_api_pin) = match Manifest::load_optional(&options.docs)? {
-        Some(manifest) => (manifest.run_api_pin, manifest.agent_api_pin),
-        None => (git::head(roots.run_api)?, git::head(roots.agent_api)?),
-    };
+    let sources = extract(&options.docs, &options.registry)?;
+    if let Some(issue) = check::registry_sources(&sources).first() {
+        return Err(RequirementError::Usage(format!("{}: {}", issue.id, issue.detail)));
+    }
     let mut manifest = Manifest {
-        run_api_pin,
-        agent_api_pin,
         design_sha256: design_sha256(&options.docs)?,
+        catalog_sha256: sources.catalog_sha256.clone(),
         ..Manifest::default()
     };
-    if let Some(Violation { id, detail, .. }) =
-        check::check_checkouts(&checkouts(&roots, &manifest)?).first()
-    {
-        return Err(RequirementError::Usage(format!("{id}: {detail}")));
-    }
-    let sources = extract(&roots)?;
     let old = ledger::load(&options.docs)?;
     let mut rows = ledger::merge(&sources.rows, old);
     ledger::apply_exclusions(&mut rows, &Exclusions::load(&options.docs)?);
@@ -92,7 +69,6 @@ fn generate(options: &Options) -> Result<()> {
 }
 
 fn run_check(options: &Options) -> Result<bool> {
-    let roots = options.roots()?;
     if options.results.is_empty() {
         return Err(usage(
             "check needs at least one --results file from a recorded test run",
@@ -104,7 +80,7 @@ fn run_check(options: &Options) -> Result<bool> {
     let input = check::CheckInput {
         rows: &rows,
         manifest: &manifest,
-        live: &extract(&roots)?,
+        live: &extract(&options.docs, &options.registry)?,
         design_sha256: &design_sha256(&options.docs)?,
         inventory: &tests_index::TestInventory::scan(&options.repo)?,
         results: &results,
@@ -112,7 +88,6 @@ fn run_check(options: &Options) -> Result<bool> {
     };
     let mut violations = check::check(&input);
     violations.extend(design::problems(&options.docs)?);
-    violations.extend(check::check_checkouts(&checkouts(&roots, &manifest)?));
     violations.extend(check::check_run(
         &results,
         &git::head(&options.repo)?,

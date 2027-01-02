@@ -46,6 +46,9 @@ fn now_micros() -> DateTime<Utc> {
 
 async fn apply_upgrade(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(UPGRADE).execute(pool).await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0620-budget-nodes.sql")).execute(pool).await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0555-goal-budget-states.sql").replace("public.", "").as_str()).execute(pool).await?;
+    sqlx::raw_sql("CREATE TABLE IF NOT EXISTS factory_board_items (id uuid,org_id text,factory_project_id text,work_item_id text,metadata jsonb)").execute(pool).await?;
     Ok(())
 }
 

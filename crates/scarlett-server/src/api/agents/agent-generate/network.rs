@@ -795,6 +795,9 @@ impl Network {
             .map_err(failure)?;
         let call = json!({"toolCallId":uuid::Uuid::new_v4().to_string(),"toolName":tool,"args":args,"requiresApproval":true});
         let mut input = json!({"runId":self.run_id,"model":self.model,"memory":{"thread":self.thread,"resource":self.resource,"readOnly":self.read_only}});
+        if let Some(context) = self.input.get("requestContext") {
+            input["requestContext"] = super::preparation::snapshot_context(Some(context));
+        }
         for key in ["messages", "maxSteps", "versions", "requireToolApproval"] {
             if let Some(value) = self.input.get(key) {
                 input[key] = value.clone();
@@ -820,6 +823,9 @@ impl Network {
                 results: std::mem::take(&mut self.results),
                 tool,
             }),
+            completed_steps: Vec::new(),
+            funding_round: None,
+            delivered: Vec::new(),
         };
         self.pending_cursor = Some(state);
         self.event("tool-call-approval", call);

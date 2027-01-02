@@ -69,7 +69,7 @@ async fn accounts(Query(query): Query<HashMap<String, String>>) -> Json<Value> {
     Json(json!({"items":items,"next_cursor":null}))
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     _db: ReplayDb,
     _registry: tempfile::TempDir,
     server: tokio::task::JoinHandle<()>,
@@ -85,7 +85,7 @@ impl Drop for Fixture {
 }
 
 impl Fixture {
-    async fn start() -> Self {
+    pub(super) async fn start() -> Self {
         let db = start_db().await;
         let pool = storage_at(&db.url()).pool;
         let dir = tempfile::tempdir().unwrap();
@@ -114,7 +114,11 @@ impl Fixture {
             .route("/api/v3.1/connected_accounts/link", post(link))
             .route(
                 "/api/v3.1/connected_accounts/{id}",
-                route_get(|Path(id): Path<String>| async move { Json(account(&id)) }),
+                route_get(|Path(id): Path<String>| async move { Json(account(&id)) })
+                    .delete(|headers: HeaderMap| async move {
+                        assert!(headers.get("x-api-key").is_some_and(|key| key == "test-project"));
+                        StatusCode::NO_CONTENT
+                    }),
             )
             .route("/api/v3.1/connected_accounts", route_get(accounts))
             .route("/api/v3.1/tools/{slug}", route_get(|Path(slug): Path<String>| async move {
@@ -138,7 +142,11 @@ impl Fixture {
         }
     }
 
-    fn router(&self) -> Router {
+    pub(super) fn db_url(&self) -> String {
+        self._db.url()
+    }
+
+    pub(super) fn router(&self) -> Router {
         mounted(&self._db.url(), self.config.clone())
     }
 }
@@ -433,7 +441,7 @@ async fn rejected_or_invalid_oauth_links_do_not_create_connections_or_expose_pro
             send_json(&router, Method::POST, AUTHORIZE, json!({"toolkit":toolkit})).await,
             (
                 StatusCode::BAD_GATEWAY,
-                json!({"error":"Invalid or unavailable Composio response"})
+                json!({"error":"Invalid or unavailable tool provider response"})
             ),
             "{toolkit}"
         );

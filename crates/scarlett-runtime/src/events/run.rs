@@ -225,13 +225,44 @@ pub async fn failed_tries(
     Ok(u32::try_from(failed).unwrap_or(u32::MAX))
 }
 
+pub async fn local_gpu_failed_tries(
+    pool: &PgPool, org: &str, project: &str, work: &str, role: &str,
+) -> Result<u32, EventError> {
+    let failed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM (
+            SELECT e.id FROM scarlett.event e
+            LEFT JOIN scarlett.event start ON start.run_id=e.run_id AND start.kind='run_start'
+                AND start.org_id=$1 AND start.factory_project_id=$2 AND start.work_item_id=$3 AND start.role=$4
+            WHERE e.kind='run_end' AND e.org_id=$1 AND e.factory_project_id=$2
+                AND (start.detail->>'routeTier'='cheap' OR (start.detail->>'routeTier' IS NULL AND EXISTS (
+                    SELECT 1 FROM public.scarlett_fleet_reservations r WHERE r.reservation_id=e.run_id
+                    AND r.project_id=$2 AND r.role=$4 AND r.model_tier='local_gpu')))
+                AND e.work_item_id=$3 AND e.role=$4 AND e.outcome='error'
+                AND e.id>COALESCE((SELECT max(done.id) FROM scarlett.event done
+                    WHERE done.kind='run_end' AND done.org_id=$1 AND done.factory_project_id=$2
+                        AND done.work_item_id=$3 AND done.role=$4 AND done.outcome='complete'),0)
+            LIMIT 4294967295
+        ) AS attempts",
+    ).bind(org).bind(project).bind(work).bind(role).fetch_one(pool).await?;
+    u32::try_from(failed).map_err(|_| EventError::Store(sqlx::Error::Protocol("invalid attempt count".into())))
+}
+
+pub struct RouteAudit {
+    pub variant: RouteTier,
+    pub tier: Option<scarlett_types::Tier>,
+    pub model: String,
+    pub reason: &'static str,
+    pub failed_tries: u32,
+    pub cheap_limit: u32,
+}
+
 pub async fn audit_run_start(
     tx: &mut Transaction<'_, Postgres>,
     run: &Run<'_>,
     at_ms: i64,
-    tier: Option<RouteTier>,
+    route: Option<RouteAudit>,
 ) -> Result<(), EventError> {
-    if record_run_start_on(&mut **tx, run, at_ms, None, tier).await? {
+    if record_run_start_on(&mut **tx, run, at_ms, None, route).await? {
         Ok(())
     } else {
         Err(EventError::AuditConflict(run.run_id.to_owned()))
@@ -243,7 +274,7 @@ async fn record_run_start_on<'e>(
     run: &Run<'_>,
     at_ms: i64,
     model: Option<&str>,
-    tier: Option<RouteTier>,
+    route: Option<RouteAudit>,
 ) -> Result<bool, EventError> {
     let at = timestamp(at_ms)?;
     let done = sqlx::query(INSERT_SQL)
@@ -258,10 +289,13 @@ async fn record_run_start_on<'e>(
         .bind(run.attempt)
         .bind(None::<&str>)
         .bind(None::<&str>)
-        .bind(model)
+        .bind(route.as_ref().map(|audit| audit.model.as_str()).or(model))
         .bind(None::<i64>)
         .bind(None::<f64>)
-        .bind(tier.map_or_else(|| json!({}), |tier| json!({"tier": tier.code()})))
+        .bind(route.as_ref().map_or_else(|| json!({}), |audit| json!({
+            "tier": audit.variant.code(), "routeTier": audit.tier, "reason": audit.reason,
+            "failedTries": audit.failed_tries, "cheapLimit": audit.cheap_limit,
+        })))
         .execute(executor)
         .await?;
     Ok(done.rows_affected() == 1)
@@ -358,7 +392,18 @@ async fn insert_run_end<'e>(
         .bind(end.and_then(|end| end.model))
         .bind(usage.and_then(|usage| usage.tokens))
         .bind(usage.and_then(|usage| usage.cost_usd))
-        .bind(json!({}))
+        .bind(match end.filter(|end| end.outcome == RunOutcome::Error) {
+            Some(end) => {
+                use scarlett_core::controller_action::ControllerAction as Action;
+                let action = if end.allowance_spent {
+                    Action::RequestBudgetApproval
+                } else {
+                    end.failure.map_or(Action::InspectFailure, Action::for_failure)
+                };
+                json!({"controllerAction": action})
+            }
+            None => json!({}),
+        })
         .execute(executor)
         .await?;
     Ok(done.rows_affected() == 1)

@@ -1787,6 +1787,7 @@ async fn provider_error_text_never_reaches_the_log() -> Result<(), Box<dyn std::
     let storage = storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    scarlett_runtime::events::ensure_schema(&storage.pool).await?;
     crate::units::custom_provider_readiness::ensure_schema(&storage.pool).await?;
 
     let error =
@@ -1826,7 +1827,15 @@ async fn provider_error_text_never_reaches_the_log() -> Result<(), Box<dyn std::
     .bind(PROJECT)
     .execute(&storage.pool)
     .await?;
-    ensure_thread(&storage.pool, PROJECT, PROJECT, "").await?;
+    super::super::lifecycle::ensure_thread_on(
+        &mut *storage.pool.acquire().await?,
+        PROJECT,
+        PROJECT,
+        "",
+        "scarlett-code",
+        Some(&crate::units::contract::ProjectScope::new("local", PROJECT.parse()?)),
+    )
+    .await?;
     let (_stop, shutdown) = tokio::sync::watch::channel(false);
     let registry = super::Registry::new(shutdown);
     let runtime = fixture_runtime(&storage, false);
@@ -1852,6 +1861,7 @@ async fn provider_error_text_never_reaches_the_log() -> Result<(), Box<dyn std::
             None,
             "hello",
             &HeaderMap::new(),
+            super::TurnIdentity::local(),
         )
         .await;
         assert_eq!(

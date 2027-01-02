@@ -8,6 +8,7 @@ pub mod factory_contract_events;
 pub mod factory_dispatch_cycle;
 pub mod factory_dispatch_errors;
 pub mod factory_dispatch_policy;
+pub mod quality_priority;
 pub mod factory_dispatch_settle;
 pub mod factory_dispatch_shadow;
 pub mod factory_dispatch_wake;

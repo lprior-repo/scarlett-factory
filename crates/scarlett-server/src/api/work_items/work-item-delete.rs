@@ -11,8 +11,6 @@ use super::projects::is_uuid;
 use super::work_item_delete_store::{Error as DeleteError, Outcome, delete};
 use super::{ProjectReads, native_json};
 
-const LOCAL: &str = "local";
-
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     Extension(feed): Extension<Arc<Feed>>,
@@ -26,7 +24,11 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    let headers = request.headers();
+    let (auth, project, parts, _) = match super::request_auth::card_mutation_auth(&storage.pool, request).await {
+        Ok(scope) => scope,
+        Err(error) => return error.encode_agent_api(),
+    };
+    let headers = &parts.headers;
     let not_found = || {
         native_json(
             StatusCode::NOT_FOUND,
@@ -37,7 +39,7 @@ pub(super) async fn handle(
     if !is_uuid(&id) {
         return not_found();
     }
-    match delete(&storage.pool, LOCAL, &id, headers).await {
+    match delete(&storage.pool, &auth.org_id, project.as_deref(), &id, headers).await {
         Ok(Outcome::Deleted {
             project,
             other_projects,

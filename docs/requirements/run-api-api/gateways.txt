@@ -1,0 +1,1 @@
+run-api-api:GET /api/v1/gateways | pending | gateways | docs/requirements/source/api-operations.txt:496 | GET /api/v1/gateways | - | Exercise the mounted operation with a valid scoped request and verify the observable response or effect.

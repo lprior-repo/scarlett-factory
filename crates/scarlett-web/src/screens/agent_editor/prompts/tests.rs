@@ -506,6 +506,10 @@ fn invalid_number_rule_values_block_the_save() {
     let mut draft = Draft::new(&source);
     assert!(draft.errors().rules.is_none());
     assert!(draft.submit().is_none());
+    assert_eq!(
+        draft.errors().rules.as_deref(),
+        Some("Enter a valid number for count")
+    );
 
     let mut draft = Draft::new(&Source {
         rules: Some(
@@ -517,11 +521,9 @@ fn invalid_number_rule_values_block_the_save() {
         ),
         ..source.clone()
     });
-    assert!(draft.submit().is_some(), "a stored null stays untouched");
-    assert_eq!(
-        draft.errors().rules.as_deref(),
-        Some("Enter a valid number for count")
-    );
+    let submitted = draft.submit().expect("a stored null stays untouched");
+    assert!(draft.errors().rules.is_none());
+    assert_eq!(submitted.rules, draft.form.rules);
 
     let mut draft = Draft::new(&Source {
         rules: Some(

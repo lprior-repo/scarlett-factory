@@ -34,6 +34,7 @@ pub(in super::super) async fn published_experiment_pins(
     pool: &PgPool,
     scope: &StoredScope,
     ids: &[&str],
+    requested: Option<&Value>,
 ) -> sqlx::Result<serde_json::Map<String, Value>> {
     let deadline = Instant::now() + TOTAL_BUDGET;
     let db = Database { pool, deadline };
@@ -51,7 +52,7 @@ pub(in super::super) async fn published_experiment_pins(
                         &scope.org_id(),
                         &scope.project_key(),
                         id,
-                        VersionSelection::ActiveOrPinned(None),
+                        VersionSelection::ActiveOrPinned(requested),
                     )
                     .await
                 })
@@ -220,19 +221,17 @@ pub(in super::super) async fn judge_experiment(
 pub(in super::super) async fn run_scorer_target(
     pool: &PgPool,
     config: &StoredJudgeConfig,
-    scope: &StoredScope,
-    _auth: &RequestAuth,
-    experiment_id: &str,
-    dataset_id: &str,
-    item_id: &str,
-    attempt: i32,
+    org: &str,
+    project: &str,
+    run: (&str, &str, &str, i32),
     reference: &str,
     input: &Value,
 ) -> Result<Value, String> {
+    let (experiment_id, dataset_id, item_id, attempt) = run;
     if !valid_reference(reference) || input.is_null() {
         return Err(SCORER_INPUT_HELP.to_owned());
     }
-    if let Some(definition) = builtin::definition(&scope.org_id(), &scope.project_key(), reference, None) {
+    if let Some(definition) = builtin::definition(org, project, reference, None) {
         let _permit = ADMISSION.acquire().await.map_err(|_| SCORER_UNAVAILABLE.to_owned())?;
         return match builtin::score(&definition, config.0.as_deref(), input, &input["output"], &input["groundTruth"]).await {
             Ok((result, _)) => Ok(json!({"scorerId":reference,"scorerName":definition.name,
@@ -253,8 +252,8 @@ pub(in super::super) async fn run_scorer_target(
         .run(async |conn| {
             resolve(
                 conn,
-                scope.org_id(),
-                scope.project_key(),
+                org,
+                project,
                 reference,
                 VersionSelection::ActiveOrPinned(None),
             )
@@ -284,8 +283,8 @@ pub(in super::super) async fn run_scorer_target(
         &definition.id,
         definition.instructions.trim(),
         &prompt,
-        scope.org_id(),
-        scope.project_key(),
+        org,
+        project,
         range,
     )
     .await

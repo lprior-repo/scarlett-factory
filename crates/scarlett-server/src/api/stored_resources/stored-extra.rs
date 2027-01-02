@@ -186,11 +186,11 @@ fn obj() -> Value {
     Value::Object(Map::new())
 }
 
-fn value(row: &sqlx::postgres::PgRow, column: &str) -> Value {
-    match row.get::<Option<Value>, _>(column) {
+fn value(row: &sqlx::postgres::PgRow, column: &str) -> Result<Value, sqlx::Error> {
+    Ok(match row.try_get::<Option<Value>, _>(column)? {
         Some(value) => value,
         None => Value::Null,
-    }
+    })
 }
 
 pub(super) fn strip(value: &mut Value, fields: &[&str]) {
@@ -296,8 +296,9 @@ async fn get_scoped_record(
         .bind(scope.org_id())
         .bind(scope.project_key())
         .fetch_optional(pool)
-        .await
-        .map(|row| row.map(|row| value(&row, "record")))
+        .await?
+        .map(|row| value(&row, "record"))
+        .transpose()
 }
 
 async fn version_record(
@@ -310,8 +311,9 @@ async fn version_record(
         .bind(parent_id)
         .bind(version_id)
         .fetch_optional(pool)
-        .await
-        .map(|row| row.map(|row| value(&row, "record")))
+        .await?
+        .map(|row| value(&row, "record"))
+        .transpose()
 }
 
 pub(super) fn response_version_fields(
@@ -377,7 +379,7 @@ async fn workflows(
                 let workflows = rows
                     .into_iter()
                     .map(|row| {
-                        let mut record = value(&row, "record");
+                        let mut record = value(&row, "record")?;
                         strip(
                             &mut record,
                             &["createdAtZ", "updatedAtZ", "org_id", "project_id"],
@@ -392,9 +394,13 @@ async fn workflows(
                                 "stateSchema",
                             ],
                         );
-                        record
+                        Ok(record)
                     })
-                    .collect::<Vec<_>>();
+                    .collect::<Result<Vec<_>, sqlx::Error>>();
+                let workflows = match workflows {
+                    Ok(workflows) => workflows,
+                    Err(error) => return super::stored_agents::storage_failure(&error, headers),
+                };
                 let total = workflows.len();
                 native_json(
                     StatusCode::OK,

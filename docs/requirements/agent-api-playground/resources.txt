@@ -1,1 +1,1 @@
-agent-api-playground:/resources | pending | resources | packages/playground/src/App.tsx:344 | - | - | built, needs test: Assert navigation opens the /resources equivalent and renders its data and controls.
+agent-api-playground:/resources | pending | resources | docs/requirements/source/agent-and-screen-behaviors.txt:35 | Open /resources | - | built, needs test: Assert navigation opens the /resources equivalent and renders its data and controls.

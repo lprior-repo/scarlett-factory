@@ -539,164 +539,193 @@ mod legacy_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::{native_tests::{fixture, workflow, PROJECT}, start};
+    use super::super::{native_tests::{try_fixture, workflow, PROJECT}, start};
+
+    async fn checked<T>(result: Result<T, Response>) -> anyhow::Result<T> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(response) => {
+                let status = response.status();
+                let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
+                anyhow::bail!("workflow response {status}: {}", String::from_utf8_lossy(&body));
+            }
+        }
+    }
+
+    async fn insert_definition(pool: &sqlx::PgPool, id: &str, definition: &Value) -> Result<(), sqlx::Error> {
+        sqlx::query(r#"INSERT INTO public.scarlett_workflow_definitions (id, description, metadata, "inputSchema", "outputSchema", "stateSchema", "requestContextSchema", graph, schedule, status, source, "createdAt", "updatedAt")
+            VALUES ($1,'native integration fixture',$2,$3,$4,$5,$6,$7,$8,'active','test',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"#)
+            .bind(id).bind(&definition["metadata"]).bind(&definition["inputSchema"])
+            .bind(&definition["outputSchema"]).bind(&definition["stateSchema"])
+            .bind(&definition["requestContextSchema"]).bind(&definition["graph"])
+            .bind(&definition["schedule"]).execute(pool).await?;
+        Ok(())
+    }
 
     #[tokio::test]
-    async fn loop_iteration_fork_preserves_failed_source() {
+    async fn loop_iteration_fork_preserves_failed_source() -> anyhow::Result<()> {
         let id = "loop-iteration-fork";
         let graph = json!([{"id":"repeat","type":"loop","loopType":"dowhile","maxIterations":2,
             "condition":{"op":"truthy","value":{"path":"again"}},
             "step":{"id":"item","type":"sleep","duration":0}}]);
-        let (_db, storage, definition) = fixture(id, workflow(id, json!({}), graph), "source").await;
-        let scope = StoredScope::new("org", PROJECT.parse().expect("project"), "user");
+        let (_db, storage, definition) = try_fixture(id, workflow(id, json!({}), graph), "source").await?;
+        let scope = StoredScope::new("org", PROJECT.parse()?, "user");
         let services = Services { storage: &storage, extensions: &Default::default(), headers: &HeaderMap::new() };
         let run = MountedRun { pool: &storage.pool, workflow_id:id, workflow:&definition, run_id:"source", project_id:Some(PROJECT) };
-        let original = start(&services, run, &json!({"inputData":{"again":true}}), false).await.expect("source");
+        let original = checked(start(&services, run, &json!({"inputData":{"again":true}}), false).await).await?;
         assert_eq!(original["status"], "failed");
-        let before = restart::load(&storage, &scope, id, "source", services.headers).await.expect("source");
-        let (fork, _) = replay(&services, &scope, id, "source", false,
-            &json!({"step":["repeat","item"],"loopIndex":1,"inputData":{"again":false}})).await.expect("fork");
+        let before = checked(restart::load(&storage, &scope, id, "source", services.headers).await).await?;
+        let (fork, _) = checked(replay(&services, &scope, id, "source", false,
+            &json!({"step":["repeat","item"],"loopIndex":1,"inputData":{"again":false}})).await).await?;
         assert_ne!(fork["runId"], "source");
         assert_eq!(fork["status"], "success");
         assert_eq!(fork["result"], json!({"again":false}));
         assert_eq!(fork["steps"]["item@0/0"], original["steps"]["item@0/0"]);
-        let after = restart::load(&storage, &scope, id, "source", services.headers).await.expect("source");
+        let after = checked(restart::load(&storage, &scope, id, "source", services.headers).await).await?;
         assert_eq!(after.header, before.header);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn nested_parallel_fork_keeps_sibling_and_original_and_recomputes_suffix() {
+    async fn nested_parallel_fork_keeps_sibling_and_original_and_recomputes_suffix() -> anyhow::Result<()> {
         let id = "parallel-fork";
+        let child = "parallel-fork-identity";
         let graph = json!([
             {"id":"before","type":"sleep","duration":0},
             {"id":"pair","type":"parallel","steps":[
                 {"id":"left","type":"sleep","duration":0},
-                {"id":"right","type":"sleep","duration":0,"inputSchema":{"type":["number","null"]}}
+                {"id":"right","type":"workflow","workflowId":child,"inputSchema":{"type":["number","null"]}}
             ]},
             {"id":"after","type":"sleep","duration":0}
         ]);
         let mut definition = workflow(id, json!({}), graph);
         definition["inputSchema"] = json!({"type":"number"});
-        let (_db, storage, definition) = fixture(id, definition, "source").await;
-        let scope = StoredScope::new("org", PROJECT.parse().expect("project"), "user");
-        let services = Services { storage: &storage, extensions: &Default::default(), headers: &HeaderMap::new() };
+        let (_db, storage, definition) = try_fixture(id, definition, "source").await?;
+        let child_definition = workflow(child, json!({}), json!([{"id":"copy","type":"sleep","duration":0}]));
+        insert_definition(&storage.pool, child, &child_definition).await?;
+        let scope = StoredScope::new("local", PROJECT.parse()?, "local");
+        let mut extensions = axum::http::Extensions::new();
+        extensions.insert(scope.clone());
+        extensions.insert(crate::units::contract::principal::ApiPrincipal::local(vec![scope.project_id()], Some(scope.project_id())));
+        let services = Services { storage: &storage, extensions: &extensions, headers: &HeaderMap::new() };
         let run = MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id: "source", project_id: Some(PROJECT) };
-        let original = start(&services, run, &json!({"inputData":37}), false).await.expect("start");
-        let invalid = replay(&services, &scope, id, "source", false, &json!({"step":["pair","right"],"inputData":"invalid"})).await.expect_err("invalid step input");
-        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
-        let (fork, _) = replay(&services, &scope, id, "source", false, &json!({"step":["pair","right"],"inputData":null})).await.expect("fork");
+        let original = checked(start(&services, run, &json!({"inputData":37}), false).await).await?;
+        assert_eq!(original["result"], json!({"left":37,"right":37}));
+        let invalid = replay(&services, &scope, id, "source", false, &json!({"step":["pair","right"],"inputData":"invalid"})).await;
+        assert!(matches!(&invalid, Err(response) if response.status() == StatusCode::BAD_REQUEST), "{invalid:?}");
+        let (fork, _) = checked(replay(&services, &scope, id, "source", false, &json!({"step":["pair","right"],"inputData":null})).await).await?;
         assert_ne!(fork["runId"], "source");
         assert_eq!(fork["input"], 37);
         assert_eq!(fork["steps"]["before"], original["steps"]["before"]);
         assert_eq!(fork["steps"]["left"], original["steps"]["left"]);
         assert_eq!(fork["result"], json!({"left":37,"right":null}));
-        let source = restart::load(&storage, &scope, id, "source", services.headers).await.expect("source");
+        let source = checked(restart::load(&storage, &scope, id, "source", services.headers).await).await?;
         assert_eq!(source.header["result"], json!({"left":37,"right":37}));
+        Ok(())
     }
 
     #[tokio::test]
-    async fn foreach_child_fork_selects_item_and_preserves_source() {
+    async fn foreach_child_fork_selects_item_and_preserves_source() -> anyhow::Result<()> {
         let id = "foreach-child-parent";
         let child = "foreach-child-workflow";
         let definition = workflow(id, json!({}), json!([
             {"id":"items","type":"foreach","opts":{"concurrency":2},"step":
                 {"id":"child","type":"workflow","workflowId":child}}
         ]));
-        let (_db, storage, definition) = fixture(id, definition, "source").await;
+        let (_db, storage, definition) = try_fixture(id, definition, "source").await?;
         let child_definition = workflow(child, json!({}), json!([
             {"id":"copy","type":"sleep","duration":0}
         ]));
-        sqlx::query("INSERT INTO public.scarlett_workflow_definitions (id, description, metadata, \"inputSchema\", \"outputSchema\", \"stateSchema\", \"requestContextSchema\", graph, schedule, status, source, \"authorId\", \"createdAt\", \"updatedAt\") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
-            .bind(child).bind("child").bind(&child_definition["metadata"]).bind(&child_definition["inputSchema"])
-            .bind(&child_definition["outputSchema"]).bind(&child_definition["stateSchema"])
-            .bind(&child_definition["requestContextSchema"]).bind(&child_definition["graph"])
-            .bind(&child_definition["schedule"]).bind("active").bind("test").bind(Option::<String>::None)
-            .execute(&storage.pool).await.expect("child definition");
-        let scope = StoredScope::new("local", PROJECT.parse().expect("project"), "local");
+        insert_definition(&storage.pool, child, &child_definition).await?;
+        let scope = StoredScope::new("local", PROJECT.parse()?, "local");
         let mut extensions = axum::http::Extensions::new();
         extensions.insert(scope.clone());
+        extensions.insert(crate::units::contract::principal::ApiPrincipal::local(vec![scope.project_id()], Some(scope.project_id())));
         let mut headers = HeaderMap::new();
-        headers.insert("x-scarlett-project", PROJECT.parse().expect("header"));
+        headers.insert("x-scarlett-project", PROJECT.parse()?);
         let services = Services { storage: &storage, extensions: &extensions, headers: &headers };
         let run = MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id: "source", project_id: Some(PROJECT) };
-        let original = start(&services, run, &json!({"inputData":[1,2]}), false).await.expect("source");
+        let original = checked(start(&services, run, &json!({"inputData":[1,2]}), false).await).await?;
         assert_eq!(original["result"], json!([1,2]));
-        let source_before = restart::load(&storage, &scope, id, "source", &headers).await.expect("source");
-        let child_id = original["steps"]["child@0/1"]["childRunId"].as_str().expect("source child");
-        let child_before = restart::load(&storage, &scope, child, child_id, &headers).await.expect("source child");
+        let source_before = checked(restart::load(&storage, &scope, id, "source", &headers).await).await?;
+        let child_id = original["steps"]["child@0/1"]["childRunId"].as_str().ok_or_else(|| anyhow::anyhow!("missing source child"))?;
+        let child_before = checked(restart::load(&storage, &scope, child, child_id, &headers).await).await?;
         let mut interrupted = extensions.clone();
         interrupted.insert(AdmissionInterrupt);
         let interrupted_services = Services { storage: &storage, extensions: &interrupted, headers: &headers };
         let response = replay_at_depth(&interrupted_services, &scope, id, "source", false,
             &json!({"step":["items","child","copy"],"forEachIndex":1,"inputData":9}), Some("interrupted-fork"), 0).await;
         assert!(response.is_err());
-        let parent = restart::load(&storage, &scope, id, "interrupted-fork", &headers).await.expect("admitted parent");
+        let parent = checked(restart::load(&storage, &scope, id, "interrupted-fork", &headers).await).await?;
         assert_eq!(parent.status, "running");
-        let child_fork = parent.header["scarlettReplay"]["childRequests"]["0/1"]["fork"].as_str().expect("child intent").to_owned();
+        let child_fork = parent.header["scarlettReplay"]["childRequests"]["0/1"]["fork"].as_str().ok_or_else(|| anyhow::anyhow!("missing child intent"))?.to_owned();
         let before: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3")
-            .bind(child).bind(&child_fork).bind(PROJECT).fetch_one(&storage.pool).await.expect("child count");
+            .bind(child).bind(&child_fork).bind(PROJECT).fetch_one(&storage.pool).await?;
         assert_eq!(before, 0);
-        super::super::recovery::recover_one(&storage, id, "interrupted-fork").await.expect("recover parent");
-        let parent = restart::load(&storage, &scope, id, "interrupted-fork", &headers).await.expect("completed parent");
+        super::super::recovery::recover_one(&storage, id, "interrupted-fork").await.map_err(anyhow::Error::msg)?;
+        let parent = checked(restart::load(&storage, &scope, id, "interrupted-fork", &headers).await).await?;
         assert_eq!(parent.header["result"], json!([1,9]));
         let after: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2 AND project_id=$3")
-            .bind(child).bind(&child_fork).bind(PROJECT).fetch_one(&storage.pool).await.expect("child count");
+            .bind(child).bind(&child_fork).bind(PROJECT).fetch_one(&storage.pool).await?;
         assert_eq!(after, 1);
-        let (fork, _) = replay(&services, &scope, id, "source", false,
-            &json!({"step":["items","child","copy"],"forEachIndex":1,"inputData":9})).await.expect("fork");
+        let (fork, _) = checked(replay(&services, &scope, id, "source", false,
+            &json!({"step":["items","child","copy"],"forEachIndex":1,"inputData":9})).await).await?;
         assert_ne!(fork["runId"], "source");
         assert_eq!(fork["result"], json!([1,9]));
         assert_eq!(fork["steps"]["child@0/0"], original["steps"]["child@0/0"]);
-        let (second, _) = replay(&services, &scope, id, "source", false,
-            &json!({"step":["items","child","copy"],"forEachIndex":1,"inputData":8})).await.expect("second fork");
+        let (second, _) = checked(replay(&services, &scope, id, "source", false,
+            &json!({"step":["items","child","copy"],"forEachIndex":1,"inputData":8})).await).await?;
         assert_ne!(second["runId"], fork["runId"]);
         assert_eq!(second["result"], json!([1,8]));
-        let first = restart::load(&storage, &scope, id, fork["runId"].as_str().expect("fork id"), &headers).await.expect("first fork");
+        let first = checked(restart::load(&storage, &scope, id, fork["runId"].as_str().ok_or_else(|| anyhow::anyhow!("missing fork id"))?, &headers).await).await?;
         assert_eq!(first.header["result"], json!([1,9]));
-        let source = restart::load(&storage, &scope, id, "source", &headers).await.expect("source");
+        let source = checked(restart::load(&storage, &scope, id, "source", &headers).await).await?;
         assert_eq!(source.header, source_before.header);
-        let source_child = restart::load(&storage, &scope, child, child_id, &headers).await.expect("source child");
+        let source_child = checked(restart::load(&storage, &scope, child, child_id, &headers).await).await?;
         assert_eq!(source_child.header, child_before.header);
+        Ok(())
     }
     #[tokio::test]
-    async fn bulk_resume_only_answers_open_items_and_preserves_their_individual_results() {
+    async fn bulk_resume_only_answers_open_items_and_preserves_their_individual_results() -> anyhow::Result<()> {
         let id = "resume-batch";
         let graph = json!([{"id":"items","type":"foreach","opts":{"concurrency":2},
             "step":{"id":"ask","type":"suspend","payload":{"question":"choose"},"resumeSchema":{"type":"number"}}}]);
-        let (_db, storage, definition) = fixture(id, workflow(id, json!({}), graph), "batch").await;
-        let scope = StoredScope::new("org", PROJECT.parse().expect("project"), "user");
+        let (_db, storage, definition) = try_fixture(id, workflow(id, json!({}), graph), "batch").await?;
+        let scope = StoredScope::new("org", PROJECT.parse()?, "user");
         let services = Services { storage: &storage, extensions: &Default::default(), headers: &HeaderMap::new() };
         let run = MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id: "batch", project_id: Some(PROJECT) };
-        let pending = start(&services, run, &json!({"inputData":[1,2,3]}), false).await.expect("start");
+        let pending = checked(start(&services, run, &json!({"inputData":[1,2,3]}), false).await).await?;
         assert_eq!(pending["steps"]["ask@0/1"]["input"], 2);
         assert!(pending["steps"].get("ask@0/2").is_none());
-        let (next, _) = replay(&services, &scope, id, "batch", true, &json!({"resumeAll":true,"resumeData":[10,20,999]})).await.expect("first batch");
+        let (next, _) = checked(replay(&services, &scope, id, "batch", true, &json!({"resumeAll":true,"resumeData":[10,20,999]})).await).await?;
         assert_eq!(next["status"], "suspended");
         assert_eq!(next["steps"]["ask@0/2"]["input"], 3);
         assert_eq!(next["steps"]["ask@0/2"]["status"], "suspended");
-        let (done, _) = replay(&services, &scope, id, "batch", true, &json!({"forEachIndex":2,"resumeData":30})).await.expect("last item");
+        let (done, _) = checked(replay(&services, &scope, id, "batch", true, &json!({"forEachIndex":2,"resumeData":30})).await).await?;
         assert_eq!(done["result"], json!([10,20,30]));
+        Ok(())
     }
 
     #[tokio::test]
-    async fn invalid_resume_keeps_question_open_then_applies_defaults_on_same_run() {
+    async fn invalid_resume_keeps_question_open_then_applies_defaults_on_same_run() -> anyhow::Result<()> {
         let id = "resume-defaults";
         let graph = json!([{"id":"ask","type":"suspend","payload":{"question":"continue?"},"resumeLabel":"choice",
             "resumeSchema":{"type":"object","required":["approved"],"properties":{"approved":{"type":"boolean","default":false}}}},
             {"id":"after","type":"sleep","duration":0}]);
-        let (_db, storage, definition) = fixture(id, workflow(id, json!({}), graph), "question").await;
-        let scope = StoredScope::new("org", PROJECT.parse().expect("project"), "user");
+        let (_db, storage, definition) = try_fixture(id, workflow(id, json!({}), graph), "question").await?;
+        let scope = StoredScope::new("org", PROJECT.parse()?, "user");
         let services = Services { storage: &storage, extensions: &Default::default(), headers: &HeaderMap::new() };
         let run = MountedRun { pool: &storage.pool, workflow_id: id, workflow: &definition, run_id: "question", project_id: Some(PROJECT) };
-        let pending = start(&services, run, &json!({"inputData":42}), false).await.expect("start");
+        let pending = checked(start(&services, run, &json!({"inputData":42}), false).await).await?;
         assert_eq!(pending["steps"]["ask"]["suspendPayload"], json!({"question":"continue?"}));
-        let bad = replay(&services, &scope, id, "question", true, &json!({"resumeLabel":"choice","resumeData":false})).await.expect_err("wrong schema");
-        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
-        let stored = restart::load(&storage, &scope, id, "question", services.headers).await.expect("pending");
+        let bad = replay(&services, &scope, id, "question", true, &json!({"resumeLabel":"choice","resumeData":false})).await;
+        assert!(matches!(&bad, Err(response) if response.status() == StatusCode::BAD_REQUEST), "{bad:?}");
+        let stored = checked(restart::load(&storage, &scope, id, "question", services.headers).await).await?;
         assert_eq!(stored.status, "suspended");
-        let (done, _) = replay(&services, &scope, id, "question", true, &json!({"resumeLabel":"choice"})).await.expect("resume");
+        let (done, _) = checked(replay(&services, &scope, id, "question", true, &json!({"resumeLabel":"choice"})).await).await?;
         assert_eq!(done["runId"], "question");
         assert_eq!(done["result"], json!({"approved":false}));
         assert_eq!(done["stepExecutionPath"], json!(["ask","after"]));
+        Ok(())
     }
 }

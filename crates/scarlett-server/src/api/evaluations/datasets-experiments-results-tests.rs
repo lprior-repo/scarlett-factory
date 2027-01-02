@@ -338,7 +338,7 @@ async fn dataset_experiment_result_submit_upsert_review_and_run_contracts()
         .await?,
         (
             StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body"})
+            json!({"error":"Invalid request body","issues":[{"field":"status","message":"Invalid option: expected one of \"needs-review\"|\"reviewed\"|\"complete\""}]})
         )
     );
 
@@ -429,20 +429,14 @@ async fn dataset_experiment_result_submit_upsert_review_and_run_contracts()
     assert_eq!(targeted_reviewed["status"], json!("reviewed"));
     assert_eq!(targeted_reviewed["targetType"], json!("workflow"));
 
-    // run item route contracts.
-    assert_eq!(
-        path_request(
-            &router,
-            Method::POST,
-            &format!("/api/datasets/ds/experiments/e-target/items/it-1/run"),
-            json!({"attempt":1})
-        )
-        .await?,
-        (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"})
-        )
-    );
+    let (status, run) = path_request(
+        &router,
+        Method::POST,
+        "/api/datasets/ds/experiments/e-target/items/it-1/run",
+        json!({"attempt":1}),
+    ).await?;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["result"]["error"]["message"], "Expected the input phase");
     assert_eq!(
         path_request(
             &router,

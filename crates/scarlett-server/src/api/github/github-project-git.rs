@@ -117,12 +117,16 @@ pub(in crate::units) async fn handle(
             request.headers(),
         );
     };
+    let provider = if request.uri().path().starts_with("/web/gitlab/") { "gitlab" } else { "github" };
+    if provider == "gitlab" && !storage.integrations.contains(&"gitlab") {
+        return native_json(StatusCode::SERVICE_UNAVAILABLE, json!({"error":"gitlab_not_configured"}), request.headers());
+    }
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let bad = |error: &str| native_json(StatusCode::BAD_REQUEST, json!({"error":error}), headers);
-    let project = match project_repository(&storage.pool, &auth.org_id, &link).await {
-        Ok(Some(p)) => p,
-        Ok(None) => {
+    let project = match project_repository(&storage.pool, &auth.org_id, &link, provider).await {
+        Ok(Some(p)) if auth.project_id.is_none_or(|id| p.project_id == id.to_string()) => p,
+        Ok(_) => {
             return native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":"Project repository not found"}),
@@ -131,6 +135,12 @@ pub(in crate::units) async fn handle(
         }
         Err(_) => return super::internal_error(headers),
     };
+    if provider == "gitlab" {
+        let linked = crate::units::gitlab::approved_push(&storage.pool, &project.project_id, &link, &project.connection_id, &project.slug).await;
+        if !matches!(linked, Ok(true)) {
+            return native_json(StatusCode::FORBIDDEN, json!({"error":"gitlab_connection_not_approved"}), headers);
+        }
+    }
     let Ok(bytes) = to_bytes(body, crate::units::router::BODY_LIMIT).await else {
         return native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -168,6 +178,7 @@ pub(in crate::units) async fn handle(
         link,
         auth,
         headers: headers.clone(),
+        provider,
     };
     let pool = context.storage.pool.clone();
     let actor = context.auth.clone();
@@ -180,9 +191,12 @@ pub(in crate::units) async fn handle(
         .run_git(
             &pool,
             &scope,
-            move |git, branch, installation, repository| {
+            if provider == "gitlab" { &["gitlab"] } else { &["github"] },
+            move |git, branch, installation, repository, connection, installation_row| {
                 if context.project.installation_id != installation
                     || context.project.external_id != repository
+                    || context.project.connection_id != connection
+                    || context.project.installation_row != installation_row
                 {
                     return native_json(
                         StatusCode::CONFLICT,
@@ -208,9 +222,23 @@ struct Context {
     link: String,
     auth: RequestAuth,
     headers: HeaderMap,
+    provider: &'static str,
 }
 
 impl Context {
+    fn push(&self, runtime: &Handle, git: SessionGit<'_>, installation: Option<u64>, branch: &str) -> Result<(), &'static str> {
+        let unavailable = "Repository access is not available.";
+        let pushed = if self.provider == "gitlab" {
+            let access = runtime.block_on(self.storage.gitlab_for(&self.auth.org_id, &self.project.project_id, &self.project.connection_id))
+                .ok().flatten().ok_or(unavailable)?;
+            git.with_push_source(|dir, oid| access.push_workspace(dir, oid, &self.project.slug, branch))
+        } else {
+            let access = runtime.block_on(self.storage.github_write_access(&self.auth.org_id, installation, false))
+                .ok().flatten().ok_or(unavailable)?;
+            git.with_push_source(|dir, oid| access.push(dir, oid, &self.project.slug, branch))
+        };
+        if matches!(pushed, Ok(true)) { Ok(()) } else { Err("Could not push the session branch.") }
+    }
     fn perform(self, git: SessionGit<'_>, session_branch: &str, action: Action) -> Response {
         let runtime = Handle::current();
         let ok = |body| native_json(StatusCode::OK, body, &self.headers);
@@ -255,20 +283,8 @@ impl Context {
                         &self.headers,
                     );
                 }
-                let Ok(Some(access)) = runtime.block_on(self.storage.github_write_access(&self.auth.org_id, installation, false))
-                else {
-                    return failure("push-failed", "Repository access is not available.");
-                };
-                if !matches!(
-                    git.with_push_source(|dir, oid| access.push(
-                        dir,
-                        oid,
-                        &self.project.slug,
-                        &branch
-                    )),
-                    Ok(true)
-                ) {
-                    return failure("push-failed", "Could not push the session branch.");
+                if let Err(message) = self.push(&runtime, git, installation, &branch) {
+                    return failure("push-failed", message);
                 }
                 if !runtime.block_on(self.audit(
                     None,

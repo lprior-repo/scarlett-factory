@@ -142,8 +142,8 @@ pub(super) async fn apply(
     let trusted_merge = merged
         && branch.is_some()
         && mr["state"] == "merged"
-        && match storage.gitlab.as_ref() {
-            Some(client) if client.serves(host) => {
+        && match crate::units::gitlab::linked_client(storage, org, project, host, repository).await? {
+            Some(client) => {
                 client.webhook_actor(host, repository, username).await == (true, false)
             }
             _ => false,

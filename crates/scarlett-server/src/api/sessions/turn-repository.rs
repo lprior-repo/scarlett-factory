@@ -10,7 +10,7 @@ use super::run_outcome::AttemptIdentity;
 use scarlett_runtime::artifacts::rejection::{
     CargoVerificationCommand, RejectionCode, RejectionContext, VerificationRejection,
 };
-use scarlett_runtime::events::{Publish as PublishEvent, Run, record_publish};
+use scarlett_runtime::events::{Publish as PublishEvent, Run, record_publish, record_publish_on};
 use scarlett_runtime::funding_policy::FundingAuthorization;
 use scarlett_runtime::pg::factory_attempt_archive::{
     AttemptArchiveError, AttemptRetirement, MovedParentBoundary, RetirementOutcome,
@@ -193,6 +193,27 @@ impl Repository {
         &self.checkout
     }
 
+    pub(super) async fn claim_patch_gate(&self) -> Result<uuid::Uuid, FactoryError> {
+        let attempt = &self.attempt;
+        scarlett_runtime::pg::station_external::claim_patch_gate(
+            &self.pool, &attempt.org_id, &attempt.factory_project_id, &attempt.work_item_id, &attempt.run_id,
+        ).await.map_err(|error| FactoryError::new(error.to_string()))?
+            .ok_or_else(|| FactoryError::new("Gate station full or main is red for this area. Retry after recovery."))
+    }
+
+    pub(super) async fn finish_patch_gate(&self, token: uuid::Uuid, started: chrono::DateTime<chrono::Utc>, output: &Value) -> Result<(), FactoryError> {
+        let passed = output["status"] == "succeeded" && output["exit_code"] == 0 && output["isError"] != true;
+        scarlett_runtime::pg::station_external::finish_patch_gate(
+            &self.pool, &self.attempt.org_id, &self.attempt.factory_project_id, token, started, passed,
+        ).await.map_err(|_| FactoryError::new("Could not record the implementation gate result"))
+    }
+
+    pub(super) async fn release_patch_gate(&self, token: uuid::Uuid) {
+        if let Err(error) = scarlett_runtime::pg::station_external::release(&self.pool, token).await {
+            tracing::warn!(%error, "Could not release the implementation gate station");
+        }
+    }
+
     pub(super) fn gate_package(&self, args: &Value) -> Result<String, FactoryError> {
         if let Some(package) = args.get("package").and_then(Value::as_str) {
             if !package.is_empty() && package.len() <= 128 {
@@ -244,7 +265,23 @@ impl Repository {
             tree: &authorization.tree,
         };
         let at_ms = chrono::Utc::now().timestamp_millis();
-        if let Err(error) = record_publish(&self.pool, &run, at_ms, &publish).await {
+        if let Some(protected) = &authorization.protected {
+            let delivery = scarlett_runtime::run_api::outcome_queue::Delivery {
+                org: run.org_id, project: run.factory_project_id, revision: commit,
+                baseline: Some(protected.expected_head()), repository_id: self.checkout.repository_id(),
+                repository: Some(&authorization.repository), branch: Some(&authorization.branch),
+            };
+            let result = async {
+                let mut tx = self.pool.begin().await?;
+                delivery.enqueue_protected(&mut tx, run.run_id, run.work_item_id).await?;
+                record_publish_on(&mut *tx, &run, at_ms, &publish).await?;
+                tx.commit().await?;
+                Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+            }.await;
+            if let Err(error) = result {
+                tracing::error!(run = %self.run, %commit, %error, "protected publication and outcome checks were not recorded");
+            }
+        } else if let Err(error) = record_publish(&self.pool, &run, at_ms, &publish).await {
             tracing::error!(run = %self.run, %commit, reason = ?error, "a verified publish was not recorded and will count as unpublished");
         }
     }
@@ -416,6 +453,8 @@ impl Repository {
             &self.run,
             self.checkout.repository_id(),
             &self.attempt.binding_id,
+            &self.attempt.org_id,
+            &self.attempt.factory_project_id,
         )
         .await
         .map_err(|_| FactoryError::new("Cannot verify the active repository binding"))
@@ -1404,6 +1443,8 @@ async fn active_write_binding(
     run: &str,
     repository: Option<&str>,
     binding: &str,
+    org: &str,
+    project: &str,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (
@@ -1412,7 +1453,7 @@ async fn active_write_binding(
             AND b.factory_project_id=r.factory_project_id AND b.work_item_id=r.work_item_id
             AND b.thread_id=r.thread_id AND b.session_id=r.session_id
          JOIN scarlett_threads t ON t.id=b.thread_id AND t.\"resourceId\"=b.resource_id
-         WHERE r.kickoff_id=$1 AND r.org_id='local' AND b.id::text=$3
+         WHERE r.kickoff_id=$1 AND r.org_id=$4 AND b.id::text=$3 AND r.factory_project_id=$5
            AND r.ended_at IS NULL AND r.closed_at IS NULL AND r.role='work' AND b.role='work'
            AND b.status='active' AND b.stop_requested_at IS NULL AND b.resource_id=b.factory_project_id
            AND t.metadata->>'factoryProjectRepositoryId' IS NOT DISTINCT FROM $2::text
@@ -1424,6 +1465,8 @@ async fn active_write_binding(
     .bind(run)
     .bind(repository)
     .bind(binding)
+    .bind(org)
+    .bind(project)
     .fetch_one(pool)
     .await
 }
@@ -1528,7 +1571,7 @@ mod tests {
         sqlx::query(
             "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
                  thread_id, resource_id, session_id, branch, status, created_at)
-             VALUES ($1::uuid, 'local', 'project', 'card', 'work', 'thread', 'project',
+             VALUES ($1::uuid, 'review-org', 'project', 'card', 'work', 'thread', 'project',
                      'session', 'branch', 'active', now())",
         )
         .bind(binding)
@@ -1537,17 +1580,19 @@ mod tests {
         sqlx::query(
             "INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id,
                  factory_project_id, work_item_id, session_id, thread_id, branch, created_at)
-             VALUES ('run', $1, 'work', 'factory-rule-dispatcher', 'local', 'project', 'card',
+             VALUES ('run', $1, 'work', 'factory-rule-dispatcher', 'review-org', 'project', 'card',
                      'session', 'thread', 'branch', now())",
         )
         .bind(binding)
         .execute(&lab.pool)
         .await?;
-        assert!(active_write_binding(&lab.pool, "run", None, binding).await?);
-        assert!(!active_write_binding(&lab.pool, "run", None, "another-binding").await?);
+        assert!(active_write_binding(&lab.pool, "run", None, binding, "review-org", "project").await?);
+        assert!(!active_write_binding(&lab.pool, "run", None, "another-binding", "review-org", "project").await?);
+        assert!(!active_write_binding(&lab.pool, "run", None, binding, "other-org", "project").await?);
+        assert!(!active_write_binding(&lab.pool, "run", None, binding, "review-org", "other-project").await?);
         sqlx::query("UPDATE factory_run_bindings SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid")
             .bind(binding).execute(&lab.pool).await?;
-        assert!(!active_write_binding(&lab.pool, "run", None, binding).await?);
+        assert!(!active_write_binding(&lab.pool, "run", None, binding, "review-org", "project").await?);
         lab.finish().await
     }
 
@@ -1889,7 +1934,7 @@ mod publication_wait_tests {
         );
         // With the policy at hand, the server gives the verifier's reasons early.
         for (path, authority) in [
-            ("tests/lib.rs", "Only the operator"),
+            ("tests/lib.rs", "The operator has to change it on the trusted branch"),
             ("build.rs", "no verifier policy"),
         ] {
             let patch = if path == "build.rs" {

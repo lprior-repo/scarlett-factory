@@ -296,6 +296,7 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
     }));
     let mut account = use_signal(String::new);
     let mut repo = use_signal(String::new);
+    let mut select_intake = use_signal(|| false);
     let mut select_gitlab = move |project: &GitlabProject| {
         selected_gitlab.set(project.id.clone());
         if let Some(id) = project.installation_storage_id.clone().or_else(|| {
@@ -486,19 +487,32 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
                                     code { "data-source-control-link-id": "{link}", "{link}" }
                                 }
                             } else {
+                                if installation.integration_id == "github" {
+                                    label {
+                                        input { r#type: "checkbox", id: "source-control-issue-intake", disabled,
+                                            checked: select_intake(), onchange: move |event| select_intake.set(event.checked()),
+                                        }
+                                        "Import incoming issues from this repository"
+                                    }
+                                }
                                 button {
                                     r#type: "button", disabled, "data-source-control-link": "{repository.id}",
                                     onclick: {
                                         let path = format!("{connections}/{}/repositories", encode(connection));
+                                        let include_issues = installation.integration_id == "github";
                                         let mut body = if repository.remote {
-                                            json!({"repository":{"externalId":repository.id, "slug":repository.slug},"selectIntake":false})
+                                            json!({"repository":{"externalId":repository.id, "slug":repository.slug}})
                                         } else {
-                                            json!({"repositoryId": repository.id, "selectIntake": false})
+                                            json!({"repositoryId": repository.id})
                                         };
                                         if let Some(branch) = &repository.default_branch {
                                             body["branch"] = json!(branch);
                                         }
-                                        move |_| save.call((path.clone(), body.clone()))
+                                        move |_| {
+                                            let mut body = body.clone();
+                                            body["selectIntake"] = json!(include_issues && select_intake());
+                                            save.call((path.clone(), body));
+                                        }
                                     },
                                     if saving() { "Linking…" } else { "Link repository" }
                                 }

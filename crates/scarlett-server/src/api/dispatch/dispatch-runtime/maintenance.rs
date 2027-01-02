@@ -79,6 +79,15 @@ impl Maintenance {
         let projects: Vec<(String, String)> = sqlx::query_as("SELECT org_id,id::text FROM projects ORDER BY org_id,id LIMIT 1000")
             .fetch_all(&self.effects.storage.pool).await.map_err(|error| error.to_string())?;
         for (org, project) in projects {
+            if let Some((_, route)) = self.effects.storage.fleet_config.as_ref()
+                .and_then(|config| config.route_for_role(&project, "work"))
+                .and_then(|route| route.route_for_model_tier(scarlett_core::fleet::ModelTier::Smart))
+            {
+                let model = format!("{}/{}", route.identity().provider(), route.identity().model());
+                if let Err(error) = scarlett_runtime::pg::station_skills::replay_next(&self.effects.storage.pool, &org, &project, &model).await {
+                    tracing::warn!(%project, %error, "station replay not settled");
+                }
+            }
             scarlett_runtime::daily::monthly_learning::close_month(&self.effects.storage.pool, &org, &project, chrono::Utc::now().date_naive()).await.map_err(|error| error.to_string())?;
             let report = scarlett_runtime::daily::report(&self.effects.storage.pool, path.as_deref().map(std::path::Path::new), &org, &project, None, (chrono::Utc::now(), &chrono::Local)).await.map_err(|error| error.to_string())?;
             if let Some(constraint) = &report.weekly_constraint && let Some(week) = constraint.weeks.first() {
@@ -106,7 +115,11 @@ impl Maintenance {
             return Ok(());
         }
         for (org, project) in projects {
-            scarlett_runtime::goals::hypothesis_work::sweep(&self.effects.storage.pool, std::path::Path::new(&path), &org, &project).await.map_err(|error| error.to_string())?;
+            let planner = self.effects.storage.fleet_config.as_ref()
+                .and_then(|config| config.route_for_role(&project, "work"))
+                .and_then(|route| route.route_for_model_tier(scarlett_core::fleet::ModelTier::Smart))
+                .map(|(_, route)| format!("{}/{}", route.identity().provider(), route.identity().model()));
+            scarlett_runtime::goals::hypothesis_work::sweep_with_planner(&self.effects.storage.pool, std::path::Path::new(&path), &org, &project, planner.as_deref()).await.map_err(|error| error.to_string())?;
             let changed = scarlett_runtime::goals::sweep_aged(&self.effects.storage.pool, std::path::Path::new(&path), &org, &project).await.map_err(|error| error.to_string())?;
             if changed >= 100 { break; }
             progress.cursor = Some((org, project));
@@ -137,6 +150,12 @@ impl Maintenance {
         progress.last_recovery_ms = Some(now_ms);
         if recovered > 0 {
             tracing::info!(recovered, "Expired fleet reservations recovered");
+        }
+        if let Some(config) = self.effects.storage.fleet_config.as_deref() {
+            let refresh = scarlett_runtime::pg::fleet::scheduler::refresh(&self.effects.storage.pool, config);
+            if !matches!(tokio::time::timeout(std::time::Duration::from_secs(2), refresh).await, Ok(Ok(()))) {
+                tracing::warn!("Worker advertisement refresh incomplete; using dispatch-time samples");
+            }
         }
         Ok(())
     }
@@ -257,7 +276,8 @@ impl MaintenanceHandler for Maintenance {
             MaintenanceLane::Approval
             | MaintenanceLane::StageMessage
             | MaintenanceLane::RouteAgain => true,
-            MaintenanceLane::GitlabAuthoring => self.effects.storage.gitlab.is_some(),
+            MaintenanceLane::GitlabAuthoring => self.effects.storage.gitlab.is_some()
+                || self.effects.storage.integrations.contains(&"gitlab"),
         }
     }
 

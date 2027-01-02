@@ -66,8 +66,12 @@ pub(super) async fn make_due(fx: &Fixture, id: &str, slot: i64) -> TestResult {
     Ok(())
 }
 
+fn processor_input(phase: &str) -> Value {
+    json!({"phase":phase,"messages":[{"role":"user","content":"route-evidence"}]})
+}
+
 async fn processor_schedule(router: &Router, name: &str, workflow: &str, phase: &str, cron: bool) -> TestResult<Value> {
-    let mut body = json!({"id":name, "workflowId":workflow, "inputData":{"phase":phase,"messages":[]}, "initialState":{"fixtureCounter":7}});
+    let mut body = json!({"id":name, "workflowId":workflow, "inputData":processor_input(phase), "initialState":{"fixtureCounter":7}});
     if cron {
         body["cron"] = json!("* * * * *");
         body["timezone"] = json!("UTC");
@@ -114,7 +118,9 @@ async fn metadata_update_preserves_timing_and_rejected_cadence_change_is_not_per
     assert_eq!(updated["metadata"], json!({"source":"patched"}));
     assert_eq!(updated["nextFireAt"], created["runAt"]);
     assert!(updated.get("requestContext").is_none());
-    assert_eq!(send(&router, Method::PATCH, path, Some(json!({"cron":"* * * * *"}))).await?.0, StatusCode::BAD_REQUEST);
+    for change in [json!({"cron":"* * * * *"}), json!({"timezone":"Invalid/Zone"})] {
+        assert_eq!(send(&router, Method::PATCH, path, Some(change)).await?.0, StatusCode::BAD_REQUEST);
+    }
     assert_eq!(api(&router, Method::GET, path, None).await?, updated);
     assert_eq!(api(&router, Method::GET, &format!("{path}/triggers"), None).await?["triggers"], json!([]));
     Ok(())
@@ -156,7 +162,7 @@ async fn assert_processor_snapshot(router: &Router, workflow: &str, run_id: &str
     let run = api(router, Method::GET, &format!("{runs}/{run_id}"), None).await?;
     assert_eq!(run["runId"], run_id);
     assert_eq!(run["status"], "success");
-    let payload = json!({"phase":phase,"messages":[]});
+    let payload = processor_input(phase);
     assert_eq!(run["payload"], payload);
     assert_eq!(run["initialState"], json!({"fixtureCounter":7}));
     let steps = run["steps"].as_object().ok_or("processor steps absent")?;
@@ -200,6 +206,33 @@ async fn recreating_a_schedule_at_the_consumed_slot_preserves_both_workflow_runs
 }
 
 #[tokio::test]
+async fn deleting_a_running_schedule_hides_its_history_without_interrupting_the_run() -> TestResult {
+    let fx = fixture().await?;
+    let router = stored_router(&fx).await?;
+    let workflow = "code-agent-output-processor";
+    let path = "/api/schedules/schedule_detached";
+    let history = format!("{path}/triggers");
+    processor_schedule(&router, "detached", workflow, "outputStep", false).await?;
+    make_due(&fx, "schedule_detached", now_ms() - 1_000).await?;
+    let scope = scope()?;
+    let service = crate::units::schedules::schedules::service(&projects(&fx));
+    let pending = service.claim_next(&scope, None).await?.ok_or("missing claimed trigger")?;
+    let claim = pending.fire.claim_id.clone();
+    let before = api(&router, Method::GET, &history, None).await?;
+    assert_eq!(before["triggers"][0]["outcome"], "running");
+    api(&router, Method::DELETE, path, None).await?;
+    let (status, _) = send(&router, Method::GET, &history, None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    processor_schedule(&router, "detached", workflow, "outputStep", false).await?;
+    assert_eq!(api(&router, Method::GET, &history, None).await?["triggers"], json!([]));
+    service.execute_pending(&scope, pending).await?;
+    assert_eq!(api(&router, Method::GET, &history, None).await?["triggers"], json!([]));
+    let run = api(&router, Method::GET, &format!("/api/workflows/{workflow}/runs/{claim}"), None).await?;
+    assert_eq!(run["status"], "success");
+    Ok(())
+}
+
+#[tokio::test]
 async fn worker_restart_recovers_workflow_run_without_replaying_a_committed_effect() -> TestResult {
     let fx = fixture().await?;
     let router = stored_router(&fx).await?;
@@ -215,15 +248,19 @@ async fn worker_restart_recovers_workflow_run_without_replaying_a_committed_effe
     let path = "/api/schedules/schedule_restart";
     let before = api(&router, Method::GET, &format!("{path}/triggers"), None).await?;
     assert_eq!(before["triggers"][0]["outcome"], "running");
+    sqlx::raw_sql("CREATE FUNCTION reject_schedule_publication() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'schedule publication interrupted'; END; $$; CREATE TRIGGER reject_schedule_publication BEFORE UPDATE OF outcome ON public.scarlett_schedule_triggers FOR EACH ROW WHEN (NEW.outcome = 'published') EXECUTE FUNCTION reject_schedule_publication();")
+        .execute(&fx.pool).await?;
+    assert!(service.execute_pending(&scope, pending).await.is_err());
+    let journal = journal_count(&fx.pool, &run_id).await?;
+    assert!(journal > 0);
+    assert_eq!(api(&router, Method::GET, &format!("{path}/triggers"), None).await?["triggers"][0]["outcome"], "running");
+    sqlx::query("DROP TRIGGER reject_schedule_publication ON public.scarlett_schedule_triggers").execute(&fx.pool).await?;
     age_claim(&fx, &run_id).await?;
     let worker = Worker::start(&fx, ScheduleDispatch::default());
     let rows = wait_triggers(&router, path, 1).await?;
     assert_eq!(rows[0]["runId"], run_id);
     assert_eq!(rows[0]["outcome"], "published");
     worker.stop().await?;
-    let journal = journal_count(&fx.pool, &run_id).await?;
-    assert!(journal > 0);
-    age_claim(&fx, &run_id).await?;
     assert_eq!(service.dispatch_due(&scope).await?, 0);
     assert_eq!(journal_count(&fx.pool, &run_id).await?, journal);
     assert_eq!(api(&router, Method::GET, &format!("/api/workflows/{workflow}/runs/{run_id}"), None).await?["status"], "success");
@@ -239,4 +276,151 @@ pub(super) async fn age_claim(fx: &Fixture, claim: &str) -> TestResult {
 
 async fn journal_count(pool: &sqlx::PgPool, run: &str) -> TestResult<i64> {
     Ok(sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_run_entries WHERE run_id=$1").bind(run).fetch_one(pool).await?)
+}
+
+#[tokio::test]
+async fn rejected_schedule_admission_leaves_no_trigger_run_or_cursor_change() -> TestResult {
+    use scarlett_schedules::{ScheduleStore, postgres::PostgresStore};
+    let fx = fixture().await?;
+    let router = stored_router(&fx).await?;
+    let workflow = "code-agent-output-processor";
+    processor_schedule(&router, "admission", workflow, "outputStep", false).await?;
+    let path = "/api/schedules/schedule_admission";
+    let slot = now_ms() - 1_000;
+    make_due(&fx, "schedule_admission", slot).await?;
+    let before = api(&router, Method::GET, path, None).await?;
+    let history = format!("{path}/triggers");
+    let store = PostgresStore::new(fx.pool.clone());
+    let scope = scope()?;
+    let insert_fault = "ALTER TABLE public.scarlett_schedule_triggers ADD CONSTRAINT admission_fault CHECK (outcome <> 'pending')";
+    sqlx::query(insert_fault).execute(&fx.pool).await?;
+    let manual = format!("{path}/run");
+    let (status, error) = send(&router, Method::POST, &manual, None).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{error}");
+    assert!(store.enqueue_due(&scope, now_ms(), 1).await.is_err());
+    assert_failed_admission(&fx, &router, path, &history, &before).await?;
+    sqlx::query("ALTER TABLE public.scarlett_schedule_triggers DROP CONSTRAINT admission_fault").execute(&fx.pool).await?;
+    sqlx::query("ALTER TABLE public.scarlett_schedules ADD CONSTRAINT cursor_fault CHECK (status <> 'completed')").execute(&fx.pool).await?;
+    assert!(store.enqueue_due(&scope, now_ms(), 1).await.is_err());
+    assert_failed_admission(&fx, &router, path, &history, &before).await?;
+    sqlx::query("ALTER TABLE public.scarlett_schedules DROP CONSTRAINT cursor_fault").execute(&fx.pool).await?;
+    let worker = Worker::start(&fx, ScheduleDispatch::default());
+    let rows = wait_triggers(&router, path, 1).await?;
+    let run = rows[0]["runId"].as_str().ok_or("pending occurrence was not retried")?;
+    assert_eq!(rows[0]["outcome"], "published");
+    assert_eq!(rows[0]["scheduledFireAt"], slot);
+    assert_eq!(api(&router, Method::GET, path, None).await?["status"], "completed");
+    assert!(journal_count(&fx.pool, run).await? > 0);
+    worker.stop().await
+}
+
+async fn assert_failed_admission(fx: &Fixture, router: &Router, path: &str, history: &str, before: &Value) -> TestResult {
+    assert_eq!(&api(router, Method::GET, path, None).await?, before);
+    assert_eq!(api(router, Method::GET, history, None).await?["triggers"], json!([]));
+    let counts: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM public.scarlett_workflow_runs), (SELECT count(*) FROM public.scarlett_workflow_run_entries)")
+        .fetch_one(&fx.pool).await?;
+    assert_eq!(counts, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_schedule_lifecycle_concurrent_manual_runs_and_locked_reads() -> TestResult {
+    let fx = fixture().await?;
+    let router = stored_router(&fx).await?;
+    let workflow = "code-agent-input-processor";
+    let created = processor_schedule(&router, "locked", workflow, "input", false).await?;
+    let path = "/api/schedules/schedule_locked";
+    let paused = api(&router, Method::POST, &format!("{path}/pause"), None).await?;
+    assert_eq!(paused["status"], "paused");
+    assert_eq!(api(&router, Method::GET, path, None).await?, paused);
+    let resumed = api(&router, Method::POST, &format!("{path}/resume"), None).await?;
+    assert_eq!(resumed["status"], "active");
+    assert_eq!(resumed["nextFireAt"], created["nextFireAt"]);
+    let run = format!("{path}/run");
+    let claims = futures_util::future::join_all((0..8).map(|_| api(&router, Method::POST, &run, None))).await
+        .into_iter().collect::<TestResult<Vec<_>>>()?;
+    let mut locked = fx.pool.begin().await?;
+    sqlx::query("SELECT id FROM public.scarlett_schedules WHERE id=$1 FOR UPDATE")
+        .bind(physical_id(&scope()?, "schedule_locked")).fetch_one(&mut *locked).await?;
+    let triggers = format!("{path}/triggers");
+    let (list, detail, history) = timeout(Duration::from_secs(3), async {
+        tokio::try_join!(api(&router, Method::GET, "/api/schedules", None), api(&router, Method::GET, path, None), api(&router, Method::GET, &triggers, None))
+    }).await??;
+    locked.rollback().await?;
+    assert_eq!(detail, resumed);
+    assert_eq!(list["schedules"], json!([detail]));
+    assert_manual_runs(&fx, &router, &claims, &history, workflow).await?;
+    assert_eq!(api(&router, Method::DELETE, path, None).await?["message"], "Schedule deleted");
+    for (method, destination, body) in [
+        (Method::GET, path.to_owned(), None), (Method::GET, triggers, None),
+        (Method::PATCH, path.to_owned(), Some(json!({"metadata":{"not":"restored"}}))),
+        (Method::POST, format!("{path}/pause"), None), (Method::POST, format!("{path}/resume"), None),
+        (Method::POST, run, None), (Method::DELETE, path.to_owned(), None),
+    ] {
+        assert_eq!(send(&router, method, &destination, body).await?.0, StatusCode::NOT_FOUND, "{destination}");
+    }
+    Ok(())
+}
+
+async fn assert_manual_runs(fx: &Fixture, router: &Router, claims: &[Value], history: &Value, workflow: &str) -> TestResult {
+    let rows = history["triggers"].as_array().ok_or("missing trigger history")?;
+    assert_eq!(rows.len(), claims.len());
+    for claim in claims {
+        let id = claim["claimId"].as_str().ok_or("claim ID missing")?;
+        let mut matching = rows.iter().filter(|row| row["runId"] == id);
+        let trigger = matching.next().ok_or("claim trigger missing")?;
+        assert!(matching.next().is_none(), "duplicate trigger for {id}");
+        assert_eq!(trigger["scheduledFireAt"], claim["scheduledFireAt"]);
+        assert_eq!(trigger["triggerKind"], "manual");
+        assert_eq!(trigger["outcome"], "published");
+        let run = api(router, Method::GET, &format!("/api/workflows/{workflow}/runs/{id}"), None).await?;
+        assert_eq!(run["status"], "success");
+        assert_eq!(run["steps"]["processor:task-state"]["status"], "success");
+        assert!(journal_count(&fx.pool, id).await? > 0);
+    }
+    let distinct = claims.iter().map(|claim| claim["claimId"].as_str()).collect::<std::collections::HashSet<_>>();
+    assert_eq!(distinct.len(), claims.len());
+    Ok(())
+}
+
+#[tokio::test]
+async fn worker_isolates_expired_corrupt_and_unavailable_workflow_schedules() -> TestResult {
+    let fx = fixture().await?;
+    let router = stored_router(&fx).await?;
+    let workflow = "code-agent-output-processor";
+    let slot = now_ms() - 120_000;
+    for name in ["expired", "malformed", "unknown", "invalid", "good"] {
+        processor_schedule(&router, name, workflow, "outputStep", true).await?;
+        make_due(&fx, &format!("schedule_{name}"), slot).await?;
+    }
+    let scope = scope()?;
+    sqlx::query("UPDATE public.scarlett_schedules SET end_at=$2 WHERE id=$1")
+        .bind(physical_id(&scope, "schedule_expired")).bind(slot - 1).execute(&fx.pool).await?;
+    sqlx::query("UPDATE public.scarlett_schedules SET cron='invalid' WHERE id=$1")
+        .bind(physical_id(&scope, "schedule_malformed")).execute(&fx.pool).await?;
+    for (name, field, value) in [("unknown", "workflowId", json!("unregistered-workflow")), ("invalid", "inputData", json!({"phase":"outputStep"}))] {
+        sqlx::query("UPDATE public.scarlett_schedules SET target=jsonb_set(target, ARRAY[$2::text], $3) WHERE id=$1")
+            .bind(physical_id(&scope, &format!("schedule_{name}"))).bind(field).bind(value).execute(&fx.pool).await?;
+    }
+    let worker = Worker::start(&fx, ScheduleDispatch::default());
+    let good = wait_triggers(&router, "/api/schedules/schedule_good", 1).await?;
+    assert_eq!(good[0]["outcome"], "published");
+    let malformed = wait_triggers(&router, "/api/schedules/schedule_malformed", 1).await?;
+    assert_eq!(malformed[0]["outcome"], "failed");
+    assert_eq!(malformed[0]["runId"], Value::Null);
+    let invalid = wait_triggers(&router, "/api/schedules/schedule_invalid", 1).await?;
+    let bad_run = invalid[0]["runId"].as_str().ok_or("processor error lacks a run")?;
+    assert_eq!(invalid[0]["outcome"], "failed");
+    assert_eq!(api(&router, Method::GET, &format!("/api/workflows/{workflow}/runs/{bad_run}"), None).await?["status"], "failed");
+    let expired = api(&router, Method::GET, "/api/schedules/schedule_expired", None).await?;
+    assert_eq!(expired["status"], "completed");
+    assert!(expired.get("lastFireAt").is_none());
+    assert_eq!(api(&router, Method::GET, "/api/schedules/schedule_expired/triggers", None).await?["triggers"], json!([]));
+    let bad_cursor = api(&router, Method::GET, "/api/schedules/schedule_malformed", None).await?;
+    assert_eq!(bad_cursor["status"], "completed");
+    assert_eq!(bad_cursor["lastFireAt"], slot);
+    let unknown: (String, Option<String>) = sqlx::query_as("SELECT outcome,run_id FROM public.scarlett_schedule_triggers WHERE project_id=$1 AND schedule_id=$2")
+        .bind(scope.project).bind(physical_id(&scope, "schedule_unknown")).fetch_one(&fx.pool).await?;
+    assert_eq!(unknown, ("failed".to_owned(), None));
+    worker.stop().await
 }

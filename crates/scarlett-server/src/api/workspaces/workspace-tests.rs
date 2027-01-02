@@ -41,9 +41,9 @@ mod registry_reads;
 const PUBLIC: &str = "workspace-public-session";
 const ROW: &str = "7b000000-0000-4000-8000-000000000001";
 const LINK: &str = "7b000000-0000-4000-8000-000000000002";
-const PROJECT: &str = "7b000000-0000-4000-8000-000000000003";
+pub(in crate::units) const PROJECT: &str = "7b000000-0000-4000-8000-000000000003";
 const REPOSITORY: &str = "7b000000-0000-4000-8000-000000000004";
-const KEY: &str =
+pub(in crate::units) const KEY: &str =
     "mfw-7b000000-0000-4000-8000-000000000002-7b000000-0000-4000-8000-000000000001-web-factory";
 const PREFIX: &str = "/api/workspaces";
 const OTHER_PROJECT: &str = "7b000000-0000-4000-8000-000000000007";
@@ -67,8 +67,8 @@ VALUES ('7b000000-0000-4000-8000-000000000001', 'workspace-public-session', '7b0
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
-struct Fixture {
-    router: Router,
+pub(in crate::units) struct Fixture {
+    pub(in crate::units) router: Router,
     pool: sqlx::PgPool,
     sessions: Arc<SessionRegistry>,
     live: Arc<LiveSession>,
@@ -79,7 +79,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new() -> TestResult<Self> {
+    pub(in crate::units) async fn new() -> TestResult<Self> {
         Self::for_owner_with_bm25("local", false).await
     }
 
@@ -176,7 +176,7 @@ impl Fixture {
         })
     }
 
-    async fn publish(&self) -> TestResult {
+    pub(in crate::units) async fn publish(&self) -> TestResult {
         self.sessions
             .publish_materialized_checkout(
                 &self.pool,
@@ -263,7 +263,12 @@ async fn request_json(router: &Router, request: Request<Body>) -> TestResult<(St
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
     let bytes = to_bytes(response.into_body(), MAX_TEST_RESPONSE_BYTES).await?;
-    Ok((status, serde_json::from_slice(&bytes)?))
+    let body = if bytes.is_empty() && status == StatusCode::METHOD_NOT_ALLOWED {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    Ok((status, body))
 }
 
 #[path = "workspace-start-tests.rs"]
@@ -395,7 +400,7 @@ async fn workspace_api_rejects_another_project_read_and_write() -> TestResult {
         .request_project(
             Method::POST,
             &format!("{PREFIX}/{KEY}/skills-sh/install"),
-            Some(json!({"skillName":"example"})),
+            Some(json!({"owner":"demo","repo":"tools","skillName":"example"})),
             OTHER_PROJECT,
         )
         .await?;

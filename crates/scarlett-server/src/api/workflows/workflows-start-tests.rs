@@ -30,7 +30,7 @@ fn router(url: &str) -> (PgPool, Router) {
 
 async fn seed_project(pool: &PgPool) -> TestResult {
     sqlx::query(
-        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'org', 'test', $1) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO projects (id, org_id, created_by, name) VALUES ($1::text::uuid, 'local', 'test', $1) ON CONFLICT (id) DO NOTHING",
     )
     .bind(PROJECT)
     .execute(pool)

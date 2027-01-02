@@ -65,10 +65,13 @@ fn open_root(_root: &Path) -> io::Result<File> {
     ))
 }
 
-#[cfg(unix)]
-fn root_is_locked(root: &Path) -> bool {
-    let probe = open_root(root).expect("probe root");
-    matches!(probe.try_lock(), Err(TryLockError::WouldBlock))
+#[cfg(all(unix, test))]
+fn root_is_locked(root: &Path) -> io::Result<bool> {
+    match open_root(root)?.try_lock() {
+        Ok(()) => Ok(false),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
 }
 
 fn lock_root(root: &Path, lock_wait: Duration) -> io::Result<File> {
@@ -253,7 +256,7 @@ mod tests {
         assert!(refused
             .to_string()
             .contains("SCARLETT_RUN_WORKSPACE_ROOT"));
-        assert!(super::root_is_locked(&root.path()));
+        assert!(super::root_is_locked(root.path()).expect("probe workspace lock"));
         assert!(uuid::Uuid::parse_str(
             &std::fs::read_to_string(root.path().join("machine-id")).unwrap()
         )

@@ -76,7 +76,8 @@ async fn launch_binary(
     executable: &std::path::Path,
 ) -> anyhow::Result<(Server, reqwest::Client, String)> {
     let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-    let output = std::fs::File::create(home.path().join("server.log"))?;
+    let log = home.path().join("server.log");
+    let output = std::fs::File::create(&log)?;
     let mut server = Server(
         Command::new(executable)
             .current_dir(home.path())
@@ -108,7 +109,9 @@ async fn launch_binary(
         .build()?;
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
-        anyhow::ensure!(server.0.try_wait()?.is_none(), "server exited before ready");
+        if let Some(status) = server.0.try_wait()? {
+            anyhow::bail!("server exited before ready ({status}): {}", startup_log(&log));
+        }
         if client
             .get(format!("{base}/ready"))
             .send()
@@ -117,10 +120,28 @@ async fn launch_binary(
         {
             break;
         }
-        anyhow::ensure!(Instant::now() < deadline, "server did not become ready");
+        anyhow::ensure!(Instant::now() < deadline, "server did not become ready: {}", startup_log(&log));
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Ok((server, client, base))
+}
+
+fn startup_log(path: &std::path::Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let tail = || -> std::io::Result<Vec<u8>> {
+        const MAX_LOG_BYTES: u64 = 16 * 1024;
+        let mut file = std::fs::File::open(path)?;
+        let length = file.metadata()?.len();
+        file.seek(SeekFrom::Start(length.saturating_sub(MAX_LOG_BYTES)))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_LOG_BYTES).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    match tail() {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) => format!("could not read {}: {error}", path.display()),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

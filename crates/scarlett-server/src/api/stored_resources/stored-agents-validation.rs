@@ -170,6 +170,9 @@ pub(super) fn align_models(saved: Option<&Value>, patch: &mut Value) {
     let Some(list) = list.filter(|list| !list.is_empty()) else {
         return;
     };
+    if saved.is_none() && list.iter().any(|entry| entry_ref(entry) == model_ref(model)) {
+        return;
+    }
     let chosen = patch
         .get("model")
         .and_then(model_ref)

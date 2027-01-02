@@ -173,6 +173,15 @@ pub(super) async fn claim_for(
         return Err(ClaimError::Conflict);
     }
     let approved = approved.or(previous).ok_or(ClaimError::Conflict)?;
+    if native.is_some() {
+        super::bind_legacy_calls(&state.run_id, state.round, &mut state.calls);
+        let binding = &state.calls[index]["approvalBinding"];
+        match body.get("approvalBinding") {
+            Some(provided) if binding.is_object() && provided == binding => (),
+            None if previous.is_some() => (),
+            _ => return Err(ClaimError::Conflict),
+        }
+    }
     let call = &mut state.calls[index];
     if call["requiresApproval"] != true || !call["approved"].is_null() {
         return Err(ClaimError::Conflict);

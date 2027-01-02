@@ -78,16 +78,16 @@ pub(super) async fn model_targets(
         .collect()
 }
 
-pub(super) async fn live_channel(
+pub(super) async fn has_live_worker(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
     run: Uuid,
-) -> Result<LiveChannel, ControlError> {
+) -> Result<bool, ControlError> {
     let worker = sqlx::query_scalar::<_, bool>(
         "SELECT COALESCE(h.lease_owner IS NOT NULL AND h.lease_until > clock_timestamp(), false)
          FROM flow.run r
          LEFT JOIN flow.shard h ON h.shard = r.shard AND h.engine_version = r.engine_version
-         WHERE r.project_id = $1 AND r.run_id = $2 AND r.status = 'running'",
+         WHERE r.project_id = $1 AND r.run_id = $2 AND r.status IN ('running','waiting-budget')",
     )
     .bind(project)
     .bind(run)
@@ -95,6 +95,15 @@ pub(super) async fn live_channel(
     .await
     .map_err(store_error)?
     .unwrap_or(false);
+    Ok(worker)
+}
+
+pub(super) async fn live_channel(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    run: Uuid,
+) -> Result<LiveChannel, ControlError> {
+    let worker = has_live_worker(tx, project, run).await?;
     let targets = model_targets(tx, project, run).await?;
     Ok(LiveChannel {
         worker,

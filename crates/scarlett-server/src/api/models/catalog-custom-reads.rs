@@ -1,6 +1,6 @@
 use std::borrow::Cow;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use scarlett_runtime::outbound_http::{local_hostname, public_ip};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -249,6 +249,9 @@ pub(super) fn url_problem(url: &str, hosted: bool) -> Option<&'static str> {
     hosted_url_problem(url)
 }
 
+pub(super) const PRIVATE_ENDPOINT: &str =
+    "Use an address reachable over the internet, not a local or private network one.";
+
 fn hosted_url_problem(url: &str) -> Option<&'static str> {
     let parsed = match Url::parse(url) {
         Ok(parsed) => parsed,
@@ -259,69 +262,19 @@ fn hosted_url_problem(url: &str) -> Option<&'static str> {
             "Use an HTTPS address: a hosted Factory only calls custom endpoints over HTTPS.",
         );
     }
-    let host = match parsed.host_str() {
-        Some(host) => host,
+    let refused = match parsed.host() {
+        Some(url::Host::Domain(host)) => local_hostname(host),
+        Some(url::Host::Ipv4(address)) => !public_ip(address.into()),
+        Some(url::Host::Ipv6(address)) => !public_ip(address.into()),
         None => return Some("Enter a valid URL."),
     };
-    if is_local_ip(host) || is_local_hostname(host) {
-        return Some(
-            "Use an address reachable over the internet, not a local or private network one.",
-        );
-    }
-    None
-}
-
-fn is_local_ip(host: &str) -> bool {
-    let unbracketed = match host
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-    {
-        Some(address) => address,
-        None => host,
-    };
-    match unbracketed.parse::<IpAddr>() {
-        Ok(IpAddr::V4(address)) => local_v4(address),
-        Ok(IpAddr::V6(address)) => local_v6(address),
-        Err(_) => false,
-    }
-}
-
-fn local_v4(address: Ipv4Addr) -> bool {
-    let octets = address.octets();
-    octets[0] == 0
-        || octets[0] == 10
-        || (octets[0] == 100 && (64..=127).contains(&octets[1]))
-        || octets[0] == 127
-        || (octets[0] == 169 && octets[1] == 254)
-        || (octets[0] == 172 && (16..=31).contains(&octets[1]))
-        || (octets[0] == 192 && octets[1] == 168)
-}
-
-fn local_v6(address: Ipv6Addr) -> bool {
-    address.is_unspecified()
-        || address.is_loopback()
-        || address.to_ipv4_mapped().is_some_and(local_v4)
-        || (address.segments()[0] & 0xfe00) == 0xfc00
-        || (address.segments()[0] & 0xffc0) == 0xfe80
-}
-
-fn is_local_hostname(host: &str) -> bool {
-    let normalized = host.strip_suffix('.').unwrap_or(host);
-    ["localhost", "local", "internal"]
-        .into_iter()
-        .any(|suffix| {
-            normalized == suffix
-                || normalized
-                    .strip_suffix(suffix)
-                    .is_some_and(|prefix| prefix.ends_with('.'))
-        })
+    refused.then_some(PRIVATE_ENDPOINT)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::net::{Ipv4Addr, Ipv6Addr};
 
     #[test]
     fn local_mode_keeps_malformed_and_private_urls_unparsed_by_policy() {
@@ -338,48 +291,18 @@ mod tests {
     }
 
     #[test]
-    fn hosted_mode_blocks_exact_installed_network_ranges_and_local_suffixes() {
-        [
-            "0.1.2.3",
-            "10.1.2.3",
-            "100.64.0.1",
-            "100.127.255.254",
-            "127.0.0.1",
-            "169.254.1.1",
-            "172.16.0.1",
-            "172.31.255.254",
-            "192.168.1.1",
-        ]
-        .into_iter()
-        .map(str::parse::<Ipv4Addr>)
-        .for_each(|address| assert!(matches!(address, Ok(address) if local_v4(address))));
-        ["::", "::1", "fc00::1", "fdff::1", "fe80::1", "febf::1"]
-            .into_iter()
-            .map(str::parse::<Ipv6Addr>)
-            .for_each(|address| assert!(matches!(address, Ok(address) if local_v6(address))));
-        ["localhost", "api.local", "model.internal", "machine.local."]
-            .into_iter()
-            .for_each(|host| assert!(is_local_hostname(host)));
-        assert!(!is_local_hostname("localhost.example.com"));
-        assert!(url_problem("https://127.0.0.1/v1", true).is_some());
-        assert!(url_problem("https://ollama.internal/v1", true).is_some());
-        assert!(url_problem("https://[::1]/v1", true).is_some());
-        const PRIVATE: &str =
-            "Use an address reachable over the internet, not a local or private network one.";
+    fn hosted_mode_blocks_nonpublic_addresses_and_local_suffixes() {
         for url in [
-            "https://[::ffff:127.0.0.1]/v1",
-            "https://127.1/v1",
-            "https://0x7f000001/v1",
-            "https://LOCALHOST./v1",
+            "https://0.1.2.3/v1", "https://10.1.2.3/v1", "https://100.127.255.254/v1",
+            "https://169.254.1.1/v1", "https://172.31.255.254/v1", "https://192.168.1.1/v1",
+            "https://ollama.internal/v1", "https://machine.local./v1", "https://[::]/v1",
+            "https://[::1]/v1", "https://[fdff::1]/v1", "https://[febf::1]/v1",
+            "https://[::ffff:127.0.0.1]/v1", "https://[::127.0.0.1]/v1", "https://[fec0::1]/v1",
+            "https://127.1/v1", "https://0x7f000001/v1", "https://LOCALHOST./v1",
         ] {
-            assert_eq!(url_problem(url, true), Some(PRIVATE), "{url}");
+            assert_eq!(url_problem(url, true), Some(PRIVATE_ENDPOINT), "{url}");
         }
-        for url in [
-            "https://[::ffff:8.8.8.8]/v1",
-            "https://[::127.0.0.1]/v1",
-            "https://100.63.255.255/v1",
-            "https://[fec0::1]/v1",
-        ] {
+        for url in ["https://[::ffff:8.8.8.8]/v1", "https://100.63.255.255/v1", "https://localhost.example.com/v1"] {
             assert_eq!(url_problem(url, true), None, "{url}");
         }
     }

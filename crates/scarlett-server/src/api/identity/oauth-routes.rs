@@ -19,7 +19,7 @@ use super::model_credential_write::{self, Tenant};
 use super::model_projection::get_auth_provider_id;
 use super::factory_oauth_complete;
 use super::oauth_device::{self, Device, Step, number};
-use super::oauth_random::{pkce, random_uuid};
+use super::oauth_random::{RandomError, pkce, random_uuid};
 use super::factory_oauth_sessions::{self, LoginSession, NewLoginReservation, Owner};
 use super::request_auth::{RequestAuth, resolve_request_auth};
 use super::{Original, ProjectReads, native_json};
@@ -141,17 +141,17 @@ struct Begun {
     next_poll_ms: Option<f64>,
 }
 
-fn begin_paste(now: DateTime<Utc>) -> Begun {
-    let (verifier, challenge) = pkce();
+fn begin_paste(now: DateTime<Utc>) -> Result<Begun, RandomError> {
+    let (verifier, challenge) = pkce()?;
     let url = anthropic_authorize_url(&challenge, &verifier);
-    Begun {
+    Ok(Begun {
         pending: json!({ "verifier": verifier }),
         url,
         user_code: None,
         instructions: PASTE_INSTRUCTIONS.to_owned(),
         expires_at: now + Duration::milliseconds(PASTE_CODE_TTL_MS),
         next_poll_ms: None,
-    }
+    })
 }
 
 async fn begin_device(device: Device, now: DateTime<Utc>) -> Result<Begun, String> {
@@ -217,7 +217,10 @@ pub(super) async fn start(
     let credential_scope =
         (body.get("scope").and_then(Value::as_str) == Some("org")).then_some("org");
     let now = Utc::now();
-    let session_id = random_uuid();
+    let session_id = match random_uuid() {
+        Ok(session_id) => session_id,
+        Err(error) => return error.response(&parts.headers),
+    };
     if let Err(error) = factory_oauth_sessions::reserve(
         &storage.pool,
         NewLoginReservation {
@@ -240,7 +243,17 @@ pub(super) async fn start(
         );
     }
     let begun = match flow {
-        Flow::Paste => Ok(begin_paste(now)),
+        Flow::Paste => match begin_paste(now) {
+            Ok(begun) => Ok(begun),
+            Err(error) => {
+                if let Err(cleanup_error) =
+                    factory_oauth_sessions::fail_start(&storage.pool, &session_id).await
+                {
+                    tracing::warn!(%cleanup_error, "oauth login session reservation cleanup failed");
+                }
+                return error.response(&parts.headers);
+            }
+        },
         Flow::Device(device) => begin_device(device, now).await,
     };
     let begun = match begun {

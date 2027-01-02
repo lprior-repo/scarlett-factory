@@ -220,6 +220,10 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
         ),
         (
             StatusCode::BAD_REQUEST,
+            json!({"agent_id":AGENT,"input":[],"unknown":true}),
+        ),
+        (
+            StatusCode::BAD_REQUEST,
             json!({"input":[{"role":"user","content":[{"type":"input_image","image_url":"http://localhost/image"}]}],"agent_id":AGENT}),
         ),
         (
@@ -292,7 +296,7 @@ async fn check_upstream_passthrough_and_memory(fixture: &Fixture) -> TestResult 
         json!({"agent_id":AGENT,"input":"Hi","tools":[{"type":"function","name":"ignored"}]}),
         json!({"agent_id":AGENT,"input":"Hi","instructions":""}),
         json!({"agent_id":AGENT,"input":""}),
-        json!({"agent_id":AGENT,"input":[],"unknown":true}),
+        json!({"agent_id":AGENT,"input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"unknown":true}),
     ] {
         let (status, response) = fixture
             .send(Method::POST, RESPONSES, Some(OWNER), Some(body.clone()))

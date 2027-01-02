@@ -66,6 +66,7 @@ async fn deferred_manual_consent_survives_decision_postpone_but_not_stale_or_con
     let mut preparation = fx.pool.begin().await?;
     super::super::manual_run_consent::attach_prepared_revision(
         &mut preparation,
+        &attempt.org_id,
         project,
         &format!("decision:{decision}:0"),
         card,
@@ -81,6 +82,7 @@ async fn deferred_manual_consent_survives_decision_postpone_but_not_stale_or_con
     let mut preparation = fx.pool.begin().await?;
     super::super::manual_run_consent::attach_prepared_revision(
         &mut preparation,
+        &attempt.org_id,
         project,
         &format!("decision:{decision}:0"),
         card,

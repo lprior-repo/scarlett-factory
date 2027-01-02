@@ -2,14 +2,18 @@ mod reviews;
 mod improvements;
 mod bets;
 mod routing;
+mod routing_review;
 mod distributions;
 mod capacity;
 mod budget;
+mod quality;
+mod delivery;
 
 use dioxus::prelude::*;
 use scarlett_core::daily::{
     DailyBoard, DailyGoal, DailyReport, Measure, NaiveDate, SAMPLES, Signal,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     api::{self, PROJECTS, encode},
@@ -150,6 +154,7 @@ pub(super) fn DailyPanel(project_id: String) -> Element {
                         Report { report: snapshot.clone(), project_id: project_id.clone(), refresh: move |_| report.restart() }
                         if chosen.is_none() {
                             crate::lane_capacity::CapacityPanel { project_id: project_id.clone() }
+                            routing_review::RoutingReview { key: "{project_id}", project_id: project_id.clone() }
                         }
                     }
                 },
@@ -188,11 +193,36 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
     });
     rsx! {
         p { class: "muted", "{from} to {to}" }
-        if !report.goals.is_empty() {
-            table { aria_label: "Daily key results by goal",
-                thead { tr { th { "Goal" } th { "Key results" } } }
-                tbody { for goal in &report.goals { GoalTile { key: "{goal.id}", goal: goal.clone() } } }
+        h3 { "Fast signals" }
+        match &report.main_health {
+            Some(health) if health.red_since.is_some() => rsx! {
+                p { "Main: red since " {health.red_since.as_ref().map(|at| crate::dates::decision_time(&at.to_rfc3339())).unwrap_or_default()} }
+                if !health.paused_lanes.is_empty() { p { "Lanes paused for affected areas: " {health.paused_lanes.join(", ")} } }
+            },
+            Some(_) => rsx! { p { "Main: green" } },
+            None => rsx! { p { "Main: not measured" } },
+        }
+        if !report.budget_signals.is_empty() {
+            ul { aria_label: "Current budget use",
+                for budget in &report.budget_signals {
+                    li { key: "{budget.id}",
+                        "{budget.tier} {budget.period} budget ({budget.unit}): "
+                        {budget.state.replace('_', " ")}
+                        if let Some(spent) = budget.spent { "; {spent} spent, {budget.reserved} reserved / {budget.limit}" }
+                        else { "; limit {budget.limit}, actual not measured" }
+                        if let Some(change) = budget.change { " (+{change} since the daily cutoff)" }
+                        if let Some(goal) = &budget.goal { "; goal {goal}" }
+                    }
+                }
             }
+        }
+        for decision in report.decisions.pending_budgets.iter().filter(|decision| decision.goal_id.is_some()) {
+            p { key: "owner-{decision.id}",
+                "Needs owner: " {decision.goal_id.as_deref().unwrap_or_default()} " · {decision.blocked_items} work items waiting for budget approval."
+            }
+        }
+        if !report.goals.is_empty() {
+            GoalTable { label: "Daily key results by goal", goals: report.goals.clone() }
         }
         dl { class: "metrics-tiles",
             Tile { label: "Cards published", measure: report.published, unit: Unit::Count }
@@ -230,6 +260,15 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
                 }
             }
         }
+        if let Some(plan) = report.plan_vs_actual.clone() {
+            h3 { "Daily plan versus actual" }
+            dl { class: "metrics-tiles",
+                Tile { label: "Planned", measure: plan.planned, unit: Unit::Percent }
+                Tile { label: "Unplanned", measure: plan.unplanned, unit: Unit::Percent }
+                Tile { label: "Canceled", measure: plan.canceled, unit: Unit::Percent }
+                Tile { label: "Aged", measure: plan.aged, unit: Unit::Percent }
+            }
+        }
         if !report.lane_defect_alerts.is_empty() {
             h3 { "Feature and defect alerts" }
             ul {
@@ -245,6 +284,13 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
             for mix in &report.work_mixes {
                 WorkMix { key: "{mix.objective_id}", mix: mix.clone(), goal: report.goals.iter().find(|goal| goal.id == mix.objective_id).cloned() }
             }
+        }
+        quality::Quality { report: report.quality.clone() }
+        {delivery::summary(&report.merge_flow, report.weekly_constraint.as_ref())}
+        h3 { "Flow quality" }
+        dl { class: "metrics-tiles",
+            Tile { label: "First-pass yield", measure: report.flow_quality.first_pass, unit: Unit::Percent }
+            Tile { label: "Escalation on landed work", measure: report.flow_quality.escalation, unit: Unit::Percent }
         }
         if !report.card_costs.is_empty() {
             details {
@@ -277,6 +323,11 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
         }
         if !report.weekly_routing.is_empty() || !report.routing_proposals.is_empty() {
             {routing::review(&report.weekly_routing, &report.routing_proposals)}
+        }
+        h3 { "Daily bets" }
+        p { "Confirmed: {report.bets.confirmed}; partial: {report.bets.partial}; refuted: {report.bets.refuted}; inconclusive: {report.bets.inconclusive}." }
+        if !report.bets.returned.is_empty() {
+            p { "Refuted bets returned to planning: " {report.bets.returned.join(", ")} }
         }
         if !report.weekly_bet_scorecards.is_empty() {
             h3 { "Weekly bet scorecard" }
@@ -344,6 +395,24 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
                 }
             }
         }
+        if !report.weekly_goal_comparison.is_empty() {
+            h3 { "Last completed week: goals" }
+            GoalTable { label: "Weekly key results and delivery by goal", goals: report.weekly_goal_comparison.clone(), comparison: "the prior week" }
+        }
+        if !report.weeks.is_empty() {
+            h4 { "Weekly decisions" }
+            ul {
+                if let Some(constraint) = &report.weekly_constraint {
+                    li { "Attack the wait at {constraint.board} / {constraint.phase}? {constraint.proposed_fix}" }
+                }
+                for experiment in &report.weekly_improvements {
+                    li { key: "{experiment.objective_id}", "Fund, change or roll back the improvement for {experiment.objective_id}?" }
+                }
+                for item in &report.decisions.aged_items {
+                    li { key: "{item}", "Cut or rescope unstarted work item {item}?" }
+                }
+            }
+        }
         if !report.monthly_distributions.is_empty() {
             {distributions::monthly(&report.monthly_distributions)}
         }
@@ -355,6 +424,23 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
         }
         if let Some(monthly) = &report.monthly_goals {
             {reviews::monthly_goals(monthly)}
+        }
+        if report.monthly_goals.is_some() {
+            h4 { "Monthly decisions" }
+            ul {
+                li { "Reset objectives or key results? Keep at most five of each per planning scope." }
+                li { "Change budgets, improvement allocation or the product’s domain?" }
+            }
+        }
+        if !report.quarterly_goal_comparison.is_empty() {
+            h3 { "Last completed quarter: goals" }
+            GoalTable { label: "Quarterly key results and delivery by goal", goals: report.quarterly_goal_comparison.clone(), comparison: "the prior quarter" }
+            h4 { "Quarterly decisions" }
+            ul {
+                li { "Can the next quarter’s goals fit the recorded delivery capacity?" }
+                li { "Which lanes and models should stay, retire or be added?" }
+                li { "Which products should start, graduate or wind down?" }
+            }
         }
         if report.review_replay.cards > 0 {
             h3 { "Replay: skip the first review?" }
@@ -377,8 +463,92 @@ fn Report(report: DailyReport, project_id: String, refresh: EventHandler<()>) ->
                 "Unusual values are flagged once a number has {SAMPLES} earlier days. This project has {days}."
             }
         }
-        p { class: "muted metrics-sample",
-            "Not measured yet: main branch health, budgets, first-pass yield, escalations, bets, planned against actual work."
+        CadenceReviews { report: report.clone(), project_id: project_id.clone(), refresh }
+        DecisionChecklist { decisions: report.decisions.clone() }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedReviewDecision { recorded: bool, decision: String }
+
+#[component]
+fn CadenceReviews(report: DailyReport, project_id: String, refresh: EventHandler<()>) -> Element {
+    let mut selected = use_signal(|| "daily".to_owned());
+    let mut saving = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let current = report.cadence_reviews.iter().find(|review| review.cadence.key() == selected()).cloned();
+    let Some(review) = current else { return rsx! { p { "Review data is unavailable." } } };
+    let (cadence, review_from, review_to) = (review.cadence, review.from, review.to);
+    let save = move |decision_id: String, decision: String| {
+        if saving() { return; }
+        saving.set(true);
+        error.set(None);
+        let project = project_id.clone();
+        let url = format!("{}/{}/review-decisions", api::PROJECTS, api::encode(&project));
+        let input = scarlett_core::daily::cadence::RecordDecision { cadence, review_from, review_to, decision_id, decision };
+        spawn(async move {
+            match api::post_project::<SavedReviewDecision>(&url, &project, &input).await {
+                Ok(saved) if saved.recorded => refresh.call(()),
+                Ok(_) => error.set(Some("The server did not confirm the decision".to_owned())),
+                Err(failure) => error.set(Some(failure.to_string())),
+            }
+            saving.set(false);
+        });
+    };
+    rsx! {
+        section { aria_label: "Review cadence and decisions",
+            h3 { "Review cadence" }
+            label { "Period " select { value: "{selected}", onchange: move |event| selected.set(event.value()),
+                for cadence in scarlett_core::daily::cadence::ReviewCadence::ALL {
+                    option { key: "{cadence:?}", value: cadence.key(), "{cadence.label()}" }
+                }
+            } }
+            p { class: "muted", "{review.from} to {review.to}" }
+            h4 { "Numbers and change" }
+            ul { for number in &review.numbers {
+                li { key: "{number.label}", "{number.label}: " {number.value.map_or_else(|| "Unknown".to_owned(), |value| format!("{value:.2}"))} " · change " {number.change.map_or_else(|| "Unknown".to_owned(), |value| format!("{value:+.2}"))} " {number.unit}" }
+            } }
+            h4 { "Anti-pattern signals" }
+            ul { for signal in &report.anti_patterns {
+                li { key: "{signal.id}", "{signal.label}: {signal.state:?} — " {signal.evidence.join("; ")} }
+            } }
+            if !review.findings.is_empty() {
+                h4 { "Needs attention" }
+                ul { for finding in &review.findings { li { key: "{finding}", "{finding}" } } }
+            }
+            for decision in &review.decisions {
+                article { key: "{decision.id}", p { strong { "Decision: " } "{decision.prompt}" }
+                    if let Some(recorded) = &decision.recorded { p { class: "muted", "Recorded: {recorded}" } }
+                    for option in &decision.options {
+                        button { r#type: "button", disabled: saving(), onclick: { let mut save = save.clone(); let (id, option) = (decision.id.clone(), option.clone()); move |_| save(id.clone(), option.clone()) }, "{option}" }
+                    }
+                }
+            }
+            if let Some(message) = error() { ErrorNotice { message } }
+        }
+    }
+}
+
+#[component]
+fn DecisionChecklist(decisions: scarlett_core::daily::DailyDecisions) -> Element {
+    rsx! {
+        h3 { "Daily decisions needed" }
+        if decisions.pending_budgets.is_empty() && decisions.aged_items.is_empty() {
+            p { "No pending budget approvals or aged work to review." }
+        } else {
+            ul {
+                for budget in &decisions.pending_budgets {
+                    li { key: "budget-{budget.id}",
+                        "Approve +{budget.increase} {budget.tier} {budget.unit} for "
+                        {budget.goal_id.as_deref().unwrap_or("the project")}
+                        "? {budget.blocked_items} work items waiting."
+                    }
+                }
+                for item in &decisions.aged_items {
+                    li { key: "aged-{item}", "Move work item {item} to a live objective before the aging sweep, or let it close?" }
+                }
+            }
         }
     }
 }
@@ -434,7 +604,9 @@ fn WorkMix(mix: scarlett_core::daily::DailyWorkMix, goal: Option<DailyGoal>) -> 
                 ul {
                     for result in &goal.key_results {
                         li { key: "{result.id}",
-                            "{result.id}: " {result.current_percent.map_or_else(|| "Not measured".to_owned(), percent)}
+                            "{result.id}: "
+                            if let Some(assessment) = &result.assessment { "{assessment.judgment.label()}" }
+                            else { {result.current_percent.map_or_else(|| "Not measured".to_owned(), percent)} }
                             if result.project_wide { " (project-wide)" }
                         }
                     }
@@ -457,20 +629,74 @@ fn WorkMix(mix: scarlett_core::daily::DailyWorkMix, goal: Option<DailyGoal>) -> 
 }
 
 #[component]
-fn GoalTile(goal: DailyGoal) -> Element {
+fn GoalTable(label: &'static str, goals: Vec<DailyGoal>, #[props(default = "the day before")] comparison: &'static str) -> Element {
+    rsx! {
+        table { aria_label: "{label}",
+            thead { tr { th { "Goal" } th { "Key results" } th { "Merged" } th { "Work mix" } th { "Flow time P50" } th { "Spend" } } }
+            tbody { for goal in goals { GoalTile { key: "{goal.id}", goal, comparison } } }
+        }
+    }
+}
+
+#[component]
+fn GoalMeasure(measure: Measure, unit: Unit, comparison: &'static str) -> Element {
+    rsx! {
+        {measure.value.map_or_else(|| "Not measured".to_owned(), |value| unit.show(value))}
+        if let Some((current, previous)) = measure.value.zip(measure.previous) {
+            " · {unit.change_since(current, previous, comparison)}"
+        } else if measure.value.is_some() { " · No prior measurement" }
+    }
+}
+
+#[component]
+fn GoalTile(goal: DailyGoal, #[props(default = "the day before")] comparison: &'static str) -> Element {
+    let flow = goal.flow;
     rsx! {
         tr {
             th { scope: "row", "{goal.title}" }
             td { ul {
                 for result in &goal.key_results {
                     li { key: "{result.id}",
-                        "{result.id}: " {result.current_percent.map_or_else(|| "Not measured".to_owned(), percent)} "; target {percent(result.target_percent)}"
-                        if result.project_wide { " (project-wide)" }
-                        if let Some(delta) = change(result.current_percent, result.previous_percent, Unit::Percent) { " · {delta}" }
+                        "{result.id}: "
+                        if let Some(target) = result.target_percent {
+                            {result.current_percent.map_or_else(|| "Not measured".to_owned(), percent)} "; target {percent(target)}"
+                            if result.project_wide { " (project-wide)" }
+                            if let Some((current, previous)) = result.current_percent.zip(result.previous_percent) {
+                                " · {Unit::Percent.change_since(current, previous, comparison)}"
+                            } else if result.current_percent.is_some() { " · No prior measurement" }
+                        } else {
+                            if let Some(assessment) = &result.assessment { "{assessment.judgment.label()}" }
+                            else { "Not assessed" }
+                            if let Some(previous) = &result.previous_assessment { " · Prior review: {previous.judgment.label()}" }
+                            else if result.assessment.is_some() { " · No prior assessment" }
+                        }
                     }
                 }
             } }
+            GoalFlowCells { flow, comparison }
         }
+    }
+}
+
+#[component]
+fn GoalFlowCells(flow: scarlett_core::daily::GoalFlow, comparison: &'static str) -> Element {
+    rsx! {
+            td { GoalMeasure { measure: flow.merged, unit: Unit::Count, comparison } }
+            td { ul {
+                for (label, measure) in [("Features", flow.features), ("Defects", flow.defects), ("Risk", flow.risks), ("Debt", flow.debt), ("Improvements", flow.improvements)] {
+                    li { key: "{label}", "{label}: " GoalMeasure { measure, unit: Unit::Count, comparison } }
+                }
+            } }
+            td {
+                if flow.consistently_fast {
+                    details { summary { "Median flow time" } GoalMeasure { measure: flow.median_ms, unit: Unit::Duration, comparison } }
+                } else {
+                    GoalMeasure { measure: flow.median_ms, unit: Unit::Duration, comparison }
+                }
+            }
+            td { GoalMeasure { measure: flow.spend_usd, unit: Unit::Dollars, comparison }
+                p { "Finished runs: " GoalMeasure { measure: flow.completed_runs, unit: Unit::Count, comparison } }
+            }
     }
 }
 
@@ -501,24 +727,50 @@ fn Tile(
 mod tests {
     use super::*;
 
+    fn decisions_fixture(_: ()) -> Element {
+        let decisions = scarlett_core::daily::DailyDecisions {
+            pending_budgets: vec![scarlett_core::daily::PendingBudgetDecision { id: "request".into(), goal_id: Some("delivery".into()), tier: "smart".into(), unit: "calls".into(), increase: 10, blocked_items: 3 }],
+            aged_items: vec!["old-card".into()],
+        };
+        rsx! { DecisionChecklist { decisions } }
+    }
+
+    #[test]
+    fn decisions_distinguish_budget_approval_from_aged_work() {
+        let mut dom = VirtualDom::new_with_props(decisions_fixture, ());
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains("Approve +10 smart calls"));
+        assert!(html.contains("delivery? 3 work items waiting"));
+        assert!(html.contains("Move work item old-card to a live objective"));
+    }
+
+    fn goal_flow_fixture() -> scarlett_core::daily::GoalFlow {
+        let none = Measure::of(&[]);
+        scarlett_core::daily::GoalFlow { merged: Measure::of(&[Some(1.0), Some(3.0)]),
+            features: none, defects: none, risks: none, debt: none, improvements: none,
+            median_ms: Measure::of(&[Some(7_200_000.0),Some(3_600_000.0)]), consistently_fast: true,
+            spend_usd: none, completed_runs: none }
+    }
+
     fn goal_fixture(_: ()) -> Element {
         let goal = DailyGoal { id: "delivery".into(), title: "Delivery".into(), key_results: vec![
-            scarlett_core::daily::DailyKeyResult { id: "success".into(), project_wide: false, target_percent: 90.0, current_percent: Some(80.0), previous_percent: Some(70.0) },
-            scarlett_core::daily::DailyKeyResult { id: "quality".into(), project_wide: false, target_percent: 80.0, current_percent: Some(60.0), previous_percent: Some(50.0) },
-        ] };
+            scarlett_core::daily::DailyKeyResult { id: "success".into(), project_wide: false, target_percent: Some(90.0), current_percent: Some(80.0), previous_percent: Some(70.0), assessment: None, previous_assessment: None },
+            scarlett_core::daily::DailyKeyResult { id: "quality".into(), project_wide: false, target_percent: Some(80.0), current_percent: Some(60.0), previous_percent: Some(50.0), assessment: None, previous_assessment: None },
+        ], flow: goal_flow_fixture() };
         rsx! { table { tbody { GoalTile { goal } } } }
     }
 
     fn velocity_fixture(_: ()) -> Element {
-        let now = chrono::DateTime::from_timestamp(0, 0).unwrap();
+        let now = chrono::DateTime::UNIX_EPOCH;
         let mix = scarlett_core::daily::DailyWorkMix {
             objective_id: "delivery".into(), title: "Delivery".into(), from: now, to: now,
             targets: scarlett_core::goals::PlanningTargets::for_domain(scarlett_core::goals::Domain::Core),
             counts: [("feature".into(), 2), ("defect".into(), 1)].into_iter().collect(),
         };
         let goal = DailyGoal { id: "delivery".into(), title: "Delivery".into(), key_results: vec![
-            scarlett_core::daily::DailyKeyResult { id: "success".into(), project_wide: true, target_percent: 90.0, current_percent: Some(80.0), previous_percent: None },
-        ] };
+            scarlett_core::daily::DailyKeyResult { id: "success".into(), project_wide: true, target_percent: Some(90.0), current_percent: Some(80.0), previous_percent: None, assessment: None, previous_assessment: None },
+        ], flow: goal_flow_fixture() };
         rsx! { WorkMix { mix, goal: Some(goal) } }
     }
 
@@ -539,18 +791,19 @@ mod tests {
     }
 
     #[test]
-    fn fast_flow_is_in_closed_drilldown_with_change() {
+    fn fast_flow_is_in_closed_drilldown_with_change() -> Result<(), &'static str> {
         let mut dom = VirtualDom::new_with_props(fast_flow_fixture, ());
         dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
-        let details = html.find("<details").unwrap();
-        let metric = html.find("Median flow time").unwrap();
+        let details = html.find("<details").ok_or("flow drilldown missing")?;
+        let metric = html.find("Median flow time").ok_or("median flow time missing")?;
         assert!(details < metric);
         assert!(html.contains("−1h 0m since the day before"));
+        Ok(())
     }
 
     #[test]
-    fn daily_goal_screen_shows_one_row_with_both_result_changes() {
+    fn daily_goal_screen_shows_one_row_with_both_result_changes() -> Result<(), &'static str> {
         let mut dom = VirtualDom::new_with_props(goal_fixture, ());
         dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
@@ -558,6 +811,9 @@ mod tests {
         assert!(html.contains("success: 80%; target 90%"));
         assert!(html.contains("quality: 60%; target 80%"));
         assert_eq!(html.matches("+10.0 points since the day before").count(), 2);
+        assert!(html.find("<details").ok_or("flow drilldown missing")? < html.find("Median flow time").ok_or("median flow time missing")?);
+        assert!(html.contains("−1h 0m since the day before"));
+        Ok(())
     }
 
     #[test]

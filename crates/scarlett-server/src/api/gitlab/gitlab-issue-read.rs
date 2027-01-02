@@ -27,9 +27,9 @@ pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(gitlab) = read_context(&storage, &request).await else {
+    if !is_read(request.method()) {
         return crate::units::route_registry_api::fallback(State(original), request).await;
-    };
+    }
     if let Some(refusal) = tenant_refusal(&request) {
         return respond(refusal, request.headers());
     }
@@ -43,6 +43,12 @@ pub(in crate::units) async fn handle(
             request.headers(),
         );
     };
+    let Ok(project) = uuid::Uuid::parse_str(&factory_project_id) else {
+        return respond(error(StatusCode::BAD_REQUEST, "invalid_factory_project_id"), request.headers());
+    };
+    if !super::project_allowed(&request, project) {
+        return respond(error(StatusCode::FORBIDDEN, "gitlab_project_scope_mismatch"), request.headers());
+    }
     match owns_project(&storage.pool, factory_project_id.as_ref()).await {
         Ok(true) => {}
         Ok(false) => {
@@ -87,6 +93,11 @@ pub(in crate::units) async fn handle(
             );
         }
     }
+    let gitlab = match storage.live_gitlab(LOCAL).await {
+        Ok(Some(client)) => client,
+        Ok(None) => return crate::units::route_registry_api::fallback(State(original), request).await,
+        Err(cause) => return respond(store_failure("GitLab credential lookup", &cause), request.headers()),
+    };
     if let Err(message) = check_direct_reference(&gitlab, &reference.source) {
         return respond(auth_failure(message), request.headers());
     }
@@ -101,14 +112,8 @@ pub(in crate::units) async fn handle(
     }
 }
 
-pub(super) async fn read_context(
-    storage: &ProjectReads,
-    request: &Request,
-) -> Option<std::sync::Arc<DirectGitLab>> {
-    if !matches!(*request.method(), Method::GET | Method::HEAD) {
-        return None;
-    }
-    super::discovery(storage, request, request.method().clone()).await
+pub(super) fn is_read(method: &Method) -> bool {
+    matches!(*method, Method::GET | Method::HEAD)
 }
 
 fn source_id(source: &SourceReference) -> Option<String> {

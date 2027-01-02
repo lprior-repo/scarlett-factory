@@ -3,6 +3,34 @@ use sqlx::PgPool;
 
 use crate::daily::DailyError;
 
+pub async fn create_for_month(pool:&PgPool,org:&str,project:&str,from:DateTime<Utc>,to:DateTime<Utc>) -> Result<u64,DailyError> {
+    let mut tx = pool.begin().await?;
+    let key = format!("monthly-skill:{}",to.timestamp());
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(serde_json::json!([org,project,key]).to_string()).execute(&mut *tx).await?;
+    let created = sqlx::query("WITH failures AS (
+        SELECT 'outcome' AS station, check_kind AS failure_class, count(*) AS failures
+          FROM scarlett_post_merge_checks WHERE org_id=$1 AND project_id=$2 AND status='failed' AND updated_at >= $3 AND updated_at < $4 GROUP BY check_kind
+        UNION ALL
+        SELECT role,failure_class,count(*) FROM scarlett.event WHERE org_id=$1 AND factory_project_id=$2 AND kind='run_end'
+          AND outcome='error' AND role IS NOT NULL AND failure_class IS NOT NULL AND at >= $3 AND at < $4 GROUP BY role,failure_class
+    ), focus AS (SELECT station,failure_class,failures FROM failures ORDER BY failures DESC,station,failure_class LIMIT 1),
+    initial AS (SELECT phase_key FROM board_phases WHERE org_id=$1 AND factory_project_id=$2 AND board_key='work' AND kind='resting' ORDER BY position,phase_key LIMIT 1),
+    item AS (INSERT INTO factory_work_items (id,org_id,factory_project_id,title,description,created_at,updated_at)
+        SELECT gen_random_uuid(),$1,$2,'Improve station skill: ' || station,
+         format('Evaluate a revised station skill on the %s recorded %s failures from %s to %s before rollout.',failures,failure_class,$3::timestamptz,$4::timestamptz),now(),now()
+        FROM focus CROSS JOIN initial WHERE NOT EXISTS (SELECT 1 FROM factory_board_items WHERE org_id=$1 AND factory_project_id=$2 AND metadata->>'improvementKey'=$5)
+        RETURNING id)
+    INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,created_by,created_at,updated_at,changed_at)
+    SELECT gen_random_uuid(),$1,$2,item.id::text,'work',jsonb_build_array(initial.phase_key),'[]','{}',
+      jsonb_build_object('flowItem','improvement','planType','planned','improvementKey',$5::text,'station',focus.station,'failureClass',focus.failure_class,
+        'failureCount',focus.failures,'evidenceFrom',$3::timestamptz,'evidenceTo',$4::timestamptz,'skill','skill-writer'), 'system',now(),now(),now()
+    FROM item CROSS JOIN initial CROSS JOIN focus")
+    .bind(org).bind(project).bind(from).bind(to).bind(key).execute(&mut *tx).await?.rows_affected();
+    tx.commit().await?;
+    Ok(created)
+}
+
 pub async fn create_for_week(
     pool: &PgPool,
     org: &str,

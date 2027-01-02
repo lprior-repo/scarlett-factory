@@ -8,6 +8,9 @@ use std::fmt::Write as _;
 #[path = "agent-workspace-structural.rs"]
 mod structural;
 
+#[path = "decision.rs"]
+pub(super) mod decision;
+
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_MATCHES: usize = 1000;
 const MAX_ENTRIES: usize = 4096;
@@ -160,26 +163,6 @@ pub(super) fn parse(tool: &str, data: &Value) -> Result<Query, &'static str> {
     })
 }
 
-pub(super) fn decision_queries(data: &Value) -> Result<Vec<(&'static str, Query)>, &'static str> {
-    let args = data.as_object().ok_or("Expected a tool argument object")?;
-    let mut queries = Vec::new();
-    let mut literal = args.clone();
-    literal.insert("literal".into(), Value::Bool(true));
-    literal.remove("structural");
-    literal.remove("symbol");
-    queries.push(("literal", parse("search_content", &Value::Object(literal))?));
-    for (field, mode) in [("structuralPattern", "structural"), ("symbolName", "symbol")] {
-        if let Some(pattern) = args.get(field) {
-            let mut options = args.clone();
-            options.insert("pattern".into(), pattern.clone());
-            options.remove("structural");
-            options.remove("symbol");
-            options.insert(mode.into(), Value::Bool(true));
-            queries.push((mode, parse("search_content", &Value::Object(options))?));
-        }
-    }
-    Ok(queries)
-}
 
 fn is_text_file(path: &str) -> bool {
     let Some(ext) = std::path::Path::new(path)
@@ -264,6 +247,7 @@ fn is_text_file(path: &str) -> bool {
 struct Walk<'a> {
     checkout: &'a Checkout,
     query: &'a Query,
+    decision: Option<&'a mut decision::Index>,
     filters: Vec<(usize, Gitignore)>,
     ignore: bool,
     budget: usize,
@@ -276,6 +260,10 @@ struct Walk<'a> {
 }
 
 pub(super) fn run(checkout: &Checkout, query: Query) -> Result<String, FsError> {
+    walk(checkout, query, None)
+}
+
+fn walk(checkout: &Checkout, query: Query, decision: Option<&mut decision::Index>) -> Result<String, FsError> {
     let root = checkout.resolve_path(&query.root)?;
     let path = root.absolute();
     let base = path.trim_start_matches('/');
@@ -283,6 +271,7 @@ pub(super) fn run(checkout: &Checkout, query: Query) -> Result<String, FsError> 
         ignore: query.ignore && !base.split('/').any(|part| part == "node_modules"),
         checkout,
         query: &query,
+        decision,
         filters: Vec::new(),
         budget: MAX_BYTES,
         entries: MAX_ENTRIES,
@@ -433,6 +422,11 @@ impl Walk<'_> {
 
     fn include(&self, entry: &Entry, rel: &str, path: &str) -> bool {
         let dir = entry.kind == EntryKind::Directory;
+        if let Some(index) = self.decision.as_deref()
+            && (!Checkout::search_path_allowed(path) || !index.include(path, dir))
+        {
+            return false;
+        }
         if !self.query.hidden && entry.name.starts_with('.') {
             return false;
         }
@@ -479,6 +473,9 @@ impl Walk<'_> {
         };
         if text.contains('\0') {
             return Ok(());
+        }
+        if let Some(index) = self.decision.as_deref_mut() {
+            return index.add(path, text, regex);
         }
         if let Some(pattern) = structural.as_ref().or(symbol.as_ref()) {
             let found = if structural.is_some() {

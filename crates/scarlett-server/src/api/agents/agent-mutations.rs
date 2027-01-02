@@ -46,13 +46,14 @@ pub(super) async fn abort_run(
     let resource = super::agent_reads::query_value(&request, "resourceId");
     let instance = runs::storage_instance_id(&storage);
     let record = match run_record(&storage, &scope, &agent_id, &run_id, &owner).await {
-        Ok(record) => record,
+        Ok(Some(record)) => record,
+        Ok(None) => return native_json(
+            StatusCode::NOT_FOUND, json!({"error":"Run not found"}), &headers,
+        ),
         Err(_) => return abort_error(&headers),
     };
     if resource.as_deref().is_some_and(|resource| {
-        record.as_ref().is_some_and(|record| {
-            record.get("resourceId").and_then(Value::as_str) != Some(resource)
-        })
+        record.get("resourceId").and_then(Value::as_str) != Some(resource)
     }) {
         return forbidden(&headers);
     }
@@ -82,20 +83,8 @@ pub(super) async fn abort_run(
         tracing::warn!(%error, "Could not abort pending approval snapshot");
         return abort_error(&headers);
     }
-    if aborted.is_none() {
-        return match record {
-            Some(record) if finished(&record) => native_json(
-                StatusCode::OK,
-                json!({"aborted":false,"reason":"finished"}),
-                &headers,
-            ),
-            Some(_) => native_json(StatusCode::OK, json!({"aborted":false}), &headers),
-            None => native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error":"Run not found"}),
-                &headers,
-            ),
-        };
+    if aborted.is_none() && finished(&record) {
+        return native_json(StatusCode::OK, json!({"aborted":false,"reason":"finished"}), &headers);
     }
     match aborted {
         Some(true) => native_json(StatusCode::OK, json!({"aborted":true}), &headers),

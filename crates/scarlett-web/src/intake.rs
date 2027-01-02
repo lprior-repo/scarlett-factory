@@ -16,6 +16,8 @@ use crate::{
     ui::form_text,
 };
 
+#[path = "intake/github_issues.rs"]
+mod github_issues;
 #[path = "intake_retest.rs"]
 mod retest;
 
@@ -359,6 +361,7 @@ pub(super) fn IntakePage(
                 }
             }
             for key in [project_id] {
+                github_issues::GithubIssues { key: "github-issues-{key}", project: key.clone() }
                 intake_history::IntakeHistory {
                     key: "{key}", project_id: key.clone(), show_not_routed,
                     on_test: move |id| navigate.call(Some(id)),

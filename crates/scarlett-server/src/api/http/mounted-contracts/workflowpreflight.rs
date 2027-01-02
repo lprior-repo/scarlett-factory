@@ -80,7 +80,7 @@ fn definition(id: &str, graph: Value) -> Value {
 }
 
 #[tokio::test]
-async fn bundles_reject_retired_calls_and_reserved_ids_before_saving_any_definition() -> TestResult
+async fn bundles_reject_malformed_calls_and_reserved_ids_before_saving_any_definition() -> TestResult
 {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
@@ -90,7 +90,7 @@ async fn bundles_reject_retired_calls_and_reserved_ids_before_saving_any_definit
     for forbidden in [
         definition(
             "other",
-            json!([{"type":"workflow","id":"call","workflowId":"child"}]),
+            json!([{"type":"workflow","id":"call"}]),
         ),
         definition("code-agent-output-processor", graph.clone()),
         definition("workflow-builder", graph.clone()),
@@ -119,11 +119,15 @@ async fn builder_rejects_unresolved_mapping_without_overwriting_a_valid_graph() 
         "mapped",
         json!([{"type":"mapping","id":"format","mapConfig":json!({"name":{"value":"stored"}}).to_string()}]),
     );
-    let (status, saved) = send(&router, Method::POST, path, Some(json!({"data":workflow}))).await?;
+    let (status, saved) = super::agentworkflowmanagement::execute_approved_workflow_tool(
+        &router, path, "save-valid-mapping", json!({"data":workflow}),
+    ).await?;
     assert_eq!(status, StatusCode::OK, "{saved}");
     workflow["graph"][0]["mapConfig"] =
         json!(json!({"name":{"step":"never-ran","path":"title"}}).to_string());
-    let (status, err) = send(&router, Method::POST, path, Some(json!({"data":workflow}))).await?;
+    let (status, err) = super::agentworkflowmanagement::execute_approved_workflow_tool(
+        &router, path, "reject-unresolved-mapping", json!({"data":workflow}),
+    ).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
     let (status, kept) = send(&router, Method::GET, "/api/stored/workflows/mapped", None).await?;
     assert_eq!(status, StatusCode::OK, "{kept}");

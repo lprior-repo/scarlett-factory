@@ -2,20 +2,21 @@ use chrono::{DateTime, Utc};
 use scarlett_core::goals::{PlanningCycle, PlanningTargets};
 use sqlx::PgPool;
 
+pub(crate) fn cutoff(cycle: PlanningCycle, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    match cycle {
+        PlanningCycle::Weekly => now.checked_sub_days(chrono::Days::new(14)),
+        PlanningCycle::Monthly => now.checked_sub_months(chrono::Months::new(2)),
+    }
+}
+
 pub(super) async fn sweep(pool: &PgPool, org: &str, project: &str, objective: &str, targets: PlanningTargets, now: DateTime<Utc>) -> Result<u64, sqlx::Error> {
-    let cutoff = match targets.cycle {
-        PlanningCycle::Weekly => now - chrono::Duration::days(14),
-        PlanningCycle::Monthly => match now.checked_sub_months(chrono::Months::new(2)) {
-            Some(cutoff) => cutoff,
-            None => return Ok(0),
-        },
-    };
+    let Some(cutoff) = cutoff(targets.cycle, now) else { return Ok(0) };
     let result = sqlx::query(
         "WITH candidates AS ( \
           SELECT b.id FROM factory_board_items b WHERE b.org_id=$1 AND b.factory_project_id=$2 \
           AND b.metadata->>'objectiveId'=$3 AND b.metadata->>'planType'='planned' AND b.created_at <= $4 \
-          AND NOT EXISTS (SELECT 1 FROM scarlett.event e WHERE e.org_id=b.org_id AND e.factory_project_id=b.factory_project_id AND e.work_item_id=b.id::text AND e.kind='run_start') \
-          AND NOT EXISTS (SELECT 1 FROM factory_run_bindings r WHERE r.org_id=b.org_id AND r.factory_project_id=b.factory_project_id AND r.work_item_id=b.id::text AND r.status='active') \
+          AND NOT EXISTS (SELECT 1 FROM scarlett.event e WHERE e.org_id=b.org_id AND e.factory_project_id=b.factory_project_id AND e.work_item_id IN (b.id::text,b.work_item_id) AND e.kind='run_start') \
+          AND NOT EXISTS (SELECT 1 FROM factory_run_bindings r WHERE r.org_id=b.org_id AND r.factory_project_id=b.factory_project_id AND r.work_item_id IN (b.id::text,b.work_item_id) AND r.status='active') \
           AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(b.stage_history) s WHERE s->>'stage' IN ('execute','implement','in-progress','done','canceled')) \
           AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id=b.id AND t.org_id=b.org_id AND t.factory_project_id=b.factory_project_id) \
           ORDER BY b.created_at,b.id LIMIT 100 FOR UPDATE SKIP LOCKED \

@@ -197,7 +197,9 @@ where
                 .await
                 .map_err(validation_error)?;
             validate_creation_inputs(&inputs, request.force).map_err(validation_error)?;
-            self.github.as_ref().ok_or_else(integration_unavailable)?;
+            if self.github.is_none() && self.runs.approved_creation_target().is_none() {
+                return Err(integration_unavailable());
+            }
             match &request_model {
                 Some(model) => Ok(model.clone()),
                 None => self
@@ -214,7 +216,8 @@ where
         };
         match self
             .store
-            .request_creation_with(&scope, request.force, (self.clock)(), self.runs.creation_requester(), prepare)
+            .request_creation_with(&scope, request.force, (self.clock)(), self.runs.creation_requester(),
+                self.runs.approved_creation_target(), prepare)
             .await
             .map_err(|error| match error {
                 RequestCreationError::Store(error) => error.into(),
@@ -325,10 +328,7 @@ where
         }) {
             return Err(ApiError::new(ApiErrorKind::BadRequest, Some("invalid_review_head"), "Expected a full reviewed commit SHA."));
         }
-        let intent = self
-            .store
-            .request_merge(&scope, request.method.as_str(), (self.clock)())
-            .await?;
+        let intent = self.store.request_merge(&scope, request.method.as_str(), (self.clock)()).await?;
         let response = MergeRunPullRequestResponse {
             number: link.number,
             html_url: link.html_url(),
@@ -337,9 +337,85 @@ where
         if intent.status == MergeStatus::Merged && intent.merge_commit_sha.is_some() {
             return Ok(response);
         }
-        if let Some(sha) = self.merged_commit(github, &link).await {
-            self.store.complete_merge(&scope, &sha, (self.clock)()).await?;
-            return Ok(response);
+        let token = self.claim_merge(&scope).await?;
+        let result = self.merge_claimed(github, &scope, &link, request, response).await;
+        crate::pg::station_external::release(self.store.pool(), token).await.map_err(StoreError::from)?;
+        result
+    }
+
+    async fn claim_merge(&self, scope: &crate::run_api::store::RunScope) -> Result<uuid::Uuid, ApiError> {
+        let mut tx = self.store.pool().begin().await.map_err(StoreError::from)?;
+        use crate::pg::station_external::{self, Kind};
+        station_external::lock(&mut tx, &scope.org_id, &scope.project_id).await.map_err(StoreError::from)?;
+        let candidate: Option<(String, Option<String>)> = sqlx::query_as("SELECT COALESCE(b.board,'work'), b.metadata->>'repoArea' FROM factory_board_items b
+            JOIN factory_work_item_sources s ON s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id AND s.work_item_id=b.work_item_id
+            JOIN scarlett_api_run_pull_requests p ON p.org_id=s.org_id AND p.project_id=s.factory_project_id AND lower(p.html_url)=lower(s.url)
+            WHERE p.org_id=$1 AND p.project_id=$2 AND p.run_id=$3 AND p.state='link' AND s.provider='github'
+              AND s.source_type='pull-request' AND s.metadata->'factoryAuthored'='true'::jsonb ORDER BY b.id LIMIT 1")
+            .bind(&scope.org_id).bind(&scope.project_id).bind(scope.run_id).fetch_optional(&mut *tx).await.map_err(StoreError::from)?;
+        let (lane, area) = candidate.unwrap_or_else(|| ("work".to_owned(), None));
+        if crate::pg::station_flow::red_main(&mut tx, &scope.org_id, &scope.project_id, area.as_deref()).await.map_err(StoreError::from)? {
+            return Err(ApiError::new(ApiErrorKind::Conflict, Some("red_main"), "Main is red for this area."));
+        }
+        let token = station_external::claim(&mut tx,&scope.org_id,&scope.project_id,&lane,Kind::Merge,scope.run_id)
+            .await.map_err(StoreError::from)?.ok_or_else(|| ApiError::new(ApiErrorKind::Conflict,Some("station_full"),"No merge station capacity is available."))?;
+        tx.commit().await.map_err(StoreError::from)?;
+        Ok(token)
+    }
+
+    async fn merge_claimed(&self, github: &G, scope: &crate::run_api::store::RunScope, link: &PullRequestLink,
+        request: MergeRunPullRequestRequest, response: MergeRunPullRequestResponse) -> Result<MergeRunPullRequestResponse,ApiError> {
+        let observed = github.pull_request(&link.owner, &link.repo, link.number).await
+            .map_err(|error| github_mutation_error(error, link.number))?;
+        if observed.base_branch.is_empty() || observed.base_branch.len() > 1024 {
+            return Err(merge_gate_refused("Provider did not confirm the target branch"));
+        }
+        let mut lock = self.store.pool().begin().await.map_err(StoreError::from)?;
+        let held: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended(
+            jsonb_build_array('hosted-merge', lower($1::text), lower($2::text), $3::text)::text, 0))")
+            .bind(&link.owner).bind(&link.repo).bind(&observed.base_branch)
+            .fetch_one(&mut *lock).await.map_err(StoreError::from)?;
+        if !held {
+            return Err(ApiError::new(ApiErrorKind::Conflict, Some("merge_target_busy"), "The target branch already has an active merge."));
+        }
+        let cards: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT b.id FROM factory_board_items b
+            WHERE b.org_id=$1 AND b.factory_project_id=$2 AND (b.metadata->>'pullRequestRunId'=$4 OR EXISTS (
+                SELECT 1 FROM factory_work_item_sources s JOIN scarlett_api_run_pull_requests p
+                ON p.org_id=s.org_id AND p.project_id=s.factory_project_id AND lower(p.html_url)=lower(s.url)
+                WHERE s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id AND s.work_item_id=b.work_item_id
+                AND p.run_id=$3 AND p.state='link' AND s.provider='github' AND s.source_type='pull-request'))
+            ORDER BY b.id LIMIT 101 FOR SHARE OF b")
+            .bind(&scope.org_id).bind(&scope.project_id).bind(scope.run_id).bind(&scope.external_id)
+            .fetch_all(&mut *lock).await.map_err(StoreError::from)?;
+        if cards.len() > 100 { return Err(merge_gate_refused("Too many candidate work items")); }
+        let paused: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM engineering_work WHERE org_id=$1
+            AND project_id=$2 AND card_id=ANY($3) AND paused_at IS NOT NULL AND replaced_at IS NULL)")
+            .bind(&scope.org_id).bind(&scope.project_id).bind(&cards).fetch_one(&mut *lock).await.map_err(StoreError::from)?;
+        if paused { return Err(merge_gate_refused("A required finding is no longer current")); }
+        let result = self.merge_on_target(github, scope, link, request, &observed.base_branch).await;
+        lock.rollback().await.map_err(StoreError::from)?;
+        result.map(|()| response)
+    }
+
+    async fn merge_on_target(&self, github: &G, scope: &crate::run_api::store::RunScope,
+        link: &PullRequestLink, request: MergeRunPullRequestRequest, branch: &str) -> Result<(), ApiError> {
+        let candidate = github.pull_request(&link.owner, &link.repo, link.number).await
+            .map_err(|error| github_mutation_error(error, link.number))?;
+        if candidate.base_branch != branch {
+            return Err(merge_gate_refused("Candidate target branch changed"));
+        }
+        if self.record_merged_details(github, link, scope, &candidate).await? {
+            return Ok(());
+        }
+        let head = candidate.head_sha.as_deref().filter(|sha| super::github::full_commit_id(sha))
+            .ok_or_else(|| merge_gate_refused("Provider did not confirm the candidate head"))?;
+        if candidate.state != "open" || candidate.draft
+            || request.expected_head_sha.as_deref().is_some_and(|expected| expected != head) {
+            return Err(merge_gate_refused("Candidate changed or is not open for merge"));
+        }
+        if !github.check_integration(&link.owner, &link.repo, link.number, &candidate).await
+            .map_err(|error| github_mutation_error(error, link.number))? {
+            return Err(merge_gate_refused("No passing checks on the integration commit for the current target head"));
         }
         match github
             .merge_pull_request(
@@ -347,32 +423,42 @@ where
                 &link.repo,
                 link.number,
                 request.method.as_str(),
-                request.expected_head_sha.as_deref(),
+                Some(head),
             )
             .await
         {
             Ok(()) => {
-                let sha = self.merged_commit(github, &link).await.ok_or_else(||
-                    ApiError::new(ApiErrorKind::BadGateway, None, "Merge succeeded but its commit identity is unavailable; retry to reconcile."))?;
-                self.store.complete_merge(&scope, &sha, (self.clock)()).await?;
-                Ok(response)
+                if !self.record_provider_merge(github,link,scope).await? {
+                    return Err(ApiError::new(ApiErrorKind::BadGateway,None,"Merge succeeded but its commit identity is unavailable; retry to reconcile."));
+                }
+                Ok(())
             }
             Err(error) => {
-                if let Some(sha) = self.merged_commit(github, &link).await {
-                    self.store.complete_merge(&scope, &sha, (self.clock)()).await?;
-                    return Ok(response);
+                if self.record_provider_merge(github,link,scope).await? {
+                    return Ok(());
                 }
                 self.store
-                    .fail_merge(&scope, &error.to_string(), (self.clock)())
+                    .fail_merge(scope, &error.to_string(), (self.clock)())
                     .await?;
                 Err(github_mutation_error(error, link.number))
             }
         }
     }
 
-    async fn merged_commit(&self, github: &G, link: &PullRequestLink) -> Option<String> {
-        let details = github.pull_request(&link.owner, &link.repo, link.number).await.ok()?;
-        if details.merged { details.merge_commit_sha } else { None }
+    async fn record_provider_merge(&self, github: &G, link: &PullRequestLink, scope: &crate::run_api::store::RunScope) -> Result<bool,ApiError> {
+        let Ok(details) = github.pull_request(&link.owner,&link.repo,link.number).await else { return Ok(false); };
+        self.record_merged_details(github, link, scope, &details).await
+    }
+
+    async fn record_merged_details(&self, github: &G, link: &PullRequestLink,
+        scope: &crate::run_api::store::RunScope, details: &PullRequestDetails) -> Result<bool, ApiError> {
+        let Some(sha) = details.merge_commit_sha.as_deref().filter(|_| details.merged) else { return Ok(false); };
+        let repo = format!("{}/{}",link.owner.to_ascii_lowercase(),link.repo.to_ascii_lowercase());
+        let verified = github.repository(&link.owner,&link.repo).await.ok()
+            .filter(|repository| !repository.default_branch.is_empty() && repository.default_branch == details.base_branch)
+            .map(|_| (repo.as_str(),details.base_branch.as_str()));
+        self.store.record_merge(scope,sha,(self.clock)(),verified).await?;
+        Ok(true)
     }
 
     pub async fn close(
@@ -542,6 +628,10 @@ pub(crate) fn validation_error(error: CreateValidationError) -> ApiError {
         }
     };
     ApiError::new(status, (!code.is_empty()).then_some(code), detail)
+}
+
+fn merge_gate_refused(detail: &str) -> ApiError {
+    ApiError::new(ApiErrorKind::Conflict, Some("merge_gate_refused"), detail)
 }
 
 fn github_mutation_error(error: GithubError, number: u64) -> ApiError {

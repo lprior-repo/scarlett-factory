@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use axum::Extension;
 use axum::extract::Request;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, request::Parts};
 use axum::http::header::LOCATION;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
@@ -11,6 +11,8 @@ use super::{ProjectReads, local_mutation_request, native_json};
 
 #[path = "browser-login.rs"]
 mod login;
+#[cfg(test)]
+pub(super) use login::Policy as BrowserLoginPolicy;
 #[path = "browser-sso.rs"]
 mod sso;
 #[cfg(test)]
@@ -312,6 +314,10 @@ fn validate_credentials_body(
     ))
 }
 
+pub(super) fn sign_in_configured(extensions: &axum::http::Extensions) -> bool {
+    login::policy(extensions).enabled || sso::Provider::configured(extensions).is_some()
+}
+
 pub(super) async fn capabilities(request: Request) -> Response {
     let credentials = login::policy(request.extensions());
     let sso = sso::Provider::configured(request.extensions()).is_some();
@@ -385,50 +391,59 @@ pub(super) async fn github_connect(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    github_start(Extension(storage), request).await
-}
-
-async fn github_start(Extension(storage): Extension<ProjectReads>, request: Request) -> Response {
-    let site = request
-        .headers()
+    let (parts, _) = request.into_parts();
+    let headers = &parts.headers;
+    let site = headers
         .get("sec-fetch-site")
         .and_then(|v| v.to_str().ok());
-    let gate = super::request_gate::local_request(&request);
-    let navigation = !request.headers().contains_key(axum::http::header::ORIGIN)
-        && request.headers().get_all("sec-fetch-site").iter().count() == 1
+    let gate = headers.get(axum::http::header::ORIGIN).is_some_and(|origin| {
+        super::public_origin::trusted_origin(headers).is_some_and(|trusted| origin.as_bytes() == trusted.as_bytes())
+    });
+    let navigation = !headers.contains_key(axum::http::header::ORIGIN)
+        && headers.get_all("sec-fetch-site").iter().count() == 1
         && matches!(site, Some("same-origin" | "none"));
-    if !github_loopback(&request) || !(gate || navigation) {
+    let identity = github_identity(&storage, &parts).await;
+    if identity.is_none() || !(gate || navigation) {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized"}),
-            request.headers(),
+            headers,
         );
     }
     if matches!(site, Some("cross-site" | "same-site")) {
         return native_json(
             StatusCode::FORBIDDEN,
             json!({"error": "forbidden", "reason": "cross_site_request"}),
-            request.headers(),
+            headers,
         );
     }
-    let Some(token) = &storage.github_token else {
-        let state = crate::units::oauth_random::random_uuid();
-        let location = github_oauth::start(&storage, &request, &state).await;
-        let mut response = github_redirect(request, location.as_deref().unwrap_or("/?github=error"));
+    let Some(identity) = identity else { return StatusCode::UNAUTHORIZED.into_response() };
+    let stored = match storage.stored_github_auth(identity.org_id(), false).await {
+        Ok(token) => token,
+        Err(_) => return github_redirect(headers, "/?github=error"),
+    };
+    let Some(token) = stored.as_ref().or(storage.github_token.as_deref()) else {
+        let state = match crate::units::oauth_random::random_uuid() {
+            Ok(state) => state,
+            Err(error) => return error.response(headers),
+        };
+        let location = github_oauth::start(&storage, &parts, &identity, &state).await;
+        let mut response = github_redirect(headers, location.as_deref().unwrap_or("/?github=error"));
         if location.is_some() && github_oauth::set_cookie(&mut response, &state, 600).is_err() {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         return response;
     };
     let Some((external_id, account_name)) = token.owner().await else {
-        return github_redirect(request, "/?github=error");
+        return github_redirect(headers, "/?github=error");
     };
-    save_installation(&storage, request, external_id, account_name, "User").await
+    save_installation(&storage, headers, &identity, external_id, account_name, "User").await
 }
 
 async fn save_installation(
     storage: &ProjectReads,
-    request: Request,
+    headers: &HeaderMap,
+    identity: &super::contract::ApiPrincipal,
     external_id: String,
     account_name: String,
     account_type: &str,
@@ -437,7 +452,7 @@ async fn save_installation(
         "INSERT INTO source_control_installations \
          (id, integration_id, org_id, connected_by_user_id, external_id, account_name, account_type, \
           provider_metadata, created_at) \
-         VALUES (gen_random_uuid(), 'github', 'local', 'local', $1, $2, $3, '{}'::jsonb, \
+         VALUES (gen_random_uuid(), 'github', $4, $5, $1, $2, $3, '{}'::jsonb, \
           date_trunc('milliseconds', transaction_timestamp())) \
          ON CONFLICT (integration_id, org_id, external_id) DO UPDATE SET \
           connected_by_user_id = EXCLUDED.connected_by_user_id, \
@@ -449,12 +464,14 @@ async fn save_installation(
     .bind(external_id)
     .bind(account_name)
     .bind(account_type)
+    .bind(identity.org_id())
+    .bind(identity.user_id())
     .execute(&storage.pool)
     .await;
     if stored.is_err() {
-        return github_redirect(request, "/?github=error");
+        return github_redirect(headers, "/?github=error");
     }
-    github_redirect(request, "/?github=connected")
+    github_redirect(headers, "/?github=connected")
 }
 
 #[path = "../github/github-oauth.rs"]
@@ -462,43 +479,66 @@ mod github_oauth;
 #[cfg(test)]
 pub(in crate::units) use github_oauth::GithubOAuth;
 
-fn github_loopback(request: &Request) -> bool {
-    crate::connection_metadata::local_operator(request)
-        && super::request_gate::local_host(request)
+async fn github_identity(storage: &ProjectReads, parts: &Parts) -> Option<super::contract::ApiPrincipal> {
+    use super::contract::{ApiPrincipal, PrincipalKind, principal};
+    let local = crate::connection_metadata::local_operator(parts) && super::request_gate::local_host(parts);
+    if !local {
+        let origin = super::public_origin::trusted_origin(&parts.headers)?;
+        let url = url::Url::parse(&origin).ok()?;
+        let host = parts.headers.get(axum::http::header::HOST)?.to_str().ok()?;
+        if url.scheme() != "https" || url::Url::parse(&format!("https://{host}/")).ok()?.origin() != url.origin() {
+            return None;
+        }
+    }
+    let principal = match parts.extensions.get::<ApiPrincipal>() {
+        Some(value) => value.clone(),
+        None if local && !principal::has_explicit_credential_headers(&parts.headers) => ApiPrincipal::local(Vec::new(), None),
+        None => ApiPrincipal::resolve_input(
+            &storage.pool, principal::ResolveInput::extract_view(parts.into()), jiff::Timestamp::now(),
+        ).await.ok()?,
+    };
+    match principal.kind() {
+        PrincipalKind::Session { .. } | PrincipalKind::Operator => Some(principal),
+        PrincipalKind::Local if local => Some(principal),
+        _ => None,
+    }
 }
 
 pub(super) async fn github_callback(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if !github_loopback(&request) {
+    let (parts, _) = request.into_parts();
+    let headers = &parts.headers;
+    let Some(identity) = github_identity(&storage, &parts).await else {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error":"unauthorized"}),
-            request.headers(),
+            headers,
         );
-    }
+    };
     use github_oauth::Callback;
-    match github_oauth::complete(&storage, &request).await {
-        Some(Callback::Authorize { url, state }) => {
-            let mut response = github_redirect(request, url.as_str());
+    match github_oauth::complete(&storage, &parts, &identity).await {
+        Ok(Some(Callback::Authorize { url, state })) => {
+            let mut response = github_redirect(headers, url.as_str());
             if github_oauth::set_cookie(&mut response, &state, 600).is_err() {
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
             response
         }
-        Some(Callback::Installed { id, name, kind }) => {
-            let mut response = save_installation(&storage, request, id, name, &kind).await;
+        Ok(Some(Callback::Installed { id, name, kind })) => {
+            let mut response = save_installation(&storage, headers, &identity, id, name, &kind).await;
             if github_oauth::set_cookie(&mut response, "", 0).is_err() {
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
             response
         }
-        None => github_redirect(request, "/?github=error"),
+        Ok(None) => github_redirect(headers, "/?github=error"),
+        Err(error) => error.response(headers),
     }
 }
 
-fn github_redirect(request: Request, location: &str) -> Response {
+fn github_redirect(headers: &HeaderMap, location: &str) -> Response {
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::FOUND;
     if let Ok(location) = location.parse() {
@@ -508,7 +548,7 @@ fn github_redirect(request: Request, location: &str) -> Response {
         axum::http::header::REFERRER_POLICY,
         axum::http::HeaderValue::from_static("no-referrer"),
     );
-    super::add_cors(request.headers(), response.headers_mut());
+    super::add_cors(headers, response.headers_mut());
     response
 }
 

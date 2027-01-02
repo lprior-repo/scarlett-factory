@@ -20,7 +20,7 @@ async fn suspended_stream_persists_the_resolved_read_only_setting() -> TestResul
         body["runId"] = json!(run_id);
         body["requireToolApproval"] = json!(true);
         let (status, _, bytes) = raw(&router, Method::POST, "/api/agents/code-agent/stream", Some(body)).await?;
-        assert_eq!(status, StatusCode::OK);
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
         let finish = std::str::from_utf8(&bytes)?.lines()
             .filter_map(|line| line.strip_prefix("data: "))
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())

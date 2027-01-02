@@ -151,7 +151,7 @@ async fn json_response(response: axum::response::Response) -> (StatusCode, Value
 async fn connection_exists(pool: &sqlx::PgPool, connection_id: &str) -> bool {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM scarlett_tool_provider_connections \
-         WHERE \"providerId\" = 'disconnect-pins-fixture' AND \"connectionId\" = $1)",
+         WHERE \"providerId\" = 'composio' AND \"connectionId\" = $1)",
     )
     .bind(connection_id)
     .fetch_one(pool)
@@ -232,8 +232,8 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
     assert_eq!(body, json!({"error":"Provider not found"}));
 
     let (status, body) = get(&router, "/api/tool-providers/sample-tools/health").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"ok":true}));
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body, json!({"error":"Provider adapter unavailable"}));
 
     let (status, body) = get(&router, "/api/processor-providers").await;
     assert_eq!(status, StatusCode::OK);
@@ -350,18 +350,8 @@ async fn mounted_configured_provider_status_and_updates_require_native_authoriza
         ]}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body,
-        json!({"items":{
-            "status-local":{"connected":true},
-            "status-private":{"connected":false},
-            "status-shared":{"connected":true},
-            "status-spoof-shared":{"connected":false},
-            "status-wrong-toolkit":{"connected":false},
-            "status-unknown":{"connected":false}
-        }})
-    );
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body, json!({"error":"Provider adapter unavailable"}));
 
     let (status, body) = send_json(
         &router,
@@ -370,10 +360,10 @@ async fn mounted_configured_provider_status_and_updates_require_native_authoriza
         json!({"toolkit":"sample","connectionId":"status-local","label":"Unapplied"}),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        json!({"error":"Tool provider sample-tools has no native authorization adapter configured"})
+        json!({"error":"Provider adapter unavailable"})
     );
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM scarlett_tool_provider_connections WHERE \"providerId\" = 'sample-tools'",
@@ -395,82 +385,12 @@ async fn mounted_configured_provider_status_and_updates_require_native_authoriza
     let (status, body) = send_json(
         &router,
         Method::POST,
-        "/api/tool-providers/sample-tools/authorize",
-        json!({"toolkit":"not-registered"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body,
-        json!({"error":"Tool provider sample-tools does not support toolkit not-registered"})
-    );
-
-    let (status, body) = send_json(
-        &router,
-        Method::POST,
-        "/api/tool-providers/sample-tools/authorize",
-        json!({"toolkit":"sample","scope":"caller-supplied"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body,
-        json!({"error":"Cannot authorize caller-supplied connection: request context has no resourceId"})
-    );
-
-    let (status, body) = send_json(
-        &router,
-        Method::POST,
         "/api/tool-providers/missing-provider/authorize",
         json!({"toolkit":"sample"}),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, json!({"error":"Provider not found"}));
-
-    let (status, body) = send_json(
-        &router,
-        Method::POST,
-        "/api/tool-providers/sample-tools/connection-status",
-        json!({"items":[]}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"items":{}}));
-
-    fixture["toolProviders"]["sample-tools"]["capabilities"]["batchConnectionStatus"] =
-        json!(false);
-    tokio::fs::write(
-        directory.path().join("provider-registry.json"),
-        serde_json::to_vec(&fixture).expect("serialize provider fixture"),
-    )
-    .await
-    .expect("disable registered batch status capability");
-    let (status, body) = send_json(
-        &router,
-        Method::POST,
-        "/api/tool-providers/sample-tools/connection-status",
-        json!({"items":[]}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body,
-        json!({"error":"Tool provider sample-tools does not support getConnectionStatus"})
-    );
-
-    let (status, body) = send_json(
-        &router,
-        Method::POST,
-        "/api/tool-providers/sample-tools/connection-status",
-        json!({"items":[{"connectionId":"status-local","toolkit":"sample"}]}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body,
-        json!({"error":"Tool provider sample-tools does not support getConnectionStatus"})
-    );
 
     sqlx::query(
         r#"UPDATE scarlett_tool_provider_connections
@@ -723,10 +643,10 @@ async fn mounted_authorize_rejects_unknown_top_level_keys_before_dispatch() {
         json!({"toolkit":"sample"}),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(
         body,
-        json!({"error":"Tool provider sample-tools has no native authorization adapter configured"})
+        json!({"error":"Provider adapter unavailable"})
     );
 }
 
@@ -810,287 +730,24 @@ async fn mounted_connection_status_rejects_unknown_top_level_and_nested_item_key
         json!({"items":[{"connectionId":"status-local","toolkit":"sample"}]}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body, json!({"items":{"status-local":{"connected":false}}}));
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body, json!({"error":"Provider adapter unavailable"}));
 }
 
-#[tokio::test]
-async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
-    let db = start_db().await;
-    let url = db.url();
-    let storage = storage_at(&url);
-    crate::fresh_schema::ensure_public_schema(
-        &mut *storage
-            .pool
-            .acquire()
-            .await
-            .expect("acquire schema connection"),
-    )
-    .await
-    .expect("create native public schema");
-    sqlx::query(
-        "INSERT INTO scarlett_tool_provider_connections \
-         (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\") \
-         VALUES ('local', 'disconnect-fixture', 'conn-owned', 'disconnect-toolkit', 'per-author', now(), now()), \
-                ('peer-author', 'disconnect-fixture', 'conn-owned', 'disconnect-toolkit', 'per-author', now(), now()), \
-                ('local', 'disconnect-fixture-other', 'conn-owned', 'disconnect-toolkit', 'per-author', now(), now()), \
-                ('local', 'disconnect-fixture', 'conn-other', 'disconnect-toolkit', 'shared', now(), now())",
-    )
-    .execute(&storage.pool)
-    .await
-    .expect("seed disconnect fixture rows");
-    sqlx::query("UPDATE scarlett_tool_provider_connections SET org_id = 'local', project_id = $1::uuid WHERE \"providerId\" LIKE 'disconnect-fixture%'")
-        .bind(PROJECT_ID).execute(&storage.pool).await.expect("scope disconnect connections");
-    let router = mounted(&url, ProviderRegistryConfig::default());
-    let disconnect = |uri: &'static str| {
-        let router = router.clone();
-        async move {
-            router
-                .oneshot(
-                    axum::http::Request::builder()
-                        .extension(crate::connection_metadata::loopback())
-                        .method(Method::DELETE)
-                        .uri(uri)
-                        .header("origin", "http://localhost")
-                        .header("host", "localhost")
-                        .header("x-scarlett-project", PROJECT_ID)
-                        .body(Body::empty())
-                        .expect("valid disconnect request"),
-                )
-                .await
-                .expect("mounted disconnect route responds")
-        }
-    };
-    let wrong_toolkit =
-        disconnect("/api/tool-providers/disconnect-fixture/connections/conn-owned?toolkit=other")
-            .await;
-    assert_eq!(wrong_toolkit.status(), StatusCode::FORBIDDEN);
-    let response = disconnect(
-        "/api/tool-providers/disconnect-fixture/connections/conn-owned?toolkit=disconnect-toolkit",
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), 1_048_576)
-        .await
-        .expect("bounded disconnect response");
-    let body: Value = serde_json::from_slice(&body).expect("JSON disconnect response");
-    assert_eq!(body, json!({"ok": true, "revoked": false}));
-
-    let remaining: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT \"authorId\", \"providerId\", \"connectionId\" \
-         FROM scarlett_tool_provider_connections \
-         WHERE \"providerId\" IN ('disconnect-fixture', 'disconnect-fixture-other') \
-         ORDER BY \"authorId\", \"providerId\", \"connectionId\"",
-    )
-    .fetch_all(&storage.pool)
-    .await
-    .expect("read remaining disconnect fixture rows");
-    assert_eq!(
-        remaining,
-        vec![
-            (
-                "local".to_owned(),
-                "disconnect-fixture".to_owned(),
-                "conn-other".to_owned()
-            ),
-            (
-                "local".to_owned(),
-                "disconnect-fixture-other".to_owned(),
-                "conn-owned".to_owned()
-            ),
-            (
-                "peer-author".to_owned(),
-                "disconnect-fixture".to_owned(),
-                "conn-owned".to_owned()
-            ),
-        ]
-    );
-
-    let missing =
-        disconnect("/api/tool-providers/disconnect-fixture/connections/conn-missing").await;
-    assert_eq!(missing.status(), StatusCode::FORBIDDEN);
-    let body = to_bytes(missing.into_body(), 1_048_576)
-        .await
-        .expect("bounded disconnect response");
-    let body: Value = serde_json::from_slice(&body).expect("JSON disconnect response");
-    assert_eq!(
-        body,
-        json!({"error": "You do not have permission to disconnect this connection"})
-    );
-}
-
-#[tokio::test]
-async fn mounted_disconnect_honors_resolved_agent_pins_and_force() {
-    let db = start_db().await;
-    let url = db.url();
-    let storage = storage_at(&url);
-    crate::fresh_schema::ensure_public_schema(
-        &mut *storage
-            .pool
-            .acquire()
-            .await
-            .expect("acquire schema connection"),
-    )
-    .await
-    .expect("create native public schema");
-    sqlx::query(
-        "INSERT INTO scarlett_tool_provider_connections \
-         (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\") \
-         VALUES ('local', 'disconnect-pins-fixture', 'conn-pinned', 'tools', 'per-author', now(), now()), \
-                ('local', 'disconnect-pins-fixture', 'conn-array', 'tools', 'per-author', now(), now()), \
-                ('local', 'disconnect-pins-fixture', 'conn-not-active', 'tools', 'per-author', now(), now()), \
-                ('local', 'disconnect-pins-fixture', 'conn-free', 'tools', 'per-author', now(), now())",
-    )
-    .execute(&storage.pool)
-    .await
-    .expect("seed connection rows");
-    sqlx::query("UPDATE scarlett_tool_provider_connections SET org_id = 'local', project_id = $1::uuid WHERE \"providerId\" = 'disconnect-pins-fixture'")
-        .bind(PROJECT_ID).execute(&storage.pool).await.expect("scope pinned connections");
-    crate::units::contract::agent_api::stored_scope::test_support::scope_raw_inserts(&storage.pool)
-        .await
-        .expect("scope seeded rows");
-    sqlx::query(
-        r#"INSERT INTO scarlett_agents
-           (id, status, "activeVersionId", "authorId", "createdAt", "updatedAt") VALUES
-           ('pin-active-agent', 'published', 'pin-active-version', 'peer-a', now(), now()),
-           ('pin-cross-agent', 'published', 'pin-active-version', 'peer-f', now(), now()),
-           ('pin-fallback-agent', 'draft', NULL, 'peer-b', now(), now()),
-           ('pin-malformed-agent', 'published', 'pin-malformed-version', 'peer-c', now(), now()),
-           ('pin-scalar-agent', 'published', 'pin-scalar-version', 'peer-d', now(), now()),
-           ('pin-null-agent', 'published', 'pin-null-version', 'peer-e', now(), now())"#,
-    )
-    .execute(&storage.pool)
-    .await
-    .expect("seed agents");
-    sqlx::query(
-        r#"INSERT INTO scarlett_agent_versions
-           (id, "agentId", "versionNumber", name, instructions, model, "toolProviders", "createdAt") VALUES
-           ('pin-active-version', 'pin-active-agent', 1, 'Pinned', '', '{}'::jsonb, $1::jsonb, now()),
-           ('pin-latest-version', 'pin-active-agent', 2, 'Latest draft', '', '{}'::jsonb, $2::jsonb, now()),
-           ('pin-fallback-version', 'pin-fallback-agent', 2, 'Fallback latest', '', '{}'::jsonb, $3::jsonb, now()),
-           ('pin-fallback-old-version', 'pin-fallback-agent', 1, 'Fallback older', '', '{}'::jsonb, $6::jsonb, now()),
-           ('pin-malformed-version', 'pin-malformed-agent', 1, 'Malformed', '', '{}'::jsonb, $4::jsonb, now()),
-           ('pin-scalar-version', 'pin-scalar-agent', 1, 'Scalar', '', '{}'::jsonb, $5::jsonb, now()),
-           ('pin-null-version', 'pin-null-agent', 1, 'Null', '', '{}'::jsonb, 'null'::jsonb, now())"#,
-    )
-    .bind(json!({
-        "sample-tools": {"connections": {
-            "first": [{"connectionId": "conn-pinned"}, 7, null, {"connectionId": "conn-pinned"}],
-            "second": [{"connectionId": "conn-pinned"}]
-        }}
-    }))
-    .bind(json!({"sample-tools": {"connections": {"newer": [{"connectionId": "conn-not-active"}]}}}))
-    .bind(json!([{"connections": [[
-        {"connectionId": "conn-array"},
-        {"connectionId": "conn-pinned"},
-        {"connectionId": "conn-pinned"}
-    ]]}]))
-    .bind(json!({"null-connections": {"connections": null}, "scalar-connections": {"connections": 7}}))
-    .bind(json!("invalid-root-shape"))
-    .bind(json!({"sample-tools": {"connections": {"old": [{"connectionId": "conn-not-active"}]}}}))
-    .execute(&storage.pool)
-    .await
-    .expect("seed resolved agent versions");
-    sqlx::query("UPDATE scarlett_agents SET org_id = 'local', project_id = $1::uuid WHERE id LIKE 'pin-%'")
-        .bind(PROJECT_ID).execute(&storage.pool).await.expect("scope pinned agents");
-    sqlx::query("UPDATE scarlett_agent_versions SET org_id = 'local', project_id = $1::uuid WHERE id LIKE 'pin-%'")
-        .bind(PROJECT_ID).execute(&storage.pool).await.expect("scope pinned versions");
-
-    let router = mounted(&url, ProviderRegistryConfig::default());
-    let (status, body) = json_response(
-        delete(
-            &router,
-            "/api/tool-providers/disconnect-pins-fixture/connections/conn-pinned",
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(
-        body,
-        json!({"error": "Connection conn-pinned is still pinned by 3 agent(s). Pass ?force=true to disconnect anyway."})
-    );
-    assert!(connection_exists(&storage.pool, "conn-pinned").await);
-
-    let (status, body) = json_response(
-        delete(
-            &router,
-            "/api/tool-providers/disconnect-pins-fixture/connections/conn-pinned?toolkit=wrong",
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(
-        body,
-        json!({"error": "You do not have permission to disconnect this connection"})
-    );
-    assert!(connection_exists(&storage.pool, "conn-pinned").await);
-
-    let (status, body) = json_response(
-        delete(
-            &router,
-            "/api/tool-providers/disconnect-pins-fixture/connections/conn-pinned?force=false",
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(
-        body,
-        json!({"error": "Connection conn-pinned is still pinned by 3 agent(s). Pass ?force=true to disconnect anyway."})
-    );
-    assert!(connection_exists(&storage.pool, "conn-pinned").await);
-
-    let (status, body) = json_response(
-        delete(
-            &router,
-            "/api/tool-providers/disconnect-pins-fixture/connections/conn-pinned?force=true",
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"ok": true, "revoked": false}));
-    assert!(!connection_exists(&storage.pool, "conn-pinned").await);
-
-    let (status, body) = json_response(
-        delete(
-            &router,
-            "/api/tool-providers/disconnect-pins-fixture/connections/conn-array",
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(
-        body,
-        json!({"error": "Connection conn-array is still pinned by 1 agent(s). Pass ?force=true to disconnect anyway."})
-    );
-    assert!(connection_exists(&storage.pool, "conn-array").await);
-
-    for (connection_id, path) in [
-        (
-            "conn-not-active",
-            "/api/tool-providers/disconnect-pins-fixture/connections/conn-not-active",
-        ),
-        (
-            "conn-free",
-            "/api/tool-providers/disconnect-pins-fixture/connections/conn-free",
-        ),
-    ] {
-        let (status, body) = json_response(delete(&router, path).await).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"ok": true, "revoked": false}));
-        assert!(!connection_exists(&storage.pool, connection_id).await);
-    }
-}
+#[path = "providers-pin-tests.rs"]
+mod pin_tests;
 
 #[path = "providers-registry-limit-tests.rs"]
 mod registry_limit_tests;
 
+#[path = "providers-live-tests.rs"]
+mod live_tests;
+
 #[path = "providers-composio-tests.rs"]
 mod composio_tests;
+
+#[path = "providers-mcp-tests.rs"]
+mod mcp_tests;
 
 #[path = "../http/mounted-contracts/providercatalog.rs"]
 mod providercatalog;

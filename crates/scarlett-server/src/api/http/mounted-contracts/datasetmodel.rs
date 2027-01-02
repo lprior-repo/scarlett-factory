@@ -116,12 +116,8 @@ async fn complete(
         .lock()
         .expect("loopback model request lock")
         .push(request.clone());
-    let system = request["input"]
-        .as_array()
-        .and_then(|input| input.first())
-        .and_then(|message| message["content"].as_str())
-        .unwrap_or_default();
-    let structured = if system.contains("test data generation expert") {
+    let properties = &request["text"]["format"]["schema"]["properties"];
+    let structured = if properties["items"]["type"] == "array" {
         let items = vec![
             json!({"input":"{\"request\":\"refund a duplicate charge\"}","groundTruth":"{\"resolution\":\"refund duplicate\"}"}),
             json!({"input":"{\"request\":\"refund an item returned after the deadline\"}","groundTruth":"{\"resolution\":\"explain return window\"}"}),

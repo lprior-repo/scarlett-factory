@@ -146,11 +146,12 @@ async fn code_agent_creation_requires_a_real_successful_builder_save() -> TestRe
                 key: "local-test-key".to_owned(),
             }));
         let prompt = "Make a workflow:  wait one second.";
-        let (status, body) = send(&router, Method::POST, path, Some(json!({
+        let (status, body) = super::agentworkflowmanagement::execute_approved_workflow_tool(
+            &router, path, &format!("create-workflow-{id}"), json!({
             "data":{"request":prompt},
             "requestContext":{"controller":{"session":{"modelId":"openai/gpt-4o-mini"}},
             "scarlett__threadId":"private-parent-thread", "scarlett__resourceId":"private-parent-resource"}
-        }))).await?;
+        })).await?;
         task.abort();
         {
             let calls = captured.lock().unwrap();

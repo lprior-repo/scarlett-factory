@@ -138,7 +138,7 @@ async fn post_trace_delta_pages_real_outbox_and_applies_authorized_filters() -> 
             "superseded",
             "winner",
             "production",
-            ("peer", "peer"),
+            ("local", "peer"),
             started,
             true,
         ),

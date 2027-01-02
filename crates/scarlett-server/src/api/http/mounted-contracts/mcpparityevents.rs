@@ -285,7 +285,7 @@ async fn recorded_events_page_by_cursor_across_a_restart_within_one_project() ->
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
         assert_eq!(
             failed,
-            json!({"error":"Project data is unavailable"}),
+            json!({"error":"Credential lookup failed"}),
             "{path}"
         );
     }

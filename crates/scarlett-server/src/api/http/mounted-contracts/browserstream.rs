@@ -58,27 +58,40 @@ async fn get_frame(client: &mut Client) -> TestResult<()> {
     }
     Err("no page JPEG after viewport and URL".into())
 }
-async fn reject(url: &str, origin: Option<&str>) -> TestResult {
+async fn reject(url: &str, origin: Option<&str>, expected: StatusCode) -> TestResult {
     let mut request = url.into_client_request()?;
     if let Some(origin) = origin {
         request
             .headers_mut()
             .insert(header::ORIGIN, origin.parse()?);
     }
+    rejected_upgrade(request, expected).await
+}
+
+async fn rejected_upgrade(request: axum::http::Request<()>, expected: StatusCode) -> TestResult {
     let Err(Error::Http(response)) = connect_async(request).await else {
         return Err("expected WebSocket handshake rejection".into());
     };
-    assert!(matches!(
-        response.status(),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
-    ));
+    assert_eq!(response.status(), expected);
     Ok(())
+}
+
+async fn approved_goto(router: &Router, id: &str, url: &str, ctx: Value) -> TestResult<(StatusCode, Value)> {
+    let path = "/api/agents/code-agent/tools/browser_goto/execute";
+    let input = json!({"toolCallId":id,"data":{"url":url},"requestContext":ctx});
+    let (status, pending) = send(router, Method::POST, path, Some(input.clone())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{pending}");
+    assert_eq!(pending["status"], "requires-approval");
+    let (status, approved) = send(router, Method::POST, "/api/agents/code-agent/approve-tool-call",
+        Some(json!({"runId":pending["runId"],"toolCallId":id}))).await?;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    send(router, Method::POST, path, Some(input)).await
 }
 #[tokio::test]
 async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() -> TestResult {
     let fx = fixture().await?;
     let browser=Runtime::configured(&json!({"enabled":true,"scope":"thread","headless":true,"viewport":{"width":800,"height":600}})).ok_or("browser disabled")?;
-    let router = router_for(&fx).await?.layer(Extension(browser));
+    let router = router_for(&fx).await?.layer(Extension(browser.clone()));
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let app = tower::ServiceBuilder::new()
@@ -114,7 +127,7 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
         Some(json!({"threadId":"one"})),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{issued}");
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(issued["expiresIn"], 30);
     let ticket = issued["ticket"].as_str().ok_or("missing ticket")?;
     let ws = format!("ws://{address}/browser/code-agent/stream?threadId=one");
@@ -127,23 +140,17 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
             .insert(header::ORIGIN, origin.parse()?);
         Ok(request)
     };
-    reject(&upgrade, None).await?;
-    reject(
-        &upgrade.replace("threadId=one", "threadId=two"),
-        Some(&origin),
-    )
-    .await?;
-    reject(
-        &upgrade.replace("code-agent", "workflow-builder"),
-        Some(&origin),
-    )
-    .await?;
-    reject(
-        &upgrade.replace("code-agent", "no-such-agent"),
-        Some(&origin),
-    )
-    .await?;
-    reject(&upgrade, Some("https://other.invalid")).await?;
+    reject(&upgrade, None, StatusCode::UNAUTHORIZED).await?;
+    reject(&upgrade.replace("threadId=one", "threadId=two"), Some(&origin), StatusCode::NOT_FOUND).await?;
+    reject(&upgrade.replace("code-agent", "workflow-builder"), Some(&origin), StatusCode::NOT_FOUND).await?;
+    reject(&upgrade.replace("code-agent", "no-such-agent"), Some(&origin), StatusCode::NOT_FOUND).await?;
+    reject(&upgrade, Some("https://other.invalid"), StatusCode::UNAUTHORIZED).await?;
+    let (status, expired) = send(&router, Method::POST, &format!("{BASE}/stream-ticket"),
+        Some(json!({"threadId":"one"}))).await?;
+    assert_eq!(status, StatusCode::OK);
+    let expired = expired["ticket"].as_str().ok_or("missing second ticket")?;
+    browser.expire_ticket(expired).await;
+    reject(&format!("{ws}&ticket={expired}"), Some(&origin), StatusCode::NOT_FOUND).await?;
     let (mut first, response) = connect_async(local(&upgrade)?).await?;
     assert_eq!(response.status(), 101);
     assert_eq!(
@@ -155,7 +162,7 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
         "connected"
     );
     wait_status(&mut first, "browser_starting").await?;
-    reject(&upgrade, Some(&origin)).await?;
+    reject(&upgrade, Some(&origin), StatusCode::NOT_FOUND).await?;
     wait_status(&mut first, "streaming").await?;
     let (_, launched) = send(
         &router,
@@ -171,13 +178,7 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     let path = "/api/agents/code-agent/tools/browser_goto";
     let (_, tool) = send(&router, Method::GET, path, None).await?;
     assert_eq!(tool["id"], "browser_goto");
-    let (status, result) = send(
-        &router,
-        Method::POST,
-        &format!("{path}/execute"),
-        Some(json!({"data":{"url":url},"requestContext":{"threadId":"one"}})),
-    )
-    .await?;
+    let (status, result) = approved_goto(&router, "live-viewer", &url, json!({"threadId":"one"})).await?;
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result["url"], url);
     get_frame(&mut first).await?;
@@ -205,7 +206,11 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
             json!({"hasSession":expected,"screencastAvailable":true})
         );
     }
-    let (mut second, _) = connect_async(local(&ws)?).await?;
+    reject(&ws, Some(&origin), StatusCode::BAD_REQUEST).await?;
+    let mut scoped = local(&ws)?;
+    scoped.headers_mut().insert("x-scarlett-project", V1_PROJECT.parse()?);
+    let (mut second, response) = connect_async(scoped).await?;
+    assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
     get_frame(&mut second).await?;
     first.close(None).await?;
     for event in ["mousePressed", "mouseReleased"] {
@@ -251,6 +256,59 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     Ok(())
 }
 #[tokio::test]
+async fn ticket_rechecks_issuer_project_access_and_rejects_a_different_credential() -> TestResult {
+    use crate::units::contract::principal::{CredentialKind, CredentialStore, NewCredential};
+    let fx = fixture().await?;
+    let browser = Runtime::configured(&json!({"enabled":true,"headless":true}))
+        .ok_or("browser disabled")?;
+    let router = router_for(&fx).await?.layer(Extension(browser));
+    let project = uuid::Uuid::parse_str(V1_PROJECT)?;
+    let now = jiff::Timestamp::now();
+    let credentials = CredentialStore::new(fx.pool.clone());
+    let issuer = uuid::Uuid::new_v4();
+    let owner_token = "browser-ticket-issuer-token";
+    let foreign_token = "browser-ticket-foreign-token";
+    for (id, token, user_id) in [(issuer, owner_token, "issuer"), (uuid::Uuid::new_v4(), foreign_token, "other")] {
+        credentials.insert(NewCredential {
+            id, token, user_id, kind: CredentialKind::Token, org_id: "local",
+            project_ids: &[project], default_project_id: None, run_id: None,
+            sandbox_inventory: false, run_tools: false, created_at: now,
+            expires_at: now + jiff::Span::new().hours(1),
+        }).await?;
+    }
+    let request = Request::builder().method(Method::POST).uri(format!("{BASE}/stream-ticket"))
+        .header(header::HOST, "localhost").header(header::ORIGIN, "http://localhost")
+        .header(header::AUTHORIZATION, format!("Bearer {owner_token}"))
+        .header("x-scarlett-project", V1_PROJECT).header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"threadId":"one"}"#))?;
+    let response = router.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let issued: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+    let ticket = issued["ticket"].as_str().ok_or("missing ticket")?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    let origin = format!("http://{address}");
+    let url = format!("ws://{address}/browser/code-agent/stream?threadId=one&ticket={ticket}");
+    let mut foreign = url.as_str().into_client_request()?;
+    foreign.headers_mut().insert(header::ORIGIN, origin.parse()?);
+    foreign.headers_mut().insert(header::AUTHORIZATION, format!("Bearer {foreign_token}").parse()?);
+    rejected_upgrade(foreign, StatusCode::NOT_FOUND).await?;
+    sqlx::query("UPDATE scarlett_api_credentials SET project_ids = '{}' WHERE id = $1")
+        .bind(issuer).execute(&fx.pool).await?;
+    reject(&url, Some(&origin), StatusCode::NOT_FOUND).await?;
+    sqlx::query("UPDATE scarlett_api_credentials SET project_ids = ARRAY[$2::uuid] WHERE id = $1")
+        .bind(issuer).bind(project).execute(&fx.pool).await?;
+    let mut restored = url.as_str().into_client_request()?;
+    restored.headers_mut().insert(header::ORIGIN, origin.parse()?);
+    let (mut socket, response) = connect_async(restored).await?;
+    assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+    socket.close(None).await?;
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn oversized_tickets_and_unscoped_or_unsafe_navigations_are_rejected() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?.layer(Extension(
@@ -269,13 +327,7 @@ async fn oversized_tickets_and_unscoped_or_unsafe_navigations_are_rejected() -> 
         ("file:///invalid", json!({"threadId":"t"}), "HTTP"),
         ("http://localhost/", json!({}), "threadId"),
     ] {
-        let (status, result) = send(
-            &router,
-            Method::POST,
-            "/api/agents/code-agent/tools/browser_goto/execute",
-            Some(json!({"data":{"url":url},"requestContext":ctx})),
-        )
-        .await?;
+        let (status, result) = approved_goto(&router, reason, url, ctx).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{result}");
         assert!(
             result["error"].as_str().is_some_and(|s| s.contains(reason)),

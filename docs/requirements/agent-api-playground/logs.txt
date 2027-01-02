@@ -1,1 +1,1 @@
-agent-api-playground:/logs | pending | logs | packages/playground/src/App.tsx:305 | - | - | not built (quick look): Add a dedicated /logs screen or route under the existing Scarlett shell.
+agent-api-playground:/logs | pending | logs | docs/requirements/source/agent-and-screen-behaviors.txt:27 | Open /logs | - | not built (quick look): Add a dedicated /logs screen or route under the existing Scarlett shell.
