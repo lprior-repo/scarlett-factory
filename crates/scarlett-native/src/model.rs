@@ -401,7 +401,9 @@ mod tests {
         assert_eq!(runs.len(), 2);
         assert_eq!(cursor, None);
         let factory = &runs[0];
+        assert_eq!(factory.id, "factory-kickoff:ab100000-0000-4000-8000-000000000111:1");
         assert_eq!(factory.kind, "factory");
+        assert_eq!(factory.status, "success");
         assert_eq!(factory.work_item_id.as_deref(), Some("ab100000-0000-4000-8000-000000000201"));
         assert_eq!(factory.charged_micro_usd.as_deref(), Some("1250"));
         assert_eq!(factory.provider_reported_micro_usd.as_deref(), Some("1200"));
