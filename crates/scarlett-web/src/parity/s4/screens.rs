@@ -73,11 +73,10 @@ fn PairScreen(project: String, run_id: String, api: super::client::Api) -> Eleme
 #[component]
 fn PairUnavailable(project: String, run_id: String, title: String) -> Element {
     rsx! {
-        section { tabindex: -1, aria_label: "Pairing",
-            h1 { "Pairing" }
-            p { role: "status",
-                "Pairing is unavailable for run {run_id}: the server answers every pairing operation with a typed HTTP 501 response, so no pairing session can be started, joined or shown here."
-            }
+        section { tabindex: -1, aria_label: "Pair",
+            h1 { "Pair" }
+            p { role: "status", "Not available yet" }
+            p { "Pair is on the map but not built yet." }
             p { "Run: {title}" }
             nav { aria_label: "Run navigation",
                 a { href: "{run_path(&project, &run_id)}", "Run overview" }
@@ -139,11 +138,15 @@ mod tests {
     }
 
     #[test]
-    fn pair_unavailable_explains_server_response_and_links_real_pages() {
+    fn pair_unavailable_matches_the_upstream_not_available_page() {
         let mut dom = VirtualDom::new(pair_fixture);
         dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
-        assert!(html.contains("typed HTTP 501"), "{html}");
+        assert!(html.contains("Not available yet"), "{html}");
+        assert!(
+            html.contains("Pair is on the map but not built yet."),
+            "{html}"
+        );
         assert!(html.contains("Run overview"), "{html}");
         assert!(
             html.contains("/dioxus/factories/project/fabro/runs/run%401"),
@@ -153,6 +156,5 @@ mod tests {
             html.contains("/dioxus/factories/project/fabro/runs"),
             "{html}"
         );
-        assert!(!html.contains("Not available yet"), "{html}");
     }
 }
