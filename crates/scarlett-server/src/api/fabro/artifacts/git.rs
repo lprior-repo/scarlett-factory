@@ -312,7 +312,7 @@ async fn run(mut process: Command, command: GitCommand) -> Result<GitOutput, Git
         let (output, truncated) = read?;
         let status = child.wait().await?;
         Ok::<_, io::Error>(GitOutput {
-            success: status.success() || truncated,
+            success: status.success(),
             stdout: output,
             stdout_truncated: truncated,
         })
@@ -320,5 +320,25 @@ async fn run(mut process: Command, command: GitCommand) -> Result<GitOutput, Git
     match tokio::time::timeout(command.timeout, exchange).await {
         Ok(output) => Ok(output?),
         Err(_) => Err(GitError::TimedOut),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{GitCommand, run};
+    use tokio::process::Command;
+
+    #[tokio::test]
+    async fn truncated_failed_output_is_not_reported_as_successful() {
+        let mut process = Command::new("/bin/sh");
+        process.args(["-c", "printf complete; exit 1"]);
+        let mut command = GitCommand::new(&[], 4);
+        command.timeout = Duration::from_secs(5);
+        let output = run(process, command).await.unwrap();
+        assert!(!output.success);
+        assert!(output.stdout_truncated);
+        assert_eq!(output.stdout, b"comp");
     }
 }

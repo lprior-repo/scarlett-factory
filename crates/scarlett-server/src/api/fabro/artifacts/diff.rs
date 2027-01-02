@@ -79,7 +79,7 @@ pub(super) async fn resolve(
     let text = String::from_utf8_lossy(&output.stdout);
     let mut fields = text.trim().split(' ');
     let sha = fields.next().unwrap_or_default();
-    if !output.success || !is_object_id(sha) {
+    if !output.success || output.stdout_truncated || !is_object_id(sha) {
         return Err(ArtifactError::unavailable(
             "Failed to resolve sandbox git ref.",
         ));
@@ -291,11 +291,8 @@ impl Listing {
                     text = sections.next();
                 }
                 let (old_name, new_name) = change.names();
-                let (additions, deletions, binary) = self
-                    .numstat
-                    .get(change.path())
-                    .copied()
-                    .unwrap_or_default();
+                let (additions, deletions, binary) =
+                    self.numstat.get(change.path()).copied().unwrap_or_default();
                 PatchEntry {
                     old_name,
                     new_name,

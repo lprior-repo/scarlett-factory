@@ -72,7 +72,10 @@ impl ListRunFilesParams {
 
 fn validate_sha(value: Option<&str>, name: &str) -> Result<(), ArtifactError> {
     let valid = value.is_none_or(|value| {
-        (7..=40).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        (7..=40).contains(&value.len())
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     });
     if valid {
         Ok(())
@@ -339,7 +342,11 @@ pub(super) async fn list_run_files(
             let head = resolve(workspace.as_ref(), &to).await?;
             match committed(workspace.as_ref(), &from, &head.sha).await {
                 Ok(listing) => {
-                    let list = live(workspace.as_ref(), listing, Origin::live(Scope::Range, head));
+                    let list = live(
+                        workspace.as_ref(),
+                        listing,
+                        Origin::live(Scope::Range, head),
+                    );
                     Ok(Json(list.await?).into_response())
                 }
                 Err(DiffFailure::Refused) => {
@@ -421,7 +428,9 @@ async fn from_workspace(
         DiffFailure::Unavailable(error) => error,
     })?;
     match scope {
-        QueryScope::Committed => live(workspace, listing, Origin::live(Scope::Committed, head)).await,
+        QueryScope::Committed => {
+            live(workspace, listing, Origin::live(Scope::Committed, head)).await
+        }
         QueryScope::Uncommitted => Ok(patch_backed(
             listing.patch_entries()?,
             Origin::live(Scope::Uncommitted, head),
@@ -450,9 +459,8 @@ async fn from_stored(
                     ArtifactError::internal("The saved final patch could not be read.")
                 })?
                 .ok_or_else(|| ArtifactError::internal("The saved final patch is missing."))?;
-            String::from_utf8(bytes).map_err(|_| {
-                ArtifactError::internal("The saved final patch is not valid UTF-8.")
-            })?
+            String::from_utf8(bytes)
+                .map_err(|_| ArtifactError::internal("The saved final patch is not valid UTF-8."))?
         }
     };
     let entries = split_sections(&patch)
@@ -492,9 +500,9 @@ fn patch_backed(entries: Vec<PatchEntry<'_>>, origin: Origin) -> RunFileList {
         } else if entry.binary {
             file.binary = Some(true);
         } else if textual {
-            let size = entry
-                .text
-                .map_or(u64::MAX, |text| u64::try_from(text.len()).unwrap_or(u64::MAX));
+            let size = entry.text.map_or(u64::MAX, |text| {
+                u64::try_from(text.len()).unwrap_or(u64::MAX)
+            });
             let total = bytes.saturating_add(size);
             exhausted |= total > AGGREGATE_BYTES_CAP;
             if exhausted {
@@ -571,10 +579,7 @@ async fn live(
         } else if binary && !special {
             file.binary = Some(true);
         } else if !special {
-            stats.add(
-                additions.unwrap_or_default(),
-                deletions.unwrap_or_default(),
-            );
+            stats.add(additions.unwrap_or_default(), deletions.unwrap_or_default());
             if data.len() < FILE_COUNT_CAP {
                 textual.push((data.len(), change.blobs()));
             }
@@ -629,4 +634,25 @@ async fn live(
 fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let mut seen = HashSet::new();
     values.filter(|value| seen.insert(*value)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_sha;
+
+    #[test]
+    fn range_shas_are_bounded_lowercase_hex() {
+        assert!(validate_sha(Some("abc1234"), "from_sha").is_ok());
+        assert!(validate_sha(Some("ABC1234"), "from_sha").is_err());
+        assert!(validate_sha(Some("abc123"), "from_sha").is_err());
+        assert!(validate_sha(Some("gbc1234"), "from_sha").is_err());
+        assert!(validate_sha(Some("0123456789abcdef0123456789abcdef01234567"), "from_sha").is_ok());
+        assert!(
+            validate_sha(
+                Some("0123456789abcdef0123456789abcdef012345678"),
+                "from_sha"
+            )
+            .is_err()
+        );
+    }
 }
