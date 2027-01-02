@@ -59,7 +59,7 @@ pub fn text_request_for_messages(
                 always_show_time: line.tool,
             })
             .collect();
-        let (text, next_context) = format_observer_lines(&lines, &context);
+        let (text, next_context) = format_observer_lines(&lines, context);
         if !text.is_empty() {
             user_content.push(text);
         }

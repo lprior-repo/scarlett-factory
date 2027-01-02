@@ -516,8 +516,12 @@ pub fn format_js_date_string_in_zone(
         Ok(index) => index,
         Err(_) => 0,
     };
-    let weekday = WEEKDAYS[weekday_index];
-    let month_name = MONTHS[month_index];
+    let Some(weekday) = WEEKDAYS.get(weekday_index) else {
+        return Err(ObserverDateError::Domain(epoch_ms));
+    };
+    let Some(month_name) = MONTHS.get(month_index) else {
+        return Err(ObserverDateError::Domain(epoch_ms));
+    };
     let hour = ms_of_day / 3_600_000;
     let minute = (ms_of_day / 60_000) % 60;
     let second = (ms_of_day / 1000) % 60;

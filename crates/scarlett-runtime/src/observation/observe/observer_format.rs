@@ -41,10 +41,10 @@ fn part_line(
 
 pub fn format_observer_lines(
     lines: &[ObserverLine<'_>],
-    context: &ObserverLineContext,
+    context: ObserverLineContext,
 ) -> (String, ObserverLineContext) {
-    let mut previous_date = context.previous_date.clone();
-    let mut previous_time = context.previous_time.clone();
+    let mut previous_date = context.previous_date;
+    let mut previous_time = context.previous_time;
     let mut entries: Vec<String> = Vec::with_capacity(lines.len());
     for line in lines {
         if let Some(date) = crate::non_empty(line.date)

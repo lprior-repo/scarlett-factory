@@ -114,7 +114,7 @@ pub struct ObservedCursor {
     pub id: String,
 }
 
-pub fn set_thread_om_metadata(thread_metadata: Option<&Value>, update: &ThreadOmUpdate) -> Value {
+pub fn set_thread_om_metadata(thread_metadata: Option<&Value>, update: ThreadOmUpdate) -> Value {
     let mut metadata = match thread_metadata.and_then(Value::as_object) {
         Some(metadata) => metadata.clone(),
         None => Map::new(),
@@ -135,15 +135,11 @@ pub fn set_thread_om_metadata(thread_metadata: Option<&Value>, update: &ThreadOm
         Some(extracted) => extracted.clone(),
         None => Map::new(),
     };
-    extracted.extend(update.extracted.clone());
+    extracted.extend(update.extracted);
 
-    put(
-        &mut om,
-        "suggestedResponse",
-        update.suggested_response.clone(),
-    );
-    put(&mut om, "currentTask", update.current_task.clone());
-    put(&mut om, "threadTitle", update.thread_title.clone());
+    put(&mut om, "suggestedResponse", update.suggested_response);
+    put(&mut om, "currentTask", update.current_task);
+    put(&mut om, "threadTitle", update.thread_title);
     om.insert("extracted".to_owned(), Value::Object(extracted));
     put(
         &mut om,

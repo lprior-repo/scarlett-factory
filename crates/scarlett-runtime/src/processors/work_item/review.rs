@@ -110,7 +110,12 @@ fn head_line(metadata: Option<&Value>, re_review: bool, verdict_recorded: bool) 
 
 pub fn review_block(item: &Value, verdict_recorded_this_run: bool) -> Result<String, Thrown> {
     let mut card = item.clone();
-    card["source"] = Value::String(work_item_branch_source(item.get("externalSource")));
+    if let Value::Object(object) = &mut card {
+        object.insert(
+            "source".to_owned(),
+            Value::String(work_item_branch_source(item.get("externalSource"))),
+        );
+    }
     let Some(change) = reviewed_change_request(&card) else {
         return Ok(String::new());
     };
