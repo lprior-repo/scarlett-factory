@@ -1087,3 +1087,106 @@ async fn delete_dataset_preserves_experiment_results_and_detaches_experiment()
     assert_eq!(attachment, ("completed".to_owned(), None, None));
     Ok(())
 }
+
+async fn request_project(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    body: Value,
+    project_id: &str,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("origin", "http://localhost")
+        .header("host", "localhost")
+        .header("content-type", "application/json")
+        .header("x-scarlett-project", project_id)
+        .body(Body::from(body.to_string()))?;
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let data = to_bytes(response.into_body(), 65_536).await?;
+    Ok((status, serde_json::from_slice(&data)?))
+}
+
+#[tokio::test]
+async fn foreign_dataset_reads_and_patch_match_missing_and_preserve_data()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('foreign-ds','original',0,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('owned-ds','owned',0,'local',$1,now(),now())")
+        .bind(PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO scarlett_experiments(id,name,status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"datasetId\",\"datasetVersion\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES('foreign-exp','foreign-exp','completed',1,0,0,0,'owned-ds',0,'local',$1,now(),now())")
+        .bind(FOREIGN_PROJECT_ID)
+        .execute(&pool)
+        .await?;
+    for (method, uri, body) in [
+        (Method::GET, "/api/datasets/foreign-ds", Value::Null),
+        (
+            Method::PATCH,
+            "/api/datasets/foreign-ds",
+            json!({"name":"stolen"}),
+        ),
+        (Method::GET, "/api/datasets/missing-ds", Value::Null),
+        (
+            Method::PATCH,
+            "/api/datasets/missing-ds",
+            json!({"name":"stolen"}),
+        ),
+    ] {
+        let response = request_project(&router, method, uri, body, PROJECT_ID).await?;
+        assert_eq!(
+            response,
+            (StatusCode::NOT_FOUND, json!({"error":"Dataset not found"})),
+            "{uri}"
+        );
+    }
+    let (status, body) = request_project(
+        &router,
+        Method::GET,
+        "/api/datasets",
+        Value::Null,
+        PROJECT_ID,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["pagination"]["total"], json!(1));
+    assert_eq!(body["datasets"][0]["id"], json!("owned-ds"));
+    for suffix in ["", "/results"] {
+        let uri = format!("/api/datasets/owned-ds/experiments/foreign-exp{suffix}");
+        let (foreign, missing) = tokio::try_join!(
+            request_project(&router, Method::GET, &uri, Value::Null, PROJECT_ID),
+            request_project(
+                &router,
+                Method::GET,
+                &format!("/api/datasets/owned-ds/experiments/missing-exp{suffix}"),
+                Value::Null,
+                PROJECT_ID,
+            ),
+        )?;
+        assert_eq!(foreign, missing, "{uri}");
+        assert_eq!(foreign.0, StatusCode::NOT_FOUND, "{uri}");
+    }
+    let name: String =
+        sqlx::query_scalar("SELECT name FROM scarlett_datasets WHERE id='foreign-ds'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(name, "original");
+    let (status, body) = request_project(
+        &router,
+        Method::GET,
+        "/api/datasets/foreign-ds",
+        Value::Null,
+        FOREIGN_PROJECT_ID,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], json!("original"));
+    Ok(())
+}

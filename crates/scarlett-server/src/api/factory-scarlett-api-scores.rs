@@ -406,6 +406,52 @@ pub(super) async fn list_span(
     .await
 }
 
+pub(super) async fn list_trace(pool: &PgPool, request: Request, trace: &str) -> Response {
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(response) => return *response,
+    };
+    list_scoped(
+        pool,
+        &Owner::from(&scope),
+        request.headers(),
+        parse_pagination(request.uri().query(), PagePolicy::Observability),
+        None,
+        Filter::Trace(hono_decode_component(trace).into_owned()),
+    )
+    .await
+}
+
+pub(super) async fn get_trace_score(
+    pool: &PgPool,
+    request: Request,
+    trace: &str,
+    score_id: &str,
+) -> Response {
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(response) => return *response,
+    };
+    let headers = request.headers();
+    let sql = format!(
+        "SELECT {PROJ_COLS} FROM public.scarlett_scorers WHERE \"userId\" IS NOT DISTINCT FROM $1 AND \"organizationId\" IS NOT DISTINCT FROM $2 AND \"projectId\"=$3 AND \"id\"=$4 AND \"traceId\"=$5"
+    );
+    let row = sqlx::query_as::<_, ScoreRow>(&sql)
+        .bind(scope.user_id())
+        .bind(scope.org_id())
+        .bind(scope.project_key())
+        .bind(hono_decode_component(score_id).into_owned())
+        .bind(hono_decode_component(trace).into_owned())
+        .fetch_optional(pool)
+        .await;
+    let score = match row {
+        Ok(Some(row)) => Value::Object(project_row(&row, scope.org_id())),
+        Ok(None) => Value::Null,
+        Err(_) => return internal_error(headers),
+    };
+    native_json(StatusCode::OK, json!({"score":score}), headers)
+}
+
 enum Filter {
     Span {
         trace_id: String,
@@ -417,6 +463,7 @@ enum Filter {
         entity_type: String,
         entity_id: String,
     },
+    Trace(String),
 }
 
 struct Owner<'a> {
@@ -466,6 +513,7 @@ async fn list_scoped(
         param += 1;
     }
     let by_span = matches!(filter, Filter::Span { .. });
+    let by_trace = matches!(filter, Filter::Trace(_));
     let by_scorer = matches!(filter, Filter::Scorer(_));
     match filter {
         Filter::Span { trace_id, span_id } => {
@@ -495,6 +543,11 @@ async fn list_scoped(
             param += 1;
             where_parts.push(format!("\"entityType\" = ${param}"));
             bound_filters.push(entity_type);
+            param += 1;
+        }
+        Filter::Trace(trace_id) => {
+            where_parts.push(format!("\"traceId\" = ${param}"));
+            bound_filters.push(trace_id);
             param += 1;
         }
     }
@@ -567,7 +620,7 @@ async fn list_scoped(
         .iter()
         .map(|row| {
             let mut projected = project_row(row, owner.org_id);
-            if !by_span {
+            if !by_span && !by_trace {
                 apply_trace_overlay(row, &mut projected);
             }
             Value::Object(projected)

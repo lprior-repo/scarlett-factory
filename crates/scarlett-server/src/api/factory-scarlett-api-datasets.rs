@@ -434,12 +434,19 @@ pub(super) async fn handle(
             list_experiments(&storage.pool, &scope, request.headers(), &query, Some(id)).await
         }
         (Method::GET, [dataset_id, "experiments", experiment_id]) => {
-            get_dataset_experiment(&storage.pool, request.headers(), dataset_id, experiment_id)
-                .await
+            get_dataset_experiment(
+                &storage.pool,
+                &scope,
+                request.headers(),
+                dataset_id,
+                experiment_id,
+            )
+            .await
         }
         (Method::GET, [dataset_id, "experiments", experiment_id, "results"]) => {
             list_experiment_results(
                 &storage.pool,
+                &scope,
                 request.headers(),
                 &query,
                 dataset_id,

@@ -1301,3 +1301,67 @@ async fn encoded_entity_ids_round_trip_and_lists_overlay_trace_fields() -> Resul
     assert!(updated.get("spanId").is_none(), "{body}");
     Ok(())
 }
+
+#[tokio::test]
+async fn every_score_selector_and_trace_read_isolated_by_project() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    for (id, project_id, value) in [
+        ("project-a-score", LOCAL_PROJECT_ID, 1.0),
+        ("project-b-score", OTHER_PROJECT_ID, 2.0),
+    ] {
+        insert_score_in_project(
+            &pool,
+            id,
+            "shared-run",
+            Some(LOCAL_USER),
+            Some(LOCAL_ORG),
+            value,
+            "shared-scorer",
+            "shared-entity",
+            Some("shared-trace"),
+            Some("shared-span"),
+            project_id,
+        )
+        .await?;
+    }
+    for uri in [
+        "/api/scores/run/shared-run",
+        "/api/scores/scorer/shared-scorer",
+        "/api/scores/entity/EXTERNAL/shared-entity",
+        "/api/observability/traces/shared-trace/scores",
+    ] {
+        for (project_id, expected_id) in [
+            (LOCAL_PROJECT_ID, "project-a-score"),
+            (OTHER_PROJECT_ID, "project-b-score"),
+        ] {
+            let (status, body) =
+                send_for_project(&router, Method::GET, uri, None, project_id).await?;
+            assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+            assert_eq!(body["pagination"]["total"], json!(1), "{uri}: {body}");
+            assert_eq!(body["scores"][0]["id"], json!(expected_id), "{uri}: {body}");
+        }
+    }
+    for score_id in ["project-a-score", "project-b-score", "missing-score"] {
+        let (status, body) = send_for_project(
+            &router,
+            Method::GET,
+            &format!("/api/observability/traces/shared-trace/scores/{score_id}"),
+            None,
+            LOCAL_PROJECT_ID,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{score_id}: {body}");
+        if score_id == "project-a-score" {
+            assert_eq!(body["score"]["id"], json!(score_id));
+        } else {
+            assert_eq!(body["score"], Value::Null, "{score_id}: {body}");
+        }
+    }
+    let unchanged: f64 =
+        sqlx::query_scalar("SELECT score FROM scarlett_scorers WHERE id='project-b-score'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(unchanged, 2.0);
+    Ok(())
+}

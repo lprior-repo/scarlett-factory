@@ -94,7 +94,9 @@ pub(in super::super) async fn update_experiment(
         Ok(Some(result.rows_affected() > 0))
     }.await;
     match updated {
-        Ok(Some(true)) => get_dataset_experiment(pool, &headers, dataset_id, experiment_id).await,
+        Ok(Some(true)) => {
+            get_dataset_experiment(pool, scope, &headers, dataset_id, experiment_id).await
+        }
         Ok(Some(false)) => native_json(
             StatusCode::CONFLICT,
             json!({"error":"Managed experiments are controlled by the durable worker"}),
@@ -536,7 +538,7 @@ pub(in super::super) async fn finalize_experiment(
             headers,
         );
     }
-    get_dataset_experiment(pool, headers, dataset_id, experiment_id).await
+    get_dataset_experiment(pool, scope, headers, dataset_id, experiment_id).await
 }
 
 pub(in super::super) async fn update_experiment_result(
