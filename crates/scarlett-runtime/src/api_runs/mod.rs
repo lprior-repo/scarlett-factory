@@ -4,6 +4,7 @@ mod follow;
 mod legacy;
 mod manage;
 mod pg_source;
+pub mod run_logs;
 pub mod stages;
 mod status;
 mod store;

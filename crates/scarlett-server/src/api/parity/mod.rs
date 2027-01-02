@@ -266,6 +266,7 @@ async fn dispatch_explicit(request: Request, operation: &Operation, path: &str) 
         );
     }
     match (operation.slice, operation.operation) {
+        ("FB06", _) => super::fabro::fb06::dispatch(request, path).await,
         ("MA20", "CREATE_RESPONSE_ROUTE" | "GET_RESPONSE_ROUTE" | "DELETE_RESPONSE_ROUTE") => {
             super::factory_scarlett_api_responses::dispatch(request, path).await
         }
@@ -353,7 +354,7 @@ mod registry_tests {
                 .iter()
                 .filter(|operation| operation.state == State::ExplicitDispatch)
                 .count(),
-            7
+            15
         );
         assert_eq!(
             OPERATIONS
@@ -363,7 +364,7 @@ mod registry_tests {
                     State::Legacy | State::ExplicitDispatch
                 ))
                 .count(),
-            394
+            402
         );
         assert_eq!(
             OPERATIONS
@@ -379,7 +380,7 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Fabro)
                 .count(),
-            148
+            141
         );
         assert_eq!(
             OPERATIONS
@@ -781,7 +782,7 @@ mod registry_tests {
             .iter()
             .filter(|operation| operation.state == State::ExplicitDispatch)
         {
-            assert_eq!(operation.slice, "MA20");
+            assert!(matches!(operation.slice, "MA20" | "FB06"));
             let response = app
                 .clone()
                 .oneshot(local_request(
@@ -789,7 +790,9 @@ mod registry_tests {
                     &sample_path(operation.path),
                 ))
                 .await?;
-            let expected = if operation.operation == "CREATE_RESPONSE_ROUTE" {
+            let expected = if operation.slice == "FB06" {
+                StatusCode::INTERNAL_SERVER_ERROR
+            } else if operation.operation == "CREATE_RESPONSE_ROUTE" {
                 StatusCode::BAD_REQUEST
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR

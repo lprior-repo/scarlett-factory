@@ -183,7 +183,10 @@ fn is_host_global_route(method: &Method, path: &str) -> bool {
     method == Method::GET
         && matches!(
             path,
-            "/api/openapi.json" | "/api/system/api-schema" | "/api/system/packages"
+            "/api/openapi.json"
+                | "/api/system/api-schema"
+                | "/api/system/packages"
+                | "/api/v1/attach"
         )
 }
 

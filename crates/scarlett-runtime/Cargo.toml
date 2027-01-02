@@ -46,6 +46,7 @@ ryu-js = "=1.0.4"
 scarlett-core = { path = "../scarlett-core" }
 scarlett-durable = { path = "../scarlett-durable" }
 scarlett-flow = { path = "../scarlett-flow" }
+scarlett-scrub = { path = "../scarlett-scrub" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
 sha1 = "0.10"
