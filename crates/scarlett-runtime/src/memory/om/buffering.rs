@@ -319,10 +319,7 @@ pub struct NewChunk<'a> {
 
 fn js_json_number(value: f64) -> Value {
     if value.is_finite() && value.fract() == 0.0 && value.abs() < 9.0e15 {
-        match i64::try_from(value) {
-            Ok(integer) => Value::from(integer),
-            Err(_) => Value::from(value),
-        }
+        Value::from(value as i64)
     } else {
         Value::from(value)
     }
