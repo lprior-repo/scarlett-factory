@@ -12,6 +12,9 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
     sqlx::raw_sql(include_str!("../../../../../migrations/0130-api-blobs.sql"))
         .execute(&mut **transaction)
         .await?;
+    sqlx::raw_sql(include_str!("../../../../../migrations/0320-fb11-automations.sql"))
+        .execute(&mut **transaction)
+        .await?;
     sqlx::raw_sql(include_str!("../../../../../migrations/0310-api-credentials.sql"))
         .execute(&mut **transaction)
         .await?;
