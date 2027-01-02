@@ -277,7 +277,7 @@ async fn native_yaml_ui_dynamic_lost_response_retry_creates_single_run() -> anyh
 
 async fn run_lost_response_admission_fixture() -> anyhow::Result<()> {
     let browser = ui_support::Support::start().await?;
-    browser.allow_failed_requests();
+    browser.allow_failed_request_with_status("/api/flow/", 500);
     let base = browser.base().to_owned();
     let db_url = browser.database_url().to_owned();
     let pool = PgPool::connect(&db_url).await?;
@@ -306,7 +306,7 @@ async fn run_lost_response_admission_fixture() -> anyhow::Result<()> {
 async fn run_fixture(delivery: Delivery) -> anyhow::Result<()> {
     let browser = ui_support::Support::start().await?;
     if matches!(delivery, Delivery::LoseFirstResponse) {
-        browser.allow_failed_requests();
+        browser.allow_failed_request_with_status("/api/flow/", 500);
     }
     let base = browser.base().to_owned();
     let db_url = browser.database_url().to_owned();

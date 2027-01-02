@@ -38,7 +38,7 @@ impl Drop for Process {
 }
 
 impl Process {
-    fn spawn(command: &mut Command) -> anyhow::Result<Self> {
+    pub fn spawn(command: &mut Command) -> anyhow::Result<Self> {
         Ok(Self(command.stdin(Stdio::null()).process_group(0).spawn()?))
     }
 
@@ -48,6 +48,31 @@ impl Process {
 
     fn exited(&mut self) -> anyhow::Result<bool> {
         Ok(self.0.try_wait()?.is_some())
+    }
+}
+
+pub struct Watchdog(Process);
+
+impl Watchdog {
+    pub fn install(parent_pid: u32, pgids: &[u32], dir: &Path) -> anyhow::Result<Self> {
+        let pgid_file = dir.join("watchdog-pgids.txt");
+        std::fs::write(&pgid_file, pgids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("\n"))?;
+        let script = format!("while kill -0 {parent_pid} 2>/dev/null; do sleep 0.2; done; for pg in $(cat {}); do kill -KILL -- -$pg 2>/dev/null || true; done", pgid_file.display());
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(&script).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        Ok(Self(Process::spawn(&mut cmd)?))
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.0.pid()
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", self.0.pid())]).stderr(Stdio::null()).status();
+        let _ = self.0.0.kill();
+        let _ = self.0.0.wait();
     }
 }
 
@@ -101,6 +126,7 @@ pub struct Support {
     base: String,
     _profile: tempfile::TempDir,
     _driver: Process,
+    _watchdog: Watchdog,
     session: String,
     closed: AtomicBool,
     allow_requests: std::sync::Arc<std::sync::Mutex<Option<AllowedRequest>>>,
@@ -138,47 +164,57 @@ fn encryption_key() -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-fn bundle_has_wasm(path: &Path) -> bool {
-    let mut stack = vec![path.to_path_buf()];
+fn newest_file_with_ext(root: &Path, exts: &[&str], limit: usize) -> anyhow::Result<(PathBuf, std::time::SystemTime)> {
+    let mut best: Option<(PathBuf, std::time::SystemTime)> = None;
+    let mut stack = vec![root.to_path_buf()];
     let mut seen = 0_usize;
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
             seen += 1;
-            if seen > 4096 { return false; }
+            if seen > limit { break; }
             let p = entry.path();
-            if p.is_dir() { stack.push(p); }
-            else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("wasm")) { return true; }
+            if p.is_dir() {
+                stack.push(p);
+            } else if exts.iter().any(|e| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(e))) {
+                if let Ok(meta) = std::fs::metadata(&p) {
+                    if let Ok(mtime) = meta.modified() {
+                        if best.as_ref().is_none_or(|(_, t)| mtime > *t) { best = Some((p, mtime)); }
+                    }
+                }
+            }
         }
     }
-    false
+    best.context("no matching file found")
 }
 
-fn bundle_manifest_ok(path: &Path) -> anyhow::Result<()> {
-    let manifest = path.join("bundle.manifest");
-    if !manifest.is_file() { return Ok(()); }
-    let text = std::fs::read_to_string(&manifest).context("bundle manifest unreadable")?;
-    let mut commit = String::new();
-    let mut hash = String::new();
-    for line in text.lines() {
-        if let Some(v) = line.strip_prefix("commit=") { commit = v.trim().to_owned(); }
-        if let Some(v) = line.strip_prefix("sha256=") { hash = v.trim().to_owned(); }
+fn web_source_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(root) = std::env::var("SCARLETT_UI_WEB_SRC_ROOT") {
+        roots.push(PathBuf::from(root));
     }
-    anyhow::ensure!(!commit.is_empty() && !hash.is_empty(), "bundle manifest incomplete");
-    if let Ok(expected) = std::env::var("SCARLETT_UI_EXPECT_BUNDLE_COMMIT") {
-        anyhow::ensure!(commit == expected, "bundle built from wrong commit: manifest {commit} expected {expected}");
+    let mut dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    loop {
+        let candidate = dir.join("crates/scarlett-web/src");
+        if candidate.is_dir() { roots.push(candidate); }
+        let candidate = dir.join("crates/scarlett-core/src");
+        if candidate.is_dir() { roots.push(candidate); }
+        if !dir.pop() { break; }
     }
-    let mut data = Vec::new();
-    for name in ["index.html", "wasm"] {
-        let p = path.join(name);
-        if p.is_file() { data.extend(std::fs::read(&p)?); }
+    roots
+}
+
+fn bundle_fresh(bundle: &Path, roots: &[PathBuf]) -> anyhow::Result<()> {
+    let (wasm, wasm_mtime) = newest_file_with_ext(bundle, &["wasm"], 4096).with_context(|| format!("web bundle missing wasm file: {}", bundle.display()))?;
+    let mut newest: Option<(PathBuf, std::time::SystemTime)> = None;
+    for root in roots {
+        if let Ok((p, t)) = newest_file_with_ext(root, &["rs", "js", "css", "html"], 100_000) {
+            if newest.as_ref().is_none_or(|(_, tt)| t > *tt) { newest = Some((p, t)); }
+        }
     }
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    data.hash(&mut h);
-    let computed = format!("{:016x}", h.finish());
-    anyhow::ensure!(hash == computed, "bundle hash mismatch: manifest {hash} computed {computed}");
+    if let Some((source, source_mtime)) = newest {
+        anyhow::ensure!(source_mtime <= wasm_mtime, "stale web bundle: source file {} is newer than wasm file {}", source.display(), wasm.display());
+    }
     Ok(())
 }
 
@@ -190,6 +226,10 @@ pub fn bundle_dir() -> anyhow::Result<PathBuf> {
 }
 
 pub fn bundle_dir_from(raw: &str) -> anyhow::Result<PathBuf> {
+    bundle_dir_from_with_roots(raw, &web_source_roots())
+}
+
+pub fn bundle_dir_from_with_roots(raw: &str, roots: &[PathBuf]) -> anyhow::Result<PathBuf> {
     let path = PathBuf::from(raw)
         .canonicalize()
         .with_context(|| format!("web bundle directory missing: {raw}"))?;
@@ -198,8 +238,7 @@ pub fn bundle_dir_from(raw: &str) -> anyhow::Result<PathBuf> {
         "web bundle missing index.html: {}",
         path.display()
     );
-    anyhow::ensure!(bundle_has_wasm(&path), "web bundle missing wasm file: {}", path.display());
-    bundle_manifest_ok(&path)?;
+    bundle_fresh(&path, roots)?;
     Ok(path)
 }
 
@@ -463,7 +502,7 @@ fn check_console(entries: &[Value], allow_requests: &Option<AllowedRequest>) -> 
         let lower = message.to_ascii_lowercase();
         if entry["level"] == "SEVERE"
             && !is_sandboxed_font_request(message)
-            && !allow_requests.as_ref().is_some_and(|a| message.contains("Failed to load resource") && message.contains(&a.url_part))
+            && !allow_requests.as_ref().is_some_and(|a| message.contains("Failed to load resource") && message.contains(&a.url_part) && a.status.is_none_or(|s| message.contains(&format!("status of {s}"))))
         {
             errors += 1;
             if first.is_empty() {
@@ -542,6 +581,7 @@ impl Support {
                 return Err(error);
             }
         };
+        let watchdog = Watchdog::install(std::process::id(), &[server.pid(), driver.pid()], home.path())?;
         let support = Self {
             _home: home,
             _server: server,
@@ -549,6 +589,7 @@ impl Support {
             base,
             _profile: profile,
             _driver: driver,
+            _watchdog: watchdog,
             session,
             closed: AtomicBool::new(false),
             allow_requests: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -561,14 +602,6 @@ impl Support {
             }
         }
         Ok(support)
-    }
-
-    pub fn allow_failed_requests(&self) {
-        *self.allow_requests.lock().unwrap_or_else(|e| e.into_inner()) = Some(AllowedRequest { url_part: "Failed to load resource".to_owned(), status: None });
-    }
-
-    pub fn allow_failed_request(&self, url_part: &str) {
-        *self.allow_requests.lock().unwrap_or_else(|e| e.into_inner()) = Some(AllowedRequest { url_part: url_part.to_owned(), status: None });
     }
 
     pub fn allow_failed_request_with_status(&self, url_part: &str, status: u16) {
@@ -988,14 +1021,16 @@ impl Support {
     }
 
     pub async fn intercept_fail(&self, url_part: &str, status: u16) -> anyhow::Result<()> {
-        self.cdp("Fetch.enable", json!({"handleRequestPatterns": [{"pattern": url_part}]})).await?;
-        self.cdp("Fetch.enable", json!({"handleRequestPatterns": [{"pattern": url_part}]})).await?;
+        anyhow::ensure!(status >= 100 && status <= 599, "invalid intercept status");
+        let script = format!(r#"(() => {{ const orig = window.fetch.bind(window); window.fetch = async (u, o) => {{ if (String(u).includes({})) {{ window.__intercepted_status = {}; return new Response('intercepted', {{status: {}, headers: {{'Content-Type': 'text/plain'}}}}); }} return orig(u, o); }}; }})()"#, serde_json::to_string(url_part)?, status, status);
+        self.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": script})).await?;
         Ok(())
     }
 
     pub async fn intercept_delay(&self, url_part: &str, delay_ms: u64) -> anyhow::Result<()> {
         anyhow::ensure!(delay_ms > 0 && delay_ms <= 60000, "invalid delay");
-        self.cdp("Network.enable", json!({})).await?;
+        let script = format!(r#"(() => {{ const orig = window.fetch.bind(window); window.fetch = async (u, o) => {{ if (String(u).includes({})) {{ window.__intercepted_delay_ms = {}; await new Promise(r => setTimeout(r, {})); }} return orig(u, o); }}; }})()"#, serde_json::to_string(url_part)?, delay_ms, delay_ms);
+        self.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": script})).await?;
         Ok(())
     }
 }

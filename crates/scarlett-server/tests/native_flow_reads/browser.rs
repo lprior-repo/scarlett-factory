@@ -290,7 +290,7 @@ async fn discover_and_cancel(
 #[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
 async fn native_flow_browser_form_and_diagram() -> anyhow::Result<()> {
     let browser = ui_support::Support::start().await?;
-    browser.allow_failed_requests();
+    browser.allow_failed_request_with_status("/api/flow/", 404);
     let base = browser.base().to_owned();
     let pool = PgPool::connect(browser.database_url()).await?;
     let runs = seed(&pool).await?;

@@ -383,7 +383,7 @@ async fn combine_output(
 #[ignore = "requires generated SCARLETT_DIOXUS_UI_DIST, chromedriver, sandboxed Chrome and PostgreSQL tools"]
 async fn structured_yaml_owner_http_ui_and_svg_replay() -> anyhow::Result<()> {
     let browser = ui_support::Support::start().await?;
-    browser.allow_failed_requests();
+    browser.allow_failed_request_with_status("/api/flow/", 422);
     let client = browser.client();
     let base = browser.base().to_owned();
     let db_url = browser.database_url().to_owned();
