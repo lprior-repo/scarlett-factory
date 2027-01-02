@@ -16,10 +16,13 @@ fn inline(mut text: &str) -> Element {
             continue;
         };
         let Some((value, rest)) = tail[marker.len()..].split_once(marker) else {
-            break;
+            offset = start + marker.len();
+            continue;
         };
         if value.is_empty() {
-            break;
+            // Treat both adjacent delimiters as literal text.
+            offset = start + marker.len() * 2;
+            continue;
         }
         let prefix = &text[..start];
         spans.push(rsx! {
@@ -83,4 +86,101 @@ pub(super) fn message(text: &str) -> Element {
         };
     }
     rsx! { div { class: "message-text", {body(text)} } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dioxus::core::{DynamicNode, NoOpMutations, TemplateNode};
+
+    fn rendered(component: fn() -> Element) -> (usize, usize, String) {
+        let mut dom = VirtualDom::new(component);
+        dom.rebuild(&mut NoOpMutations);
+        let root = dom.base_scope().root_node();
+        let mut pending = root
+            .template
+            .roots
+            .iter()
+            .rev()
+            .map(|node| (root, node))
+            .collect::<Vec<_>>();
+        let (mut code, mut strong) = (0, 0);
+        let mut text = String::new();
+        while let Some((vnode, node)) = pending.pop() {
+            match node {
+                TemplateNode::Text { text: value } => text.push_str(value),
+                TemplateNode::Element { tag, children, .. } => {
+                    code += usize::from(*tag == "code");
+                    strong += usize::from(*tag == "strong");
+                    pending.extend(children.iter().rev().map(|child| (vnode, child)));
+                }
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(value) => text.push_str(&value.value),
+                    DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => {
+                        pending.extend(fragment.iter().rev().flat_map(|child| {
+                            child
+                                .template
+                                .roots
+                                .iter()
+                                .rev()
+                                .map(move |node| (child, node))
+                        }))
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(scope) = component.mounted_scope(*id, vnode, &dom) {
+                            let child = scope.root_node();
+                            pending.extend(
+                                child.template.roots.iter().rev().map(|node| (child, node)),
+                            );
+                        }
+                    }
+                },
+            }
+        }
+        (code, strong, text)
+    }
+
+    #[test]
+    fn unclosed_code_preserves_later_bold() {
+        fn sample() -> Element {
+            body("Use `unclosed and **bold**")
+        }
+        assert_eq!(rendered(sample), (0, 1, "Use `unclosed and bold".into()));
+    }
+
+    #[test]
+    fn unclosed_bold_preserves_later_code() {
+        fn sample() -> Element {
+            body("Keep **unclosed and `code`")
+        }
+        assert_eq!(rendered(sample), (1, 0, "Keep **unclosed and code".into()));
+    }
+
+    #[test]
+    fn empty_code_preserves_later_code() {
+        fn sample() -> Element {
+            body("Empty `` then `ok`")
+        }
+        assert_eq!(rendered(sample), (1, 0, "Empty `` then ok".into()));
+    }
+
+    #[test]
+    fn empty_bold_preserves_later_bold() {
+        fn sample() -> Element {
+            body("Empty **** then **bold**")
+        }
+        assert_eq!(rendered(sample), (0, 1, "Empty **** then bold".into()));
+    }
+
+    #[test]
+    fn ordinary_markers_and_unicode_are_unchanged() {
+        fn sample() -> Element {
+            body("Élan **bold** and `code` *literal")
+        }
+        assert_eq!(
+            rendered(sample),
+            (1, 1, "Élan bold and code *literal".into())
+        );
+    }
 }
