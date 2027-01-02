@@ -24,12 +24,21 @@ fn expect_error(call: &Call, status: u16, title: &str, detail: &str, code: Optio
 -> anyhow::Result<()> {
     let entry = &call.json["errors"][0];
     let status_text = status.to_string();
+    let expected_code = code.map(|code| json!(code));
+    let request_id = call.json["request_id"].as_str();
     anyhow::ensure!(
         call.status == status
             && entry["status"].as_str() == Some(status_text.as_str())
             && entry["title"].as_str() == Some(title)
             && entry["detail"].as_str() == Some(detail)
-            && (code.is_none() || entry["code"].as_str() == code)
+            && entry.get("code") == expected_code.as_ref()
+            && request_id.is_some()
+            && entry["request_id"].as_str() == request_id
+            && call
+                .headers
+                .get("x-request-id")
+                .and_then(|value| value.to_str().ok())
+                == request_id
             && call.json["errors"].as_array().is_some_and(|errors| errors.len() == 1),
         "{what}: expected exact {status} error `{detail}`, got {} {}",
         call.status,
@@ -47,10 +56,11 @@ fn expect_variable(
 ) -> anyhow::Result<Value> {
     expect(call, 200, what)?;
     let variable = &call.json;
+    let expected_description = description.map(|description| json!(description));
     anyhow::ensure!(
         variable["name"].as_str() == Some(name)
             && variable["value"].as_str() == Some(value)
-            && variable["description"].as_str() == description
+            && variable.get("description") == expected_description.as_ref()
             && variable["created_at"].as_str().is_some_and(|stamp| stamp.ends_with('Z'))
             && variable["updated_at"].as_str().is_some_and(|stamp| stamp.ends_with('Z')),
         "{what}: unexpected variable payload {}",
@@ -254,6 +264,24 @@ async fn variables_reject_invalid_names_values_and_bodies_with_exact_errors() ->
             "Invalid request body",
             "malformed create body",
         ),
+        (
+            stack
+                .post(&caller, "/api/v1/variables", &json!({"name":"NO_VALUE"}))
+                .await?,
+            400,
+            "Bad Request",
+            "Invalid request body",
+            "create body missing value",
+        ),
+        (
+            stack
+                .post(&caller, "/api/v1/variables", &json!({"value":"x"}))
+                .await?,
+            400,
+            "Bad Request",
+            "Invalid request body",
+            "create body missing name",
+        ),
     ];
 
     for (call, status, title, detail, what) in cases {
@@ -261,6 +289,7 @@ async fn variables_reject_invalid_names_values_and_bodies_with_exact_errors() ->
     }
     if stored_count(&stack, project, "HAS_NUL").await? != 0
         || stored_count(&stack, project, "1BAD").await? != 0
+        || stored_count(&stack, project, "NO_VALUE").await? != 0
     {
         failures.push("validation: a rejected variable was persisted".to_owned());
     }
