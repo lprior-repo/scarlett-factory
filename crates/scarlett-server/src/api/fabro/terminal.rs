@@ -18,8 +18,20 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use url::Url;
 use uuid::Uuid;
 
+use crate::units::parity::{Family, Operation, State, typed_not_implemented};
+
 pub(crate) const PATH: &str = "/api/v1/runs/{id}/terminal";
 
+const UNAVAILABLE: Operation = Operation {
+    family: Family::Fabro,
+    operation: "runTerminal",
+    method: "GET",
+    path: PATH,
+    slice: "Terminal",
+    state: State::Typed501,
+    public: false,
+    body_limit: 4_718_592,
+};
 const PROTOCOL: &str = "scarlett.v1";
 const MAX_TERMINALS: u32 = 16;
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
@@ -124,10 +136,7 @@ async fn admit(run: &str, parts: &mut Parts) -> Result<Response, Response> {
         parts.extensions.get::<Access>().cloned(),
         parts.extensions.get::<Terminals>().cloned(),
     ) else {
-        return Err(error_response(
-            StatusCode::NOT_IMPLEMENTED,
-            "Run terminals are not available on this server.",
-        ));
+        return Err(typed_not_implemented(&UNAVAILABLE, &parts.headers));
     };
     let project = access.project(parts).await?;
     let run = Uuid::parse_str(run)

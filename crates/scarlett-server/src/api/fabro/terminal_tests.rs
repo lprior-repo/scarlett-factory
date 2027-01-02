@@ -610,13 +610,13 @@ async fn the_mounted_server_routes_the_terminal_path() -> TestResult {
     for (origin, status, detail) in [
         (
             "http://evil.example",
-            403,
+            StatusCode::FORBIDDEN,
             "WebSocket origin is not allowed.",
         ),
         (
             "http://localhost",
-            501,
-            "Run terminals are not available on this server.",
+            StatusCode::NOT_IMPLEMENTED,
+            "runTerminal is not implemented",
         ),
     ] {
         let request = axum::http::Request::builder()
@@ -629,6 +629,13 @@ async fn the_mounted_server_routes_the_terminal_path() -> TestResult {
         let body = axum::body::to_bytes(response.into_body(), 4096).await?;
         let body: serde_json::Value = serde_json::from_slice(&body)?;
         assert_eq!(body["errors"][0]["detail"], detail);
+        if status == StatusCode::NOT_IMPLEMENTED {
+            assert_eq!(body["errors"][0]["code"], "not_implemented");
+            assert_eq!(
+                body["errors"][0]["meta"],
+                serde_json::json!({"operation": "runTerminal", "slice": "Terminal"})
+            );
+        }
     }
     Ok(())
 }
