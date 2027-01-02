@@ -635,6 +635,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
+    let reconciled = scarlett_runtime::api_runs::reconcile_interrupted(&pool)
+        .await
+        .map_err(std::io::Error::other)?;
+    eprintln!("reconciled {reconciled} interrupted API run definition(s)");
     let mcp_configuration = units::mcp_metadata::discover();
     let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
     units::observability_store::ensure_schema(&ddl).await?;

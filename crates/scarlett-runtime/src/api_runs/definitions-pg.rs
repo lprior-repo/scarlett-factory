@@ -6,7 +6,7 @@ use sqlx::{PgPool, Row};
 
 use super::definitions::{
     CreatedRun, DefinitionError, PreparedDefinition, Principal, RunDefinitions, RunIntent,
-    StoredDefinition, Ulid, decode_definition, get, get_in, store_definition,
+    StoredDefinition, Ulid, decode_definition, get_in, store_definition,
 };
 use super::versions::ProjectScope;
 use super::{ApiRunError, Identity, Parent, Scope, Start};
@@ -207,8 +207,11 @@ async fn recover_native_in(
     let pending = pending_row(connection, scope, run_id)
         .await?
         .ok_or(DefinitionError::AlreadyExists(run_id))?;
-    if pending.started || pending.digest.as_deref() != Some(digest.as_slice()) {
+    if pending.digest.as_deref() != Some(digest.as_slice()) {
         return Err(DefinitionError::AlreadyExists(run_id));
+    }
+    if pending.started {
+        return get_in(connection, scope, run_id).await;
     }
     if mark_started_in(connection, scope, run_id, digest).await? {
         return get_in(connection, scope, run_id).await;
@@ -264,7 +267,7 @@ async fn start_native_run_in(
     }
     store_definition(&mut **transaction, scope, definition, principal, &digest).await?;
     super::store::accept_in(
-        transaction,
+        &mut *transaction,
         &run_scope,
         start_of(definition, intent),
         Some(principal),
@@ -275,6 +278,92 @@ async fn start_native_run_in(
         return Err(DefinitionError::AlreadyExists(definition.run_id));
     }
     get_in(&mut **transaction, scope, definition.run_id).await
+}
+
+const RECONCILE_BATCH: i64 = 256;
+
+pub async fn reconcile_interrupted(pool: &PgPool) -> Result<u64, DefinitionError> {
+    reconcile_scoped(pool, None).await
+}
+
+pub(crate) async fn reconcile_scoped(
+    pool: &PgPool,
+    org: Option<&str>,
+) -> Result<u64, DefinitionError> {
+    let mut resolved = 0_u64;
+    loop {
+        let mut transaction = pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind("scarlett-api-run-definition-reconcile")
+            .execute(&mut *transaction)
+            .await?;
+        let repaired = sqlx::query(
+            "WITH candidates AS (
+                 SELECT d.org, d.project_id, d.run_id
+                 FROM public.scarlett_api_run_definitions d
+                 WHERE d.started_at IS NULL
+                   AND ($2::text IS NULL OR d.org = $2)
+                   AND EXISTS (
+                       SELECT 1 FROM public.scarlett_api_runs n
+                       WHERE n.org = d.org AND n.project_id = d.project_id::text
+                         AND n.run_id = public.scarlett_api_run_admission_ulid_uuid(d.run_id)
+                         AND n.request_digest = d.request_digest
+                   )
+                 ORDER BY d.created_at, d.run_id
+                 LIMIT $1
+                 FOR UPDATE OF d SKIP LOCKED
+             ), finished AS (
+                 UPDATE public.scarlett_api_run_definitions d
+                 SET native_run_id = n.run_id, started_at = n.created_at
+                 FROM public.scarlett_api_runs n, candidates c
+                 WHERE d.org = c.org AND d.project_id = c.project_id AND d.run_id = c.run_id
+                   AND n.org = d.org AND n.project_id = d.project_id::text
+                   AND n.run_id = public.scarlett_api_run_admission_ulid_uuid(d.run_id)
+                   AND n.request_digest = d.request_digest
+                 RETURNING d.run_id
+             )
+             SELECT count(*) FROM finished",
+        )
+        .bind(RECONCILE_BATCH)
+        .bind(org)
+        .fetch_one(&mut *transaction)
+        .await?
+        .try_get::<i64, _>(0)?;
+        let removed = sqlx::query(
+            "WITH candidates AS (
+                 SELECT d.org, d.project_id, d.run_id
+                 FROM public.scarlett_api_run_definitions d
+                 WHERE d.started_at IS NULL
+                   AND ($2::text IS NULL OR d.org = $2)
+                   AND NOT EXISTS (
+                       SELECT 1 FROM public.scarlett_api_runs n
+                       WHERE n.org = d.org AND n.project_id = d.project_id::text
+                         AND n.run_id = public.scarlett_api_run_admission_ulid_uuid(d.run_id)
+                         AND n.request_digest = d.request_digest
+                   )
+                 ORDER BY d.created_at, d.run_id
+                 LIMIT $1
+                 FOR UPDATE OF d SKIP LOCKED
+             ), removed AS (
+                 DELETE FROM public.scarlett_api_run_definitions d
+                 USING candidates c
+                 WHERE d.org = c.org AND d.project_id = c.project_id AND d.run_id = c.run_id
+                 RETURNING d.run_id
+             )
+             SELECT count(*) FROM removed",
+        )
+        .bind(RECONCILE_BATCH)
+        .bind(org)
+        .fetch_one(&mut *transaction)
+        .await?
+        .try_get::<i64, _>(0)?;
+        let changed = repaired + removed;
+        transaction.commit().await?;
+        resolved += u64::try_from(changed).unwrap_or(u64::MAX);
+        if changed == 0 {
+            return Ok(resolved);
+        }
+    }
 }
 
 impl RunDefinitions for PgRunDefinitions {

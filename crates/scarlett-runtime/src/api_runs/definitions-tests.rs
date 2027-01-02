@@ -15,10 +15,14 @@ fn scope(project: Uuid) -> ProjectScope {
 static MIGRATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn pool() -> PgPool {
+    pool_with(8).await
+}
+
+async fn pool_with(connections: u32) -> PgPool {
     let migration = MIGRATION.lock().await;
     let url = std::env::var("SCARLETT_PG_TEST_URL").expect("SCARLETT_PG_TEST_URL is required");
     let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(8)
+        .max_connections(connections)
         .connect(&url)
         .await
         .unwrap();
@@ -70,6 +74,7 @@ async fn freezes_exact_source_and_isolates_projects() {
         &intent(stored.id),
         &stored,
         "Explicit server title".to_owned(),
+        principal(),
     )
     .await
     .unwrap();
@@ -125,6 +130,7 @@ async fn freezes_exact_source_and_isolates_projects() {
             &intent(stored.id),
             &stored,
             "Explicit server title".to_owned(),
+            principal(),
         )
         .await,
         Err(DefinitionError::AlreadyExists(_))
@@ -151,6 +157,7 @@ async fn duplicate_definition_is_rejected_before_native_replay() {
         &intent(stored.id),
         &stored,
         "Explicit server title".to_owned(),
+        principal(),
     )
     .await
     .unwrap();
@@ -164,6 +171,7 @@ async fn duplicate_definition_is_rejected_before_native_replay() {
             &changed,
             &stored,
             "Explicit server title".to_owned(),
+            principal(),
         )
         .await,
         Err(DefinitionError::AlreadyExists(_))
@@ -203,6 +211,7 @@ async fn invalid_native_workflow_does_not_persist_a_definition() {
             &intent(stored.id),
             &stored,
             "Explicit server title".to_owned(),
+            principal(),
         )
         .await,
         Err(DefinitionError::UnusableVersion(_, _))
@@ -279,6 +288,7 @@ async fn recovers_a_native_run_after_metadata_creation_is_interrupted() {
         &request,
         &stored,
         "Explicit server title".to_owned(),
+        principal(),
     )
     .await
     .unwrap();
@@ -320,6 +330,7 @@ async fn retries_replace_only_unstarted_pending_metadata() {
         &second,
         &stored,
         "Replacement title".to_owned(),
+        principal(),
     )
     .await
     .unwrap();
@@ -333,6 +344,7 @@ async fn retries_replace_only_unstarted_pending_metadata() {
             &second,
             &stored,
             "Changed completed title".to_owned(),
+            principal(),
         )
         .await,
         Err(DefinitionError::AlreadyExists(_))
@@ -525,5 +537,245 @@ fn status_and_principal_serialise_like_the_public_contract() {
             "tool_time_ms": 40,
             "active_time_ms": 100
         })
+    );
+}
+
+#[tokio::test]
+async fn a_single_connection_pool_still_creates_a_run() {
+    let pool = pool_with(1).await;
+    let project = scope(Uuid::new_v4());
+    let stored = version(&pool, &project).await;
+    let run_id = Ulid(ulid::Ulid::new());
+    let request = intent(stored.id);
+    let created = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        freeze(
+            &pool,
+            &project,
+            run_id,
+            &request,
+            &stored,
+            "Explicit server title".to_owned(),
+            principal(),
+        ),
+    )
+    .await
+    .expect("run creation deadlocked on a single connection")
+    .unwrap();
+    assert_eq!(created.run_id, run_id);
+    assert_eq!(get(&pool, &project, run_id).await.unwrap().run_id, run_id);
+}
+
+#[tokio::test]
+async fn ten_simultaneous_requests_finish_on_two_connections() {
+    let pool = pool_with(2).await;
+    let project = scope(Uuid::new_v4());
+    let stored = version(&pool, &project).await;
+    let run_id = Ulid(ulid::Ulid::new());
+    let requests = (0..10).map(|_| {
+        let pool = pool.clone();
+        let project = project.clone();
+        let stored = stored.clone();
+        async move {
+            let request = intent(stored.id);
+            freeze(
+                &pool,
+                &project,
+                run_id,
+                &request,
+                &stored,
+                "Explicit server title".to_owned(),
+                principal(),
+            )
+            .await
+        }
+    });
+    let results = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        futures::future::join_all(requests),
+    )
+    .await
+    .expect("simultaneous run creation deadlocked on two connections");
+    for result in results {
+        assert_eq!(result.unwrap().run_id, run_id);
+    }
+    let definitions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_api_run_definitions
+         WHERE org = $1 AND project_id = $2",
+    )
+    .bind(project.org())
+    .bind(project.project())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(definitions, 1);
+    let native: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_api_runs
+         WHERE org = $1 AND project_id = $2",
+    )
+    .bind(project.org())
+    .bind(project.project().to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(native, 1);
+}
+
+#[tokio::test]
+async fn a_crash_at_each_admission_step_leaves_nothing() {
+    let pool = pool().await;
+    let project = scope(Uuid::new_v4());
+    let stored = version(&pool, &project).await;
+    let run_scope = Scope::new("org", project.project().to_string()).unwrap();
+    for step in 1..=3 {
+        let run_id = Ulid(ulid::Ulid::new());
+        let request = intent(stored.id);
+        let definition = prepare(
+            run_id,
+            &request,
+            &stored,
+            "Explicit server title".to_owned(),
+        )
+        .unwrap();
+        let digest = super::super::definitions_pg::digest_of(&definition, &request);
+        let mut transaction = pool.begin().await.unwrap();
+        store_definition(
+            &mut transaction,
+            &project,
+            &definition,
+            &principal(),
+            &digest,
+        )
+        .await
+        .unwrap();
+        if step >= 2 {
+            crate::api_runs::accept_in(
+                &mut transaction,
+                &run_scope,
+                super::super::definitions_pg::start_of(&definition, &request),
+                Some(&principal()),
+            )
+            .await
+            .unwrap();
+        }
+        if step >= 3 {
+            sqlx::query(
+                "UPDATE public.scarlett_api_run_definitions
+                 SET started_at = now(), native_run_id = $3
+                 WHERE org = $1 AND project_id = $2 AND run_id = $4",
+            )
+            .bind(project.org())
+            .bind(project.project())
+            .bind(super::super::ulid_to_uuid(run_id.0))
+            .bind(run_id.to_string())
+            .execute(&mut *transaction)
+            .await
+            .unwrap();
+        }
+        transaction.rollback().await.unwrap();
+        assert!(
+            matches!(
+                get(&pool, &project, run_id).await,
+                Err(DefinitionError::NotFound(_))
+            ),
+            "step {step} left definition metadata behind"
+        );
+        assert!(
+            matches!(
+                super::super::get(&pool, &run_scope, super::super::ulid_to_uuid(run_id.0)).await,
+                Err(ApiRunError::NotFound)
+            ),
+            "step {step} left a native run behind"
+        );
+    }
+}
+
+#[tokio::test]
+async fn startup_reconciliation_finishes_or_removes_interrupted_rows() {
+    let pool = pool().await;
+    let org = format!("reconcile-{}", Uuid::new_v4());
+    let orphan_project = ProjectScope::new(org.as_str(), Uuid::new_v4());
+    let orphan_version = version(&pool, &orphan_project).await;
+    let orphan_id = Ulid(ulid::Ulid::new());
+    let orphan_request = intent(orphan_version.id);
+    let orphan = prepare(
+        orphan_id,
+        &orphan_request,
+        &orphan_version,
+        "Orphan title".to_owned(),
+    )
+    .unwrap();
+    let orphan_digest = super::super::definitions_pg::digest_of(&orphan, &orphan_request);
+    store_definition(
+        &mut pool.acquire().await.unwrap(),
+        &orphan_project,
+        &orphan,
+        &principal(),
+        &orphan_digest,
+    )
+    .await
+    .unwrap();
+
+    let half_project = ProjectScope::new(org.as_str(), Uuid::new_v4());
+    let half_version = version(&pool, &half_project).await;
+    let half_id = Ulid(ulid::Ulid::new());
+    let half_request = intent(half_version.id);
+    let half = prepare(
+        half_id,
+        &half_request,
+        &half_version,
+        "Half title".to_owned(),
+    )
+    .unwrap();
+    let half_digest = super::super::definitions_pg::digest_of(&half, &half_request);
+    let half_scope = Scope::new(org.as_str(), half_project.project().to_string()).unwrap();
+    let mut transaction = pool.begin().await.unwrap();
+    store_definition(
+        &mut transaction,
+        &half_project,
+        &half,
+        &principal(),
+        &half_digest,
+    )
+    .await
+    .unwrap();
+    crate::api_runs::accept_in(
+        &mut transaction,
+        &half_scope,
+        super::super::definitions_pg::start_of(&half, &half_request),
+        Some(&principal()),
+    )
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+    assert!(matches!(
+        get(&pool, &half_project, half_id).await,
+        Err(DefinitionError::NotFound(_))
+    ));
+
+    let resolved = super::super::definitions_pg::reconcile_scoped(&pool, Some(org.as_str()))
+        .await
+        .unwrap();
+    assert_eq!(resolved, 2);
+    assert!(matches!(
+        get(&pool, &orphan_project, orphan_id).await,
+        Err(DefinitionError::NotFound(_))
+    ));
+    assert!(matches!(
+        super::super::get(
+            &pool,
+            &Scope::new(org.as_str(), orphan_project.project().to_string()).unwrap(),
+            super::super::ulid_to_uuid(orphan_id.0)
+        )
+        .await,
+        Err(ApiRunError::NotFound)
+    ));
+    let repaired = get(&pool, &half_project, half_id).await.unwrap();
+    assert_eq!(repaired.run_id, half_id);
+    assert_eq!(
+        super::super::definitions_pg::reconcile_scoped(&pool, Some(org.as_str()))
+            .await
+            .unwrap(),
+        0
     );
 }
