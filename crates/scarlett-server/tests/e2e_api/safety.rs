@@ -8,7 +8,7 @@ const PROVIDER: &str = "scripted";
 const WAIT: Duration = Duration::from_secs(60);
 
 fn manifest() -> Value {
-    json!({"version":1,"cwd":"/work","target":{"path":"e2e.fabro"},"workflows":{"e2e.fabro":{"source":"digraph e2e { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }","files":{}}}})
+    json!({"version":1,"cwd":"/work","target":{"path":"e2e.yaml"},"workflows":{"e2e.yaml":{"source":"version: scarlett/v1\nname: e2e\nwhen:\n  manual: {}\nsteps:\n  - id: wait\n    run: sleep 120\n","files":{}}}})
 }
 
 async fn status_of(stack: &Stack, who: &Caller, run: &str) -> anyhow::Result<String> {

@@ -393,7 +393,7 @@ async fn run_blob_and_artifact_content_round_trip() -> anyhow::Result<()> {
         .post(
             &owner,
             "/api/v1/runs",
-            &json!({"version":1,"cwd":"/work","target":{"path":"e2e.fabro"},"workflows":{"e2e.fabro":{"source":"digraph e2e { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }","files":{}}}}),
+            &json!({"version":1,"cwd":"/work","target":{"path":"e2e.yaml"},"workflows":{"e2e.yaml":{"source":"version: scarlett/v1\nname: e2e\nwhen:\n  manual: {}\nsteps:\n  - id: wait\n    run: sleep 120\n","files":{}}}}),
         )
         .await?;
     anyhow::ensure!(

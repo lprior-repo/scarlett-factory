@@ -638,7 +638,7 @@ async fn browser_and_terminal_sockets_work_without_a_project_header_and_refuse_s
     let owner = Caller::token(&stack.token(&[a]).await?, a);
     let run = {
         let made = stack
-            .post(&owner, "/api/v1/runs", &json!({"version":1,"cwd":"/work","target":{"path":"e2e.fabro"},"workflows":{"e2e.fabro":{"source":"digraph e2e { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }","files":{}}}}))
+            .post(&owner, "/api/v1/runs", &json!({"version":1,"cwd":"/work","target":{"path":"e2e.yaml"},"workflows":{"e2e.yaml":{"source":"version: scarlett/v1\nname: e2e\nwhen:\n  manual: {}\nsteps:\n  - id: wait\n    run: sleep 120\n","files":{}}}}))
             .await?;
         made.json["id"].as_str().unwrap_or_default().to_owned()
     };

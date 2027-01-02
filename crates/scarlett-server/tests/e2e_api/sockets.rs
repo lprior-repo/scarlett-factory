@@ -81,7 +81,7 @@ async fn run_terminal_exchanges_frames_and_closes_when_access_is_revoked() -> an
         .post(
             &owner,
             "/api/v1/runs",
-            &json!({"version":1,"cwd":"/work","target":{"path":"e2e.fabro"},"workflows":{"e2e.fabro":{"source":"digraph e2e { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }","files":{}}}}),
+            &json!({"version":1,"cwd":"/work","target":{"path":"e2e.yaml"},"workflows":{"e2e.yaml":{"source":"version: scarlett/v1\nname: e2e\nwhen:\n  manual: {}\nsteps:\n  - id: wait\n    run: sleep 120\n","files":{}}}}),
         )
         .await?;
     let run = made.json["id"].as_str().unwrap_or_default().to_owned();

@@ -31,7 +31,7 @@ pub fn body(method: &str, normalized_path: &str) -> Option<Value> {
         ("PUT", "/api/v1/variables/*") => json!({"value":"v"}),
         ("POST", "/api/v1/secrets") => json!({"name":"SWEEP","value":"v","type":"token"}),
         ("POST", "/api/v1/runs") => {
-            json!({"version":1,"cwd":"/work","target":{"path":"e2e.fabro"},"workflows":{"e2e.fabro":{"source":"digraph e2e { start [shape=Mdiamond]; exit [shape=Msquare]; start -> exit }","files":{}}}})
+            json!({"version":1,"cwd":"/work","target":{"path":"e2e.yaml"},"workflows":{"e2e.yaml":{"source":"version: scarlett/v1\nname: e2e\nwhen:\n  manual: {}\nsteps:\n  - id: wait\n    run: sleep 120\n","files":{}}}})
         }
         _ => return None,
     })
