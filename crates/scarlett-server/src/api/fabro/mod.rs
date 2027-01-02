@@ -196,6 +196,7 @@ pub(crate) mod fb14_wire;
 pub(crate) mod fb15;
 pub(crate) mod fb16;
 pub(crate) mod fb17;
+pub(crate) mod insights;
 pub(crate) mod models;
 #[path = "runs.rs"]
 pub(crate) mod runs;

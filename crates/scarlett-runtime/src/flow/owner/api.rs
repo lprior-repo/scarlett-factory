@@ -129,8 +129,10 @@ fn encode(event: &Event) -> Result<String, sqlx::Error> {
 }
 
 pub async fn install(pool: &PgPool) -> Result<Vec<i16>, sqlx::Error> {
-    store::schema::install(pool).await?;
-    steps::model::install(pool).await?;
+    let mut tx = pool.begin().await?;
+    store::schema::install_in(&mut tx).await?;
+    super::receipt_schema::install_in(&mut tx).await?;
+    tx.commit().await?;
     let shards = store::shard::provision(pool, ENGINE_VERSION).await?;
     assert!(shards.len() <= 64);
     assert!(shards.iter().all(|shard| *shard >= 0));

@@ -143,6 +143,8 @@ CREATE TABLE IF NOT EXISTS flow.step (
     claim_no bigint NOT NULL DEFAULT 0 CHECK (claim_no >= 0),
     claimed_by text,
     claim_until timestamptz,
+    started_at timestamptz,
+    finished_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (run_id, execution, firing, attempt),
     CONSTRAINT step_run_shard_fk FOREIGN KEY (run_id, shard) REFERENCES flow.run (run_id, shard) ON DELETE CASCADE,

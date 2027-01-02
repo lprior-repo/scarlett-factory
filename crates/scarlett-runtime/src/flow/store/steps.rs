@@ -123,7 +123,7 @@ async fn update_claimed(
     let execution: i32 = row.try_get("execution")?;
     let firing: i64 = row.try_get("firing")?;
     let attempt: i32 = row.try_get("attempt")?;
-    let left = sqlx::query_scalar::<_, Option<i64>>("UPDATE flow.step SET state='running',claim_no=$5,claimed_by=$6,claim_until=clock_timestamp()+($7::bigint*interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='queued' AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp()) RETURNING (SELECT floor(extract(epoch FROM min(t.due_at) - clock_timestamp()) * 1000)::bigint FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace'))")
+    let left = sqlx::query_scalar::<_, Option<i64>>("UPDATE flow.step SET state='running',claim_no=$5,claimed_by=$6,started_at=clock_timestamp(),claim_until=clock_timestamp()+($7::bigint*interval '1 millisecond') WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='queued' AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp()) RETURNING (SELECT floor(extract(epoch FROM min(t.due_at) - clock_timestamp()) * 1000)::bigint FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace'))")
         .bind(run_id)
         .bind(execution)
         .bind(firing)
@@ -338,7 +338,7 @@ async fn update_complete(
     assert!(claim.claim_no >= 1);
     assert!(!claim.owner.is_empty());
     let row = sqlx::query(
-        "UPDATE flow.step SET state = 'done', claimed_by = NULL, claim_until = NULL
+        "UPDATE flow.step SET state = 'done', claimed_by = NULL, claim_until = NULL, finished_at = clock_timestamp()
          WHERE run_id = $1 AND execution = $2 AND firing = $3 AND attempt = $4
            AND state = 'running' AND claim_no = $5 AND claimed_by = $6
            AND signal IS NULL AND claim_until > clock_timestamp()
@@ -463,7 +463,7 @@ async fn update_signal_done(
 ) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
     assert!(claim.claim_no >= 1);
     assert!(!claim.owner.is_empty());
-    let row = sqlx::query("UPDATE flow.step SET state='done',claimed_by=NULL,claim_until=NULL WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='running' AND claim_no=$5 AND claimed_by=$6 AND claim_until > clock_timestamp() AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp()) RETURNING execution")
+    let row = sqlx::query("UPDATE flow.step SET state='done',claimed_by=NULL,claim_until=NULL,finished_at=clock_timestamp() WHERE run_id=$1 AND execution=$2 AND firing=$3 AND attempt=$4 AND state='running' AND claim_no=$5 AND claimed_by=$6 AND claim_until > clock_timestamp() AND NOT EXISTS (SELECT 1 FROM flow.timer t WHERE t.run_id=$1 AND t.execution=$2 AND t.firing=$3 AND t.attempt=$4 AND t.kind IN ('timeout','cancel_grace') AND t.due_at <= clock_timestamp()) RETURNING execution")
         .bind(claim.key.run_id)
         .bind(claim.key.execution)
         .bind(claim.key.firing)

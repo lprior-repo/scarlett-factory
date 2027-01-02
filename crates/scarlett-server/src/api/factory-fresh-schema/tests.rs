@@ -56,6 +56,41 @@ impl Lab {
     }
 }
 
+pub(super) async fn assert_step_attempt_times(
+    connection: &mut PgConnection,
+) -> Result<(), Box<dyn Error>> {
+    let columns: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT column_name, data_type, is_nullable FROM information_schema.columns \
+         WHERE table_schema = 'flow' AND table_name = 'step' \
+         AND column_name IN ('started_at', 'finished_at') ORDER BY column_name",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    assert_eq!(
+        columns,
+        [
+            (
+                "finished_at".to_owned(),
+                "timestamp with time zone".to_owned(),
+                "YES".to_owned()
+            ),
+            (
+                "started_at".to_owned(),
+                "timestamp with time zone".to_owned(),
+                "YES".to_owned()
+            ),
+        ]
+    );
+    let indexed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'flow' \
+         AND tablename = 'step' AND indexname = 'step_active_times')",
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    assert!(indexed);
+    Ok(())
+}
+
 async fn assert_agent_run_tools_column(
     connection: &mut PgConnection,
 ) -> Result<(), Box<dyn Error>> {
@@ -212,6 +247,7 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
     .await?;
     assert!(lineage_columns_are_nullable);
     assert_agent_run_tools_column(&mut connection).await?;
+    assert_step_attempt_times(&mut connection).await?;
     connection.close().await?;
     sqlx::query(&format!("DROP DATABASE {scratch}"))
         .execute(&mut admin)

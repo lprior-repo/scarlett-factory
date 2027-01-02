@@ -58,6 +58,8 @@ const RESOLVE_SQL: &str = "WITH predecessors AS (
              UPDATE flow.step s
              SET state = CASE WHEN s.signal IS NOT NULL OR s.repeat = 'never' OR s.claim_no >= 5
                               THEN 'done' ELSE 'queued' END,
+                 finished_at = CASE WHEN s.signal IS NOT NULL OR s.repeat = 'never' OR s.claim_no >= 5
+                              THEN clock_timestamp() ELSE NULL END,
                  local_lease = NULL, claimed_by = NULL, claim_until = NULL
              FROM candidates c
              WHERE s.run_id = c.run_id AND s.execution = c.execution

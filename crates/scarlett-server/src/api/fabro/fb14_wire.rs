@@ -437,38 +437,14 @@ fn tool_call_content(call: &Value) -> Value {
 }
 
 pub fn token_counts(usage: &Value) -> TokenCounts {
-    let prompt = usage.get("prompt_tokens_details").unwrap_or(&Value::Null);
-    let completion = usage
-        .get("completion_tokens_details")
-        .unwrap_or(&Value::Null);
-    let cache_read = prompt
-        .get("cached_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let cache_write = prompt
-        .get("cache_write_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let reasoning = completion
-        .get("reasoning_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    let counts = scarlett_runtime::providers::chat_usage::chat_token_counts(usage);
     TokenCounts {
-        input: usage
-            .get("prompt_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            .saturating_sub(cache_read)
-            .saturating_sub(cache_write),
-        output: usage
-            .get("completion_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            .saturating_sub(reasoning),
-        reasoning,
-        cache_read,
-        cache_write,
-        long_cache_write: 0,
+        input: counts.input.unwrap_or(0),
+        output: counts.output.unwrap_or(0),
+        reasoning: counts.reasoning.unwrap_or(0),
+        cache_read: counts.cache_read.unwrap_or(0),
+        cache_write: counts.cache_write.unwrap_or(0),
+        long_cache_write: counts.long_cache_write.unwrap_or(0),
     }
 }
 

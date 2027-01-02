@@ -1043,6 +1043,9 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_api_provider_routes::router(provider_registry))
         .merge(super::parity::mastra::ma21::routes().with_state(()))
         .merge(factory_web_source_control_routes::router())
+        .merge(super::fabro::insights::routes(
+            super::fabro::insights::InsightsState::postgres(projects.pool.clone()),
+        ).with_state(()))
         .merge(super::fabro::fb14_mount::router(projects.clone()))
         .merge(super::fabro::fb07::router(projects.pool.clone()))
         .merge(super::fabro::fb16::router(&projects).with_state(()))
