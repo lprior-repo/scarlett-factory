@@ -1,5 +1,5 @@
-fabro-api:DELETE /api/v1/variables/{name} | pending | variables | docs/public/api-reference/fabro-api.yaml:5816 | deleteVariable | - | -
-fabro-api:GET /api/v1/variables | pending | variables | docs/public/api-reference/fabro-api.yaml:5684 | listVariables | - | -
-fabro-api:GET /api/v1/variables/{name} | pending | variables | docs/public/api-reference/fabro-api.yaml:5742 | getVariable | - | -
-fabro-api:POST /api/v1/variables | pending | variables | docs/public/api-reference/fabro-api.yaml:5696 | createVariable | - | -
-fabro-api:PUT /api/v1/variables/{name} | pending | variables | docs/public/api-reference/fabro-api.yaml:5771 | updateVariable | - | -
+fabro-api:DELETE /api/v1/variables/{name} | pending | variables | docs/public/api-reference/fabro-api.yaml:5816 | FB13 deleteVariable | - | -
+fabro-api:GET /api/v1/variables | pending | variables | docs/public/api-reference/fabro-api.yaml:5684 | FB13 listVariables | - | -
+fabro-api:GET /api/v1/variables/{name} | pending | variables | docs/public/api-reference/fabro-api.yaml:5742 | FB13 getVariable | - | -
+fabro-api:POST /api/v1/variables | pending | variables | docs/public/api-reference/fabro-api.yaml:5696 | FB13 createVariable | - | -
+fabro-api:PUT /api/v1/variables/{name} | pending | variables | docs/public/api-reference/fabro-api.yaml:5771 | FB13 updateVariable | - | -

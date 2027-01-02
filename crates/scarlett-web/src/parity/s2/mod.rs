@@ -34,61 +34,71 @@ pub struct RouteMetadata {
     pub step: Option<usize>,
 }
 
+const WELCOME_ROUTE: RouteMetadata = RouteMetadata {
+    path: "/install/welcome",
+    screen: InstallScreen::Welcome,
+    test_id: "install-welcome",
+    step: None,
+};
+const SERVER_ROUTE: RouteMetadata = RouteMetadata {
+    path: "/install/server",
+    screen: InstallScreen::Server,
+    test_id: "install-server",
+    step: Some(1),
+};
+const OBJECT_STORE_ROUTE: RouteMetadata = RouteMetadata {
+    path: "/install/object-store",
+    screen: InstallScreen::ObjectStore,
+    test_id: "install-object-store",
+    step: Some(2),
+};
+const SANDBOX_ROUTE: RouteMetadata = RouteMetadata {
+    path: "/install/sandbox",
+    screen: InstallScreen::Sandbox,
+    test_id: "install-sandbox",
+    step: Some(3),
+};
+const LLM_ROUTE: RouteMetadata = RouteMetadata {
+    path: "/install/llm",
+    screen: InstallScreen::Llm,
+    test_id: "install-llm",
+    step: Some(4),
+};
+const GITHUB_ROUTE: RouteMetadata = RouteMetadata {
+    path: "/install/github",
+    screen: InstallScreen::Github,
+    test_id: "install-github",
+    step: Some(5),
+};
+const GITHUB_DONE_ROUTE: RouteMetadata = RouteMetadata {
+    path: "/install/github/done",
+    screen: InstallScreen::GithubDone,
+    test_id: "install-github-done",
+    step: Some(5),
+};
+const REVIEW_ROUTE: RouteMetadata = RouteMetadata {
+    path: "/install/review",
+    screen: InstallScreen::Review,
+    test_id: "install-review",
+    step: Some(6),
+};
+const FINISHING_ROUTE: RouteMetadata = RouteMetadata {
+    path: "/install/finishing",
+    screen: InstallScreen::Finishing,
+    test_id: "install-finishing",
+    step: None,
+};
+
 pub const ROUTES: [RouteMetadata; 9] = [
-    RouteMetadata {
-        path: "/install/welcome",
-        screen: InstallScreen::Welcome,
-        test_id: "install-welcome",
-        step: None,
-    },
-    RouteMetadata {
-        path: "/install/server",
-        screen: InstallScreen::Server,
-        test_id: "install-server",
-        step: Some(1),
-    },
-    RouteMetadata {
-        path: "/install/object-store",
-        screen: InstallScreen::ObjectStore,
-        test_id: "install-object-store",
-        step: Some(2),
-    },
-    RouteMetadata {
-        path: "/install/sandbox",
-        screen: InstallScreen::Sandbox,
-        test_id: "install-sandbox",
-        step: Some(3),
-    },
-    RouteMetadata {
-        path: "/install/llm",
-        screen: InstallScreen::Llm,
-        test_id: "install-llm",
-        step: Some(4),
-    },
-    RouteMetadata {
-        path: "/install/github",
-        screen: InstallScreen::Github,
-        test_id: "install-github",
-        step: Some(5),
-    },
-    RouteMetadata {
-        path: "/install/github/done",
-        screen: InstallScreen::GithubDone,
-        test_id: "install-github-done",
-        step: Some(5),
-    },
-    RouteMetadata {
-        path: "/install/review",
-        screen: InstallScreen::Review,
-        test_id: "install-review",
-        step: Some(6),
-    },
-    RouteMetadata {
-        path: "/install/finishing",
-        screen: InstallScreen::Finishing,
-        test_id: "install-finishing",
-        step: None,
-    },
+    WELCOME_ROUTE,
+    SERVER_ROUTE,
+    OBJECT_STORE_ROUTE,
+    SANDBOX_ROUTE,
+    LLM_ROUTE,
+    GITHUB_ROUTE,
+    GITHUB_DONE_ROUTE,
+    REVIEW_ROUTE,
+    FINISHING_ROUTE,
 ];
 
 pub const TOKEN_GATE: RouteMetadata = RouteMetadata {
@@ -121,6 +131,20 @@ pub fn registration() -> Registration {
         token_gate: TOKEN_GATE,
         root_redirect: "/install/welcome",
         stylesheet: ui::INSTALL_CSS,
+    }
+}
+
+pub fn route_for_screen(screen: InstallScreen) -> RouteMetadata {
+    match screen {
+        InstallScreen::Welcome => WELCOME_ROUTE,
+        InstallScreen::Server => SERVER_ROUTE,
+        InstallScreen::ObjectStore => OBJECT_STORE_ROUTE,
+        InstallScreen::Sandbox => SANDBOX_ROUTE,
+        InstallScreen::Llm => LLM_ROUTE,
+        InstallScreen::Github => GITHUB_ROUTE,
+        InstallScreen::GithubDone => GITHUB_DONE_ROUTE,
+        InstallScreen::Review => REVIEW_ROUTE,
+        InstallScreen::Finishing => FINISHING_ROUTE,
     }
 }
 

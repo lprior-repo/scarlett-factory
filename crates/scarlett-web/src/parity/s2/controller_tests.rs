@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Wake, Waker};
 
 use super::client::{ClientError, ClientFuture, Health, InstallClient};
-use super::controller::{StepAction, StepKind, execute_step};
+use super::controller::{StepAction, StepKind, execute_step, local_redirect_path};
 use super::model::{
     Finish, GithubManifest, GithubManifestInput, GithubOwner, LlmProviderInput, ObjectStorePayload,
     SandboxPayload, Session,
@@ -180,6 +180,17 @@ impl InstallClient for FakeClient {
             })
         })
     }
+}
+
+#[test]
+fn restart_redirects_accept_only_single_slash_local_paths() {
+    assert_eq!(
+        local_redirect_path(" /install/welcome ").as_deref(),
+        Some("/install/welcome")
+    );
+    assert_eq!(local_redirect_path("https://example.com"), None);
+    assert_eq!(local_redirect_path("//example.com"), None);
+    assert_eq!(local_redirect_path("relative"), None);
 }
 
 #[test]

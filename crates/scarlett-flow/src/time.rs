@@ -133,11 +133,7 @@ impl LogicalDuration {
         if seconds < 0.0 {
             return Err(TimeError::Negative);
         }
-        assert!(seconds.is_finite());
-        assert!(seconds >= 0.0);
         let millis = seconds * 1_000.0;
-        assert!(millis >= 0.0);
-        assert!(millis.is_finite() || seconds >= 18_446_744_073_709_515.0);
         Self::from_millis_f64(millis)
     }
 
@@ -154,21 +150,9 @@ impl LogicalDuration {
         if millis >= 18_446_744_073_709_551_616.0 {
             return Err(TimeError::Overflow);
         }
-        assert!(millis.is_finite());
-        assert!(millis >= 0.0);
-        assert!(millis.fract() == 0.0);
-        assert!(millis < 18_446_744_073_709_551_616.0);
         match millis_f64_to_u64(millis) {
-            Some(value) => {
-                assert!(millis == 0.0 || value != 0);
-                Ok(Self(value))
-            }
-            None => {
-                assert!(millis.is_finite());
-                assert!(millis >= 0.0);
-                assert!(millis < 18_446_744_073_709_551_616.0);
-                Err(TimeError::Overflow)
-            }
+            Some(value) => Ok(Self(value)),
+            None => Err(TimeError::Overflow),
         }
     }
 
@@ -213,31 +197,23 @@ fn millis_f64_to_u64(millis: f64) -> Option<u64> {
     assert!(exponent <= 1_086);
     assert!(exponent.checked_sub(1_023).is_some());
     let fraction = bits & 0x000f_ffff_ffff_ffff;
-    assert!(fraction <= 0x000f_ffff_ffff_ffff);
     let implicit_bit = u64::checked_shl(1, 52)?;
-    assert!(implicit_bit == 4_503_599_627_370_496);
     let significand = implicit_bit.checked_add(fraction)?;
-    assert!(significand >= implicit_bit);
-    assert!(significand.checked_sub(implicit_bit) == Some(fraction));
-    let exponent_as_i64 = i64::try_from(exponent).ok()?;
-    assert!(exponent_as_i64 >= 1_023);
-    assert!(exponent_as_i64 <= 1_086);
+    let Ok(exponent_as_i64) = i64::try_from(exponent) else {
+        return None;
+    };
     let effective_shift = exponent_as_i64.checked_sub(1_075)?;
-    assert!(effective_shift >= -52);
-    assert!(effective_shift <= 11);
     if effective_shift >= 0 {
-        let shift = u32::try_from(effective_shift).ok()?;
-        assert!(shift <= 11);
-        assert!(significand.checked_shl(shift).is_some());
+        let Ok(shift) = u32::try_from(effective_shift) else {
+            return None;
+        };
         let value = significand.checked_shl(shift)?;
-        assert!(value >= significand);
         Some(value)
     } else {
-        let shift = u32::try_from(effective_shift.checked_neg()?).ok()?;
-        assert!(shift >= 1);
-        assert!(shift <= 52);
+        let Ok(shift) = u32::try_from(effective_shift.checked_neg()?) else {
+            return None;
+        };
         let value = significand.checked_shr(shift)?;
-        assert!(value <= significand);
         Some(value)
     }
 }
@@ -353,27 +329,10 @@ impl DeterministicTimeSource {
     pub const fn advance(&mut self, delay: LogicalDuration) -> Result<LogicalTime, TimeError> {
         match self.now.checked_add(delay) {
             Ok(now) => {
-                assert!(now.as_millis() >= self.now.as_millis());
-                assert!(matches!(
-                    now.as_millis().checked_sub(self.now.as_millis()),
-                    Some(v) if v == delay.as_millis()
-                ));
                 self.now = now;
-                assert!(self.now.as_millis() == now.as_millis());
-                assert!(self.now.as_millis() >= LogicalTime::EPOCH.as_millis());
                 Ok(now)
             }
-            Err(error) => {
-                assert!(
-                    self.now
-                        .as_millis()
-                        .checked_add(delay.as_millis())
-                        .is_none()
-                );
-                assert!(delay.as_millis() != 0);
-                assert!(matches!(error, TimeError::Overflow));
-                Err(error)
-            }
+            Err(error) => Err(error),
         }
     }
 }

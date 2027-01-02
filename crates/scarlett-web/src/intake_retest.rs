@@ -4,8 +4,9 @@ use dioxus::prelude::*;
 
 use super::{IntakeRoute, RouteList, in_order};
 use crate::{
-    ErrorNotice, FactoryShellData,
     intake_test::{DraftBoard, DraftEvents, DraftRule, DraftTarget, compare_rules},
+    shell::ErrorNotice,
+    shell::FactoryShellData,
 };
 
 #[derive(Clone, PartialEq)]

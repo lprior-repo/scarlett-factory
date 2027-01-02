@@ -167,7 +167,7 @@ pub struct GithubSummary {
     pub allowed_username: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum GithubOwner {
     Personal,
@@ -476,7 +476,7 @@ impl GithubForm {
         let mut form = current.clone();
         let Some(github) = &session.github else {
             if form.app_name.is_empty() {
-                form.app_name = "Scarlett".into();
+                form.app_name = "Fabro".into();
             }
             return form;
         };
@@ -499,7 +499,7 @@ impl GithubForm {
                 .as_ref()
                 .filter(|name| !name.trim().is_empty())
                 .cloned()
-                .unwrap_or_else(|| "Scarlett".into());
+                .unwrap_or_else(|| "Fabro".into());
         }
         if form.allowed_username.is_empty() {
             form.allowed_username = github.allowed_username.clone().unwrap_or_default();
@@ -541,7 +541,10 @@ impl GithubForm {
     }
 
     pub fn manifest_input(&self) -> Option<GithubManifestInput> {
-        (self.strategy == GithubStrategyForm::App).then(|| GithubManifestInput {
+        if self.strategy != GithubStrategyForm::App || self.validation_error().is_some() {
+            return None;
+        }
+        Some(GithubManifestInput {
             owner: match &self.owner {
                 GithubOwner::Personal => GithubOwner::Personal,
                 GithubOwner::Org { slug } => GithubOwner::Org {
@@ -554,7 +557,7 @@ impl GithubForm {
     }
 }
 
-#[derive(Clone, Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct GithubManifestInput {
     pub owner: GithubOwner,
     pub app_name: String,
@@ -738,7 +741,9 @@ pub fn consume_query_parameters(url: &str, names: &[&str]) -> (Vec<Option<String
     for pair in query.split('&') {
         let (key, raw) = pair.split_once('=').unwrap_or((pair, ""));
         if let Some(index) = names.iter().position(|name| *name == key) {
-            values[index] = Some(percent_decode(raw));
+            if let Some(value) = values.get_mut(index) {
+                *value = Some(percent_decode(raw));
+            }
         } else if !pair.is_empty() {
             retained.push(pair);
         }
@@ -779,7 +784,7 @@ fn percent_decode(value: &str) -> String {
 }
 
 pub fn should_redirect_after_health_poll(status: u16, mode: Option<&str>) -> bool {
-    (200..300).contains(&status) && mode != Some("install")
+    (200..300).contains(&status) && matches!(mode, Some(mode) if mode != "install")
 }
 
 pub fn object_store_summary_rows(session: Option<&Session>) -> Vec<(String, String, bool)> {
@@ -1040,6 +1045,15 @@ mod tests {
     }
 
     #[test]
+    fn invalid_github_app_has_no_manifest() {
+        let mut form = GithubForm::default();
+        form.strategy = GithubStrategyForm::App;
+        form.app_name.clear();
+        form.allowed_username = "octocat".into();
+        assert!(form.manifest_input().is_none());
+    }
+
+    #[test]
     fn github_validation_and_manifest_match_both_strategies() {
         let mut form = GithubForm::default();
         assert_eq!(
@@ -1195,7 +1209,8 @@ mod tests {
     fn health_poll_requires_success_and_a_mode_other_than_install() {
         assert!(!should_redirect_after_health_poll(200, Some("install")));
         assert!(should_redirect_after_health_poll(200, Some("normal")));
-        assert!(should_redirect_after_health_poll(204, None));
+        assert!(!should_redirect_after_health_poll(200, None));
+        assert!(!should_redirect_after_health_poll(204, None));
         assert!(!should_redirect_after_health_poll(503, Some("normal")));
     }
 

@@ -217,7 +217,10 @@ fn github_screen_renders_token_and_app_owner_controls() {
     assert!(app.contains("id=\"github_org_slug\""), "{app}");
     assert!(app.contains("placeholder=\"acme\""), "{app}");
     assert!(app.contains("name=\"github_allowed_username\""), "{app}");
-    assert!(app.contains("GitHub callback URL"), "{app}");
+    assert!(
+        app.contains("After creating the app, GitHub will redirect back to"),
+        "{app}"
+    );
 }
 
 fn app_session(strategy: GithubStrategy) -> Session {

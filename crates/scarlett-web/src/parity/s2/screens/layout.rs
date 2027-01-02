@@ -35,16 +35,18 @@ pub fn Stepper(screen: InstallScreen, session: Option<super::super::model::Sessi
     rsx! {
         nav { class: "install-stepper", aria_label: "Install progress",
             div { class: "install-stepper-mobile",
-                "Step {current + 1} of 6 · {STEPS[current].0}"
+                if let Some((label, _, _)) = STEPS.get(current) {
+                    "Step {current + 1} of 6 · {label}"
+                }
             }
             ol { class: "install-stepper-desktop",
                 for (index, (label, _, path)) in STEPS.iter().enumerate() {
                     li { key: "{path}",
-                        if index <= current || completed.iter().any(|step| step.as_str() == step_name(index)) {
+                        if index <= current || completed.iter().any(|step| Some(step.as_str()) == step_name(index)) {
                             Link {
                                 to: *path,
                                 aria_current: if index == current { "step" } else { "false" },
-                                if completed.iter().any(|step| step.as_str() == step_name(index)) { "✓ " }
+                                if completed.iter().any(|step| Some(step.as_str()) == step_name(index)) { "✓ " }
                                 "{label}"
                             }
                         } else {
@@ -62,7 +64,7 @@ pub fn Stepper(screen: InstallScreen, session: Option<super::super::model::Sessi
     }
 }
 
-fn step_name(index: usize) -> &'static str {
+fn step_name(index: usize) -> Option<&'static str> {
     [
         "server",
         "object_store",
@@ -70,7 +72,9 @@ fn step_name(index: usize) -> &'static str {
         "llm",
         "github",
         "review",
-    ][index]
+    ]
+    .get(index)
+    .copied()
 }
 
 #[component]
@@ -163,9 +167,5 @@ pub fn SessionLoading(test_id: String) -> Element {
 }
 
 pub fn metadata(screen: InstallScreen) -> RouteMetadata {
-    super::super::ROUTES
-        .iter()
-        .copied()
-        .find(|route| route.screen == screen)
-        .expect("all screens have route metadata")
+    super::super::route_for_screen(screen)
 }

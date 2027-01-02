@@ -110,10 +110,12 @@ pub fn GithubScreen(state: Signal<State>, on_submit: EventHandler<()>) -> Elemen
                         oninput: move |event| state.write().github.allowed_username = event.value()
                     }
                 }
-                p { class: "install-note",
-                    "After GitHub approves the app, configure its GitHub callback URL as "
-                    code { "{super::super::model::github_callback_url(&snapshot.canonical_url)}" }
-                    "."
+                if !snapshot.canonical_url.is_empty() {
+                    p { class: "install-note",
+                        "After creating the app, GitHub will redirect back to "
+                        code { "{snapshot.canonical_url}" }
+                        "."
+                    }
                 }
             }
         }

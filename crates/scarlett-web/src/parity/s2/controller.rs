@@ -9,6 +9,14 @@ use super::client::{ClientError, InstallClient};
 use super::model::{GithubManifest, LlmProviderInput, State, should_redirect_after_health_poll};
 use super::{InstallScreen, next_path};
 
+struct PollingGuard(Rc<Cell<bool>>);
+
+impl Drop for PollingGuard {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 pub trait InstallNav {
     fn push(&self, path: &'static str);
     fn replace(&self, path: &'static str);
@@ -162,12 +170,15 @@ impl InstallController {
                                 StepKind::GithubToken(state.github.token.trim().into()),
                                 "Failed to start GitHub setup.",
                             ),
-                            super::model::GithubStrategyForm::App => StepAction::new(
-                                StepKind::GithubApp(
-                                    state.github.manifest_input().expect("validated app form"),
-                                ),
-                                "Failed to start GitHub setup.",
-                            ),
+                            super::model::GithubStrategyForm::App => {
+                                let Some(input) = state.github.manifest_input() else {
+                                    return;
+                                };
+                                StepAction::new(
+                                    StepKind::GithubApp(input),
+                                    "Failed to start GitHub setup.",
+                                )
+                            }
                         })
                     },
                     Err,
@@ -282,6 +293,7 @@ impl InstallController {
         let mut controller = self.clone();
         let polling = self.polling.clone();
         spawn(async move {
+            let _guard = PollingGuard(polling);
             let poll = {
                 let mut controller = controller.clone();
                 async move {
@@ -295,9 +307,10 @@ impl InstallController {
                                     controller.state.read().finish.as_ref().and_then(|finish| {
                                         local_redirect_path(&finish.restart_url)
                                     });
-                                match path {
-                                    Some(path) => redirect_to(&path),
-                                    None => controller.state.write().timed_out = true,
+                                if let Some(path) = path {
+                                    redirect_to(&path);
+                                } else {
+                                    controller.state.write().timed_out = true;
                                 }
                                 return;
                             }
@@ -311,7 +324,6 @@ impl InstallController {
             if let Either::Right(((), _)) = select(poll, deadline).await {
                 controller.state.write().timed_out = true;
             }
-            drop(polling);
         });
     }
 }
@@ -356,6 +368,11 @@ pub struct StepOutcome {
     pub refresh: bool,
     pub username: Option<String>,
     pub manifest: Option<GithubManifest>,
+}
+
+pub fn local_redirect_path(restart_url: &str) -> Option<String> {
+    let path = restart_url.trim();
+    (path.starts_with('/') && !path.starts_with("//")).then(|| path.to_string())
 }
 
 pub async fn execute_step(
@@ -412,11 +429,6 @@ pub async fn execute_step(
         }
     }
     Ok(outcome)
-}
-
-pub fn local_redirect_path(restart_url: &str) -> Option<String> {
-    let path = restart_url.trim();
-    (path.starts_with('/') && !path.starts_with("//")).then(|| path.to_string())
 }
 
 #[cfg(target_arch = "wasm32")]

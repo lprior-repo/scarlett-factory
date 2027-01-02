@@ -77,7 +77,7 @@ pub fn InstallScreenView(screen: InstallScreen) -> Element {
         };
     }
     let Some(session) = snapshot.session.clone() else {
-        return rsx! { SessionLoading { test_id: metadata(screen).test_id } };
+        return rsx! { SessionLoading { test_id: metadata(screen).test_id.into() } };
     };
     if snapshot.finish.is_some() && screen != InstallScreen::Finishing {
         return rsx! { Redirect { to: "/install/finishing" } };
