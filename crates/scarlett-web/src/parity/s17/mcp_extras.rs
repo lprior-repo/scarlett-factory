@@ -1,3 +1,5 @@
+mod stream;
+
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
@@ -6,12 +8,11 @@ use super::common::{
     ConfirmAction, JsonView, Loading, ResourceError, ScreenContext, parse_object, schema,
 };
 use super::mcp_model::{
-    EventFeed, MAX_PENDING_SSE_BYTES, apply_stream_frame, event_deliveries, next_cursor, sse_data,
-    take_sse_frame, task_input_requests, task_rows, task_terminal,
+    EventFeed, event_deliveries, next_cursor, task_input_requests, task_rows, task_terminal,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
-enum FeedState {
+pub(super) enum FeedState {
     #[default]
     Idle,
     Ready(EventFeed),
@@ -173,8 +174,6 @@ fn McpEventDrawer(
                 let prior = match feed() { FeedState::Ready(feed) => feed, _ => EventFeed::default() };
                 generation += 1;
                 let current = generation();
-                let controller = web_sys::AbortController::new().ok();
-                stream_abort.set(controller.clone());
                 let mut initial = prior;
                 initial.connecting = true;
                 initial.listening = false;
@@ -182,21 +181,20 @@ fn McpEventDrawer(
                 initial.error = None;
                 feed.set(FeedState::Ready(initial.clone()));
                 spawn(async move {
-                    let body = StudioClient::event_request_body(arguments, initial.cursor.clone().as_deref());
-                    let next = std::rc::Rc::new(std::cell::RefCell::new(initial));
-                    let stream_feed = next.clone();
-                    let result = stream_event(&client, &server, &name, body, controller.as_ref(), move |frame| {
-                        if generation() != current { return; }
-                        let mut next = stream_feed.borrow_mut();
-                        if let Some(message) = apply_stream_frame(&mut next, frame) { warning.set(Some(message)); }
-                        feed.set(FeedState::Ready((*next).clone()));
-                    }).await;
-                    if generation() != current { return; }
-                    stream_abort.set(None);
-                    let mut next = next.borrow_mut();
-                    apply_stream_frame(&mut next, &json!({"type": "terminated"}));
-                    if let Err(error) = result { next.error = Some(error); }
-                    feed.set(FeedState::Ready((*next).clone()));
+                    stream::EventStreamSession {
+                        client,
+                        server,
+                        name,
+                        arguments,
+                        feed: std::rc::Rc::new(std::cell::RefCell::new(initial)),
+                        output: feed,
+                        warning,
+                        generation,
+                        current,
+                        abort: stream_abort,
+                    }
+                    .run()
+                    .await;
                 });
             }, if connecting { "Connecting…" } else { "Start" } }
             button { r#type: "button", disabled: !busy, onclick: move |_| {
@@ -278,7 +276,7 @@ fn McpEventDrawer(
     } }
 }
 
-fn event_error(error: ClientError) -> String {
+pub(super) fn event_error(error: ClientError) -> String {
     match error.status {
         Some(401) => "Session Expired. Please log in again before reading events.".to_owned(),
         Some(403) => {
@@ -286,119 +284,6 @@ fn event_error(error: ClientError) -> String {
         }
         _ => error.to_string(),
     }
-}
-
-async fn stream_event(
-    client: &StudioClient,
-    server_id: &str,
-    name: &str,
-    body: Value,
-    controller: Option<&web_sys::AbortController>,
-    mut on_frame: impl FnMut(&Value),
-) -> Result<(), String> {
-    let project = client
-        .required_project_id()
-        .map_err(|error| error.to_string())?;
-    let signal = controller.map(web_sys::AbortController::signal);
-    let response = gloo_net::http::Request::post(&client.event_stream_url(server_id, name))
-        .header("accept", "text/event-stream")
-        .header("X-Scarlett-Project", project)
-        .abort_signal(signal.as_ref())
-        .json(&body)
-        .map_err(|error| error.to_string())?
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if !response.ok() {
-        let status = response.status();
-        let body = response.text().await.map_err(|error| error.to_string())?;
-        return match super::api::decode_body(status, &body) {
-            Ok(_) => Err(format!("Event stream failed with status {status}")),
-            Err(error) => Err(event_error(error)),
-        };
-    }
-    let body = response
-        .body()
-        .ok_or_else(|| "Response body is null".to_owned())?;
-    let reader = web_sys::ReadableStreamDefaultReader::new(&body)
-        .map_err(|_| "Could not read event stream".to_owned())?;
-    let result = read_event_stream(&reader, &mut on_frame).await;
-    let _ = reader.cancel();
-    reader.release_lock();
-    result
-}
-
-async fn read_event_stream(
-    reader: &web_sys::ReadableStreamDefaultReader,
-    on_frame: &mut impl FnMut(&Value),
-) -> Result<(), String> {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen_futures::JsFuture;
-    let decoder =
-        web_sys::TextDecoder::new().map_err(|_| "Could not create stream decoder".to_owned())?;
-    let options = web_sys::TextDecodeOptions::new();
-    options.set_stream(true);
-    let mut pending = String::new();
-    loop {
-        let result = JsFuture::from(reader.read())
-            .await
-            .map_err(|_| "Event stream interrupted".to_owned())?;
-        let done = js_sys::Reflect::get(&result, &"done".into())
-            .ok()
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        if done {
-            break;
-        }
-        let bytes = js_sys::Reflect::get(&result, &"value".into())
-            .map_err(|_| "Invalid stream chunk".to_owned())?
-            .dyn_into::<js_sys::Uint8Array>()
-            .map_err(|_| "Invalid stream chunk".to_owned())?;
-        pending.push_str(
-            &decoder
-                .decode_with_js_u8_array_and_options(&bytes, &options)
-                .map_err(|_| "Invalid event stream encoding".to_owned())?,
-        );
-        while let Some(frame) = take_sse_frame(&mut pending) {
-            if accept_event_frame(&frame, on_frame)? {
-                return Ok(());
-            }
-        }
-        if pending.len() > MAX_PENDING_SSE_BYTES {
-            return Err("Event stream exceeded the pending frame size limit".to_owned());
-        }
-    }
-    pending.push_str(
-        &decoder
-            .decode()
-            .map_err(|_| "Invalid event stream encoding".to_owned())?,
-    );
-    while let Some(frame) = take_sse_frame(&mut pending) {
-        if accept_event_frame(&frame, on_frame)? {
-            return Ok(());
-        }
-    }
-    if !pending.trim().is_empty() {
-        accept_event_frame(&pending, on_frame)?;
-    }
-    Ok(())
-}
-
-fn accept_event_frame(frame: &str, on_frame: &mut impl FnMut(&Value)) -> Result<bool, String> {
-    let Some(data) = sse_data(frame) else {
-        return if frame.len() > MAX_PENDING_SSE_BYTES {
-            Err("Event stream contained an oversized frame".to_owned())
-        } else {
-            Ok(false)
-        };
-    };
-    if data == "[DONE]" {
-        return Ok(true);
-    }
-    let value =
-        serde_json::from_str(&data).map_err(|error| format!("Invalid event frame: {error}"))?;
-    on_frame(&value);
-    Ok(false)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -850,21 +735,6 @@ fn request_error(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn done_ends_the_frame_without_emitting_it() {
-        let mut received = Vec::new();
-        assert!(
-            accept_event_frame("data: [DONE]", &mut |frame| received.push(frame.clone())).unwrap()
-        );
-        assert!(received.is_empty());
-        assert!(
-            !accept_event_frame("data: {\"type\":\"heartbeat\"}", &mut |frame| received
-                .push(frame.clone()))
-            .unwrap()
-        );
-        assert_eq!(received.len(), 1);
-    }
 
     #[test]
     fn task_errors_distinguish_authentication_from_permission() {

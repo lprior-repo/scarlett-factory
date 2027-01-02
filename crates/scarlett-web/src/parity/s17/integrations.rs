@@ -252,7 +252,8 @@ fn ConnectionRows(
     let mut confirming = use_signal(|| None::<String>);
     let rows = items.iter().map(|item| {
         let id = connection_id(item).to_owned();
-        let connection_id = id.clone();
+        let confirm_id = id.clone();
+        let disconnect_id = id.clone();
         let owner = labels.iter().find(|(key, _)| *key == author_key(item)).map(|(_, label)| label.clone()).unwrap_or_else(|| author_label(item));
         let client = context.client.clone();
         let provider = provider.clone();
@@ -262,9 +263,9 @@ fn ConnectionRows(
             span { "{text(item, \"status\")}" }
             button { r#type: "button", disabled: disconnecting().is_some(), onclick: move |_| {
                 if disconnecting.peek().is_some() { return; }
-                confirming.set(Some(id.clone()));
+                confirming.set(Some(confirm_id.clone()));
             }, "Disconnect" }
-            if confirming().as_deref() == Some(id.as_str()) {
+            if confirming().as_deref() == Some(disconnect_id.as_str()) {
                 ConfirmAction {
                     title: "Disconnect connection?".to_owned(),
                     description: format!("Disconnect {}? Agents will no longer be able to use this connection.", display_name(item)),
@@ -273,7 +274,7 @@ fn ConnectionRows(
                     oncancel: move |_| confirming.set(None),
                     onconfirm: move |_| {
                         if disconnecting.peek().is_some() { return; }
-                        let client = client.clone(); let provider = provider.clone(); let connection_id = connection_id.clone(); let row = id.clone();
+                        let client = client.clone(); let provider = provider.clone(); let connection_id = disconnect_id.clone(); let row = disconnect_id.clone();
                         disconnect_generation += 1;
                         let generation = disconnect_generation();
                         disconnecting.set(Some(row)); disconnect_error.set(None);
