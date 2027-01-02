@@ -57,5 +57,8 @@ CREATE TABLE IF NOT EXISTS public.scarlett_run_record_blobs (
     hash text NOT NULL CHECK (hash ~ '^[0-9a-f]{64}$'),
     data bytea NOT NULL,
     created_at_ms bigint NOT NULL,
-    PRIMARY KEY (org, project_id, run_id, hash)
+    PRIMARY KEY (org, project_id, run_id, hash),
+    CONSTRAINT scarlett_run_record_blobs_lease_fk
+        FOREIGN KEY (org, project_id, run_id)
+        REFERENCES public.scarlett_run_record_leases (org, project_id, run_id) ON DELETE CASCADE
 );

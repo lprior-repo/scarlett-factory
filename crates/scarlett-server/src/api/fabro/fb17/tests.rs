@@ -23,7 +23,7 @@ fn record(seq: u64, value: Value) -> LogRecord {
 }
 
 async fn base_run(pool: &PgPool, scope: &ProjectScope, run_id: Uuid) -> Result<(), Box<dyn Error>> {
-    let digest = vec![7_u8; 32];
+    let digest = digest_hex(run_id.as_bytes()).into_bytes();
     sqlx::query("INSERT INTO flow.graph (digest, source, body) VALUES ($1, $2, $3)")
         .bind(&digest)
         .bind("finish: done\nnodes:\n  done:\n    step: noop\n")
@@ -49,7 +49,7 @@ async fn base_run(pool: &PgPool, scope: &ProjectScope, run_id: Uuid) -> Result<(
     .bind(scope.org_id())
     .bind(scope.project_id().to_string())
     .bind(run_id)
-    .bind(vec![8_u8; 32])
+    .bind(digest_hex(run_id.as_bytes()).into_bytes())
     .execute(pool)
     .await?;
     Ok(())
@@ -244,7 +244,9 @@ async fn store_enforces_leases_atomic_appends_blobs_and_project_scope() -> Resul
         assert_eq!(store.read_blob(&scope, run_id, &hash).await?, bytes);
         let other_run = Uuid::new_v4();
         base_run(&lab.pool, &scope, other_run).await?;
-        store.open(&scope, other_run, OpenAccess::Read, 0).await?;
+        store
+            .open(&scope, other_run, OpenAccess::Create("other"), 0)
+            .await?;
         assert!(matches!(
             store.read_blob(&scope, other_run, &hash).await,
             Err(StoreError::BlobNotFound)
