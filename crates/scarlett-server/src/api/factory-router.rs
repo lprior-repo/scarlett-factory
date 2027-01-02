@@ -1019,7 +1019,7 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_web_project_routes::router(boards))
         .merge(api_score_routes::router())
         .merge(api_agent_controller_routes::router())
-        .merge(api_memory_routes::router())
+        .merge(api_memory_routes::router(&projects.pool))
         .merge(factory_web_session_intake_routes::router())
         .merge(factory_vector_routes::router())
         .merge(factory_api_agent_builder_routes::router())

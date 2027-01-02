@@ -204,6 +204,16 @@ async fn initialize(
         sqlx::raw_sql(migration).execute(&mut *transaction).await?;
     }
     sqlx::raw_sql(include_str!(
+        "../../../../migrations/0200-memory-branches.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0201-memory-branch-columns.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
         "../../../../migrations/0140-fabro-pull-requests.sql"
     ))
     .execute(&mut *transaction)
@@ -551,7 +561,7 @@ mod stored_values;
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;
 
-pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 273;
+pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 275;
 
 #[cfg(test)]
 #[path = "factory-fresh-schema/tests.rs"]

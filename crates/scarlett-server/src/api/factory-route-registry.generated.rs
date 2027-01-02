@@ -17,6 +17,10 @@ const ROUTES: &[Route] = &[
     },
     Route {
         method: "DELETE",
+        path: "/api/agent-controller/:controllerId/sessions/:sessionId/permissions/grants/categories/:category",
+    },
+    Route {
+        method: "DELETE",
         path: "/api/agent-controller/:controllerId/sessions/:sessionId/threads/:threadId",
     },
     Route {

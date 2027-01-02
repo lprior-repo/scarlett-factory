@@ -130,7 +130,7 @@ pub(in crate::units) async fn handle(
     };
     let thread_id = thread_id.to_owned();
     let committed = prepared
-        .commit_with(target_guard, move |outcome| {
+        .commit_with(&storage.pool, target_guard, move |outcome| {
             if let BindOutcome::Switched {
                 previous,
                 events: Some(events),
