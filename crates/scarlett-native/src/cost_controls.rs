@@ -17,6 +17,7 @@ pub struct Budget {
     pub period: String,
     pub limit: String,
     pub spent: Option<String>,
+    pub reserved: Option<String>,
     pub remaining: Option<String>,
     pub state: String,
     pub updated_at: String,
@@ -78,6 +79,8 @@ struct BudgetDto {
     period: String,
     limit: String,
     spent: Option<String>,
+    #[serde(default)]
+    reserved: Option<String>,
     remaining: Option<String>,
     state: String,
     updated_at: String,
@@ -148,6 +151,7 @@ pub fn decode_cost_budgets(bytes: &[u8]) -> Result<CostBudgets, String> {
             period: budget.period,
             limit: budget.limit,
             spent: budget.spent,
+            reserved: budget.reserved,
             remaining: budget.remaining,
             state: budget.state,
             updated_at: budget.updated_at,
@@ -221,7 +225,11 @@ mod tests {
         let report = decode_cost_budgets(br#"{"projectId":"p1","revision":2,"budgets":[{"budgetId":"b1","goalId":null,"tier":"cheap","unit":"microUsd","period":"daily","limit":"1000","spent":null,"remaining":null,"state":"active","updatedAt":"2027-01-01T00:00:00Z"}],"asOf":"2027-01-01T00:00:00Z"}"#).unwrap();
         assert_eq!(report.budgets[0].spent, None);
         assert_eq!(report.budgets[0].remaining, None);
+        assert_eq!(report.budgets[0].reserved, None);
         assert_eq!(report.budgets[0].limit, "1000");
+        let reserved = decode_cost_budgets(br#"{"projectId":"p1","revision":2,"budgets":[{"budgetId":"b1","goalId":null,"tier":"cheap","unit":"microUsd","period":"daily","limit":"1000","spent":"600","reserved":"200","remaining":"400","state":"active","updatedAt":"2027-01-01T00:00:00Z"}],"asOf":"2027-01-01T00:00:00Z"}"#).unwrap();
+        assert_eq!(reserved.budgets[0].spent.as_deref(), Some("600"));
+        assert_eq!(reserved.budgets[0].reserved.as_deref(), Some("200"));
     }
 
     #[test]
