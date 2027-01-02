@@ -8,6 +8,7 @@ use crate::artifacts::access::{ArtifactAccessScope, AuthorizedAccess, TrustedCal
 use crate::artifacts::rejection::{
     RejectionCode, RejectionContext, TrustedTestPolicy, VerificationRejection,
 };
+use crate::flow::store::effect_receipt::Effect;
 use crate::pg::factory_attempt_archive::MovedParentBoundary;
 use crate::run_start::session::RunBinding;
 use crate::sandbox::{AllowedRoots, FetchCancellation, Toolchain};
@@ -21,6 +22,7 @@ use tempfile::TempDir;
 
 pub mod candidate;
 pub mod exchange;
+pub(crate) mod lookup;
 pub mod patch_format;
 mod publication;
 mod source_overlay;
@@ -1299,7 +1301,7 @@ impl Checkout {
         }
     }
 
-    pub async fn publish<F, Fut>(
+    pub async fn publish<F, Fut, S, Sealed>(
         &self,
         tree: &str,
         branch: &str,
@@ -1309,10 +1311,13 @@ impl Checkout {
         authorized_repository: &str,
         authorization: Option<&ProtectedIntegrationAuthorization>,
         active: F,
+        seal: S,
     ) -> Result<String, publication::PublishError>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = bool>,
+        S: FnOnce(Effect) -> Sealed,
+        Sealed: Future<Output = bool>,
     {
         let mut active = active;
         let expected_tree = self
@@ -1521,6 +1526,17 @@ impl Checkout {
         let probe = git
             .command(remote)
             .map_err(publication::PublishError::GitStart)?;
+        let effect = Effect {
+            org_id: self.mapping.org_id.clone(),
+            project_id: self.mapping.factory_project_id.clone(),
+            repository_id: self.mapping.project_repository_id.clone(),
+            remote: remote_url.to_owned(),
+            target: target.clone(),
+            revision: commit.clone(),
+        };
+        if !seal(effect).await {
+            return Err(publication::PublishError::InactiveBinding);
+        }
         publication::push_verified(
             push,
             probe,
@@ -2247,6 +2263,9 @@ pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 #[path = "checkout/receipt_gate_tests.rs"]
 mod receipt_gate_tests;
+
+#[cfg(test)]
+mod effect_receipt_tests;
 
 #[cfg(test)]
 mod followed_branch_tests;

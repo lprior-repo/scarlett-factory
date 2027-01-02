@@ -1,3 +1,3 @@
-mastra-reference:https://mastra.ai/reference/code-sdk/acp-server | pending | code-sdk | parity/source/mastra-reference.md:89 | ACP server | - | -
-mastra-reference:https://mastra.ai/reference/code-sdk/mount-agent-controller | pending | code-sdk | parity/source/mastra-reference.md:90 | mountAgentControllerOnMastra() | - | -
-mastra-reference:https://mastra.ai/reference/code-sdk/mount-restricted-agent-controller | pending | code-sdk | parity/source/mastra-reference.md:91 | mountRestrictedAgentControllerOnMastra() | - | -
+mastra-reference:https://mastra.ai/reference/code-sdk/acp-server | pending | code-sdk | docs/src/content/en/reference/sidebars.js:184 | ACP server | - | -
+mastra-reference:https://mastra.ai/reference/code-sdk/mount-agent-controller | pending | code-sdk | docs/src/content/en/reference/sidebars.js:186 | mountAgentControllerOnMastra() | - | -
+mastra-reference:https://mastra.ai/reference/code-sdk/mount-restricted-agent-controller | pending | code-sdk | docs/src/content/en/reference/sidebars.js:191 | mountRestrictedAgentControllerOnMastra() | - | -

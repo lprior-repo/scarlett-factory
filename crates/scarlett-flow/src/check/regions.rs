@@ -46,7 +46,7 @@ fn inspect_node(
     if node.run_on_cancel {
         warnings.push(Issue::new("FanoutCleanup", Some(start)));
     }
-    let Some(until) = effective_until(graph, position, fanout.until, authored) else {
+    let Some(until) = effective_until(fanout.until, graph.finish, authored) else {
         return;
     };
     if until == start {
@@ -57,36 +57,14 @@ fn inspect_node(
         errors.push(Issue::new("InvalidRegion", Some(start)));
         return;
     }
-    inspect_region(graph, position, start, until, errors);
+    inspect_region(graph, position, start, until, authored, errors);
 }
 
-fn effective_until(
-    graph: &Graph,
-    position: usize,
-    declared: Option<NodeId>,
-    authored: bool,
-) -> Option<NodeId> {
+fn effective_until(declared: Option<NodeId>, finish: Option<NodeId>, authored: bool) -> Option<NodeId> {
     if declared.is_some() || !authored {
         return declared;
     }
-    let finish = graph.finish?;
-    let nested = graph
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(other, node)| *other != position && node.fanout.is_some())
-        .filter_map(|(other, node)| {
-            let until = match node.fanout.as_ref().and_then(|fan| fan.until) {
-                Some(declared_end) => declared_end,
-                None => finish,
-            };
-            let Ok(raw_start) = u32::try_from(other) else {
-                return None;
-            };
-            reachable(graph, NodeId::new(raw_start), until)
-        })
-        .any(|reached| reached.contains(&position));
-    if nested { None } else { Some(finish) }
+    finish
 }
 
 fn inspect_region(
@@ -94,6 +72,7 @@ fn inspect_region(
     position: usize,
     start: NodeId,
     until: NodeId,
+    authored: bool,
     errors: &mut Vec<Issue>,
 ) {
     let Some(reached) = reachable(graph, start, until) else {
@@ -123,7 +102,7 @@ fn inspect_region(
     };
     let valid = connected
         && all_reach_exit(&data, &visited)
-        && inner_regions_valid(graph, position, &data)
+        && inner_regions_valid(graph, position, &data, authored)
         && edges_valid(graph, &data);
     if !valid {
         errors.push(Issue::new("InvalidRegion", Some(start)));
@@ -249,7 +228,7 @@ fn all_reach_exit(data: &RegionData, visited: &BTreeSet<usize>) -> bool {
     })
 }
 
-fn inner_regions_valid(graph: &Graph, position: usize, data: &RegionData) -> bool {
+fn inner_regions_valid(graph: &Graph, position: usize, data: &RegionData, authored: bool) -> bool {
     for (inner_position, inner_node) in graph.nodes.iter().enumerate() {
         if inner_position == position {
             continue;
@@ -257,7 +236,10 @@ fn inner_regions_valid(graph: &Graph, position: usize, data: &RegionData) -> boo
         if !data.interior.contains(&inner_position) {
             continue;
         }
-        let Some(inner_until) = inner_node.fanout.as_ref().and_then(|fanout| fanout.until) else {
+        let Some(inner_fanout) = inner_node.fanout.as_ref() else {
+            continue;
+        };
+        let Some(inner_until) = effective_until(inner_fanout.until, graph.finish, authored) else {
             continue;
         };
         if inner_until.as_usize() == inner_position {
