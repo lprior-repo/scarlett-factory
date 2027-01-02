@@ -7,6 +7,22 @@ use super::agent_reads::{goal_response, query_value};
 use super::{
     ProjectReads, factory_scarlett_api_agents, factory_scarlett_api_stored_agents, native_json,
 };
+use scarlett_runtime::pg::memory_api::MemoryScope;
+
+fn request_scope(request: &Request, headers: &HeaderMap) -> Result<MemoryScope, Response> {
+    request
+        .extensions()
+        .get::<super::parity::ProjectScope>()
+        .cloned()
+        .map(|scope| MemoryScope::new(scope.org_id(), scope.project_id()))
+        .ok_or_else(|| {
+            native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Session not found"}),
+                headers,
+            )
+        })
+}
 
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
@@ -35,6 +51,10 @@ pub(super) async fn handle(
             &headers,
         );
     }
+    let scope = match request_scope(&request, &headers) {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     let resource_id = query_value(&request, "resourceId");
     let body = if operation == Operation::Delete {
         None
@@ -50,9 +70,11 @@ pub(super) async fn handle(
         return response;
     }
     let owner = match sqlx::query_scalar::<_, String>(
-        r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#,
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1 AND org_id = $2 AND project_id = $3"#,
     )
     .bind(&thread_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
     .fetch_optional(&storage.pool)
     .await
     {

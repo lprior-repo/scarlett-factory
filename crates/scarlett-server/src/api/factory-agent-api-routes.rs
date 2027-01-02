@@ -50,6 +50,10 @@ pub(super) fn router() -> Router<Original> {
             post(factory_scarlett_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/threads/subscribe",
+            post(factory_agent_thread_subscription::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/send-message",
             post(factory_scarlett_api_agent_generate::handle),
         )
