@@ -1,5 +1,5 @@
-use crate::units::factory_request_auth::LOCAL_ORG_ID;
 use crate::units::factory_scarlett_api_responses::compose::SCOPE_KEY;
+use crate::units::parity::mastra::stored_scope::StoredScope;
 use regex::Regex;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
@@ -20,8 +20,8 @@ static VARIABLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 
 pub(super) async fn resolve(
     pool: &PgPool,
-    scope: &str,
-    project: Option<&str>,
+    scope: &StoredScope,
+    resource: &str,
     blocks: &[Value],
     context: &Map<String, Value>,
 ) -> Result<String, ()> {
@@ -59,9 +59,9 @@ pub(super) async fn resolve(
         )
         .bind(ids)
         .bind(SCOPE_KEY)
-        .bind(scope)
-        .bind(LOCAL_ORG_ID)
-        .bind(project)
+        .bind(resource)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .fetch_all(pool)
         .await
         .map_err(|_| ())?;

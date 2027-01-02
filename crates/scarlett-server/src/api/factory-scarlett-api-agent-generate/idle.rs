@@ -643,6 +643,7 @@ fn clone_generation(job: &Generation) -> Generation {
         agent: job.agent.clone(),
         stored_model: job.stored_model.clone(),
         tool_policy: job.tool_policy,
+        scope: job.scope.clone(),
         input: Value::Object(
             job.input
                 .as_object()

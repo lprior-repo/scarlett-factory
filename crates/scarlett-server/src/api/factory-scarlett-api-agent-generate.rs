@@ -332,6 +332,16 @@ pub(super) async fn dispatch(
         return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
+    let Some(scope) = super::parity::mastra::stored_scope::StoredScope::from_verified(
+        &parts.extensions,
+    )
+    .or_else(|| super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions).cloned()) else {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Internal Server Error"}),
+            &headers,
+        );
+    };
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -439,9 +449,10 @@ pub(super) async fn dispatch(
                 .extensions
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref);
-            let scope = super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
             let model =
-                match Selections::generation(selections, scope, agent_id, &agent, false).await {
+                match Selections::generation(selections, Some(&scope), agent_id, &agent, false)
+                    .await
+                {
                     Ok(model) => model,
                     Err(error) => return selection_unavailable(&error, &headers),
                 };
@@ -451,7 +462,7 @@ pub(super) async fn dispatch(
             &storage.pool,
             agent_id,
             &auth.user_id,
-            stored::Options::new(&input, &parts, action),
+            stored::Options::new(&input, &parts, action, &scope),
         )
         .await
         {
@@ -488,6 +499,7 @@ pub(super) async fn dispatch(
         agent,
         stored_model,
         tool_policy,
+        scope,
         input,
         run_id,
         is_stream: action == "stream",
@@ -519,6 +531,7 @@ async fn execute(
         agent,
         stored_model,
         tool_policy,
+        scope,
         input,
         run_id,
         is_stream,
@@ -1037,7 +1050,7 @@ async fn execute(
         let scoring = scoring::Selection::new(
             &input,
             &judge,
-            super::factory_scarlett_api_stored_resources::requested_project(&headers),
+            Some(scope.project_key().to_owned()),
             thread_scope,
         );
         let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {

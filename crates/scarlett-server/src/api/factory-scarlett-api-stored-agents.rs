@@ -649,10 +649,11 @@ async fn favorite_agent(
 
 async fn preview_instructions(
     pool: &PgPool,
+    scope: &StoredScope,
     request: Request,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let scope =
+    let resource =
         super::factory_scarlett_api_responses::compose::scope(request.extensions()).to_owned();
     let body = match read_body(request, headers).await {
         Ok(Value::Object(body)) => body,
@@ -709,8 +710,7 @@ async fn preview_instructions(
         .get("context")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    let project = super::factory_scarlett_api_stored_resources::requested_project(headers);
-    match preview::resolve(pool, &scope, project.as_deref(), blocks, context).await {
+    match preview::resolve(pool, scope, &resource, blocks, context).await {
         Ok(result) => native_json(StatusCode::OK, json!({"result":result}), headers),
         Err(()) => response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -856,7 +856,7 @@ pub(super) async fn handle(
         .map(|tail| tail.split('/').collect::<Vec<_>>())
         .unwrap_or_default();
     if method == Method::POST && segments == ["preview-instructions"] {
-        return preview_instructions(pool, request, &headers).await;
+        return preview_instructions(pool, &scope, request, &headers).await;
     }
     let Some(raw_id) = segments.first().filter(|id| !id.is_empty()) else {
         return response(StatusCode::NOT_FOUND, "Not Found", &headers);

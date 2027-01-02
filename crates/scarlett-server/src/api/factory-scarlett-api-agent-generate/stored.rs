@@ -8,7 +8,6 @@ use super::super::factory_scarlett_api_stored_agents::{
     resolve_in,
     tool_policy::{ToolPolicy, ToolSupport},
 };
-use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::super::parity::mastra::stored_scope::StoredScope;
 use super::{empty_container, plain_memory, valid_model_id};
 
@@ -73,18 +72,26 @@ pub(super) fn error_response(
 }
 
 pub(super) struct Options<'a> {
-    scope: Option<&'a StoredScope>,
+    scope: &'a StoredScope,
     network: bool,
     model: Option<&'a str>,
     versions: Option<&'a Value>,
     selections: Option<&'a Selections>,
-    prompt: Option<compose::Inputs<'a>>,
+    compose: bool,
+    resource: &'a str,
+    request_context: Option<&'a Value>,
+    query: Option<&'a str>,
 }
 
 impl<'a> Options<'a> {
-    pub(super) fn new(input: &'a Value, parts: &'a Parts, action: &str) -> Self {
+    pub(super) fn new(
+        input: &'a Value,
+        parts: &'a Parts,
+        action: &str,
+        scope: &'a StoredScope,
+    ) -> Self {
         Self {
-            scope: StoredScope::of(&parts.extensions),
+            scope,
             network: action == "network",
             model: input.get("model").and_then(Value::as_str),
             versions: input.get("versions"),
@@ -92,12 +99,10 @@ impl<'a> Options<'a> {
                 .extensions
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref),
-            prompt: matches!(action, "generate" | "network").then(|| compose::Inputs {
-                scope: compose::scope(&parts.extensions),
-                project: requested_project(&parts.headers),
-                body: input.get("requestContext"),
-                query: parts.uri.query(),
-            }),
+            compose: matches!(action, "generate" | "network"),
+            resource: compose::scope(&parts.extensions),
+            request_context: input.get("requestContext"),
+            query: parts.uri.query(),
         }
     }
 }
@@ -114,7 +119,7 @@ pub(super) async fn resolve(
         .and_then(|s| s["status"].as_str())
         .or_else(|| options.versions.and_then(|v| v["defaultStatus"].as_str()));
     let pinned = version.is_some() || status.is_some();
-    let scope = options.scope.ok_or(StoredAgentError::NotFound)?;
+    let scope = options.scope;
     let mut config = resolve_in(
         pool,
         scope,
@@ -164,7 +169,7 @@ pub(super) async fn resolve(
     }
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::NativeListings)
         .map_err(StoredAgentError::Unsupported)?;
-    check_config(&config, options.prompt.is_some(), options.network)?;
+    check_config(&config, options.compose, options.network)?;
     let model = Selections::generation(options.selections, Some(scope), agent_id, &config, pinned)
         .await
         .map_err(|error| {
@@ -183,7 +188,14 @@ pub(super) async fn resolve(
     {
         return Err(StoredAgentError::Unsupported("model override"));
     }
-    if let Some(context) = options.prompt {
+    if options.compose {
+        let context = compose::Inputs {
+            scope: options.resource,
+            organization: scope.org_id(),
+            project: scope.project_key(),
+            body: options.request_context,
+            query: options.query,
+        };
         compose::resolve(pool, &mut config["instructions"], context)
             .await
             .map_err(|error| match error {

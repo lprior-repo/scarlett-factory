@@ -192,6 +192,30 @@ pub(crate) static NAV: &[NavEntry] = &[
         },
     ),
     entry(
+        Group::Run,
+        "Runs",
+        Some(Icon::List),
+        |project_id| Route::ParityRuns {
+            project_id,
+            query: "status=all".to_owned(),
+        },
+        |route| {
+            matches!(
+                route,
+                Route::ParityRuns { .. }
+                    | Route::ParityRun { .. }
+                    | Route::ParityRunStages { .. }
+                    | Route::ParityRunStage { .. }
+                    | Route::ParityRunChildren { .. }
+                    | Route::ParityRunUsage { .. }
+                    | Route::ParityPreviewRuns { .. }
+                    | Route::ParityPreviewRun { .. }
+                    | Route::ParityPreviewStep { .. }
+                    | Route::ParityRunPair { .. }
+            )
+        },
+    ),
+    entry(
         Group::Build,
         "Stored agents",
         Some(Icon::Agent),

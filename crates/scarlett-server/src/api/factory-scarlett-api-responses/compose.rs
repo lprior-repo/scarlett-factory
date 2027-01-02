@@ -4,7 +4,6 @@ use axum::http::Extensions;
 use serde_json::Value;
 use sqlx::{Executor, PgPool, Postgres};
 
-use super::super::factory_request_auth::LOCAL_ORG_ID;
 use super::super::factory_scarlett_api_conversations::ConversationScope;
 
 #[path = "compose_context.rs"]
@@ -41,7 +40,8 @@ pub(in super::super) enum Error {
 
 pub(in super::super) struct Inputs<'a> {
     pub scope: &'a str,
-    pub project: Option<String>,
+    pub organization: &'a str,
+    pub project: &'a str,
     pub body: Option<&'a Value>,
     pub query: Option<&'a str>,
 }
@@ -81,13 +81,14 @@ pub(in super::super) async fn resolve(
         return Err(Error::Limit);
     }
     let ids = references(blocks)?;
+    // Keep the !Send rule-work counter out of the future suspended by this lookup.
     let context = Context::new(inputs.body, inputs.query)?;
     let published = load_published(
         pool,
         &ids,
         inputs.scope,
-        LOCAL_ORG_ID,
-        inputs.project.as_deref(),
+        Some(inputs.organization),
+        Some(inputs.project),
     )
     .await?;
     let mut output = String::new();

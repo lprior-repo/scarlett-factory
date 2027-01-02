@@ -13,8 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 aes-gcm = "0.10.3"
-anyhow = "1"
 async-trait = "0.1"
+anyhow = "1"
 async_zip = { version = "0.0.18", features = ["tokio", "deflate"] }
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
@@ -38,7 +38,7 @@ icu_collator = "=2.4.0"
 icu_locale = "=2.4.0"
 ignore = "0.4"
 indexmap = "2"
-jiff = { version = "1.1.1", default-features = false, features = ["std", "serde"] }
+jiff = { version = "1.1.1", features = ["serde"] }
 multer = "3"
 regex = "1"
 rig-core = { version = "=0.47.1", default-features = false }
@@ -49,13 +49,15 @@ ryu-js = "=1.0.4"
 saphyr = "=0.0.6"
 saphyr-parser = "=0.0.6"
 scarlett-core = { path = "../scarlett-core" }
+scarlett-flow = { path = "../scarlett-flow" }
+scarlett-ma18-schedules = { path = "../scarlett-ma18-schedules" }
 scarlett-router = { path = "../scarlett-router" }
 scarlett-runtime = { path = "../scarlett-runtime" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
 sha2 = "0.10"
 subtle = "2.6"
-sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio"] }
+sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio", "uuid"] }
 quote = "1"
 syn = { version = "2", features = ["full", "visit-mut"] }
 tempfile = "3"

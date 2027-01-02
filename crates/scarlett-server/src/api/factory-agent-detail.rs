@@ -83,9 +83,6 @@ pub(in crate::units) async fn get_agent(
                     request.extensions(),
                     request.uri(),
                     auth.as_ref(),
-                    super::factory_scarlett_api_stored_resources::requested_project(
-                        request.headers(),
-                    ),
                 )
                 .await
                 {
@@ -141,7 +138,7 @@ pub(in crate::units) async fn get_agent_plan(
         );
     };
     match agent_detail(&storage, &scope, &agent_id, &query).await {
-        Ok(Some(agent)) => agent_plan_file::read(&storage, &agent, path, request).await,
+        Ok(Some(agent)) => agent_plan_file::read(&storage, &scope, &agent, path, request).await,
         Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => snapshot_unavailable(&request),
     }

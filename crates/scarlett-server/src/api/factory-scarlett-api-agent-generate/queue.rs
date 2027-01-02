@@ -12,6 +12,7 @@ use super::super::{
         self as runs, ThreadRunError, ThreadRunGuard, ThreadWorkAdmission,
     },
     factory_stored_judge_runtime::StoredJudgeConfig,
+    parity::mastra::stored_scope::StoredScope,
 };
 use super::{ProjectReads, ToolPolicy, memory, native_json};
 
@@ -34,6 +35,7 @@ pub(super) struct Generation {
     pub agent: Value,
     pub stored_model: Option<String>,
     pub tool_policy: ToolPolicy,
+    pub scope: StoredScope,
     pub input: Value,
     pub run_id: String,
     pub is_stream: bool,

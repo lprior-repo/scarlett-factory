@@ -17,6 +17,12 @@ pub fn generated_sql(prompt: &str) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeleteTarget {
+    pub query_id: String,
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorDraft {
     pub name: String,
     pub sql: String,
@@ -134,6 +140,18 @@ impl EditorModel {
         let generation = self.generation.wrapping_add(1);
         *self = Self::for_project(project_id, draft);
         self.generation = generation;
+    }
+
+    pub fn delete_target(&self) -> Option<DeleteTarget> {
+        self.query_id.as_ref().map(|query_id| DeleteTarget {
+            query_id: query_id.clone(),
+            generation: self.generation,
+        })
+    }
+
+    pub fn owns_delete_target(&self, target: &DeleteTarget) -> bool {
+        self.query_id.as_deref() == Some(target.query_id.as_str())
+            && self.generation == target.generation
     }
 
     pub fn select_query(&mut self, query: SavedQuery) {
@@ -258,6 +276,19 @@ impl EditorModel {
                 self.error = Some(error);
             }
         }
+    }
+
+    pub fn finish_delete_for(
+        &mut self,
+        project_id: &str,
+        target: &DeleteTarget,
+        result: Result<(), ApiError>,
+    ) -> Option<bool> {
+        if self.project_id != project_id || !self.owns_delete_target(target) {
+            return None;
+        }
+        self.finish_delete(result);
+        Some(self.error.as_ref().is_some_and(|error| error.retryable))
     }
 
     pub fn finish_delete(&mut self, result: Result<(), ApiError>) {
@@ -434,7 +465,7 @@ pub fn InsightsEditor(
     let route_draft = EditorDraft::from_url(initial_name.as_deref(), initial_sql.as_deref());
     let mut notice = use_signal(|| None::<String>);
     let mut save_notice = use_signal(|| None::<String>);
-    let mut delete_open = use_signal(|| false);
+    let mut delete_target = use_signal(|| None::<DeleteTarget>);
     let mut name_editing = use_signal(|| false);
     let mut ai_open = use_signal(|| false);
     let mut ai_prompt = use_signal(String::new);
@@ -477,7 +508,7 @@ pub fn InsightsEditor(
         if model.peek().project_id != project_id {
             model.write().reset(&project_id, route_draft);
             applied_id.set(None);
-            delete_open.set(false);
+            delete_target.set(None);
         }
     }));
     use_effect(use_reactive!(|route_key| {
@@ -492,6 +523,7 @@ pub fn InsightsEditor(
             return;
         }
         applied_id.set(None);
+        delete_target.set(None);
         let mut state = model.write();
         state.generation = state.generation.wrapping_add(1);
         state.draft = draft;
@@ -524,6 +556,7 @@ pub fn InsightsEditor(
         }
         applied_id.set(Some(query.id.clone()));
         model.write().select_query(query.clone());
+        delete_target.set(None);
     }));
     let missing_query = matches!(loaded_state.as_ref(), Some(Some((loaded_project, id, Err(error)))) if loaded_project == &project_id && Some(id) == requested_id.as_ref() && error.status == Some(404));
 
@@ -632,7 +665,7 @@ pub fn InsightsEditor(
                     button { r#type: "button", onclick: move |_| { ai_prompt.set(String::new()); ai_open.set(true); }, "SQL AI" }
                     button { r#type: "submit", disabled: current.running || current.deleting || !current.draft.can_save(current.saving, current.saved.as_ref()), "Save" }
                     if current.query_id.is_some() {
-                        button { r#type: "button", disabled: current.running || current.saving || current.deleting, onclick: move |_| delete_open.set(true), "Delete" }
+                        button { r#type: "button", disabled: current.running || current.saving || current.deleting, onclick: move |_| delete_target.set(model.peek().delete_target()), "Delete" }
                     }
                     button {
                         r#type: "button",
@@ -651,7 +684,7 @@ pub fn InsightsEditor(
                         button {
                             r#type: "button",
                             disabled: current.running || current.saving || current.deleting,
-                            onclick: move |_| retry_operation(&retry_api, &retry_project_id, model, sidebar_revision, delete_open, save_notice),
+                            onclick: move |_| retry_operation(&retry_api, &retry_project_id, model, sidebar_revision, delete_target, save_notice),
                             "Retry"
                         }
                     }
@@ -659,37 +692,60 @@ pub fn InsightsEditor(
             }
             if let Some(message) = notice() { p { role: "alert", "{message}" } }
             if let Some(message) = save_notice() { p { role: "status", "{message}" } }
-            if delete_open() {
+            if let Some(target) = delete_target().filter(|target| model.peek().owns_delete_target(target)) {
+                let cancel_target = target.clone();
+                let confirm_target = target.clone();
                 DeleteQueryDialog {
                     name: current.draft.name.clone(),
                     busy: current.deleting,
-                    on_cancel: move |_| if !model.peek().deleting { delete_open.set(false); },
+                    on_cancel: move |_| {
+                        if !model.peek().deleting && delete_target.peek().as_ref() == Some(&cancel_target) {
+                            delete_target.set(None);
+                        }
+                    },
                     on_confirm: move |_| {
-                        let request = model.write().request_delete();
+                        let request = {
+                            let mut state = model.write();
+                            if state.owns_delete_target(&confirm_target) {
+                                state.request_delete()
+                            } else {
+                                Err("The query selection changed. Reopen the query before deleting it.".to_owned())
+                            }
+                        };
                         match request {
                             Err(message) => {
-                                model.write().error = Some(ApiError::permanent(message));
-                                delete_open.set(false);
+                                if model.peek().owns_delete_target(&confirm_target) {
+                                    model.write().error = Some(ApiError::permanent(message));
+                                }
+                                if delete_target.peek().as_ref() == Some(&confirm_target) {
+                                    delete_target.set(None);
+                                }
                             }
                             Ok(id) => {
                                 let api = api.clone();
                                 let project_id = project_id.clone();
-                                let generation = model.peek().generation;
+                                let target = confirm_target.clone();
                                 spawn(async move {
                                     let result = api.delete(&project_id, &id).await;
                                     let succeeded = result.is_ok();
-                                    let mut state = model.write();
-                                    if state.project_id != project_id || state.generation != generation {
+                                    let retryable = model.write().finish_delete_for(
+                                        &project_id,
+                                        &target,
+                                        result,
+                                    );
+                                    let Some(retryable) = retryable else {
+                                        if delete_target.peek().as_ref() == Some(&target) {
+                                            delete_target.set(None);
+                                        }
                                         return;
-                                    }
-                                    state.finish_delete(result);
-                                    let retryable = state.error.as_ref().is_some_and(|error| error.retryable);
-                                    drop(state);
+                                    };
                                     if succeeded {
-                                        delete_open.set(false);
+                                        if delete_target.peek().as_ref() == Some(&target) {
+                                            delete_target.set(None);
+                                        }
                                         sidebar_revision += 1;
-                                    } else if !retryable {
-                                        delete_open.set(false);
+                                    } else if !retryable && delete_target.peek().as_ref() == Some(&target) {
+                                        delete_target.set(None);
                                     }
                                 });
                             }
@@ -898,7 +954,7 @@ fn retry_operation(
     project_id: &str,
     model: Signal<EditorModel>,
     sidebar_revision: Signal<u64>,
-    mut delete_open: Signal<bool>,
+    mut delete_target: Signal<Option<DeleteTarget>>,
     save_notice: Signal<Option<String>>,
 ) {
     let request = { model.write().begin_retry() };
@@ -912,7 +968,7 @@ fn retry_operation(
             sidebar_revision,
             save_notice,
         ),
-        Ok(EditorRetry::Delete(_)) => delete_open.set(true),
+        Ok(EditorRetry::Delete(_)) => delete_target.set(model.peek().delete_target()),
         Err(message) => {
             let mut state = model.write();
             if !state.running && !state.saving && !state.deleting {

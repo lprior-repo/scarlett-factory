@@ -406,7 +406,6 @@ pub(in crate::units) async fn get_agent_tool(
             request.extensions(),
             request.uri(),
             auth.as_ref(),
-            super::factory_scarlett_api_stored_resources::requested_project(request.headers()),
         )
         .await
         {
@@ -504,11 +503,6 @@ pub(in crate::units) async fn execute_agent_tool(
             request.extensions(),
             request.uri(),
             Some(&auth),
-            object
-                .get("requestContext")
-                .and_then(|context| context.get("project"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
         )
         .await
         {

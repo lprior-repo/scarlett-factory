@@ -407,8 +407,13 @@ impl<'a> AgentWrite<'a> {
     }
 }
 
-async fn provider_refusal(pool: &PgPool, body: &Value, headers: &HeaderMap) -> Option<Response> {
-    match super::model_provider_issues(pool, body).await {
+async fn provider_refusal(
+    pool: &PgPool,
+    scope: &StoredScope,
+    body: &Value,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    match super::model_provider_issues(pool, scope, body).await {
         Ok(issues) if issues.is_empty() => None,
         Ok(issues) => Some(super::invalid_issues(issues, headers)),
         Err(_) => Some(response(
@@ -449,7 +454,7 @@ pub(super) async fn create_from_body(
     if !issues.is_empty() {
         return super::invalid_issues(issues, headers);
     }
-    if let Some(refused) = provider_refusal(pool, body, headers).await {
+    if let Some(refused) = provider_refusal(pool, scope, body, headers).await {
         return refused;
     }
     let id = match body.get("id").and_then(Value::as_str) {
@@ -531,7 +536,7 @@ pub(super) async fn update(
     if !issues.is_empty() {
         return super::invalid_issues(issues, headers);
     }
-    if let Some(refused) = provider_refusal(pool, &body, headers).await {
+    if let Some(refused) = provider_refusal(pool, scope, &body, headers).await {
         return refused;
     }
     super::normalize_patch_change_message(&mut body);

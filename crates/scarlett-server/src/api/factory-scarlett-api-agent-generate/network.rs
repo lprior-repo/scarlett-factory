@@ -1,3 +1,4 @@
+use super::super::parity::mastra::stored_scope::StoredScope;
 use super::{ProjectReads, ToolPolicy, memory, queue, stored, stream};
 use crate::units::{
     factory_health,
@@ -28,6 +29,7 @@ pub(in crate::units) struct PendingTool {
 struct Network {
     storage: ProjectReads,
     auth: RequestAuth,
+    scope: StoredScope,
     parts: Parts,
     input: Value,
     agent_id: String,
@@ -233,6 +235,15 @@ async fn run(
             return $response;
         }};
     }
+    let Some(scope) = StoredScope::from_verified(&parts.extensions)
+        .or_else(|| StoredScope::of(&parts.extensions).cloned())
+    else {
+        return_after_recovery!(native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Internal Server Error"}),
+            headers,
+        ));
+    };
     if input.get("memory").is_some()
         && input["memory"]["resource"]
             .as_str()
@@ -287,9 +298,8 @@ async fn run(
             .extensions
             .get::<std::sync::Arc<Selections>>()
             .map(AsRef::as_ref);
-        let scope = super::super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
         let configured =
-            match Selections::generation(selected, scope, &agent_id, &root, false).await {
+            match Selections::generation(selected, Some(&scope), &agent_id, &root, false).await {
                 Ok(configured) => configured,
                 Err(error) => return_after_recovery!(super::selection_unavailable(&error, headers)),
             };
@@ -330,7 +340,7 @@ async fn run(
             &storage.pool,
             &agent_id,
             &auth.user_id,
-            stored::Options::new(&input, &parts, "network"),
+            stored::Options::new(&input, &parts, "network", &scope),
         )
         .await
         {
@@ -503,6 +513,7 @@ async fn run(
     let mut network = Network {
         storage,
         auth,
+        scope,
         parts,
         input,
         agent_id,
@@ -988,6 +999,7 @@ impl Network {
             agent: json!({"name":self.root["name"],"instructions":"Return a single network routing decision JSON object with no surrounding text."}),
             stored_model: Some(self.model.clone()),
             tool_policy: ToolPolicy::Disabled,
+            scope: self.scope.clone(),
             input,
             run_id: format!("{}:routing:{iteration}", self.run_id),
             is_stream: false,

@@ -10,7 +10,6 @@ use super::super::factory_scarlett_api_stored_agents::{
     models::Selections,
     tool_policy::{ToolPolicy, ToolSupport},
 };
-use super::super::factory_scarlett_api_stored_resources::requested_project;
 use super::super::parity::mastra::stored_scope::StoredScope;
 use super::{
     Create, body_issue, compose, empty_container, error, internal, plain_memory, unsupported,
@@ -33,7 +32,7 @@ pub(super) fn visible(author: Option<&str>, visibility: Option<&str>, caller: &s
 
 pub(super) async fn resolve(
     pool: &PgPool,
-    scope: Option<&StoredScope>,
+    scope: &StoredScope,
     selections: Option<&Selections>,
     id: &str,
     input: &Create<'_>,
@@ -42,9 +41,9 @@ pub(super) async fn resolve(
     query: Option<&str>,
 ) -> Result<Agent, Response> {
     if agent_is_registered(id) {
-        return registered(pool, selections, scope, id, input.model, headers).await;
+        return registered(pool, selections, Some(scope), id, input.model, headers).await;
     }
-    let config = get_resolved_in(pool, scope, id, "published")
+    let config = get_resolved_in(pool, Some(scope), id, "published")
         .await
         .map_err(|source| internal(headers, &source))?;
     let mut config = config
@@ -70,14 +69,14 @@ pub(super) async fn resolve(
         .to_owned();
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::TextOnly)
         .map_err(|field| unsupported(headers, field))?;
-    let model = check_config(&config, input.model, input.store)
-        .map_err(|field| unsupported(headers, field))?;
+    let model = check_config(&config, input.model).map_err(|field| unsupported(headers, field))?;
     compose::resolve(
         pool,
         &mut config["instructions"],
         compose::Inputs {
             scope: caller,
-            project: requested_project(headers),
+            organization: scope.org_id(),
+            project: scope.project_key(),
             body: input.request_context,
             query,
         },
@@ -95,11 +94,7 @@ pub(super) async fn resolve(
     })
 }
 
-fn check_config(
-    config: &Value,
-    model_override: Option<&str>,
-    store: bool,
-) -> Result<String, &'static str> {
+fn check_config(config: &Value, model_override: Option<&str>) -> Result<String, &'static str> {
     for field in [
         "modelList",
         "workflows",
@@ -126,7 +121,7 @@ fn check_config(
     if !matches!(config["instructions"], Value::String(_) | Value::Array(_)) {
         return Err("configured instructions");
     }
-    if (store || !config["memory"].is_null()) && !plain_memory(&config["memory"]) {
+    if !config["memory"].is_null() && !plain_memory(&config["memory"]) {
         return Err("supported inline agent memory is required");
     }
     let fields = config["model"].as_object().ok_or("configured model")?;
@@ -202,6 +197,8 @@ pub(super) async fn registered(
             }
         })?;
     config["tools"] = json!({});
+    config["memory"] =
+        json!({"type":"inline","config":{"options":{"lastMessages":false,"generateTitle":false}}});
     Ok(Agent {
         config,
         model,
