@@ -190,7 +190,6 @@ async fn usage_sums_retries_without_replay_duplicates_and_hides_foreign_projects
     )
     .await;
     add_step(&pool, &project, run, 2, 0, "legacy", "done").await;
-    add_receipt(&pool, run, 2, 0, None, None, None, None, None, None).await;
     let foreign_run = add_run(
         &pool,
         &scope(2),

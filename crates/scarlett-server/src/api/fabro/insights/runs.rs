@@ -309,7 +309,7 @@ async fn receipts(
                     WHEN r.run_id IS NULL OR r.started_at IS NULL THEN NULL
                     WHEN r.finished_at IS NOT NULL THEN
                         (extract(epoch FROM r.finished_at - r.started_at) * 1000)::bigint
-                    WHEN s.state = 'running' THEN
+                    WHEN s.state = 'running' AND f.status = 'running' THEN
                         (extract(epoch FROM now() - r.started_at) * 1000)::bigint
                     ELSE NULL
                 END AS duration_ms,
