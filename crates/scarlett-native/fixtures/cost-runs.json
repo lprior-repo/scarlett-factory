@@ -5,10 +5,10 @@
   "asOf": "2026-01-02T00:00:00Z",
   "runs": [
     {
-      "runId": "ab100000-0000-4000-8000-000000000101",
+      "runId": "factory-kickoff:ab100000-0000-4000-8000-000000000111:1",
       "runKind": "factory",
       "workItemId": "ab100000-0000-4000-8000-000000000201",
-      "status": "completed",
+      "status": "success",
       "startedAt": "2026-01-01T01:00:00Z",
       "endedAt": "2026-01-01T01:05:00Z",
       "models": [
@@ -50,7 +50,7 @@
       "spend": null,
       "coverage": {
         "pricedCalls": 0,
-        "totalCalls": 1,
+        "totalCalls": 0,
         "complete": false
       },
       "usage": {
