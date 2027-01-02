@@ -86,11 +86,11 @@ pub(super) async fn persist_result_review(
         .bind(result_id)
         .bind(experiment_id)
         .bind(dataset_id)
-    .bind(organization_id)
-    .bind(patch.get("status").is_some_and(Value::is_null))
-    .bind(patch.get("status").and_then(Value::as_str))
-    .bind(patch.get("tags").map(Json))
-    .bind(patch.get("comment").and_then(Value::as_str))
+        .bind(organization_id)
+        .bind(patch.get("status").is_some_and(Value::is_null))
+        .bind(patch.get("status").and_then(Value::as_str))
+        .bind(patch.get("tags").map(Json))
+        .bind(patch.get("comment").and_then(Value::as_str))
         .fetch_optional(&mut *transaction)
         .await?;
     transaction.commit().await?;

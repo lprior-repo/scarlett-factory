@@ -22,6 +22,7 @@ const MAX_REVIEW_ITEMS: usize = 10_000;
 struct ResultPatch {
     status: Option<String>,
     tags: Option<Vec<String>>,
+    clear_status: bool,
 }
 
 impl ResultPatch {
@@ -29,6 +30,15 @@ impl ResultPatch {
         Self {
             status: Some(status.to_owned()),
             tags: None,
+            clear_status: false,
+        }
+    }
+
+    fn clear_status() -> Self {
+        Self {
+            status: None,
+            tags: None,
+            clear_status: true,
         }
     }
 
@@ -36,12 +46,15 @@ impl ResultPatch {
         Self {
             status: None,
             tags: Some(tags),
+            clear_status: false,
         }
     }
 
     fn json(&self) -> Value {
         let mut body = Map::new();
-        if let Some(status) = &self.status {
+        if self.clear_status {
+            body.insert("status".to_owned(), Value::Null);
+        } else if let Some(status) = &self.status {
             body.insert("status".to_owned(), Value::String(status.clone()));
         }
         if let Some(tags) = &self.tags {
@@ -604,7 +617,7 @@ fn run_mutations(
         let outcome = apply_mutations(&project_id, requests).await;
         for request in &outcome.succeeded {
             pending.write().remove(&request.item.result.id);
-            if request.patch.status.is_some() {
+            if request.patch.status.is_some() || request.patch.clear_status {
                 selected.write().remove(&request.item.result.id);
             }
             if request.close_detail {
@@ -1031,11 +1044,22 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                                 }
                                 button {
                                     r#type: "button",
-                                    disabled: true,
-                                    title: "Remove from queue is unavailable because the server rejects status:null and cannot clear a result status.",
+                                    disabled: !mutation_pending.read().is_empty(),
+                                    onclick: {
+                                        let project_id = context.project_id.clone();
+                                        let items = selected_items.clone();
+                                        move |_| {
+                                            let requests = items.iter().map(|item| MutationRequest {
+                                                item: item.clone(),
+                                                patch: ResultPatch::clear_status(),
+                                                operation: "remove from queue",
+                                                close_detail: false,
+                                            }).collect::<Vec<_>>();
+                                            run_mutations(project_id.clone(), requests, mutation_pending, mutation_error, refresh, selected, close_detail);
+                                        }
+                                    },
                                     "Remove from queue"
                                 }
-                                p { class: "parity-error", role: "status", "Remove from queue is unavailable: the server cannot clear a result status." }
                             }
                         }
                     }
@@ -1340,8 +1364,36 @@ fn ReviewQueue(context: ScreenContext) -> Element {
                                 to: experiment_path(&context.project_id, &item.result.experiment_id, Some(&item.result.item_id)),
                                 "See experiment"
                             }
-                            if !item.result.trace_id.as_deref().unwrap_or_default().is_empty() {
-                                span { "See trace" }
+                            if let Some(trace_id) = item.result.trace_id.as_deref().filter(|id| !id.is_empty()) {
+                                button {
+                                    r#type: "button",
+                                    aria_label: "See trace",
+                                    title: "See trace",
+                                    onclick: {
+                                        let trace_id = trace_id.to_owned();
+                                        move |_| {
+                                            if let Some(window) = web_sys::window() {
+                                                let _ = window.open_with_url(&format!("/traces?traceId={}", encode(&trace_id)));
+                                            }
+                                        }
+                                    },
+                                    "See trace"
+                                }
+                            }
+                            button {
+                                r#type: "button",
+                                aria_label: "Copy item ID to clipboard",
+                                title: "Copy item ID to clipboard",
+                                onclick: {
+                                    let item_id = item.result.item_id.clone();
+                                    move |_| {
+                                        if let Some(window) = web_sys::window() {
+                                            let clipboard = window.navigator().clipboard();
+                                            let _ = clipboard.write_text(&item_id);
+                                        }
+                                    }
+                                },
+                                "Copy item ID"
                             }
                             dl {
                                 div { dt { "Item Id" } dd { "{item.result.item_id}" } }
@@ -1646,6 +1698,11 @@ mod tests {
         );
         assert_eq!(ResultPatch::tags(Vec::new()).json(), json!({"tags":[]}));
         assert_eq!(ResultPatch::default().json(), json!({}));
+    }
+
+    #[test]
+    fn clear_status_patch_sends_explicit_null() {
+        assert_eq!(ResultPatch::clear_status().json(), json!({"status":null}));
     }
 
     #[test]
