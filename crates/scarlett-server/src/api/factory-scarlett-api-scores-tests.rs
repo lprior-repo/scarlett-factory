@@ -26,6 +26,9 @@ async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    let router =
+        crate::units::factory_scarlett_api_stored_resources::test_support::mount(&pool, router)
+            .await?;
     Ok((router, pool))
 }
 

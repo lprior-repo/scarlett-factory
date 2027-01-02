@@ -57,9 +57,10 @@ use super::observability_analytics::{
 use super::observability_numeric_aggregate::{
     AggregateError, STATEMENT_TIMEOUT_SQL, change_percent, finite_or_null,
 };
+use super::observability_scope::ObservabilityScope;
 use super::observability_score_filters::{
-    BASELINE_CONDITION, Bind, Filters, MEASURE_GATE, SCORE_SOURCE_PROJECTION as SCORE_SOURCE,
-    apply_filters, time_bound, validate_filters,
+    Bind, Filters, MEASURE_GATE, SCORE_SOURCE_PROJECTION as SCORE_SOURCE, apply_filters,
+    time_bound, validate_filters,
 };
 
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -76,7 +77,7 @@ pub(super) async fn handle(
     pool: &PgPool,
     query: Option<&str>,
     body: Option<Value>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         return Ok(super::observability_analytics::AdmissionReply::Complete(
@@ -92,12 +93,12 @@ pub(super) async fn handle(
         }
     };
     apply_query_fallbacks(&mut request, query);
-    if !local {
+    let Some(scope) = scope else {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             json!({"error": DOMAIN_UNAVAILABLE}),
         )));
-    }
+    };
     let Ok((_permit, deadline)) =
         super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await
     else {
@@ -106,7 +107,7 @@ pub(super) async fn handle(
             json!({"error":"Score aggregate is busy"}),
         )));
     };
-    tokio::time::timeout_at(deadline, aggregate(pool, &request))
+    tokio::time::timeout_at(deadline, aggregate(pool, scope, &request))
         .await
         .map_err(|_| AggregateError::Deadline("score"))?
         .map(super::observability_analytics::AdmissionReply::Complete)
@@ -226,6 +227,7 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
 
 async fn aggregate(
     pool: &PgPool,
+    scope: &ObservabilityScope,
     request: &Validated,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let mut connection = pool.acquire().await.map_err(db_error)?;
@@ -244,7 +246,7 @@ async fn aggregate(
             .execute(&mut *transaction)
             .await
             .map_err(db_error)?;
-        fetch(&mut transaction, request).await
+        fetch(&mut transaction, scope, request).await
     }
     .await;
     let finalized = transaction.rollback().await.map_err(db_error);
@@ -269,6 +271,7 @@ async fn aggregate(
 
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     request: &Validated,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let previous_window = request
@@ -284,10 +287,10 @@ async fn fetch(
         });
     let comparing = previous_window.is_some();
     let mut binds = Vec::new();
-    let current = scalar_select(request, None, &mut binds)?;
+    let current = scalar_select(scope, request, None, &mut binds)?;
     let mut sql = format!("SELECT ({current}) AS value");
     if let Some(window) = previous_window {
-        let previous = scalar_select(request, Some(window), &mut binds)?;
+        let previous = scalar_select(scope, request, Some(window), &mut binds)?;
         sql.push_str(&format!(", ({previous}) AS previous_value"));
     }
     let mut query = sqlx::query(&sql);
@@ -326,6 +329,7 @@ fn shift(start_ms: i64, end_ms: i64, period: &str) -> (i64, i64) {
 }
 
 fn scalar_select(
+    scope: &ObservabilityScope,
     request: &Validated,
     window: Option<(i64, i64)>,
     binds: &mut Vec<Bind>,
@@ -333,7 +337,7 @@ fn scalar_select(
     let filters = request.filters.as_ref();
     let mut conditions: Vec<String> = vec![
         "kind='score'".to_owned(),
-        BASELINE_CONDITION.to_owned(),
+        scope.event_predicate(""),
         MEASURE_GATE.to_owned(),
     ];
     binds.push(Bind::Text(request.scorer_id.clone()));

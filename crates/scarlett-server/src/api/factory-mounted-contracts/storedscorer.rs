@@ -5,7 +5,7 @@ const SCORER_ID: &str = "mounted-stored-scorer";
 #[tokio::test]
 async fn stored_scorer_create_rolls_back_parent_when_initial_version_fails() -> TestResult<()> {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     sqlx::query(
         "ALTER TABLE scarlett_scorer_definition_versions ADD CONSTRAINT mounted_reject_scorer_version CHECK (name <> 'Reject scorer')",
     )
@@ -44,7 +44,7 @@ async fn stored_scorer_create_rolls_back_parent_when_initial_version_fails() -> 
 async fn stored_scorer_detail_resolves_latest_without_publishing_it_in_the_list() -> TestResult<()>
 {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let created_body = json!({
         "id":SCORER_ID,
         "name":"Mounted scorer",
@@ -146,7 +146,14 @@ async fn stored_scorer_detail_resolves_latest_without_publishing_it_in_the_list(
         .ok_or("missing updated scorer version")?;
     assert_eq!(
         latest_version["changedFields"],
-        json!(["description", "instructions"])
+        json!([
+            "name",
+            "description",
+            "type",
+            "model",
+            "instructions",
+            "scoreRange"
+        ])
     );
     assert_eq!(updated["metadata"]["reviewed"], true);
 

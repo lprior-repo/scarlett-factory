@@ -48,7 +48,11 @@ impl Fixture {
         let storage = super::factory_scarlett_api_agent_controller::test_support::storage_at(url);
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        let router = crate::units::test_app(storage);
+        let router = crate::units::factory_scarlett_api_stored_resources::test_support::mount(
+            &pool,
+            crate::units::test_app(storage),
+        )
+        .await?;
         Ok(Self { router, pool })
     }
 

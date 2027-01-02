@@ -140,6 +140,26 @@ pub(crate) enum Route {
     Fleet { project_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
+    #[route("/knowledge?:instance&:page&:item&:view")]
+    KnowledgeExplorer {
+        instance: Option<String>,
+        page: Option<String>,
+        item: Option<String>,
+        view: Option<String>,
+    },
+    #[route("/factories/:project_id/insights?:sql&:name&:query")]
+    Insights {
+        project_id: String,
+        sql: Option<String>,
+        name: Option<String>,
+        query: Option<String>,
+    },
+    #[route("/factories/:project_id/insights/new")]
+    InsightsNew { project_id: String },
+    #[route("/factories/:project_id/observe/metrics?:..query")]
+    ObserveMetrics { project_id: String, query: String },
+    #[route("/v2/factories/:project_id/insights")]
+    V2Insights { project_id: String },
     #[route("/factories/:project_id/metrics")]
     Metrics { project_id: String },
     #[route("/factories/:project_id/new")]
@@ -152,6 +172,31 @@ pub(crate) enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
+    #[route("/factories/:project_id/runs/:run_id/files?:scope&:commit")]
+    RunFiles {
+        project_id: String,
+        run_id: String,
+        scope: Option<String>,
+        commit: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/artifacts")]
+    RunArtifacts { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/logs")]
+    RunLogs { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/events?:view")]
+    RunEvents {
+        project_id: String,
+        run_id: String,
+        view: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/source")]
+    RunSource { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/settings?:view")]
+    RunSettings {
+        project_id: String,
+        run_id: String,
+        view: Option<String>,
+    },
     #[route("/factories/:project_id/rules?:group#:fragment")]
     RuleDecisions {
         project_id: String,
@@ -160,6 +205,18 @@ pub(crate) enum Route {
     },
     #[route("/factories/:project_id/schedules")]
     Schedules { project_id: String },
+    #[route("/factories/:project_id/automations")]
+    Automations { project_id: String },
+    #[route("/factories/:project_id/automations/new")]
+    AutomationNew { project_id: String },
+    #[route("/factories/:project_id/automations/:id/edit")]
+    AutomationEdit { project_id: String, id: String },
+    #[route("/factories/:project_id/automations/:id")]
+    AutomationDetail { project_id: String, id: String },
+    #[route("/factories/:project_id/schedules/:schedule_id")]
+    ScheduleDetail { project_id: String, schedule_id: String },
+    #[route("/factories/:project_id/workflows/:workflow_id/schedules")]
+    WorkflowSchedules { project_id: String, workflow_id: String },
     #[route("/factories/:project_id/settings")]
     SettingsIndex { project_id: String },
     #[route("/factories/:project_id/settings/board?:new&:board")]
@@ -174,6 +231,16 @@ pub(crate) enum Route {
     SettingsFactoryMemory { project_id: String },
     #[route("/factories/:project_id/settings/personal-models")]
     SettingsPersonalModels { project_id: String },
+    #[route("/factories/:project_id/settings/platform")]
+    PlatformSettings { project_id: String },
+    #[route("/factories/:project_id/settings/platform/:section")]
+    PlatformSettingsSection { project_id: String, section: String },
+    #[route("/factories/:project_id/v2/settings")]
+    V2Settings { project_id: String },
+    #[route("/factories/:project_id/studio/settings")]
+    StudioSettings { project_id: String },
+    #[route("/factories/:project_id/studio/resources")]
+    StudioResources { project_id: String },
     #[route("/factories/:project_id/settings/skills/:name")]
     SettingsSkill { project_id: String, name: String },
     #[route("/factories/:project_id/settings/environments/new?:provider")]
@@ -452,6 +519,7 @@ mod tests {
     use std::str::FromStr;
 
     use super::{Route, config_route, return_to_route};
+    use crate::parity;
 
     fn route(path: &str) -> Route {
         Route::from_str(path).unwrap_or_else(|error| panic!("{path} should parse: {error}"))
@@ -459,6 +527,19 @@ mod tests {
 
     #[test]
     fn shipped_client_addresses_reach_their_pages_not_the_not_found_page() {
+        assert!(matches!(
+            route("/knowledge"),
+            Route::KnowledgeExplorer { .. }
+        ));
+        assert!(matches!(
+            route("/knowledge?instance=main&page=p1&item=i1&view=page"),
+            Route::KnowledgeExplorer {
+                instance: Some(instance),
+                page: Some(page),
+                item: Some(item),
+                view: Some(view),
+            } if instance == "main" && page == "p1" && item == "i1" && view == "page"
+        ));
         assert!(matches!(
             route("/factories/f1/cards/abc"),
             Route::Card { work_item_id, .. } if work_item_id == "abc"
@@ -479,6 +560,61 @@ mod tests {
             route("/factories/f1/settings/board?board=ops"),
             Route::SettingsBoard { board: Some(board), .. } if board == "ops"
         ));
+        for (section, kind) in [
+            ("server", parity::s9::ScreenKind::Server),
+            ("models", parity::s9::ScreenKind::Models),
+            ("integrations", parity::s9::ScreenKind::Integrations),
+            ("sandboxes", parity::s9::ScreenKind::Sandboxes),
+            ("security", parity::s9::ScreenKind::Security),
+            ("storage", parity::s9::ScreenKind::Storage),
+            ("monitoring", parity::s9::ScreenKind::Monitoring),
+            ("live-events", parity::s9::ScreenKind::LiveEvents),
+        ] {
+            let path = format!("/factories/f1/settings/platform/{section}");
+            assert_eq!(
+                route(&path),
+                Route::PlatformSettingsSection {
+                    project_id: "f1".into(),
+                    section: section.into(),
+                }
+            );
+            assert_eq!(crate::pages::platform_screen(section), Some(kind));
+        }
+        for section in ["environments", "mcps", "variables", "secrets"] {
+            assert!(crate::pages::platform_screen(section).is_none());
+            assert!(crate::parity::s9::platform::is_project_settings(section));
+            assert_eq!(
+                route(&format!("/factories/f1/settings/{section}")),
+                Route::Settings {
+                    project_id: "f1".into(),
+                    section: section.into(),
+                }
+            );
+        }
+        assert_eq!(
+            route("/factories/f1/settings/platform"),
+            Route::PlatformSettings {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/v2/settings"),
+            Route::V2Settings {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/studio/settings"),
+            Route::StudioSettings {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/studio/resources"),
+            Route::StudioResources {
+                project_id: "f1".into()
+            }
+        );
         for page in ["models", "preferences"] {
             assert!(matches!(
                 route(&format!("/factories/f1/settings/{page}")),
@@ -544,6 +680,35 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn all_six_evidence_routes_parse_with_their_queries() {
+        assert!(matches!(
+            route("/factories/f1/runs/r1/files?scope=all&commit=abc"),
+            Route::RunFiles { project_id, run_id, scope: Some(scope), commit: Some(commit) }
+                if project_id == "f1" && run_id == "r1" && scope == "all" && commit == "abc"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/artifacts"),
+            Route::RunArtifacts { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/logs"),
+            Route::RunLogs { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/events?view=events"),
+            Route::RunEvents { view: Some(view), .. } if view == "events"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/source"),
+            Route::RunSource { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/settings?view=json"),
+            Route::RunSettings { view: Some(view), .. } if view == "json"
+        ));
     }
 
     #[test]

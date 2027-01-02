@@ -376,22 +376,52 @@ pub(crate) fn router() -> Router {
 #[cfg(test)]
 mod tests {
     use axum::{
+        Router,
         body::Body,
-        http::{Request, StatusCode},
+        http::{Method, Request, StatusCode},
     };
     use tower::ServiceExt;
 
-    use super::{OPERATIONS, router};
-    use crate::units::parity::sample_path;
+    use super::OPERATIONS;
+    use crate::units::parity::{State, dispatch, find, sample_path};
+
+    #[tokio::test]
+    async fn every_ma10_operation_passes_the_registry_to_its_mounted_handler()
+    -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(OPERATIONS.len(), 36);
+        let app = Router::new()
+            .fallback(|| async { StatusCode::IM_A_TEAPOT })
+            .layer(axum::middleware::from_fn(dispatch));
+        for operation in OPERATIONS {
+            assert_eq!(operation.state, State::Legacy, "{}", operation.operation);
+            let path = sample_path(operation.path);
+            let method = Method::from_bytes(operation.method.as_bytes())?;
+            assert_eq!(
+                find(&method, &path).map(|found| found.operation),
+                Some(operation.operation)
+            );
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::empty())?;
+            assert_eq!(
+                app.clone().oneshot(request).await?.status(),
+                StatusCode::IM_A_TEAPOT,
+                "{}",
+                operation.operation
+            );
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn non_typed_ma10_operations_are_left_to_their_existing_handlers()
     -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(OPERATIONS.len(), 36);
-        let app = router();
+        let app = super::router();
         for operation in OPERATIONS
             .iter()
-            .filter(|operation| operation.state != crate::units::parity::State::Typed501)
+            .filter(|operation| operation.state != State::Typed501)
         {
             let request = Request::builder()
                 .method(operation.method)

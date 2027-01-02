@@ -224,6 +224,12 @@ async fn serve_ui(
     request: Request,
     next: Next,
 ) -> Response {
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.uri().path() == "/"
+        && units::fabro::access::root_json_requested(request.headers())
+    {
+        return next.run(request).await;
+    }
     if units::builtin_mcp::discovery_path(request.uri().path())
         || request.uri().path().starts_with("/browser/")
     {
@@ -661,7 +667,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .map_err(|error| -> Box<dyn Error> { error.message.into() })?
     {
         Some(config) => Some(Arc::new(
-            units::factory_scarlett_api_vector_pg::VectorPgStore::open(pool.clone(), config)
+            units::factory_scarlett_api_vector_pg::VectorPgStore::open_http(pool.clone(), config)
                 .await
                 .map_err(|error| -> Box<dyn Error> { error.message.into() })?,
         )),
@@ -944,9 +950,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let background_task_reads = units::BackgroundTaskReads::from_setting(
         launch_environment::var("SCARLETT_BACKGROUND_TASK_READS").as_deref(),
     );
+    // Mount the Fabro access routes after units::router so they sit outside the
+    // Scarlett request gate: the Fabro handlers own their own authentication and
+    // error bodies (matching upstream), instead of the gate's catch-all 401/404.
+    // `/health` stays with the existing health router.
+    let fabro_access = units::fabro::router(&projects)?;
     let terminals =
         units::fabro::terminal::Terminals::new(stop.subscribe(), launch_environment::var("PATH"));
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
+        .merge(fabro_access)
         .layer(axum::Extension(route_again_wake))
         .layer(axum::Extension(schedule_wake))
         .layer(axum::Extension(background_task_reads))
