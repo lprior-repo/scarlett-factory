@@ -81,6 +81,7 @@ impl State {
                     && !firing_item.killed
             }
             Event::Started { .. } => false,
+            Event::StartedUnder { .. } => false,
             Event::StartedWithCounts { .. } => false,
             Event::StepStarted { .. } => false,
             Event::Progress { .. } => false,

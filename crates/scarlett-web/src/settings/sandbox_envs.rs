@@ -2,9 +2,8 @@ use dioxus::prelude::*;
 use gloo_net::http::Request;
 use js_sys::Date;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
-use wasm_bindgen::JsCast;
 
-use crate::{ErrorNotice, api};
+use crate::{api, shell::ErrorNotice};
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -91,12 +90,8 @@ pub(super) fn SandboxEnvsBlock(project_id: String) -> Element {
     }));
     let mut dialog = use_signal(|| None::<Dialog>);
     let mut notice = use_signal(|| None::<String>);
-    let cancel = move |()| {
-        close_dialog();
-        dialog.set(None);
-    };
+    let cancel = move |()| dialog.set(None);
     let saved = move |message: String| {
-        close_dialog();
         dialog.set(None);
         notice.set(Some(message));
         env.restart();
@@ -105,6 +100,7 @@ pub(super) fn SandboxEnvsBlock(project_id: String) -> Element {
     let now = Date::new_0();
     let writable = matches!(&*data, Some(Ok(env)) if env.writable);
     rsx! {
+        document::Stylesheet { href: asset!("/assets/sandbox-envs.css") }
         section { class: "sandbox-envs", aria_labelledby: "sandbox-env-heading",
             header { class: "sandbox-envs-header",
                 h2 { id: "sandbox-env-heading", "Environment variables" }
@@ -185,27 +181,6 @@ fn render_row(
     }
 }
 
-const DIALOG_ID: &str = "sandbox-variable-dialog";
-
-fn close_dialog() {
-    let dialog = web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| document.get_element_by_id(DIALOG_ID))
-        .and_then(|element| element.dyn_into::<web_sys::HtmlDialogElement>().ok());
-    if let Some(dialog) = dialog.filter(web_sys::HtmlDialogElement::open) {
-        dialog.close();
-    }
-}
-
-fn open_dialog(event: MountedEvent) {
-    if let Some(dialog) = event
-        .downcast::<web_sys::Element>()
-        .and_then(|element| element.dyn_ref::<web_sys::HtmlDialogElement>())
-    {
-        let _ = dialog.show_modal();
-    }
-}
-
 #[component]
 fn EditVariable(
     project_id: String,
@@ -235,10 +210,11 @@ fn EditVariable(
     };
     let can_save = changed && scope.is_some() && !taken && !pending();
     rsx! {
-        dialog { id: DIALOG_ID, class: "sandbox-env-dialog", aria_labelledby: "sandbox-variable-title",
-            onmounted: open_dialog,
-            oncancel: move |event| { event.prevent_default(); if !pending() { on_cancel.call(()); } },
-            h3 { id: "sandbox-variable-title", if editing { "Edit {input_name}" } else { "Add variable" } }
+        crate::ui::Dialog {
+            class: "sandbox-env-dialog",
+            title: if editing { format!("Edit {input_name}") } else { "Add variable".to_owned() },
+            dismissible: !pending(),
+            on_close: move |()| on_cancel.call(()),
             p { "Values are encrypted and can't be viewed after saving." }
             form {
                 onsubmit: move |event| {
@@ -301,10 +277,12 @@ fn DeleteVariable(
     let mut error = use_signal(|| None::<String>);
     let title = format!("Delete {name}?");
     rsx! {
-        dialog { id: DIALOG_ID, class: "sandbox-env-dialog", role: "alertdialog", aria_labelledby: "sandbox-variable-title",
-            onmounted: open_dialog,
-            oncancel: move |event| { event.prevent_default(); if !pending() { on_cancel.call(()); } },
-            h3 { id: "sandbox-variable-title", "{title}" }
+        crate::ui::Dialog {
+            class: "sandbox-env-dialog",
+            alert: true,
+            title,
+            dismissible: !pending(),
+            on_close: move |()| on_cancel.call(()),
             p { "New commands and builds stop seeing it. Its value can't be recovered." }
             if let Some(message) = error() { ErrorNotice { message } }
             footer {

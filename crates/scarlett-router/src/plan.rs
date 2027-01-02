@@ -383,7 +383,7 @@ pub fn render(s: &Status, at: Millis) -> String {
         let fallback = if s.no_local { "no route" } else { "GPUs" };
         let _ = writeln!(
             out,
-            "Cloud: nothing smarter than local at or below $0.02/M output → {fallback}"
+            "Cloud: nothing above AA 25 and smarter than local at or below $0.05/M output → {fallback}"
         );
     }
     for (i, r) in s.plan.iter().enumerate() {
