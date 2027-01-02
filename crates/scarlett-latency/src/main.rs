@@ -1,3 +1,4 @@
+mod api_ops;
 mod baseline;
 mod clock;
 mod cluster;
@@ -7,6 +8,7 @@ mod durable;
 mod engine_op;
 mod engine_ops;
 mod error;
+mod fixture;
 mod http;
 mod http_ops;
 mod orchestrate;
@@ -139,6 +141,39 @@ async fn service_rows(
     Ok(())
 }
 
+async fn api_read_rows(
+    config: &Config,
+    label: &str,
+    seed: &mut Seed,
+    rows: &mut Vec<Measured>,
+) -> Result<()> {
+    if !api_ops::READS
+        .iter()
+        .any(|(name, _, _)| config.selected(name))
+    {
+        return Ok(());
+    }
+    let home = server::work_dir(&format!("{label}-reads"))?;
+    let result = async {
+        let mut session =
+            api_ops::Session::start(&config.server_bin, &home, config.database_url.as_str(), config.seed)
+                .await?;
+        for &(name, warmup, samples) in api_ops::READS {
+            if !config.selected(name) {
+                continue;
+            }
+            let base = plan(name, warmup, samples, true);
+            let mut op = session.read(name)?;
+            rows.push(run_one(config, seed, base, &mut op).await?);
+        }
+        Ok::<(), error::BenchError>(())
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&home);
+    result?;
+    Ok(())
+}
+
 async fn baseline_rows(
     config: &Config,
     label: &str,
@@ -237,6 +272,7 @@ async fn run_all(config: &Config, label: &str) -> Result<Vec<Measured>> {
     baseline_rows(config, label, &mut seed, &mut rows).await?;
     pure_rows(config, &mut seed, &mut rows).await?;
     service_rows(config, label, &mut seed, &mut rows).await?;
+    api_read_rows(config, label, &mut seed, &mut rows).await?;
     durable_rows(config, label, &mut seed, &mut rows).await?;
     Ok(rows)
 }

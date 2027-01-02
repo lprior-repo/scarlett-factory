@@ -39,7 +39,7 @@ fn origin(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-fn read_headers(port: u16, project: Uuid) -> [(&'static str, String); 3] {
+pub(crate) fn read_headers(port: u16, project: Uuid) -> [(&'static str, String); 3] {
     [
         ("Origin", origin(port)),
         ("Sec-Fetch-Site", String::from("same-origin")),
@@ -85,19 +85,19 @@ fn run_id(value: &Value) -> Result<Uuid> {
         .map_err(|_| http("run_id is not a UUID"))
 }
 
-struct Api {
-    server: Server,
-    client: Client,
+pub(crate) struct Api {
+    pub(crate) server: Server,
+    pub(crate) client: Client,
 }
 
 impl Api {
-    async fn start(bin: &Path, home: &Path, url: &str, seed: u64) -> Result<Self> {
+    pub(crate) async fn start(bin: &Path, home: &Path, url: &str, seed: u64) -> Result<Self> {
         let server = Server::start(bin, home, url, seed).await?;
         let client = server.client().await?;
         Ok(Self { server, client })
     }
 
-    async fn get(&mut self, target: &str, headers: &[(&str, String)]) -> Result<Response> {
+    pub(crate) async fn get(&mut self, target: &str, headers: &[(&str, String)]) -> Result<Response> {
         match self
             .client
             .get(target, &refs(headers), MAX_RESPONSE_BYTES)
@@ -111,7 +111,7 @@ impl Api {
         }
     }
 
-    async fn post(
+    pub(crate) async fn post(
         &mut self,
         target: &str,
         headers: &[(&str, String)],
