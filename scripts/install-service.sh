@@ -44,7 +44,7 @@ link() {
 }
 
 stage() {
-  local binary name
+  local binary helper name
   cd -- "$repo"
   staging=$(mktemp -d -- "$root/release.XXXXXXXX")
   trap 'rm -rf -- "$staging"' EXIT
@@ -54,6 +54,10 @@ stage() {
     --message-format=json-render-diagnostics | jq -r 'select(.executable != null) | .executable')
   [[ -x $binary ]] || fail 'cargo did not report the built server'
   install -m 755 -- "$binary" "$staging/scarlett-native"
+  helper=$(cargo build --release --locked -p scarlett-runtime --bin scarlett-safe-git \
+    --message-format=json-render-diagnostics | jq -r 'select(.executable != null) | .executable')
+  [[ -x $helper ]] || fail 'cargo did not report the built safe-git helper'
+  install -m 755 -- "$helper" "$staging/scarlett-safe-git"
   cargo run --quiet --release --locked --manifest-path tools/package/Cargo.toml \
     --bin build-web -- --repo-root "$repo" "$staging/ui" >&2
   for name in "$unit" "$verifier_unit"; do
@@ -92,6 +96,8 @@ activate() {
   local mode=$1 old='' previous='' services=$unit
   [[ -f $release/scarlett-native && ! -L $release/scarlett-native && -x $release/scarlett-native ]] ||
     fail 'release has no server executable'
+  [[ -f $release/scarlett-safe-git && ! -L $release/scarlett-safe-git && -x $release/scarlett-safe-git ]] ||
+    fail 'release has no safe-git helper executable'
   [[ -s $release/ui/index.html ]] || fail 'release has no web UI'
   [[ -s $release/systemd/$unit ]] || fail "release has no $unit"
   if present "$root/current"; then

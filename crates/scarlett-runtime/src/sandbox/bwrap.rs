@@ -321,6 +321,39 @@ pub(crate) fn flow_command(
     Ok(command)
 }
 
+pub(crate) fn helper_command(
+    helper: &Path,
+    workspace: fs::File,
+    request: &[OsString],
+) -> Result<tokio::process::Command, SandboxError> {
+    ensure_isolated_root()?;
+    let limits = ResourceLimits::from_environment()?;
+    let mut command = tokio::process::Command::new(BWRAP);
+    command
+        .kill_on_drop(true)
+        .env_clear()
+        .current_dir("/")
+        .process_group(0)
+        .stdin(std::process::Stdio::from(workspace))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .args(isolation_ops(&limits));
+    command
+        .args(["--ro-bind-fd", "0", "/workspace"])
+        .args(bind_ops("--ro-bind", helper, Path::new("/safe-git-helper")))
+        .args(["--remount-ro", "/", "--chdir", "/workspace"])
+        .args(["--setenv", "PATH", "/usr/bin:/bin"])
+        .args(["--setenv", "HOME", "/tmp"])
+        .arg("--")
+        .args(limit_ops(
+            &limits,
+            &["--nofile=1024", "--cpu=600", "--fsize=536870912"],
+        ))
+        .arg("/safe-git-helper")
+        .args(request);
+    Ok(command)
+}
+
 fn policy_ops(
     scope: &Scope,
     cwd: &Path,
