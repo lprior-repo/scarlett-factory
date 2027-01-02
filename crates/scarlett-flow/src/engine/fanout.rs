@@ -232,7 +232,9 @@ fn bounded_delay(initial: u64, factor: u64, exponent: u64, cap: u64) -> u64 {
             base = bounded_mul(base, base, cap);
         }
     }
-    assert!(power == 0 || result >= cap);
+    if power != 0 {
+        assert!(result >= cap);
+    }
     assert!(result <= cap);
     result
 }
@@ -244,8 +246,10 @@ fn bounded_mul(left: u64, right: u64, cap: u64) -> u64 {
         None => cap,
     };
     assert!(result <= cap);
-    assert!(result == 0 || left > 0);
-    assert!(result == 0 || right > 0);
+    if result != 0 {
+        assert!(left > 0);
+        assert!(right > 0);
+    }
     result
 }
 
@@ -440,7 +444,10 @@ impl Fanout {
     }
 
     pub fn catch_up(mut state: Self, events: &[FanoutEvent]) -> Result<Self, FanoutError> {
-        let mut out = FanoutOut::default();
+        let mut out = FanoutOut {
+            records: Vec::new(),
+            commands: Vec::new(),
+        };
         for index in 0..events.len() {
             let event = match events.get(index) {
                 Some(event) => event,
@@ -725,7 +732,10 @@ impl Fanin {
     }
 
     pub fn catch_up(mut state: Self, events: &[FaninEvent]) -> Result<Self, FanoutError> {
-        let mut out = FaninOut::default();
+        let mut out = FaninOut {
+            records: Vec::new(),
+            commands: Vec::new(),
+        };
         for event in events {
             let (next_state, next_out) = Self::apply(state, event.clone(), out);
             state = next_state;
@@ -906,10 +916,11 @@ impl Scheduler {
                 None => *now_ms,
             };
             let mut generation = state.generation;
-            let mut step: u32 = 0;
             let max_steps: u32 = 64;
-            while next <= *now_ms {
-                assert!(step < max_steps);
+            for _step in 0..max_steps {
+                if next > *now_ms {
+                    break;
+                }
                 let Some(next_generation) = generation.checked_add(1) else {
                     panic!("generation overflow");
                 };
@@ -931,8 +942,8 @@ impl Scheduler {
                         break;
                     }
                 }
-                step += 1;
             }
+            assert!(next > *now_ms);
             state.generation = generation;
             state.next_fire_ms = Some(next);
         }
@@ -941,7 +952,10 @@ impl Scheduler {
     }
 
     pub fn catch_up(mut state: Self, events: &[ScheduleEvent]) -> Self {
-        let mut out = ScheduleOut::default();
+        let mut out = ScheduleOut {
+            records: Vec::new(),
+            commands: Vec::new(),
+        };
         for event in events {
             let (next_state, next_out) = Self::apply(state, event.clone(), out);
             state = next_state;
@@ -961,7 +975,14 @@ impl Scheduler {
             None => now_ms,
         };
         let mut generation = state.generation;
-        while next <= now_ms {
+        let span = match now_ms.checked_sub(next) {
+            Some(delta) => delta,
+            None => 0,
+        };
+        for _ in 0..=span {
+            if next > now_ms {
+                break;
+            }
             let Some(next_generation) = generation.checked_add(1) else {
                 panic!("generation overflow");
             };
