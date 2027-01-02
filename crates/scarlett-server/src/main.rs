@@ -56,6 +56,12 @@ use scarlett_runtime::workspace::local_sandbox::{LocalFactorySandbox, SandboxEnv
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::sync::watch;
 
+#[cfg(feature = "e2e-lab")]
+fn github_lab_token_result() -> Result<Option<units::github_collaborator::GithubTokenAuth>, Box<dyn Error>> {
+    let api_base = units::github_collaborator::github_lab_base().map_err(|error| -> Box<dyn Error> { error.into() })?;
+    Ok(Some(units::github_collaborator::github_lab_client(&api_base)?))
+}
+
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
     if !launch_root::lab_mode() {
         return Ok(None);
@@ -869,6 +875,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         },
         github_token: match &source_control_config.github {
             Some(environment::GithubAuth::Token(token)) => {
+                #[cfg(feature = "e2e-lab")]
+                {
+                    let lab = github_lab_token_result()?;
+                    lab.or(Some(Arc::new(units::github_collaborator::GithubTokenAuth::new(
+                        token.clone(),
+                        github_test_root()?,
+                    )?)))
+                }
+                #[cfg(not(feature = "e2e-lab"))]
                 Some(Arc::new(units::github_collaborator::GithubTokenAuth::new(
                     token.clone(),
                     github_test_root()?,
