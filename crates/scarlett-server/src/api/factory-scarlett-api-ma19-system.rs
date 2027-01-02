@@ -40,7 +40,7 @@ fn packages_response(observability: SystemObservability) -> Value {
     let version = env!("CARGO_PKG_VERSION");
     let mut body = json!({
         "isDev": launch_flag("SCARLETT_DEV"),
-        "cmsEnabled": true,
+        "cmsEnabled": false,
         "liveKitConnectionRouteEnabled": false,
         "observabilityEnabled": observability.enabled,
         "runtime": {
@@ -305,7 +305,7 @@ mod tests {
             body,
             json!({
                 "isDev": false,
-                "cmsEnabled": true,
+                "cmsEnabled": false,
                 "liveKitConnectionRouteEnabled": false,
                 "observabilityEnabled": false,
                 "runtime": {

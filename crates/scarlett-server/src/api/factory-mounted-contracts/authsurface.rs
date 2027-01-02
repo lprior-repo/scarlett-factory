@@ -1,5 +1,13 @@
 use super::*;
 
+fn databaseless_app() -> Router {
+    crate::units::test_app(
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+            "postgres://unused@127.0.0.1:1/unneeded",
+        ),
+    )
+}
+
 #[tokio::test]
 async fn mounted_auth_capabilities_and_current_user_report_disabled_auth_truthfully() -> TestResult
 {
@@ -140,5 +148,98 @@ async fn mounted_me_is_public_and_null_without_session() -> TestResult {
         public_read(&router, "/api/auth/me", &[("host", "attacker.example")]).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, Value::Null);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_auth_dispatch_returns_exact_scarlett_json_errors() -> TestResult {
+    let router = databaseless_app();
+    for (method, path, expected_status, expected_body) in [
+        (Method::GET, "/api/auth/nope", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::POST, "/api/auth/nope", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::GET, "/api/auth/sso", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::POST, "/api/auth/sso/unknown", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::GET, "/api/auth/sso/callback/extra", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::GET, "/api/auth/credentials", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::GET, "/api/auth/roles", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::GET, "/api/auth/roles/admin", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::GET, "/api/auth/roles/admin/permissions/extra", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::GET, "/api/auth/roles//permissions", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::GET, "/api/auth/credentials/sign-in", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::GET, "/api/auth/credentials/sign-up", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::POST, "/api/auth/sso/login", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::POST, "/api/auth/sso/callback", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::POST, "/api/auth/permission-patterns", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::GET, "/api/auth/logout", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::GET, "/api/auth/refresh", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::POST, "/api/auth/roles/admin/permissions", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::POST, "/api/auth/capabilities", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::POST, "/api/auth/me", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::DELETE, "/api/auth/me", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+    ] {
+        let (status, headers, bytes) = raw(&router, method.clone(), path, None).await?;
+        assert_eq!(status, expected_status, "{method} {path}: {bytes:?}");
+        assert_eq!(serde_json::from_slice::<Value>(&bytes)?, expected_body, "{method} {path}");
+        assert!(
+            headers.get(axum::http::header::LOCATION).is_none(),
+            "{method} {path} unexpectedly redirected"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_non_loopback_auth_dispatch_preserves_handler_and_loopback_errors() -> TestResult {
+    let router = databaseless_app();
+    for (method, path, expected_status, expected_body) in [
+        (Method::POST, "/api/auth/capabilities", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::DELETE, "/api/auth/me", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::GET, "/api/auth/credentials/sign-in", StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Method not allowed"})),
+        (Method::GET, "/api/auth/nope", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::GET, "/api/auth/sso/callback/extra", StatusCode::NOT_FOUND, json!({"error":"Not found"})),
+        (Method::GET, "/api/auth/permission-patterns", StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})),
+        (Method::POST, "/api/auth/permission-patterns", StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})),
+        (Method::POST, "/api/auth/roles/admin/permissions", StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})),
+        (Method::GET, "/api/auth/roles/admin/permissions/extra", StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})),
+    ] {
+        let request = Request::builder()
+            .method(method.clone())
+            .uri(path)
+            .header(header::HOST, "attacker.example")
+            .body(Body::empty())?;
+        let response = timeout(Duration::from_secs(30), router.clone().oneshot(request)).await??;
+        assert_eq!(response.status(), expected_status, "{method} {path}");
+        assert!(
+            response.headers().get(header::LOCATION).is_none(),
+            "{method} {path} unexpectedly redirected"
+        );
+        let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes)?,
+            expected_body,
+            "{method} {path}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_unknown_non_auth_api_routes_keep_the_outer_plain_text_404() -> TestResult {
+    let router = databaseless_app();
+    let (status, headers, bytes) = raw(
+        &router,
+        Method::GET,
+        "/api/definitely-not-an-auth-route",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(bytes.as_ref(), b"404 Not Found");
+    assert_eq!(
+        headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("text/plain; charset=UTF-8")
+    );
     Ok(())
 }

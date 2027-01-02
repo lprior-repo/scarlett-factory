@@ -231,24 +231,6 @@ pub(super) fn root_object_error(headers: &axum::http::HeaderMap, received: &str)
     )
 }
 
-pub(super) fn expected_string_error(
-    headers: &axum::http::HeaderMap,
-    field: &str,
-    received: &str,
-) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({
-            "error": "Invalid request body",
-            "issues": [{
-                "field": field,
-                "message": format!("Invalid input: expected string, received {received}")
-            }]
-        }),
-        headers,
-    )
-}
-
 pub(super) fn payload_too_large(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::PAYLOAD_TOO_LARGE,
@@ -460,27 +442,71 @@ fn github_redirect(request: Request, location: &str) -> Response {
     response
 }
 
+fn scarlett_method_not_allowed(request: &Request) -> Response {
+    native_json(
+        StatusCode::METHOD_NOT_ALLOWED,
+        json!({"error": "Method not allowed"}),
+        request.headers(),
+    )
+}
+
+fn scarlett_not_found(request: &Request) -> Response {
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error": "Not found"}),
+        request.headers(),
+    )
+}
+
+fn role_permissions_path(path: &str) -> bool {
+    path.strip_prefix("/api/auth/roles/").is_some_and(|tail| {
+        let mut segments = tail.split('/');
+        matches!(segments.next(), Some(role) if !role.is_empty())
+            && segments.next() == Some("permissions")
+            && segments.next().is_none()
+    })
+}
+
 pub(super) async fn unconfigured_auth(request: Request) -> Response {
+    use axum::http::Method;
+
     let path = request.uri().path().to_owned();
-    if (path == "/api/auth/permission-patterns" || path.starts_with("/api/auth/roles/"))
-        && !local_mutation_request(&request)
-    {
+    let method = request.method().clone();
+    let gated = path == "/api/auth/permission-patterns" || path.starts_with("/api/auth/roles/");
+    if gated && !local_mutation_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized"}),
             request.headers(),
         );
     }
-    match path.as_str() {
-        "/api/auth/permission-patterns" => {
+    let known = matches!(
+        path.as_str(),
+        "/api/auth/capabilities"
+            | "/api/auth/me"
+            | "/api/auth/permission-patterns"
+            | "/api/auth/sso/callback"
+            | "/api/auth/sso/login"
+            | "/api/auth/logout"
+            | "/api/auth/refresh"
+            | "/api/auth/credentials/sign-in"
+            | "/api/auth/credentials/sign-up"
+    ) || role_permissions_path(&path);
+    if !known {
+        return scarlett_not_found(&request);
+    }
+    let sign_up = match (method, path.as_str()) {
+        (Method::GET, "/api/auth/capabilities") => return capabilities(request).await,
+        (Method::GET, "/api/auth/me") => return current_user(request).await,
+        (Method::GET, "/api/auth/permission-patterns") => {
             return native_json(
                 StatusCode::OK,
                 json!({"patterns": PERMISSION_PATTERN_NAMES}),
                 request.headers(),
             );
         }
-        "/api/auth/sso/callback" => return callback(request),
-        "/api/auth/sso/login" => {
+        (Method::GET, "/api/auth/sso/callback") => return callback(request),
+        (Method::GET, "/api/auth/sso/login") => {
             let query = QueryParams::parse(request.uri().query());
             if let Err(issue) = query.string("redirect_uri") {
                 return invalid_query(&[issue], request.headers());
@@ -491,41 +517,30 @@ pub(super) async fn unconfigured_auth(request: Request) -> Response {
                 request.headers(),
             );
         }
-        "/api/auth/logout" => {
+        (Method::POST, "/api/auth/logout") => {
             return native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error": "Logout not configured"}),
                 request.headers(),
             );
         }
-        "/api/auth/refresh" => {
+        (Method::POST, "/api/auth/refresh") => {
             return native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error": "Session refresh not configured"}),
                 request.headers(),
             );
         }
-        path if path.starts_with("/api/auth/roles/") => {
+        (Method::GET, _) if role_permissions_path(&path) => {
             return native_json(
                 StatusCode::FORBIDDEN,
                 json!({"error": "Admin access required"}),
                 request.headers(),
             );
         }
-        _ => {}
-    }
-    let sign_up = match (request.method(), path.as_str()) {
-        (&axum::http::Method::POST, "/api/auth/credentials/sign-in") => false,
-        (&axum::http::Method::POST, "/api/auth/credentials/sign-up") => true,
-        (&axum::http::Method::POST, _) => return callback(request),
-        (_, "/api/auth/credentials/sign-in" | "/api/auth/credentials/sign-up") => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": "Credentials authentication not configured"}),
-                request.headers(),
-            );
-        }
-        _ => return callback(request),
+        (Method::POST, "/api/auth/credentials/sign-in") => false,
+        (Method::POST, "/api/auth/credentials/sign-up") => true,
+        _ => return scarlett_method_not_allowed(&request),
     };
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {

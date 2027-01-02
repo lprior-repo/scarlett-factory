@@ -5,11 +5,6 @@ use super::*;
 pub(super) fn router() -> Router<Original> {
     Router::new()
         .route(
-            "/api/auth/capabilities",
-            any(factory_scarlett_api_auth::capabilities),
-        )
-        .route("/api/auth/me", any(factory_scarlett_api_auth::current_user))
-        .route(
             "/auth/me",
             any(factory_scarlett_api_auth::deployer_current_user),
         )

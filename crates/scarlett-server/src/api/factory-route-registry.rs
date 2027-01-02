@@ -15,6 +15,9 @@ struct Route {
 include!("factory-route-registry.generated.rs");
 
 pub(super) fn is_registered(method: &Method, path: &str) -> bool {
+    if path.starts_with("/api/auth/") {
+        return true;
+    }
     (method == Method::GET
         && (matches!(
             path,

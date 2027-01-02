@@ -325,7 +325,7 @@ async fn mounted_packages_endpoint_reports_native_rust_runtime_and_packages() ->
     );
     assert_eq!(packages["storageType"], "PostgreSQL");
     assert!(packages["isDev"].is_boolean());
-    assert_eq!(packages["cmsEnabled"], true);
+    assert_eq!(packages["cmsEnabled"], false);
     assert_eq!(packages["liveKitConnectionRouteEnabled"], false);
     assert!(packages["observabilityEnabled"].is_boolean());
     assert!(!packages.to_string().contains("@scarlett/"), "{packages}");

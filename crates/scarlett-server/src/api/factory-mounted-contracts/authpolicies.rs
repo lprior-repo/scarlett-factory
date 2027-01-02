@@ -234,26 +234,41 @@ async fn mounted_permission_patterns_and_role_permissions_follow_auth_contracts(
 async fn mounted_permission_patterns_and_roles_require_loopback() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    for path in [
-        "/api/auth/permission-patterns",
-        "/api/auth/roles/admin/permissions",
+    for (method, path) in [
+        (Method::POST, "/api/auth/permission-patterns"),
+        (Method::GET, "/api/auth/permission-patterns"),
+        (Method::POST, "/api/auth/roles/admin/permissions"),
+        (Method::GET, "/api/auth/roles/admin/permissions"),
+        (Method::GET, "/api/auth/roles/admin/permissions/extra"),
     ] {
         let request = Request::builder()
-            .method(Method::GET)
+            .method(method.clone())
             .uri(path)
             .header(header::HOST, "attacker.example")
             .body(Body::empty())?;
         let response = timeout(Duration::from_secs(30), router.clone().oneshot(request))
             .await
             .map_err(|error| format!("{path}: request timed out: {error}"))??;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
         let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
         assert_eq!(
             serde_json::from_slice::<Value>(&bytes)?,
             json!({"error": "unauthorized"}),
-            "{path}"
+            "{method} {path}"
         );
     }
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/api/auth/nope")
+        .header(header::HOST, "attacker.example")
+        .body(Body::empty())?;
+    let response = timeout(Duration::from_secs(30), router.clone().oneshot(request)).await??;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes)?,
+        json!({"error":"Not found"})
+    );
     Ok(())
 }
 
@@ -488,7 +503,7 @@ async fn mounted_disabled_sso_and_credentials_return_error_contracts() -> TestRe
 }
 
 #[tokio::test]
-async fn mounted_credentials_report_distinct_json_parser_diagnostics() -> TestResult {
+async fn mounted_credentials_pin_serde_parser_text_as_u4_divergence() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let mut messages = Vec::new();
@@ -515,7 +530,13 @@ async fn mounted_credentials_report_distinct_json_parser_diagnostics() -> TestRe
                 .to_owned(),
         );
     }
-    assert_ne!(messages[0], messages[1]);
+    assert_eq!(
+        messages,
+        [
+            "Invalid JSON at line 1 column 1",
+            "Invalid JSON at line 1 column 5"
+        ]
+    );
     Ok(())
 }
 
@@ -618,7 +639,33 @@ async fn mounted_responses_keep_the_upstream_parser_text() -> TestResult {
 }
 
 #[tokio::test]
-async fn inner_loopback_check_guards_permission_reads_without_the_outer_gate() -> TestResult {
+async fn inner_loopback_gate_precedes_auth_route_matching_g6_d4_u4() -> TestResult {
+    for (method, path, expected_status) in [
+        (Method::POST, "/api/auth/permission-patterns", StatusCode::UNAUTHORIZED),
+        (Method::GET, "/api/auth/permission-patterns", StatusCode::UNAUTHORIZED),
+        (Method::GET, "/api/auth/nope", StatusCode::NOT_FOUND),
+        (Method::GET, "/api/auth/roles/admin/permissions/extra", StatusCode::UNAUTHORIZED),
+    ] {
+        let request = Request::builder()
+            .method(method.clone())
+            .uri(path)
+            .header(header::HOST, "attacker.example")
+            .header(header::ORIGIN, "http://attacker.example")
+            .body(Body::empty())?;
+        let response = crate::units::factory_scarlett_api_auth::unconfigured_auth(request).await;
+        assert_eq!(response.status(), expected_status, "{method} {path}");
+        let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
+        let expected_body = if expected_status == StatusCode::UNAUTHORIZED {
+            json!({"error":"unauthorized"})
+        } else {
+            json!({"error":"Not found"})
+        };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes)?,
+            expected_body,
+            "{method} {path}"
+        );
+    }
     for path in [
         "/api/auth/permission-patterns",
         "/api/auth/roles/admin/permissions",
@@ -630,7 +677,10 @@ async fn inner_loopback_check_guards_permission_reads_without_the_outer_gate() -
             ("localhost", Some("http://attacker.example"), false),
             ("localhost", None, false),
         ] {
-            let mut builder = Request::builder().uri(path).header(header::HOST, host);
+            let mut builder = Request::builder()
+                .method(Method::GET)
+                .uri(path)
+                .header(header::HOST, host);
             if let Some(origin) = origin {
                 builder = builder.header(header::ORIGIN, origin);
             }
