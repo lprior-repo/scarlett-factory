@@ -50,6 +50,20 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
         || super::parity::find(method, path).is_some()
 }
 
+pub(super) fn allowed_methods(path: &str) -> Vec<&'static str> {
+    [
+        (Method::GET, "GET,HEAD"),
+        (Method::POST, "POST"),
+        (Method::PUT, "PUT"),
+        (Method::PATCH, "PATCH"),
+        (Method::DELETE, "DELETE"),
+    ]
+    .into_iter()
+    .filter(|(method, _)| is_registered(method, path))
+    .map(|(_, allowed)| allowed)
+    .collect()
+}
+
 pub(super) fn registered_request(request: &Request, path: &str) -> bool {
     if path.starts_with("/web/gitlab/") {
         let configured = request

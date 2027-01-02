@@ -1,5 +1,4 @@
 mod atomic;
-mod schema_install;
 mod create;
 mod isolation;
 mod lifecycle;
@@ -7,5 +6,6 @@ mod manage;
 mod paging;
 mod plans;
 mod prune;
+mod schema_install;
 mod scoping;
 mod support;

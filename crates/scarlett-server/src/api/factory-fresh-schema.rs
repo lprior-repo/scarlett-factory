@@ -200,11 +200,9 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
-    scarlett_runtime::flow::store::schema::install_in(&mut transaction).await?;
+    scarlett_runtime::flow::store::schema::install_if_missing_in(&mut transaction).await?;
     for migration in api_additive::ADDITIVE_MIGRATIONS {
-        sqlx::raw_sql(migration)
-            .execute(&mut *transaction)
-            .await?;
+        sqlx::raw_sql(migration).execute(&mut *transaction).await?;
     }
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;

@@ -14,14 +14,14 @@ use super::{factory_request_gate, native_json};
 pub mod mastra;
 
 pub mod error;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod foundation_tests;
 pub mod page;
 pub mod principal;
 pub mod project;
 pub mod request_id;
 pub mod scope_audit;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod foundation_tests;
 
 pub use error::{ApiError, ErrorIssue, HttpError};
 pub use page::{Page, PageCursor, PageRequest};
@@ -167,28 +167,6 @@ pub(crate) fn typed_not_implemented(operation: &Operation, headers: &HeaderMap) 
         }),
     };
     native_json(StatusCode::NOT_IMPLEMENTED, body, headers)
-}
-
-pub(crate) fn method_not_allowed(path: &str) -> Option<Response> {
-    let allowed = OPERATIONS
-        .iter()
-        .filter(|operation| {
-            operation.family == Family::Fabro
-                && operation.state == State::ExistingSurface
-                && path_matches(operation.path, path)
-        })
-        .map(|operation| match operation.method {
-            "GET" => "GET,HEAD",
-            method => method,
-        })
-        .collect::<Vec<_>>();
-    (!allowed.is_empty()).then(|| {
-        (
-            StatusCode::METHOD_NOT_ALLOWED,
-            [(header::ALLOW, allowed.join(","))],
-        )
-            .into_response()
-    })
 }
 
 pub(crate) async fn dispatch(request: Request, next: Next) -> Response {
@@ -457,18 +435,6 @@ mod tests {
         let unrelated = app.oneshot(local_request(Method::GET, "/")).await?;
         assert_eq!(unrelated.status(), StatusCode::IM_A_TEAPOT);
         Ok(())
-    }
-
-    #[test]
-    fn only_served_fabro_paths_answer_a_wrong_method_with_405() {
-        let response = method_not_allowed("/api/v1/system/prune/runs").unwrap();
-        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
-        assert_eq!(response.headers()["allow"], "POST");
-        let response = method_not_allowed("/api/v1/settings").unwrap();
-        assert_eq!(response.headers()["allow"], "GET,HEAD");
-        assert!(method_not_allowed("/api/v1/runs").is_none());
-        assert!(method_not_allowed("/api/agents").is_none());
-        assert!(method_not_allowed("/api/v1/system/absent").is_none());
     }
 
     #[test]

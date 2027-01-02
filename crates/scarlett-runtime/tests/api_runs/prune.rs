@@ -237,28 +237,31 @@ async fn a_parent_acquiring_a_sandbox_during_the_prune_keeps_its_child() -> Test
     Ok(())
 }
 
-+#[tokio::test]
-+async fn project_rows_accept_null_labels_and_can_prune_the_run() -> TestResult {
-+    let pool = pool().await?;
-+    let scope = scope("demo")?;
-+    let run = finished(&pool, &scope, "null-labels").await?;
-+    sqlx::query("UPDATE public.scarlett_api_runs SET labels = NULL WHERE run_id = $1")
-+        .bind(run)
-+        .execute(&pool)
-+        .await?;
-+
-+    let listed = project_runs(&pool, "acme", "demo").await?;
-+    let listed = listed
-+        .iter()
-+        .find(|candidate| candidate.id() == run)
-+        .ok_or("run with NULL labels missing from the project")?;
-+    assert!(listed.labels().is_empty());
-+    assert!(listed.may_be_deleted());
-+    assert_eq!(prune_run(&pool, "acme", "demo", run).await?, Pruned::Removed);
-+    assert_eq!(stored(&pool, run).await?, (false, false));
-+    Ok(())
-+}
-+
+#[tokio::test]
+async fn project_rows_accept_null_labels_and_can_prune_the_run() -> TestResult {
+    let pool = pool().await?;
+    let scope = scope("demo")?;
+    let run = finished(&pool, &scope, "null-labels").await?;
+    sqlx::query("UPDATE public.scarlett_api_runs SET labels = NULL WHERE run_id = $1")
+        .bind(run)
+        .execute(&pool)
+        .await?;
+
+    let listed = project_runs(&pool, "acme", "demo").await?;
+    let listed = listed
+        .iter()
+        .find(|candidate| candidate.id() == run)
+        .ok_or("run with NULL labels missing from the project")?;
+    assert!(listed.labels().is_empty());
+    assert!(listed.may_be_deleted());
+    assert_eq!(
+        prune_run(&pool, "acme", "demo", run).await?,
+        Pruned::Removed
+    );
+    assert_eq!(stored(&pool, run).await?, (false, false));
+    Ok(())
+}
+
 #[tokio::test]
 async fn project_rows_report_orphans_labels_sizes_and_unstarted_runs() -> TestResult {
     let pool = pool().await?;

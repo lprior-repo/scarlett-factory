@@ -940,26 +940,26 @@ fn start_times_keep_the_upstream_offset_and_precision() {
     }
 }
 
-+#[tokio::test]
-+async fn host_usage_aggregates_all_and_only_finished_run_bytes() {
-+    let runs = SystemRunStore::new(vec![
-+        record("succeeded", "project-a", RunStatus::Succeeded, 30, 10),
-+        record("failed", "project-a", RunStatus::Failed, 30, 20),
-+        record("running", "project-a", RunStatus::Running, 30, 30),
-+        record("pending", "project-a", RunStatus::Pending, 30, 40),
-+        record("cancelled", "project-b", RunStatus::Cancelled, 30, 5),
-+        record("other-project", "project-b", RunStatus::Succeeded, 30, 7),
-+    ]);
-+
-+    assert_eq!(
-+        runs.host_usage().await.unwrap(),
-+        HostRunUsage {
-+            database_bytes: 112,
-+            finished_run_bytes: 42,
-+        }
-+    );
-+}
-+
+#[tokio::test]
+async fn host_usage_aggregates_all_and_only_finished_run_bytes() {
+    let runs = SystemRunStore::new(vec![
+        record("succeeded", "project-a", RunStatus::Succeeded, 30, 10),
+        record("failed", "project-a", RunStatus::Failed, 30, 20),
+        record("running", "project-a", RunStatus::Running, 30, 30),
+        record("pending", "project-a", RunStatus::Pending, 30, 40),
+        record("cancelled", "project-b", RunStatus::Cancelled, 30, 5),
+        record("other-project", "project-b", RunStatus::Succeeded, 30, 7),
+    ]);
+
+    assert_eq!(
+        runs.host_usage().await.unwrap(),
+        HostRunUsage {
+            database_bytes: 112,
+            finished_run_bytes: 42,
+        }
+    );
+}
+
 #[tokio::test]
 async fn a_parent_that_acquires_a_sandbox_after_planning_keeps_its_child() {
     let parent = record("parent", "project-a", RunStatus::Succeeded, 30, 10);
