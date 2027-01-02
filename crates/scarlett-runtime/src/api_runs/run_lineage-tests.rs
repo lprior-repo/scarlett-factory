@@ -6,55 +6,12 @@ use uuid::Uuid;
 
 use super::{LineageError, PullRequestLineage, VerifiedLineage, pull_request_lineage, record_base};
 
-const LINEAGE_MIGRATION: &str = include_str!("../../../../migrations/0485-fb09-run-lineage.sql");
+const RUNS: &str = include_str!("../../../../migrations/0100-api-runs.sql");
+const BLOBS: &str = include_str!("../../../../migrations/0130-api-blobs.sql");
+const CHANGES: &str = include_str!("../../../../migrations/0255-api-run-changes.sql");
+const LINEAGE: &str = include_str!("../../../../migrations/0485-fb09-run-lineage.sql");
 const ORG: &str = "org";
 const PROJECT: &str = "project";
-
-const PREREQUISITE: &str = r#"
-CREATE TABLE public.scarlett_api_runs (
-    org text NOT NULL, project_id text NOT NULL, run_id uuid NOT NULL,
-    PRIMARY KEY (org, project_id, run_id));
-CREATE TABLE public.scarlett_api_blobs (
-    hash text PRIMARY KEY, content bytea NOT NULL, size bigint NOT NULL);
-CREATE TABLE public.scarlett_api_blob_owners (
-    org text NOT NULL, project_id text NOT NULL, run_id uuid NOT NULL,
-    hash text NOT NULL REFERENCES public.scarlett_api_blobs (hash),
-    PRIMARY KEY (run_id, hash));
-CREATE INDEX scarlett_api_blob_owners_scope
-    ON public.scarlett_api_blob_owners (org, project_id, run_id, hash);
-CREATE TABLE public.scarlett_api_run_changes (
-    org text NOT NULL,
-    project_id text NOT NULL,
-    run_id uuid NOT NULL,
-    base_commit text,
-    base_state text NOT NULL DEFAULT 'pending'
-        CHECK (base_state IN ('pending', 'captured', 'unavailable')),
-    base_detail text,
-    final_sha text,
-    final_diff_hash text,
-    final_state text NOT NULL DEFAULT 'pending'
-        CHECK (final_state IN ('pending', 'captured', 'unavailable')),
-    final_detail text,
-    concluded_at timestamptz,
-    final_truncated boolean NOT NULL DEFAULT false,
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (org, project_id, run_id),
-    CONSTRAINT scarlett_api_run_changes_run_fk
-        FOREIGN KEY (org, project_id, run_id)
-        REFERENCES public.scarlett_api_runs (org, project_id, run_id) ON DELETE CASCADE,
-    CHECK (base_commit IS NULL OR octet_length(base_commit) BETWEEN 4 AND 128),
-    CHECK (final_sha IS NULL OR octet_length(final_sha) BETWEEN 4 AND 128),
-    CHECK (final_diff_hash IS NULL OR final_diff_hash ~ '^[0-9a-f]{64}$'),
-    CHECK (base_state <> 'captured' OR base_commit IS NOT NULL),
-    CHECK (base_state <> 'unavailable' OR base_detail IS NOT NULL),
-    CHECK (final_state <> 'captured'
-        OR (final_sha IS NOT NULL AND final_diff_hash IS NOT NULL AND concluded_at IS NOT NULL)),
-    CHECK (final_state <> 'unavailable' OR final_detail IS NOT NULL),
-    CHECK (final_diff_hash IS NULL OR final_state = 'captured')
-);
-CREATE INDEX scarlett_api_run_changes_run
-    ON public.scarlett_api_run_changes (run_id);
-"#;
 
 struct Fixture {
     admin: PgPool,
@@ -83,14 +40,15 @@ impl Fixture {
             .connect_with(options)
             .await
             .expect("connect database");
-        sqlx::raw_sql(PREREQUISITE)
-            .execute(&pool)
+        crate::flow::store::schema::install(&pool)
             .await
-            .expect("install 0255 prerequisite tables");
-        sqlx::raw_sql(LINEAGE_MIGRATION)
-            .execute(&pool)
-            .await
-            .expect("install lineage migration");
+            .expect("install flow schema");
+        for migration in [RUNS, BLOBS, CHANGES, LINEAGE] {
+            sqlx::raw_sql(migration)
+                .execute(&pool)
+                .await
+                .expect("install migration");
+        }
         Self {
             admin,
             pool,
@@ -100,11 +58,37 @@ impl Fixture {
 
     async fn add_run(&self, run_id: Uuid) {
         sqlx::query(
-            "INSERT INTO public.scarlett_api_runs (org,project_id,run_id) VALUES ($1,$2,$3)",
+            "INSERT INTO flow.graph (digest, source, body) VALUES ($1, '', $1) ON CONFLICT DO NOTHING",
+        )
+        .bind([0_u8; 32].as_slice())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO flow.shard (shard, slot, engine_version) VALUES (0, 0, 1) ON CONFLICT DO NOTHING",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO flow.run (run_id, shard, project_id, start_key, graph_digest, engine_version)
+             VALUES ($1, 0, $2, $3, $4, 1)",
+        )
+        .bind(run_id)
+        .bind(PROJECT)
+        .bind(run_id.to_string())
+        .bind([0_u8; 32].as_slice())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO public.scarlett_api_runs
+             (org,project_id,run_id,request_digest,title) VALUES ($1,$2,$3,$4,'run')",
         )
         .bind(ORG)
         .bind(PROJECT)
         .bind(run_id)
+        .bind([0_u8; 32].as_slice())
         .execute(&self.pool)
         .await
         .unwrap();
