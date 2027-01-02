@@ -290,11 +290,7 @@ fn decision(item: &Decision, skipped: bool) -> Element {
             scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
         })
     });
-    let reason = item.reason.as_deref().unwrap_or(if skipped {
-        "Rule did not move the card."
-    } else {
-        "No board’s rules match it."
-    });
+    let reason = decision_reason(item.reason.as_deref(), skipped);
     let time = dates::decision_time(&item.decided_at);
     rsx! {
         p {
@@ -314,5 +310,38 @@ fn decision(item: &Decision, skipped: bool) -> Element {
             }
             time { datetime: "{item.decided_at}", "{time}" }
         }
+    }
+}
+
+fn decision_reason(reason: Option<&str>, skipped: bool) -> &str {
+    reason
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or(if skipped {
+            "Rule did not move the card."
+        } else {
+            "No board’s rules match it."
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decision_reason;
+
+    #[test]
+    fn blank_reasons_use_the_display_fallback() {
+        assert_eq!(
+            decision_reason(Some(" "), true),
+            "Rule did not move the card."
+        );
+        assert_eq!(
+            decision_reason(Some(""), false),
+            "No board’s rules match it."
+        );
+        assert_eq!(decision_reason(None, false), "No board’s rules match it.");
+        assert_eq!(
+            decision_reason(Some("  Existing reason  "), false),
+            "Existing reason"
+        );
     }
 }
