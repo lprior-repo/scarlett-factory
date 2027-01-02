@@ -55,6 +55,10 @@ pub(in super::super) enum StartError {
     StartState(String),
     #[error("Scheduled workflow run ID already exists")]
     ScheduleCollision,
+    #[error("Workflow recovery deferred until its next durable timer")]
+    RecoveryDeferred,
+    #[error("Workflow recovery exceeded its execution deadline")]
+    RecoveryTimeout,
     #[error(transparent)]
     Replay(factory_scarlett_api_workflow_resume::ReplayError),
 }
@@ -415,6 +419,11 @@ fn checkpoint_failure(cause: StartError, message: &str, headers: &HeaderMap) -> 
         StartError::EnginePinnedReplay => error(
             StatusCode::CONFLICT,
             "Workflow run does not match the pinned engine and definition",
+            headers,
+        ),
+        StartError::RecoveryTimeout => error(
+            StatusCode::GATEWAY_TIMEOUT,
+            "Workflow recovery exceeded its execution deadline",
             headers,
         ),
         StartError::Replay(cause) => {

@@ -25,6 +25,7 @@ use scarlett_runtime::{
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::time::Duration;
 #[path = "factory-workflow-dynamic-run/durable_timer.rs"]
 mod durable_timer;
 #[path = "factory-workflow-dynamic-run/graph.rs"]
@@ -44,6 +45,8 @@ pub(in crate::units::factory_scarlett_api_workflows) mod remote;
 #[cfg(test)]
 #[path = "factory-workflow-dynamic-run/restart_tests.rs"]
 mod restart_tests;
+
+pub(super) const RECOVERY_EXECUTION_LIMIT: Duration = Duration::from_secs(15);
 
 pub(in crate::units) struct Services<'a> {
     pub storage: &'a ProjectReads,
@@ -183,8 +186,16 @@ async fn execute(
         steps: Map::new(),
         path: Vec::new(),
     };
-    let (execution, outcome, terminal_seq) =
-        native::run(execution, run, fence, digest, input, body).await?;
+    let (execution, outcome, terminal_seq) = match native::run(
+        execution, run, fence, digest, input, body, mode,
+    )
+    .await?
+    {
+        native::Driven::Settled(execution, outcome, terminal_seq) => {
+            (execution, outcome, terminal_seq)
+        }
+        native::Driven::Deferred => return Err(StartError::RecoveryDeferred),
+    };
     result["steps"] = Value::Object(execution.steps);
     result["stepExecutionPath"] = json!(execution.path);
     result["input"] = execution.init_data;
@@ -270,10 +281,30 @@ async fn start_mode(
         force: false,
         back_off: false,
     };
+    let deadline = (mode == StartMode::Recover)
+        .then(|| tokio::time::Instant::now() + RECOVERY_EXECUTION_LIMIT);
     let lease_result = with_cancelable_workflow_run_lease(run.pool, lease, async |fence| {
-        execute(run, body, fence, &digest, input, mode).await
+        let execution = execute(run, body, fence, &digest, input, mode);
+        match deadline {
+            Some(deadline) => match tokio::time::timeout_at(deadline, execution).await {
+                Ok(result) => result,
+                Err(_) => Err(StartError::RecoveryTimeout),
+            },
+            None => execution.await,
+        }
     })
     .await;
+    if mode == StartMode::Recover
+        && matches!(
+            &lease_result,
+            Ok(LeasedWorkflowRun::Settled(Some(Err(StartError::RecoveryDeferred))))
+                | Ok(LeasedWorkflowRun::LostOwnership(Some(Err(
+                    StartError::RecoveryDeferred
+                ))))
+        )
+    {
+        return Ok(json!({"runId":run.run_id,"status":"running","deferred":true}));
+    }
     let (settled, lost_ownership) = match lease_result {
         Ok(LeasedWorkflowRun::Settled(Some(result))) => (result, false),
         Ok(LeasedWorkflowRun::LostOwnership(Some(result))) => (result, true),
