@@ -113,6 +113,7 @@ pub(super) fn registered_request_decoded(request: &Request, path: &DecodedPath) 
     is_registered_decoded(request.method(), path)
 }
 
+#[cfg(test)]
 fn registered_in(
     routes: &[Route],
     gitlab_routes: &[Route],
@@ -120,14 +121,13 @@ fn registered_in(
     method: &Method,
     path: &str,
 ) -> bool {
-    let decoded = DecodedPath::borrowed(path);
-    registered_in_decoded(
-        routes,
-        gitlab_routes,
-        gitlab_is_configured,
-        method,
-        &decoded,
-    )
+    routes
+        .iter()
+        .chain(gitlab_routes.iter().filter(|_| gitlab_is_configured))
+        .any(|route| {
+            (route.method == "ALL" || route.method.eq_ignore_ascii_case(method.as_str()))
+                && path_matches(route.path, path)
+        })
 }
 
 fn registered_in_decoded(
@@ -319,11 +319,29 @@ fn explicitly_accepts_html(request_headers: &HeaderMap) -> bool {
 
 #[cfg(test)]
 fn path_matches(template: &str, path: &str) -> bool {
-    let decoded = DecodedPath::borrowed(path);
-    let Some(segments) = decoded.segments() else {
+    let Some(decoded) = path
+        .split('/')
+        .map(crate::factory_spa::percent_decode)
+        .collect::<Option<Vec<_>>>()
+    else {
         return false;
     };
-    super::parity::route_index::template_matches(template, segments, MatchRules::Registry)
+    let mut template_segments = template.split('/').peekable();
+    let mut path_segments = decoded.iter().map(|segment| segment.as_ref()).peekable();
+    loop {
+        let (t, p) = (template_segments.next(), path_segments.next());
+        match (t, p) {
+            (None, None) => return true,
+            (Some("*"), _) => return true,
+            (Some(segment), Some(value)) if segment.starts_with(':') && !value.is_empty() => {}
+            (Some(segment), Some(value)) if segment == value => {}
+            (Some(segment), None) if segment.starts_with(':') && segment.ends_with('?') => {}
+            _ => return false,
+        }
+        if template_segments.peek().is_none() && path_segments.peek().is_none() {
+            return true;
+        }
+    }
 }
 pub(super) fn not_found(request_headers: &HeaderMap) -> Response {
     let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
