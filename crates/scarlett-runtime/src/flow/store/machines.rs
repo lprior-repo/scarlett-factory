@@ -181,6 +181,7 @@ async fn settle_steps(
          ), settled AS (
              UPDATE flow.step s
              SET state = 'done', claim_no = s.claim_no + 1, signal = NULL,
+                 finished_at = clock_timestamp(),
                  local_lease = NULL, claimed_by = NULL, claim_until = NULL
              FROM targets t
              WHERE (s.run_id, s.execution, s.firing, s.attempt) =

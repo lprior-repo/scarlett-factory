@@ -201,16 +201,6 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
-    sqlx::raw_sql(include_str!(
-        "../../../../migrations/0120-api-workflow-versions.sql"
-    ))
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::raw_sql(include_str!(
-        "../../../../migrations/0170-fb12-catalog.sql"
-    ))
-    .execute(&mut *transaction)
-    .await?;
     for migration in api_additive::ADDITIVE_MIGRATIONS {
         sqlx::raw_sql(migration).execute(&mut *transaction).await?;
     }
@@ -244,6 +234,14 @@ async fn initialize(
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
     let unassigned_runs = api_additive::install(&mut transaction).await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0120-api-workflow-versions.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/0170-fb12-catalog.sql"))
+        .execute(&mut *transaction)
+        .await?;
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
             "authorId" text NOT NULL, "providerId" text NOT NULL, "connectionId" text NOT NULL,

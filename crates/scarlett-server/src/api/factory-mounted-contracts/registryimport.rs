@@ -33,7 +33,7 @@ async fn skills_api(uri: axum::http::Uri) -> Response {
         "/api/download/demo/reviews/blank" => json!({"files":[{"path":"SKILL.md","contents":""}]}),
         "/api/download/demo/reviews/bad.name" => {
             json!({"files":[{"path":"SKILL.md","contents":"Instructions"}]})
-        }
+        },
         "/api/download/demo/reviews/traversal" => {
             json!({"files":[{"path":"../secret","contents":"secret"}]})
         }

@@ -28,6 +28,8 @@ mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
+mod run_engine;
+mod run_identity;
 mod studio_assets;
 #[path = "parity/mastra/vault.rs"]
 pub mod vault;
@@ -637,6 +639,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
+    let reconciled = scarlett_runtime::api_runs::reconcile_interrupted(&pool)
+        .await
+        .map_err(std::io::Error::other)?;
+    eprintln!("reconciled {reconciled} interrupted API run definition(s)");
     let mcp_configuration = units::mcp_metadata::discover();
     let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?.map(Arc::new);
     units::observability_store::ensure_schema(&ddl).await?;
@@ -755,6 +761,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let feed = Arc::new(units::Feed::default());
     let (stop, _) = watch::channel(false);
     let model_router = model_router::start().await?;
+    let engine_model = model_router
+        .as_ref()
+        .map(|router| (router.base_url(), "local".to_owned()));
+    let identity = Arc::new(
+        tokio::task::spawn_blocking(|| {
+            run_identity::RunIdentity::load(
+                run_engine::workspace_root()?,
+                run_engine::configured_machine(),
+            )
+        })
+        .await
+        .map_err(|error| std::io::Error::other(format!("run engine identity: {error}")))?
+        .map_err(|error| std::io::Error::other(format!("run engine identity: {error}")))?,
+    );
+    let run_engine = run_engine::start(&pool, Arc::clone(&identity), engine_model).await?;
     let router_failure = model_router.as_ref().map(|router| router.failure());
     let router_failure = async {
         match router_failure {
@@ -821,6 +842,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     let projects = units::ProjectReads {
         pool,
+        run_identity: Some(Arc::clone(&identity)),
         fleet_config: fleet_config.clone(),
         integrations,
         session_repository_registered: version_control_configured
@@ -969,6 +991,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::fabro::terminal::Terminals::new(stop.subscribe(), launch_environment::var("PATH"));
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
         .merge(fabro_access)
+        .layer(axum::Extension(Arc::clone(&identity)))
         .layer(axum::Extension(route_again_wake))
         .layer(axum::Extension(schedule_wake))
         .layer(axum::Extension(background_task_reads))
@@ -1023,6 +1046,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         custom_provider_result,
         dispatch_result,
         terminal_result,
+        run_engine_result,
     ) = tokio::join!(
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("GitHub backlog", github_backlog, Duration::from_secs(5)),
@@ -1053,6 +1077,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", Some(dispatcher), Duration::from_secs(5)),
         terminals.drain(),
+        run_engine::drain(run_engine),
     );
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {
@@ -1073,6 +1098,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     custom_provider_result??;
     dispatch_result?;
     terminal_result?;
+    run_engine_result?;
     router_result?;
     Ok(())
 }

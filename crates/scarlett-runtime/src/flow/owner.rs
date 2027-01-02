@@ -11,7 +11,7 @@ use uuid::Uuid;
 use self::concurrency::{ConcurrencyController, ConcurrencyError, DispatchAction, RateLimiter};
 use super::steps::{Job, Noop, Signals, StepInput, StepKind, results};
 use super::store::{
-    budget, group, inbox,
+    budget, controls, group, holds, inbox,
     observability::Counters,
     rejections::{self, Rejection}, runs, shard, timers,
     types::{Lease, Message, Save, Scope, ShardLease, StepKey},
@@ -61,6 +61,8 @@ pub(super) struct Active {
 pub(super) struct Ready {
     pub events: Vec<Event>,
     pub recheck: BTreeSet<(FiringId, u32)>,
+    pub held: bool,
+    pub released: bool,
     pub applied: Vec<i64>,
     pub rejected: Vec<Rejection>,
     pub completed: Vec<(StepKey, i64)>,
@@ -267,7 +269,16 @@ impl<P: Policy> Owner<P> {
         } else {
             true
         };
-        let inputs = self.gather(part, *remaining, check_timers).await?;
+        let mut inputs = self.gather(part, *remaining, check_timers).await?;
+        let requested = controls::pending(&self.pool, &part.lease, BATCH_I64).await?;
+        for (run, _) in &requested {
+            inputs.entry(*run).or_default();
+        }
+        if !controls::acknowledge(&self.pool, &part.lease, &requested).await? {
+            return Ok((0, false));
+        }
+        let runs: Vec<Uuid> = inputs.keys().take(*remaining).copied().collect();
+        let held = holds::among(&self.pool, &runs).await?;
         let mut views = BTreeMap::<String, PolicyView>::new();
         let mut pending = Vec::new();
         for (run, input) in inputs.into_iter().take(*remaining) {
@@ -280,7 +291,7 @@ impl<P: Policy> Owner<P> {
                 part.local.remove(&run);
                 continue;
             };
-            let ready = match input
+            let mut ready = match input
                 .translate(
                     &self.pool,
                     &mut active,
@@ -296,6 +307,7 @@ impl<P: Policy> Owner<P> {
                 }
                 Err(error) => return Err(error),
             };
+            ready.held = held.contains(&run);
             self.settle(part, run, active, ready, &mut views, &mut pending).await?;
         }
         let refresh_timers = pending.iter().any(|item| {
@@ -406,7 +418,11 @@ impl<P: Policy> Owner<P> {
         views: &mut BTreeMap<String, PolicyView>,
         pending: &mut Vec<Pending>,
     ) -> Result<(), sqlx::Error> {
-        if ready.events.is_empty() && ready.recheck.is_empty() && !active.readmit {
+        if ready.events.is_empty()
+            && ready.recheck.is_empty()
+            && !ready.released
+            && !active.readmit
+        {
             return self.idle(part, run, active, &ready).await;
         }
         self.ensure_view(views, &active.project).await?;

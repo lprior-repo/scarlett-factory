@@ -277,7 +277,8 @@ async fn drop_controlled(
     let control_len = fired.control_runs.len();
     let outcome = sqlx::query(
         "UPDATE flow.step s
-         SET state='dropped', signal='kill', claimed_by=NULL, claim_until=NULL, local_lease=NULL
+         SET state='dropped', signal='kill', claimed_by=NULL, claim_until=NULL, local_lease=NULL,
+             finished_at=clock_timestamp()
          FROM unnest($1::uuid[],$2::int[],$3::bigint[],$4::int[])
             AS e(run_id,execution,firing,attempt)
          WHERE s.run_id=e.run_id AND s.execution=e.execution

@@ -560,6 +560,7 @@ fn run_management_path(method: &Method, path: &str) -> bool {
                     method == Method::PUT || method == Method::DELETE
                 }
                 (Some("archive" | "unarchive"), None, None) => method == Method::POST,
+                (Some("start" | "cancel" | "retry"), None, None) => method == Method::POST,
                 _ => false,
             }
         }

@@ -818,6 +818,19 @@ pub(crate) async fn handle(
         return actions::handle(storage, request, &body_bytes, &action, &route).await;
     }
     if method == "GET" && path == "/api/editor/builder/models/available" {
+        if !super::factory_request_gate::local_request(&request) {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            );
+        }
+        if let Err(refused) = super::parity::mastra::stored_scope::StoredScope::require(
+            request.extensions(),
+            request.headers(),
+        ) {
+            return *refused;
+        }
         let Some(listing) = super::factory_scarlett_api_agents::provider_listing() else {
             return native_json(
                 StatusCode::SERVICE_UNAVAILABLE,

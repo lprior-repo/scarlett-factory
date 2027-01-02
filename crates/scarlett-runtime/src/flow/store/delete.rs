@@ -91,18 +91,24 @@ pub(crate) async fn remove_locked(
         }
         return Err(RemovalError::Active);
     }
-    if status == "running" && !force {
-        return Err(RemovalError::Active);
-    }
-    let has_reservations: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM flow.record WHERE run_id = $1 AND reserved_microusd > 0)",
-    )
-    .bind(run)
-    .fetch_one(&mut **tx)
-    .await?;
-    if has_reservations {
-        let granted = reserve_batch(tx, &[run], &[0], &[run]).await?;
-        if !granted {
+    if status == "running" {
+        if !force {
+            return Err(RemovalError::Active);
+        }
+        let cancelled = sqlx::query(
+            "UPDATE flow.run SET status = 'cancelled', finished_at = clock_timestamp()
+             WHERE project_id = $1 AND run_id = $2 AND status = 'running'",
+        )
+        .bind(project)
+        .bind(run)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if !cancelled {
+            return Err(RemovalError::Contended);
+        }
+        if !reserve_batch(tx, &[run], &[0], &[run]).await? {
             return Err(RemovalError::Budget);
         }
     }

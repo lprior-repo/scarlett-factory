@@ -300,6 +300,10 @@ pub fn access_router(storage: &ProjectReads) -> Result<Router, access::AccessIni
 }
 
 pub(crate) mod artifacts;
+pub(crate) mod control;
+#[path = "control-presenter.rs"]
+mod control_presenter;
+pub(crate) mod fb01;
 pub(crate) mod fb02;
 pub(crate) mod fb04;
 pub(crate) mod fb05;
