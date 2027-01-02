@@ -40,6 +40,7 @@ pub struct RunChange {
     pub final_sha: Option<String>,
     pub final_diff_hash: Option<BlobHash>,
     pub final_state: ChangeState,
+    pub final_truncated: bool,
     pub concluded_at: Option<DateTime<Utc>>,
 }
 
@@ -55,6 +56,7 @@ pub enum FinalCapture {
         sha: String,
         diff: BlobHash,
         concluded_at: DateTime<Utc>,
+        truncated: bool,
     },
     Unavailable(String),
 }
@@ -97,7 +99,8 @@ pub async fn get(
     run_id: Uuid,
 ) -> Result<Option<RunChange>, sqlx::Error> {
     let row = sqlx::query(
-        "SELECT base_commit, base_state, final_sha, final_diff_hash, final_state, concluded_at
+        "SELECT base_commit, base_state, final_sha, final_diff_hash, final_state, final_truncated,
+                concluded_at
          FROM public.scarlett_api_run_changes
          WHERE org = $1 AND project_id = $2 AND run_id = $3",
     )
@@ -120,6 +123,7 @@ pub async fn get(
             final_sha: row.try_get("final_sha")?,
             final_diff_hash: hash,
             final_state: ChangeState::parse(row.try_get("final_state")?)?,
+            final_truncated: row.try_get("final_truncated")?,
             concluded_at: row.try_get("concluded_at")?,
         })
     })
@@ -171,11 +175,12 @@ pub async fn record_final(
     run_id: Uuid,
     capture: &FinalCapture,
 ) -> Result<(), sqlx::Error> {
-    let (sha, hash, state, detail, concluded) = match capture {
+    let (sha, hash, state, detail, concluded, truncated) = match capture {
         FinalCapture::Captured {
             sha,
             diff,
             concluded_at,
+            truncated,
         } => {
             valid_sha(sha)?;
             (
@@ -184,6 +189,7 @@ pub async fn record_final(
                 ChangeState::Captured,
                 None,
                 Some(*concluded_at),
+                *truncated,
             )
         }
         FinalCapture::Unavailable(detail) => (
@@ -192,6 +198,7 @@ pub async fn record_final(
             ChangeState::Unavailable,
             Some(valid_detail(detail)?),
             None,
+            false,
         ),
     };
     sqlx::query(
@@ -200,14 +207,14 @@ pub async fn record_final(
          ), inserted AS (
              INSERT INTO public.scarlett_api_run_changes
                  (org, project_id, run_id, final_sha, final_diff_hash, final_state,
-                  final_detail, concluded_at)
-             SELECT org, project_id, run_id, $2, $3, $4, $5, $6 FROM target
+                  final_detail, concluded_at, final_truncated)
+             SELECT org, project_id, run_id, $2, $3, $4, $5, $6, $7 FROM target
              ON CONFLICT (org, project_id, run_id) DO NOTHING
              RETURNING run_id
          )
          UPDATE public.scarlett_api_run_changes c
          SET final_sha = $2, final_diff_hash = $3, final_state = $4,
-             final_detail = $5, concluded_at = $6, updated_at = now()
+             final_detail = $5, concluded_at = $6, final_truncated = $7, updated_at = now()
          FROM target t
          WHERE c.org = t.org AND c.project_id = t.project_id AND c.run_id = t.run_id
            AND c.final_state = 'pending'
@@ -219,6 +226,7 @@ pub async fn record_final(
     .bind(state.as_str())
     .bind(detail)
     .bind(concluded)
+    .bind(truncated)
     .execute(pool)
     .await?;
     Ok(())

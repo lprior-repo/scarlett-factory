@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_run_changes (
         CHECK (final_state IN ('pending', 'captured', 'unavailable')),
     final_detail text,
     concluded_at timestamptz,
+    final_truncated boolean NOT NULL DEFAULT false,
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (org, project_id, run_id),
     CONSTRAINT scarlett_api_run_changes_run_fk
@@ -30,6 +31,9 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_run_changes (
 
 CREATE INDEX IF NOT EXISTS scarlett_api_run_changes_run
     ON public.scarlett_api_run_changes (run_id);
+
+ALTER TABLE public.scarlett_api_run_changes
+    ADD COLUMN IF NOT EXISTS final_truncated boolean NOT NULL DEFAULT false;
 
 ALTER TABLE public.scarlett_api_blob_owners
     ADD COLUMN IF NOT EXISTS org text NOT NULL DEFAULT '',

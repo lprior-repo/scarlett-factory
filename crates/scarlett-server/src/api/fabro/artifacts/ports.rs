@@ -259,6 +259,7 @@ pub struct FinalDiff {
     pub patch: StoredPatch,
     pub final_sha: Option<String>,
     pub concluded_at: Timestamp,
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

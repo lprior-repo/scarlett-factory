@@ -220,6 +220,7 @@ struct Origin {
     to_sha: Option<String>,
     to_sha_committed_at: Option<Timestamp>,
     degraded_reason: Option<DegradedReason>,
+    patch_truncated: bool,
 }
 
 impl Origin {
@@ -230,6 +231,7 @@ impl Origin {
             to_sha: Some(head.sha),
             to_sha_committed_at: head.committed_at,
             degraded_reason: None,
+            patch_truncated: false,
         }
     }
 
@@ -240,7 +242,8 @@ impl Origin {
         omitted: usize,
         stats: DiffStats,
     ) -> RunFileList {
-        let truncated = total_changed > data.len()
+        let truncated = self.patch_truncated
+            || total_changed > data.len()
             || data.iter().any(|file| file.truncated.unwrap_or_default());
         RunFileList {
             data,
@@ -485,6 +488,7 @@ async fn from_stored(
             to_sha: stored.final_sha,
             to_sha_committed_at: Some(stored.concluded_at),
             degraded_reason: Some(DegradedReason::SandboxGone),
+            patch_truncated: stored.truncated,
         },
     ))
 }

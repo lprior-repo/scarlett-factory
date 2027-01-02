@@ -1,57 +1,14 @@
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::time::Duration;
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use sqlx::{Error, PgPool};
-use tokio::io::AsyncReadExt as _;
-use tokio::process::Command;
 use uuid::Uuid;
 
 use super::blobs::{BlobError, BlobStore, RunScope};
 use super::run_changes::{self, BaseCapture, ChangeState, FinalCapture};
+use crate::safe_git::{self, CaptureError, WorkspaceCapture};
 
-const MAX_DIFF_BYTES: usize = 24 * 1024 * 1024;
-const GIT_TIMEOUT: Duration = Duration::from_secs(30);
-const DIFF_ARGUMENTS: &[&str] = &[
-    "diff",
-    "--raw",
-    "--numstat",
-    "-z",
-    "--no-abbrev",
-    "--find-renames=50%",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--ignore-submodules=dirty",
-    "--submodule=short",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    "-O/dev/null",
-    "--no-color",
-];
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum GitFailure {
-    Started,
-    TimedOut,
-    Output,
-    Status,
-    Sha,
-    NotWorkspace,
-}
-
-impl GitFailure {
-    fn detail(self) -> &'static str {
-        match self {
-            Self::Started => "Git could not be started.",
-            Self::TimedOut => "Git capture timed out.",
-            Self::Output => "Git capture output was unreadable or too large.",
-            Self::Status => "Git capture command failed.",
-            Self::Sha => "Git returned an invalid commit id.",
-            Self::NotWorkspace => "The workspace is not a repository of its own.",
-        }
-    }
-}
+const NO_COMMIT: &str = "The workspace repository has no commits yet.";
 
 fn storage_error(error: BlobError) -> Error {
     match error {
@@ -63,119 +20,12 @@ fn storage_error(error: BlobError) -> Error {
     }
 }
 
-fn command(workspace: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(workspace)
-        .env(
-            "GIT_CEILING_DIRECTORIES",
-            workspace.parent().unwrap_or(workspace),
-        )
-        .arg("-c")
-        .arg("core.hooksPath=/dev/null")
-        .arg("-c")
-        .arg("core.fsmonitor=false")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    command
-}
-
-async fn output(workspace: &Path, arguments: &[&str], limit: usize) -> Result<Vec<u8>, GitFailure> {
-    let mut command = command(workspace);
-    command.args(arguments);
-    let mut child = command.spawn().map_err(|_| GitFailure::Started)?;
-    let stdout = child.stdout.take().ok_or(GitFailure::Output)?;
-    let captured = tokio::time::timeout(GIT_TIMEOUT, async {
-        let mut bytes = Vec::with_capacity(limit.min(4096));
-        stdout
-            .take((limit + 1) as u64)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|_| GitFailure::Output)?;
-        if bytes.len() > limit {
-            child.kill().await.map_err(|_| GitFailure::Output)?;
-            return Err(GitFailure::Output);
-        }
-        let status = child.wait().await.map_err(|_| GitFailure::Status)?;
-        if !status.success() {
-            return Err(GitFailure::Status);
-        }
-        Ok(bytes)
-    })
-    .await
-    .map_err(|_| GitFailure::TimedOut)?;
-    captured
-}
-
-async fn workspace_root(workspace: &Path) -> Result<PathBuf, GitFailure> {
-    let root = tokio::fs::canonicalize(workspace)
-        .await
-        .map_err(|_| GitFailure::NotWorkspace)?;
-    let bytes = output(&root, &["rev-parse", "--show-toplevel"], 4096).await?;
-    let top = PathBuf::from(
-        String::from_utf8(bytes)
-            .map_err(|_| GitFailure::Output)?
-            .trim(),
-    );
-    let top = tokio::fs::canonicalize(&top)
-        .await
-        .map_err(|_| GitFailure::NotWorkspace)?;
-    if top != root {
-        return Err(GitFailure::NotWorkspace);
+fn detail(error: &CaptureError) -> String {
+    match error {
+        CaptureError::Gone => "The workspace directory is gone.".to_owned(),
+        CaptureError::NotRepository => "The workspace is not a repository of its own.".to_owned(),
+        CaptureError::Git(message) => format!("Run capture failed: {message}"),
     }
-    Ok(root)
-}
-
-async fn capture_diff(workspace: &Path, base: &str) -> Result<(String, Vec<u8>), GitFailure> {
-    let sha = head(workspace).await?;
-    let patch = diff(workspace, base).await?;
-    Ok((sha, patch))
-}
-
-async fn head(workspace: &Path) -> Result<String, GitFailure> {
-    let bytes = output(workspace, &["rev-parse", "--verify", "HEAD^{commit}"], 128).await?;
-    let sha = std::str::from_utf8(&bytes)
-        .map_err(|_| GitFailure::Sha)?
-        .trim();
-    if sha.len() < 4 || sha.len() > 128 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(GitFailure::Sha);
-    }
-    Ok(sha.to_owned())
-}
-
-async fn diff(workspace: &Path, base: &str) -> Result<Vec<u8>, GitFailure> {
-    let base = format!("{base}^{{commit}}");
-    let mut arguments = DIFF_ARGUMENTS.to_vec();
-    arguments.extend(["--patch", "--end-of-options", &base, "--"]);
-    output(workspace, &arguments, MAX_DIFF_BYTES).await
-}
-
-fn patch_output(output: &[u8]) -> Result<&[u8], GitFailure> {
-    if output.is_empty() {
-        return Ok(output);
-    }
-    let separator = output
-        .windows(2)
-        .position(|pair| pair == b"\0\0")
-        .ok_or(GitFailure::Output)?;
-    let patch = &output[separator + 2..];
-    if !patch.starts_with(b"diff --git ") {
-        return Err(GitFailure::Output);
-    }
-    Ok(patch)
 }
 
 pub async fn capture_base(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Result<(), Error> {
@@ -188,12 +38,10 @@ pub async fn capture_base(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Resu
     {
         return Ok(());
     }
-    let capture = match workspace_root(workspace).await {
-        Err(failure) => BaseCapture::Unavailable(failure.detail().to_owned()),
-        Ok(root) => match head(&root).await {
-            Ok(sha) => BaseCapture::Captured(sha),
-            Err(failure) => BaseCapture::Unavailable(failure.detail().to_owned()),
-        },
+    let capture = match safe_git::head(workspace).await {
+        Ok(Some(sha)) => BaseCapture::Captured(sha),
+        Ok(None) => BaseCapture::Unavailable(NO_COMMIT.to_owned()),
+        Err(error) => BaseCapture::Unavailable(detail(&error)),
     };
     run_changes::record_base(pool, run_id, &capture).await
 }
@@ -240,25 +88,25 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
             return Ok(true);
         }
     };
-    let capture = match workspace_root(workspace).await {
-        Err(failure) => FinalCapture::Unavailable(failure.detail().to_owned()),
-        Ok(root) => match capture_diff(&root, &base).await {
-            Err(failure) => FinalCapture::Unavailable(failure.detail().to_owned()),
-            Ok((sha, patch)) => match patch_output(&patch) {
-                Err(failure) => FinalCapture::Unavailable(failure.detail().to_owned()),
-                Ok(patch) => {
-                    let hash = BlobStore::new(pool.clone())
-                        .write(RunScope::new(&org, &project, run_id), patch)
-                        .await
-                        .map_err(storage_error)?;
-                    FinalCapture::Captured {
-                        sha,
-                        diff: hash,
-                        concluded_at,
-                    }
-                }
-            },
-        },
+    let capture = match safe_git::capture(workspace, &base, &safe_git::fabro_limits()).await {
+        Err(error) => FinalCapture::Unavailable(detail(&error)),
+        Ok(WorkspaceCapture { head: None, .. }) => FinalCapture::Unavailable(NO_COMMIT.to_owned()),
+        Ok(WorkspaceCapture {
+            head: Some(sha),
+            patch,
+            truncated,
+        }) => {
+            let diff = BlobStore::new(pool.clone())
+                .write(RunScope::new(&org, &project, run_id), &patch)
+                .await
+                .map_err(storage_error)?;
+            FinalCapture::Captured {
+                sha,
+                diff,
+                concluded_at,
+                truncated,
+            }
+        }
     };
     run_changes::record_final(pool, run_id, &capture).await?;
     Ok(true)

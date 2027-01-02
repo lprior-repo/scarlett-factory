@@ -166,3 +166,43 @@ async fn capture_reports_renames_deletions_and_unusual_paths() -> TestResult {
     assert!(text.contains("similarity index"), "{text}");
     Ok(())
 }
+
+#[tokio::test]
+async fn capture_marks_an_oversized_workspace_truncated() -> TestResult {
+    let pool = pool().await?;
+    let project = scope("truncated-capture")?;
+    let run = start(&pool, &project, request("truncated", "Truncated"))
+        .await?
+        .id;
+    let root = repository()?;
+    capture::capture_base(&pool, run, root.path()).await?;
+    fs::write(root.path().join("large.txt"), vec![b'x'; 300 * 1024])?;
+    assert!(capture::capture_final(&pool, run, root.path()).await?);
+    let change = state(&pool, &project, run).await?;
+    assert_eq!(change.final_state, ChangeState::Captured);
+    assert!(change.final_truncated);
+    let patch = captured(&pool, &project, run).await?;
+    assert!(patch.starts_with(b"diff --git "), "{patch:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn capture_reports_a_repository_without_commits_as_unavailable() -> TestResult {
+    let pool = pool().await?;
+    let project = scope("unborn-capture")?;
+    let run = start(&pool, &project, request("unborn", "Unborn"))
+        .await?
+        .id;
+    let root = tempfile::tempdir()?;
+    git(root.path(), &["init", "-q"])?;
+    fs::write(root.path().join("first.txt"), b"first\n")?;
+    capture::capture_base(&pool, run, root.path()).await?;
+    let change = state(&pool, &project, run).await?;
+    assert_eq!(change.base_state, ChangeState::Unavailable);
+    assert!(!change.final_truncated);
+    assert!(capture::capture_final(&pool, run, root.path()).await?);
+    let change = state(&pool, &project, run).await?;
+    assert_eq!(change.final_state, ChangeState::Unavailable);
+    assert!(change.final_diff_hash.is_none());
+    Ok(())
+}

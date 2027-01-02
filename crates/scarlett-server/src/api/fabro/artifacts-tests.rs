@@ -883,6 +883,7 @@ async fn stored_final_patch_serves_all_files_with_lossy_non_utf8_content() {
         patch: StoredPatch::Blob(hash),
         final_sha: Some("b".repeat(40)),
         concluded_at: jiff::Timestamp::now(),
+        truncated: false,
     }));
     let response = fixture
         .request(
@@ -907,6 +908,38 @@ async fn stored_final_patch_serves_all_files_with_lossy_non_utf8_content() {
     assert_eq!(body["meta"]["degraded"], true);
     assert_eq!(body["meta"]["degraded_reason"], "sandbox_gone");
     assert_eq!(body["meta"]["total_changed"], 2);
+    assert_eq!(body["meta"]["truncated"], false);
+}
+
+#[tokio::test]
+async fn stored_final_patch_reports_a_truncated_capture() {
+    let fixture = Fixture::new();
+    *fixture.ports.base.lock().unwrap() = Some(BaseCommit::Captured("a".repeat(40)));
+    let patch = b"diff --git a/first.txt b/first.txt\nindex 1111111..2222222 100644\n--- a/first.txt\n+++ b/first.txt\n@@ -1 +1 @@\n-first\n+changed\n".to_vec();
+    let hash = fixture
+        .store
+        .write_blob(&caller(), run(), &patch)
+        .await
+        .unwrap();
+    *fixture.ports.final_diff.lock().unwrap() = Some(FinalDiffResult::Captured(FinalDiff {
+        patch: StoredPatch::Blob(hash),
+        final_sha: Some("b".repeat(40)),
+        concluded_at: jiff::Timestamp::now(),
+        truncated: true,
+    }));
+    let response = fixture
+        .request(
+            Method::GET,
+            &format!("/runs/{RUN}/files"),
+            Some("user"),
+            Body::empty(),
+        )
+        .await;
+    let (status, body) = body_json(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meta"]["truncated"], true);
+    assert_eq!(body["meta"]["source"], "final_patch");
 }
 
 #[tokio::test]

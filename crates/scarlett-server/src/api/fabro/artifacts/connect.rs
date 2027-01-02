@@ -261,6 +261,7 @@ impl FinalDiffPort for PgStore {
                     patch: StoredPatch::Blob(hash.as_str().to_owned()),
                     final_sha: change.final_sha,
                     concluded_at,
+                    truncated: change.final_truncated,
                 })))
             }
         }
