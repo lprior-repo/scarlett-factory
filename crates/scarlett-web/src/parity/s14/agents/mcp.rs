@@ -69,6 +69,52 @@ pub(super) fn McpClients() -> Element {
     }
 }
 
+fn submit_client(
+    mut session: Signal<super::session::Session>,
+    form: Signal<McpForm>,
+    mut problem: Signal<Option<String>>,
+    key: Option<u64>,
+    stored: bool,
+    on_close: EventHandler<()>,
+) {
+    let held = form.read();
+    if !stored && let Some(message) = held.problem() {
+        problem.set(Some(message.into()));
+        return;
+    }
+    let mut state = session.write();
+    let existing = key.and_then(|key| {
+        state
+            .draft
+            .mcp_clients
+            .iter_mut()
+            .find(|client| client.key == key)
+    });
+    match existing {
+        Some(client) => {
+            client.selected.clone_from(&held.selected);
+            if !stored {
+                client.name = held.name.trim().into();
+                client.description = held.description.trim().into();
+                client.servers = held.servers();
+            }
+        }
+        None => {
+            let key = state.draft.fresh_key();
+            state.draft.mcp_clients.push(McpClient {
+                key,
+                id: None,
+                name: held.name.trim().into(),
+                description: held.description.trim().into(),
+                servers: held.servers(),
+                selected: held.selected.clone(),
+            });
+        }
+    }
+    drop(state);
+    on_close.call(());
+}
+
 #[component]
 fn ClientDialog(client: Option<McpClient>, on_close: EventHandler<()>) -> Element {
     let mut session = use_editor().session;
@@ -90,42 +136,7 @@ fn ClientDialog(client: Option<McpClient>, on_close: EventHandler<()>) -> Elemen
     let mut problem = use_signal(|| None::<String>);
     let submit = move |event: FormEvent| {
         event.prevent_default();
-        let held = form.read();
-        if !stored && let Some(message) = held.problem() {
-            problem.set(Some(message.into()));
-            return;
-        }
-        let mut state = session.write();
-        let existing = key.and_then(|key| {
-            state
-                .draft
-                .mcp_clients
-                .iter_mut()
-                .find(|client| client.key == key)
-        });
-        match existing {
-            Some(client) => {
-                client.selected.clone_from(&held.selected);
-                if !stored {
-                    client.name = held.name.trim().into();
-                    client.description = held.description.trim().into();
-                    client.servers = held.servers();
-                }
-            }
-            None => {
-                let key = state.draft.fresh_key();
-                state.draft.mcp_clients.push(McpClient {
-                    key,
-                    id: None,
-                    name: held.name.trim().into(),
-                    description: held.description.trim().into(),
-                    servers: held.servers(),
-                    selected: held.selected.clone(),
-                });
-            }
-        }
-        drop(state);
-        on_close.call(());
+        submit_client(session, form, problem, key, stored, on_close);
     };
     rsx! {
         Dialog { title, wide: true, on_close,
