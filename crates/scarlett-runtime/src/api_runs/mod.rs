@@ -1,5 +1,5 @@
-pub mod blobs;
 mod alias;
+pub mod blobs;
 mod legacy;
 mod manage;
 mod status;
@@ -55,6 +55,10 @@ pub enum ApiRunError {
     HasChildren,
     #[error("run is not in a terminal state")]
     Active,
+    #[error("run budget could not be settled")]
+    Budget,
+    #[error("run is contended by a worker")]
+    Contended,
     #[error("parent link would create a cycle")]
     Cycle,
     #[error("start unavailable: {0}")]

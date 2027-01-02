@@ -55,6 +55,11 @@ impl Fixture {
         ))
         .execute(&pool)
         .await?;
+        sqlx::raw_sql(include_str!(
+            "../../../../../migrations/0440-agent-run-tools-scope.sql"
+        ))
+        .execute(&pool)
+        .await?;
         sqlx::query(
             "CREATE TABLE factory_projects (\
              id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
@@ -103,6 +108,28 @@ impl Fixture {
         expires_at: Timestamp,
         sandbox_inventory: bool,
     ) -> Result<Uuid, Box<dyn Error>> {
+        self.insert_with_capabilities(
+            token,
+            kind,
+            projects,
+            run_id,
+            expires_at,
+            sandbox_inventory,
+            false,
+        )
+        .await
+    }
+
+    async fn insert_with_capabilities(
+        &self,
+        token: &str,
+        kind: CredentialKind,
+        projects: &[Uuid],
+        run_id: Option<Uuid>,
+        expires_at: Timestamp,
+        sandbox_inventory: bool,
+        run_tools: bool,
+    ) -> Result<Uuid, Box<dyn Error>> {
         let id = Uuid::new_v4();
         CredentialStore::new(self.pool.clone())
             .insert(NewCredential {
@@ -115,7 +142,7 @@ impl Fixture {
                 default_project_id: None,
                 run_id,
                 sandbox_inventory,
-                run_tools: false,
+                run_tools,
                 expires_at,
                 created_at: Timestamp::now(),
             })
@@ -357,7 +384,23 @@ async fn credentials_enforce_expiry_revocation_projects_and_worker_runs()
         .await?;
     let worker = store.authenticate("worker", now).await?;
     assert!(matches!(worker.kind(), PrincipalKind::Worker { run_id, .. } if *run_id == run_a));
+    assert!(!worker.run_tools());
     assert!(worker.require_worker_run(run_a).is_ok());
+    fixture
+        .insert_with_capabilities(
+            "run-tools-worker",
+            CredentialKind::Worker,
+            &[fixture.project],
+            Some(run_a),
+            now.checked_add(1.hours())
+                .unwrap_or_else(|error| panic!("timestamp: {error}")),
+            false,
+            true,
+        )
+        .await?;
+    let capable_worker = store.authenticate("run-tools-worker", now).await?;
+    assert!(capable_worker.run_tools());
+    assert!(capable_worker.require_worker_run(run_a).is_ok());
     assert_eq!(
         worker
             .require_worker_run(Uuid::new_v4())

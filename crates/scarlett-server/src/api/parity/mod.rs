@@ -16,14 +16,14 @@ use super::{factory_request_gate, native_json};
 pub mod mastra;
 
 pub mod error;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod foundation_tests;
 pub mod page;
 pub mod principal;
 pub mod project;
 pub mod request_id;
 pub mod scope_audit;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod foundation_tests;
 
 pub use error::{ApiError, ErrorIssue, HttpError, ValidationContext};
 pub use page::{Page, PageCursor, PageRequest};
@@ -363,14 +363,14 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Fabro)
                 .count(),
-            163
+            150
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            2
+            15
         );
         let keys = OPERATIONS
             .iter()
@@ -448,12 +448,7 @@ mod registry_tests {
         let fabro = app
             .oneshot(local_request(Method::GET, "/api/v1/runs"))
             .await?;
-        assert_eq!(fabro.status(), StatusCode::NOT_IMPLEMENTED);
-        let body = axum::body::to_bytes(fabro.into_body(), 4096).await?;
-        let body: serde_json::Value = serde_json::from_slice(&body)?;
-        assert_eq!(body["errors"][0]["status"], 501);
-        assert_eq!(body["errors"][0]["code"], "not_implemented");
-        assert_eq!(body["errors"][0]["meta"]["slice"], "FB04");
+        assert_eq!(fabro.status(), StatusCode::IM_A_TEAPOT);
         Ok(())
     }
 

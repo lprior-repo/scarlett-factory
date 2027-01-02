@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use axum::body::Body;
-use axum::http::request::Parts;
 use axum::http::{Method, Request, StatusCode};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -79,7 +78,7 @@ struct TestAccess(Who);
 
 #[async_trait]
 impl Access for TestAccess {
-    async fn authenticate(&self, _parts: &Parts) -> Result<Box<dyn Caller>, ApiError> {
+    async fn authenticate(&self, _request: &Request<Body>) -> Result<Box<dyn Caller>, ApiError> {
         match self.0 {
             Who::Anonymous => Err(ApiError::new(
                 StatusCode::UNAUTHORIZED,
@@ -272,10 +271,32 @@ impl RunStore for FakeStore {
         }
         let found = match named.first() {
             Some(identity) => self.find(scope, identity.id),
-            None => runs
-                .into_iter()
-                .filter(|run| run.workflow_slug.as_deref() == Some(selector))
-                .max_by_key(|run| run.created_at),
+            None => {
+                let selector = selector.to_lowercase();
+                let normalized = selector.replace(['-', '_'], "");
+                let mut named: Vec<RunRecord> = runs
+                    .into_iter()
+                    .filter(|run| {
+                        [&run.workflow_slug, &run.workflow_name]
+                            .into_iter()
+                            .flatten()
+                            .map(|name| name.as_str())
+                            .any(|name| {
+                                let name = name.to_lowercase();
+                                name == selector
+                                    || name.replace(['-', '_'], "") == normalized
+                                    || name.contains(&selector)
+                            })
+                    })
+                    .collect();
+                named.sort_by(|left, right| {
+                    right
+                        .created_at
+                        .cmp(&left.created_at)
+                        .then_with(|| right.id.cmp(&left.id))
+                });
+                named.first().and_then(|run| self.find(scope, run.id))
+            }
         };
         Ok(found.map_or(Resolution::Missing, |run| {
             Resolution::Found(Box::new(self.view(scope, run)))
@@ -379,6 +400,7 @@ impl RunStore for FakeStore {
             return Err(StoreError::HasChildren);
         }
         lock(&self.runs).remove(&run);
+        lock(&self.settings).remove(&run);
         Ok(Deletion::Deleted)
     }
 

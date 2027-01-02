@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use axum::extract::Request;
 use axum::http::request::Parts;
 use uuid::Uuid;
 
@@ -64,7 +65,7 @@ pub trait Caller: Send + Sync {
 
 #[async_trait]
 pub trait Access: Send + Sync {
-    async fn authenticate(&self, parts: &Parts) -> Result<Box<dyn Caller>, ApiError>;
+    async fn authenticate(&self, request: &Request) -> Result<Box<dyn Caller>, ApiError>;
 }
 
 pub async fn admit(

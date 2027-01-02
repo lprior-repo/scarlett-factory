@@ -16,4 +16,6 @@ pub(crate) mod fb14;
 pub(crate) mod fb15;
 pub(crate) mod fb16;
 pub(crate) mod fb17;
+#[path = "runs.rs"]
+pub(crate) mod runs;
 pub(crate) mod terminal;

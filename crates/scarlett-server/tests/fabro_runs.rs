@@ -187,6 +187,15 @@ async fn resolve_by_prefix_and_workflow() {
     let (status, body) = call(&app, Method::GET, "/runs/resolve?selector=my-flow", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["id"], json!(B));
+    let (status, body) = call(&app, Method::GET, "/runs/resolve?selector=MY-FLOW", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["id"], json!(B));
+    let (status, body) = call(&app, Method::GET, "/runs/resolve?selector=myflow", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["id"], json!(B));
+    let (status, body) = call(&app, Method::GET, "/runs/resolve?selector=y-flo", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["id"], json!(B));
 }
 
 #[tokio::test]
@@ -293,7 +302,10 @@ async fn delete_terminal_active_and_absent() {
     assert_eq!(status, StatusCode::OK);
     assert!(body["data"].is_array());
     assert_eq!(body["meta"], json!({"has_more": false, "total": 2}));
-    assert_eq!(data_strings(&body, "id"), vec![C.to_string(), B.to_string()]);
+    assert_eq!(
+        data_strings(&body, "id"),
+        vec![C.to_string(), B.to_string()]
+    );
     let (status, _) = call(&app, Method::DELETE, &format!("/runs/{A}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, body) = call(&app, Method::DELETE, &format!("/runs/{B}"), None).await;
@@ -700,7 +712,10 @@ async fn settings_endpoint() {
     let app = app(store);
     let (status, body) = call(&app, Method::GET, &format!("/runs/{A}/settings"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["errors"][0]["detail"], json!("Run settings not found."));
+    assert_eq!(
+        body["errors"][0]["detail"],
+        json!("Run settings not found.")
+    );
     let (status, body) = call(&app, Method::GET, &format!("/runs/{B}/settings"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -712,7 +727,9 @@ async fn settings_endpoint() {
             "run": {"goal": {"type": "inline", "value": "hello"}}
         })
     );
-    let object = body.as_object().unwrap_or_else(|| panic!("settings object: {body}"));
+    let object = body
+        .as_object()
+        .unwrap_or_else(|| panic!("settings object: {body}"));
     assert_eq!(object.len(), 4);
     for key in ["project", "workflow", "environments", "run"] {
         assert!(object.contains_key(key), "missing settings key {key}");

@@ -311,9 +311,17 @@ pub async fn delete(
                 tx.rollback().await?;
                 return Err(ApiRunError::HasChildren);
             }
-            Err(RemovalError::Active | RemovalError::Budget | RemovalError::Contended) => {
+            Err(RemovalError::Active) => {
                 tx.rollback().await?;
                 return Err(ApiRunError::Active);
+            }
+            Err(RemovalError::Budget) => {
+                tx.rollback().await?;
+                return Err(ApiRunError::Budget);
+            }
+            Err(RemovalError::Contended) => {
+                tx.rollback().await?;
+                return Err(ApiRunError::Contended);
             }
             Err(RemovalError::Database(error)) => {
                 tx.rollback().await?;
@@ -344,9 +352,14 @@ pub async fn settings(
     .fetch_optional(pool)
     .await?
     .ok_or(ApiRunError::NotFound)?;
-    Ok(if settings.as_object().is_some_and(|settings| !settings.is_empty()) {
-        StoredSettings::Stored(settings)
-    } else {
-        StoredSettings::NotStored
-    })
+    Ok(
+        if settings
+            .as_object()
+            .is_some_and(|settings| !settings.is_empty())
+        {
+            StoredSettings::Stored(settings)
+        } else {
+            StoredSettings::NotStored
+        },
+    )
 }
