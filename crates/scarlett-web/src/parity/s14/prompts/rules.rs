@@ -177,7 +177,11 @@ impl ItemGroup {
         }
     }
     pub(super) fn read(value: Option<&Value>) -> Option<Self> {
-        value.and_then(|value| Self::deserialize(value).ok())
+        let value = value?;
+        match Self::deserialize(value) {
+            Ok(group) => Some(group),
+            Err(_) => None,
+        }
     }
 
     pub(super) fn starting(items: Option<&Value>) -> Self {
@@ -188,7 +192,10 @@ impl ItemGroup {
     }
 
     pub(super) fn into_value(self) -> Option<Value> {
-        serde_json::to_value(self).ok()
+        match serde_json::to_value(self) {
+            Ok(value) => Some(value),
+            Err(_) => None,
+        }
     }
 }
 
@@ -214,9 +221,10 @@ impl Rule {
         let value = if operator.checks_existence() {
             None
         } else if operator.quantifies() {
-            item_group
-                .unwrap_or_else(|| ItemGroup::starting(items))
-                .into_value()
+            match item_group {
+                Some(group) => group.into_value(),
+                None => ItemGroup::starting(items).into_value(),
+            }
         } else {
             let value = value.filter(|_| item_group.is_none());
             match (operator.takes_list(), previous.takes_list()) {
@@ -283,12 +291,11 @@ impl Node {
         match self {
             Self::Rule(_) => 0,
             Self::Group(group) => {
-                1 + group
-                    .conditions
-                    .iter()
-                    .map(Self::height)
-                    .max()
-                    .unwrap_or_default()
+                let tallest = match group.conditions.iter().map(Self::height).max() {
+                    Some(height) => height,
+                    None => 0,
+                };
+                1 + tallest
             }
         }
     }
@@ -376,11 +383,11 @@ impl Group {
     fn prune(&mut self, landed: Option<&mut Vec<usize>>) {
         let mut landed = landed;
         let mut index = 0;
-        while index < self.conditions.len() {
+        while let Some(node) = self.conditions.get_mut(index) {
             let on_path = landed
                 .as_deref()
                 .is_some_and(|path| path.first() == Some(&index));
-            let empty = match &mut self.conditions[index] {
+            let empty = match node {
                 Node::Rule(_) => false,
                 Node::Group(group) => {
                     if on_path && let Some(path) = landed.as_deref_mut() {
@@ -430,9 +437,12 @@ impl Group {
             return None;
         }
         let mut target = target.to_vec();
-        if target.len() > parent.len() && target.starts_with(parent) && target[parent.len()] > *from
+        if target.len() > parent.len()
+            && target.starts_with(parent)
+            && let Some(slot) = target.get_mut(parent.len())
+            && *slot > *from
         {
-            target[parent.len()] -= 1;
+            *slot -= 1;
         }
         let at = if same_group && index > *from {
             index - 1
@@ -550,22 +560,23 @@ pub(super) fn parse_value(text: &str) -> Value {
     {
         return Value::String(trimmed.to_owned());
     }
-    parse_number(trimmed).unwrap_or_else(|| Value::String(text.to_owned()))
+    match parse_number(trimmed) {
+        Some(value) => value,
+        None => Value::String(text.to_owned()),
+    }
 }
 
 pub(super) fn parse_number(text: &str) -> Option<Value> {
     const EXACT: f64 = 9_007_199_254_740_991.0;
-    let number = text
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|number| number.is_finite())?;
+    let number = match text.trim().parse::<f64>() {
+        Ok(number) if number.is_finite() => number,
+        _ => return None,
+    };
     if number.fract() == 0.0 && number.abs() <= EXACT {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "the value is a whole number within range"
-        )]
-        let whole = number as i64;
+        let whole = match number.to_string().parse::<i64>() {
+            Ok(whole) => whole,
+            Err(_) => return None,
+        };
         return Some(Value::from(whole));
     }
     serde_json::Number::from_f64(number).map(Value::Number)
