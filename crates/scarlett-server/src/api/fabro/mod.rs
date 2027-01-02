@@ -107,9 +107,11 @@ impl CredentialResolver for ScarlettCredentials {
         let token = bearer_token(request);
         let unauthorized = request.headers().contains_key(header::AUTHORIZATION);
         let local = factory_request_gate::local_request(request);
+        let dev_token = self.dev_token.clone();
+        let pool = self.pool.clone();
         Box::pin(async move {
             if let Some(token) = token {
-                let Some(expected) = self.dev_token.as_deref() else {
+                let Some(expected) = dev_token.as_deref() else {
                     return Err(AuthError::Invalid);
                 };
                 if !access::valid_dev_token_format(token)
@@ -129,7 +131,7 @@ impl CredentialResolver for ScarlettCredentials {
                 return Ok(local_principal());
             }
             match super::parity::principal::ApiPrincipal::resolve(
-                &self.pool,
+                &pool,
                 request,
                 jiff::Timestamp::now(),
             )

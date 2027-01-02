@@ -106,7 +106,7 @@ impl Scope {
                 if project_id.is_empty() || project_id.len() > 128 || project_id.contains('\0') {
                     return Err(ScopeError::NoProject);
                 }
-                project_id.to_owned()
+                Some(project_id.to_owned())
             }
             None => principal
                 .as_ref()

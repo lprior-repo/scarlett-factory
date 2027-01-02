@@ -194,7 +194,7 @@ async fn discovery_challenges_only_when_protected_and_never_accepts_another_orig
         false,
     );
     let router = mount(base.clone(), settings);
-    let (status, _) = raw(&router, Method::GET, "/api/mcp/builtin", None).await?;
+    let (status, _, _) = raw(&router, Method::GET, "/api/mcp/builtin", None).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     seed_mcp_credential(&fx, PROJECT, None).await?;
     let authenticated = with_mcp_credential(router.clone(), PROJECT)?;
