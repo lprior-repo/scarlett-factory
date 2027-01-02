@@ -8,9 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgPool;
 
-#[path = "fb11_model.rs"]
 mod model;
-#[path = "fb11_store.rs"]
 mod store;
 
 use model::{Automation, AutomationDraft, AutomationId, AutomationReplace, validate_revision};
@@ -456,5 +454,4 @@ impl From<StoreError> for ApiError {
 }
 
 #[cfg(test)]
-#[path = "fb11-tests.rs"]
 mod tests;
