@@ -86,6 +86,10 @@ pub enum Recovery {
     Unreachable,
 }
 
+fn legacy(parent: &str, objects: &[u8]) -> bool {
+    parent.is_empty() && objects.is_empty()
+}
+
 fn classify(observed: Option<&str>, effect: &Effect, parent: &str, protected: bool) -> Recovery {
     match observed {
         Some(oid) if oid == effect.revision => Recovery::Published,
@@ -97,7 +101,11 @@ fn classify(observed: Option<&str>, effect: &Effect, parent: &str, protected: bo
 }
 
 fn sealed(effect: &Effect, parent: &str, protected: bool, objects: &[u8]) -> bool {
-    if objects.is_empty()
+    if legacy(parent, objects) {
+        if super::validate_revision(&effect.revision).is_err() {
+            return false;
+        }
+    } else if objects.is_empty()
         || super::validate_revision(&effect.revision).is_err()
         || super::validate_revision(parent).is_err()
     {
@@ -124,9 +132,30 @@ pub async fn inspect(
         return Recovery::Unreachable;
     };
     match observe(&remote, effect).await {
-        Ok(observed) => classify(observed.as_deref(), effect, parent, protected),
+        Ok(observed) => resolve_observed(&remote, effect, parent, protected, objects, observed).await,
         Err(()) => Recovery::Unreachable,
     }
+}
+
+async fn resolve_observed(
+    remote: &Remote,
+    effect: &Effect,
+    parent: &str,
+    protected: bool,
+    objects: &[u8],
+    observed: Option<String>,
+) -> Recovery {
+    if legacy(parent, objects) && observed.as_deref() != Some(effect.revision.as_str()) {
+        return Recovery::Unreachable;
+    }
+    let finding = classify(observed.as_deref(), effect, parent, protected);
+    let Some(tip) = observed.as_deref() else {
+        return finding;
+    };
+    if finding != Recovery::Conflict || tip == effect.revision {
+        return finding;
+    }
+    ancestry(remote, effect, parent, objects, tip).await
 }
 
 async fn run(
@@ -146,6 +175,132 @@ async fn run(
     )
     .await
     .map_err(|_| ())
+}
+
+async fn ancestry(
+    remote: &Remote,
+    effect: &Effect,
+    parent: &str,
+    objects: &[u8],
+    tip: &str,
+) -> Recovery {
+    let repo = remote.home.path().join("ancestry");
+    if std::fs::create_dir_all(&repo).is_err() {
+        return Recovery::Unreachable;
+    }
+    if run(remote, &repo, effect, false, PREPARE_LIMIT, &["init", "--quiet"])
+        .await
+        .is_err()
+    {
+        return Recovery::Unreachable;
+    }
+    if run(
+        remote,
+        &repo,
+        effect,
+        true,
+        PREPARE_LIMIT,
+        &["fetch", "--no-tags", &effect.remote, tip],
+    )
+    .await
+    .is_err()
+    {
+        return Recovery::Unreachable;
+    }
+    let parent_commit = format!("{parent}^{{commit}}");
+    if run(
+        remote,
+        &repo,
+        effect,
+        false,
+        PREPARE_LIMIT,
+        &["cat-file", "-e", &parent_commit],
+    )
+    .await
+    .is_err()
+        && run(
+            remote,
+            &repo,
+            effect,
+            true,
+            PREPARE_LIMIT,
+            &["fetch", "--no-tags", &effect.remote, parent],
+        )
+        .await
+        .is_err()
+    {
+        return Recovery::Unreachable;
+    }
+    for oid in [tip, parent] {
+        let revision = format!("{oid}^{{commit}}");
+        let fetched = match run(
+            remote,
+            &repo,
+            effect,
+            false,
+            PREPARE_LIMIT,
+            &["rev-parse", "--verify", &revision],
+        )
+        .await
+        {
+            Ok(fetched) => fetched,
+            Err(()) => return Recovery::Unreachable,
+        };
+        if fetched.trim() != oid {
+            return Recovery::Unreachable;
+        }
+    }
+    let command = match remote.command(&repo, effect, false) {
+        Some(command) => command,
+        None => return Recovery::Unreachable,
+    };
+    let started = Instant::now();
+    if publication::import_objects(command, objects, &mut || {
+        std::future::ready(started.elapsed() < PREPARE_LIMIT)
+    })
+    .await
+    .is_err()
+    {
+        return Recovery::Unreachable;
+    }
+    let sealed_parent = match run(
+        remote,
+        &repo,
+        effect,
+        false,
+        PREPARE_LIMIT,
+        &["rev-parse", "--verify", &format!("{}^", effect.revision)],
+    )
+    .await
+    {
+        Ok(sealed_parent) => sealed_parent,
+        Err(()) => return Recovery::Unreachable,
+    };
+    if sealed_parent.trim() != parent {
+        return Recovery::Conflict;
+    }
+    let command = match remote.command(&repo, effect, false) {
+        Some(command) => command,
+        None => return Recovery::Unreachable,
+    };
+    let started = Instant::now();
+    let status = match publication::run_bounded_status(
+        command,
+        &["merge-base", "--is-ancestor", &effect.revision, tip],
+        &mut || std::future::ready(started.elapsed() < PREPARE_LIMIT),
+    )
+    .await
+    {
+        Ok((status, _)) => status,
+        Err(_) => return Recovery::Unreachable,
+    };
+    if status.success() {
+        Recovery::Published
+    } else if status.code() == Some(1) {
+        Recovery::Conflict
+    } else {
+        Recovery::Unreachable
+    }
 }
 
 async fn prepare(
@@ -225,15 +380,16 @@ pub async fn finish(effect: &Effect, parent: &str, protected: bool, objects: &[u
     let Some(remote) = Remote::open(effect) else {
         return Recovery::Unreachable;
     };
-    let finding = match observe(&remote, effect).await {
-        Ok(observed) => classify(observed.as_deref(), effect, parent, protected),
+    let observed = match observe(&remote, effect).await {
+        Ok(observed) => observed,
         Err(()) => return Recovery::Unreachable,
     };
+    let finding = resolve_observed(&remote, effect, parent, protected, objects, observed).await;
     if finding != Recovery::Finish {
         return finding;
     }
     let repo = remote.home.path().join("repo");
-    if std::fs::create_dir(&repo).is_err() {
+    if std::fs::create_dir_all(&repo).is_err() {
         return Recovery::Unreachable;
     }
     if let Err(finding) = prepare(&remote, &repo, effect, parent, objects).await {
@@ -242,7 +398,15 @@ pub async fn finish(effect: &Effect, parent: &str, protected: bool, objects: &[u
     let _ = deliver(&remote, &repo, effect, parent, protected).await;
     match observe(&remote, effect).await {
         Ok(observed) => {
-            let finding = classify(observed.as_deref(), effect, parent, protected);
+            let finding = resolve_observed(
+                &remote,
+                effect,
+                parent,
+                protected,
+                objects,
+                observed,
+            )
+            .await;
             if finding == Recovery::Finish {
                 Recovery::Unreachable
             } else {

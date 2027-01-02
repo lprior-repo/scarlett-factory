@@ -781,8 +781,88 @@ async fn a_moved_branch_does_not_prove_the_publish() -> TestResult {
     git.local(&["update-ref", TARGET, "refs/heads/main"])?;
     fixture.child("serve").await?;
     let report = fixture.report().await?;
-    assert_eq!(report["outcomes"][0]["class"], "uncertain", "{report}");
+    assert_eq!(report["outcomes"][0]["class"], "target_occupied", "{report}");
     assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+fn advance_remote(fixture: &Fixture, descendant: bool) -> TestResult {
+    let published = fixture.published()?.ok_or("nothing was published")?;
+    let bare = fixture.root.path().join("remote.git");
+    let work = fixture.root.path().join("moved");
+    let git = Git::new(fixture.root.path(), &work)?;
+    git.local(&["clone", "-q", bare.to_str().ok_or("remote path")?, work.to_str().ok_or("work")])?;
+    let git = Git::new(fixture.root.path(), &work)?;
+    git.local(&["config", "user.name", "Fixture"])?;
+    git.local(&["config", "user.email", "fixture@example.invalid"])?;
+    git.local(&["checkout", "-q", &published])?;
+    if !descendant {
+        git.local(&["reset", "--hard", "-q", "HEAD^"])?;
+    }
+    fs::write(work.join("moved.txt"), if descendant { b"descendant\n" } else { b"divergent\n" })?;
+    git.local(&["add", "--all"])?;
+    git.local(&["commit", "-qm", "moved"])?;
+    git.local(&["push", "-q", "--force", "origin", &format!("HEAD:{TARGET}")])?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn a_remote_descendant_proves_the_sealed_publish_without_another_push() -> TestResult {
+    let fixture = Fixture::new(Kill::AfterCommit).await?;
+    fixture.publish_and_kill().await?;
+    let published = fixture.published()?.ok_or("nothing was published")?;
+    advance_remote(&fixture, true)?;
+    fixture.child("serve").await?;
+    let report = fixture.report().await?;
+    assert_eq!(report["status"], "success", "{report}");
+    assert_eq!(report["outcomes"][0]["output"]["commit"], json!(published));
+    assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn a_divergent_remote_finishes_as_an_occupied_target_without_another_push() -> TestResult {
+    let fixture = Fixture::new(Kill::AfterCommit).await?;
+    fixture.publish_and_kill().await?;
+    let published = fixture.published()?.ok_or("nothing was published")?;
+    advance_remote(&fixture, false)?;
+    fixture.child("serve").await?;
+    let report = fixture.report().await?;
+    assert_eq!(report["status"], "failed", "{report}");
+    assert_eq!(report["outcomes"][0]["class"], "target_occupied");
+    assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 1);
+    assert_ne!(fixture.published()?, Some(published));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn a_legacy_receipt_can_be_sealed_with_its_missing_provenance() -> TestResult {
+    let fixture = Fixture::new(Kill::AfterInbox).await?;
+    let key = fixture.claim("worker").await?;
+    let worker = claimed(key, 1, "worker");
+    let effect = fixture.effect(&"a".repeat(40));
+    assert!(effect_receipt::seal(&fixture.pool, worker, &effect).await?);
+    sqlx::query("UPDATE flow.effect_receipt SET parent=NULL, objects=NULL WHERE run_id=$1")
+        .bind(fixture.run)
+        .execute(&fixture.pool)
+        .await?;
+    assert!(effect_receipt::seal(&fixture.pool, worker, &effect).await?);
+    assert!(!effect_receipt::seal(&fixture.pool, worker, &effect).await?);
+    let stored: (String, Vec<u8>) = sqlx::query_as(
+        "SELECT parent, objects FROM flow.effect_receipt WHERE run_id=$1",
+    )
+    .bind(fixture.run)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(stored.0, effect.parent);
+    assert_eq!(stored.1, effect.objects);
+    let mut moved = effect.clone();
+    moved.parent = "d".repeat(40);
+    assert!(!effect_receipt::seal(&fixture.pool, worker, &moved).await?);
+    assert!(!effect_receipt::seal(&fixture.pool, worker, &effect).await?);
     Ok(())
 }
 

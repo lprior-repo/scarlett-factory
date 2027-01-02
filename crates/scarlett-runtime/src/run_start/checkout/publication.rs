@@ -615,10 +615,41 @@ where
     run_async_bounded(&mut command, active).await
 }
 
+pub(super) async fn run_bounded_status<F, Fut>(
+    command: Command,
+    args: &[&str],
+    active: &mut F,
+) -> Result<(std::process::ExitStatus, String), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let mut command = AsyncCommand::from(command);
+    command.args(args);
+    run_async_bounded_status(&mut command, active, true).await
+}
+
 async fn run_async_bounded<F, Fut>(
     command: &mut AsyncCommand,
     active: &mut F,
 ) -> Result<String, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let (status, output) = run_async_bounded_status(command, active, false).await?;
+    if status.success() {
+        Ok(output)
+    } else {
+        Err(PublishError::PushFailed)
+    }
+}
+
+async fn run_async_bounded_status<F, Fut>(
+    command: &mut AsyncCommand,
+    active: &mut F,
+    allow_failure: bool,
+) -> Result<(std::process::ExitStatus, String), PublishError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
@@ -670,14 +701,15 @@ where
         let _ = child.wait().await;
         return Err(PublishError::OutputLimitExceeded);
     }
-    loop {
+    let status = loop {
         tokio::select! {
             status = child.wait() => {
-                if !status.map_err(|_| PublishError::PushFailed)?.success() {
+                let status = status.map_err(|_| PublishError::PushFailed)?;
+                if !allow_failure && !status.success() {
                     return Err(PublishError::PushFailed);
                 }
                 process_group.disarm();
-                break;
+                break status;
             }
             _ = tokio::time::sleep(Duration::from_millis(100)) => {
                 if !active().await {
@@ -695,7 +727,8 @@ where
             }
         }
     }
-    String::from_utf8(bytes).map_err(|_| PublishError::PushFailed)
+    let output = String::from_utf8(bytes).map_err(|_| PublishError::PushFailed)?;
+    Ok((status, output))
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -879,7 +912,7 @@ pub(super) fn check_protected_parent(
     expected_parent: &str,
 ) -> Result<(), PublishError> {
     let mut target_oid = None;
-    for line in refs.lines() {
+    for line in refs.lines().filter(|line| !line.is_empty()) {
         let Some((oid, name)) = line.split_once('\t') else {
             return Err(PublishError::RemoteProbeFailed);
         };

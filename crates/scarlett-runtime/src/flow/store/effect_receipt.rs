@@ -49,7 +49,7 @@ impl Open {
 }
 
 pub(crate) enum Finding<'a> {
-    Committed(&'a str),
+    Recorded(&'a str),
     Unreachable,
 }
 
@@ -72,7 +72,25 @@ pub async fn seal(
          SELECT run_id, execution, firing, attempt, claim_no,
                 $7, $8, $9, $10, $11, $12, $13, $14
          FROM claimed WHERE claim_until > clock_timestamp()
-         ON CONFLICT DO NOTHING",
+         ON CONFLICT (run_id, execution, firing, attempt, claim_no) DO UPDATE
+         SET parent = CASE WHEN flow.effect_receipt.parent IS NULL
+                           THEN EXCLUDED.parent ELSE flow.effect_receipt.parent END,
+             objects = CASE WHEN flow.effect_receipt.objects IS NULL
+                            THEN EXCLUDED.objects ELSE flow.effect_receipt.objects END
+         WHERE flow.effect_receipt.org_id = EXCLUDED.org_id
+          AND flow.effect_receipt.project_id = EXCLUDED.project_id
+          AND flow.effect_receipt.repository_id IS NOT DISTINCT FROM EXCLUDED.repository_id
+          AND flow.effect_receipt.remote = EXCLUDED.remote
+          AND flow.effect_receipt.target = EXCLUDED.target
+          AND flow.effect_receipt.revision = EXCLUDED.revision
+          AND flow.effect_receipt.outcome IS NULL
+          AND flow.effect_receipt.checked_at IS NULL
+          AND (flow.effect_receipt.parent IS NOT DISTINCT FROM EXCLUDED.parent
+               OR flow.effect_receipt.parent IS NULL)
+          AND (flow.effect_receipt.objects IS NOT DISTINCT FROM EXCLUDED.objects
+               OR flow.effect_receipt.objects IS NULL)
+          AND ((flow.effect_receipt.parent IS NULL AND EXCLUDED.parent IS NOT NULL)
+               OR (flow.effect_receipt.objects IS NULL AND EXCLUDED.objects IS NOT NULL))",
     )
     .bind(claim.key.run_id)
     .bind(claim.key.execution)
@@ -172,7 +190,7 @@ pub(crate) async fn conclude(
     finding: Finding<'_>,
 ) -> Result<(), sqlx::Error> {
     let (outcome, unreachable) = match finding {
-        Finding::Committed(body) => (Some(pack(body)?), false),
+        Finding::Recorded(body) => (Some(pack(body)?), false),
         Finding::Unreachable => (None, true),
     };
     sqlx::query(

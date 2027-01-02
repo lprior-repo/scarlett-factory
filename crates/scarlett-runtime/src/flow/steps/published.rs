@@ -5,7 +5,7 @@ use futures::{StreamExt, TryStreamExt, stream};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{publish, results};
+use super::{failure, publish, results};
 use crate::flow::store::effect_receipt::{self, Finding, Open};
 use crate::run_start::checkout::lookup::{self, Recovery};
 
@@ -39,10 +39,14 @@ async fn settle(pool: &PgPool, open: &Open) -> Result<(), sqlx::Error> {
         Recovery::Published => {
             let outcome = publish::committed(&open.effect.revision);
             let body = results::finish(open.key(), outcome)?;
-            effect_receipt::conclude(pool, open, Finding::Committed(&body)).await
+            effect_receipt::conclude(pool, open, Finding::Recorded(&body)).await
         }
-        Recovery::Finish | Recovery::Conflict | Recovery::Unreachable => {
-            effect_receipt::conclude(pool, open, Finding::Unreachable).await
+        Recovery::Conflict => {
+            let outcome = failure("target_occupied");
+            let body = results::finish(open.key(), outcome)?;
+            effect_receipt::conclude(pool, open, Finding::Recorded(&body)).await
         }
+        Recovery::Finish => Ok(()),
+        Recovery::Unreachable => effect_receipt::conclude(pool, open, Finding::Unreachable).await,
     }
 }

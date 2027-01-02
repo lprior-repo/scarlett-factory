@@ -19,7 +19,6 @@ pub(super) enum Finding {
     Published,
     Finish,
     Conflict,
-    Unproven,
     Retry,
 }
 
@@ -56,7 +55,11 @@ pub(super) async fn seal(
               protected_effect_id, parent, objects)
          SELECT $1, $2::uuid, $5, $3, $4, $8, $6, $7, $9, $10, $11, $12, $13, $14, $15, $16
          FROM claimed
-         ON CONFLICT (run_id) DO UPDATE SET run_id = EXCLUDED.run_id
+         ON CONFLICT (run_id) DO UPDATE
+         SET parent = CASE WHEN factory_publication_receipts.parent IS NULL
+                           THEN EXCLUDED.parent ELSE factory_publication_receipts.parent END,
+             objects = CASE WHEN factory_publication_receipts.objects IS NULL
+                            THEN EXCLUDED.objects ELSE factory_publication_receipts.objects END
          WHERE factory_publication_receipts.pending_start_id = EXCLUDED.pending_start_id
            AND factory_publication_receipts.binding_id = EXCLUDED.binding_id
            AND factory_publication_receipts.org_id = EXCLUDED.org_id
@@ -71,8 +74,13 @@ pub(super) async fn seal(
            AND factory_publication_receipts.tree = EXCLUDED.tree
            AND factory_publication_receipts.protected_effect_id
                IS NOT DISTINCT FROM EXCLUDED.protected_effect_id
-           AND factory_publication_receipts.parent = EXCLUDED.parent
-           AND factory_publication_receipts.objects = EXCLUDED.objects",
+           AND (factory_publication_receipts.parent IS NOT DISTINCT FROM EXCLUDED.parent
+                OR factory_publication_receipts.parent IS NULL)
+           AND (factory_publication_receipts.objects IS NOT DISTINCT FROM EXCLUDED.objects
+                OR factory_publication_receipts.objects IS NULL)
+           AND ((factory_publication_receipts.parent IS NULL AND EXCLUDED.parent IS NOT NULL)
+                OR (factory_publication_receipts.objects IS NULL
+                    AND EXCLUDED.objects IS NOT NULL))",
     )
     .bind(&attempt.run_id)
     .bind(&attempt.pending_start_id)

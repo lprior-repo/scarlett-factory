@@ -49,7 +49,7 @@ fn observed(
     match finding {
         Finding::Published => Ok(()),
         Finding::Conflict => Err(Error::PublicationConflict),
-        Finding::Finish | Finding::Unproven | Finding::Retry => Err(Error::PublicationUnreachable),
+        Finding::Finish | Finding::Retry => Err(Error::PublicationUnreachable),
     }
 }
 
@@ -60,7 +60,7 @@ fn probed_stage(
     match finding {
         Finding::Published | Finding::Finish => Ok(()),
         Finding::Conflict => Err(Error::PublicationConflict),
-        Finding::Unproven | Finding::Retry => Err(Error::PublicationUnreachable),
+        Finding::Retry => Err(Error::PublicationUnreachable),
     }
 }
 
@@ -524,7 +524,7 @@ impl Attempt<'_> {
     ) -> Result<Recovery, Error> {
         use super::super::factory_publication_receipt::{Finding, branch};
         match finding {
-            Finding::Finish | Finding::Retry | Finding::Unproven => {
+            Finding::Finish | Finding::Retry => {
                 Err(Error::PublicationUnreachable)
             }
             Finding::Conflict => Err(Error::PublicationConflict),

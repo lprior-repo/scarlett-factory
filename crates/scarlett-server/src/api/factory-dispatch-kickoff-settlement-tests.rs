@@ -58,10 +58,6 @@ fn published(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> 
     Box::pin(async { Finding::Published })
 }
 
-fn unproven(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
-    Box::pin(async { Finding::Unproven })
-}
-
 fn retry(_: &Receipt) -> Pin<Box<dyn Future<Output = Finding> + Send + '_>> {
     Box::pin(async { Finding::Retry })
 }
@@ -2181,7 +2177,7 @@ async fn publication_recovery_replays_an_accepted_push_exactly_once() -> TestRes
     );
     let snapshot = fixture.stored().await?;
     assert_eq!(
-        fixture.recover_with(OWNER, unproven).await?,
+        fixture.recover_with(OWNER, retry).await?,
         Recovery::Complete(FIRST.into())
     );
     assert_eq!(fixture.stored().await?, snapshot);
@@ -2283,28 +2279,6 @@ async fn unconfirmed_provider_recovers_a_sealed_publication() -> TestResult {
         Recovery::Complete(FIRST.into())
     );
     assert_eq!(fixture.stored().await?.1.len(), 1);
-    assert_eq!(publication_events(&fixture).await?.len(), 1);
-    assert!(!fixture.stored().await?.2);
-    Ok(())
-}
-
-#[tokio::test]
-async fn publication_recovery_defers_an_unproven_remote_without_settling() -> TestResult {
-    let fixture = Fixture::start().await?;
-    fixture.seal().await?;
-    fixture.stage(bare_end(RunOutcome::Error)).await?;
-    let snapshot = fixture.stored().await?;
-    assert!(matches!(
-        fixture.recover_with(OWNER, unproven).await,
-        Err(Error::PublicationUnreachable)
-    ));
-    assert_eq!(fixture.stored().await?, snapshot);
-    assert_eq!(fixture.pending().await?, ("leased".into(), 1, Some(OWNER.into())));
-    assert!(publication_events(&fixture).await?.is_empty());
-    assert_eq!(
-        fixture.recover_with(OWNER, published).await?,
-        Recovery::Complete(FIRST.into())
-    );
     assert_eq!(publication_events(&fixture).await?.len(), 1);
     assert!(!fixture.stored().await?.2);
     Ok(())
@@ -2429,10 +2403,6 @@ async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestRe
     let mut fixture = Fixture::start().await?;
     fixture.seal().await?;
     fixture.seal().await?;
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_publication_receipts")
-        .fetch_one(&fixture.pool)
-        .await?;
-    assert_eq!(count, 1);
     let identity = super::super::super::factory_run_outcome::AttemptIdentity {
         pending_start_id: ID.into(),
         run_id: FIRST.into(),
@@ -2449,6 +2419,40 @@ async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestRe
         attempt_ordinal: 1,
         claim_generation: 1,
     };
+    assert!(
+        !super::super::super::factory_publication_receipt::seal(
+            &fixture.pool,
+            &identity,
+            &sealed(publication_effect(), None),
+        )
+        .await?
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_publication_receipts")
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert_eq!(count, 1);
+    sqlx::query("UPDATE factory_publication_receipts SET parent=NULL, objects=NULL WHERE run_id=$1")
+        .bind(FIRST)
+        .execute(&fixture.pool)
+        .await?;
+    fixture.seal().await?;
+    let provenance: (String, Vec<u8>) = sqlx::query_as(
+        "SELECT parent, objects FROM factory_publication_receipts WHERE run_id=$1",
+    )
+    .bind(FIRST)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(provenance, (PARENT.into(), OBJECTS.to_vec()));
+    let mut moved = sealed(publication_effect(), None);
+    moved.parent = "5555555555555555555555555555555555555555".into();
+    assert!(
+        !super::super::super::factory_publication_receipt::seal(
+            &fixture.pool,
+            &identity,
+            &moved,
+        )
+        .await?
+    );
     let mut moved = publication_effect();
     moved.revision = "3333333333333333333333333333333333333333".into();
     assert!(
@@ -2468,13 +2472,13 @@ async fn publication_seal_is_idempotent_and_fenced_to_the_live_lease() -> TestRe
         )
         .await?
     );
-    let stored: String = sqlx::query_scalar(
-        "SELECT revision FROM factory_publication_receipts WHERE run_id=$1",
+    let stored: (String, String) = sqlx::query_as(
+        "SELECT revision, parent FROM factory_publication_receipts WHERE run_id=$1",
     )
     .bind(FIRST)
     .fetch_one(&fixture.pool)
     .await?;
-    assert_eq!(stored, REVISION);
+    assert_eq!(stored, (REVISION.into(), PARENT.into()));
     Ok(())
 }
 
