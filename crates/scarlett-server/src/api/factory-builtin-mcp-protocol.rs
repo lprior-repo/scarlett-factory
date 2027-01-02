@@ -85,6 +85,7 @@ impl<'a> Context<'a> {
 
     pub(super) fn tasks(&self, scope: &Scope) -> Tasks {
         Tasks {
+            principal: scope.identity(),
             scope: scope.clone(),
             invoker: self.catalogue.invoker(),
         }

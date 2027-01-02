@@ -48,7 +48,10 @@ fn requests_consent(gate: &AdmissionGate<'_>) -> bool {
     match gate.decision {
         GateDecision::InvokeSkill { .. } => true,
         GateDecision::Transition { .. } if gate.actor.is_external() => {
-            gate.target_phase_kind.unwrap_or("working") == "working"
+            match gate.target_phase_kind {
+                Some(kind) => kind == "working",
+                None => true,
+            }
         }
         _ => false,
     }

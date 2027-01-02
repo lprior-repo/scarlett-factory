@@ -65,23 +65,23 @@ pub fn resolve_attachment_filter(
     model_supports_attachments: Option<bool>,
 ) -> AttachmentFilter {
     match config {
-        ObserveAttachments::Auto => {
-            if model_supports_attachments.unwrap_or(true) {
-                AttachmentFilter::All
-            } else {
-                AttachmentFilter::Nothing
-            }
-        }
+        ObserveAttachments::Auto => match model_supports_attachments {
+            Some(false) => AttachmentFilter::Nothing,
+            Some(true) | None => AttachmentFilter::All,
+        },
         ObserveAttachments::Fixed(filter) => filter.clone(),
     }
 }
 
 fn path_extension(value: &str) -> Option<String> {
-    let without_fragment = value.split('#').next().unwrap_or(value);
-    let path = without_fragment
-        .split('?')
-        .next()
-        .unwrap_or(without_fragment);
+    let without_fragment = match value.split_once('#') {
+        Some((head, _)) => head,
+        None => value,
+    };
+    let path = match without_fragment.split_once('?') {
+        Some((head, _)) => head,
+        None => without_fragment,
+    };
     let (_, extension) = path.rsplit_once('.')?;
     let well_formed =
         !extension.is_empty() && extension.bytes().all(|byte| byte.is_ascii_alphanumeric());

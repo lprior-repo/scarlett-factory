@@ -208,10 +208,7 @@ fn person(name: &str, email: &str, date: &str) -> RunCommitPerson {
     RunCommitPerson {
         name: name.to_owned(),
         email: email.to_owned(),
-        date: date
-            .parse::<Timestamp>()
-            .ok()
-            .map(|date| date.to_string()),
+        date: date.parse::<Timestamp>().ok().map(|date| date.to_string()),
     }
 }
 
@@ -253,7 +250,8 @@ mod tests {
 
     #[test]
     fn trailers_stop_at_the_paragraph_and_ignore_prose() {
-        let found = trailers("Subject: kept out\n\nbody text\n\nRun-Id: 7\nReviewed-by: A B <a@b>\n");
+        let found =
+            trailers("Subject: kept out\n\nbody text\n\nRun-Id: 7\nReviewed-by: A B <a@b>\n");
         assert_eq!(found.len(), 2);
         assert_eq!(found["Run-Id"], "7");
         assert_eq!(found["Reviewed-by"], "A B <a@b>");

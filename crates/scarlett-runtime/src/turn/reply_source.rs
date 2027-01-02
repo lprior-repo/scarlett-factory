@@ -39,8 +39,10 @@ where
             while let Some(chunk) = body.next().await {
                 append_chunk(&mut bytes, &chunk?)?;
             }
-            let body = serde_json::from_slice(&bytes)
-                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+            let body = match serde_json::from_slice(&bytes) {
+                Ok(body) => body,
+                Err(_) => Value::String(String::from_utf8_lossy(&bytes).into_owned()),
+            };
             return Ok(ProviderReply {
                 status,
                 body,

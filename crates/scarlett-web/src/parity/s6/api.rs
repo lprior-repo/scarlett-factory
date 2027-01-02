@@ -78,7 +78,7 @@ pub trait WorkspaceApi: Send + Sync {
         id: &'a str,
         owner: &'a str,
         repo: &'a str,
-        path: &'a str,
+        skill_name: &'a str,
     ) -> BoxFuture<'a, Result<String, ClientError>>;
     fn skills_sh_install<'a>(
         &'a self,
@@ -137,7 +137,7 @@ pub fn validate_reply_protocol(protocol: &str) -> Result<(), ClientError> {
         Ok(())
     } else {
         Err(ClientError::transport(
-            "Terminal WebSocket connection failed.".to_owned(),
+            "Terminal protocol negotiation failed.".to_owned(),
         ))
     }
 }
@@ -265,6 +265,29 @@ pub fn merge_search_hits(
 struct Failure {
     message: Option<String>,
     error: Option<String>,
+    detail: Option<String>,
+    errors: Option<Vec<FailureEntry>>,
+}
+
+#[derive(Deserialize)]
+struct FailureEntry {
+    detail: Option<String>,
+    message: Option<String>,
+}
+
+impl Failure {
+    fn description(self) -> Option<String> {
+        self.message
+            .or(self.error)
+            .or(self.detail)
+            .or_else(|| {
+                self.errors.and_then(|entries| {
+                    entries.into_iter().find_map(|entry| {
+                        entry.detail.or(entry.message)
+                    })
+                })
+            })
+    }
 }
 
 #[derive(Deserialize)]
@@ -275,6 +298,7 @@ struct Data<T> {
 #[derive(Deserialize)]
 struct Entries {
     entries: Vec<WorkspaceItem>,
+    error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -346,7 +370,27 @@ async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, ClientErro
     let body = response.json::<Failure>().await.ok();
     Err(ClientError::http(
         status,
-        body.and_then(|body| body.message.or(body.error)),
+        body.and_then(Failure::description),
+    ))
+}
+
+pub fn terminal_preflight_url(run_id: &str) -> String {
+    run_url(run_id, "/terminal?preflight")
+}
+
+pub async fn preflight_terminal(run_id: &str, project_id: &str) -> Result<(), ClientError> {
+    let response = project_get(&terminal_preflight_url(run_id), project_id)?
+        .send()
+        .await
+        .map_err(|error| ClientError::transport(error.to_string()))?;
+    let status = response.status();
+    if response.ok() {
+        return Ok(());
+    }
+    let body = response.json::<Failure>().await.ok();
+    Err(ClientError::http(
+        status,
+        body.and_then(Failure::description),
     ))
 }
 
@@ -498,6 +542,7 @@ impl HttpWorkspaceApi {
     }
 
     async fn directory(&self, id: &str, path: &str) -> Result<Vec<WorkspaceItem>, ClientError> {
+        let path = if path.is_empty() { "/" } else { path };
         get::<Entries>(
             &workspace_url(
                 id,
@@ -506,7 +551,10 @@ impl HttpWorkspaceApi {
             &self.project_id,
         )
         .await
-        .map(|list| list.entries)
+        .and_then(|list| match list.error {
+            Some(message) => Err(ClientError::http(404, Some(message))),
+            None => Ok(list.entries),
+        })
     }
 
     async fn read(
@@ -617,7 +665,7 @@ impl HttpWorkspaceApi {
         id: &str,
         owner: &str,
         repo: &str,
-        path: &str,
+        skill_name: &str,
     ) -> Result<String, ClientError> {
         get::<PreviewContent>(
             &workspace_url(
@@ -626,7 +674,7 @@ impl HttpWorkspaceApi {
                     "/skills-sh/preview?owner={}&repo={}&path={}",
                     encode(owner),
                     encode(repo),
-                    encode(path)
+                    encode(skill_name)
                 ),
             ),
             &self.project_id,

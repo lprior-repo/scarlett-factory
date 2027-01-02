@@ -63,40 +63,36 @@ pub fn projected_message_removal(
     } else if best_over_boundary > 0 {
         best_over_tokens
     } else {
-        return chunk_number(&chunks[0], "messageTokens");
+        let Some(first) = chunks.first() else {
+            return Ok(0.0);
+        };
+        return chunk_number(first, "messageTokens");
     };
     Ok(boundary_tokens)
 }
 
-pub fn om_status_part(
-    record: &ObservationalMemoryRecord,
-    thread_id: Option<&str>,
-    step_number: i64,
-    input: &StatusInput,
-) -> Result<Value, OmError> {
-    let chunks = record.buffered_chunks();
-    let mut buffered_observation_tokens = 0.0;
-    let mut raw_buffered_message_tokens = 0.0;
-    for chunk in chunks.iter() {
-        buffered_observation_tokens += chunk_number(chunk, "tokenCount")?;
-        raw_buffered_message_tokens += chunk_number(chunk, "messageTokens")?;
+fn buffered_totals(chunks: &[Value]) -> Result<(f64, f64), OmError> {
+    let mut observation = 0.0;
+    let mut message = 0.0;
+    for chunk in chunks {
+        observation += chunk_number(chunk, "tokenCount")?;
+        message += chunk_number(chunk, "messageTokens")?;
     }
-    let buffered_message_tokens = raw_buffered_message_tokens.min(input.pending_tokens as f64);
-    let projected = projected_message_removal(
-        &chunks,
-        input.buffer_activation,
-        input.message_tokens_max,
-        input.pending_tokens,
-    )?;
+    Ok((observation, message))
+}
 
-    let observation_status = if record.is_buffering_observation {
+fn observation_status(record: &ObservationalMemoryRecord, chunks: &[Value]) -> &'static str {
+    if record.is_buffering_observation {
         "running"
-    } else if !chunks.is_empty() {
-        "complete"
-    } else {
+    } else if chunks.is_empty() {
         "idle"
-    };
-    let reflection_status = if record.is_buffering_reflection {
+    } else {
+        "complete"
+    }
+}
+
+fn reflection_status(record: &ObservationalMemoryRecord) -> &'static str {
+    if record.is_buffering_reflection {
         "running"
     } else if record
         .buffered_reflection
@@ -106,11 +102,18 @@ pub fn om_status_part(
         "complete"
     } else {
         "idle"
-    };
+    }
+}
 
-    let mut root = Map::new();
-    root.insert("type".to_owned(), json!("data-om-status"));
-    let windows = json!({
+fn status_windows(
+    record: &ObservationalMemoryRecord,
+    chunks: &[Value],
+    input: &StatusInput,
+    observation_tokens: f64,
+    message_tokens: f64,
+    projected: f64,
+) -> Value {
+    json!({
         "active": {
             "messages": {
                 "tokens": input.pending_tokens,
@@ -124,18 +127,52 @@ pub fn om_status_part(
         "buffered": {
             "observations": {
                 "chunks": chunks.len(),
-                "messageTokens": js_number(buffered_message_tokens),
+                "messageTokens": js_number(message_tokens),
                 "projectedMessageRemoval": js_number(projected),
-                "observationTokens": js_number(buffered_observation_tokens),
-                "status": observation_status,
+                "observationTokens": js_number(observation_tokens),
+                "status": observation_status(record, chunks),
             },
             "reflection": {
-                "inputObservationTokens": record.buffered_reflection_input_tokens.unwrap_or(0),
-                "observationTokens": record.buffered_reflection_tokens.unwrap_or(0),
-                "status": reflection_status,
+                "inputObservationTokens": match record.buffered_reflection_input_tokens {
+                    Some(value) => value,
+                    None => 0,
+                },
+                "observationTokens": match record.buffered_reflection_tokens {
+                    Some(value) => value,
+                    None => 0,
+                },
+                "status": reflection_status(record),
             },
         },
-    });
+    })
+}
+
+pub fn om_status_part(
+    record: &ObservationalMemoryRecord,
+    thread_id: Option<&str>,
+    step_number: i64,
+    input: &StatusInput,
+) -> Result<Value, OmError> {
+    let chunks = record.buffered_chunks();
+    let (buffered_observation_tokens, raw_buffered_message_tokens) = buffered_totals(&chunks)?;
+    let buffered_message_tokens = raw_buffered_message_tokens.min(input.pending_tokens as f64);
+    let projected = projected_message_removal(
+        &chunks,
+        input.buffer_activation,
+        input.message_tokens_max,
+        input.pending_tokens,
+    )?;
+    let windows = status_windows(
+        record,
+        &chunks,
+        input,
+        buffered_observation_tokens,
+        buffered_message_tokens,
+        projected,
+    );
+
+    let mut root = Map::new();
+    root.insert("type".to_owned(), json!("data-om-status"));
     let mut data = Map::new();
     data.insert("windows".to_owned(), windows);
     data.insert("recordId".to_owned(), json!(record.id));

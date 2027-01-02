@@ -1,4 +1,4 @@
-pub(super) struct Pattern {
+pub(crate) struct Pattern {
     pub(super) seconds: u64,
     pub(super) minutes: u64,
     pub(super) hours: u32,
@@ -41,7 +41,7 @@ const DAY_NAMES: [(&str, &str); 8] = [
 ];
 
 impl Pattern {
-    pub(super) fn parse(expression: &str) -> Result<Self, String> {
+    pub(crate) fn parse(expression: &str) -> Result<Self, String> {
         let expanded;
         let expression = if expression.contains('@') {
             expanded = super::schedule_cron_errors::handle_nicknames(expression)?;

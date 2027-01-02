@@ -55,6 +55,57 @@ fn terminal_requires_a_project() {
 }
 
 #[test]
+fn terminal_preflight_uses_the_http_project_header_without_credentials_in_the_url() {
+    assert_eq!(
+        api::terminal_preflight_url("run/one"),
+        "/api/v1/runs/run%2Fone/terminal?preflight"
+    );
+}
+
+#[test]
+fn terminal_failures_distinguish_authorization_protocol_and_network() {
+    for (status, recoverable) in [
+        (401, false),
+        (403, false),
+        (404, false),
+        (400, false),
+        (408, true),
+        (429, true),
+        (500, true),
+        (503, true),
+    ] {
+        let failure = connection_failure(&ClientError::http(status, None));
+        assert_eq!(failure.recoverable, recoverable, "{status}");
+        assert!(
+            failure.message.contains(&status.to_string()),
+            "{status}: {}",
+            failure.message
+        );
+    }
+    let unauthorized = connection_failure(&ClientError::http(401, None));
+    assert!(unauthorized.message.contains("Sign in again"));
+    let denied = connection_failure(&ClientError::http(403, None));
+    assert!(denied.message.contains("denied"));
+    let missing = connection_failure(&ClientError::http(404, None));
+    assert!(missing.message.contains("not found"));
+    let unavailable = connection_failure(&ClientError::http(
+        409,
+        Some("No terminal sandbox is available for this run.".to_owned()),
+    ));
+    assert!(!unavailable.recoverable);
+    assert!(unavailable.message.contains("No terminal sandbox"));
+    let unsupported = connection_failure(&ClientError::http(501, None));
+    assert!(!unsupported.recoverable);
+    assert!(unsupported.message.contains("does not support"));
+    let network = connection_failure(&ClientError::transport("socket closed".to_owned()));
+    assert!(network.recoverable);
+    assert_eq!(network.message, "Terminal network connection was interrupted.");
+    let protocol = protocol_error();
+    assert!(!protocol.recoverable);
+    assert!(protocol.message.contains("protocol"));
+}
+
+#[test]
 fn terminal_url_has_no_project_or_token_query() {
     let url = sandbox::terminal_ws_url("localhost:8080", true, "run/one");
     assert_eq!(url, "wss://localhost:8080/api/v1/runs/run%2Fone/terminal");
@@ -76,13 +127,144 @@ fn terminal_url_has_no_project_or_token_query() {
         (TerminalStatus::Connected, None)
     );
     assert_eq!(
-        socket_closed(TerminalStatus::Connected),
-        TerminalStatus::Closed
+        socket_closed(TerminalStatus::Connected, false),
+        (TerminalStatus::Closed, None)
     );
-    assert_eq!(socket_closed(TerminalStatus::Error), TerminalStatus::Error);
-    assert_eq!(key_bytes("Enter"), Some(vec![b'\r']));
-    assert_eq!(key_bytes("ArrowUp"), Some(b"\x1b[A".to_vec()));
-    assert_eq!(key_bytes("F1"), None);
+    assert_eq!(
+        socket_closed(TerminalStatus::Error, true),
+        (TerminalStatus::Error, None)
+    );
+    assert_eq!(
+        socket_closed(TerminalStatus::Connecting, false),
+        (TerminalStatus::Error, Some(socket_error()))
+    );
+    assert_eq!(
+        socket_closed(TerminalStatus::Connected, true),
+        (TerminalStatus::Error, Some(socket_error()))
+    );
+    assert_eq!(
+        apply_server_message(TerminalStatus::Connected, &ServerMessage::Unauthorized),
+        (
+            TerminalStatus::Error,
+            Some(TerminalFailure {
+                message: "Terminal authentication expired (401). Sign in again.".to_owned(),
+                recoverable: false,
+            })
+        )
+    );
+    assert_eq!(
+        terminal_emulator::encode_key(&Key::Enter, Modifiers::empty(), false),
+        Some(vec![b'\r'])
+    );
+    assert_eq!(
+        terminal_emulator::encode_key(&Key::ArrowUp, Modifiers::empty(), false),
+        Some(b"\x1b[A".to_vec())
+    );
+    assert_eq!(
+        terminal_emulator::encode_key(&Key::F1, Modifiers::empty(), false),
+        Some(b"\x1bOP".to_vec())
+    );
+}
+
+#[test]
+fn registry_preview_and_install_use_the_same_skill_slug() {
+    let skill = skills::RegistrySkill {
+        id: "pdf".into(),
+        name: "result-name".into(),
+        installs: 0.0,
+        top_source: "acme/skills/category.pdf".into(),
+    };
+    let source = skills::skill_repository(&skill).unwrap();
+    assert_eq!(source.skill_name, "category.pdf");
+    assert_eq!(
+        workspace_actions::preview_source(&skill.top_source, &skill.name),
+        Some(("acme".into(), "skills".into(), source.skill_name))
+    );
+}
+
+#[test]
+fn registry_preview_and_install_send_matching_requests_and_reject_invalid_sources() {
+    futures::executor::block_on(async {
+        let api = Arc::new(UnavailableWorkspace::default());
+        let skill = skills::RegistrySkill {
+            id: "pdf".into(),
+            name: "result-name".into(),
+            installs: 0.0,
+            top_source: "acme/skills/category.pdf".into(),
+        };
+        let expected = vec![(
+            "workspace".to_owned(),
+            "acme".to_owned(),
+            "skills".to_owned(),
+            "category.pdf".to_owned(),
+        )];
+        let preview = workspace_actions::preview_registry_skill(
+            api.clone(),
+            "workspace".into(),
+            skill.clone(),
+        )
+        .await;
+        assert_eq!(preview, Ok(Some("preview".to_owned())));
+        let installed =
+            workspace_actions::install_registry_skill(api.clone(), "workspace".into(), skill).await;
+        assert_eq!(
+            installed.map(|result| result.skill_name),
+            Ok("category.pdf".into())
+        );
+        assert_eq!(*api.previews.lock().unwrap(), expected);
+        assert_eq!(*api.installs.lock().unwrap(), expected);
+
+        let invalid = skills::RegistrySkill {
+            top_source: "not-a-registry-source".into(),
+            ..skills::RegistrySkill::default()
+        };
+        assert!(
+            workspace_actions::preview_registry_skill(
+                api.clone(),
+                "workspace".into(),
+                invalid.clone(),
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            workspace_actions::install_registry_skill(api.clone(), "workspace".into(), invalid)
+                .await
+                .is_err()
+        );
+        assert_eq!(api.previews.lock().unwrap().len(), 1);
+        assert_eq!(api.installs.lock().unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn terminal_new_tab_url_preserves_project_identity() {
+    assert_eq!(
+        routes::terminal_full_path("wf/one", "run one", Some("project/one")),
+        "/workflows/wf%2Fone/runs/run%20one/terminal/full?project=project%2Fone"
+    );
+    assert_eq!(
+        routes::terminal_full_path("wf", "run", None),
+        "/workflows/wf/runs/run/terminal/full"
+    );
+}
+
+#[test]
+fn terminal_sends_each_grid_size_once_after_connecting() {
+    let size = terminal_dimensions(640.0, 384.0);
+    assert_eq!(size, (80, 24));
+    assert!(!should_send_resize(TerminalStatus::Connecting, None, size));
+    assert!(should_send_resize(TerminalStatus::Connected, None, size));
+    assert!(!should_send_resize(
+        TerminalStatus::Connected,
+        Some(size),
+        size
+    ));
+    assert!(should_send_resize(
+        TerminalStatus::Connected,
+        Some(size),
+        (81, 24)
+    ));
 }
 
 #[test]
@@ -116,6 +298,32 @@ fn workspace_page_and_permissions_cover_visible_states() {
 }
 
 #[test]
+fn workspace_capabilities_decode_exact_server_keys() {
+    let info: WorkspaceInfo = serde_json::from_value(serde_json::json!({
+        "id": "workspace-a",
+        "name": "Workspace",
+        "isWorkspaceConfigured": true,
+        "status": "ready",
+        "capabilities": {
+            "hasFilesystem": true,
+            "hasDynamicFilesystem": false,
+            "hasSandbox": true,
+            "canBM25": true,
+            "canVector": true,
+            "canHybrid": false,
+            "hasSkills": true
+        },
+        "safety": {"readOnly": false}
+    }))
+    .unwrap();
+    assert!(info.capabilities.has_filesystem);
+    assert!(!info.capabilities.has_dynamic_filesystem);
+    assert!(info.capabilities.has_skills);
+    assert!(info.capabilities.can_bm25);
+    assert!(info.capabilities.can_vector);
+}
+
+#[test]
 fn workspace_file_formats_and_tree_keys_follow_contract() {
     assert_eq!(file_kind("photo.PNG", None, ""), FileKind::Image);
     assert_eq!(file_kind("movie.mp4", None, ""), FileKind::Video);
@@ -131,19 +339,47 @@ fn workspace_file_formats_and_tree_keys_follow_contract() {
     }];
     let mut expanded = std::collections::BTreeSet::new();
     let mut rows = visible_rows(&root, &expanded, &Default::default());
-    assert_eq!(rows[0].path, "/docs");
+    assert_eq!(rows[0].path, "docs");
     assert_eq!(
         move_tree_cursor(&rows, 0, "ArrowRight", &mut expanded),
         Some(0)
     );
-    assert!(expanded.contains("/docs"));
-    rows = visible_rows(&root, &expanded, &Default::default());
+    assert!(expanded.contains("docs"));
+    let children = vec![WorkspaceItem {
+        name: "guide.md".to_owned(),
+        kind: "file".to_owned(),
+        size: Some(12),
+        mount: None,
+    }];
+    let listings = std::collections::BTreeMap::from([("docs".to_owned(), children)]);
+    rows = visible_rows(&root, &expanded, &listings);
     assert!(rows[0].expanded);
+    assert_eq!(rows[1].path, "docs/guide.md");
+    assert_eq!(rows[1].depth, 2);
     assert_eq!(
         move_tree_cursor(&rows, 0, "ArrowLeft", &mut expanded),
         Some(0)
     );
-    assert!(!expanded.contains("/docs"));
+    assert!(!expanded.contains("docs"));
+}
+
+#[test]
+fn workspace_errors_keep_server_details_with_status_fallbacks() {
+    let conflict = ClientError::http(409, None);
+    assert_eq!(
+        describe_workspace_error(&conflict, "Could not load files."),
+        "The workspace path conflicts with existing contents."
+    );
+    let too_large = ClientError::http(413, Some("File exceeds the workspace limit".to_owned()));
+    assert_eq!(
+        mutation_error(&too_large),
+        "File exceeds the workspace limit"
+    );
+    let forbidden = ClientError::http(403, None);
+    assert_eq!(
+        mutation_error(&forbidden),
+        "You don't have permission to access this workspace."
+    );
 }
 
 #[test]
@@ -296,7 +532,11 @@ impl api::SandboxApi for UnavailableSandbox {
     }
 }
 
-struct UnavailableWorkspace;
+#[derive(Default)]
+struct UnavailableWorkspace {
+    previews: std::sync::Mutex<Vec<(String, String, String, String)>>,
+    installs: std::sync::Mutex<Vec<(String, String, String, String)>>,
+}
 
 impl api::WorkspaceApi for UnavailableWorkspace {
     fn list<'a>(&'a self) -> api::BoxFuture<'a, Result<Vec<Workspace>, ClientError>> {
@@ -383,22 +623,42 @@ impl api::WorkspaceApi for UnavailableWorkspace {
 
     fn skills_sh_preview<'a>(
         &'a self,
-        _id: &'a str,
-        _owner: &'a str,
-        _repo: &'a str,
-        _path: &'a str,
+        id: &'a str,
+        owner: &'a str,
+        repo: &'a str,
+        skill_name: &'a str,
     ) -> api::BoxFuture<'a, Result<String, ClientError>> {
-        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
+        self.previews.lock().unwrap().push((
+            id.to_owned(),
+            owner.to_owned(),
+            repo.to_owned(),
+            skill_name.to_owned(),
+        ));
+        Box::pin(async { Ok("preview".to_owned()) })
     }
 
     fn skills_sh_install<'a>(
         &'a self,
-        _id: &'a str,
-        _owner: &'a str,
-        _repo: &'a str,
-        _skill_name: &'a str,
+        id: &'a str,
+        owner: &'a str,
+        repo: &'a str,
+        skill_name: &'a str,
     ) -> api::BoxFuture<'a, Result<super::skills::SkillInstallResult, ClientError>> {
-        Box::pin(async { Err(ClientError::transport("unavailable".to_owned())) })
+        let installed_name = skill_name.to_owned();
+        self.installs.lock().unwrap().push((
+            id.to_owned(),
+            owner.to_owned(),
+            repo.to_owned(),
+            installed_name.clone(),
+        ));
+        Box::pin(async {
+            Ok(super::skills::SkillInstallResult {
+                success: true,
+                skill_name: installed_name,
+                installed_path: None,
+                files_written: None,
+            })
+        })
     }
 
     fn skills_sh_update<'a>(
@@ -425,7 +685,7 @@ fn TerminalFixture(transport: Arc<FakeTransport>, initial_project: Option<String
     TerminalScreen(terminal::TerminalScreenProps {
         registration: registration(
             Arc::new(UnavailableSandbox),
-            Arc::new(UnavailableWorkspace),
+            Arc::new(UnavailableWorkspace::default()),
             transport,
             None,
         ),

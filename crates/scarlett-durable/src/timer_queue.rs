@@ -123,17 +123,14 @@ impl<T> TimerQueue<T> {
     where
         F: FnMut() -> SystemTime,
     {
-        loop {
+        while let Some(expected) = self.entries.peek().map(|Reverse(entry)| entry.sleep_until) {
             let clock_now = now();
-            let Some(expected) = self.entries.peek().map(|Reverse(entry)| entry.sleep_until)
-            else {
-                return None;
-            };
             match expected.duration_since(clock_now) {
                 Ok(delay) if !delay.is_zero() => tokio::time::sleep(delay).await,
                 _ => return self.pop_ready(clock_now),
             }
         }
+        None
     }
 }
 

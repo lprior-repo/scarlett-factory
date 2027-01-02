@@ -243,8 +243,10 @@ impl ObjectStoreForm {
         let Some(summary) = &session.object_store else {
             return form;
         };
-        form.provider = summary.provider.clone();
-        match &summary.provider {
+        if current == &Self::default() {
+            form.provider = summary.provider.clone();
+        }
+        match &form.provider {
             ObjectStoreProvider::Local => {
                 if current.local_root.is_empty() {
                     if let Some(root) = &summary.root {
@@ -259,7 +261,9 @@ impl ObjectStoreForm {
                 if current.region.is_empty() {
                     form.region = summary.region.clone().unwrap_or_default();
                 }
-                form.credential_mode = summary.credential_mode.unwrap_or_default();
+                if current == &Self::default() {
+                    form.credential_mode = summary.credential_mode.unwrap_or_default();
+                }
                 form.manual_credentials_saved = summary.manual_credentials_saved;
             }
         }
@@ -1212,6 +1216,32 @@ mod tests {
         assert!(!should_redirect_after_health_poll(200, None));
         assert!(!should_redirect_after_health_poll(204, None));
         assert!(!should_redirect_after_health_poll(503, Some("normal")));
+    }
+
+    #[test]
+    fn refreshing_the_session_preserves_the_session_and_unsaved_choices() {
+        let mut state = State::default();
+        state.begin_session(Some("token".into()));
+        state.hydrate(
+            "token".into(),
+            session(r#"{"object_store":{"provider":"local","root":"/srv/artifacts"}}"#),
+        );
+        state.object_store.provider = ObjectStoreProvider::S3;
+        state.object_store.credential_mode = CredentialMode::AccessKey;
+        state.object_store.access_key_id = "draft-id".into();
+        state.hydrate(
+            "token".into(),
+            session(r#"{"object_store":{"provider":"s3","bucket":"saved-bucket","region":"saved-region","credential_mode":"runtime","manual_credentials_saved":true}}"#),
+        );
+        assert!(state.session.is_some());
+        assert_eq!(state.object_store.provider, ObjectStoreProvider::S3);
+        assert_eq!(
+            state.object_store.credential_mode,
+            CredentialMode::AccessKey
+        );
+        assert_eq!(state.object_store.access_key_id, "draft-id");
+        assert!(state.object_store.manual_credentials_saved);
+        assert!(state.object_store.secret_access_key.is_empty());
     }
 
     #[test]

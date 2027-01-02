@@ -3,9 +3,131 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::Request;
-use axum::http::{HeaderMap, header};
+use axum::body::Body;
+use axum::http::{HeaderValue, Request};
+use axum::middleware::Next;
 use axum::response::Response;
+use uuid::Uuid;
+
+pub mod model;
+pub mod pair;
+pub mod sessions;
+
+#[cfg(test)]
+mod tests;
+
+pub use sessions::{AccessControl, AccessKind, ApiError, Scope, SessionService};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteMethod {
+    Get,
+    Post,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Operation {
+    pub method: RouteMethod,
+    pub path: &'static str,
+    pub name: &'static str,
+}
+
+pub const OPERATIONS: [Operation; 13] = [
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/runs/{id}/sessions",
+        name: "listRunSessions",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/runs/{id}/sessions",
+        name: "createRunSession",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/sessions/{id}",
+        name: "getSession",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/sessions/{id}/events",
+        name: "listSessionEvents",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/sessions/{id}/attach",
+        name: "attachSessionEvents",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/sessions/{id}/turns",
+        name: "submitSessionTurn",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/sessions/{id}/turns/{turnId}/interrupt",
+        name: "interruptSessionTurn",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/runs/{id}/pair",
+        name: "getRunPairStatus",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/runs/{id}/pair",
+        name: "startRunPair",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/runs/{id}/pair/{pair_id}",
+        name: "getRunPair",
+    },
+    Operation {
+        method: RouteMethod::Delete,
+        path: "/api/v1/runs/{id}/pair/{pair_id}",
+        name: "endRunPair",
+    },
+    Operation {
+        method: RouteMethod::Post,
+        path: "/api/v1/runs/{id}/pair/{pair_id}/messages",
+        name: "sendRunPairMessage",
+    },
+    Operation {
+        method: RouteMethod::Get,
+        path: "/api/v1/runs/{id}/pair/{pair_id}/transcript",
+        name: "getRunPairTranscript",
+    },
+];
+
+#[derive(Clone)]
+pub struct AppState {
+    pub service: SessionService,
+    pub access: Arc<dyn AccessControl>,
+}
+
+pub fn router(service: SessionService, access: Arc<dyn AccessControl>) -> Router {
+    Router::new()
+        .merge(sessions::routes())
+        .merge(pair::routes())
+        .with_state(AppState { service, access })
+        .layer(axum::middleware::from_fn(request_id_layer))
+}
+
+pub const REQUEST_ID_HEADER: &str = "x-request-id";
+
+async fn request_id_layer(mut request: Request<Body>, next: Next) -> Response {
+    let id = Uuid::new_v4().to_string();
+    request.extensions_mut().insert(id.clone());
+    let mut response = next.run(request).await;
+    if let Ok(value) = HeaderValue::from_str(&id) {
+        response.headers_mut().insert(REQUEST_ID_HEADER, value);
+    }
+    response
+}
+
+use axum::extract::Request as AccessRequest;
+use axum::http::{HeaderMap, header};
 
 use super::{ProjectReads, factory_request_gate};
 
@@ -13,8 +135,8 @@ pub mod access;
 
 use access::{
     AccessConfig, AccessFuture, AccessIdentity, AccessPrincipal, AccessState, AuthError,
-    AuthMethod, CliSession, CliSessionStore, CredentialResolver, DiagnosticsProvider,
-    DiagnosticsReport, ServerMode, SessionStoreError, SpaRoot, SystemClock,
+    AuthMethod, CredentialResolver, DiagnosticsProvider, DiagnosticsReport, PostgresCliSessions,
+    ServerMode, SpaRoot, SystemClock,
 };
 
 fn env(name: &str) -> Option<String> {
@@ -43,7 +165,10 @@ fn config_from_environment() -> Result<AccessConfig, access::OpenApiError> {
     })
 }
 
-struct ScarlettCredentials;
+struct ScarlettCredentials {
+    dev_token: Option<String>,
+    pool: sqlx::PgPool,
+}
 
 fn local_principal() -> AccessPrincipal {
     AccessPrincipal {
@@ -57,41 +182,90 @@ fn local_principal() -> AccessPrincipal {
     }
 }
 
-impl CredentialResolver for ScarlettCredentials {
-    fn resolve<'a>(
-        &'a self,
-        request: &'a Request,
-    ) -> AccessFuture<'a, Result<AccessPrincipal, AuthError>> {
-        Box::pin(async move {
-            if request.headers().contains_key(header::AUTHORIZATION) {
-                return Err(AuthError::Invalid);
-            }
-            if factory_request_gate::local_request(request) {
-                return Ok(local_principal());
-            }
-            Err(AuthError::Missing)
-        })
+fn dev_principal() -> AccessPrincipal {
+    AccessPrincipal {
+        identity: AccessIdentity::new("fabro:dev", "dev"),
+        login: "dev".to_owned(),
+        auth_method: AuthMethod::DevToken,
+        name: "Development User".to_owned(),
+        email: "dev@localhost".to_owned(),
+        avatar_url: "/images/logo.svg".to_owned(),
+        user_url: String::new(),
     }
 }
 
-struct MissingCliSessions;
-
-impl CliSessionStore for MissingCliSessions {
-    fn active_sessions<'a>(
-        &'a self,
-        _identity: &'a AccessIdentity,
-        _now: jiff::Timestamp,
-    ) -> AccessFuture<'a, Result<Vec<CliSession>, SessionStoreError>> {
-        Box::pin(async move { Err(SessionStoreError::NotImplemented { slice: "F2" }) })
+fn bearer_token(request: &Request) -> Option<&str> {
+    let value = request.headers().get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
+        return None;
     }
+    Some(token)
+}
 
-    fn revoke<'a>(
+impl ScarlettCredentials {
+    fn principal(principal: &super::parity::principal::ApiPrincipal) -> AccessPrincipal {
+        let method = match principal.kind() {
+            super::parity::principal::PrincipalKind::Local => AuthMethod::Local,
+            _ => AuthMethod::Github,
+        };
+        AccessPrincipal {
+            identity: AccessIdentity::new("scarlett:api", principal.user_id()),
+            login: principal.user_id().to_owned(),
+            auth_method: method,
+            name: principal.user_id().to_owned(),
+            email: String::new(),
+            avatar_url: String::new(),
+            user_url: String::new(),
+        }
+    }
+}
+
+impl CredentialResolver for ScarlettCredentials {
+    fn resolve<'a>(
         &'a self,
-        _identity: &'a AccessIdentity,
-        _id: uuid::Uuid,
-        _now: jiff::Timestamp,
-    ) -> AccessFuture<'a, Result<bool, SessionStoreError>> {
-        Box::pin(async move { Err(SessionStoreError::NotImplemented { slice: "F2" }) })
+        request: &'a AccessRequest,
+    ) -> AccessFuture<'a, Result<AccessPrincipal, AuthError>> {
+        let token = bearer_token(request);
+        let unauthorized = request.headers().contains_key(header::AUTHORIZATION);
+        let local = factory_request_gate::local_request(request);
+        let dev_token = self.dev_token.clone();
+        let pool = self.pool.clone();
+        Box::pin(async move {
+            if let Some(token) = token {
+                let Some(expected) = dev_token.as_deref() else {
+                    return Err(AuthError::Invalid);
+                };
+                if !access::valid_dev_token_format(token)
+                    || !access::dev_token_matches(token, expected)
+                {
+                    return Err(AuthError::Invalid);
+                }
+                return Ok(dev_principal());
+            }
+            if unauthorized {
+                return Err(AuthError::Invalid);
+            }
+            if !super::parity::principal::has_explicit_credential(request)
+                && crate::connection_metadata::local_operator(request)
+                && local
+            {
+                return Ok(local_principal());
+            }
+            match super::parity::principal::ApiPrincipal::resolve(
+                &pool,
+                request,
+                jiff::Timestamp::now(),
+            )
+            .await
+            {
+                Ok(principal) => Ok(Self::principal(&principal)),
+                Err(error) => Err(match error.status() {
+                    axum::http::StatusCode::UNAUTHORIZED => AuthError::Invalid,
+                    _ => AuthError::Store,
+                }),
+            }
+        })
     }
 }
 
@@ -113,16 +287,19 @@ impl DiagnosticsProvider for StorageDiagnostics {
                     details: Vec::new(),
                     remediation: None,
                 },
-                Err(error) => access::DiagnosticsCheck {
-                    name: "storage".to_owned(),
-                    status: access::CheckStatus::Error,
-                    summary: "Storage is unavailable".to_owned(),
-                    details: vec![access::CheckDetail {
-                        text: error.to_string(),
-                        warn: false,
-                    }],
-                    remediation: Some("Check the configured database connection.".to_owned()),
-                },
+                Err(error) => {
+                    tracing::error!(%error, "storage diagnostics check failed");
+                    access::DiagnosticsCheck {
+                        name: "storage".to_owned(),
+                        status: access::CheckStatus::Error,
+                        summary: "Storage is unavailable".to_owned(),
+                        details: vec![access::CheckDetail {
+                            text: "storage query failed".to_owned(),
+                            warn: false,
+                        }],
+                        remediation: Some("Check the configured database connection.".to_owned()),
+                    }
+                }
             };
             DiagnosticsReport {
                 version: "1".to_owned(),
@@ -135,6 +312,7 @@ impl DiagnosticsProvider for StorageDiagnostics {
     }
 }
 
+#[allow(dead_code)]
 struct ScarlettSpaRoot;
 
 impl SpaRoot for ScarlettSpaRoot {
@@ -143,12 +321,16 @@ impl SpaRoot for ScarlettSpaRoot {
     }
 }
 
-pub fn router(storage: &ProjectReads) -> Result<Router, access::AccessInitError> {
+pub fn access_router(storage: &ProjectReads) -> Result<Router, access::AccessInitError> {
     let config = config_from_environment()?;
+    let sessions = Arc::new(PostgresCliSessions::new(storage.pool.clone()));
     let state = AccessState::new(
-        config,
-        Arc::new(ScarlettCredentials),
-        Arc::new(MissingCliSessions),
+        config.clone(),
+        Arc::new(ScarlettCredentials {
+            dev_token: config.dev_token.clone(),
+            pool: storage.pool.clone(),
+        }),
+        sessions,
         Arc::new(StorageDiagnostics {
             storage: storage.clone(),
         }),
@@ -158,6 +340,10 @@ pub fn router(storage: &ProjectReads) -> Result<Router, access::AccessInitError>
 }
 
 pub(crate) mod artifacts;
+pub(crate) mod control;
+#[path = "control-presenter.rs"]
+mod control_presenter;
+pub(crate) mod fb01;
 pub(crate) mod fb02;
 pub(crate) mod fb04;
 pub(crate) mod fb05;
@@ -167,9 +353,10 @@ pub(crate) mod fb08;
 pub(crate) mod fb09;
 pub(crate) mod fb10;
 pub(crate) mod fb11;
-pub(crate) mod fb12;
+pub(crate) mod configuration;
 pub(crate) mod fb13;
 pub(crate) mod fb14_catalog;
+pub(crate) mod fb14_charge;
 pub(crate) mod fb14_credentials;
 pub(crate) mod fb14_llm;
 pub(crate) mod fb14_mount;
@@ -177,9 +364,13 @@ pub(crate) mod fb14_wire;
 pub(crate) mod fb15;
 pub(crate) mod fb16;
 pub(crate) mod fb17;
+pub(crate) mod insights;
 pub(crate) mod models;
+pub(crate) mod production;
+pub(crate) mod run_environment;
 #[path = "runs.rs"]
 pub(crate) mod runs;
+pub(crate) mod system;
 pub(crate) mod terminal;
 pub(crate) mod vault;
 #[cfg(test)]

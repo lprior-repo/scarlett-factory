@@ -2,11 +2,13 @@ use std::collections::HashMap;
 use std::env;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock, RwLock};
 
 const DOTENV_FILES: [&str; 3] = [".env", ".env.local", ".env.development"];
 
 static LOADED: OnceLock<HashMap<String, String>> = OnceLock::new();
+static OVERLAY: LazyLock<RwLock<HashMap<String, String>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
 
 pub(crate) fn load(repo_root: PathBuf) -> io::Result<()> {
     let root = if repo_root.is_absolute() {
@@ -27,7 +29,20 @@ pub(crate) fn load(repo_root: PathBuf) -> io::Result<()> {
 pub(crate) fn var(name: &str) -> Option<String> {
     env::var_os(name)
         .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| OVERLAY.read().ok()?.get(name).cloned())
         .or_else(|| LOADED.get()?.get(name).cloned())
+}
+
+pub(crate) fn operator_var(name: &str) -> Option<String> {
+    env::var_os(name)
+        .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| LOADED.get()?.get(name).cloned())
+}
+
+pub(crate) fn set_overlay(values: HashMap<String, String>) {
+    if let Ok(mut overlay) = OVERLAY.write() {
+        *overlay = values;
+    }
 }
 
 fn skip_dotenv() -> bool {

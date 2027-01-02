@@ -60,7 +60,10 @@ impl Default for StandardPolicy {
 
 impl Policy for StandardPolicy {
     fn admit(&self, view: &PolicyView, request: &AdmitRequest) -> Reply {
-        let kind = request.kind.as_deref().unwrap_or("noop");
+        let kind = match request.kind.as_deref() {
+            Some(kind) => kind,
+            None => "noop",
+        };
         let reserve = match kind {
             "model" => {
                 if self.model_cost <= 0 {
@@ -113,63 +116,9 @@ impl Policy for StandardPolicy {
         );
         let mut choices = Vec::with_capacity(group_count);
         for group in &request.groups {
-            let mut choice = Choice {
-                group: group.group,
-                edge: None,
-                draw: None,
-                reason: None,
-                blocked: false,
-            };
-            let weighted = group.rule == Rule::WeightedRandom && !group.candidates.is_empty();
-            let winner = if weighted {
-                match weighted_edge(&group.candidates) {
-                    Some((candidate, draw)) => {
-                        choice.draw = Some(draw);
-                        Some(candidate)
-                    }
-                    None => {
-                        choice.blocked = true;
-                        choice.reason = Some("invalid route weights".into());
-                        None
-                    }
-                }
-            } else {
-                group.candidates.first()
-            };
-            if let Some(winner) = winner {
-                if winner.restart && !request.restart_allowed {
-                    choice.blocked = true;
-                    choice.draw = None;
-                    choice.reason = Some("restart limit reached".into());
-                } else {
-                    choice.edge = Some(winner.edge);
-                }
-            }
-            choices.push(choice);
+            choices.push(route_choice(group, request.restart_allowed));
         }
-        assert_eq!(
-            choices.len(),
-            group_count,
-            "one choice per input group must be produced"
-        );
-        assert!(
-            choices
-                .iter()
-                .all(|choice| !choice.blocked || choice.reason.is_some()),
-            "every blocked choice must carry a reason"
-        );
-        assert!(
-            choices
-                .iter()
-                .all(|choice| !choice.blocked || choice.draw.is_none()),
-            "blocked choices must not carry a draw"
-        );
-        assert!(
-            choices
-                .iter()
-                .all(|choice| choice.edge.is_none() || !choice.blocked),
-            "an admitted edge must not be blocked"
-        );
+        validate_choices(&choices, group_count);
         Reply::Now {
             event: Event::Routed {
                 firing: request.firing,
@@ -219,15 +168,13 @@ fn bounded_draw(bound: u64) -> u64 {
     assert!(bound > 0, "draw bound must be positive");
     let limit = u64::MAX - (u64::MAX % bound);
     assert!(limit > 0, "rejection limit must be positive");
-    let mut attempts: u32 = 0;
-    while attempts < MAX_DRAW_ATTEMPTS {
+    for _ in 0..MAX_DRAW_ATTEMPTS {
         let value = raw_draw();
         if value < limit {
             let draw = value % bound;
             assert!(draw < bound, "reduced draw must stay below the bound");
             return draw;
         }
-        attempts += 1;
     }
     let fallback = raw_draw() % bound;
     assert!(fallback < bound, "fallback draw must stay below the bound");
@@ -245,9 +192,77 @@ fn raw_draw() -> u64 {
     let (Some(prefix), Some(suffix)) = (prefix, suffix) else {
         return 0;
     };
-    random[..UUID_RANDOM_PREFIX].copy_from_slice(prefix);
-    random[UUID_RANDOM_PREFIX..].copy_from_slice(suffix);
+    let Some(random_prefix) = random.get_mut(..UUID_RANDOM_PREFIX) else {
+        return 0;
+    };
+    random_prefix.copy_from_slice(prefix);
+    let Some(random_suffix) = random.get_mut(UUID_RANDOM_PREFIX..) else {
+        return 0;
+    };
+    random_suffix.copy_from_slice(suffix);
     u64::from_le_bytes(random)
+}
+
+fn route_choice(group: &Proposal, restart_allowed: bool) -> Choice {
+    let mut choice = Choice {
+        group: group.group,
+        edge: None,
+        draw: None,
+        reason: None,
+        blocked: false,
+    };
+    let weighted = group.rule == Rule::WeightedRandom && !group.candidates.is_empty();
+    let winner = if weighted {
+        match weighted_edge(&group.candidates) {
+            Some((candidate, draw)) => {
+                choice.draw = Some(draw);
+                Some(candidate)
+            }
+            None => {
+                choice.blocked = true;
+                choice.reason = Some("invalid route weights".into());
+                None
+            }
+        }
+    } else {
+        group.candidates.first()
+    };
+    if let Some(winner) = winner {
+        if winner.restart && !restart_allowed {
+            choice.blocked = true;
+            choice.draw = None;
+            choice.reason = Some("restart limit reached".into());
+        } else {
+            choice.edge = Some(winner.edge);
+        }
+    }
+    choice
+}
+
+fn validate_choices(choices: &[Choice], group_count: usize) {
+    assert_eq!(
+        choices.len(),
+        group_count,
+        "one choice per input group must be produced"
+    );
+    assert!(
+        choices
+            .iter()
+            .all(|choice| !choice.blocked || choice.reason.is_some()),
+        "every blocked choice must carry a reason"
+    );
+    assert!(
+        choices
+            .iter()
+            .all(|choice| !choice.blocked || choice.draw.is_none()),
+        "blocked choices must not carry a draw"
+    );
+    assert!(
+        choices
+            .iter()
+            .all(|choice| choice.edge.is_none() || !choice.blocked),
+        "an admitted edge must not be blocked"
+    );
 }
 
 #[cfg(test)]

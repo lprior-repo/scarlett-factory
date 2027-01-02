@@ -5,6 +5,58 @@ use serde_json::Value;
 
 use scarlett_core::contracts::workflow_recovery::{timer_duration_from_ms, timer_duration_until};
 
+pub(super) fn wake_at(
+    entry: &Value,
+    started_at_ms: i64,
+    now_ms: i64,
+) -> Result<Option<i64>, String> {
+    let elapsed_ms = now_ms.saturating_sub(started_at_ms).max(0) as f64;
+    match entry.get("type").and_then(Value::as_str) {
+        Some("sleep") => {
+            let duration = entry
+                .get("duration")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| "Sleep duration is not a number".to_owned())?;
+            timer_duration_from_ms(duration).map_err(|error| error.to_string())?;
+            let remaining = (duration - elapsed_ms).max(0.0);
+            if remaining == 0.0 {
+                return Ok(None);
+            }
+            let delay = remaining.ceil().min(i64::MAX as f64) as i64;
+            Ok(Some(now_ms.saturating_add(delay)))
+        }
+        Some("parallel") => {
+            let children = entry
+                .get("steps")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "Parallel steps must be an array".to_owned())?;
+            let mut wake = None;
+            for child in children {
+                if let Some(child_wake) = wake_at(child, started_at_ms, now_ms)? {
+                    wake = Some(wake.map_or(child_wake, |current: i64| current.max(child_wake)));
+                }
+            }
+            Ok(wake)
+        }
+        Some("sleepUntil") => {
+            let date = entry
+                .get("date")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "sleepUntil requires an ISO date".to_owned())?;
+            let at = chrono::DateTime::parse_from_rfc3339(date)
+                .map_err(|_| "sleepUntil requires an ISO date".to_owned())?
+                .with_timezone(&Utc);
+            let wake = at.timestamp_millis();
+            if wake <= now_ms {
+                Ok(None)
+            } else {
+                Ok(Some(wake))
+            }
+        }
+        Some("mapping") | None | Some(_) => Ok(None),
+    }
+}
+
 pub(super) fn anchored_entry(
     entry: &Value,
     started_at_ms: i64,
@@ -82,6 +134,34 @@ mod tests {
     use super::anchored_entry;
     use serde_json::json;
 
+    #[test]
+    fn wake_at_reports_only_unfinished_timers() {
+        let now = 1_000;
+        assert_eq!(
+            super::wake_at(&json!({"type":"sleep","duration":5000.0}), 0, now).unwrap(),
+            Some(5_000)
+        );
+        assert_eq!(
+            super::wake_at(&json!({"type":"sleep","duration":500.0}), 0, now).unwrap(),
+            None
+        );
+        assert_eq!(
+            super::wake_at(
+                &json!({"type":"parallel","steps":[
+                    {"type":"mapping"},
+                    {"type":"sleep","duration":9000.0}
+                ]}),
+                0,
+                now
+            )
+            .unwrap(),
+            Some(9_000)
+        );
+        assert_eq!(
+            super::wake_at(&json!({"type":"mapping"}), 0, now).unwrap(),
+            None
+        );
+    }
     #[test]
     fn expired_and_partial_relative_sleeps_are_reanchored() {
         let entry = json!({"type":"sleep", "id":"s", "duration":1000.5});

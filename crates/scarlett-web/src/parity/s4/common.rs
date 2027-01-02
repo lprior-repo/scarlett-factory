@@ -58,7 +58,7 @@ pub fn RunLoadError(
             "The server could not provide this run. Check the error and try again.",
         ),
     };
-    let return_to = run_path(&project, &run_id);
+    let return_to = signin_return_to(&run_path(&project, &run_id));
     rsx! {
         section { class: "s4-error", role: "alert",
             h2 { "{title}" }
@@ -123,6 +123,10 @@ pub fn action_message(error: &ApiError, action: &str) -> String {
     }
 }
 
+pub fn signin_return_to(path: &str) -> String {
+    path.strip_prefix("/dioxus").unwrap_or(path).to_owned()
+}
+
 pub fn run_path(project: &str, id: &str) -> String {
     format!(
         "/dioxus/factories/{}/fabro/runs/{}",
@@ -139,7 +143,7 @@ pub fn preview_runs_path(project: &str) -> String {
     format!("/dioxus/factories/{}/fabro/preview/runs", encode(project))
 }
 
-pub fn existing_run_path(project: &str, id: &str, suffix: &str) -> String {
+pub fn legacy_run_path(project: &str, id: &str, suffix: &str) -> String {
     format!(
         "/dioxus/factories/{}/runs/{}{}",
         encode(project),
@@ -192,9 +196,18 @@ mod tests {
             "/dioxus/factories/project/fabro/runs/run%401"
         );
         assert_eq!(
-            existing_run_path("project", "run@1", "/files"),
+            legacy_run_path("project", "run@1", "/files"),
             "/dioxus/factories/project/runs/run%401/files"
         );
+    }
+
+    #[test]
+    fn signin_return_to_strips_only_the_router_prefix() {
+        assert_eq!(
+            signin_return_to("/dioxus/factories/project/fabro/runs/run%401"),
+            "/factories/project/fabro/runs/run%401"
+        );
+        assert_eq!(signin_return_to("/factories/project"), "/factories/project");
     }
 
     #[test]
@@ -212,6 +225,7 @@ mod tests {
             if status == 401 {
                 assert!(html.contains("/signin?returnTo="), "{html}");
                 assert!(html.contains("project"), "{html}");
+                assert!(!html.contains("returnTo=%2Fdioxus"), "{html}");
             } else {
                 assert!(!html.contains("/signin?"), "{html}");
             }
@@ -271,7 +285,7 @@ pub fn RunShell(
             nav { class: "s4-tabs", aria_label: "Run views",
                 a { href: "{base}", aria_current: if active.is_empty() { "page" } else { "false" }, "Overview" }
                 a { href: "{base}/stages", aria_current: if active == "stages" { "page" } else { "false" }, "Stages" }
-                a { href: existing_run_path(&project, &run.id, "/files"), aria_current: if active == "files" { "page" } else { "false" }, "Files Changed" if changes > 0 { span { class: "s4-badge", "{changes}" } } }
+                a { href: legacy_run_path(&project, &run.id, "/files"), aria_current: if active == "files" { "page" } else { "false" }, "Files Changed" if changes > 0 { span { class: "s4-badge", "{changes}" } } }
                 a { href: "{base}/children", aria_current: if active == "children" { "page" } else { "false" }, "Children" if run.children_count > 0 { span { class: "s4-badge", "{run.children_count}" } } }
                 a { href: "{base}/usage", aria_current: if active == "usage" { "page" } else { "false" }, "Usage" }
             }
@@ -322,7 +336,7 @@ fn RunActions(
                 button {
                     r#type: "button",
                     disabled: pending,
-                    onclick: move |_| on_action.call("cancel".to_owned()),
+                    onclick: move |_| on_action.call("cancel-confirm".to_owned()),
                     {label("cancel", "Cancel", "Cancelling…")}
                 }
             }
@@ -354,7 +368,7 @@ fn RunActions(
                 button {
                     r#type: "button",
                     disabled: pending,
-                    onclick: move |_| on_action.call("deny".to_owned()),
+                    onclick: move |_| on_action.call("deny-confirm".to_owned()),
                     {label("deny", "Deny", "Denying…")}
                 }
             }
@@ -406,10 +420,19 @@ pub fn TitleEditor(project: String, api: Api, run: Run, on_saved: EventHandler<R
     let mut error = use_signal(|| None::<String>);
     let id = run.id.clone();
     let original = run.title.clone();
+    let escape_draft = original.clone();
     rsx! {
         div { class: "s4-title-editor",
             if editing() {
                 form {
+                    onkeydown: move |event| {
+                        if event.key() == Key::Escape && !busy() {
+                            event.prevent_default();
+                            editing.set(false);
+                            draft.set(escape_draft.clone());
+                            error.set(None);
+                        }
+                    },
                     onsubmit: move |event| {
                         event.prevent_default();
                         let title = draft().trim().to_owned();
@@ -461,6 +484,8 @@ pub fn Steering(
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let send = std::rc::Rc::new(move || {
+        let mut busy = busy;
+        let mut error = error;
         if !enabled || busy() {
             return;
         }

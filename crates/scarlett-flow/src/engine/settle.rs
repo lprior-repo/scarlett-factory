@@ -39,17 +39,27 @@ pub(super) fn finish(s: &mut State, o: &mut Out) {
     assert_finished(s, status, o);
 }
 
+fn live_phase(s: &State) -> bool {
+    matches!(s.phase, Phase::Live | Phase::New | Phase::Admitting)
+}
+
 fn assert_pre_finish(s: &State) {
     assert!(s.phase != Phase::Finished);
-    assert!(s.phase == Phase::Live || s.phase == Phase::New || s.phase == Phase::Admitting);
-    assert!(s.open == 0 || s.running <= s.open);
-    assert!(s.pending_routes == 0 || s.open > 0);
+    assert!(live_phase(s));
+    if s.open != 0 {
+        assert!(s.running <= s.open);
+    }
+    if s.pending_routes != 0 {
+        assert!(s.open > 0);
+    }
 }
 
 fn assert_post_release(s: &State) {
     assert!(s.phase != Phase::Finished);
-    assert!(s.phase == Phase::Live || s.phase == Phase::New || s.phase == Phase::Admitting);
-    assert!(s.open == 0 || s.running <= s.open);
+    assert!(live_phase(s));
+    if s.open != 0 {
+        assert!(s.running <= s.open);
+    }
 }
 
 fn assert_quiescent(s: &State) {
@@ -62,19 +72,17 @@ fn assert_quiescent(s: &State) {
 }
 
 fn assert_status_precedence(s: &State, status: RunStatus) {
-    assert!(
-        status == RunStatus::Success
-            || status == RunStatus::Failed
-            || status == RunStatus::Cancelled
-    );
-    assert!(status == RunStatus::Cancelled || !s.root_cancel);
-    assert!(status == RunStatus::Cancelled || !s.root_kill);
-    assert!(
-        status != RunStatus::Failed
-            || !s.errors.is_empty()
-            || s.live.graph().finish.is_some()
-            || s.untolerated
-    );
+    assert!(matches!(
+        status,
+        RunStatus::Success | RunStatus::Failed | RunStatus::Cancelled
+    ));
+    if status != RunStatus::Cancelled {
+        assert!(!s.root_cancel);
+        assert!(!s.root_kill);
+    }
+    if status == RunStatus::Failed && s.errors.is_empty() && !s.untolerated {
+        assert!(s.live.graph().finish.is_some());
+    }
 }
 
 fn assert_finished(s: &State, status: RunStatus, o: &Out) {

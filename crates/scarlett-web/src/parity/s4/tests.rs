@@ -295,12 +295,12 @@ async fn graph_requests_use_documented_direction_and_content_types() {
 #[test]
 fn zoom_steps_and_respects_direction_max() {
     use super::graph::{Direction, zoom};
-    let mut value = 100u8;
+    let mut value = 100u16;
     for _ in 0..8 {
         value = zoom(value, 1, Direction::LeftRight);
     }
     assert!(value <= 400);
-    let mut value = 100u8;
+    let mut value = 100u16;
     for _ in 0..12 {
         value = zoom(value, -1, Direction::TopBottom);
     }

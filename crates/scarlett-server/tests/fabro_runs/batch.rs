@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::runs::RunId;
 use crate::runs::port::StoreError;
-use crate::support::{A, B, C, FakeStore, PROJECT_A, app, call, many_runs, seeded, send};
+use crate::support::{A, ABSENT, B, C, FakeStore, PROJECT_A, app, call, many_runs, seeded, send};
 
 const URIS: [&str; 3] = ["/runs/archive", "/runs/unarchive", "/runs/delete"];
 
@@ -19,7 +19,11 @@ fn fresh_ids(count: u128) -> Vec<String> {
 async fn raw(uri: &str, content_type: Option<&str>, body: &'static str) -> (StatusCode, Value) {
     let mut request = Request::builder()
         .method(Method::POST)
-        .uri(uri)
+        .uri(if uri.starts_with("/api/v1") {
+            uri.to_owned()
+        } else {
+            format!("/api/v1{uri}")
+        })
         .header("x-scarlett-project", PROJECT_A);
     if let Some(content_type) = content_type {
         request = request.header("content-type", content_type);
@@ -107,6 +111,32 @@ async fn items_return_the_canonical_run_id() {
         assert_eq!(response["results"][1]["run_id"], json!(B), "{uri}");
         assert_eq!(response["results"][1]["ok"], json!(false), "{uri}");
     }
+}
+
+#[tokio::test]
+async fn delete_maps_not_found_to_error_while_lifecycle_uses_not_found() {
+    for uri in ["/runs/archive", "/runs/unarchive"] {
+        let (_, response) = call(
+            &app(seeded()),
+            Method::POST,
+            uri,
+            Some(json!({"run_ids": [ABSENT]})),
+        )
+        .await;
+        assert_eq!(response["results"][0]["ok"], json!(false), "{uri}");
+        assert_eq!(response["results"][0]["outcome"], json!("not_found"), "{uri}");
+    }
+    let store = seeded();
+    store.fail_with(StoreError::NotFound);
+    let (_, response) = call(
+        &app(store),
+        Method::POST,
+        "/runs/delete",
+        Some(json!({"run_ids": [A]})),
+    )
+    .await;
+    assert_eq!(response["results"][0]["ok"], json!(false));
+    assert_eq!(response["results"][0]["outcome"], json!("error"));
 }
 
 #[tokio::test]

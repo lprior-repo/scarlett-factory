@@ -13,15 +13,17 @@ impl ModelRef {
     }
 
     fn split(value: &Value) -> Self {
-        value
+        match value
             .as_str()
             .and_then(|id| id.split_once('/'))
             .filter(|(provider, name)| !provider.is_empty() && !name.is_empty())
-            .map(|(provider, name)| Self {
+        {
+            Some((provider, name)) => Self {
                 provider: provider.into(),
                 name: name.into(),
-            })
-            .unwrap_or_default()
+            },
+            None => Self::default(),
+        }
     }
 }
 
@@ -88,9 +90,21 @@ pub(crate) struct Memory {
 
 pub(super) fn number_value(number: f64) -> Value {
     if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 {
-        serde_json::from_str(&format!("{number:.0}")).unwrap_or(json!(number))
+        match serde_json::from_str(&format!("{number:.0}")) {
+            Ok(value) => value,
+            Err(_) => json!(number),
+        }
     } else {
         json!(number)
+    }
+}
+
+static NULL: Value = Value::Null;
+
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
+    match value.get(key) {
+        Some(value) => value,
+        None => &NULL,
     }
 }
 
@@ -111,25 +125,25 @@ impl Observational {
         if !(raw.is_object() || raw == &Value::Bool(true)) {
             return Self::default();
         }
-        let (watch, reflect) = (&raw["observation"], &raw["reflection"]);
+        let (watch, reflect) = (field(raw, "observation"), field(raw, "reflection"));
         Self {
             enabled: true,
-            model: ModelRef::split(&raw["model"]),
-            scope: raw["scope"].as_str().map(str::to_owned),
-            share_token_budget: raw["shareTokenBudget"].as_bool(),
+            model: ModelRef::split(field(raw, "model")),
+            scope: field(raw, "scope").as_str().map(str::to_owned),
+            share_token_budget: field(raw, "shareTokenBudget").as_bool(),
             observer: Observer {
-                model: ModelRef::split(&watch["model"]),
-                message_tokens: watch["messageTokens"].as_f64(),
-                max_tokens_per_batch: watch["maxTokensPerBatch"].as_f64(),
-                buffer_tokens: Limit::read(&watch["bufferTokens"]),
-                buffer_activation: watch["bufferActivation"].as_f64(),
-                block_after: watch["blockAfter"].as_f64(),
+                model: ModelRef::split(field(watch, "model")),
+                message_tokens: field(watch, "messageTokens").as_f64(),
+                max_tokens_per_batch: field(watch, "maxTokensPerBatch").as_f64(),
+                buffer_tokens: Limit::read(field(watch, "bufferTokens")),
+                buffer_activation: field(watch, "bufferActivation").as_f64(),
+                block_after: field(watch, "blockAfter").as_f64(),
             },
             reflector: Reflector {
-                model: ModelRef::split(&reflect["model"]),
-                observation_tokens: reflect["observationTokens"].as_f64(),
-                block_after: reflect["blockAfter"].as_f64(),
-                buffer_activation: reflect["bufferActivation"].as_f64(),
+                model: ModelRef::split(field(reflect, "model")),
+                observation_tokens: field(reflect, "observationTokens").as_f64(),
+                block_after: field(reflect, "blockAfter").as_f64(),
+                buffer_activation: field(reflect, "bufferActivation").as_f64(),
             },
         }
     }
@@ -201,25 +215,26 @@ impl Observational {
 
 impl Memory {
     pub(super) fn read(raw: &Value) -> Self {
-        let config = match raw["type"].as_str() {
+        let config = match field(raw, "type").as_str() {
             Some("id") => return Self::default(),
-            Some("inline") => &raw["config"],
+            Some("inline") => field(raw, "config"),
             _ => raw,
         };
-        let options = &config["options"];
+        let options = field(config, "options");
         if !options.is_object() {
             return Self::default();
         }
+        let recall = field(options, "semanticRecall");
         Self {
             enabled: true,
-            last_messages: Limit::read(&options["lastMessages"]),
-            semantic_recall: options["semanticRecall"]
+            last_messages: Limit::read(field(options, "lastMessages")),
+            semantic_recall: recall
                 .as_bool()
-                .or_else(|| options["semanticRecall"].is_object().then_some(true)),
-            read_only: options["readOnly"].as_bool(),
-            vector: config["vector"].as_str().map(str::to_owned),
-            embedder: config["embedder"].as_str().map(str::to_owned),
-            observational: Observational::read(&config["observationalMemory"]),
+                .or_else(|| recall.is_object().then_some(true)),
+            read_only: field(options, "readOnly").as_bool(),
+            vector: field(config, "vector").as_str().map(str::to_owned),
+            embedder: field(config, "embedder").as_str().map(str::to_owned),
+            observational: Observational::read(field(config, "observationalMemory")),
         }
     }
 

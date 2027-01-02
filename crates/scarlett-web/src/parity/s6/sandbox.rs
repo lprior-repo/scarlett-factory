@@ -3,6 +3,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 use super::{ClientError, Registration, empty_state, error_state, loading_state};
+use crate::{routes::Route, workflow_runs::WorkflowSegment};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SandboxMode {
@@ -390,9 +391,19 @@ pub fn SandboxScreen(
         let navigator = navigator;
         let workflow_id = workflow_id.clone();
         let run_id = run_id.clone();
+        let project_id = project_id.clone();
         rsx! {
             ModeToggle { selected, provider: provider.clone(), onchange: EventHandler::new(move |mode| {
-                navigator.replace(super::routes::sandbox_path(&workflow_id, &run_id, mode));
+                let route = Route::RunSandbox {
+                    workflow_id: WorkflowSegment(workflow_id.clone()),
+                    run_id: WorkflowSegment(run_id.clone()),
+                    mode: mode.query().map(str::to_owned),
+                };
+                let route = match project_id.as_deref() {
+                    Some(project_id) => route.in_project(project_id),
+                    None => route,
+                };
+                navigator.replace(route);
             }) }
         }
     };
@@ -425,7 +436,7 @@ pub fn SandboxScreen(
                         let start_directory = provider_details_directory(&details_resource);
                         rsx! { FilesystemPanel { key: "{start_directory}", registration: registration.clone(), run_id: run_id.clone(), initial_directory: start_directory, leading: toggle() } }
                     },
-                    SandboxMode::Vnc => rsx! { VncPanel { registration: registration.clone(), run_id: run_id.clone(), provider: provider.clone(), leading: toggle() } },
+                    SandboxMode::Vnc => rsx! { VncPanel { key: "{run_id}/{provider:?}", registration: registration.clone(), run_id: run_id.clone(), provider: provider.clone(), leading: toggle() } },
                 }
             }
         }
@@ -671,6 +682,12 @@ fn FilesystemPanel(
     let crumbs = breadcrumbs(&directory.read());
     let crumb_count = crumbs.len();
     let listing_result = listing.read().as_ref().cloned();
+    let preview = selected.read().as_ref().map(|entry| {
+        (
+            entry.clone(),
+            entry.path.clone().unwrap_or_else(|| entry.name.clone()),
+        )
+    });
     rsx! {
         section { class: "flex min-h-0 flex-1 flex-col gap-3", aria_label: "Filesystem",
             h2 { class: "text-sm font-medium", "Filesystem" }
@@ -711,8 +728,13 @@ fn FilesystemPanel(
                     }
                 }
                 div { class: "min-w-0 overflow-auto border-line lg:border-l lg:pl-4",
-                    if let Some(entry) = selected.read().as_ref() {
-                        FilePreviewPane { registration: registration.clone(), run_id: run_id.clone(), entry: entry.clone() }
+                    if let Some((entry, preview_path)) = preview {
+                        FilePreviewPane {
+                            key: "{run_id}/{preview_path}",
+                            registration: registration.clone(),
+                            run_id: run_id.clone(),
+                            entry,
+                        }
                     } else {
                         {empty_state("No file selected", "Select a file from the directory listing to preview its contents.")}
                     }

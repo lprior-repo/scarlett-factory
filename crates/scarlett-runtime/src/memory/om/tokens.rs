@@ -56,7 +56,7 @@ fn class_of(c: char) -> Class {
 fn js_canonical(c: char) -> char {
     let mut upper = c.to_uppercase();
     match (upper.next(), upper.next()) {
-        (Some(u), None) if !((c as u32) >= 128 && (u as u32) < 128) => u,
+        (Some(u), None) if !(u32::from(c) >= 128 && u32::from(u) < 128) => u,
         _ => c,
     }
 }
@@ -100,11 +100,11 @@ static LANGUAGE_SETS: LazyLock<Vec<LanguageSet>> = LazyLock::new(|| {
     ]
 });
 
-static EMOJI_SEGMENT: LazyLock<Regex> = LazyLock::new(|| {
+static EMOJI_SEGMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     match Regex::new(r"^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Component}]*$")
     {
-        Ok(regex) => regex,
-        Err(err) => unreachable!("invalid constant emoji pattern: {err}"),
+        Ok(regex) => Some(regex),
+        Err(_) => None,
     }
 });
 const EMOJI_CHARS_PER_TOKEN: f64 = 0.75;
@@ -119,7 +119,8 @@ fn language_chars_per_token(segment: &str) -> Option<f64> {
         }
     }
     EMOJI_SEGMENT
-        .is_match(segment)
+        .as_ref()
+        .is_some_and(|regex| regex.is_match(segment))
         .then_some(EMOJI_CHARS_PER_TOKEN)
 }
 
@@ -177,14 +178,22 @@ pub fn estimate_token_count(text: &str) -> u64 {
         match run {
             Some((current, _)) if current == class => {}
             Some((_, start)) => {
-                total += estimate_segment_tokens(&text[start..index]);
+                let segment = match text.get(start..index) {
+                    Some(segment) => segment,
+                    None => "",
+                };
+                total += estimate_segment_tokens(segment);
                 run = Some((class, index));
             }
             None => run = Some((class, index)),
         }
     }
     if let Some((_, start)) = run {
-        total += estimate_segment_tokens(&text[start..]);
+        let segment = match text.get(start..) {
+            Some(segment) => segment,
+            None => "",
+        };
+        total += estimate_segment_tokens(segment);
     }
     total
 }
@@ -195,7 +204,9 @@ mod tests {
 
     #[test]
     fn emoji_pattern_compiles() {
-        assert!(EMOJI_SEGMENT.is_match("🙂"));
-        assert!(!EMOJI_SEGMENT.is_match("a"));
+        let regex = EMOJI_SEGMENT.as_ref().map(|regex| regex.is_match("🙂"));
+        assert_eq!(regex, Some(true));
+        let regex = EMOJI_SEGMENT.as_ref().map(|regex| regex.is_match("a"));
+        assert_eq!(regex, Some(false));
     }
 }

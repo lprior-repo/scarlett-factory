@@ -48,7 +48,10 @@ pub struct StoredBoard {
 fn null_vec<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<T>, D::Error> {
-    Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
+    Ok(match Option::<Vec<T>>::deserialize(d)? {
+        Some(items) => items,
+        None => Vec::new(),
+    })
 }
 
 fn first_revision() -> i32 {

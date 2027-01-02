@@ -8,19 +8,19 @@ pub fn output_text(response: &Value) -> Option<&str> {
 /// Within an item, a refusal part resolves before plain text (rig-core
 /// `text_of` basis); empty strings are skipped.
 pub fn output_text_item(response: &Value) -> Option<(&str, Option<&str>)> {
-    response["output"].as_array()?.iter().find_map(|item| {
-        let text = item["content"].as_array()?.iter().find_map(|part| {
-            part["refusal"]
-                .as_str()
+    response.get("output")?.as_array()?.iter().find_map(|item| {
+        let text = item.get("content")?.as_array()?.iter().find_map(|part| {
+            part.get("refusal")
+                .and_then(Value::as_str)
                 .filter(|text| !text.is_empty())
                 .or_else(|| {
-                    (part["type"] == "output_text")
-                        .then(|| part["text"].as_str())
+                    (part.get("type").and_then(Value::as_str) == Some("output_text"))
+                        .then(|| part.get("text").and_then(Value::as_str))
                         .flatten()
                         .filter(|text| !text.is_empty())
                 })
         })?;
-        Some((text, item["id"].as_str()))
+        Some((text, item.get("id").and_then(Value::as_str)))
     })
 }
 

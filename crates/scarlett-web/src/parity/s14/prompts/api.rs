@@ -300,12 +300,18 @@ impl<T: Transport> Client<T> {
     }
 
     pub(super) async fn publish(&self, id: &str, params: &Params) -> Result<(), Failure> {
-        let version = self
-            .save(id, params)
+        self.save(id, params).await?;
+        let newest = self
+            .get::<VersionPage>(format!(
+                "{}/versions?orderBy%5Bdirection%5D=DESC&perPage=1",
+                Self::block_url(id)
+            ))
             .await?
-            .resolved_version_id
+            .versions
+            .into_iter()
+            .next()
             .ok_or(Failure::NothingToPublish)?;
-        self.activate(id, &version).await
+        self.activate(id, &newest.id).await
     }
 
     pub(super) async fn delete(&self, id: &str) -> Result<(), Failure> {

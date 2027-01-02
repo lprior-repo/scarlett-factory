@@ -63,9 +63,8 @@ pub trait Caller: Send + Sync {
     async fn scope(&self, project: &str) -> Result<Scope, ApiError>;
 }
 
-#[async_trait]
 pub trait Access: Send + Sync {
-    async fn authenticate(&self, request: &Request) -> Result<Box<dyn Caller>, ApiError>;
+    fn authenticate(&self, request: &Request) -> Result<Box<dyn Caller>, ApiError>;
 }
 
 pub async fn admit(

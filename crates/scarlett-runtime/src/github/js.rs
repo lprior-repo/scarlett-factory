@@ -30,13 +30,20 @@ pub(crate) fn js_to_number(raw: &str) -> f64 {
         _ => None,
     };
     if let Some(radix) = radix {
-        return value
-            .get(2..)
-            .map_or(f64::NAN, |digits| radix_number(digits, radix));
+        return match value.get(2..) {
+            Some(digits) => radix_number(digits, radix),
+            None => f64::NAN,
+        };
     }
-    let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let unsigned = match value.strip_prefix(['+', '-']) {
+        Some(unsigned) => unsigned,
+        None => value,
+    };
     match unsigned.as_bytes().first() {
-        Some(b'0'..=b'9' | b'.') => value.parse().unwrap_or(f64::NAN),
+        Some(b'0'..=b'9' | b'.') => match value.parse() {
+            Ok(value) => value,
+            Err(_) => f64::NAN,
+        },
         _ if unsigned == "Infinity" && value.starts_with('-') => f64::NEG_INFINITY,
         _ if unsigned == "Infinity" => f64::INFINITY,
         _ => f64::NAN,
@@ -58,7 +65,13 @@ pub fn js_to_string(value: Option<&Value>) -> String {
         None => "undefined".to_owned(),
         Some(Value::Null) => "null".to_owned(),
         Some(Value::Bool(flag)) => flag.to_string(),
-        Some(Value::Number(number)) => number_to_string(number.as_f64().unwrap_or(f64::NAN)),
+        Some(Value::Number(number)) => {
+            let number = match number.as_f64() {
+                Some(number) => number,
+                None => f64::NAN,
+            };
+            number_to_string(number)
+        }
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(items)) => array_text(items),
         Some(Value::Object(_)) => "[object Object]".to_owned(),
@@ -70,7 +83,10 @@ pub fn js_number_of(value: Option<&Value>) -> f64 {
         None | Some(Value::Object(_)) => f64::NAN,
         Some(Value::Null) => 0.0,
         Some(Value::Bool(flag)) => f64::from(u8::from(*flag)),
-        Some(Value::Number(number)) => number.as_f64().unwrap_or(f64::NAN),
+        Some(Value::Number(number)) => match number.as_f64() {
+            Some(number) => number,
+            None => f64::NAN,
+        },
         Some(Value::String(text)) => string_to_number(text),
         Some(Value::Array(items)) => string_to_number(&array_text(items)),
     }
@@ -108,7 +124,10 @@ pub fn string_to_number(text: &str) -> f64 {
     match trimmed {
         "Infinity" | "+Infinity" => f64::INFINITY,
         "-Infinity" => f64::NEG_INFINITY,
-        _ if is_decimal_literal(trimmed) => trimmed.parse().unwrap_or(f64::NAN),
+        _ if is_decimal_literal(trimmed) => match trimmed.parse() {
+            Ok(value) => value,
+            Err(_) => f64::NAN,
+        },
         _ => f64::NAN,
     }
 }
@@ -137,27 +156,47 @@ impl ExactUint {
         let mut carry = u64::from(addend);
         for limb in &mut self.limbs {
             let product = u64::from(*limb) * u64::from(factor) + carry;
-            *limb = product as u32;
+            *limb = match u32::try_from(product & 0xffff_ffff) {
+                Ok(limb) => limb,
+                Err(_) => return,
+            };
             carry = product >> 32;
         }
         if carry != 0 {
-            self.limbs.push(carry as u32);
+            match u32::try_from(carry & 0xffff_ffff) {
+                Ok(carry) => self.limbs.push(carry),
+                Err(_) => return,
+            }
         }
     }
 
     fn bit_len(&self) -> u64 {
-        self.limbs.last().map_or(0, |top| {
-            32 * (self.limbs.len() as u64 - 1) + u64::from(32 - top.leading_zeros())
-        })
+        match self.limbs.last() {
+            Some(top) => match u64::try_from(self.limbs.len() - 1) {
+                Ok(index) => 32 * index + u64::from(32 - top.leading_zeros()),
+                Err(_) => 0,
+            },
+            None => 0,
+        }
     }
 
     fn bit(&self, index: u64) -> bool {
-        let limb = self.limbs.get((index / 32) as usize).copied().unwrap_or(0);
+        let limb_index = match usize::try_from(index / 32) {
+            Ok(index) => index,
+            Err(_) => return false,
+        };
+        let limb = match self.limbs.get(limb_index) {
+            Some(limb) => *limb,
+            None => 0,
+        };
         (limb >> (index % 32)) & 1 == 1
     }
 
     fn any_bit_below(&self, index: u64) -> bool {
-        let whole = (index / 32) as usize;
+        let whole = match usize::try_from(index / 32) {
+            Ok(index) => index,
+            Err(_) => return true,
+        };
         let partial = index % 32;
         self.limbs.iter().take(whole).any(|&limb| limb != 0)
             || (partial != 0
@@ -190,21 +229,37 @@ impl ExactUint {
                 shift += 1;
             }
         }
-        mantissa as f64 * 2_f64.powi(i32::try_from(shift).unwrap_or(i32::MAX))
+        let shift = match i32::try_from(shift) {
+            Ok(shift) => shift,
+            Err(_) => i32::MAX,
+        };
+        mantissa as f64 * 2_f64.powi(shift)
     }
 }
 
 fn is_decimal_literal(text: &str) -> bool {
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let unsigned = match text.strip_prefix(['+', '-']) {
+        Some(unsigned) => unsigned,
+        None => text,
+    };
     let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
-        Some(at) => (&unsigned[..at], Some(&unsigned[at + 1..])),
+        Some(at) => match (unsigned.get(..at), unsigned.get(at + 1..)) {
+            (Some(mantissa), Some(exponent)) => (mantissa, Some(exponent)),
+            _ => return false,
+        },
         None => (unsigned, None),
     };
     let exponent_ok = exponent.is_none_or(|exp| {
-        let digits = exp.strip_prefix(['+', '-']).unwrap_or(exp);
+        let digits = match exp.strip_prefix(['+', '-']) {
+            Some(digits) => digits,
+            None => exp,
+        };
         !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
     });
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let (whole, fraction) = match mantissa.split_once('.') {
+        Some(parts) => parts,
+        None => (mantissa, ""),
+    };
     let digit_count = whole.len() + fraction.len();
     let all_digits = whole
         .bytes()

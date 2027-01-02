@@ -34,10 +34,11 @@ pub fn RunsListScreen(
     let mut revision = use_signal(|| 0u64);
     let request_project = project.clone();
     let refresh = revision();
-    let resource = use_resource(use_reactive!(|(api, request_project, refresh)| {
+    let resource_api = api.clone();
+    let resource = use_resource(use_reactive!(|(resource_api, request_project, refresh)| {
         let _ = refresh;
         let query = query();
-        async move { api.list_runs(&request_project, &query).await }
+        async move { resource_api.list_runs(&request_project, &query).await }
     }));
     let mut search = use_signal(|| search);
     let mut phase = use_signal(|| phase);
@@ -92,9 +93,9 @@ pub fn RunsListScreen(
                         }));
                         phase.set(next);
                     },
-                        option { value: "", "All statuses" }
+                        option { value: "", selected: phase().is_none(), "All statuses" }
                         for item in Phase::ALL {
-                            option { key: "{item:?}", value: format!("{item:?}"), "{item.label()}" }
+                            option { key: "{item:?}", value: format!("{item:?}"), selected: phase() == Some(item), "{item.label()}" }
                         }
                     }
                     button { r#type: "button", aria_pressed: grouped(), onclick: move |_| {
@@ -170,11 +171,16 @@ pub struct RunListViewProps {
 
 #[component]
 pub fn RunListView(props: RunListViewProps) -> Element {
-    let runs: Vec<Run> = filter_runs(&props.page.data, &props.search, props.phase)
+    let phase = if props.mode == ListMode::Preview {
+        props.phase
+    } else {
+        None
+    };
+    let runs: Vec<Run> = filter_runs(&props.page.data, &props.search, phase)
         .into_iter()
         .cloned()
         .collect();
-    let filtering = !props.search.trim().is_empty() || props.phase.is_some();
+    let filtering = !props.search.trim().is_empty() || phase.is_some();
     let page_number = props.query.page_number();
     let total_pages = props
         .page
@@ -394,8 +400,11 @@ fn ListActionButton(
     on_notice: EventHandler<ActionResult>,
     on_refresh: EventHandler<()>,
 ) -> Element {
+    let mut busy = use_signal(|| false);
     rsx! {
-        button { r#type: "button", onclick: move |_| {
+        button { r#type: "button", disabled: busy(), onclick: move |_| {
+            if busy() { return; }
+            busy.set(true);
             on_notice.call(ActionResult::pending(action));
             let api = api.clone();
             let project = project.clone();
@@ -407,6 +416,7 @@ fn ListActionButton(
                     Err(error) => ActionResult::failure(action, action_message(&error, action)),
                 });
                 on_refresh.call(());
+                busy.set(false);
             });
         }, "{label}" }
     }
@@ -468,6 +478,11 @@ fn initial_view(context: &BTreeMap<String, Vec<String>>, mode: ListMode) -> Init
         "Merged" => Some(Phase::Merged),
         _ => None,
     });
+    let phase = if mode == ListMode::Preview {
+        phase
+    } else {
+        None
+    };
     let grouped = first("grouped").map_or_else(
         || stored_bool("s4.grouped", mode == ListMode::Preview),
         |value| value == "true",
@@ -499,6 +514,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn project_view_ignores_the_preview_phase_filter() {
+        let context = BTreeMap::from([("phase".to_owned(), vec!["Blocked".to_owned()])]);
+        assert_eq!(initial_view(&context, ListMode::Project).phase, None);
+        assert_eq!(initial_view(&context, ListMode::Children).phase, None);
+        assert_eq!(
+            initial_view(&context, ListMode::Preview).phase,
+            Some(Phase::Blocked)
+        );
+    }
+
+    #[test]
     fn initial_view_uses_decoded_url_before_storage_and_bounds_paging() {
         let context = BTreeMap::from([
             ("search".to_owned(), vec!["repo branch".to_owned()]),
@@ -509,14 +535,14 @@ mod tests {
             ("offset".to_owned(), vec!["50".to_owned()]),
             ("direction".to_owned(), vec!["asc".to_owned()]),
         ]);
-        let initial = initial_view(&context, ListMode::Project);
+        let initial = initial_view(&context, ListMode::Preview);
         assert_eq!(initial.search, "repo branch");
         assert_eq!(initial.phase, Some(Phase::Blocked));
         assert!(initial.grouped);
         assert!(initial.query.include_archived);
         assert_eq!(initial.query.limit, 100);
         assert_eq!(initial.query.offset, 50);
-        assert_eq!(initial.query.direction, super::model::Direction::Asc);
+        assert_eq!(initial.query.direction, super::super::model::Direction::Asc);
     }
 }
 

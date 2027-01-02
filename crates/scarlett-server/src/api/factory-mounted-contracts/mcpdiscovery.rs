@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn mounted_mcp_builtin_and_server_registry_discovery() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = mcp_authenticated(&fx, router_for(&fx).await?, MCP_TEST_PROJECT).await?;
 
     let (status, builtin) = send(&router, Method::GET, "/api/mcp/builtin", None).await?;
     assert_eq!(status, StatusCode::OK, "{builtin}");
@@ -70,7 +70,7 @@ async fn mounted_mcp_builtin_and_server_registry_discovery() -> TestResult {
 #[tokio::test]
 async fn mounted_mcp_transports_fail_promptly_when_unavailable() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = mcp_authenticated(&fx, router_for(&fx).await?, MCP_TEST_PROJECT).await?;
 
     for method in [Method::GET, Method::POST] {
         let (status, body) = send(&router, method, "/api/mcp", None).await?;

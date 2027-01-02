@@ -74,6 +74,7 @@ pub(super) async fn create_experiment(
 ) -> Response {
     let pool = &storage.pool;
     let headers = request.headers().clone();
+    let scope = request.extensions().get::<super::parity::ProjectScope>().cloned();
     let selections = request.extensions().get::<Arc<Selections>>().cloned();
     let stored_scope =
         crate::units::parity::mastra::stored_scope::StoredScope::of(request.extensions()).cloned();
@@ -417,6 +418,7 @@ pub(super) async fn create_experiment(
                     id,
                     &value,
                     &headers,
+                    scope.as_ref(),
                 )
                 .await
                 {
@@ -1404,10 +1406,11 @@ pub(super) async fn update_experiment_result(
         Err(response) => return response,
     };
     if patch.get("status").is_some_and(|status| {
-        !matches!(
-            status.as_str(),
-            Some("needs-review" | "reviewed" | "complete")
-        )
+        !status.is_null()
+            && !matches!(
+                status.as_str(),
+                Some("needs-review" | "reviewed" | "complete")
+            )
     }) || patch.get("tags").is_some_and(|tags| {
         !tags
             .as_array()

@@ -634,6 +634,7 @@ fn clone_generation(job: &Generation) -> Generation {
     Generation {
         storage: job.storage.clone(),
         browser: job.browser.clone(),
+        browser_scope: job.browser_scope.clone(),
         auth: job.auth.clone(),
         judge: job.judge.clone(),
         #[cfg(test)]
@@ -655,6 +656,7 @@ fn clone_generation(job: &Generation) -> Generation {
         run_id: job.run_id.clone(),
         is_stream: true,
         resume: None,
+        scope: job.scope.clone(),
     }
 }
 

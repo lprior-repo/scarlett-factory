@@ -43,7 +43,6 @@ use std::sync::Arc;
 
 const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
 const PERMISSION_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
-const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
 const FACTORY_TRIAGE_COMMENT_MARKER: &str = "<!-- scarlett-factory-triage -->";
 const LINKED_PROJECTS_SQL: &str = r#"SELECT DISTINCT p.org_id, p.id::text, i.provider_metadata->>'host'
     FROM source_control_installations i

@@ -52,7 +52,10 @@ fn side_line(row: &SideEntry) -> Result<String, Thrown> {
 }
 
 fn following_line(row: &FollowEntry) -> Result<String, Thrown> {
-    let worker = row.worker.as_ref().map(worker_suffix).unwrap_or_default();
+    let worker = match row.worker.as_ref() {
+        Some(worker) => worker_suffix(worker),
+        None => String::new(),
+    };
     Ok(format!(
         "- {} \"{}\": {}{}{}",
         escape_text(&row.label),

@@ -207,13 +207,19 @@ pub(super) fn RunViewApproval(project_id: String, work_item_id: String, role: St
     else {
         return rsx! {};
     };
+    let key = format!(
+        "{project_id}/{work_item_id}/{role}/{}/{}",
+        session.session_id, session.thread_id
+    );
     rsx! {
-        CardRunApproval {
-            key: "{session.session_id}/{session.thread_id}",
-            project_id,
-            session_id: session.session_id.clone(),
-            thread_id: session.thread_id.clone(),
-        }
+                for key in [key] {
+                    CardRunApproval {
+                        key: "{key}",
+                        project_id: project_id.clone(),
+                        session_id: session.session_id.clone(),
+                        thread_id: session.thread_id.clone(),
+                    }
+                }
     }
 }
 

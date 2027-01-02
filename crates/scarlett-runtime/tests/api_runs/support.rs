@@ -8,8 +8,9 @@ pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 pub const SOURCE: &str = "finish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n";
 pub const MIGRATION: &str = include_str!("../../../../migrations/0100-api-runs.sql");
+pub const CONTROL_MIGRATION: &str = include_str!("../../../../migrations/0370-api-run-control.sql");
 
-pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
+pub async fn empty_pool() -> Result<PgPool, Box<dyn std::error::Error>> {
     let url = std::env::var("SCARLETT_PG_TEST_URL")
         .map_err(|_| "SCARLETT_PG_TEST_URL is required for api_runs database tests")?;
     let base = PgConnectOptions::from_str(&url)?.database("postgres");
@@ -25,8 +26,14 @@ pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
         .max_connections(16)
         .connect_with(base.database(&database))
         .await?;
+    Ok(pool)
+}
+
+pub async fn pool() -> Result<PgPool, Box<dyn std::error::Error>> {
+    let pool = empty_pool().await?;
     scarlett_runtime::flow::owner::install(&pool).await?;
     sqlx::raw_sql(MIGRATION).execute(&pool).await?;
+    sqlx::raw_sql(CONTROL_MIGRATION).execute(&pool).await?;
     Ok(pool)
 }
 

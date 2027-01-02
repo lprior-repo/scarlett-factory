@@ -126,7 +126,7 @@ pub fn Breadcrumbs(
 ) -> Element {
     rsx! {
         nav { class: "s8-breadcrumbs", aria_label: "Breadcrumb",
-            a { href: "{section_path}", "{section}" }
+            Link { to: NavigationTarget::Internal(section_path), "{section}" }
             span { aria_hidden: "true", " › " }
             span { "{current}" }
         }
@@ -159,13 +159,29 @@ pub fn request_error(error: &RequestError, fallback: &str) -> String {
 
 pub fn access_error(error: &RequestError) -> Option<Element> {
     match error.status {
-        Some(401) => Some(
-            rsx! { section { role: "alert", h1 { "Not signed in" } p { "Sign in to continue." } a { href: "/signin", "Sign in" } } },
-        ),
+        Some(401) => Some(rsx! { AccessError {} }),
         Some(403) => Some(
-            rsx! { section { role: "alert", h1 { "Forbidden" } p { "You do not have permission to access schedules." } } },
+            rsx! { section { role: "alert", h1 { "Forbidden" } p { "You do not have permission to access this page." } } },
         ),
         _ => None,
+    }
+}
+
+#[component]
+fn AccessError() -> Element {
+    let return_to = dioxus::router::try_router()
+        .map(|router| router.full_route_string())
+        .unwrap_or_default();
+    let return_to = return_to
+        .strip_prefix("/dioxus")
+        .unwrap_or(&return_to)
+        .to_owned();
+    rsx! {
+        section { role: "alert",
+            h1 { "Not signed in" }
+            p { "Sign in to continue." }
+            Link { to: crate::routes::Route::Signin { returnTo: Some(return_to) }, "Sign in" }
+        }
     }
 }
 
@@ -229,12 +245,26 @@ pub fn ScheduleStatus(status: String) -> Element {
 }
 
 pub fn schedule_cron(schedule: &Schedule) -> String {
-    schedule.cron.clone().unwrap_or_else(|| {
-        schedule
-            .run_at
-            .map(|run_at| format!("once @ {}", format_timestamp(run_at)))
-            .unwrap_or_else(|| "—".to_owned())
-    })
+    schedule
+        .cron
+        .as_deref()
+        .filter(|cron| !cron.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            schedule
+                .run_at
+                .map(|run_at| format!("once @ {}", format_timestamp(run_at)))
+                .unwrap_or_else(|| "—".to_owned())
+        })
+}
+
+pub fn schedule_kind(schedule: &Schedule) -> &'static str {
+    schedule
+        .cron
+        .as_deref()
+        .is_some_and(|cron| !cron.trim().is_empty())
+        .then_some("Cron")
+        .unwrap_or("Runs at")
 }
 
 pub fn automation_run_disabled(automation: &Automation) -> Option<&'static str> {
@@ -250,6 +280,23 @@ pub fn automation_run_disabled(automation: &Automation) -> Option<&'static str> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_cron_uses_one_time_schedule_text() {
+        let schedule: Schedule = serde_json::from_value(serde_json::json!({
+            "id": "once", "workflowId": "deploy", "cron": "",
+            "status": "active", "nextFireAt": 1000
+        }))
+        .unwrap();
+        assert_eq!(schedule_kind(&schedule), "Runs at");
+        assert_eq!(schedule_cron(&schedule), "—");
+        let recurring = Schedule {
+            cron: Some("0 9 * * *".to_owned()),
+            ..schedule
+        };
+        assert_eq!(schedule_kind(&recurring), "Cron");
+        assert_eq!(schedule_cron(&recurring), "0 9 * * *");
+    }
 
     #[test]
     fn registration_exposes_all_seven_plain_routes() {

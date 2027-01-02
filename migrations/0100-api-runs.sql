@@ -78,9 +78,6 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_run_alias (
     CHECK (octet_length(project_id) > 0 AND octet_length(project_id) <= 256)
 );
 
-CREATE INDEX IF NOT EXISTS scarlett_api_run_alias_run
-    ON public.scarlett_api_run_alias (org, project_id, run_id);
-
 CREATE TABLE IF NOT EXISTS public.scarlett_api_run_records (
     org text NOT NULL,
     project_id text NOT NULL,

@@ -46,6 +46,9 @@ pub fn use_remote<T: Clone + 'static>(
             retained.set(Some(value.clone()));
         }
     });
+    if *resource.state().read() == UseResourceState::Pending {
+        return Remote::Loading;
+    }
     match &*resource.read() {
         Some(Ok(value)) => Remote::Ready(value.clone()),
         Some(Err(error)) => Remote::Failed {
@@ -67,11 +70,23 @@ pub fn shell(
     body: Element,
 ) -> Element {
     let project_id = project_id.unwrap_or("").to_owned();
-    let index_href = if project_id.is_empty() {
-        "/settings".to_string()
+    let index_target = if project_id.is_empty() {
+        crate::Route::GlobalSettings {
+            section: "platform".to_owned(),
+        }
     } else {
-        format!("/factories/{project_id}/settings/platform")
+        crate::Route::PlatformSettings {
+            project_id: project_id.clone(),
+        }
     };
+    let active_href = active.and_then(|name| {
+        super::platform::NAV_SECTIONS
+            .iter()
+            .flat_map(|section| section.items)
+            .find(|item| item.name == name)
+            .map(|item| item.href)
+    });
+    let select_project_id = project_id.clone();
     rsx! {
         div { class: "s9-platform-settings",
             nav { aria_label: "Settings sections",
@@ -79,20 +94,26 @@ pub fn shell(
                 select {
                     id: "s9-settings-section",
                     aria_label: "Settings section",
-                    value: active.unwrap_or(""),
+                    value: active_href.unwrap_or("index"),
                     onchange: move |event| {
-                        let path = event.value();
-                        if path.starts_with('/') {
-                            if let Some(window) = web_sys::window() {
-                                let _ = window.location().set_href(&path);
+                        let selected = event.value();
+                        let navigator = navigator();
+                        if selected == "index" {
+                            let _ = navigator.push(index_target.clone());
+                            return;
+                        }
+                        for item in super::platform::NAV_SECTIONS.iter().flat_map(|section| section.items) {
+                            if item.href == selected {
+                                let _ = navigator.push(item.target(&select_project_id));
+                                return;
                             }
                         }
                     },
-                    option { value: "{index_href}", "Settings" }
+                    option { value: "index", selected: active.is_none(), "Settings" }
                     for item in super::platform::NAV_SECTIONS.iter().flat_map(|section| section.items) {
                         option {
                             key: "{item.href}",
-                            value: "{item.route(&project_id)}",
+                            value: "{item.href}",
                             selected: active == Some(item.name),
                             "{item.name}"
                         }
@@ -105,8 +126,8 @@ pub fn shell(
                             ul {
                                 for item in section.items {
                                     li { key: "{item.href}",
-                                        a {
-                                            href: "{item.route(&project_id)}",
+                                        Link {
+                                            to: item.target(&project_id),
                                             aria_current: if active == Some(item.name) { "page" } else { "false" },
                                             "{item.name}"
                                         }

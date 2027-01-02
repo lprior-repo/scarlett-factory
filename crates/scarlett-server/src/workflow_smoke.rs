@@ -119,6 +119,7 @@ async fn execute(pool: &PgPool, base: &str) -> Result<Uuid> {
         )?),
         judge: None,
         publish: None,
+        remote: None,
     };
     assert!(!run.is_nil());
     for _ in 0..MAX_TURNS {
