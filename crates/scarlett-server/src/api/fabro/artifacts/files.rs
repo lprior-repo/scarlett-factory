@@ -480,6 +480,7 @@ async fn from_stored(
         .into_iter()
         .map(parse_section)
         .collect();
+    let cut_last = patch_cut_at_capture_budget(stored.truncated, patch.len());
     Ok(patch_backed(
         entries,
         Origin {
@@ -490,15 +491,34 @@ async fn from_stored(
             degraded_reason: Some(DegradedReason::SandboxGone),
             patch_truncated: stored.truncated,
         },
+        cut_last,
     ))
 }
 
-fn patch_backed(entries: Vec<PatchEntry<'_>>, origin: Origin) -> RunFileList {
+fn patch_cut_at_capture_budget(truncated: bool, patch_bytes: usize) -> bool {
+    cut_at_budget(
+        truncated,
+        patch_bytes,
+        scarlett_runtime::safe_git::fabro_limits().patch_bytes,
+    )
+}
+
+fn cut_at_budget(truncated: bool, patch_bytes: usize, budget: usize) -> bool {
+    truncated && patch_bytes >= budget
+}
+
+fn patch_backed(
+    entries: Vec<PatchEntry<'_>>,
+    origin: Origin,
+    incomplete_last: bool,
+) -> RunFileList {
     let total = entries.len();
+    let last = total.saturating_sub(1);
     let mut stats = DiffStats::default();
     let mut data = Vec::with_capacity(total.min(FILE_COUNT_CAP));
     let (mut bytes, mut omitted, mut exhausted) = (0_u64, 0_usize, false);
-    for entry in entries {
+    for (index, entry) in entries.into_iter().enumerate() {
+        let cut = incomplete_last && index == last;
         let sensitive = entry.sensitive();
         let special = matches!(entry.kind, ChangeKind::Symlink | ChangeKind::Submodule);
         let textual = !sensitive && !entry.binary && !special;
@@ -527,9 +547,34 @@ fn patch_backed(entries: Vec<PatchEntry<'_>>, origin: Origin) -> RunFileList {
                 file.unified_patch = entry.text.map(str::to_owned);
             }
         }
+        if cut {
+            file.unified_patch = None;
+            file.truncate(TruncationReason::BudgetExhausted);
+        }
         data.push(file);
     }
     origin.respond(data, total, omitted, stats)
+}
+
+#[cfg(test)]
+mod capture_budget_tests {
+    use super::cut_at_budget;
+
+    #[test]
+    fn a_patch_cut_exactly_at_a_newline_is_still_cut() {
+        assert!(cut_at_budget(true, 64, 64));
+    }
+
+    #[test]
+    fn a_patch_cut_mid_line_is_cut() {
+        assert!(cut_at_budget(true, 63, 64));
+    }
+
+    #[test]
+    fn a_complete_patch_below_the_capture_budget_is_not_cut() {
+        assert!(!cut_at_budget(true, 63, 64));
+        assert!(!cut_at_budget(false, 64, 64));
+    }
 }
 
 enum Side {
