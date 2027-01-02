@@ -9,13 +9,19 @@ pub use administration::{
 };
 pub use catalog::models_screen;
 pub use live_events::live_events_screen;
-pub use overview::{settings_index, unimplemented_screen, v2_settings_placeholder};
+pub use overview::{settings_index, v2_settings_placeholder};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NavItem {
     pub name: &'static str,
     pub href: &'static str,
     pub description: &'static str,
+}
+
+const PROJECT_SETTINGS: [&str; 4] = ["environments", "mcps", "variables", "secrets"];
+
+pub(crate) fn is_project_settings(section: &str) -> bool {
+    PROJECT_SETTINGS.contains(&section)
 }
 
 impl NavItem {
@@ -27,6 +33,8 @@ impl NavItem {
         let section = self.section();
         if section == self.href {
             format!("/factories/{project_id}{}", self.href)
+        } else if is_project_settings(section) {
+            format!("/factories/{project_id}/settings/{section}")
         } else {
             format!("/factories/{project_id}/settings/platform/{section}")
         }
@@ -144,15 +152,24 @@ mod tests {
         assert_eq!(cards[11].name, "Live Events");
         assert_eq!(NAV_SECTIONS[3].label, "");
         for card in cards {
-            assert!(
-                crate::pages::platform_screen(card.section()).is_some(),
-                "{} has no screen",
-                card.href
-            );
-            assert_eq!(
-                card.route("f1"),
-                format!("/factories/f1/settings/platform/{}", card.section())
-            );
+            let section = card.section();
+            if PROJECT_SETTINGS.contains(&section) {
+                assert!(crate::pages::platform_screen(section).is_none());
+                assert_eq!(
+                    card.route("f1"),
+                    format!("/factories/f1/settings/{section}")
+                );
+            } else {
+                assert!(
+                    crate::pages::platform_screen(section).is_some(),
+                    "{} has no screen",
+                    card.href
+                );
+                assert_eq!(
+                    card.route("f1"),
+                    format!("/factories/f1/settings/platform/{section}")
+                );
+            }
         }
     }
 }

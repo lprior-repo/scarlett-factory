@@ -6167,7 +6167,7 @@ pub(crate) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/api/.well-known/:agentId/agent-card.json",
         slice: "MA21",
-        state: State::Typed501,
+        state: State::Legacy,
         public: false,
         body_limit: 4718592,
     },

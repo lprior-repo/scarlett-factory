@@ -186,9 +186,10 @@ pub fn sandboxes_screen(client: Arc<dyn PlatformClient>, access: AccessContext) 
     let retry = use_signal(|| 0_u64);
     let project_id = access.project_id.clone().unwrap_or_default();
     let load_client = client.clone();
+    let load_project_id = project_id.clone();
     let settings = use_remote(retry, move || {
         let client = load_client.clone();
-        let project_id = project_id.clone();
+        let project_id = load_project_id.clone();
         Box::pin(async move { client.server_settings(&project_id).await })
     });
     let body = rsx! {
@@ -196,7 +197,7 @@ pub fn sandboxes_screen(client: Arc<dyn PlatformClient>, access: AccessContext) 
             {intro("Runtime environments where workflow stages execute. Configured via settings.toml.")}
             {remote_error(&settings, retry)}
             {match settings.data() {
-                Some(settings) => sandboxes_panel(&settings.server.sandbox.providers),
+                Some(settings) => sandboxes_panel(&settings.server.sandbox.providers, &project_id),
                 None if settings.error().is_none() => skeleton(),
                 None => rsx! {},
             }}
@@ -207,6 +208,7 @@ pub fn sandboxes_screen(client: Arc<dyn PlatformClient>, access: AccessContext) 
 
 fn sandboxes_panel(
     providers: &std::collections::BTreeMap<String, super::super::api::SandboxProviderSettings>,
+    project_id: &str,
 ) -> Element {
     let mut expanded = use_signal(|| false);
     let toggle_label = if expanded() { "Hide" } else { "Show" };
@@ -229,9 +231,9 @@ fn sandboxes_panel(
         "Providers",
         rsx! {
             if providers.is_empty() { p { class: "s9-empty", "No sandbox providers available." } }
-            for (id, provider) in enabled { {sandbox_row(id, provider.enabled, provider.plugin.as_ref().and_then(|plugin| plugin.path.as_deref()))} }
+            for (id, provider) in enabled { {sandbox_row(id, provider.enabled, provider.plugin.as_ref().and_then(|plugin| plugin.path.as_deref()), project_id)} }
             if show_disabled {
-                for (id, provider) in disabled.iter() { {sandbox_row(id, provider.enabled, provider.plugin.as_ref().and_then(|plugin| plugin.path.as_deref()))} }
+                for (id, provider) in disabled.iter() { {sandbox_row(id, provider.enabled, provider.plugin.as_ref().and_then(|plugin| plugin.path.as_deref()), project_id)} }
             }
             if show_toggle {
                 button { r#type: "button", aria_expanded: expanded(), onclick: move |_| expanded.toggle(),
@@ -242,7 +244,7 @@ fn sandboxes_panel(
     )
 }
 
-fn sandbox_row(id: &str, enabled: bool, path: Option<&str>) -> Element {
+fn sandbox_row(id: &str, enabled: bool, path: Option<&str>, project_id: &str) -> Element {
     let status = if enabled { "Enabled" } else { "Disabled" };
     let (name, description, secret) = match id {
         "local" => (
@@ -267,14 +269,21 @@ fn sandbox_row(id: &str, enabled: bool, path: Option<&str>) -> Element {
             None,
         ),
     };
+    let secret_href = secret.map(|name| {
+        format!(
+            "/factories/{}/settings/secrets/new?name={}",
+            super::super::api::encode_public(project_id),
+            super::super::api::encode_public(name)
+        )
+    });
     rsx! {
         div { class: "s9-provider-row",
             span { class: "s9-provider-logo", aria_hidden: "true", "{name.chars().next().unwrap_or('?')}" }
             div { strong { "{name}" }, p { "{description}" } }
             div { "{status}" }
             if !enabled {
-                if let Some(secret) = secret {
-                    a { href: "/settings/secrets/new?name={secret}", "Add secret →" }
+                if let Some(href) = secret_href.as_deref() {
+                    a { href: "{href}", "Add secret →" }
                 }
             }
         }
@@ -667,10 +676,14 @@ mod tests {
 
     #[test]
     fn sandbox_plugin_descriptions_and_security_defaults_render() {
-        let with_path = render(sandbox_row("custom", false, Some("/bin/sandbox")));
+        let with_path = render(sandbox_row("custom", false, Some("/bin/sandbox"), "f1"));
         assert!(with_path.contains("Sandbox plugin executable at /bin/sandbox."));
-        let without_path = render(sandbox_row("custom", true, None));
+        let without_path = render(sandbox_row("custom", true, None, "f1"));
         assert!(without_path.contains("Sandbox plugin executable resolved from PATH."));
+        let daytona = render(sandbox_row("daytona", false, None, "factory one"));
+        assert!(
+            daytona.contains("/factories/factory%20one/settings/secrets/new?name=DAYTONA_API_KEY")
+        );
         let mut value = settings();
         let text = render(security_panel(&value));
         assert!(text.contains("None configured"));

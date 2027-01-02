@@ -36,9 +36,10 @@ pub fn models_screen(client: Arc<dyn PlatformClient>, access: AccessContext) -> 
     let mut retry = use_signal(|| 0_u64);
     let project_id = access.project_id.clone().unwrap_or_default();
     let load_client = client.clone();
+    let load_project_id = project_id.clone();
     let providers = use_remote(retry, move || {
         let client = load_client.clone();
-        let project_id = project_id.clone();
+        let project_id = load_project_id.clone();
         Box::pin(async move { client.providers(&project_id).await })
     });
     let body = rsx! {
@@ -47,13 +48,13 @@ pub fn models_screen(client: Arc<dyn PlatformClient>, access: AccessContext) -> 
             {match &providers {
                 super::super::components::Remote::Loading => skeleton(),
                 super::super::components::Remote::Ready(providers) => rsx! {
-                    {providers_panel(providers)}
+                    {providers_panel(providers, &project_id)}
                     {models_panel(client.clone(), providers, access.clone(), retry)}
                 },
                 super::super::components::Remote::Failed { error, retained } => rsx! {
                     {error_notice(error, EventHandler::new(move |()| retry += 1), retained.is_some())}
                     if let Some(providers) = retained {
-                        {providers_panel(providers)}
+                        {providers_panel(providers, &project_id)}
                         {models_panel(client.clone(), providers, access.clone(), retry)}
                     }
                 },
@@ -63,7 +64,7 @@ pub fn models_screen(client: Arc<dyn PlatformClient>, access: AccessContext) -> 
     shell("Models", access.project_id.as_deref(), Some("Models"), body)
 }
 
-fn providers_panel(providers: &[Provider]) -> Element {
+fn providers_panel(providers: &[Provider], project_id: &str) -> Element {
     let mut expanded = use_signal(|| false);
     let toggle_label = if expanded() { "Hide" } else { "Show" };
     let configured = providers
@@ -90,11 +91,11 @@ fn providers_panel(providers: &[Provider]) -> Element {
     } else {
         rsx! {
             for provider in configured {
-                {provider_row(provider, priority == Some(provider.id.as_str()))}
+                {provider_row(provider, priority == Some(provider.id.as_str()), project_id)}
             }
             if show_unconfigured {
                 for provider in unconfigured.iter() {
-                    {provider_row(provider, false)}
+                    {provider_row(provider, false, project_id)}
                 }
             }
             if show_toggle {
@@ -110,7 +111,7 @@ fn providers_panel(providers: &[Provider]) -> Element {
     panel("Providers", body)
 }
 
-fn provider_row(provider: &Provider, priority: bool) -> Element {
+fn provider_row(provider: &Provider, priority: bool, project_id: &str) -> Element {
     let count = format!(
         "{} {}",
         provider.model_count,
@@ -130,6 +131,13 @@ fn provider_row(provider: &Provider, priority: bool) -> Element {
     let api_key_url = provider.api_key_url.clone();
     let secret = provider.expected_secret_name.clone();
     let configured = provider.configured;
+    let secret_href = secret.as_deref().map(|name| {
+        format!(
+            "/factories/{}/settings/secrets/new?name={}",
+            super::super::api::encode_public(project_id),
+            super::super::api::encode_public(name)
+        )
+    });
     rsx! {
         div { class: "s9-provider-row",
             span { class: "s9-provider-logo", aria_hidden: "true", "{name.chars().next().unwrap_or('?')}" }
@@ -144,8 +152,8 @@ fn provider_row(provider: &Provider, priority: bool) -> Element {
                 if !configured && let Some(url) = api_key_url.as_deref() {
                     a { href: "{url}", target: "_blank", rel: "noreferrer", "Get API key →" }
                 }
-                if !configured && let Some(secret_name) = secret.as_deref() {
-                    a { href: "/settings/secrets/new?name={super::super::api::encode_public(secret_name)}", "Add secret →" }
+                if !configured && let Some(href) = secret_href.as_deref() {
+                    a { href: "{href}", "Add secret →" }
                 }
                 span { hidden: true, "{id}" }
             }
@@ -379,7 +387,7 @@ mod tests {
 
     #[component]
     fn ProvidersFixture(providers: Vec<Provider>) -> Element {
-        providers_panel(&providers)
+        providers_panel(&providers, "factory one")
     }
 
     #[test]
@@ -392,6 +400,7 @@ mod tests {
         assert!(text.contains("Show"));
         assert!(text.contains("1"));
         assert!(text.contains("unconfigured"));
+        assert!(text.contains("/factories/factory%20one/settings/secrets/new?name=API%20KEY"));
         assert!(
             render(rsx! { ProvidersFixture { providers: vec![] } })
                 .contains("No LLM providers in the catalog.")

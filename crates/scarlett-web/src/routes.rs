@@ -499,10 +499,6 @@ mod tests {
             ("storage", parity::s9::ScreenKind::Storage),
             ("monitoring", parity::s9::ScreenKind::Monitoring),
             ("live-events", parity::s9::ScreenKind::LiveEvents),
-            ("environments", parity::s9::ScreenKind::Environments),
-            ("mcps", parity::s9::ScreenKind::Mcps),
-            ("variables", parity::s9::ScreenKind::Variables),
-            ("secrets", parity::s9::ScreenKind::Secrets),
         ] {
             let path = format!("/factories/f1/settings/platform/{section}");
             assert_eq!(
@@ -514,21 +510,40 @@ mod tests {
             );
             assert_eq!(crate::pages::platform_screen(section), Some(kind));
         }
+        for section in ["environments", "mcps", "variables", "secrets"] {
+            assert!(crate::pages::platform_screen(section).is_none());
+            assert!(crate::parity::s9::platform::is_project_settings(section));
+            assert_eq!(
+                route(&format!("/factories/f1/settings/{section}")),
+                Route::Settings {
+                    project_id: "f1".into(),
+                    section: section.into(),
+                }
+            );
+        }
         assert_eq!(
             route("/factories/f1/settings/platform"),
-            Route::PlatformSettings { project_id: "f1".into() }
+            Route::PlatformSettings {
+                project_id: "f1".into()
+            }
         );
         assert_eq!(
             route("/factories/f1/v2/settings"),
-            Route::V2Settings { project_id: "f1".into() }
+            Route::V2Settings {
+                project_id: "f1".into()
+            }
         );
         assert_eq!(
             route("/factories/f1/studio/settings"),
-            Route::StudioSettings { project_id: "f1".into() }
+            Route::StudioSettings {
+                project_id: "f1".into()
+            }
         );
         assert_eq!(
             route("/factories/f1/studio/resources"),
-            Route::StudioResources { project_id: "f1".into() }
+            Route::StudioResources {
+                project_id: "f1".into()
+            }
         );
         for page in ["models", "preferences"] {
             assert!(matches!(

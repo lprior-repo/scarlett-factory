@@ -23,17 +23,13 @@ pub enum ScreenKind {
     Storage,
     Monitoring,
     LiveEvents,
-    Environments,
-    Mcps,
-    Variables,
-    Secrets,
     V2Settings,
     MastraSettings,
     MastraResources,
 }
 
 impl ScreenKind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 12] = [
         Self::SettingsIndex,
         Self::Server,
         Self::Models,
@@ -43,10 +39,6 @@ impl ScreenKind {
         Self::Storage,
         Self::Monitoring,
         Self::LiveEvents,
-        Self::Environments,
-        Self::Mcps,
-        Self::Variables,
-        Self::Secrets,
         Self::V2Settings,
         Self::MastraSettings,
         Self::MastraResources,
@@ -63,10 +55,6 @@ impl ScreenKind {
             Self::Storage => "Storage",
             Self::Monitoring => "Monitoring",
             Self::LiveEvents => "Live Events",
-            Self::Environments => "Environments",
-            Self::Mcps => "MCP servers",
-            Self::Variables => "Variables",
-            Self::Secrets => "Secrets",
             Self::MastraResources => "Resources",
         }
     }
@@ -87,7 +75,7 @@ pub enum ScreenFamily {
     Mastra,
 }
 
-pub const SCREENS: [ScreenDescriptor; 16] = [
+pub const SCREENS: [ScreenDescriptor; 12] = [
     ScreenDescriptor {
         kind: ScreenKind::SettingsIndex,
         path: "/settings",
@@ -140,30 +128,6 @@ pub const SCREENS: [ScreenDescriptor; 16] = [
         kind: ScreenKind::LiveEvents,
         path: "/settings/live-events",
         title: "Live Events — Fabro",
-        family: ScreenFamily::Platform,
-    },
-    ScreenDescriptor {
-        kind: ScreenKind::Environments,
-        path: "/settings/environments",
-        title: "Environments — Fabro",
-        family: ScreenFamily::Platform,
-    },
-    ScreenDescriptor {
-        kind: ScreenKind::Mcps,
-        path: "/settings/mcps",
-        title: "MCP servers — Fabro",
-        family: ScreenFamily::Platform,
-    },
-    ScreenDescriptor {
-        kind: ScreenKind::Variables,
-        path: "/settings/variables",
-        title: "Variables — Fabro",
-        family: ScreenFamily::Platform,
-    },
-    ScreenDescriptor {
-        kind: ScreenKind::Secrets,
-        path: "/settings/secrets",
-        title: "Secrets — Fabro",
         family: ScreenFamily::Platform,
     },
     ScreenDescriptor {
@@ -251,7 +215,7 @@ impl AccessRefusal {
 
 #[derive(Clone)]
 pub struct Registration {
-    pub screens: &'static [ScreenDescriptor; 16],
+    pub screens: &'static [ScreenDescriptor; 12],
     pub client: Arc<dyn PlatformClient>,
     pub events: Arc<dyn stream::EventStreamClient>,
 }
@@ -283,11 +247,9 @@ pub fn S9Page(project_id: String, kind: ScreenKind) -> Element {
             let context = AccessContext::from_probe(&project_id, *probe);
             screen(registration, kind, context)
         }
-        Some(Err(error)) => components::error_notice(
-            error,
-            EventHandler::new(move |()| access.restart()),
-            false,
-        ),
+        Some(Err(error)) => {
+            components::error_notice(error, EventHandler::new(move |()| access.restart()), false)
+        }
         None => rsx! {
             main { class: "s9-loading", role: "status",
                 p { "Checking your access to {kind.title()} settings…" }
@@ -310,10 +272,6 @@ pub fn screen(registration: Registration, kind: ScreenKind, access: AccessContex
         ScreenKind::Storage => platform::storage_screen(registration.client, access),
         ScreenKind::Monitoring => platform::monitoring_screen(registration.client, access),
         ScreenKind::LiveEvents => platform::live_events_screen(registration.events, access),
-        ScreenKind::Environments
-        | ScreenKind::Mcps
-        | ScreenKind::Variables
-        | ScreenKind::Secrets => platform::unimplemented_screen(kind, access),
         ScreenKind::V2Settings => platform::v2_settings_placeholder(),
         ScreenKind::MastraSettings => studio::mastra_settings_screen(),
         ScreenKind::MastraResources => studio::resources_screen(),
@@ -325,9 +283,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registration_has_sixteen_screens_and_upstream_paths() {
-        assert_eq!(SCREENS.len(), 16);
-        assert_eq!(ScreenKind::ALL.len(), 16);
+    fn registration_has_twelve_screens_and_upstream_paths() {
+        assert_eq!(SCREENS.len(), 12);
+        assert_eq!(ScreenKind::ALL.len(), 12);
         assert_eq!(
             SCREENS.iter().map(|screen| screen.kind).collect::<Vec<_>>(),
             ScreenKind::ALL,

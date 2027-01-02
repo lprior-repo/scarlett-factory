@@ -2,11 +2,11 @@ use dioxus::prelude::*;
 
 use crate::{
     api, attention, audit,
-    parity::s9::{S9Page, ScreenKind},
     board::BoardScreen,
     board_settings, card_page, create_board, datasets,
     features::{self, Availability, Feature},
     fleet, intake, knowledge, overview, parity,
+    parity::s9::{S9Page, ScreenKind},
     routes::{Route, config_route, return_to_route, skills_route},
     rule_decisions, s3, schedules, sessions, settings,
     shell::{ErrorNotice, FactoryShell, Redirect},
@@ -474,10 +474,6 @@ pub(crate) fn platform_screen(section: &str) -> Option<ScreenKind> {
         "storage" => ScreenKind::Storage,
         "monitoring" => ScreenKind::Monitoring,
         "live-events" => ScreenKind::LiveEvents,
-        "environments" => ScreenKind::Environments,
-        "mcps" => ScreenKind::Mcps,
-        "variables" => ScreenKind::Variables,
-        "secrets" => ScreenKind::Secrets,
         _ => return None,
     })
 }
@@ -491,6 +487,9 @@ pub(crate) fn PlatformSettings(project_id: String) -> Element {
 pub(crate) fn PlatformSettingsSection(project_id: String, section: String) -> Element {
     match platform_screen(&section) {
         Some(kind) => platform_page(project_id, kind),
+        None if crate::parity::s9::platform::is_project_settings(&section) => {
+            rsx! { Redirect { to: Route::Settings { project_id, section } } }
+        }
         None => {
             let child = rsx! { ui::ErrorPage {
                 title: "Settings section not found".to_string(),
