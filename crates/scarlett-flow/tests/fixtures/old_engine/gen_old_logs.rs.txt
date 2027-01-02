@@ -1,0 +1,79 @@
+use scarlett_flow::engine::{Admission, Choice, Command, Event, Out, Outcome, Record, Status, apply, start};
+use scarlett_flow::graph::{Edge, EdgeId, Graph, Group, Node, NodeId, Rule};
+use scarlett_flow::ids::FiringId;
+use scarlett_flow::check;
+use serde_json::{Value, json};
+use std::rc::Rc;
+
+fn node(name: &str, config: Value, condition: Option<&str>) -> Node {
+    let mut node = Node::new(name);
+    node.config = Rc::new(config);
+    node.condition = condition.map(str::to_owned);
+    node
+}
+
+fn scenario(name: &str, config: Value, condition: Option<&str>, when: Option<&str>, map: Option<&str>) -> Value {
+    let mut first = node("a", json!({}), None);
+    first.groups = vec![Group::first(vec![EdgeId::new(0)])];
+    let mut second = node("b", config, condition);
+    second.groups = vec![Group::first(vec![EdgeId::new(1)])];
+    let mut link = Edge::new(EdgeId::new(0), NodeId::new(0), NodeId::new(1));
+    link.when = when.map(str::to_owned);
+    link.map = map.map(str::to_owned);
+    let graph = Graph {
+        nodes: vec![first, second, Node::new("finish")],
+        edges: vec![link, Edge::new(EdgeId::new(1), NodeId::new(1), NodeId::new(2))],
+        entries: vec![NodeId::new(0)],
+        finish: Some(NodeId::new(2)),
+        ..Graph::default()
+    };
+    let checked = check(graph).expect("graph");
+    let started: Event = serde_json::from_value(json!({"Started": {
+        "context": {"input": "RUNCTX"}, "entry": null, "execution": 0, "max_executions": 32
+    }})).expect("started");
+    let mut events = vec![started, Event::Admitted { firing: None, attempt: 0, decision: Admission::Admit }];
+    for (firing, output) in [(1u32, Value::Null), (2, json!("done"))] {
+        let firing = FiringId::new(firing);
+        events.push(Event::Admitted { firing: Some(firing), attempt: 1, decision: Admission::Admit });
+        events.push(Event::StepStarted { firing, attempt: 1 });
+        events.push(Event::Finished { firing, attempt: 1, outcome: Outcome::new(Status::Success, output) });
+    }
+    let mut state = start(checked.clone());
+    let mut log: Vec<Record> = Vec::new();
+    let mut out = Out::default();
+    for event in events {
+        (state, out) = apply(state, event, out);
+        log.append(&mut out.records);
+        for command in std::mem::take(&mut out.commands) {
+            if let Command::Resolve { firing, attempt, groups, .. } = &command {
+                let choices = groups.iter().map(|proposal| Choice {
+                    group: proposal.group,
+                    edge: match proposal.rule {
+                        Rule::WeightedRandom => None,
+                        _ => proposal.candidates.first().map(|candidate| candidate.edge),
+                    },
+                    draw: None,
+                    reason: None,
+                    blocked: false,
+                }).collect();
+                (state, out) = apply(state, Event::Routed { firing: *firing, attempt: *attempt, choices }, out);
+                log.append(&mut out.records);
+            }
+        }
+    }
+    json!({"name": name, "graph": checked.graph(), "log": log, "errors": state.errors().len(), "finished": state.finished()})
+}
+
+#[test]
+fn print_old_logs() {
+    let cases = [
+        scenario("edge_map", json!({}), None, None, Some("input")),
+        scenario("edge_when", json!({}), None, Some("input == 'RUNCTX'"), None),
+        scenario("node_if", json!({}), Some("input == 'RUNCTX'"), None, None),
+        scenario("node_config", json!({"v": "${{ input }}"}), None, None, None),
+    ];
+    for case in cases {
+        let path = format!("{}/{}.json", std::env::var("FIXTURE_DIR").expect("FIXTURE_DIR"), case["name"].as_str().expect("name"));
+        std::fs::write(path, serde_json::to_string_pretty(&case).expect("json")).expect("write");
+    }
+}

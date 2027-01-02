@@ -1,0 +1,12 @@
+design:12.1 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:392 | Every tree node has one human owner, objectives, key results, and a budget. | - | -
+design:12.10 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:409 | Overspending escalation pauses that goal, moves it to needs-owner, and sends Lewis one cost/blocked/why summary. | - | -
+design:12.11 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:410 | Roll up goal spend vs budget and KR change, then product and root totals. | - | -
+design:12.12 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:411 | Red main, budget overrun, or sharp outcome drop alerts Lewis directly, bypassing daily rollup. | - | -
+design:12.2 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:393 | Budget is an explicit input with enforceable limits. | - | -
+design:12.3 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:394 | When an agent hits a limit, the owner decides; the agent never increases spend alone. | - | -
+design:12.4 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:398 | Tree is Lewis→products→goals/objectives with KRs→beads executed by lanes. | - | -
+design:12.5 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:399 | Lanes are shared resources, not tree nodes; spend/outcomes attach to each bead’s goal. | - | -
+design:12.6 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:404 | Cheap-tier budget: GPU-hours/day, example 40 per product. | - | -
+design:12.7 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:405 | Mid-tier budget: calls/day, example 300 per product. | - | -
+design:12.8 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:406 | Smart-tier budget: calls/day, example 30 per product. | - | -
+design:12.9 | pending | section-12 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:407 | Variant-mode budget: at most 10 extra sibling beads/week per goal. | - | -

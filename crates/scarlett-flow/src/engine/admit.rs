@@ -31,6 +31,7 @@ pub(super) fn begin(
     entry: Option<NodeId>,
     execution: u32,
     max_executions: u32,
+    rules: Result<super::rules::Rules, ErrorKind>,
     prior_firings: Option<&std::collections::BTreeMap<NodeId, u32>>,
     o: &mut Out,
 ) {
@@ -42,6 +43,14 @@ pub(super) fn begin(
         assert_eq!(o.commands.len(), command_count);
         return;
     }
+    let Ok(rules) = rules else {
+        s.error(ErrorKind::UnsupportedRules, o);
+        s.status = RunStatus::Failed;
+        s.phase = Phase::Finished;
+        assert_eq!(o.commands.len(), command_count);
+        return;
+    };
+    s.rules = rules;
     if entry.is_some_and(|node| !s.live.active(node)) {
         s.error(ErrorKind::UnknownEntryNode, o);
     }

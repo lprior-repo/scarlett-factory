@@ -57,7 +57,7 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["rin
 tokio-tungstenite = "0.29"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 toml = "1"
-tower = { version = "0.5", default-features = false }
+tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-subscriber = { workspace = true }
 url = "2.5.9"
