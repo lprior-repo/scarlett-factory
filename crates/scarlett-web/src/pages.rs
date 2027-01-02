@@ -493,6 +493,39 @@ pub(crate) fn Metrics(project_id: String) -> Element {
 }
 
 #[component]
+pub(crate) fn Insights(
+    project_id: String,
+    sql: Option<String>,
+    name: Option<String>,
+    query: Option<String>,
+) -> Element {
+    let child = rsx! { parity::s11::editor::EditorScreen {
+        key: "{project_id}", project_id: project_id.clone(), initial_sql: sql, initial_name: name, initial_query: query
+    } };
+    rsx! { FactoryShell { project_id, active: "insights".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn InsightsNew(project_id: String) -> Element {
+    let api = parity::s11::http::HttpApi::new("").insights_port();
+    let child = rsx! { parity::s11::templates::NewInsight { project_id: project_id.clone(), api } };
+    rsx! { FactoryShell { project_id, active: "insights".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn ObserveMetrics(project_id: String, query: String) -> Element {
+    let child = rsx! { parity::s11::metrics::MetricsScreen {
+        key: "{project_id}", project_id: project_id.clone(), query
+    } };
+    rsx! { FactoryShell { project_id, active: "metrics".to_string(), child } }
+}
+
+#[component]
+pub(crate) fn V2Insights(project_id: String) -> Element {
+    rsx! { parity::s11::templates::InsightsPlaceholder { project_id } }
+}
+
+#[component]
 pub(crate) fn Audit(project_id: String) -> Element {
     let child = rsx! {
         audit::AuditPage { key: "{project_id}", project_id: project_id.clone() }
