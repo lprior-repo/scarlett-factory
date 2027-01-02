@@ -758,8 +758,13 @@ impl Controller {
                         .len()
                         .saturating_sub(first_count)
                         .min(previous.notes.len());
-                    let appended = previous.notes.split_at(first_count.min(previous.notes.len())).1;
-                    current.notes.extend_from_slice(&appended[appended.len() - loaded_count..]);
+                    let appended = previous
+                        .notes
+                        .split_at(first_count.min(previous.notes.len()))
+                        .1;
+                    current
+                        .notes
+                        .extend_from_slice(&appended[appended.len() - loaded_count..]);
                     current.notes_next_cursor = previous.notes_next_cursor.clone();
                 }
                 if let Some(view) = &self.page.data {
@@ -1177,9 +1182,9 @@ pub fn page_work(controller: &mut Controller) -> Vec<TicketedWork> {
         if view.page.id != page_id || controller.url.effective_view() != ExplorerView::Page {
             return Vec::new();
         }
-        view.sequence.as_ref().map(|sequence| {
-            sequence.order_by == SequenceOrder::Position
-        })
+        view.sequence
+            .as_ref()
+            .map(|sequence| sequence.order_by == SequenceOrder::Position)
     };
     let mut work = Vec::new();
     if controller.activity.needs_load(generation) {
@@ -1357,7 +1362,10 @@ pub fn more_sequence(controller: &mut Controller, position: bool) -> Option<Tick
             controller.next_ticket(&sequence_ticket_key(&key, &page_id, page_index));
         }
         controller.sequence.pages.truncate(index + 1);
-        controller.sequence.cursors.truncate(index.min(controller.sequence.cursors.len()));
+        controller
+            .sequence
+            .cursors
+            .truncate(index.min(controller.sequence.cursors.len()));
     }
     let ticketed = controller.enqueue(Work::Sequence {
         key,
@@ -1746,7 +1754,8 @@ pub fn reanchor_sequence(controller: &mut Controller, position: bool) -> Vec<Tic
         }
         // Build and validate the replacement request before mutating anything,
         // so an invalid filter leaves the loaded pages and their tickets alone.
-        let Some(request) = sequence_request(&controller.filters, Some(next_cursor.clone()), position)
+        let Some(request) =
+            sequence_request(&controller.filters, Some(next_cursor.clone()), position)
         else {
             break;
         };
@@ -2116,8 +2125,14 @@ mod tests {
         };
         let request = sequence_request(&filters, Some("cursor1".to_owned()), false).unwrap();
         assert_eq!(request.q.as_deref(), Some("deploy"));
-        assert_eq!(request.since.as_deref(), local_datetime_to_utc(&filters.from).as_deref());
-        assert_eq!(request.until.as_deref(), local_datetime_to_utc(&filters.to).as_deref());
+        assert_eq!(
+            request.since.as_deref(),
+            local_datetime_to_utc(&filters.from).as_deref()
+        );
+        assert_eq!(
+            request.until.as_deref(),
+            local_datetime_to_utc(&filters.to).as_deref()
+        );
         assert_eq!(request.order.as_deref(), Some("asc"));
         assert_eq!(request.types, vec!["deploy".to_owned()]);
         assert_eq!(request.cursor.as_deref(), Some("cursor1"));
@@ -2500,7 +2515,10 @@ mod tests {
         controller.url.page = Some("p1".to_owned());
         controller.sequence.pages = vec![
             Remote {
-                data: Some(sequence_page(vec![item("a")], Some("new-cursor".to_owned()))),
+                data: Some(sequence_page(
+                    vec![item("a")],
+                    Some("new-cursor".to_owned()),
+                )),
                 ..Remote::default()
             },
             Remote {
@@ -2604,11 +2622,14 @@ mod tests {
             data: None,
         };
         let work = page_work(&mut controller);
-        assert!(work.iter().any(|ticketed| matches!(
-            ticketed.work,
-            Work::Sequence { index: 0, .. }
-        )));
-        assert!(work.iter().any(|ticketed| matches!(ticketed.work, Work::Activity { .. })));
+        assert!(
+            work.iter()
+                .any(|ticketed| matches!(ticketed.work, Work::Sequence { index: 0, .. }))
+        );
+        assert!(
+            work.iter()
+                .any(|ticketed| matches!(ticketed.work, Work::Activity { .. }))
+        );
     }
 
     #[test]
@@ -2798,7 +2819,10 @@ mod tests {
         controller.filters.to = "not-a-datetime".to_owned();
         controller.sequence.pages = vec![
             Remote {
-                data: Some(sequence_page(vec![item("a")], Some("new-cursor".to_owned()))),
+                data: Some(sequence_page(
+                    vec![item("a")],
+                    Some("new-cursor".to_owned()),
+                )),
                 ..Remote::default()
             },
             Remote {

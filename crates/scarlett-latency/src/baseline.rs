@@ -30,13 +30,18 @@ impl Fdatasync {
             .open(path)?;
         file.write_all(&vec![0_u8; BLOCK_LEN * 16])?;
         file.sync_all()?;
-        Ok(Self { file, block: vec![0xA5; BLOCK_LEN], position: 0 })
+        Ok(Self {
+            file,
+            block: vec![0xA5; BLOCK_LEN],
+            position: 0,
+        })
     }
 }
 
 impl Operation for Fdatasync {
     async fn once(&mut self, _index: usize, _salt: u64) -> Result<u64> {
-        self.file.seek(SeekFrom::Start(self.position * BLOCK_BYTES))?;
+        self.file
+            .seek(SeekFrom::Start(self.position * BLOCK_BYTES))?;
         self.position = (self.position + 1) % BLOCKS;
         let watch = Stopwatch::start();
         self.file.write_all(&self.block)?;

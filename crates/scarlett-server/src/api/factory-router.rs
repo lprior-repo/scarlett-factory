@@ -304,7 +304,7 @@ fn loopback_get_project_id(
     if request.method() != Method::GET {
         return Err(factory_request_gate::not_found(request));
     }
-    if !plain_loopback_request(request) {
+    if !plain_loopback_request(request) && !factory_request_gate::browser_read(request) {
         return Err(unauthorized(request.headers()));
     }
     path.map(|Path(id)| id).map_err(|_| {
@@ -988,14 +988,16 @@ pub(super) fn router_with_provider_registry(
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
     let routes = Router::new()
         .merge(verification::routes())
+        .merge(super::fabro::terminal::router())
         .merge(api_root_routes::router())
         .merge(api_discovery_routes::router())
         .merge(agent_api_routes::router())
+        .merge(super::parity::mastra::ma22::router())
         .merge(api_auth_routes::router())
         .merge(api_background_task_routes::stream_router())
         .merge(api_auth_routes::fallback_routes())
         .merge(api_mcp_routes::router())
-        .merge(api_schedule_routes::system_router())
+        .merge(factory_scarlett_api_auth::ma19_system::router())
         .merge(api_builder_routes::router())
         .merge(api_schedule_routes::router())
         .merge(factory_web_health_routes::router())
@@ -1019,7 +1021,9 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_vector_routes::router())
         .merge(factory_api_agent_builder_routes::router())
         .merge(factory_api_provider_routes::router(provider_registry))
+        .merge(super::parity::mastra::ma21::routes())
         .merge(factory_web_source_control_routes::router())
+        .merge(super::fabro::fb07::router(projects.pool.clone()))
         .layer(Extension(Arc::new(
             factory_scarlett_api_stored_agents::models::Selections::new(projects.pool.clone()),
         )))

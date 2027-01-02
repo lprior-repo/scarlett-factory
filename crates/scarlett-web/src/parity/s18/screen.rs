@@ -12,9 +12,9 @@ use web_sys::{AbortController, ReadableStreamDefaultReader};
 use super::client::{ClientError, HttpKnowledgeClient, execute, push_sse_text, status_error};
 use super::controller::{
     Controller, LiveState, TicketedWork, Work, WorkKind, apply_filters, clear_focus,
-    ensure_timeline, focus_item, initial_work, link_counts_work, linked_page_work, live_error, live_message,
-    more_notes, more_sequence, more_timeline, more_tree, navigation_work, page_work, polling,
-    refresh_work, retry_sequence_page, set_search_query, timeline_links_work, toggle_tree,
+    ensure_timeline, focus_item, initial_work, link_counts_work, linked_page_work, live_error,
+    live_message, more_notes, more_sequence, more_timeline, more_tree, navigation_work, page_work,
+    polling, refresh_work, retry_sequence_page, set_search_query, timeline_links_work, toggle_tree,
     valid_datetime_filters,
 };
 use super::graph::{self, visible_links};
@@ -64,7 +64,10 @@ struct Dispatch {
 
 impl Dispatch {
     fn changed(mut self) {
-        { let next = self.revision.peek().wrapping_add(1); self.revision.set(next); }
+        {
+            let next = self.revision.peek().wrapping_add(1);
+            self.revision.set(next);
+        }
     }
 
     fn send_ticketed(self, ticketed: TicketedWork) {
@@ -93,7 +96,10 @@ impl Dispatch {
         if !applied {
             return;
         }
-        { let next = self.revision.peek().wrapping_add(1); self.revision.set(next); }
+        {
+            let next = self.revision.peek().wrapping_add(1);
+            self.revision.set(next);
+        }
         for follow_up in follow_ups {
             if !self.state.read().is_current(&follow_up) {
                 continue;
@@ -155,7 +161,10 @@ impl Dispatch {
     }
 
     fn select_instance(mut self, key: String) {
-        { let next = self.stream_generation.peek().wrapping_add(1); self.stream_generation.set(next); }
+        {
+            let next = self.stream_generation.peek().wrapping_add(1);
+            self.stream_generation.set(next);
+        }
         self.state.write().select_instance(&key);
         self.search_input.set(String::new());
         self.navigate();
@@ -192,7 +201,6 @@ impl Dispatch {
         self.changed();
         self.send_all(work);
     }
-
 }
 
 #[component]
@@ -359,10 +367,19 @@ pub fn KnowledgeScreen(project_id: String, organization: String, initial_query: 
             let now_visible = is_visible();
             let was_visible = *visible.peek();
             visible.set(now_visible);
-            { let next = stream_generation.peek().wrapping_add(1); stream_generation.set(next); }
-            { let next = poll_generation.peek().wrapping_add(1); poll_generation.set(next); }
+            {
+                let next = stream_generation.peek().wrapping_add(1);
+                stream_generation.set(next);
+            }
+            {
+                let next = poll_generation.peek().wrapping_add(1);
+                poll_generation.set(next);
+            }
             if now_visible && !was_visible {
-                { let next = revision.peek().wrapping_add(1); revision.set(next); }
+                {
+                    let next = revision.peek().wrapping_add(1);
+                    revision.set(next);
+                }
             }
         }));
         document
@@ -445,7 +462,7 @@ fn instance_failure(snapshot: &Controller, dispatch: Dispatch, error: &ClientErr
                 p { "{error}" }
             }
         },
-        ClientError::NotFound => {knowledge_setup()},
+        ClientError::NotFound => knowledge_setup(),
         _ => rsx! {
             div { role: "alert",
                 h2 { "Failed to load Knowledge" }

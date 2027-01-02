@@ -611,14 +611,30 @@ fn validate_agent_body_value(payload: &Value, older_data: bool) -> Vec<Value> {
 }
 
 async fn parse_agent_execution_request(request: Request) -> Result<(Request, Value), Response> {
+    parse_agent_execution_request_with_limit(request, 1_048_576, false).await
+}
+
+async fn parse_agent_execution_request_with_limit(
+    request: Request,
+    limit: usize,
+    capped: bool,
+) -> Result<(Request, Value), Response> {
     let (parts, body) = request.into_parts();
     let headers = parts.headers.clone();
-    let bytes = axum::body::to_bytes(body, 1_048_576).await.map_err(|_| {
-        native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
-            &headers,
-        )
+    let bytes = axum::body::to_bytes(body, limit).await.map_err(|_| {
+        if capped {
+            native_json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error":"Request body too large"}),
+                &headers,
+            )
+        } else {
+            native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
+                &headers,
+            )
+        }
     })?;
     let request = Request::from_parts(parts, axum::body::Body::from(bytes.clone()));
     let payload = if bytes.is_empty() {
@@ -666,6 +682,15 @@ pub(super) async fn validate_agent_execution_body(
     request: Request,
 ) -> Result<(Request, Value), Response> {
     let (request, payload) = parse_agent_execution_request(request).await?;
+    validate_agent_execution_value(&payload, false, request.headers())?;
+    Ok((request, payload))
+}
+
+pub(super) async fn validate_capped_agent_execution_body(
+    request: Request,
+    limit: usize,
+) -> Result<(Request, Value), Response> {
+    let (request, payload) = parse_agent_execution_request_with_limit(request, limit, true).await?;
     validate_agent_execution_value(&payload, false, request.headers())?;
     Ok((request, payload))
 }
@@ -795,6 +820,7 @@ pub(super) async fn list_agents(
                 request.extensions(),
                 request.uri(),
                 auth.as_ref(),
+                super::factory_scarlett_api_stored_resources::requested_project(request.headers()),
             )
             .await
             {
@@ -1195,6 +1221,14 @@ pub(super) struct BuilderResolver<'a> {
     pub task_read_only: bool,
 }
 
+async fn start_tool(
+    gate: &super::factory_scarlett_api_agent_generate::approval::Gate,
+) -> Result<(), scarlett_runtime::turn::FactoryError> {
+    gate.start_tool().await.map_err(|error| {
+        scarlett_runtime::turn::FactoryError::new(format!("Could not start a tool: {error}"))
+    })
+}
+
 impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
     fn first_round(&self) -> usize {
         self.approval.map_or(1, |gate| gate.round)
@@ -1230,6 +1264,7 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
         if let Some(verdict) = gate.call_decision(round, call_id, name) {
             return match verdict {
                 Ok(()) => {
+                    start_tool(gate).await?;
                     let result = match self.resolve(name, arguments).await {
                         Ok(Some(result)) => result,
                         Ok(None) => return Ok(None),
@@ -1247,8 +1282,8 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
                 Err(reason) => Ok(Some(Err(reason))),
             };
         }
-        let result: Resolution = self.resolve(name, arguments).await;
-        result
+        start_tool(gate).await?;
+        self.resolve(name, arguments).await
     }
 
     async fn resolve(
@@ -1420,6 +1455,9 @@ pub(super) async fn get_agent(
                     request.extensions(),
                     request.uri(),
                     auth.as_ref(),
+                    super::factory_scarlett_api_stored_resources::requested_project(
+                        request.headers(),
+                    ),
                 )
                 .await
                 {
