@@ -8,17 +8,27 @@ use futures_util::io::AsyncReadExt as _;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
+use std::io;
+
+use async_trait::async_trait;
+use axum::body::Bytes;
+
+use super::git::GitWorkspace;
+use super::ports::*;
 use super::*;
 
 const RUN: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const OTHER_RUN: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+const PROJECT: ProjectId = ProjectId(uuid::Uuid::from_u128(1));
+const OTHER_PROJECT: ProjectId = ProjectId(uuid::Uuid::from_u128(2));
 const HELLO_HASH: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
 type HistoricalMap = HashMap<(String, String, u32, String), Vec<u8>>;
 
 #[derive(Default)]
 struct MemoryStore {
-    blobs: Mutex<HashMap<String, Vec<u8>>>,
+    blobs: Mutex<HashMap<(String, String), Vec<u8>>>,
+    fail_cleanup: Mutex<bool>,
     captures: Mutex<HashMap<(String, String), Vec<u8>>>,
     historical: Mutex<HistoricalMap>,
     fail_listing: Mutex<bool>,
@@ -26,22 +36,22 @@ struct MemoryStore {
 
 #[async_trait]
 impl ArtifactStorePort for MemoryStore {
-    async fn write_blob(&self, bytes: &[u8]) -> Result<String, ArtifactError> {
+    async fn write_blob(&self, run_id: RunId, bytes: &[u8]) -> Result<String, ArtifactError> {
         let hash = sha2::Sha256::digest(bytes);
         let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
         self.blobs
             .lock()
             .map_err(|_| store_error())?
-            .insert(hash.clone(), bytes.to_vec());
+            .insert((run_id.to_string(), hash.clone()), bytes.to_vec());
         Ok(hash)
     }
 
-    async fn read_blob(&self, hash: &str) -> Result<Option<Vec<u8>>, ArtifactError> {
+    async fn read_blob(&self, run_id: RunId, hash: &str) -> Result<Option<Vec<u8>>, ArtifactError> {
         Ok(self
             .blobs
             .lock()
             .map_err(|_| store_error())?
-            .get(hash)
+            .get(&(run_id.to_string(), hash.to_string()))
             .cloned())
     }
 
@@ -80,6 +90,9 @@ impl ArtifactStorePort for MemoryStore {
     }
 
     async fn delete_capture(&self, run_id: RunId, hash: &str) -> Result<(), ArtifactError> {
+        if *self.fail_cleanup.lock().map_err(|_| store_error())? {
+            return Err(store_error());
+        }
         self.captures
             .lock()
             .map_err(|_| store_error())?
@@ -167,13 +180,11 @@ enum AfterCapture {
 impl RunPort for FakeRuns {
     async fn projection(
         &self,
+        caller: Caller,
         run_id: RunId,
-        principal: Option<&Principal>,
     ) -> Result<RunProjection, ArtifactError> {
-        if matches!(principal, Some(Principal::User))
-            && run_id.to_string() == RunId::parse(OTHER_RUN).unwrap().to_string()
-        {
-            return Err(ArtifactError::not_found("Run not found."));
+        if caller.project != PROJECT {
+            return Err(ArtifactError::run_not_found());
         }
         self.projections
             .lock()
@@ -185,39 +196,80 @@ impl RunPort for FakeRuns {
 
     async fn confirm_after_capture(
         &self,
+        caller: Caller,
         run_id: RunId,
-        principal: Option<&Principal>,
     ) -> Result<Option<RunProjection>, ArtifactError> {
         let action = *self.after_capture.lock().map_err(|_| store_error())?;
         match action {
-            AfterCapture::Projection => self.projection(run_id, principal).await.map(Some),
+            AfterCapture::Projection => self.projection(caller, run_id).await.map(Some),
             AfterCapture::Missing => Ok(None),
             AfterCapture::Failure => Err(ArtifactError::internal("lookup failed")),
         }
     }
 }
 
-struct FakePrincipals;
+struct FixturePorts;
 
-impl PrincipalPort for FakePrincipals {
-    fn principal(&self, headers: &HeaderMap) -> Result<Option<Principal>, ArtifactError> {
-        let Some(value) = headers.get(header::AUTHORIZATION) else {
-            return Ok(None);
-        };
-        let value = value.to_str().map_err(|_| {
-            ArtifactError::new(StatusCode::UNAUTHORIZED, "Authentication required.")
-        })?;
-        match value {
-            "Bearer user" => Ok(Some(Principal::User)),
-            "Bearer worker" => Ok(Some(Principal::Worker {
-                run_id: RunId::parse(RUN)?,
-            })),
-            "Bearer other-worker" => Ok(Some(Principal::Worker {
-                run_id: RunId::parse(OTHER_RUN)?,
-            })),
-            _ => Ok(None),
-        }
+#[async_trait]
+impl BaseCommitPort for FixturePorts {
+    async fn base_commit(
+        &self,
+        _project: ProjectId,
+        _run_id: RunId,
+    ) -> Result<Option<String>, ArtifactError> {
+        Ok(None)
     }
+}
+
+#[async_trait]
+impl FinalDiffPort for FixturePorts {
+    async fn final_diff(
+        &self,
+        _project: ProjectId,
+        _run_id: RunId,
+    ) -> Result<Option<FinalDiff>, ArtifactError> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl WorkspacePort for FixturePorts {
+    async fn open(
+        &self,
+        _project: ProjectId,
+        _run_id: RunId,
+    ) -> Result<Arc<dyn GitWorkspace>, ArtifactError> {
+        Err(ArtifactError::unconnected(
+            "Run workspaces are not available in this fixture.",
+        ))
+    }
+}
+
+struct FakePrincipals;
+#[async_trait]
+impl PrincipalPort for FakePrincipals {
+    async fn caller(&self, headers: &HeaderMap) -> Result<Option<Caller>, ArtifactError> {
+        let value = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok());
+        let (project, principal) = match value {
+            Some("Bearer user") => (PROJECT, Principal::User),
+            Some("Bearer foreign") => (OTHER_PROJECT, Principal::User),
+            Some("Bearer worker") => (PROJECT, Principal::Worker { run_id: run() }),
+            Some("Bearer other-worker") => (
+                PROJECT,
+                Principal::Worker {
+                    run_id: RunId::parse(OTHER_RUN)?,
+                },
+            ),
+            _ => return Ok(None),
+        };
+        Ok(Some(Caller { project, principal }))
+    }
+}
+
+fn run() -> RunId {
+    RunId::parse(RUN).unwrap()
 }
 
 impl Fixture {
@@ -230,10 +282,15 @@ impl Fixture {
             )])),
             after_capture: Mutex::new(AfterCapture::Projection),
         });
+        let ports = Arc::new(FixturePorts);
         let state = ArtifactState {
             runs: runs.clone(),
             principals: Arc::new(FakePrincipals),
             store: store.clone(),
+            bases: ports.clone(),
+            final_diffs: ports.clone(),
+            workspaces: ports,
+            files_in_flight: files::FilesInFlight::default(),
         };
         Self {
             app: routes(state),
@@ -515,7 +572,7 @@ async fn blob_round_trip_accepts_uppercase_hash_and_validates_input() {
 #[tokio::test]
 async fn listings_merge_sources_with_projection_precedence_and_stage_filter() {
     let fixture = Fixture::new();
-    let hash = fixture.store.write_blob(b"projection").await.unwrap();
+    let hash = fixture.store.write_blob(run(), b"projection").await.unwrap();
     fixture
         .runs
         .projections
@@ -584,7 +641,7 @@ async fn listings_merge_sources_with_projection_precedence_and_stage_filter() {
 #[tokio::test]
 async fn stage_download_validates_paths_and_uses_capture_source() {
     let fixture = Fixture::new();
-    let hash = fixture.store.write_blob(b"capture").await.unwrap();
+    let hash = fixture.store.write_blob(run(), b"capture").await.unwrap();
     fixture
         .runs
         .projections
@@ -691,7 +748,7 @@ async fn archive_listing_failure_is_visible_and_reads_allow_archived_runs() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_error(&body, "500", "Artifact archive could not be prepared.");
     *fixture.store.fail_listing.lock().unwrap() = false;
-    fixture.store.write_blob(b"hello").await.unwrap();
+    fixture.store.write_blob(run(), b"hello").await.unwrap();
     fixture
         .runs
         .projections

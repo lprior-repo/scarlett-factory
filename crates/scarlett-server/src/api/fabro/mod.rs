@@ -1,3 +1,4 @@
+pub(crate) mod artifacts;
 pub(crate) mod fb01;
 pub(crate) mod fb02;
 pub(crate) mod fb03;
