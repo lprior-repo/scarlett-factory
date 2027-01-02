@@ -1,4 +1,7 @@
 use super::*;
+use crate::units::factory_scarlett_api_stored_agents::{hono_param, storage_failure};
+use crate::units::parity::mastra::stored_query::QueryReader;
+use sqlx::{Postgres, QueryBuilder};
 
 fn exact_fields(value: &Value, allowed: &[&str]) -> bool {
     value
@@ -226,17 +229,23 @@ fn valid_datetime(value: &Value) -> bool {
 }
 
 const WORKSPACE_TIMESTAMP_PROJECTION: &str = "jsonb_set(jsonb_set(to_jsonb(w),'{createdAt}',to_jsonb(to_char(w.\"createdAt\",'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))),'{updatedAt}',to_jsonb(to_char(w.\"updatedAt\",'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')))";
-const WORKSPACE_VERSION_JOIN: &str = "LEFT JOIN scarlett_workspace_versions active_version ON active_version.id=w.\"activeVersionId\" AND active_version.\"workspaceId\"=w.id LEFT JOIN scarlett_workspace_versions v ON v.id=COALESCE(active_version.id,(SELECT x.id FROM scarlett_workspace_versions x WHERE x.\"workspaceId\"=w.id ORDER BY x.\"versionNumber\" DESC LIMIT 1))";
+const WORKSPACE_VERSION_JOIN: &str = "LEFT JOIN LATERAL (SELECT x.* FROM scarlett_workspace_versions x WHERE x.org_id=w.org_id AND x.project_id=w.project_id AND x.\"workspaceId\"=w.id ORDER BY (x.id=w.\"activeVersionId\") IS TRUE DESC,x.\"versionNumber\" DESC LIMIT 1) v ON TRUE";
 
-async fn resolved_workspace<'e, E>(executor: E, id: &str) -> Result<Option<Value>, sqlx::Error>
+async fn resolved_workspace<'e, E>(
+    executor: E,
+    scope: &StoredScope,
+    id: &str,
+) -> Result<Option<Value>, sqlx::Error>
 where
-    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    E: sqlx::Executor<'e, Database = Postgres>,
 {
     let query = format!(
-        "SELECT {WORKSPACE_TIMESTAMP_PROJECTION} AS parent,to_jsonb(v) AS version FROM scarlett_workspaces w {WORKSPACE_VERSION_JOIN} WHERE w.id=$1"
+        "SELECT {WORKSPACE_TIMESTAMP_PROJECTION} AS parent,to_jsonb(v) AS version FROM scarlett_workspaces w {WORKSPACE_VERSION_JOIN} WHERE w.id=$1 AND w.org_id=$2 AND w.project_id=$3::uuid"
     );
     let row = sqlx::query(&query)
         .bind(id)
+        .bind(scope.org_id())
+        .bind(scope.project_key())
         .fetch_optional(executor)
         .await?;
     Ok(row.map(|row| {
@@ -246,6 +255,55 @@ where
         strip_nulls(&mut parent, &["metadata"]);
         parent
     }))
+}
+
+fn denied(headers: &HeaderMap) -> Response {
+    err(StatusCode::NOT_FOUND, "Not found", headers)
+}
+
+fn missing(id: &str, headers: &HeaderMap) -> Response {
+    err(
+        StatusCode::NOT_FOUND,
+        format!("Stored workspace with id {id} not found"),
+        headers,
+    )
+}
+
+fn corrupt(headers: &HeaderMap) -> Response {
+    err(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Internal Server Error",
+        headers,
+    )
+}
+
+fn may(scope: &StoredScope, action: StoredAction, id: &str, workspace: &Value) -> bool {
+    let owner = workspace["authorId"].as_str();
+    scope.allows(StoredResource::Workspaces, action, id, owner, false)
+}
+
+async fn writable_workspace(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    scope: &StoredScope,
+    id: &str,
+    action: StoredAction,
+    headers: &HeaderMap,
+) -> Result<Value, Response> {
+    sqlx::query(
+        "SELECT 1 FROM scarlett_workspaces WHERE id=$1 AND org_id=$2 AND project_id=$3::uuid FOR UPDATE",
+    )
+    .bind(id)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .execute(&mut **transaction)
+    .await
+    .map_err(|error| storage_failure(&error, headers))?;
+    match resolved_workspace(&mut **transaction, scope, id).await {
+        Ok(Some(workspace)) if may(scope, action, id, &workspace) => Ok(workspace),
+        Ok(Some(_)) => Err(denied(headers)),
+        Ok(None) => Err(missing(id, headers)),
+        Err(error) => Err(storage_failure(&error, headers)),
+    }
 }
 
 fn merge_workspace_record(parent: &mut Value, version: &Value) {
@@ -275,509 +333,374 @@ fn merge_workspace_record(parent: &mut Value, version: &Value) {
 
 async fn latest_workspace_version<'e, E>(
     executor: E,
+    scope: &StoredScope,
     id: &str,
 ) -> Result<Option<Value>, sqlx::Error>
 where
-    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    E: sqlx::Executor<'e, Database = Postgres>,
 {
-    let row = sqlx::query("SELECT to_jsonb(v) AS record FROM scarlett_workspace_versions v WHERE v.\"workspaceId\"=$1 ORDER BY v.\"versionNumber\" DESC LIMIT 1")
-        .bind(id)
-        .fetch_optional(executor)
-        .await?;
-    Ok(row.map(|row| value(&row, "record")))
+    sqlx::query_scalar(
+        "SELECT to_jsonb(v) FROM scarlett_workspace_versions v WHERE v.\"workspaceId\"=$1 AND v.org_id=$2 AND v.project_id=$3::uuid ORDER BY v.\"versionNumber\" DESC LIMIT 1",
+    )
+    .bind(id)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .fetch_optional(executor)
+    .await
 }
 
 async fn create_workspace_version(
-    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    scope: &StoredScope,
     id: &str,
     config: &Value,
-    changed: Value,
-    message: Option<&str>,
+    changed: &[&str],
+    message: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(r#"INSERT INTO scarlett_workspace_versions
-        (id,"workspaceId","versionNumber",name,description,filesystem,sandbox,mounts,
+    sqlx::query(
+        r#"INSERT INTO scarlett_workspace_versions
+        (id,"workspaceId",org_id,project_id,"versionNumber",name,description,filesystem,sandbox,mounts,
          search,skills,tools,"autoSync","operationTimeout","changedFields","changeMessage","createdAt")
-        VALUES (gen_random_uuid()::text,$1,
-            COALESCE((SELECT MAX("versionNumber")+1 FROM scarlett_workspace_versions WHERE "workspaceId"=$1),1),
+        VALUES (gen_random_uuid()::text,$1,$5,$6::uuid,
+            COALESCE((SELECT MAX("versionNumber")+1 FROM scarlett_workspace_versions
+                WHERE "workspaceId"=$1 AND org_id=$5 AND project_id=$6::uuid),1),
             COALESCE($2::jsonb->>'name',''),$2::jsonb->>'description',$2::jsonb->'filesystem',
             $2::jsonb->'sandbox',$2::jsonb->'mounts',$2::jsonb->'search',$2::jsonb->'skills',
             $2::jsonb->'tools',COALESCE(($2::jsonb->>'autoSync')::boolean,false),
-            ($2::jsonb->>'operationTimeout')::numeric,$3,$4,now() AT TIME ZONE 'UTC')"#)
-        .bind(id).bind(config).bind(changed).bind(message).execute(&mut **transaction).await?;
+            ($2::jsonb->>'operationTimeout')::numeric,$3,$4,now() AT TIME ZONE 'UTC')"#,
+    )
+    .bind(id)
+    .bind(config)
+    .bind(json!(changed))
+    .bind(message)
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .execute(&mut **transaction)
+    .await?;
     Ok(())
 }
 
 async fn collection_workspace(
     pool: &PgPool,
-    uri: &axum::http::Uri,
+    scope: &StoredScope,
+    query: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
-    let author_id = query(uri, "authorId");
-    let author_filter_present = author_id.is_some();
-    let metadata =
-        query(uri, "metadata").and_then(|metadata| serde_json::from_str::<Value>(&metadata).ok());
-    let (order_column, direction) = super::clients::collection_order(uri);
-    let page = super::query_num(uri, "page", 0).max(0);
-    let per_page = super::query_num(uri, "perPage", 100).clamp(0, 9_007_199_254_740_991);
-    let sql = format!(
-        "SELECT {WORKSPACE_TIMESTAMP_PROJECTION} AS parent,to_jsonb(v) AS version FROM scarlett_workspaces w {WORKSPACE_VERSION_JOIN} WHERE (NOT $1::boolean OR w.\"authorId\"=$2) AND ($3::jsonb IS NULL OR w.metadata @> $3) ORDER BY w.\"{order_column}\" {direction} OFFSET $4 LIMIT $5"
+    let mut reader = QueryReader::new(query);
+    let page = reader.page(100);
+    let order = reader.order(&["createdAt", "updatedAt"], "createdAt", false);
+    let author = reader.text("authorId").filter(|author| !author.is_empty());
+    let metadata = reader.metadata();
+    if let Err(refused) = reader.finish(headers) {
+        return *refused;
+    }
+    let mut sql = QueryBuilder::<Postgres>::new(
+        "WITH eligible AS (SELECT a.* FROM scarlett_workspaces a WHERE ",
     );
-    let rows = match sqlx::query(&sql)
-        .bind(author_filter_present)
-        .bind(author_id.as_deref())
-        .bind(metadata.as_ref())
-        .bind(page.saturating_mul(per_page))
-        .bind(per_page)
-        .fetch_all(pool)
-        .await
-    {
-        Ok(v) => v,
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
+    scope.push(&mut sql, "a");
+    scope
+        .author_filter(StoredResource::Workspaces, author.as_deref(), false)
+        .push(&mut sql, StoredResource::Workspaces);
+    if let Some(metadata) = &metadata {
+        sql.push(" AND a.metadata @> ").push_bind(metadata);
+    }
+    let (field, direction) = (order.field, order.direction);
+    sql.push(format!(
+        "), total AS (SELECT COUNT(*) AS total FROM eligible), \
+         w AS (SELECT * FROM eligible ORDER BY \"{field}\" {direction},id ASC LIMIT "
+    ))
+    .push_bind(page.per_page)
+    .push(" OFFSET ")
+    .push_bind(page.offset())
+    .push(format!(
+        ") SELECT CASE WHEN w.id IS NOT NULL THEN {WORKSPACE_TIMESTAMP_PROJECTION} END AS parent,\
+         to_jsonb(v) AS version,total.total FROM total LEFT JOIN w ON TRUE {WORKSPACE_VERSION_JOIN} \
+         ORDER BY w.\"{field}\" {direction} NULLS LAST,w.id ASC NULLS LAST"
+    ));
+    let rows = match sql.build().fetch_all(pool).await {
+        Ok(rows) => rows,
+        Err(error) => return storage_failure(&error, headers),
     };
-    let total = match sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM scarlett_workspaces WHERE (NOT $1::boolean OR \"authorId\"=$2) AND ($3::jsonb IS NULL OR metadata @> $3)")
-        .bind(author_filter_present)
-        .bind(author_id.as_deref())
-        .bind(metadata.as_ref())
-        .fetch_one(pool)
-        .await
-    {
-        Ok(v) => v,
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    let workspaces = match rows
-        .into_iter()
-        .map(|row| {
-            let mut parent = value(&row, "parent");
-            let version = value(&row, "version");
-            merge_workspace_record(&mut parent, &version);
-            project_workspace(parent, true)
+    let total = rows.first().map_or(0, |row| row.get::<i64, _>("total"));
+    let workspaces = rows
+        .iter()
+        .filter_map(|row| {
+            let mut parent = value(row, "parent");
+            if parent.is_null() {
+                return None;
+            }
+            merge_workspace_record(&mut parent, &value(row, "version"));
+            Some(project_workspace(parent, true))
         })
-        .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(workspaces) => workspaces,
-        Err(()) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
+        .collect::<Result<Vec<_>, _>>();
+    let Ok(workspaces) = workspaces else {
+        return corrupt(headers);
     };
     native_json(
         StatusCode::OK,
-        json!({"workspaces":workspaces,"total":total,"page":page,"perPage":per_page,"hasMore":page.saturating_add(1).saturating_mul(per_page)<total}),
+        json!({
+            "workspaces":workspaces,
+            "total":total,
+            "page":page.page,
+            "perPage":page.per_page,
+            "hasMore":page.has_more(total)
+        }),
         headers,
     )
 }
 
-async fn create_workspace(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
+async fn create_workspace(
+    pool: &PgPool,
+    scope: &StoredScope,
+    request: Request,
+    headers: &HeaderMap,
+) -> Response {
     let config = match read_body(request, headers).await {
-        Ok(v) if v.is_object() => v,
+        Ok(config) if valid_workspace_body(&config, true) => config,
         Ok(_) => return invalid_body(headers),
         Err(response) => return response,
     };
-    if !valid_workspace_body(&config, true) {
-        return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
-    }
-    let Some(name) = config.get("name").and_then(Value::as_str) else {
-        return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
+    let id = match config["id"].as_str().filter(|id| !id.is_empty()) {
+        Some(id) => id.to_owned(),
+        None => slug(config["name"].as_str().unwrap_or_default()),
     };
-    let id = config
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| slug(name));
     if id.is_empty() {
         return err(
             StatusCode::BAD_REQUEST,
-            "Could not derive workspace ID from name",
+            "Could not derive workspace ID from name. Please provide an explicit id.",
             headers,
         );
     }
-    if id.contains('/') {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "Workspace ID must not contain '/'",
-            headers,
-        );
+    if id.contains('\0') {
+        return invalid_body(headers);
     }
-    let exists = match sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM scarlett_workspaces WHERE id=$1)",
-    )
-    .bind(&id)
-    .fetch_one(pool)
-    .await
-    {
-        Ok(v) => v,
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    if exists {
-        return err(
-            StatusCode::CONFLICT,
-            format!("Workspace with id {id} already exists"),
-            headers,
-        );
-    }
-    let author_id = crate::units::factory_request_auth::LOCAL_USER_ID;
-    let mut transaction = match pool.begin().await {
-        Ok(transaction) => transaction,
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    let inserted = match sqlx::query("INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,now() AT TIME ZONE 'UTC',now() AT TIME ZONE 'UTC') ON CONFLICT (id) DO NOTHING").bind(&id).bind(author_id).bind(config.get("metadata")).execute(&mut *transaction).await {
-        Ok(result) => result.rows_affected() == 1,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
-    };
-    if !inserted {
-        return err(
-            StatusCode::CONFLICT,
-            format!("Workspace with id {id} already exists"),
-            headers,
-        );
-    }
-    if create_workspace_version(
-        &mut transaction,
-        &id,
-        &config,
-        json!([
-            "name",
-            "description",
-            "filesystem",
-            "sandbox",
-            "mounts",
-            "search",
-            "skills",
-            "tools",
-            "autoSync",
-            "operationTimeout"
-        ]),
-        Some("Initial version"),
-    )
-    .await
-    .is_err()
-    {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        );
-    }
-    let workspace = match resolved_workspace(&mut *transaction, &id).await {
+    match insert_workspace(pool, scope, &id, &config).await {
         Ok(Some(workspace)) => match project_workspace(workspace, false) {
-            Ok(workspace) => workspace,
-            Err(()) => {
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    headers,
-                );
-            }
+            Ok(workspace) => native_json(StatusCode::OK, workspace, headers),
+            Err(()) => corrupt(headers),
         },
-        Ok(None) | Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    if transaction.commit().await.is_err() {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
+        Ok(None) => err(
+            StatusCode::CONFLICT,
+            format!("Workspace with id {id} already exists"),
             headers,
-        );
+        ),
+        Err(error) => storage_failure(&error, headers),
     }
-    native_json(StatusCode::OK, workspace, headers)
+}
+
+async fn insert_workspace(
+    pool: &PgPool,
+    scope: &StoredScope,
+    id: &str,
+    config: &Value,
+) -> Result<Option<Value>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let inserted = sqlx::query(
+        "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\",org_id,project_id) VALUES ($1,'draft',$2,$3,now() AT TIME ZONE 'UTC',now() AT TIME ZONE 'UTC',$4,$5::uuid) ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(scope.user_id())
+    .bind(config.get("metadata"))
+    .bind(scope.org_id())
+    .bind(scope.project_key())
+    .execute(&mut *transaction)
+    .await?;
+    if inserted.rows_affected() == 0 {
+        return Ok(None);
+    }
+    create_workspace_version(
+        &mut transaction,
+        scope,
+        id,
+        config,
+        WORKSPACE_CONFIG_FIELDS,
+        "Initial version",
+    )
+    .await?;
+    let workspace = resolved_workspace(&mut *transaction, scope, id).await?;
+    transaction.commit().await?;
+    Ok(workspace)
 }
 
 async fn update_workspace(
     pool: &PgPool,
+    scope: &StoredScope,
     id: &str,
     request: Request,
     headers: &HeaderMap,
-) -> Response {
+) -> Result<Value, Response> {
     let changes = match read_body(request, headers).await {
-        Ok(v) if v.is_object() => v,
-        Ok(_) => return invalid_body(headers),
-        Err(response) => return response,
+        Ok(changes) if valid_workspace_body(&changes, false) => changes,
+        Ok(_) => return Err(invalid_body(headers)),
+        Err(response) => return Err(response),
     };
-    if !valid_workspace_body(&changes, false) {
-        return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
-    }
-    let mut transaction = match pool.begin().await {
-        Ok(transaction) => transaction,
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    let exists = match sqlx::query("SELECT id FROM scarlett_workspaces WHERE id=$1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut *transaction)
+    let failed = |error: sqlx::Error| storage_failure(&error, headers);
+    let mut transaction = pool.begin().await.map_err(failed)?;
+    let current =
+        writable_workspace(&mut transaction, scope, id, StoredAction::Edit, headers).await?;
+    let latest = latest_workspace_version(&mut *transaction, scope, id)
         .await
-    {
-        Ok(row) => row.is_some(),
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    if !exists {
-        return err(
-            StatusCode::NOT_FOUND,
-            format!("Stored workspace with id {id} not found"),
-            headers,
-        );
-    }
-    let Some(current) = (match resolved_workspace(&mut *transaction, id).await {
-        Ok(v) => v,
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    }) else {
-        return err(
-            StatusCode::NOT_FOUND,
-            format!("Stored workspace with id {id} not found"),
-            headers,
-        );
-    };
-    let fields = WORKSPACE_CONFIG_FIELDS;
-    let latest = match latest_workspace_version(&mut *transaction, id).await {
-        Ok(version) => version,
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
+        .map_err(failed)?;
     let base = latest.as_ref().unwrap_or(&current);
     let mut config = obj();
-    for &field in fields {
-        if let Some(v) = base.get(field).filter(|value| !value.is_null()) {
-            config[field] = v.clone();
-        }
-    }
-    let resolved_metadata = super::clients::resolve_metadata_patch(&current, &changes);
     let mut changed = Vec::new();
-    for &field in fields {
-        if let Some(v) = changes.get(field) {
-            if config.get(field) != Some(v) {
-                changed.push(field)
-            }
-            config[field] = v.clone();
+    for &field in WORKSPACE_CONFIG_FIELDS {
+        let before = base.get(field).filter(|value| !value.is_null());
+        let after = changes.get(field).or(before);
+        if after != before {
+            changed.push(field);
+        }
+        if let Some(after) = after {
+            config[field] = after.clone();
         }
     }
     if !workspace_config_valid(&config) {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        );
+        return Err(corrupt(headers));
     }
     if !changed.is_empty() {
-        let msg = format!("Updated {}", changed.join(", "));
-        if create_workspace_version(
-            &mut transaction,
-            id,
-            &config,
-            serde_json::to_value(changed).unwrap_or_else(|_| json!([])),
-            Some(&msg),
-        )
-        .await
-        .is_err()
-        {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
+        let message = format!("Updated {}", changed.join(", "));
+        create_workspace_version(&mut transaction, scope, id, &config, &changed, &message)
+            .await
+            .map_err(failed)?;
     }
-    let metadata_changed = if let Some(metadata) = resolved_metadata.as_ref() {
-        let stored_metadata = match sqlx::query_scalar::<_, Option<Value>>(
-            "SELECT metadata FROM scarlett_workspaces WHERE id=$1",
-        )
-        .bind(id)
-        .fetch_one(&mut *transaction)
-        .await
-        {
-            Ok(metadata) => metadata,
-            Err(_) => {
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    headers,
-                );
-            }
-        };
-        stored_metadata.as_ref() != Some(metadata)
-    } else {
-        false
-    };
-    if metadata_changed
-        && sqlx::query("UPDATE scarlett_workspaces SET metadata=$2,\"updatedAt\"=now() AT TIME ZONE 'UTC' WHERE id=$1").bind(id).bind(resolved_metadata.as_ref()).execute(&mut *transaction).await.is_err(){return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)}
-    let workspace = match resolved_workspace(&mut *transaction, id).await {
-        Ok(Some(workspace)) => match project_workspace(workspace, false) {
-            Ok(workspace) => workspace,
-            Err(()) => {
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    headers,
-                );
-            }
-        },
-        Ok(None) => {
-            return err(
-                StatusCode::NOT_FOUND,
-                format!("Stored workspace with id {id} not found"),
-                headers,
-            );
-        }
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    if transaction.commit().await.is_err() {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        );
+    let metadata = super::clients::resolve_metadata_patch(&current, &changes);
+    if metadata.is_some() && metadata.as_ref() != current.get("metadata") {
+        sqlx::query("UPDATE scarlett_workspaces SET metadata=$4,\"updatedAt\"=now() AT TIME ZONE 'UTC' WHERE id=$1 AND org_id=$2 AND project_id=$3::uuid")
+            .bind(id)
+            .bind(scope.org_id())
+            .bind(scope.project_key())
+            .bind(metadata)
+            .execute(&mut *transaction)
+            .await
+            .map_err(failed)?;
     }
-    native_json(StatusCode::OK, workspace, headers)
+    let workspace = resolved_workspace(&mut *transaction, scope, id)
+        .await
+        .map_err(failed)?
+        .ok_or_else(|| missing(id, headers))?;
+    let workspace = project_workspace(workspace, false).map_err(|()| corrupt(headers))?;
+    transaction.commit().await.map_err(failed)?;
+    Ok(workspace)
 }
 
-async fn delete_workspace(pool: &PgPool, id: &str, headers: &HeaderMap) -> Response {
-    let result = async {
-        let mut transaction = pool.begin().await?;
-        let exists = sqlx::query("SELECT id FROM scarlett_workspaces WHERE id=$1 FOR UPDATE")
+async fn delete_workspace(
+    pool: &PgPool,
+    scope: &StoredScope,
+    id: &str,
+    headers: &HeaderMap,
+) -> Result<Value, Response> {
+    let failed = |error: sqlx::Error| storage_failure(&error, headers);
+    let mut transaction = pool.begin().await.map_err(failed)?;
+    writable_workspace(&mut transaction, scope, id, StoredAction::Delete, headers).await?;
+    for statement in [
+        "DELETE FROM scarlett_workspace_versions WHERE \"workspaceId\"=$1 AND org_id=$2 AND project_id=$3::uuid",
+        "DELETE FROM scarlett_workspaces WHERE id=$1 AND org_id=$2 AND project_id=$3::uuid",
+    ] {
+        sqlx::query(statement)
             .bind(id)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .is_some();
-        if !exists {
-            return Ok(false);
-        }
-        sqlx::query("DELETE FROM scarlett_workspace_versions WHERE \"workspaceId\"=$1")
-            .bind(id)
+            .bind(scope.org_id())
+            .bind(scope.project_key())
             .execute(&mut *transaction)
-            .await?;
-        sqlx::query("DELETE FROM scarlett_workspaces WHERE id=$1")
-            .bind(id)
-            .execute(&mut *transaction)
-            .await?;
-        transaction.commit().await.map(|()| true)
+            .await
+            .map_err(failed)?;
     }
-    .await;
-    if matches!(result, Ok(false)) {
-        return err(
-            StatusCode::NOT_FOUND,
-            format!("Stored workspace with id {id} not found"),
-            headers,
-        );
+    transaction.commit().await.map_err(failed)?;
+    Ok(json!({"success":true,"message":format!("Workspace {id} deleted successfully")}))
+}
+
+async fn read_workspace(
+    pool: &PgPool,
+    scope: &StoredScope,
+    id: &str,
+    headers: &HeaderMap,
+) -> Result<Value, Response> {
+    let workspace = resolved_workspace(pool, scope, id)
+        .await
+        .map_err(|error| storage_failure(&error, headers))?
+        .ok_or_else(|| missing(id, headers))?;
+    if !may(scope, StoredAction::Read, id, &workspace) {
+        return Err(denied(headers));
     }
-    if result.is_err() {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        );
-    }
-    native_json(
-        StatusCode::OK,
-        json!({"success":true,"message":format!("Workspace {id} deleted successfully")}),
-        headers,
-    )
+    project_workspace(workspace, false).map_err(|()| corrupt(headers))
 }
 
 pub(super) async fn workspaces(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
+    let scope = match StoredScope::require(request.extensions(), headers) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
-    let tail = path.strip_prefix("/api/stored/workspaces").unwrap_or("");
-    if tail.is_empty() {
-        return match method {
-            Method::GET => collection_workspace(pool, request.uri(), headers).await,
-            Method::POST => create_workspace(pool, request, headers).await,
-            _ => err(
-                StatusCode::METHOD_NOT_ALLOWED,
-                "Method Not Allowed",
-                headers,
-            ),
-        };
+    let action = match method {
+        Method::GET => "read",
+        Method::DELETE => "delete",
+        _ => "write",
+    };
+    if let Err(refused) = scope.permit(StoredResource::Workspaces, action, headers) {
+        return *refused;
     }
-    let id = tail.trim_start_matches('/');
-    if id.contains('/') || id.is_empty() {
-        return err(StatusCode::NOT_FOUND, "Not Found", headers);
-    }
-    match method {
-        Method::GET => match resolved_workspace(pool, id).await {
-            Ok(Some(v)) => match project_workspace(v, false) {
-                Ok(workspace) => native_json(StatusCode::OK, workspace, headers),
-                Err(()) => err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    headers,
-                ),
-            },
-            Ok(None) => err(
-                StatusCode::NOT_FOUND,
-                format!("Stored workspace with id {id} not found"),
-                headers,
-            ),
-            Err(_) => err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            ),
-        },
-        Method::PATCH => update_workspace(pool, id, request, headers).await,
-        Method::DELETE => delete_workspace(pool, id, headers).await,
-        _ => err(
+    let not_allowed = || {
+        err(
             StatusCode::METHOD_NOT_ALLOWED,
             "Method Not Allowed",
             headers,
-        ),
+        )
+    };
+    let tail = path.strip_prefix("/api/stored/workspaces").unwrap_or("");
+    if tail.is_empty() {
+        return match method {
+            Method::GET => collection_workspace(pool, &scope, request.uri().query(), headers).await,
+            Method::POST => create_workspace(pool, &scope, request, headers).await,
+            _ => not_allowed(),
+        };
     }
+    let id = tail.strip_prefix('/').unwrap_or_default();
+    if id.contains('/') || id.is_empty() {
+        return err(StatusCode::NOT_FOUND, "Not Found", headers);
+    }
+    let id = hono_param(id);
+    let id = id.as_str();
+    if id.contains('\0') {
+        return missing(id, headers);
+    }
+    let result = match method {
+        Method::GET => read_workspace(pool, &scope, id, headers).await,
+        Method::PATCH => update_workspace(pool, &scope, id, request, headers).await,
+        Method::DELETE => delete_workspace(pool, &scope, id, headers).await,
+        _ => return not_allowed(),
+    };
+    match result {
+        Ok(body) => native_json(StatusCode::OK, body, headers),
+        Err(refused) => refused,
+    }
+}
+
+fn collection_order(uri: &axum::http::Uri) -> (&'static str, &'static str) {
+    let order_column = if query(uri, "orderBy[field]").as_deref() == Some("updatedAt") {
+        "updatedAt"
+    } else {
+        "createdAt"
+    };
+    let direction = if query(uri, "orderBy[direction]").as_deref() == Some("ASC") {
+        "ASC"
+    } else {
+        "DESC"
+    };
+    (order_column, direction)
+}
+
+fn resolve_metadata_patch(current: &Value, changes: &Value) -> Option<Value> {
+    changes.get("metadata").map(|patch| {
+        if let Some(patch) = patch.as_object() {
+            let mut metadata = current
+                .get("metadata")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            metadata.extend(patch.clone());
+            Value::Object(metadata)
+        } else {
+            patch.clone()
+        }
+    })
 }

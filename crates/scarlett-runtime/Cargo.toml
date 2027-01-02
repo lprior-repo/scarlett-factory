@@ -9,12 +9,13 @@ publish.workspace = true
 require-pg-tests = []
 
 [dependencies]
-axum = { version = "0.8", default-features = false }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 base64 = "0.22"
 blake3 = "1"
 bytes = "1.12.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "=0.10.4"
+jiff = { version = "1.1.1", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
 flate2 = "1"
 form_urlencoded = "1"
@@ -43,6 +44,7 @@ rustix = { version = "1", features = ["fs", "process"] }
 ring = "0.17"
 ryu-js = "=1.0.4"
 scarlett-core = { path = "../scarlett-core" }
+scarlett-durable = { path = "../scarlett-durable" }
 scarlett-flow = { path = "../scarlett-flow" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
@@ -56,10 +58,12 @@ thiserror = "2"
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 tracing = { version = "0.1", features = ["attributes"] }
+ulid = { version = "1.2.1", default-features = false, features = ["std"] }
 unicode-normalization-alignments = "=0.1.12"
 unicode_categories = "=0.1.1"
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
+ulid = "1"
 xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64"] }
 
 [dev-dependencies]

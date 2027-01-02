@@ -157853,6 +157853,204 @@ routes:
         type: boolean
       observabilityEnabled:
         type: boolean
+      observabilityStorageType:
+        type: string
+      observabilityStorageCapabilities:
+        type: object
+        properties:
+          metrics:
+            type: boolean
+            description: Metrics endpoints (/observability/metrics and /observability/metrics/*)
+          logs:
+            type: boolean
+            description: Logs endpoint (GET /observability/logs)
+          discovery:
+            type: object
+            properties:
+              entityTypes:
+                type: boolean
+                description: GET /observability/discovery/entity-types
+              entityNames:
+                type: boolean
+                description: GET /observability/discovery/entity-names
+              serviceNames:
+                type: boolean
+                description: GET /observability/discovery/service-names
+              environments:
+                type: boolean
+                description: GET /observability/discovery/environments
+              tags:
+                type: boolean
+                description: GET /observability/discovery/tags
+              metrics:
+                type: boolean
+                description: GET /observability/discovery/metric-names, metric-label-keys and metric-label-values
+            required:
+            - entityTypes
+            - entityNames
+            - serviceNames
+            - environments
+            - tags
+            - metrics
+            additionalProperties: false
+            description: Filter discovery endpoints. Unsupported discovery routes return empty results.
+          deltaPolling:
+            type: boolean
+            description: 'Cursor-based `mode: ''delta''` polling on observability list endpoints'
+          traceQuery:
+            type: boolean
+            description: Advanced trace queries (POST /observability/traces/query). When false, list traces with GET /observability/traces/light instead.
+          traceQueryAggregatedRoots:
+            default: false
+            description: 'Supports explicit `rootSource: ''aggregated''` trace queries'
+            type: boolean
+          traceQueryTokenSearch:
+            default: false
+            description: Token matching across any span in a trace
+            type: boolean
+          spanQueryTokenSearch:
+            default: false
+            description: Token matching within individual spans
+            type: boolean
+          traceAggregateTokenSearch:
+            default: false
+            description: Token predicates in trace aggregates
+            type: boolean
+          spanAggregateTokenSearch:
+            default: false
+            description: Token predicates in span aggregates
+            type: boolean
+          traceQueryRootDuration:
+            type: boolean
+            description: '`durationMs` predicates in trace and thread queries'
+          traceQueryContextIds:
+            type: boolean
+            description: '`runId`, `sessionId`, `userId` and `organizationId` predicates in trace and thread queries'
+          traceQueryContextFields:
+            type: boolean
+            description: '`requestId`, `serviceName` and `experimentId` predicates in trace and thread queries'
+          traceQueryTimeToFirstChunk:
+            type: boolean
+            description: '`timeToFirstChunkMs` in trace and span query results, and predicates on it in trace, thread and span queries'
+          traceQueryRootSpanFields:
+            type: boolean
+            description: Root span `name` and `spanType` in trace-scope predicates, aggregate `groupBy` and `countDistinct`
+          traceQueryRootEntityId:
+            type: boolean
+            description: Root span `entityId` in trace-scope predicates, aggregate `groupBy` and `countDistinct`
+          traceQueryTimeToFirstChunkSort:
+            type: boolean
+            description: Sorting trace and span queries by `timeToFirstChunkMs`
+          traceQueryTimeToFirstToken:
+            type: boolean
+            description: '`timeToFirstTokenMs` in trace, thread and span query results, and predicates on it in trace, thread and span queries'
+          traceQueryTimeToFirstTokenSort:
+            type: boolean
+            description: Sorting trace and span queries by `timeToFirstTokenMs`
+          traceQueryDiscovery:
+            type: boolean
+            description: Trace query field discovery (POST /observability/traces/query/fields and /values)
+          traceQueryTenantScope:
+            type: boolean
+            description: Trusted tenant scoping of trace and thread queries
+          traceAggregate:
+            type: boolean
+            description: Trace aggregation (POST /observability/traces/aggregate). Unlike `traceQuery`, clients should treat a missing value as unavailable.
+          spanAggregate:
+            type: boolean
+            description: Span aggregation (POST /observability/spans/aggregate). Unlike `spanQuery`, clients should treat a missing value as unavailable.
+          threadQuery:
+            type: boolean
+            description: Advanced thread queries (POST /observability/threads/query)
+          threadQueryRows:
+            default: false
+            description: Full-history thread rows with activity windows, filters and sorting. Treat a missing value as unavailable.
+            type: boolean
+          spanQuery:
+            type: boolean
+            description: Span queries (POST /observability/spans/query)
+          spanQueryDurationSort:
+            default: false
+            description: Whether completed spans can be sorted by duration
+            type: boolean
+          spanQueryModelProviderSort:
+            default: false
+            description: Whether spans can be sorted by model and provider
+            type: boolean
+          spanQueryContextFields:
+            default: false
+            description: Additional identity, context and parent/root entity predicates in span queries. Treat a missing value as unavailable.
+            type: boolean
+          spanQueryModelFields:
+            default: false
+            description: '`model` and `provider` predicates in span queries and span aggregates. Treat a missing value as unavailable.'
+            type: boolean
+          spanAggregateModelDimensions:
+            default: false
+            description: '`model` and `provider` in span aggregate `groupBy` and `countDistinct`. Treat a missing value as unavailable.'
+            type: boolean
+          aggregateTimeToFirstMeasures:
+            default: false
+            description: '`timeToFirstToken.*` and `timeToFirstChunk.*` measures in trace and span aggregates. Treat a missing value as unavailable.'
+            type: boolean
+          spanQueryOutcomeFields:
+            default: false
+            description: '`outcome` and `stopReason` predicates in span queries and span aggregates (including `groupBy` and `countDistinct`), and `outcome`, `stopReason` and `stopReasonContext` on span rows. Treat a missing value as unavailable.'
+            type: boolean
+          traceQueryOutcomeFields:
+            default: false
+            description: The root span's `outcome` and `stopReason` in trace-scope predicates and trace aggregates, both fields in `spans.some`/`spans.none` predicates and value discovery, and the root span's `outcome`, `stopReason` and `stopReasonContext` on trace rows. Treat a missing value as unavailable.
+            type: boolean
+          traceRetentionDays:
+            description: Days of traces the store keeps. Older traces are gone, so clients can stop users from picking dates before them. Omitted when the store does not report a limit.
+            type: integer
+            exclusiveMinimum: 0
+            maximum: 9007199254740991
+          feedbackReplacement:
+            default: false
+            description: Full feedback replacement with PUT
+            type: boolean
+          feedback:
+            type: boolean
+            description: Feedback endpoints (/observability/feedback and /observability/feedback/*). Unsupported feedback routes return 501.
+        required:
+        - metrics
+        - logs
+        - discovery
+        - deltaPolling
+        - traceQuery
+        - traceQueryAggregatedRoots
+        - traceQueryTokenSearch
+        - spanQueryTokenSearch
+        - traceAggregateTokenSearch
+        - spanAggregateTokenSearch
+        - traceQueryRootDuration
+        - traceQueryContextIds
+        - traceQueryContextFields
+        - traceQueryTimeToFirstChunk
+        - traceQueryRootSpanFields
+        - traceQueryRootEntityId
+        - traceQueryTimeToFirstChunkSort
+        - traceQueryTimeToFirstToken
+        - traceQueryTimeToFirstTokenSort
+        - traceQueryDiscovery
+        - traceQueryTenantScope
+        - traceAggregate
+        - spanAggregate
+        - threadQuery
+        - threadQueryRows
+        - spanQuery
+        - spanQueryDurationSort
+        - spanQueryModelProviderSort
+        - spanQueryContextFields
+        - spanQueryModelFields
+        - spanAggregateModelDimensions
+        - aggregateTimeToFirstMeasures
+        - spanQueryOutcomeFields
+        - traceQueryOutcomeFields
+        - feedbackReplacement
+        - feedback
+        additionalProperties: false
     required:
     - runtime
     - packages

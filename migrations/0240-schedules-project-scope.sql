@@ -1,0 +1,18 @@
+ALTER TABLE public.scarlett_schedules ADD COLUMN IF NOT EXISTS org_id TEXT;
+ALTER TABLE public.scarlett_schedules ADD COLUMN IF NOT EXISTS project_id UUID;
+ALTER TABLE public.scarlett_schedules ADD COLUMN IF NOT EXISTS claim_id TEXT;
+ALTER TABLE public.scarlett_schedules ADD COLUMN IF NOT EXISTS claimed_at BIGINT;
+ALTER TABLE public.scarlett_schedule_triggers ADD COLUMN IF NOT EXISTS org_id TEXT;
+ALTER TABLE public.scarlett_schedule_triggers ADD COLUMN IF NOT EXISTS project_id UUID;
+ALTER TABLE public.scarlett_schedule_triggers ADD COLUMN IF NOT EXISTS claim_id TEXT;
+ALTER TABLE public.scarlett_background_tasks ADD COLUMN IF NOT EXISTS org_id TEXT;
+ALTER TABLE public.scarlett_background_tasks ADD COLUMN IF NOT EXISTS project_id UUID;
+ALTER TABLE public.scarlett_background_tasks ADD COLUMN IF NOT EXISTS resume_data JSONB;
+CREATE UNIQUE INDEX IF NOT EXISTS scarlett_schedules_org_project_id_key ON public.scarlett_schedules (org_id, project_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS scarlett_schedule_triggers_org_project_id_key ON public.scarlett_schedule_triggers (org_id, project_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS scarlett_background_tasks_org_project_id_key ON public.scarlett_background_tasks (org_id, project_id, id);
+CREATE INDEX IF NOT EXISTS scarlett_schedules_org_project_due_idx ON public.scarlett_schedules (org_id, project_id, status, next_fire_at) WHERE org_id IS NOT NULL AND project_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS scarlett_schedule_triggers_org_project_schedule_idx ON public.scarlett_schedule_triggers (org_id, project_id, schedule_id, actual_fire_at DESC) WHERE org_id IS NOT NULL AND project_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS scarlett_schedule_triggers_org_project_claim_key ON public.scarlett_schedule_triggers (org_id, project_id, schedule_id, claim_id);
+CREATE INDEX IF NOT EXISTS scarlett_background_tasks_org_project_created_idx ON public.scarlett_background_tasks (org_id, project_id, "createdAt", id) WHERE org_id IS NOT NULL AND project_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS scarlett_background_tasks_org_project_status_idx ON public.scarlett_background_tasks (org_id, project_id, status, "createdAt") WHERE org_id IS NOT NULL AND project_id IS NOT NULL;

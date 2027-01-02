@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use axum::Extension;
 use axum::extract::Request;
 use axum::http::StatusCode;
@@ -6,6 +8,10 @@ use axum::response::Response;
 use serde_json::json;
 
 use super::{ProjectReads, local_mutation_request, native_json};
+
+#[path = "factory-scarlett-api-ma19-system.rs"]
+pub(super) mod ma19_system;
+
 const PERMISSION_PATTERN_NAMES: &[&str] = &[
     "*",
     "*:create",
@@ -15,6 +21,7 @@ const PERMISSION_PATTERN_NAMES: &[&str] = &[
     "*:read",
     "*:share",
     "*:write",
+    "a2a:*",
     "agent-builder:*",
     "agent-controller:*",
     "agents:*",
@@ -48,6 +55,8 @@ const PERMISSION_PATTERN_NAMES: &[&str] = &[
     "vectors:*",
     "workflows:*",
     "workspaces:*",
+    "a2a:read",
+    "a2a:write",
     "agent-builder:execute",
     "agent-builder:read",
     "agent-builder:write",
@@ -142,15 +151,13 @@ const PERMISSION_PATTERN_NAMES: &[&str] = &[
     "stored-agents:share",
     "stored-skills:share",
 ];
-fn malformed_json(headers: &axum::http::HeaderMap) -> Response {
+
+fn malformed_json(message: &str, headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({
             "error": "Invalid request body",
-            "issues": [{
-                "field": "body",
-                "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
-            }]
+            "issues": [{"field": "body", "message": message}]
         }),
         headers,
     )
@@ -158,10 +165,10 @@ fn malformed_json(headers: &axum::http::HeaderMap) -> Response {
 
 pub(super) const BODY_LIMIT: usize = 1_048_576;
 
-pub(super) fn parse_json_body(
+fn decode_json_body(
     headers: &axum::http::HeaderMap,
     bytes: &[u8],
-) -> Result<Option<serde_json::Value>, Response> {
+) -> Result<Option<serde_json::Value>, serde_json::Error> {
     let is_json = headers
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -169,9 +176,33 @@ pub(super) fn parse_json_body(
     if !is_json || bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(None);
     }
-    serde_json::from_slice(bytes)
-        .map(Some)
-        .map_err(|_| malformed_json(headers))
+    serde_json::from_slice(bytes).map(Some)
+}
+
+pub(super) fn parse_json_body(
+    headers: &axum::http::HeaderMap,
+    bytes: &[u8],
+) -> Result<Option<serde_json::Value>, Response> {
+    decode_json_body(headers, bytes).map_err(|error| {
+        let text = String::from_utf8_lossy(bytes);
+        let message = scarlett_core::contracts::v8_json_diagnostic::json_parse_error(&text)
+            .unwrap_or_else(|| error.to_string());
+        malformed_json(&message, headers)
+    })
+}
+
+fn parse_credentials_body(
+    headers: &axum::http::HeaderMap,
+    bytes: &[u8],
+) -> Result<Option<serde_json::Value>, Response> {
+    decode_json_body(headers, bytes).map_err(|error| {
+        let message = format!(
+            "Invalid JSON at line {} column {}",
+            error.line(),
+            error.column()
+        );
+        malformed_json(&message, headers)
+    })
 }
 
 pub(super) fn received_type(value: Option<&serde_json::Value>) -> &'static str {
@@ -200,24 +231,6 @@ pub(super) fn root_object_error(headers: &axum::http::HeaderMap, received: &str)
     )
 }
 
-pub(super) fn expected_string_error(
-    headers: &axum::http::HeaderMap,
-    field: &str,
-    received: &str,
-) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({
-            "error": "Invalid request body",
-            "issues": [{
-                "field": field,
-                "message": format!("Invalid input: expected string, received {received}")
-            }]
-        }),
-        headers,
-    )
-}
-
 pub(super) fn payload_too_large(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::PAYLOAD_TOO_LARGE,
@@ -226,15 +239,53 @@ pub(super) fn payload_too_large(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
-fn field_validation_error(headers: &axum::http::HeaderMap, field: &str, message: &str) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({
-            "error": "Invalid request body",
-            "issues": [{"field": field, "message": message}]
-        }),
-        headers,
-    )
+fn credentials_issues(value: Option<&serde_json::Value>, sign_up: bool) -> Vec<serde_json::Value> {
+    let Some(object) = value.and_then(serde_json::Value::as_object) else {
+        return vec![json!({
+            "field": "root",
+            "message": format!("Invalid input: expected object, received {}", received_type(value))
+        })];
+    };
+    let mut issues = Vec::with_capacity(3);
+    match object.get("email") {
+        Some(serde_json::Value::String(email)) => {
+            static EMAIL_PATTERN: std::sync::LazyLock<Result<regex::Regex, regex::Error>> =
+                std::sync::LazyLock::new(|| {
+                    regex::Regex::new(
+                        r"^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$",
+                    )
+                });
+            match EMAIL_PATTERN.as_ref() {
+                Ok(pattern) if pattern.is_match(email) => {}
+                _ => issues.push(json!({"field": "email", "message": "Invalid email address"})),
+            }
+        }
+        value => issues.push(json!({
+            "field": "email",
+            "message": format!("Invalid input: expected string, received {}", received_type(value))
+        })),
+    }
+    match object.get("password") {
+        Some(serde_json::Value::String(password)) if !password.is_empty() => {}
+        Some(serde_json::Value::String(_)) => issues.push(json!({
+            "field": "password",
+            "message": "Too small: expected string to have >=1 characters"
+        })),
+        value => issues.push(json!({
+            "field": "password",
+            "message": format!("Invalid input: expected string, received {}", received_type(value))
+        })),
+    }
+    if sign_up
+        && let Some(value) = object.get("name")
+        && !value.is_string()
+    {
+        issues.push(json!({
+            "field": "name",
+            "message": format!("Invalid input: expected string, received {}", received_type(Some(value)))
+        }));
+    }
+    issues
 }
 
 fn validate_credentials_body(
@@ -242,75 +293,15 @@ fn validate_credentials_body(
     value: Option<&serde_json::Value>,
     sign_up: bool,
 ) -> Result<(), Response> {
-    let Some(object) = value.and_then(serde_json::Value::as_object) else {
-        return Err(root_object_error(headers, received_type(value)));
-    };
-    if let Some(field) = object.keys().find(|field| {
-        !matches!(field.as_str(), "email" | "password") && !(sign_up && field.as_str() == "name")
-    }) {
-        return Err(field_validation_error(headers, field, "Unrecognized key"));
+    let issues = credentials_issues(value, sign_up);
+    if issues.is_empty() {
+        return Ok(());
     }
-    let email = match object.get("email").and_then(serde_json::Value::as_str) {
-        Some(email) => email,
-        None => {
-            return Err(expected_string_error(
-                headers,
-                "email",
-                received_type(object.get("email")),
-            ));
-        }
-    };
-    let password = match object.get("password").and_then(serde_json::Value::as_str) {
-        Some(password) => password,
-        None => {
-            return Err(expected_string_error(
-                headers,
-                "password",
-                received_type(object.get("password")),
-            ));
-        }
-    };
-    if sign_up
-        && let Some(name) = object.get("name")
-        && !name.is_string()
-    {
-        return Err(expected_string_error(
-            headers,
-            "name",
-            received_type(Some(name)),
-        ));
-    }
-    static EMAIL_PATTERN: std::sync::LazyLock<Result<regex::Regex, regex::Error>> =
-        std::sync::LazyLock::new(|| {
-            regex::Regex::new(
-                r"^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$",
-            )
-        });
-    let email_is_valid = match EMAIL_PATTERN.as_ref() {
-        Ok(pattern) => pattern.is_match(email),
-        Err(_) => {
-            return Err(native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "Internal server error"}),
-                headers,
-            ));
-        }
-    };
-    if !email_is_valid {
-        return Err(field_validation_error(
-            headers,
-            "email",
-            "Invalid email address",
-        ));
-    }
-    if password.is_empty() {
-        return Err(field_validation_error(
-            headers,
-            "password",
-            "String must contain at least 1 character(s)",
-        ));
-    }
-    Ok(())
+    Err(native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": issues}),
+        headers,
+    ))
 }
 
 pub(super) async fn capabilities(request: Request) -> Response {
@@ -464,98 +455,248 @@ fn github_redirect(request: Request, location: &str) -> Response {
     response
 }
 
-pub(super) async fn unconfigured_auth(mut request: Request) -> Response {
+fn scarlett_method_not_allowed(request: &Request) -> Response {
+    native_json(
+        StatusCode::METHOD_NOT_ALLOWED,
+        json!({"error": "Method not allowed"}),
+        request.headers(),
+    )
+}
+
+fn scarlett_not_found(request: &Request) -> Response {
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error": "Not found"}),
+        request.headers(),
+    )
+}
+
+fn role_permissions_path(path: &str) -> bool {
+    path.strip_prefix("/api/auth/roles/").is_some_and(|tail| {
+        let mut segments = tail.split('/');
+        matches!(segments.next(), Some(role) if !role.is_empty())
+            && segments.next() == Some("permissions")
+            && segments.next().is_none()
+    })
+}
+
+pub(super) async fn unconfigured_auth(request: Request) -> Response {
+    use axum::http::Method;
+
     let path = request.uri().path().to_owned();
-    if (path == "/api/auth/permission-patterns" || path.starts_with("/api/auth/roles/"))
-        && !local_mutation_request(&request)
-    {
+    let method = request.method().clone();
+    let gated = path == "/api/auth/permission-patterns" || path.starts_with("/api/auth/roles/");
+    if gated && !local_mutation_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized"}),
             request.headers(),
         );
     }
-    let method = request.method().clone();
-    if method == axum::http::Method::POST
-        || method == axum::http::Method::PUT
-        || method == axum::http::Method::PATCH
-        || method == axum::http::Method::DELETE
-    {
-        let (parts, body) = request.into_parts();
-        let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {
-            Ok(bytes) => bytes,
-            Err(_) => return payload_too_large(&parts.headers),
-        };
-        let value = match parse_json_body(&parts.headers, &bytes) {
-            Ok(value) => value,
-            Err(response) => return response,
-        };
-        if method == axum::http::Method::POST
-            && matches!(
-                path.as_str(),
-                "/api/auth/credentials/sign-in" | "/api/auth/credentials/sign-up"
-            )
-            && let Err(response) = validate_credentials_body(
-                &parts.headers,
-                value.as_ref(),
-                path == "/api/auth/credentials/sign-up",
-            )
-        {
-            return response;
-        }
-        request = Request::from_parts(parts, axum::body::Body::from(bytes));
+    let known = matches!(
+        path.as_str(),
+        "/api/auth/capabilities"
+            | "/api/auth/me"
+            | "/api/auth/permission-patterns"
+            | "/api/auth/sso/callback"
+            | "/api/auth/sso/login"
+            | "/api/auth/logout"
+            | "/api/auth/refresh"
+            | "/api/auth/credentials/sign-in"
+            | "/api/auth/credentials/sign-up"
+    ) || role_permissions_path(&path);
+    if !known {
+        return scarlett_not_found(&request);
     }
-    if path == "/api/auth/permission-patterns" {
-        return native_json(
-            StatusCode::OK,
-            json!({"patterns": PERMISSION_PATTERN_NAMES}),
-            request.headers(),
-        );
-    }
-    let (status, message) = match path.as_str() {
-        "/api/auth/sso/login" => (StatusCode::NOT_FOUND, "SSO not configured"),
-        "/api/auth/logout" => (StatusCode::NOT_FOUND, "Logout not configured"),
-        "/api/auth/refresh" => (StatusCode::NOT_FOUND, "Session refresh not configured"),
-        "/api/auth/credentials/sign-in" | "/api/auth/credentials/sign-up" => (
-            StatusCode::NOT_FOUND,
-            "Credentials authentication not configured",
-        ),
-        path if path.starts_with("/api/auth/roles/") => {
-            (StatusCode::FORBIDDEN, "Admin access required")
+    let sign_up = match (method, path.as_str()) {
+        (Method::GET, "/api/auth/capabilities") => return capabilities(request).await,
+        (Method::GET, "/api/auth/me") => return current_user(request).await,
+        (Method::GET, "/api/auth/permission-patterns") => {
+            return native_json(
+                StatusCode::OK,
+                json!({"patterns": PERMISSION_PATTERN_NAMES}),
+                request.headers(),
+            );
         }
-        _ => return callback(request),
+        (Method::GET, "/api/auth/sso/callback") => return callback(request),
+        (Method::GET, "/api/auth/sso/login") => {
+            let query = QueryParams::parse(request.uri().query());
+            if let Err(issue) = query.string("redirect_uri") {
+                return invalid_query(&[issue], request.headers());
+            }
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "SSO not configured"}),
+                request.headers(),
+            );
+        }
+        (Method::POST, "/api/auth/logout") => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "Logout not configured"}),
+                request.headers(),
+            );
+        }
+        (Method::POST, "/api/auth/refresh") => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "Session refresh not configured"}),
+                request.headers(),
+            );
+        }
+        (Method::GET, _) if role_permissions_path(&path) => {
+            return native_json(
+                StatusCode::FORBIDDEN,
+                json!({"error": "Admin access required"}),
+                request.headers(),
+            );
+        }
+        (Method::POST, "/api/auth/credentials/sign-in") => false,
+        (Method::POST, "/api/auth/credentials/sign-up") => true,
+        _ => return scarlett_method_not_allowed(&request),
     };
-    native_json(status, json!({"error": message}), request.headers())
+    let (parts, body) = request.into_parts();
+    let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(_) => return payload_too_large(&parts.headers),
+    };
+    let value = match parse_credentials_body(&parts.headers, &bytes) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if let Err(response) = validate_credentials_body(&parts.headers, value.as_ref(), sign_up) {
+        return response;
+    }
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error": "Credentials authentication not configured"}),
+        &parts.headers,
+    )
+}
+
+struct QueryParams<'a>(Vec<(Cow<'a, str>, Cow<'a, str>)>);
+
+impl<'a> QueryParams<'a> {
+    fn parse(query: Option<&'a str>) -> Self {
+        Self(
+            query
+                .map(|query| form_urlencoded::parse(query.as_bytes()).collect())
+                .unwrap_or_default(),
+        )
+    }
+
+    fn string(&self, key: &str) -> Result<Option<&str>, serde_json::Value> {
+        let mut values = self.0.iter().filter(|(name, _)| name == key);
+        let first = values.next().map(|(_, value)| value.as_ref());
+        if values.next().is_some() {
+            return Err(json!({
+                "field": key,
+                "message": "Invalid input: expected string, received array"
+            }));
+        }
+        Ok(first)
+    }
+}
+
+struct CallbackQuery<'a> {
+    state: Option<&'a str>,
+    error: Option<&'a str>,
+    error_description: Option<&'a str>,
+}
+
+fn utf16_len(value: &str) -> usize {
+    value.encode_utf16().count()
+}
+
+fn too_small(field: &str) -> serde_json::Value {
+    json!({
+        "field": field,
+        "message": "Too small: expected string to have >=1 characters"
+    })
+}
+
+fn too_big(field: &str, limit: usize) -> serde_json::Value {
+    json!({
+        "field": field,
+        "message": format!("Too big: expected string to have <={limit} characters")
+    })
+}
+
+fn callback_query<'a>(
+    params: &'a QueryParams<'_>,
+) -> Result<CallbackQuery<'a>, Vec<serde_json::Value>> {
+    let mut issues = Vec::new();
+    let mut repeated = false;
+    let mut read = |key, issues: &mut Vec<serde_json::Value>| {
+        params.string(key).unwrap_or_else(|issue| {
+            repeated = true;
+            issues.push(issue);
+            None
+        })
+    };
+    let code = read("code", &mut issues);
+    if code.is_some_and(str::is_empty) {
+        issues.push(too_small("code"));
+    }
+    let state = read("state", &mut issues);
+    let error = read("error", &mut issues);
+    if error.is_some_and(str::is_empty) {
+        issues.push(too_small("error"));
+    } else if error.is_some_and(|error| utf16_len(error) > 64) {
+        issues.push(too_big("error", 64));
+    }
+    let error_description = read("error_description", &mut issues);
+    if error_description.is_some_and(|description| utf16_len(description) > 256) {
+        issues.push(too_big("error_description", 256));
+    }
+    let present = |value: Option<&str>| value.is_some_and(|value| !value.is_empty());
+    if !repeated && present(code) == present(error) {
+        issues.push(json!({
+            "field": "root",
+            "message": "Expected either an authorization code or an OAuth error, but not both"
+        }));
+    }
+    if issues.is_empty() {
+        Ok(CallbackQuery {
+            state,
+            error,
+            error_description,
+        })
+    } else {
+        Err(issues)
+    }
+}
+
+fn invalid_query(issues: &[serde_json::Value], headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid query parameters", "issues": issues}),
+        headers,
+    )
 }
 
 fn callback(request: Request) -> Response {
     let origin = super::factory_public_origin::trusted_origin(request.headers());
-    let query = request.uri().query().map_or("", |query| query);
-    let params =
-        form_urlencoded::parse(query.as_bytes()).collect::<std::collections::HashMap<_, _>>();
-    if let Some(error) = params.get("error") {
-        let description = params.get("error_description").map_or(
-            "The identity provider rejected the sign-in request.",
-            |value| value.as_ref(),
-        );
+    let params = QueryParams::parse(request.uri().query());
+    let query = match callback_query(&params) {
+        Ok(query) => query,
+        Err(issues) => return invalid_query(&issues, request.headers()),
+    };
+    if let Some(error) = query.error {
+        let description = query
+            .error_description
+            .unwrap_or("The identity provider rejected the sign-in request.");
         return native_json(
             StatusCode::BAD_REQUEST,
-            json!({"error": error.as_ref(), "error_description": description}),
+            json!({"error": error, "error_description": description}),
             request.headers(),
         );
     }
-    let redirect = params
-        .get("state")
-        .and_then(|state| state.split_once('|').map(|(_, path)| path))
-        .map_or_else(
-            || "/".to_owned(),
-            |encoded| {
-                let value = format!("redirect={encoded}");
-                form_urlencoded::parse(value.as_bytes())
-                    .next()
-                    .map_or_else(|| "/".to_owned(), |(_, decoded)| decoded.into_owned())
-            },
-        );
+    let redirect = query
+        .state
+        .and_then(|state| state.split('|').nth(1))
+        .and_then(|encoded| crate::factory_spa::percent_decode(encoded))
+        .map_or_else(|| "/".to_owned(), |decoded| decoded.into_owned());
     let own_absolute_url = url::Url::parse(&redirect).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https")
             && (Some(url.origin().ascii_serialization()) == origin

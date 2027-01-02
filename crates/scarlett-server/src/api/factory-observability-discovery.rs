@@ -4,6 +4,8 @@ use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, Row};
 
+use super::observability_scope::ObservabilityScope;
+
 const INVALID_QUERY: &str = "Invalid query parameters";
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const STRING_MISSING: &str = "Invalid input: expected string, received undefined";
@@ -18,12 +20,15 @@ const NUMBER_TOO_SMALL_ONE: &str = "Too small: expected number to be >=1";
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const SET_LOCAL_STATEMENT_TIMEOUT: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
+const LOOKBACK_SECONDS: u32 = 2_592_000;
+const DIMENSION_LIMIT: u32 = 1000;
+const DISCOVERY_EVENT_KINDS: &str = "'metric','log','score','feedback'";
 const MAX_RESPONSE_ITEMS: usize = 100_000;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const BUDGET_EXCEEDED: &str = "Metric discovery response exceeded budget";
-const METRIC_NAMES_SQL: &str = "SELECT DISTINCT payload->>'name' FROM scarlett_observability_events WHERE kind='metric' AND COALESCE(payload->>'name','') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($1='' OR left(payload->>'name', length($1)) = $1) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
-const METRIC_LABEL_KEYS_SQL: &str = "SELECT DISTINCT key FROM scarlett_observability_events CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(payload->'labels')='object' THEN payload->'labels' ELSE '{}'::jsonb END) key WHERE kind='metric' AND payload->>'name'=$1 AND timestamp >= now() - INTERVAL '2592000 seconds' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
-const METRIC_LABEL_VALUES_SQL: &str = "SELECT DISTINCT payload->'labels'->>$2 FROM scarlett_observability_events WHERE kind='metric' AND payload->>'name'=$1 AND payload->'labels' ? $2 AND COALESCE(payload->'labels'->>$2,'') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($3='' OR left(payload->'labels'->>$2, length($3)) = $3) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
+const METRIC_NAMES_SQL: &str = "SELECT DISTINCT payload->>'name' FROM scarlett_observability_events WHERE kind='metric' AND COALESCE(payload->>'name','') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($1='' OR left(payload->>'name', length($1)) = $1) AND {owner} ORDER BY 1";
+const METRIC_LABEL_KEYS_SQL: &str = "SELECT DISTINCT key FROM scarlett_observability_events CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(payload->'labels')='object' THEN payload->'labels' ELSE '{}'::jsonb END) key WHERE kind='metric' AND payload->>'name'=$1 AND timestamp >= now() - INTERVAL '2592000 seconds' AND {owner} ORDER BY 1";
+const METRIC_LABEL_VALUES_SQL: &str = "SELECT DISTINCT payload->'labels'->>$2 FROM scarlett_observability_events WHERE kind='metric' AND payload->>'name'=$1 AND payload->'labels' ? $2 AND COALESCE(payload->'labels'->>$2,'') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($3='' OR left(payload->'labels'->>$2, length($3)) = $3) AND {owner} ORDER BY 1";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MetricRoute {
@@ -72,10 +77,16 @@ pub(super) fn is_metric_discovery(path: &str) -> bool {
 }
 
 pub(super) async fn read_metric(
-    client: Option<&PgPool>,
+    client: Option<(&PgPool, &ObservabilityScope)>,
     path: &str,
     query: Option<&str>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
+    let Some((client, scope)) = client else {
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error": DOMAIN_UNAVAILABLE}),
+        )));
+    };
     let Some(route) = MetricRoute::from_path(path) else {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_FOUND,
@@ -90,12 +101,6 @@ pub(super) async fn read_metric(
             ));
         }
     };
-    let Some(client) = client else {
-        return Ok(super::observability_analytics::AdmissionReply::Complete((
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": DOMAIN_UNAVAILABLE}),
-        )));
-    };
     let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(
         &super::observability_analytics::OBSERVABILITY_ADMISSION,
         QUERY_DEADLINE,
@@ -107,7 +112,11 @@ pub(super) async fn read_metric(
             json!({"error": "Metric discovery is busy"}),
         )));
     };
-    let values = match tokio::time::timeout_at(deadline, query_metric(client, route, &params)).await
+    let values = match tokio::time::timeout_at(
+        deadline,
+        query_metric(client, scope, route, &params),
+    )
+    .await
     {
         Err(_) => {
             return Ok(super::observability_analytics::AdmissionReply::Complete((
@@ -259,6 +268,7 @@ enum QueryFailure {
 /// itself, so no limit/timeout path can bypass them.
 async fn query_metric(
     client: &PgPool,
+    scope: &ObservabilityScope,
     route: MetricRoute,
     params: &MetricParams,
 ) -> Result<Vec<String>, QueryFailure> {
@@ -276,7 +286,7 @@ async fn query_metric(
             .execute(&mut *transaction)
             .await
             .map_err(|error| QueryFailure::Db(error.to_string()))?;
-        fetch_metric(&mut transaction, route, params).await
+        fetch_metric(&mut transaction, scope, route, params).await
     }
     .await;
     let finalized = transaction
@@ -303,26 +313,31 @@ async fn query_metric(
 /// truncating. Budget checks run per row as the stream is consumed.
 async fn fetch_metric(
     transaction: &mut sqlx::PgConnection,
+    scope: &ObservabilityScope,
     route: MetricRoute,
     params: &MetricParams,
 ) -> Result<Vec<String>, QueryFailure> {
     let prefix = params.prefix.as_deref().unwrap_or("");
     let metric = params.metric.as_deref().unwrap_or("");
     let label_key = params.label_key.as_deref().unwrap_or("");
-    let names_sql = metric_names_sql(params.limit);
-    let values_sql = metric_label_values_sql(params.limit);
+    let sql = match route {
+        MetricRoute::Names => metric_names_sql(params.limit),
+        MetricRoute::LabelKeys => METRIC_LABEL_KEYS_SQL.to_owned(),
+        MetricRoute::LabelValues => metric_label_values_sql(params.limit),
+    }
+    .replace("{owner}", &scope.event_predicate(""));
     let query = match route {
         MetricRoute::Names => {
-            let mut query = sqlx::query(&names_sql);
+            let mut query = sqlx::query(&sql);
             query = query.bind(prefix);
             if let Some(limit) = params.limit {
                 query = query.bind(limit);
             }
             query
         }
-        MetricRoute::LabelKeys => sqlx::query(METRIC_LABEL_KEYS_SQL).bind(metric),
+        MetricRoute::LabelKeys => sqlx::query(&sql).bind(metric),
         MetricRoute::LabelValues => {
-            let mut query = sqlx::query(&values_sql);
+            let mut query = sqlx::query(&sql);
             query = query.bind(metric);
             query = query.bind(label_key);
             query = query.bind(prefix);
@@ -387,59 +402,125 @@ fn param(query: &str, name: &str) -> Option<String> {
         .find_map(|(key, value)| (key == name).then(|| value.into_owned()))
 }
 
+#[derive(Clone, Copy)]
+enum Dimension {
+    EntityTypes,
+    EntityNames,
+    ServiceNames,
+    Environments,
+    Tags,
+}
+
+impl Dimension {
+    fn from_path(path: &str) -> Option<Self> {
+        match path.strip_prefix("/api/observability/discovery/")? {
+            "entity-types" => Some(Self::EntityTypes),
+            "entity-names" => Some(Self::EntityNames),
+            "service-names" => Some(Self::ServiceNames),
+            "environments" => Some(Self::Environments),
+            "tags" => Some(Self::Tags),
+            _ => None,
+        }
+    }
+
+    fn response_key(self) -> &'static str {
+        match self {
+            Self::EntityTypes => "entityTypes",
+            Self::EntityNames => "names",
+            Self::ServiceNames => "serviceNames",
+            Self::Environments => "environments",
+            Self::Tags => "tags",
+        }
+    }
+
+    fn column(self) -> &'static str {
+        match self {
+            Self::EntityTypes => "entityType",
+            Self::EntityNames => "entityName",
+            Self::ServiceNames => "serviceName",
+            Self::Environments => "environment",
+            Self::Tags => "tags",
+        }
+    }
+
+    fn accepts_entity_type(self) -> bool {
+        matches!(self, Self::EntityNames | Self::Tags)
+    }
+}
+
+fn dimension_sql(dimension: Dimension, scope: &ObservabilityScope, by_type: bool) -> String {
+    let column = dimension.column();
+    let (span_value, event_value, span_tags, event_tags) = match dimension {
+        Dimension::Tags => (
+            "tag".to_owned(),
+            "tag".to_owned(),
+            tag_join("tags"),
+            tag_join("payload->'tags'"),
+        ),
+        _ => (
+            format!("\"{column}\""),
+            format!("payload->>'{column}'"),
+            String::new(),
+            String::new(),
+        ),
+    };
+    let (span_type, event_type) = if by_type {
+        (" AND \"entityType\"=$1", " AND payload->>'entityType'=$1")
+    } else {
+        ("", "")
+    };
+    format!(
+        "SELECT v FROM (SELECT DISTINCT {span_value} AS v FROM scarlett_ai_spans{span_tags} WHERE {span_owner} AND COALESCE(\"endedAt\",\"startedAt\") >= (now() AT TIME ZONE 'UTC') - INTERVAL '{LOOKBACK_SECONDS} seconds' AND {span_value} IS NOT NULL AND {span_value} <> ''{span_type} UNION SELECT DISTINCT {event_value} FROM scarlett_observability_events{event_tags} WHERE {event_owner} AND kind IN ({kinds}) AND timestamp >= now() - INTERVAL '{LOOKBACK_SECONDS} seconds' AND {event_value} IS NOT NULL AND {event_value} <> ''{event_type}) found ORDER BY v COLLATE \"C\" LIMIT {DIMENSION_LIMIT}",
+        span_owner = scope.span_predicate(""),
+        event_owner = scope.event_predicate(""),
+        kinds = DISCOVERY_EVENT_KINDS,
+    )
+}
+
+fn tag_join(column: &str) -> String {
+    format!(
+        " CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof({column})='array' THEN {column} ELSE '[]'::jsonb END) tag"
+    )
+}
+
 pub(super) async fn read(
     client: &PgPool,
+    scope: &ObservabilityScope,
     path: &str,
     query: &str,
 ) -> Result<(StatusCode, Value), String> {
-    let (sql, args): (&str, Vec<String>) = match path {
-        "/api/observability/discovery/entity-types" => (
-            "SELECT DISTINCT \"entityType\" FROM scarlett_ai_spans WHERE COALESCE(\"entityType\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
-            vec![],
-        ),
-        "/api/observability/discovery/entity-names" => (
-            "SELECT DISTINCT \"entityName\" FROM scarlett_ai_spans WHERE COALESCE(\"entityName\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
-            vec![param(query, "entityType").unwrap_or_default()],
-        ),
-        "/api/observability/discovery/service-names" => (
-            "SELECT DISTINCT \"serviceName\" FROM scarlett_ai_spans WHERE COALESCE(\"serviceName\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
-            vec![],
-        ),
-        "/api/observability/discovery/environments" => (
-            "SELECT DISTINCT environment FROM scarlett_ai_spans WHERE COALESCE(environment,'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
-            vec![],
-        ),
-        "/api/observability/discovery/tags" => (
-            "SELECT DISTINCT tag FROM scarlett_ai_spans CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(tags)='array' THEN tags ELSE '[]'::jsonb END) tag WHERE (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
-            vec![param(query, "entityType").unwrap_or_default()],
-        ),
-        _ => return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"}))),
+    let Some(dimension) = Dimension::from_path(path) else {
+        return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"})));
     };
-    let values: Vec<String> = match args.len() {
-        0 => sqlx::query_scalar(sql).fetch_all(client).await,
-        1 => {
-            sqlx::query_scalar(sql)
-                .bind(&args[0])
-                .fetch_all(client)
-                .await
-        }
-        _ => {
-            sqlx::query_scalar(sql)
-                .bind(&args[0])
-                .bind(&args[1])
-                .fetch_all(client)
-                .await
-        }
+    let entity_type = dimension
+        .accepts_entity_type()
+        .then(|| param(query, "entityType"))
+        .flatten()
+        .filter(|value| !value.is_empty());
+    let sql = dimension_sql(dimension, scope, entity_type.is_some());
+    let mut statement = sqlx::query_scalar::<_, String>(&sql);
+    if let Some(entity_type) = &entity_type {
+        statement = statement.bind(entity_type);
     }
-    .map_err(|e| e.to_string())?;
-    let key = match path {
-        "/api/observability/discovery/entity-names" => "names",
-        "/api/observability/discovery/entity-types" => "entityTypes",
-        "/api/observability/discovery/service-names" => "serviceNames",
-        "/api/observability/discovery/environments" => "environments",
-        _ => "tags",
-    };
-    Ok((StatusCode::OK, json!({key: values})))
+    let mut transaction = client.begin().await.map_err(|error| error.to_string())?;
+    sqlx::query(SET_LOCAL_STATEMENT_TIMEOUT)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+    let values = statement
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+    transaction
+        .rollback()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((StatusCode::OK, json!({dimension.response_key(): values})))
+}
+
+#[cfg(test)]
+pub(super) fn dimension_sql_for_test(path: &str, scope: &ObservabilityScope) -> Option<String> {
+    Some(dimension_sql(Dimension::from_path(path)?, scope, false))
 }
 
 #[cfg(test)]

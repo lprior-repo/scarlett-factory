@@ -7,7 +7,6 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
     for (method, path) in [
         (Method::DELETE, "/api/memory/network/threads/example"),
         (Method::DELETE, "/api/workspaces/example/fs/delete"),
-        (Method::GET, "/api/agents/example/speakers"),
         (Method::GET, "/api/memory/network/status"),
         (Method::GET, "/api/memory/network/threads"),
         (Method::GET, "/api/memory/network/threads/example"),
@@ -26,15 +25,6 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/__restart-active-workflow-runs"),
         (
             Method::POST,
-            "/api/agent-builder/example/observe-stream-legacy",
-        ),
-        (Method::POST, "/api/agent-builder/example/resume-async"),
-        (Method::POST, "/api/agent-builder/example/resume-no-wait"),
-        (Method::POST, "/api/agent-builder/example/resume-stream"),
-        (Method::POST, "/api/agent-builder/example/start-async"),
-        (Method::POST, "/api/agent-builder/example/stream-legacy"),
-        (
-            Method::POST,
             "/api/agents/example/approve-network-tool-call",
         ),
         (
@@ -43,22 +33,14 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         ),
         (Method::POST, "/api/agents/example/generate-legacy"),
         (Method::POST, "/api/agents/example/generate/vnext"),
-        (Method::POST, "/api/agents/example/listen"),
-        (Method::POST, "/api/agents/example/queue-message"),
-        (Method::POST, "/api/agents/example/queue-signal"),
         (Method::POST, "/api/agents/example/resume-stream"),
         (Method::POST, "/api/agents/example/resume-stream-until-idle"),
-        (Method::POST, "/api/agents/example/runs/example/abort"),
-        (Method::POST, "/api/agents/example/send-message"),
         (Method::POST, "/api/agents/example/send-tool-approval"),
-        (Method::POST, "/api/agents/example/speak"),
         (Method::POST, "/api/agents/example/stream-legacy"),
         (Method::POST, "/api/agents/example/stream-until-idle"),
         (Method::POST, "/api/agents/example/stream/vnext"),
         (Method::POST, "/api/agents/example/stream/vnext/ui"),
         (Method::POST, "/api/agents/example/streamVNext"),
-        (Method::POST, "/api/agents/example/threads/abort"),
-        (Method::POST, "/api/agents/example/threads/signals/cancel"),
         (Method::POST, "/api/agents/example/threads/subscribe"),
         (Method::POST, "/api/memory/network/messages/delete"),
         (Method::POST, "/api/memory/network/save-messages"),
@@ -88,6 +70,21 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
     ] {
         let (status, _, _) = raw(&router, method.clone(), path, None).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn deprecated_voice_aliases_answer_not_implemented() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    for (method, path) in [
+        (Method::GET, "/api/agents/example/speakers"),
+        (Method::POST, "/api/agents/example/listen"),
+        (Method::POST, "/api/agents/example/speak"),
+    ] {
+        let (status, _, _) = raw(&router, method.clone(), path, None).await?;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{method} {path}");
     }
     Ok(())
 }

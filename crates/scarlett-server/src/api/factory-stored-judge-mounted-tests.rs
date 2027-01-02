@@ -12,6 +12,7 @@ use tokio::task::JoinHandle;
 
 use super::{fixture, score_body, send};
 use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
+use crate::units::factory_scarlett_api_stored_resources::test_support::PROJECT;
 use crate::units::factory_stored_judge_runtime::StoredJudgeConfig;
 
 const GENERATE: &str = "/api/agents/workflow-builder/generate";
@@ -179,11 +180,14 @@ async fn publish_judge(router: &Router, pool: &PgPool) -> Result<String, Box<dyn
     .bind(JUDGE)
     .fetch_one(pool)
     .await?;
-    assert_eq!(scope, ("local".to_owned(), None));
+    assert_eq!(scope, ("local".to_owned(), Some(PROJECT.to_owned())));
+    let latest = draft["resolvedVersionId"]
+        .as_str()
+        .ok_or("missing resolved version ID")?;
     let (status, published) = send(
         router,
         Method::POST,
-        "/api/stored/scorers/judge-live/versions/@latest/activate",
+        &format!("/api/stored/scorers/judge-live/versions/{latest}/activate"),
         Some(json!({})),
     )
     .await?;
@@ -197,11 +201,11 @@ async fn publish_judge(router: &Router, pool: &PgPool) -> Result<String, Box<dyn
 
 async fn seed(pool: &PgPool, active_version: &str) -> Result<(), sqlx::Error> {
     sqlx::query(r#"INSERT INTO scarlett_scorer_definitions (id, status, "activeVersionId", "authorId", "organizationId", "projectId", "createdAt", "updatedAt") VALUES
-        ('judge-mismatched-version', 'published', $1, 'local', 'local', NULL, now(), now()),
-        ('judge-draft', 'draft', 'ver-draft', 'local', 'local', NULL, now(), now()),
-        ('judge-foreign', 'published', 'ver-foreign', 'local', 'other-org', NULL, now(), now()),
+        ('judge-mismatched-version', 'published', $1, 'local', 'local', $2, now(), now()),
+        ('judge-draft', 'draft', 'ver-draft', 'local', 'local', $2, now(), now()),
+        ('judge-foreign', 'published', 'ver-foreign', 'local', 'other-org', $2, now(), now()),
         ('judge-project', 'published', 'ver-project', 'local', 'local', 'other-project', now(), now())"#)
-        .bind(active_version).execute(pool).await?;
+        .bind(active_version).bind(PROJECT).execute(pool).await?;
     sqlx::query(r#"INSERT INTO scarlett_scorer_definition_versions (id, "scorerDefinitionId", "versionNumber", name, type, model, instructions, "createdAt") VALUES
         ('ver-unpublished-edit', 'judge-live', 2, $1, 'llm-judge', $2, 'Do not use this edit.', now()),
         ('ver-draft', 'judge-draft', 1, 'Draft judge', 'llm-judge', $2, $3, now()),
@@ -211,7 +215,8 @@ async fn seed(pool: &PgPool, active_version: &str) -> Result<(), sqlx::Error> {
         .execute(pool).await?;
     sqlx::query(r#"INSERT INTO scarlett_scorer_definitions
         (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
-        VALUES ('judge-retired','published','ver-retired','local','local',NULL,now(),now())"#)
+        VALUES ('judge-retired','published','ver-retired','local','local',$1,now(),now())"#)
+        .bind(PROJECT)
         .execute(pool).await?;
     sqlx::query(
         r#"INSERT INTO scarlett_scorer_definition_versions

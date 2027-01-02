@@ -2,7 +2,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header},
 };
-use scarlett_runtime::health::probe_router;
+use scarlett_runtime::health::{install_probe_router, probe_router};
 use tower::ServiceExt;
 
 #[tokio::test]
@@ -12,7 +12,7 @@ async fn probe_router_serves_only_the_health_probe() -> Result<(), Box<dyn std::
             Method::GET,
             "/health",
             StatusCode::OK,
-            r#"{"success":true}"#,
+            r#"{"success":true,"status":"ok","mode":"normal"}"#,
         ),
         (Method::HEAD, "/health", StatusCode::OK, ""),
         (
@@ -50,5 +50,20 @@ async fn probe_router_serves_only_the_health_probe() -> Result<(), Box<dyn std::
             body.as_bytes()
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn install_probe_reports_install_mode() -> Result<(), Box<dyn std::error::Error>> {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/health")
+        .body(Body::empty())?;
+    let response = install_probe_router().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 64).await?.as_ref(),
+        br#"{"success":true,"status":"ok","mode":"install"}"#
+    );
     Ok(())
 }
