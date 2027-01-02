@@ -141,6 +141,7 @@ async fn dev_token_is_stateless_for_repeated_requests_and_any_user_agent() -> Te
     let fixture = fixture!();
     let credentials = ScarlettCredentials {
         dev_token: Some(TOKEN.to_owned()),
+        pool: fixture.pool.clone(),
     };
     for user_agent in ["fabro-cli/one", "fabro-cli/two", "browser", ""] {
         for _ in 0..2 {

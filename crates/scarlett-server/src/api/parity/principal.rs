@@ -166,23 +166,7 @@ impl ApiPrincipal {
         let PrincipalKind::Worker { run_id, .. } = self.kind else {
             return Ok(());
         };
-        if path_ends_with(path, &["approve", "deny", "pause", "unpause", "timeline"]) {
-            return Err(ApiError::forbidden());
-        }
-        if let Some(valid) = sandbox_inventory_path(path) {
-            return if valid && method == Method::GET && self.sandbox_inventory {
-                Ok(())
-            } else {
-                Err(ApiError::forbidden())
-            };
-        }
-        if run_sandbox_operation(path) {
-            return Err(ApiError::forbidden());
-        }
-        if self.run_tools && run_management_path(method, path) {
-            return Ok(());
-        }
-        if run_id_in_path(path) == Some(run_id) {
+        if worker_operation_allowed(self.run_tools, self.sandbox_inventory, method, path, run_id) {
             return Ok(());
         }
         Err(ApiError::forbidden())
@@ -194,7 +178,8 @@ impl ApiPrincipal {
         )
         .fetch_all(pool)
         .await
-        .map_err(|_| {
+        .map_err(|error| {
+            tracing::error!(%error, "local project lookup failed");
             ApiError::new(
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 "Project lookup failed",
@@ -562,117 +547,70 @@ pub fn generate_token() -> Result<String, ApiError> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn run_management_path(method: &Method, path: &str) -> bool {
-    let Some(rest) = path.strip_prefix("/api/v1/runs") else {
+fn worker_operation_allowed(
+    run_tools: bool,
+    sandbox_inventory: bool,
+    method: &Method,
+    path: &str,
+    run_id: Uuid,
+) -> bool {
+    let Some(segments) = worker_path_segments(path) else {
         return false;
     };
-    match rest {
-        "" => method == Method::GET,
-        "/resolve" => method == Method::GET,
-        "/archive" | "/unarchive" | "/delete" => method == Method::POST,
-        _ => {
-            let mut segments = rest.split('/');
-            if segments.next() != Some("") {
-                return false;
-            }
-            let Some(id) = segments.next().filter(|id| !id.is_empty()) else {
-                return false;
-            };
-            if parse_run_id(id).is_none() {
-                return false;
-            }
-            match (segments.next(), segments.next(), segments.next()) {
-                (None, None, None) => method == Method::GET,
-                (Some("parent"), None, None) => {
-                    matches!(method, Method::PUT | Method::DELETE)
-                }
-                (Some("archive" | "unarchive"), None, None) => method == Method::POST,
-                _ => false,
-            }
+    let segments = segments.iter().map(String::as_str).collect::<Vec<_>>();
+    if sandbox_inventory && method == Method::GET {
+        match segments.as_slice() {
+            ["api", "v1", "sandboxes"] | ["api", "v1", "sandboxes", _] => return true,
+            _ => {}
         }
     }
-}
-
-fn run_sandbox_operation(path: &str) -> bool {
-    if !path.starts_with("/api/v1/runs/") {
-        return false;
+    if run_tools && method == Method::POST {
+        match segments.as_slice() {
+            ["api", "v1", "runs"] => return true,
+            ["api", "v1", "runs", id, "start"] => {
+                return parse_run_id(id).is_some();
+            }
+            _ => {}
+        }
     }
-    let segments = path
-        .split('/')
-        .map(|segment| crate::factory_spa::percent_decode(segment))
-        .collect::<Option<Vec<_>>>();
-    let Some(segments) = segments else {
-        return path.starts_with("/api/v1/runs/");
+    let (id, rest) = match segments.as_slice() {
+        ["api", "logs", id] if method == Method::GET => (*id, &[][..]),
+        ["api", "v1", "runs", id, rest @ ..] => (*id, rest),
+        _ => return false,
     };
-    let segments = segments
-        .iter()
-        .map(std::borrow::Cow::as_ref)
-        .collect::<Vec<_>>();
-    if segments.len() < 5 || segments[..4] != ["", "api", "v1", "runs"] {
+    if parse_run_id(id) != Some(run_id) {
         return false;
     }
-    let operation = segments.get(5..).map(<[_]>::as_ref);
-    let sandbox = matches!(
-        operation,
-        Some(["preview"] | ["ssh"] | ["sandbox"])
-            | Some(["sandbox", "services" | "files" | "file" | "vnc"])
-    );
-    sandbox
+    let read = method == Method::GET;
+    let write = method == Method::POST;
+    match rest {
+        [] => read,
+        ["petri", "open" | "release" | "blobs"] => write,
+        ["petri", "platform-records"] | ["petri", "logs", _, "records"] => read || write,
+        ["petri", "blobs", _] => read,
+        ["blobs"] => write,
+        ["blobs", _] => read,
+        ["artifacts", "content", _] => method == Method::PUT,
+        ["artifacts"] | ["artifacts", "download"] => read,
+        ["stages", _, "artifacts"] | ["stages", _, "artifacts", "download"] => read,
+        _ => false,
+    }
 }
 
-fn sandbox_inventory_path(path: &str) -> Option<bool> {
-    let mut segments = path.split('/');
-    if segments.next() != Some("")
-        || segments.next() != Some("api")
-        || segments.next() != Some("v1")
-        || segments.next() != Some("sandboxes")
-    {
+fn worker_path_segments(path: &str) -> Option<Vec<String>> {
+    if path.len() < 2 || !path.starts_with('/') || path.ends_with('/') {
         return None;
     }
-    Some(match (segments.next(), segments.next()) {
-        (None, None) => true,
-        (Some(id), None) => {
-            !id.is_empty()
-                && crate::factory_spa::percent_decode(id)
-                    .is_some_and(|id| !id.is_empty() && !id.contains('/'))
-        }
-        _ => false,
-    })
-}
-
-fn path_ends_with(path: &str, suffixes: &[&str]) -> bool {
-    let Some(last) = path.split('/').next_back() else {
-        return false;
-    };
-    let last = crate::factory_spa::percent_decode(last).unwrap_or(std::borrow::Cow::Borrowed(last));
-    suffixes.contains(&last.as_ref())
-}
-
-fn run_id_in_path(path: &str) -> Option<Uuid> {
-    let mut segments = path.split('/').peekable();
-    let mut found = None;
-    while let Some(segment) = segments.next() {
-        let segment = crate::factory_spa::percent_decode(segment)
-            .unwrap_or(std::borrow::Cow::Borrowed(segment));
-        let run_id = if matches!(segment.as_ref(), "runs" | "run") {
-            let value = segments.next()?;
-            let value = crate::factory_spa::percent_decode(value)
-                .unwrap_or(std::borrow::Cow::Borrowed(value));
-            parse_run_id(&value)
-        } else if segment == "logs" && found.is_none() && path.starts_with("/api/logs/") {
-            let value = segments.next()?;
-            let value = crate::factory_spa::percent_decode(value)
-                .unwrap_or(std::borrow::Cow::Borrowed(value));
-            parse_run_id(&value)
-        } else {
-            continue;
-        }?;
-        if found.is_some_and(|existing| existing != run_id) {
-            return None;
-        }
-        found = Some(run_id);
-    }
-    found
+    path[1..]
+        .split('/')
+        .map(|segment| {
+            let decoded = crate::factory_spa::percent_decode(segment)?;
+            if decoded.is_empty() || decoded.contains('/') {
+                return None;
+            }
+            Some(decoded.into_owned())
+        })
+        .collect()
 }
 
 fn parse_run_id(value: &str) -> Option<Uuid> {
