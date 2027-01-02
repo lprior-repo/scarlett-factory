@@ -25,12 +25,6 @@ impl HttpApi {
         )
     }
 
-    /// Contract FB15 roots. Project scoping and query limits are server duties;
-    /// this client must not send invented security fields the API ignores.
-    fn insights(&self, path: &str) -> String {
-        format!("{}/api/v1/insights{path}", self.root)
-    }
-
     pub fn metrics_port(self) -> MetricsPort {
         MetricsPort::new(Arc::new(self))
     }
@@ -48,11 +42,7 @@ impl InsightsApi for HttpApi {
         offset: u32,
     ) -> PortFuture<'a, Result<SavedQueryPage, ApiError>> {
         Box::pin(async move {
-            let url = format!(
-                "{}?projectId={}&limit={limit}&offset={offset}",
-                self.insights("/queries"),
-                urlencode(project_id)
-            );
+            let url = insights_url(&self.root, "/queries", project_id, Some((limit, offset)));
             send(scoped(Request::get(&url), project_id), None).await
         })
     }
@@ -63,11 +53,8 @@ impl InsightsApi for HttpApi {
         id: &'a str,
     ) -> PortFuture<'a, Result<SavedQuery, ApiError>> {
         Box::pin(async move {
-            let url = format!(
-                "{}?projectId={}",
-                self.insights(&format!("/queries/{}", urlencode(id))),
-                urlencode(project_id)
-            );
+            let path = format!("/queries/{}", urlencode(id));
+            let url = insights_url(&self.root, &path, project_id, None);
             send(scoped(Request::get(&url), project_id), None).await
         })
     }
@@ -86,11 +73,7 @@ impl InsightsApi for HttpApi {
                 Some(id) => format!("/queries/{}", urlencode(id)),
                 None => "/queries".to_owned(),
             };
-            let url = format!(
-                "{}?projectId={}",
-                self.insights(&path),
-                urlencode(project_id)
-            );
+            let url = insights_url(&self.root, &path, project_id, None);
             let builder = match id.as_deref() {
                 Some(_) => Request::put(&url),
                 None => Request::post(&url),
@@ -105,11 +88,8 @@ impl InsightsApi for HttpApi {
         id: &'a str,
     ) -> PortFuture<'a, Result<(), ApiError>> {
         Box::pin(async move {
-            let url = format!(
-                "{}?projectId={}",
-                self.insights(&format!("/queries/{}", urlencode(id))),
-                urlencode(project_id)
-            );
+            let path = format!("/queries/{}", urlencode(id));
+            let url = insights_url(&self.root, &path, project_id, None);
             send_unit(scoped(Request::delete(&url), project_id)).await
         })
     }
@@ -120,7 +100,7 @@ impl InsightsApi for HttpApi {
         sql: &'a str,
     ) -> PortFuture<'a, Result<QueryResult, ApiError>> {
         Box::pin(async move {
-            let url = self.insights("/execute");
+            let url = insights_url(&self.root, "/execute", project_id, None);
             let body = serde_json::json!({ "sql": sql });
             send(scoped(Request::post(&url), project_id), Some(body)).await
         })
@@ -133,14 +113,22 @@ impl InsightsApi for HttpApi {
         offset: u32,
     ) -> PortFuture<'a, Result<HistoryPage, ApiError>> {
         Box::pin(async move {
-            let url = format!(
-                "{}?projectId={}&limit={limit}&offset={offset}",
-                self.insights("/history"),
-                urlencode(project_id)
-            );
+            let url = insights_url(&self.root, "/history", project_id, Some((limit, offset)));
             send(scoped(Request::get(&url), project_id), None).await
         })
     }
+}
+
+pub fn insights_url(root: &str, path: &str, project_id: &str, page: Option<(u32, u32)>) -> String {
+    let mut url = format!(
+        "{}/api/v1/insights{path}?projectId={}",
+        root.trim_end_matches('/'),
+        urlencode(project_id)
+    );
+    if let Some((limit, offset)) = page {
+        url.push_str(&format!("&limit={limit}&offset={offset}"));
+    }
+    url
 }
 
 fn urlencode(value: &str) -> String {

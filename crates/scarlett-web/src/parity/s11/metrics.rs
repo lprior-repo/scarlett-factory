@@ -7,9 +7,9 @@ use super::metrics_state::{
     format_count, latency_p95, rehydrate, storage_value, token_cost, token_total,
 };
 use super::ports::{
-    AggregateRequest, Aggregation, ApiError, BreakdownRequest, BreakdownResponse, MetricsPort,
-    PercentilesRequest, ScorePage, SortDirection, StorageCapabilities, TimeSeriesRequest,
-    TimeSeriesResponse,
+    AggregateRequest, AggregateResponse, Aggregation, ApiError, BreakdownRequest,
+    BreakdownResponse, MetricsPort, PercentilesRequest, PercentilesResponse, ScorePage,
+    SortDirection, StorageCapabilities, TimeSeriesRequest, TimeSeriesResponse,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -130,10 +130,8 @@ pub fn MetricsDashboard(
     let revision_value = revision();
     let anchor_value = anchor();
     let capabilities_api = api.clone();
-    let capabilities_project_id = project_id.clone();
-    let capabilities = use_resource(use_reactive!(|revision_value| {
+    let capabilities = use_resource(use_reactive!(|revision_value, project_id| {
         let api = capabilities_api.clone();
-        let project_id = capabilities_project_id.clone();
         async move {
             let _ = revision_value;
             api.0.capabilities(&project_id).await
@@ -144,11 +142,9 @@ pub fn MetricsDashboard(
     // dependency's value changes. This includes the asynchronously resolved gate.
     let gate = capability_snapshot.clone();
     let data_api = api.clone();
-    let data_project_id = project_id.clone();
     let data = use_resource(use_reactive!(
-        |revision_value, query, gate, anchor_value| {
+        |revision_value, query, gate, anchor_value, project_id| {
             let api = data_api.clone();
-            let project_id = data_project_id.clone();
             let state = MetricsUrlState::parse(&query);
             async move {
                 let _ = revision_value;
@@ -165,7 +161,7 @@ pub fn MetricsDashboard(
     ));
     rsx! {
         section { class: "metrics-dashboard", aria_labelledby: "metrics-heading",
-            nav { aria_label: "Breadcrumb", a { href: format!("/factories/{}", super::encode(&project_id)), "Factory" } span { "Metrics" } }
+            nav { aria_label: "Breadcrumb", a { href: format!("/dioxus/factories/{}", super::encode(&project_id)), "Factory" } span { "Metrics" } }
             h1 { id: "metrics-heading", tabindex: -1, "Metrics" }
             form {
                 aria_label: "Metrics filters",
@@ -244,7 +240,7 @@ fn set_filter(url: &mut Signal<MetricsUrlState>, key: &str, value: String) {
     }
 }
 
-async fn load_dashboard(
+pub async fn load_dashboard(
     api: &MetricsPort,
     project_id: &str,
     state: &MetricsUrlState,
@@ -296,44 +292,64 @@ async fn load_dashboard(
         api.0.breakdown(project_id, breakdown),
         api.0.scores(project_id),
     );
+    Ok(reduce_dashboard(DashboardResponses {
+        runs,
+        tokens,
+        agent,
+        workflow,
+        breakdown,
+        scores,
+    }))
+}
+
+pub struct DashboardResponses {
+    pub runs: Result<AggregateResponse, ApiError>,
+    pub tokens: Result<TimeSeriesResponse, ApiError>,
+    pub agent: Result<PercentilesResponse, ApiError>,
+    pub workflow: Result<PercentilesResponse, ApiError>,
+    pub breakdown: Result<BreakdownResponse, ApiError>,
+    pub scores: Result<ScorePage, ApiError>,
+}
+
+pub fn reduce_dashboard(responses: DashboardResponses) -> DashboardSnapshot {
     let mut snapshot = DashboardSnapshot::default();
-    match runs {
+    match responses.runs {
         Ok(response) => snapshot.runs = Some(response.value.unwrap_or(0.0)),
         Err(error) => {
             snapshot.errors.insert("Agent runs", error);
         }
     }
-    match tokens {
+    match responses.tokens {
         Ok(response) => snapshot.tokens = Some(response),
         Err(error) => {
             snapshot.errors.insert("Token usage", error);
         }
     }
-    match agent {
+    match responses.agent {
         Ok(response) => snapshot.agent_latency = latency_p95(&response),
         Err(error) => {
             snapshot.errors.insert("Agent latency p95", error);
         }
     }
-    match workflow {
+    match responses.workflow {
         Ok(response) => snapshot.workflow_latency = latency_p95(&response),
         Err(error) => {
             snapshot.errors.insert("Workflow latency p95", error);
         }
     }
-    match breakdown {
+    match responses.breakdown {
         Ok(response) => snapshot.breakdown = Some(response),
         Err(error) => {
             snapshot.errors.insert("Breakdown", error);
         }
     }
-    match scores {
+    match responses.scores {
         Ok(response) => snapshot.scores = Some(response),
         Err(error) => {
             snapshot.errors.insert("Scores", error);
         }
     }
-    Ok(snapshot)
+    snapshot
 }
 
 #[component]

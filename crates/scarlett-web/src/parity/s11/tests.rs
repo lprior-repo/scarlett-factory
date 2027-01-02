@@ -8,7 +8,10 @@ use serde_json::json;
 use super::chart::ChartGeometry;
 use super::editor::{EditorDraft, EditorModel, EditorRetry, ResultView, numeric_column};
 use super::keyboard::{insert_tab, utf16_offset};
-use super::metrics_state::{MetricsUrlState, Period, parse_datetime, rehydrate, storage_value};
+use super::metrics::DashboardResponses;
+use super::metrics_state::{
+    MetricsUrlState, Period, latency_p95, parse_datetime, rehydrate, storage_value,
+};
 use super::ports::*;
 use super::templates::{InsightsPlaceholder, NewInsight};
 
@@ -175,6 +178,12 @@ fn editor_delete_retry_waits_for_confirmation_and_preserves_failure() {
     assert_eq!(model.begin_retry(), Ok(EditorRetry::Delete(request)));
     assert!(model.error.is_some());
     assert!(!model.deleting);
+    model.finish_delete(Err(ApiError::transport("connection lost again")));
+    model.query_id = Some("query-b".to_owned());
+    assert_eq!(
+        model.begin_retry().unwrap_err(),
+        "The query selection changed. Reopen the query before deleting it."
+    );
 }
 
 #[test]
@@ -390,7 +399,7 @@ fn editor_vdom_renders_accessible_controls() {
     assert!(elements.iter().any(|element| {
         element
             .get("href")
-            .is_some_and(|href| href == "/factories/project-a/insights/new")
+            .is_some_and(|href| href == "/dioxus/factories/project-a/insights/new")
     }));
 }
 
@@ -419,7 +428,7 @@ fn new_query_vdom_links_every_template_to_real_editor() {
         elements
             .iter()
             .any(|element| element.get("href").is_some_and(|href| href
-                .starts_with("/factories/project%2Fa/insights?name=Daily%20failure%20rate&sql=")))
+                .starts_with("/dioxus/factories/project%2Fa/insights?name=Daily%20failure%20rate&sql=")))
     );
 }
 
@@ -439,7 +448,7 @@ fn placeholder_vdom_links_to_local_insights() {
     assert!(elements.iter().any(|element| {
         element
             .get("href")
-            .is_some_and(|href| href == "/factories/project-a/insights")
+            .is_some_and(|href| href == "/dioxus/factories/project-a/insights")
     }));
 }
 
@@ -464,6 +473,155 @@ fn dashboard_empty_state_includes_latency_scores_and_errors() {
         }],
     });
     assert!(!snapshot.is_empty());
+}
+
+#[test]
+fn insights_urls_use_fabro_paths_scoping_and_pagination() {
+    assert_eq!(
+        super::http::insights_url("", "/queries", "project/a", Some((25, 50))),
+        "/api/v1/insights/queries?projectId=project%2Fa&limit=25&offset=50"
+    );
+    assert_eq!(
+        super::http::insights_url("https://example.test/", "/history", "project-a", None),
+        "https://example.test/api/v1/insights/history?projectId=project-a"
+    );
+}
+
+#[test]
+fn editor_reset_invalidates_pending_work_and_clears_project_state() {
+    let mut model = EditorModel::for_project("project-a", EditorDraft::default());
+    model.query_id = Some("query-a".to_owned());
+    model.result = Some(QueryResult {
+        columns: vec!["value".to_owned()],
+        rows: vec![vec![json!(1)]],
+        ..QueryResult::default()
+    });
+    let stale_generation = model.generation;
+    model.begin_run().unwrap();
+    model.reset("project-b", EditorDraft::default());
+    assert_eq!(model.project_id, "project-b");
+    assert_ne!(model.generation, stale_generation);
+    assert_eq!(model.query_id, None);
+    assert_eq!(model.result, None);
+    assert!(!model.running);
+    assert_eq!(model.error, None);
+}
+
+#[test]
+fn selecting_a_saved_query_makes_the_loaded_draft_clean() {
+    let mut model = EditorModel::for_project("project-a", EditorDraft::default());
+    let generation = model.generation;
+    model.select_query(SavedQuery {
+        id: "query-a".to_owned(),
+        name: "Saved name".to_owned(),
+        sql: "SELECT 1".to_owned(),
+        created_at: None,
+        updated_at: None,
+    });
+    assert_ne!(model.generation, generation);
+    assert_eq!(model.query_id.as_deref(), Some("query-a"));
+    assert_eq!(model.saved, Some(model.draft.clone()));
+    assert_eq!(model.begin_save(), Err("No changes to save".to_owned()));
+}
+
+#[test]
+fn a_failed_create_cannot_retry_with_the_edited_draft() {
+    let mut model = EditorModel::new(EditorDraft::default());
+    let original = model.begin_save().unwrap();
+    model.finish_save(Err(ApiError::transport("connection lost")));
+    model.draft.sql = "SELECT 2".to_owned();
+    assert_eq!(model.begin_retry(), Ok(EditorRetry::Save(original)));
+    model.finish_save(Err(ApiError::permanent("still unavailable")));
+    assert_eq!(model.retry(), None);
+}
+
+#[test]
+fn chart_preserves_null_rows_and_handles_a_constant_column() {
+    let result = QueryResult {
+        columns: vec!["name".to_owned(), "value".to_owned()],
+        rows: vec![
+            vec![json!("first"), json!(null)],
+            vec![json!("second"), json!(5)],
+            vec![json!("third"), json!(5)],
+        ],
+        ..QueryResult::default()
+    };
+    let geometry = ChartGeometry::new(&result, 1);
+    assert_eq!(geometry.minimum, 0.0);
+    assert_eq!(geometry.maximum, 5.0);
+    assert!(geometry.ticks().iter().all(|tick| tick.value.is_finite()));
+    assert_eq!(geometry.zero_y, 200.0);
+    assert_eq!(geometry.bar(5.0), (20.0, 180.0));
+    assert_eq!(geometry.bar(f64::NAN), (200.0, 0.0));
+    let empty = QueryResult {
+        columns: vec!["name".to_owned(), "value".to_owned()],
+        rows: vec![vec![json!("none"), json!(null)]],
+        ..QueryResult::default()
+    };
+    let geometry = ChartGeometry::new(&empty, 1);
+    assert_eq!(geometry.bar(0.0).1, 0.0);
+    assert_eq!(geometry.bar(f64::INFINITY).1, 0.0);
+}
+
+fn successful_dashboard() -> DashboardResponses {
+    DashboardResponses {
+        runs: Ok(AggregateResponse {
+            value: Some(3.0),
+            ..AggregateResponse::default()
+        }),
+        tokens: Ok(TimeSeriesResponse::default()),
+        agent: Ok(PercentilesResponse::default()),
+        workflow: Ok(PercentilesResponse::default()),
+        breakdown: Ok(BreakdownResponse::default()),
+        scores: Ok(ScorePage::default()),
+    }
+}
+
+#[test]
+fn dashboard_reduction_keeps_successful_cards_when_one_request_fails() {
+    let mut responses = successful_dashboard();
+    responses.tokens = Err(ApiError::http(503, "tokens unavailable"));
+    responses.scores = Err(ApiError::transport("scores unavailable"));
+    let snapshot = super::metrics::reduce_dashboard(responses);
+    assert_eq!(snapshot.runs, Some(3.0));
+    assert_eq!(snapshot.errors.len(), 2);
+    assert_eq!(
+        snapshot.errors["Token usage"].message,
+        "tokens unavailable"
+    );
+    assert!(snapshot.has_data());
+    assert!(!snapshot.is_empty());
+}
+
+#[test]
+fn dashboard_reduction_reports_latency_as_data() {
+    let mut responses = successful_dashboard();
+    responses.runs = Ok(AggregateResponse::default());
+    responses.agent = Ok(PercentilesResponse {
+        series: vec![PercentileSeries {
+            percentile: 0.95,
+            points: vec![PercentilePoint {
+                timestamp: "2027-01-01T00:00:00Z".to_owned(),
+                value: Some(42.0),
+            }],
+        }],
+    });
+    let snapshot = super::metrics::reduce_dashboard(responses);
+    assert_eq!(snapshot.agent_latency, Some(42.0));
+    assert_eq!(latency_p95(&PercentilesResponse::default()), None);
+    assert!(!snapshot.is_empty());
+}
+
+#[test]
+fn metrics_capability_reduction_distinguishes_unsupported_from_failed() {
+    assert!(matches!(
+        super::metrics::reduce_capabilities(Err(ApiError::http(503, "offline"))),
+        Err(super::metrics::MetricsLoadState::Failed(_))
+    ));
+    assert!(matches!(
+        super::metrics::reduce_capabilities(Ok(StorageCapabilities::default())),
+        Err(super::metrics::MetricsLoadState::Unsupported)
+    ));
 }
 
 fn observe_dom(dom: &VirtualDom) -> (Vec<String>, Vec<HashMap<String, String>>) {

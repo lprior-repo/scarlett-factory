@@ -279,26 +279,20 @@ impl EditorModel {
     }
 
     pub fn begin_retry(&mut self) -> Result<EditorRetry, String> {
+        if self.running || self.saving || self.deleting {
+            return Err("Another query operation is already in progress".to_owned());
+        }
         let retry = self
             .retry()
             .ok_or_else(|| "There is no retryable operation".to_owned())?;
         match &retry {
             EditorRetry::Run(sql) => {
-                if self.running || self.saving || self.deleting {
-                    return Err("Another query operation is already in progress".to_owned());
-                }
                 if sql.trim().is_empty() {
                     return Err("SQL is required".to_owned());
                 }
                 self.running = true;
-                self.error = None;
-                self.outcome_unknown = false;
-                self.failed_operation = None;
             }
             EditorRetry::Save(request) => {
-                if self.running || self.saving || self.deleting {
-                    return Err("Another query operation is already in progress".to_owned());
-                }
                 let draft = EditorDraft {
                     name: request.name.clone(),
                     sql: request.sql.clone(),
@@ -307,12 +301,20 @@ impl EditorModel {
                     return Err(message.to_owned());
                 }
                 self.saving = true;
-                self.error = None;
-                self.outcome_unknown = false;
-                self.failed_operation = None;
             }
-            EditorRetry::Delete(_) => return Ok(retry),
+            EditorRetry::Delete(id) => {
+                if self.query_id.as_deref() != Some(id.as_str()) {
+                    return Err(
+                        "The query selection changed. Reopen the query before deleting it."
+                            .to_owned(),
+                    );
+                }
+                return Ok(retry);
+            }
         }
+        self.error = None;
+        self.outcome_unknown = false;
+        self.failed_operation = None;
         Ok(retry)
     }
 
@@ -555,23 +557,14 @@ pub fn InsightsEditor(
                         Ok(request) => {
                             notice.set(None);
                             save_notice.set(None);
-                            let api = save_api.clone();
-                            let project_id = save_project_id.clone();
-                            let generation = model.peek().generation;
-                            spawn(async move {
-                                let result = api.save(&project_id, request).await;
-                                let saved_name = result.as_ref().ok().map(|query| query.name.clone());
-                                let mut state = model.write();
-                                if state.project_id != project_id || state.generation != generation {
-                                    return;
-                                }
-                                state.finish_save(result);
-                                drop(state);
-                                if let Some(name) = saved_name {
-                                    save_notice.set(Some(format!("Saved query “{name}”")));
-                                    sidebar_revision += 1;
-                                }
-                            });
+                            save_request(
+                                &save_api,
+                                &save_project_id,
+                                request,
+                                model,
+                                sidebar_revision,
+                                save_notice,
+                            );
                         }
                     }
                 },
@@ -628,8 +621,9 @@ pub fn InsightsEditor(
                                 let sql = model.peek().draft.sql.clone();
                                 let (start, end) = selection(&event, &sql);
                                 let (updated, position) = insert_tab(&sql, start, end);
+                                let caret_position = utf16_offset(&updated, position);
                                 model.write().draft.sql = updated;
-                                caret.set(Some(utf16_offset(&updated, position)));
+                                caret.set(Some(caret_position));
                             }
                         },
                     }
@@ -654,7 +648,12 @@ pub fn InsightsEditor(
                     p { "{error.message}" }
                     if error.outcome_unknown { p { "The outcome is unknown. Check the saved queries before creating a duplicate." } }
                     if current.retry().is_some() {
-                        button { r#type: "button", onclick: move |_| retry_operation(&retry_api, &retry_project_id, model, sidebar_revision, delete_open), "Retry" }
+                        button {
+                            r#type: "button",
+                            disabled: current.running || current.saving || current.deleting,
+                            onclick: move |_| retry_operation(&retry_api, &retry_project_id, model, sidebar_revision, delete_open, save_notice),
+                            "Retry"
+                        }
                     }
                 }
             }
@@ -873,20 +872,22 @@ fn save_request(
     request: super::ports::SaveQueryRequest,
     mut model: Signal<EditorModel>,
     mut sidebar_revision: Signal<u64>,
+    mut save_notice: Signal<Option<String>>,
 ) {
     let api = api.clone();
     let project_id = project_id.to_owned();
     let generation = model.peek().generation;
     spawn(async move {
         let result = api.save(&project_id, request).await;
-        let succeeded = result.is_ok();
+        let saved_name = result.as_ref().ok().map(|query| query.name.clone());
         let mut state = model.write();
         if state.project_id != project_id || state.generation != generation {
             return;
         }
         state.finish_save(result);
         drop(state);
-        if succeeded {
+        if let Some(name) = saved_name {
+            save_notice.set(Some(format!("Saved query “{name}”")));
             sidebar_revision += 1;
         }
     });
@@ -898,29 +899,26 @@ fn retry_operation(
     model: Signal<EditorModel>,
     sidebar_revision: Signal<u64>,
     mut delete_open: Signal<bool>,
+    save_notice: Signal<Option<String>>,
 ) {
     let request = { model.write().begin_retry() };
     match request {
         Ok(EditorRetry::Run(sql)) => execute_request(api, project_id, sql, model, sidebar_revision),
         Ok(EditorRetry::Save(request)) => {
-            save_request(api, project_id, request, model, sidebar_revision)
+            save_request(api, project_id, request, model, sidebar_revision, save_notice)
         }
-        Ok(EditorRetry::Delete(id)) => {
-            if model.peek().query_id.as_deref() != Some(id.as_str()) {
-                model.write().error = Some(ApiError::permanent(
-                    "The query selection changed. Reopen the query before deleting it.",
-                ));
-                delete_open.set(false);
-            } else {
-                delete_open.set(true);
+        Ok(EditorRetry::Delete(_)) => delete_open.set(true),
+        Err(message) => {
+            let mut state = model.write();
+            if !state.running && !state.saving && !state.deleting {
+                state.error = Some(ApiError::permanent(message));
             }
         }
-        Err(message) => model.write().error = Some(ApiError::permanent(message)),
     }
 }
 
 pub fn insights_path(project_id: &str) -> String {
-    format!("/factories/{}/insights", super::encode(project_id))
+    format!("/dioxus/factories/{}/insights", super::encode(project_id))
 }
 
 pub fn insights_new_path(project_id: &str) -> String {
