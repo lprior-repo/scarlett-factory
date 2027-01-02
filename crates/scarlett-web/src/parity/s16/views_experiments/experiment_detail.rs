@@ -362,7 +362,7 @@ fn ExperimentDetail(context: ScreenContext) -> Element {
                         }
                         if *rerunning.read() {
                             NewExperimentForm {
-                                key: "rerun-{experiment.id}"
+                                key: "rerun-{experiment.id}",
                                 context: context.clone(),
                                 datasets: Vec::new(),
                                 initial: Some(experiment.clone()),

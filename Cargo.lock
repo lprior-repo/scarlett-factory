@@ -3,6 +3,11 @@
 version = 4
 
 [[package]]
+name = "ab_glyph_rasterizer"
+version = "0.1.8"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
 name = "addr2line"
 version = "0.27.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -72,7 +77,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -81,10 +86,10 @@ version = "0.1.0"
 dependencies = [
  "arrayvec",
  "bytes",
- "foldhash 0.2.0",
+ "foldhash 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "hashlink 0.12.3",
  "indexmap",
- "memchr",
+ "memchr 2.8.3",
  "proptest",
  "rand 0.9.5",
  "rand_chacha 0.9.0",
@@ -335,7 +340,7 @@ dependencies = [
  "cmake",
  "dunce",
  "fs_extra",
- "pkg-config",
+ "pkg-config 0.3.34",
 ]
 
 [[package]]
@@ -357,7 +362,7 @@ dependencies = [
  "hyper-util",
  "itoa",
  "matchit",
- "memchr",
+ "memchr 2.8.3",
  "mime",
  "multer",
  "percent-encoding",
@@ -501,6 +506,11 @@ checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
 
 [[package]]
 name = "bitflags"
+version = "2.10.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
@@ -613,7 +623,7 @@ version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
  "regex-automata",
  "serde_core",
 ]
@@ -646,6 +656,16 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "bytemuck"
+version = "1.25.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "byteorder"
+version = "1.5.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "byteorder"
@@ -686,7 +706,7 @@ version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d38f2da7a0a2c4ccf0065be06397cc26a81f4e528be095826eee9d4adbb8c60f"
 dependencies = [
- "byteorder",
+ "byteorder 1.5.1",
  "fnv",
  "uuid",
 ]
@@ -862,7 +882,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
 dependencies = [
  "bytes",
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -874,7 +894,7 @@ dependencies = [
  "brotli",
  "compression-core",
  "flate2",
- "memchr",
+ "memchr 2.8.3",
  "zstd",
  "zstd-safe",
 ]
@@ -990,7 +1010,7 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "baaaa0ecca5b51987b9423ccdc971514dd8b0bb7b4060b983d3664dad3f1f89f"
 dependencies = [
- "unicode-segmentation",
+ "unicode-segmentation 1.14.0",
 ]
 
 [[package]]
@@ -999,7 +1019,7 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9"
 dependencies = [
- "unicode-segmentation",
+ "unicode-segmentation 1.14.0",
 ]
 
 [[package]]
@@ -1120,6 +1140,17 @@ dependencies = [
  "chrono",
  "once_cell",
  "winnow 0.6.26",
+]
+
+[[package]]
+name = "croner"
+version = "3.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4aa42bcd3d846ebf66e15bd528d1087f75d1c6c1c66ebff626178a106353c576"
+dependencies = [
+ "chrono",
+ "derive_builder",
+ "strum 0.27.2",
 ]
 
 [[package]]
@@ -1894,6 +1925,7 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "generational-box",
+ "gloo-timers 0.3.0",
  "js-sys",
  "lazy-js-bundle",
  "rustc-hash 2.1.3",
@@ -1933,6 +1965,11 @@ name = "dotenvy"
 version = "0.15.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
+
+[[package]]
+name = "downcast-rs"
+version = "1.2.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "dtoa"
@@ -2135,6 +2172,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2250,7 +2292,7 @@ version = "3.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
 dependencies = [
- "gloo-timers",
+ "gloo-timers 0.4.1",
  "send_wrapper",
 ]
 
@@ -2266,9 +2308,17 @@ dependencies = [
  "futures-macro",
  "futures-sink",
  "futures-task",
- "memchr",
+ "memchr 2.8.3",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "fxhash"
+version = "0.2.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "byteorder 1.5.0",
 ]
 
 [[package]]
@@ -2416,6 +2466,18 @@ dependencies = [
 
 [[package]]
 name = "gloo-timers"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "gloo-timers"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4460540da666acdb5722b2a62ac47d18f627fcfc0c728d04dc7226b3f6d40a7"
@@ -2544,7 +2606,7 @@ version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
- "foldhash 0.2.0",
+ "foldhash 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -2724,7 +2786,7 @@ dependencies = [
  "httpdate",
  "itoa",
  "pin-project-lite",
- "smallvec",
+ "smallvec 1.16.6",
  "tokio",
  "want",
 ]
@@ -2809,7 +2871,7 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "serde",
- "smallvec",
+ "smallvec 1.16.6",
  "utf16_iter",
  "utf8_iter",
  "zerovec",
@@ -2902,7 +2964,7 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "serde",
- "smallvec",
+ "smallvec 1.16.6",
  "utf16_iter",
  "utf8_iter",
  "write16",
@@ -2982,7 +3044,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de"
 dependencies = [
  "idna_adapter",
- "smallvec",
+ "smallvec 1.16.6",
  "utf8_iter",
 ]
 
@@ -3005,7 +3067,7 @@ dependencies = [
  "crossbeam-deque",
  "globset",
  "log",
- "memchr",
+ "memchr 2.8.3",
  "regex-automata",
  "same-file",
  "walkdir",
@@ -3355,7 +3417,7 @@ version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e99fb7a497b1e3339bc746195567ed8d3e24945ecd636e3619d20b9de9e9149"
 dependencies = [
- "pkg-config",
+ "pkg-config 0.3.34",
  "vcpkg",
 ]
 
@@ -3453,6 +3515,808 @@ dependencies = [
 ]
 
 [[package]]
+name = "makepad-a11y"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-alloc-epoch"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-alloc-guard"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-android-state"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-jni-sys",
+]
+
+[[package]]
+name = "makepad-app-icons"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-apple-sys"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-objc-sys",
+]
+
+[[package]]
+name = "makepad-atspi"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-dbus-wire",
+]
+
+[[package]]
+name = "makepad-base64"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-byteorder-lite"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-civil-time"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-core-util"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-cpu-budget"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-thread-local",
+ "relax-api",
+]
+
+[[package]]
+name = "makepad-dbus-wire"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-derive-wasm-bridge"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-derive-widget"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-derive-widget-impl",
+ "makepad-live-id",
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-derive-widget-impl"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-draw"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "fxhash",
+ "makepad-font-core",
+ "makepad-image-decode",
+ "makepad-live-id",
+ "makepad-math",
+ "makepad-platform",
+ "makepad-svg",
+ "makepad-zune-jpeg",
+ "makepad-zune-png",
+ "rustybuzz",
+ "ttf-parser",
+ "unicode-bidi 0.3.18 (git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3)",
+ "unicode-script",
+ "unicode-segmentation 1.12.0",
+]
+
+[[package]]
+name = "makepad-error-log"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-serde",
+]
+
+[[package]]
+name = "makepad-fast-inflate"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-filesystem-watcher"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-git-oid",
+ "makepad-windows-sys",
+]
+
+[[package]]
+name = "makepad-font-core"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "fxhash",
+ "makepad-shared-bytes",
+ "makepad-zune-png",
+ "rustybuzz",
+ "sdfer",
+ "ttf-parser",
+ "unicode-script",
+]
+
+[[package]]
+name = "makepad-futures"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-gif"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "weezl",
+]
+
+[[package]]
+name = "makepad-git-oid"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-gizmo"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-math",
+]
+
+[[package]]
+name = "makepad-gpu-trace"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-hal"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "fxhash",
+ "makepad-a11y",
+ "makepad-apple-sys",
+ "makepad-atspi",
+ "makepad-core-util",
+ "makepad-cpu-budget",
+ "makepad-dbus-wire",
+ "makepad-font-core",
+ "makepad-gpu-trace",
+ "makepad-jni-sys",
+ "makepad-key-code",
+ "makepad-lock-free",
+ "makepad-math",
+ "makepad-micro-serde",
+ "makepad-objc-sys",
+ "makepad-remote",
+ "makepad-studio-protocol",
+ "makepad-thread-local",
+ "makepad-vulkan",
+ "makepad-windows-sys",
+ "makepad-zune-jpeg",
+ "relax-api",
+ "wayland-client",
+ "wayland-protocols",
+]
+
+[[package]]
+name = "makepad-html"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id",
+]
+
+[[package]]
+name = "makepad-image-decode"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-gif",
+ "makepad-webp",
+ "makepad-zune-bmp",
+ "makepad-zune-jpeg",
+ "makepad-zune-png",
+ "makepad-zune-qoi",
+]
+
+[[package]]
+name = "makepad-jni-sys"
+version = "0.4.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-jobs"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-key-code"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-serde",
+]
+
+[[package]]
+name = "makepad-latex-math"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "ttf-parser",
+]
+
+[[package]]
+name = "makepad-live-id"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id-macros",
+ "makepad-thread-local",
+ "relax-api",
+]
+
+[[package]]
+name = "makepad-live-id-macros"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id-macros-impl",
+]
+
+[[package]]
+name = "makepad-live-id-macros-impl"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-live-reload-core"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-filesystem-watcher",
+]
+
+[[package]]
+name = "makepad-lock-free"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-math"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bytemuck",
+ "makepad-micro-serde",
+]
+
+[[package]]
+name = "makepad-micro-proc-macro"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-micro-serde"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id",
+ "makepad-micro-serde-derive",
+]
+
+[[package]]
+name = "makepad-micro-serde-derive"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+ "makepad-micro-serde-derive-impl",
+]
+
+[[package]]
+name = "makepad-micro-serde-derive-impl"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-mp4-index"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-network"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-apple-sys",
+ "makepad-base64",
+ "makepad-civil-time",
+ "makepad-core-util",
+ "makepad-error-log",
+ "makepad-live-id",
+ "makepad-micro-serde",
+ "makepad-thread-local",
+ "makepad-windows-sys",
+]
+
+[[package]]
+name = "makepad-objc-sys"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-platform"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "foldhash 0.2.0 (git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3)",
+ "makepad-a11y",
+ "makepad-alloc-epoch",
+ "makepad-alloc-guard",
+ "makepad-android-state",
+ "makepad-apple-sys",
+ "makepad-core-util",
+ "makepad-cpu-budget",
+ "makepad-futures",
+ "makepad-gpu-trace",
+ "makepad-hal",
+ "makepad-jni-sys",
+ "makepad-key-code",
+ "makepad-live-reload-core",
+ "makepad-lock-free",
+ "makepad-micro-serde",
+ "makepad-network",
+ "makepad-objc-sys",
+ "makepad-platform-video",
+ "makepad-prof-stream",
+ "makepad-remote",
+ "makepad-script",
+ "makepad-script-census",
+ "makepad-script-std",
+ "makepad-shared-bytes",
+ "makepad-stack",
+ "makepad-studio-protocol",
+ "makepad-tsdf",
+ "makepad-tween",
+ "makepad-vulkan",
+ "makepad-wasm-bridge",
+ "makepad-web-manifest",
+ "makepad-windows-sys",
+ "makepad-zune-jpeg",
+ "makepad-zune-png",
+ "relax-attr",
+ "smallvec 1.15.1",
+]
+
+[[package]]
+name = "makepad-platform-video"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-apple-sys",
+ "makepad-hal",
+ "makepad-mp4-index",
+ "makepad-objc-sys",
+ "makepad-windows-sys",
+]
+
+[[package]]
+name = "makepad-prof-stream"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-gpu-trace",
+ "makepad-strict-json",
+]
+
+[[package]]
+name = "makepad-regex"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-remote"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-base64",
+ "makepad-core-util",
+ "makepad-network",
+ "makepad-strict-json",
+ "makepad-thread-local",
+ "makepad-toml-parser",
+ "makepad-windows-sys",
+]
+
+[[package]]
+name = "makepad-script"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-error-log",
+ "makepad-html",
+ "makepad-key-code",
+ "makepad-live-id",
+ "makepad-math",
+ "makepad-regex",
+ "makepad-script-derive",
+ "makepad-shader",
+ "makepad-stack-budget",
+ "makepad-thread-local",
+ "relax-api",
+ "relax-attr",
+]
+
+[[package]]
+name = "makepad-script-census"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-script",
+ "relax-api",
+]
+
+[[package]]
+name = "makepad-script-derive"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+ "makepad-script-derive-impl",
+]
+
+[[package]]
+name = "makepad-script-derive-impl"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "makepad-script-std"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id",
+ "makepad-network",
+ "makepad-script",
+ "makepad-thread-local",
+ "relax-api",
+]
+
+[[package]]
+name = "makepad-shader"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-live-id",
+ "relax-api",
+]
+
+[[package]]
+name = "makepad-shared-bytes"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-stack"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-stack-budget"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-strict-json"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-studio-protocol"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "makepad-error-log",
+ "makepad-key-code",
+ "makepad-live-id",
+ "makepad-micro-serde",
+]
+
+[[package]]
+name = "makepad-svg"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-html",
+ "makepad-live-id",
+]
+
+[[package]]
+name = "makepad-thread-local"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-toml-parser"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-tsdf"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-math",
+ "makepad-micro-serde",
+]
+
+[[package]]
+name = "makepad-tween"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-vulkan"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-wasm-bridge"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-derive-wasm-bridge",
+ "makepad-live-id",
+]
+
+[[package]]
+name = "makepad-web-manifest"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-webp"
+version = "0.2.4"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-byteorder-lite",
+]
+
+[[package]]
+name = "makepad-widgets"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-catalog",
+ "makepad-widgets-collections",
+ "makepad-widgets-core",
+ "makepad-widgets-data",
+ "makepad-widgets-editors",
+ "makepad-widgets-extras",
+ "makepad-widgets-fab",
+ "makepad-widgets-hotkeys",
+ "makepad-widgets-media",
+ "makepad-widgets-menus",
+ "makepad-widgets-pickers",
+ "makepad-widgets-rich-text",
+]
+
+[[package]]
+name = "makepad-widgets-catalog"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-collections"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-core"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-app-icons",
+ "makepad-derive-widget",
+ "makepad-draw",
+ "makepad-jobs",
+ "makepad-remote",
+ "makepad-stack-budget",
+ "makepad-tween",
+ "ttf-parser",
+ "unicode-segmentation 1.12.0",
+]
+
+[[package]]
+name = "makepad-widgets-data"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-editors"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-gizmo",
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-extras"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-fab"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-hotkeys"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-media"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-menus"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-pickers"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-widgets-core",
+]
+
+[[package]]
+name = "makepad-widgets-rich-text"
+version = "2.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-base64",
+ "makepad-core-util",
+ "makepad-html",
+ "makepad-latex-math",
+ "makepad-widgets-core",
+ "pulldown-cmark",
+ "unicode-segmentation 1.12.0",
+]
+
+[[package]]
+name = "makepad-windows-sys"
+version = "0.1.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-zune-bmp"
+version = "0.5.2"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-error-log",
+ "makepad-zune-core",
+]
+
+[[package]]
+name = "makepad-zune-core"
+version = "0.5.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "makepad-zune-inflate"
+version = "0.2.54"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "simd-adler32 0.3.9",
+]
+
+[[package]]
+name = "makepad-zune-jpeg"
+version = "0.5.15"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-zune-core",
+]
+
+[[package]]
+name = "makepad-zune-png"
+version = "0.5.2"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-fast-inflate",
+ "makepad-zune-core",
+ "makepad-zune-inflate",
+]
+
+[[package]]
+name = "makepad-zune-qoi"
+version = "0.5.2"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-zune-core",
+]
+
+[[package]]
 name = "manganis"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3523,6 +4387,11 @@ dependencies = [
 
 [[package]]
 name = "memchr"
+version = "2.7.6"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
@@ -3558,7 +4427,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
 dependencies = [
  "mime",
- "unicase",
+ "unicase 2.10.0",
 ]
 
 [[package]]
@@ -3568,7 +4437,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
- "simd-adler32",
+ "simd-adler32 0.3.10",
 ]
 
 [[package]]
@@ -3593,7 +4462,7 @@ dependencies = [
  "futures-util",
  "http",
  "httparse",
- "memchr",
+ "memchr 2.8.3",
  "mime",
  "spin",
  "version_check",
@@ -3677,7 +4546,7 @@ dependencies = [
  "num-iter",
  "num-traits",
  "rand 0.8.8",
- "smallvec",
+ "smallvec 1.16.6",
  "zeroize",
 ]
 
@@ -3759,7 +4628,7 @@ version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -3812,7 +4681,7 @@ version = "2.0.0-rc.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c41d7757331aef2d04b9cb09b45583a59217628beaf91895b7e76187b6e8c088"
 dependencies = [
- "pkg-config",
+ "pkg-config 0.3.34",
 ]
 
 [[package]]
@@ -3840,7 +4709,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall 0.5.18",
- "smallvec",
+ "smallvec 1.16.6",
  "windows-link",
 ]
 
@@ -3977,6 +4846,11 @@ dependencies = [
  "der",
  "spki",
 ]
+
+[[package]]
+name = "pkg-config"
+version = "0.3.32"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "pkg-config"
@@ -4203,6 +5077,16 @@ checksum = "6f42ea446cab60335f76979ec15e12619a2165b5ae2c12166bef27d283a9fadf"
 dependencies = [
  "idna",
  "psl-types",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.12.2"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "memchr 2.7.6",
+ "unicase 2.9.0",
 ]
 
 [[package]]
@@ -4473,7 +5357,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
 dependencies = [
  "aho-corasick",
- "memchr",
+ "memchr 2.8.3",
  "regex-automata",
  "regex-syntax",
 ]
@@ -4485,7 +5369,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
 dependencies = [
  "aho-corasick",
- "memchr",
+ "memchr 2.8.3",
  "regex-syntax",
 ]
 
@@ -4494,6 +5378,45 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "relax-api"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-thread-local",
+ "relax-api-macro",
+ "relax-api-phase",
+]
+
+[[package]]
+name = "relax-api-macro"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "relax-api-macro-impl",
+]
+
+[[package]]
+name = "relax-api-macro-impl"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-micro-proc-macro",
+]
+
+[[package]]
+name = "relax-api-phase"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-thread-local",
+]
+
+[[package]]
+name = "relax-attr"
+version = "1.0.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "rend"
@@ -4658,7 +5581,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0a29509f0a89f4f865ecaee6296c8ff48fc39ff23ad0769515f95ea65ca0bb7e"
 dependencies = [
  "base64 0.23.1",
- "memchr",
+ "memchr 2.8.3",
  "rig-core",
  "serde",
  "serde_json",
@@ -4881,6 +5804,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustybuzz"
+version = "0.18.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "bytemuck",
+ "makepad-error-log",
+ "smallvec 1.15.1",
+ "ttf-parser",
+ "unicode-bidi-mirroring",
+ "unicode-ccc",
+ "unicode-properties 0.1.4",
+ "unicode-script",
+]
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5020,6 +5959,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "scarlett-native"
+version = "0.1.0"
+dependencies = [
+ "makepad-widgets",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "scarlett-parity"
 version = "0.1.0"
 dependencies = [
@@ -5047,7 +5995,7 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
- "memchr",
+ "memchr 2.8.3",
  "parking_lot",
  "prometheus-client",
  "regex",
@@ -5089,7 +6037,7 @@ dependencies = [
  "icu_provider",
  "icu_provider_blob",
  "indexmap",
- "jiff",
+ "jiff 1.1.1",
  "log",
  "ort",
  "ort-sys",
@@ -5116,7 +6064,7 @@ dependencies = [
  "sha2 0.10.9",
  "sha2 0.11.3",
  "sqlx",
- "strum",
+ "strum 0.28.0",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -5144,9 +6092,11 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "blake3",
+ "bytes",
  "chrono",
  "chrono-tz",
  "cookie",
+ "croner",
  "flate2",
  "form_urlencoded",
  "futures-executor",
@@ -5163,7 +6113,8 @@ dependencies = [
  "icu_locale",
  "ignore",
  "indexmap",
- "jiff",
+ "ipnet",
+ "jiff 1.1.1",
  "multer",
  "quote",
  "regex",
@@ -5195,6 +6146,7 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "toml",
+ "toml_edit",
  "tower",
  "tracing",
  "tracing-subscriber",
@@ -5213,7 +6165,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "strum",
+ "strum 0.28.0",
  "thiserror 2.0.21",
 ]
 
@@ -5229,14 +6181,16 @@ dependencies = [
  "form_urlencoded",
  "futures",
  "gloo-net",
- "gloo-timers",
- "jiff",
+ "gloo-timers 0.4.1",
+ "indexmap",
+ "jiff 1.1.1",
  "js-sys",
  "percent-encoding",
  "scarlett-core",
  "scarlett-flow",
  "serde",
  "serde_json",
+ "tokio",
  "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -5281,6 +6235,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
 
 [[package]]
+name = "scoped-tls"
+version = "1.0.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5293,12 +6252,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a10c099722397b8a6d9002fe19ac0e247690d3ccb39d37f622285068cdf67680"
 dependencies = [
  "aho-corasick",
- "memchr",
+ "memchr 2.8.3",
  "regex",
  "serde_json",
  "unicode-normalization",
  "zeroize",
 ]
+
+[[package]]
+name = "sdfer"
+version = "0.2.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "security-framework"
@@ -5396,10 +6360,10 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
- "foldhash 0.2.0",
+ "foldhash 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "indexmap",
  "itoa",
- "memchr",
+ "memchr 2.8.3",
  "serde",
  "serde_core",
  "zmij",
@@ -5518,6 +6482,11 @@ dependencies = [
 
 [[package]]
 name = "simd-adler32"
+version = "0.3.9"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
@@ -5587,6 +6556,11 @@ dependencies = [
  "serde",
  "version_check",
 ]
+
+[[package]]
+name = "smallvec"
+version = "1.15.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "smallvec"
@@ -5699,14 +6673,14 @@ dependencies = [
  "hashlink 0.10.0",
  "indexmap",
  "log",
- "memchr",
+ "memchr 2.8.3",
  "once_cell",
  "percent-encoding",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "smallvec",
+ "smallvec 1.16.6",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
@@ -5763,7 +6737,7 @@ dependencies = [
  "atoi",
  "base64 0.22.1",
  "bitflags 2.13.2",
- "byteorder",
+ "byteorder 1.5.1",
  "bytes",
  "chrono",
  "crc",
@@ -5781,7 +6755,7 @@ dependencies = [
  "itoa",
  "log",
  "md-5",
- "memchr",
+ "memchr 2.8.3",
  "once_cell",
  "percent-encoding",
  "rand 0.8.8",
@@ -5789,7 +6763,7 @@ dependencies = [
  "serde",
  "sha1",
  "sha2 0.10.9",
- "smallvec",
+ "smallvec 1.16.6",
  "sqlx-core",
  "stringprep",
  "thiserror 2.0.21",
@@ -5807,7 +6781,7 @@ dependencies = [
  "atoi",
  "base64 0.22.1",
  "bitflags 2.13.2",
- "byteorder",
+ "byteorder 1.5.1",
  "chrono",
  "crc",
  "dotenvy",
@@ -5822,13 +6796,13 @@ dependencies = [
  "itoa",
  "log",
  "md-5",
- "memchr",
+ "memchr 2.8.3",
  "once_cell",
  "rand 0.8.8",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "smallvec",
+ "smallvec 1.16.6",
  "sqlx-core",
  "stringprep",
  "thiserror 2.0.21",
@@ -5875,9 +6849,9 @@ version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b4df3d392d81bd458a8a621b8bffbd2302a12ffe288a9d931670948749463b1"
 dependencies = [
- "unicode-bidi",
+ "unicode-bidi 0.3.18 (registry+https://github.com/rust-lang/crates.io-index)",
  "unicode-normalization",
- "unicode-properties",
+ "unicode-properties 0.1.5",
 ]
 
 [[package]]
@@ -5888,11 +6862,32 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "strum"
+version = "0.27.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
+dependencies = [
+ "strum_macros 0.27.2",
+]
+
+[[package]]
+name = "strum"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd"
 dependencies = [
- "strum_macros",
+ "strum_macros 0.28.0",
+]
+
+[[package]]
+name = "strum_macros"
+version = "0.27.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7"
+dependencies = [
+ "heck 0.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -6250,6 +7245,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.5",
 ]
 
@@ -6373,6 +7369,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "ttf-parser"
+version = "0.24.1"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
 name = "tungstenite"
 version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6432,7 +7433,7 @@ dependencies = [
  "indexmap",
  "rand 0.9.5",
  "rand_distr",
- "scoped-tls",
+ "scoped-tls 1.0.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "tokio",
  "tracing",
 ]
@@ -6461,6 +7462,11 @@ checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 
 [[package]]
 name = "unicase"
+version = "2.9.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "unicase"
 version = "2.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
@@ -6470,6 +7476,21 @@ name = "unicode-bidi"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
+
+[[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "unicode-bidi-mirroring"
+version = "0.3.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "unicode-ccc"
+version = "0.3.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "unicode-ident"
@@ -6492,14 +7513,29 @@ version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "43f613e4fa046e69818dd287fdc4bc78175ff20331479dab6e1b0f98d57062de"
 dependencies = [
- "smallvec",
+ "smallvec 1.16.6",
 ]
+
+[[package]]
+name = "unicode-properties"
+version = "0.1.4"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
+
+[[package]]
+name = "unicode-script"
+version = "0.5.8"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.12.0"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "unicode-segmentation"
@@ -6760,6 +7796,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "wayland-backend"
+version = "0.3.12"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "downcast-rs",
+ "scoped-tls 1.0.1 (git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3)",
+ "smallvec 1.16.6",
+ "wayland-sys",
+]
+
+[[package]]
+name = "wayland-client"
+version = "0.31.12"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "wayland-backend",
+ "wayland-sys",
+]
+
+[[package]]
+name = "wayland-protocols"
+version = "0.32.10"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "bitflags 2.10.0",
+ "wayland-backend",
+ "wayland-client",
+]
+
+[[package]]
+name = "wayland-sys"
+version = "0.31.8"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
+dependencies = [
+ "makepad-error-log",
+ "pkg-config 0.3.32",
+]
+
+[[package]]
 name = "web-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6805,6 +7881,11 @@ checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
 ]
+
+[[package]]
+name = "weezl"
+version = "0.1.12"
+source = "git+https://github.com/makepad/makepad?rev=15cf31c3a0f67f762acf7c382b8322554b6415d3#15cf31c3a0f67f762acf7c382b8322554b6415d3"
 
 [[package]]
 name = "whoami"
@@ -7115,7 +8196,7 @@ version = "0.6.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e90edd2ac1aa278a5c4599b1d89cf03074b610800f866d4026dc199d7929a28"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -7124,7 +8205,7 @@ version = "0.7.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -7133,7 +8214,7 @@ version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
- "memchr",
+ "memchr 2.8.3",
 ]
 
 [[package]]
@@ -7304,5 +8385,5 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
 dependencies = [
  "cc",
- "pkg-config",
+ "pkg-config 0.3.34",
 ]

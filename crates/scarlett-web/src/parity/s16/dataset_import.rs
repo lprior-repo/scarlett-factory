@@ -72,6 +72,7 @@ pub fn JsonImport(
     let mut pending = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut message = use_signal(|| None::<String>);
+    let placeholder = r#"[{"input":{"question":"..."},"groundTruth":{"answer":"..."}}]"#;
     rsx! {
         section { class: "parity-panel", aria_labelledby: "json-import-title",
             h2 { id: "json-import-title", "Import JSON" }
@@ -95,7 +96,7 @@ pub fn JsonImport(
             label { r#for: "dataset-json-source", "JSON items" }
             textarea {
                 id: "dataset-json-source",
-                placeholder: "[{\"input\":{\"question\":\"...\"},\"groundTruth\":{\"answer\":\"...\"}}]",
+                placeholder: "{placeholder}",
                 value: source.read().clone(),
                 oninput: move |event| {
                     source.set(event.value());

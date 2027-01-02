@@ -4,7 +4,8 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use uuid::Uuid;
 
-use axum::body::{Body, Bytes, BytesMut};
+use axum::body::{Body, Bytes};
+use bytes::BytesMut;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};

@@ -18,6 +18,7 @@ pub enum ColumnType {
     Timestamp,
     TimestampNoTz,
     Double,
+    Uuid,
     UuidPk,
 }
 
@@ -33,6 +34,7 @@ impl ColumnType {
             Self::Timestamp => "TIMESTAMPTZ",
             Self::TimestampNoTz => "TIMESTAMP",
             Self::Double => "DOUBLE PRECISION",
+            Self::Uuid => "UUID",
             Self::UuidPk => "UUID",
         }
     }

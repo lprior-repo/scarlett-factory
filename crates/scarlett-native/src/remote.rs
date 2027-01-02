@@ -16,7 +16,7 @@ impl<T> Default for RemoteData<T> {
     }
 }
 
-impl<T> RemoteData<T> {
+impl<T: Clone> RemoteData<T> {
     pub fn begin_loading(&mut self) {
         *self = Self::Loading {
             previous: self.value().cloned(),

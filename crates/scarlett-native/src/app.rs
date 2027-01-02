@@ -675,6 +675,7 @@ impl App {
             if *project != project_id || self.selection.project_id != project_id {
                 continue;
             }
+            let project_id = project_id.clone();
             self.latest_detail_request = self.fence.next_request();
             self.state.run_detail.begin_loading();
             let command = Command::RunDetail {

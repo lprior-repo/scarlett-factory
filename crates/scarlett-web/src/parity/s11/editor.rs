@@ -568,6 +568,9 @@ pub fn InsightsEditor(
         restore_caret(position);
     });
 
+    let pending_delete = delete_target()
+        .filter(|target| model.peek().owns_delete_target(target))
+        .map(|target| (target.clone(), target));
     rsx! {
         section { class: "insights-editor", aria_labelledby: "insights-heading",
             h1 { id: "insights-heading", tabindex: -1, "Insights" }
@@ -692,9 +695,7 @@ pub fn InsightsEditor(
             }
             if let Some(message) = notice() { p { role: "alert", "{message}" } }
             if let Some(message) = save_notice() { p { role: "status", "{message}" } }
-            if let Some(target) = delete_target().filter(|target| model.peek().owns_delete_target(target)) {
-                let cancel_target = target.clone();
-                let confirm_target = target.clone();
+            if let Some((cancel_target, confirm_target)) = pending_delete {
                 DeleteQueryDialog {
                     name: current.draft.name.clone(),
                     busy: current.deleting,
