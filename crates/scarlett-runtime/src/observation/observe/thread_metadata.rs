@@ -115,26 +115,26 @@ pub struct ObservedCursor {
 }
 
 pub fn set_thread_om_metadata(thread_metadata: Option<&Value>, update: &ThreadOmUpdate) -> Value {
-    let mut metadata = thread_metadata
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let mut scarlett = metadata
-        .get("scarlett")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let mut om = scarlett
-        .get("om")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let mut metadata = match thread_metadata.and_then(Value::as_object) {
+        Some(metadata) => metadata.clone(),
+        None => Map::new(),
+    };
+    let mut scarlett = match metadata.get("scarlett").and_then(Value::as_object) {
+        Some(scarlett) => scarlett.clone(),
+        None => Map::new(),
+    };
+    let mut om = match scarlett.get("om").and_then(Value::as_object) {
+        Some(om) => om.clone(),
+        None => Map::new(),
+    };
 
-    let mut extracted = get_thread_om_metadata(thread_metadata)
+    let mut extracted = match get_thread_om_metadata(thread_metadata)
         .and_then(|om| om.get("extracted"))
         .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    {
+        Some(extracted) => extracted.clone(),
+        None => Map::new(),
+    };
     extracted.extend(update.extracted.clone());
 
     put(
@@ -201,7 +201,10 @@ pub(crate) fn iso_timestamp(time: f64) -> Option<String> {
     if !time.is_finite() {
         return None;
     }
-    let ms = time as i64;
+    let ms = match i64::try_from(time) {
+        Ok(ms) => ms,
+        Err(_) => return None,
+    };
     let (year, month, day) = civil_from_days(ms.div_euclid(MS_PER_DAY));
     let ms_of_day = ms.rem_euclid(MS_PER_DAY);
     let hour = ms_of_day / MS_PER_HOUR;

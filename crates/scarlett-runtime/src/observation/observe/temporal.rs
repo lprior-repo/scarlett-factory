@@ -60,18 +60,31 @@ pub fn time_clip(ms: f64) -> f64 {
     ms.trunc() + 0.0
 }
 
+fn checked_i64(value: f64) -> Option<i64> {
+    match value.trunc().to_string().parse::<i64>() {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
+}
+
 pub fn format_timestamp_text(ms: f64, render: &dyn Fn(i64) -> String) -> String {
     let clipped = time_clip(ms);
     if clipped.is_nan() {
         return "Invalid Date".to_owned();
     }
-    render(clipped as i64)
+    match checked_i64(clipped) {
+        Some(value) => render(value),
+        None => "Invalid Date".to_owned(),
+    }
 }
 
 fn js_number(value: f64) -> Value {
     const MAX_SAFE: f64 = 9_007_199_254_740_992.0;
     if value.fract() == 0.0 && value.abs() <= MAX_SAFE {
-        return Value::from(value as i64);
+        return match checked_i64(value) {
+            Some(value) => Value::from(value),
+            None => Value::from(value),
+        };
     }
     Value::from(value)
 }
@@ -116,7 +129,10 @@ fn part_timestamp_ms(message: &TemporalMessage, first: bool) -> f64 {
     } else {
         message.part_created_at_ms.last()
     };
-    picked.copied().unwrap_or(message.created_at_ms)
+    match picked {
+        Some(timestamp) => *timestamp,
+        None => message.created_at_ms,
+    }
 }
 
 pub fn plan_temporal_gap(
@@ -137,7 +153,8 @@ pub fn plan_temporal_gap(
     {
         return None;
     }
-    let previous = all[..latest_index]
+    let previous = all
+        .get(..latest_index)?
         .iter()
         .rev()
         .find(|message| !is_temporal_marker(message))?;

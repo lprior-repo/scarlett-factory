@@ -12,6 +12,8 @@ use std::borrow::Cow;
 const HISTORY_HEADER: &str = "## New Message History to Observe\n\n";
 const HISTORY_FOOTER: &str = "\n\n---\n\n## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Add your new observations in the format specified in your instructions.";
 const MAX_DATE_MS: u64 = 8_640_000_000_000_000;
+const MAX_DATE_MS_F64: f64 = 8_640_000_000_000_000.0;
+const I64_MIN_F64: f64 = -9_223_372_036_854_775_808.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObserverTextRequest {
@@ -96,15 +98,17 @@ fn message_lines<'a>(
         && let Some(text) = temporal_gap_text(content)
     {
         push(text.into(), String::new(), message.created_at_ms, false);
-    } else if let Some(parts) = content["parts"]
-        .as_array()
+    } else if let Some(parts) = content
+        .get("parts")
+        .and_then(Value::as_array)
         .filter(|parts| !parts.is_empty())
     {
         for (part_index, part) in parts.iter().enumerate() {
             let at = part_timestamp(part.get("createdAt"), message.created_at_ms);
-            let (body, label) = match part["type"].as_str()? {
-                "text" => (part["text"].as_str()?, title.as_str()),
-                "reasoning" => (part["reasoning"].as_str()?, "Reasoning"),
+            let part_type = part.get("type").and_then(Value::as_str)?;
+            let (body, label) = match part_type {
+                "text" => (part.get("text").and_then(Value::as_str)?, title.as_str()),
+                "reasoning" => (part.get("reasoning").and_then(Value::as_str)?, "Reasoning"),
                 "tool-invocation" => {
                     tools.render((index, part_index), part, |title, body| {
                         push(body.into(), title, at, true)
@@ -117,7 +121,10 @@ fn message_lines<'a>(
             };
             push(body.into(), label.to_owned(), at, false);
         }
-    } else if let Some(text) = content.as_str().or_else(|| content["content"].as_str()) {
+    } else if let Some(text) = content
+        .as_str()
+        .or_else(|| content.get("content").and_then(Value::as_str))
+    {
         push(text.into(), title, message.created_at_ms, false);
     } else if !content.is_object()
         || content.get("content").is_some()
@@ -130,24 +137,41 @@ fn message_lines<'a>(
 
 fn part_timestamp(part: Option<&Value>, fallback: Option<i64>) -> Option<i64> {
     match part {
-        Some(Value::Number(number)) => number
-            .as_i64()
-            .or_else(|| number.as_u64().and_then(|value| i64::try_from(value).ok()))
-            .or_else(|| {
-                number.as_f64().and_then(|value| {
-                    (value.is_finite()
-                        && value >= i64::MIN as f64
-                        && value < -(i64::MIN as f64)
-                        && value.abs() <= MAX_DATE_MS as f64)
-                        .then_some(value.trunc() as i64)
+        Some(Value::Number(number)) => {
+            let integer = match number.as_i64() {
+                Some(value) => Some(value),
+                None => match number.as_u64() {
+                    Some(value) => match i64::try_from(value) {
+                        Ok(value) => Some(value),
+                        Err(_) => None,
+                    },
+                    None => None,
+                },
+            };
+            integer
+                .or_else(|| {
+                    number.as_f64().and_then(|value| {
+                        if value.is_finite()
+                            && value >= I64_MIN_F64
+                            && value < -I64_MIN_F64
+                            && value.abs() <= MAX_DATE_MS_F64
+                        {
+                            match value.trunc().to_string().parse::<i64>() {
+                                Ok(value) => Some(value),
+                                Err(_) => None,
+                            }
+                        } else {
+                            None
+                        }
+                    })
                 })
-            })
-            .filter(|value| value.unsigned_abs() <= MAX_DATE_MS)
-            .or(fallback),
-        Some(Value::String(value)) => chrono::DateTime::parse_from_rfc3339(value)
-            .ok()
-            .map(|date| date.timestamp_millis())
-            .or(fallback),
+                .filter(|value| value.unsigned_abs() <= MAX_DATE_MS)
+                .or(fallback)
+        }
+        Some(Value::String(value)) => match chrono::DateTime::parse_from_rfc3339(value) {
+            Ok(date) => Some(date.timestamp_millis()),
+            Err(_) => fallback,
+        },
         _ => fallback,
     }
 }
@@ -174,8 +198,7 @@ fn message_title(message: &OmMessage) -> Option<String> {
                         .and_then(|value| value.get("type"))
                         .and_then(Value::as_str)
                 })
-                .unwrap_or("Signal")
-                .to_owned(),
+                .map_or_else(|| "Signal".to_owned(), str::to_owned),
         );
     }
     if system_reminder(message) {
@@ -208,19 +231,25 @@ fn signal_attributes(attributes: Option<&Value>) -> Option<String> {
         .take(8)
         .map(|(key, value)| {
             let text = match value {
-                Value::String(text) => text.clone(),
-                Value::Bool(value) => value.to_string(),
-                Value::Number(value) => value
-                    .as_f64()
-                    .map_or_else(|| value.to_string(), js_number_text),
+                Value::String(text) => Cow::Borrowed(text.as_str()),
+                Value::Bool(value) => Cow::Owned(value.to_string()),
+                Value::Number(value) => Cow::Owned(
+                    value
+                        .as_f64()
+                        .map_or_else(|| value.to_string(), js_number_text),
+                ),
                 _ => return None,
             };
             let text = if utf16_len(&text) > 80 {
-                format!("{}...", safe_slice_units(&text, 80))
+                Cow::Owned(format!("{}...", safe_slice_units(&text, 80)))
             } else {
                 text
             };
-            Some(format!("{key}={}", serde_json::to_string(&text).ok()?))
+            let encoded = match serde_json::to_string(&text) {
+                Ok(encoded) => encoded,
+                Err(_) => return None,
+            };
+            Some(format!("{key}={encoded}"))
         })
         .collect::<Option<Vec<_>>>()?;
     Some(if rendered.is_empty() {
@@ -247,7 +276,11 @@ fn system_reminder(message: &OmMessage) -> bool {
     content
         .get("parts")
         .and_then(Value::as_array)
-        .and_then(|parts| parts.iter().find(|part| part["type"] == "text"))
+        .and_then(|parts| {
+            parts
+                .iter()
+                .find(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+        })
         .and_then(|part| part.get("text"))
         .and_then(Value::as_str)
         .is_some_and(|text| text.starts_with("<system-reminder"))
@@ -296,8 +329,13 @@ mod tests {
         };
         let request = text_request_for_messages(&[message], Some("America/Chicago"), None, None);
         assert_eq!(
-            request.map(|request| request.user_content[1].clone()),
-            Some("Dec 13 2026:\nAssistant (3:20 PM): later\nAssistant (3:19 PM): fallback\nReasoning: thought".to_owned())
+            request
+                .as_ref()
+                .and_then(|request| request.user_content.get(1))
+                .map(String::as_str),
+            Some(
+                "Dec 13 2026:\nAssistant (3:20 PM): later\nAssistant (3:19 PM): fallback\nReasoning: thought"
+            )
         );
         let plain = OmMessage {
             id: "plain".to_owned(),
@@ -306,10 +344,13 @@ mod tests {
             created_at_ms: Some(timestamp),
             content: Value::String("plain content".to_owned()),
         };
+        let request = text_request_for_messages(&[plain], Some("America/Chicago"), None, None);
         assert_eq!(
-            text_request_for_messages(&[plain], Some("America/Chicago"), None, None)
-                .map(|request| request.user_content[1].clone()),
-            Some("Dec 13 2026:\nUser (3:19 PM): plain content".to_owned())
+            request
+                .as_ref()
+                .and_then(|request| request.user_content.get(1))
+                .map(String::as_str),
+            Some("Dec 13 2026:\nUser (3:19 PM): plain content")
         );
     }
 
