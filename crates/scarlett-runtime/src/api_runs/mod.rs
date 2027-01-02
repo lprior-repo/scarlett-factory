@@ -2,6 +2,7 @@ pub mod definitions;
 #[path = "definitions-pg.rs"]
 mod definitions_pg;
 pub use definitions_pg::{PgRunDefinitions, reconcile_interrupted};
+pub mod run_settings;
 mod alias;
 pub mod blobs;
 mod follow;

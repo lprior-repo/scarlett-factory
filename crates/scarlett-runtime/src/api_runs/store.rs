@@ -274,7 +274,7 @@ pub async fn accept_in(
         scope.project(),
         &key,
         &start.source,
-        std::mem::take(&mut start.context),
+        start.context.clone(),
         Some(requested),
     )
     .await

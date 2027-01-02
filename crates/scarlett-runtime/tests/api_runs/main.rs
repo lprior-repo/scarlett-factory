@@ -8,5 +8,6 @@ mod plans;
 mod prune;
 mod schema_install;
 mod scoping;
+mod settings;
 mod support;
 mod timing;
