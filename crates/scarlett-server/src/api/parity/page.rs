@@ -1,240 +1,147 @@
-use serde::Serialize;
-use serde_json::{Map, Value, json};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
-use super::error::{ApiError, Context, Issue};
+use super::error::ApiError;
 
-pub(crate) const DEFAULT_LIMIT: u32 = 20;
-pub(crate) const MAX_LIMIT: u32 = 100;
-pub(crate) const MAX_OFFSET: u32 = 1_000_000;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PageCursor {
+    pub created_at: Timestamp,
+    pub id: Uuid,
+}
+
+impl PageCursor {
+    pub fn encode(self) -> String {
+        let bytes = serde_json::to_vec(&self).unwrap_or_default();
+        format!("v1.{}", URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    pub fn decode(value: &str) -> Result<Self, ApiError> {
+        let encoded = value
+            .strip_prefix("v1.")
+            .ok_or_else(|| ApiError::bad_request("Invalid page cursor"))?;
+        let bytes = URL_SAFE_NO_PAD
+            .decode(encoded)
+            .map_err(|_| ApiError::bad_request("Invalid page cursor"))?;
+        if bytes.len() > 256 {
+            return Err(ApiError::bad_request("Invalid page cursor"));
+        }
+        serde_json::from_slice(&bytes).map_err(|_| ApiError::bad_request("Invalid page cursor"))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PageRequest {
-    limit: u32,
-    offset: u32,
+pub struct PageRequest {
+    pub limit: usize,
+    pub cursor: Option<PageCursor>,
 }
 
 impl PageRequest {
-    pub(crate) fn new(limit: u32, offset: u32) -> Self {
-        Self {
-            limit: limit.clamp(1, MAX_LIMIT),
-            offset: offset.min(MAX_OFFSET),
+    pub fn new(limit: usize, cursor: Option<&str>, maximum: usize) -> Result<Self, ApiError> {
+        if limit == 0 || limit > maximum || maximum == 0 {
+            return Err(ApiError::bad_request("Invalid page limit"));
         }
+        let cursor = cursor.map(PageCursor::decode).transpose()?;
+        Ok(Self { limit, cursor })
     }
 
-    pub(crate) fn from_fabro_query(query: Option<&str>) -> Result<Self, ApiError> {
-        let mut limit = DEFAULT_LIMIT;
-        let mut offset = 0;
-        for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
-            match key.as_ref() {
-                "page[limit]" => limit = parse_u32(&key, &value)?,
-                "page[offset]" => offset = parse_u32(&key, &value)?,
-                _ => {}
-            }
-        }
-        Ok(Self::new(limit, offset))
-    }
-
-    pub(crate) fn limit(&self) -> u32 {
+    pub fn fetch_limit(self) -> Result<usize, ApiError> {
         self.limit
+            .checked_add(1)
+            .ok_or_else(|| ApiError::bad_request("Invalid page limit"))
     }
 
-    pub(crate) fn offset(&self) -> u32 {
-        self.offset
+    pub fn keyset_predicate(self) -> &'static str {
+        if self.cursor.is_some() {
+            "(created_at, id) < ($1, $2)"
+        } else {
+            "TRUE"
+        }
     }
-
-    pub(crate) fn fetch_limit(&self) -> i64 {
-        i64::from(self.limit) + 1
-    }
-}
-
-fn parse_u32(key: &str, value: &str) -> Result<u32, ApiError> {
-    value.parse::<u32>().map_err(|_| {
-        ApiError::BadRequest(format!(
-            "Failed to deserialize query string: {key}: invalid digit found in string"
-        ))
-    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Page<T> {
-    items: Vec<T>,
-    has_more: bool,
-    total: Option<u64>,
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub has_more: bool,
+    pub next_cursor: Option<PageCursor>,
 }
 
 impl<T> Page<T> {
-    pub(crate) fn fetched(mut rows: Vec<T>, request: PageRequest, total: Option<u64>) -> Self {
-        let limit = request.limit() as usize;
+    pub fn from_rows(rows: Vec<T>, limit: usize, cursor: impl Fn(&T) -> PageCursor) -> Self {
         let has_more = rows.len() > limit;
-        rows.truncate(limit);
-        Self {
-            items: rows,
-            has_more,
-            total,
-        }
-    }
-
-    pub(crate) fn counted(items: Vec<T>, total: u64, offset: u64) -> Self {
-        let seen = offset.saturating_add(items.len() as u64);
-        Self {
-            has_more: seen < total,
-            items,
-            total: Some(total),
-        }
-    }
-
-    pub(crate) fn items(&self) -> &[T] {
-        &self.items
-    }
-
-    pub(crate) fn has_more(&self) -> bool {
-        self.has_more
-    }
-
-    pub(crate) fn total(&self) -> Option<u64> {
-        self.total
-    }
-
-    pub(crate) fn map<U>(self, convert: impl FnMut(T) -> U) -> Page<U> {
-        Page {
-            items: self.items.into_iter().map(convert).collect(),
-            has_more: self.has_more,
-            total: self.total,
-        }
-    }
-}
-
-impl<T: Serialize> Page<T> {
-    pub(crate) fn fabro_body(&self) -> Result<Value, ApiError> {
-        let mut meta = Map::new();
-        meta.insert("has_more".to_owned(), json!(self.has_more));
-        if let Some(total) = self.total {
-            meta.insert("total".to_owned(), json!(total));
-        }
-        Ok(json!({"data": to_value(&self.items)?, "meta": meta}))
-    }
-
-    pub(crate) fn mastra_body(
-        &self,
-        items_key: &str,
-        request: MastraPageRequest,
-    ) -> Result<Value, ApiError> {
-        let total = self
-            .total
-            .ok_or_else(|| ApiError::internal("page has no total"))?;
-        let mut body = Map::new();
-        body.insert(items_key.to_owned(), to_value(&self.items)?);
-        body.insert("total".to_owned(), json!(total));
-        body.insert("page".to_owned(), json!(request.page));
-        body.insert("perPage".to_owned(), request.per_page.json());
-        body.insert("hasMore".to_owned(), json!(self.has_more));
-        Ok(Value::Object(body))
-    }
-}
-
-fn to_value<T: Serialize>(items: &[T]) -> Result<Value, ApiError> {
-    serde_json::to_value(items).map_err(|_| ApiError::internal("page items are not serializable"))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PerPage {
-    Count(u32),
-    All,
-}
-
-impl PerPage {
-    fn json(self) -> Value {
-        match self {
-            PerPage::Count(count) => json!(count),
-            PerPage::All => json!(false),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct MastraPageRequest {
-    page: u64,
-    per_page: PerPage,
-}
-
-impl MastraPageRequest {
-    pub(crate) fn from_query(
-        query: Option<&str>,
-        default_per_page: Option<u32>,
-    ) -> Result<Self, ApiError> {
-        let mut page = 0;
-        let mut per_page = default_per_page.map_or(PerPage::All, PerPage::Count);
-        let mut issues = Vec::new();
-        for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
-            match key.as_ref() {
-                "page" => match non_negative(&key, &value) {
-                    Ok(number) => page = number,
-                    Err(issue) => issues.push(issue),
-                },
-                "perPage" => match non_negative(&key, &value) {
-                    Ok(number) => per_page = PerPage::Count(number.min(u64::from(u32::MAX)) as u32),
-                    Err(issue) => issues.push(issue),
-                },
-                _ => {}
-            }
-        }
-        if issues.is_empty() {
-            Ok(Self { page, per_page })
+        let mut items = rows;
+        items.truncate(limit);
+        let next_cursor = if has_more {
+            items.last().map(cursor)
         } else {
-            Err(ApiError::Validation {
-                context: Context::Query,
-                issues,
-            })
+            None
+        };
+        Self {
+            items,
+            has_more,
+            next_cursor,
         }
     }
 
-    pub(crate) fn page(&self) -> u64 {
-        self.page
-    }
-
-    pub(crate) fn per_page(&self) -> PerPage {
-        self.per_page
-    }
-
-    pub(crate) fn offset(&self) -> u64 {
-        match self.per_page {
-            PerPage::Count(count) => self.page.saturating_mul(u64::from(count)),
-            PerPage::All => 0,
+    pub fn fabro_meta(&self, total: Option<u64>) -> serde_json::Value {
+        let mut meta = serde_json::Map::new();
+        meta.insert("has_more".into(), serde_json::json!(self.has_more));
+        if let Some(total) = total {
+            meta.insert("total".into(), serde_json::json!(total));
         }
-    }
-
-    pub(crate) fn limit(&self) -> Option<u32> {
-        match self.per_page {
-            PerPage::Count(count) => Some(count),
-            PerPage::All => None,
+        if let Some(cursor) = self.next_cursor {
+            meta.insert("next_cursor".into(), serde_json::json!(cursor.encode()));
         }
+        serde_json::Value::Object(meta)
     }
-}
-
-fn non_negative(field: &str, value: &str) -> Result<u64, Issue> {
-    let issue = |message: &str| Issue {
-        field: field.to_owned(),
-        message: message.to_owned(),
-    };
-    let number: f64 = value
-        .trim()
-        .parse()
-        .map_err(|_| issue("Invalid input: expected number, received NaN"))?;
-    if !number.is_finite() {
-        return Err(issue("Invalid input: expected number, received NaN"));
-    }
-    if number.fract() != 0.0 {
-        return Err(issue("Invalid input: expected int, received number"));
-    }
-    if number < 0.0 {
-        return Err(issue("Too small: expected number to be >=0"));
-    }
-    if number > 9_007_199_254_740_991.0 {
-        return Err(issue("Too big: expected number to be <=9007199254740991"));
-    }
-    Ok(number as u64)
 }
 
 #[cfg(test)]
-#[path = "page_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_round_trip_and_tamper_rejection() {
+        let cursor = PageCursor {
+            created_at: Timestamp::new(1_700_000_000, 123)
+                .unwrap_or_else(|error| panic!("timestamp: {error}")),
+            id: Uuid::nil(),
+        };
+        assert_eq!(PageCursor::decode(&cursor.encode()).ok(), Some(cursor));
+        assert!(PageCursor::decode("v2.anything").is_err());
+        assert!(PageCursor::decode("v1.not-base64!").is_err());
+    }
+
+    #[test]
+    fn page_is_bounded_and_exposes_only_a_continuation_when_needed() {
+        let rows = vec![1, 2, 3];
+        let cursor = |value: &i32| PageCursor {
+            created_at: Timestamp::from_second(i64::from(*value))
+                .unwrap_or_else(|error| panic!("timestamp: {error}")),
+            id: Uuid::nil(),
+        };
+        let page = Page::from_rows(rows, 2, cursor);
+        assert_eq!(page.items, vec![1, 2]);
+        assert!(page.has_more);
+        assert!(page.next_cursor.is_some());
+        assert_eq!(page.fabro_meta(Some(3))["total"], 3);
+        assert!(PageRequest::new(0, None, 100).is_err());
+        assert!(PageRequest::new(101, None, 100).is_err());
+        assert!(
+            PageRequest::new(usize::MAX, None, usize::MAX)
+                .unwrap()
+                .fetch_limit()
+                .is_err()
+        );
+        assert_eq!(
+            PageRequest::new(10, None, 100)
+                .unwrap()
+                .fetch_limit()
+                .unwrap(),
+            11
+        );
+    }
+}

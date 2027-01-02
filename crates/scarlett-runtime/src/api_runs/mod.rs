@@ -1,3 +1,4 @@
+pub mod blobs;
 mod alias;
 mod legacy;
 mod manage;

@@ -13,6 +13,13 @@ struct Route {
 include!("factory-route-registry.generated.rs");
 
 pub(super) fn is_registered(method: &Method, path: &str) -> bool {
+    if path.starts_with("/api/auth/")
+        && path
+            .split('/')
+            .all(|segment| crate::factory_spa::percent_decode(segment).is_some())
+    {
+        return true;
+    }
     super::fabro::terminal::registered(method, path)
         || (method == Method::GET
             && (matches!(
@@ -323,7 +330,7 @@ fn add_default_cors(request_headers: &HeaderMap, response_headers: &mut HeaderMa
 
 #[cfg(test)]
 mod tests {
-    use super::{Route, path_matches, registered_in};
+    use super::{Route, is_registered, path_matches, registered_in};
     use axum::http::Method;
     use axum::{
         body::{Body, to_bytes},
@@ -371,6 +378,8 @@ mod tests {
         assert!(!path_matches("/api/items/{id}", "/api/items/a%zz"));
         assert!(!path_matches("/api/items/{id}", "/api/items/a%"));
         assert!(!path_matches("/api/items/{id}", "/api/items/a%0"));
+        assert!(is_registered(&Method::GET, "/api/auth/nope"));
+        assert!(!is_registered(&Method::GET, "/api/auth/nope%zz"));
     }
 
     #[test]

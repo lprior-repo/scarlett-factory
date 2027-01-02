@@ -1,302 +1,300 @@
+use std::fmt;
+
 use axum::Json;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
 use super::request_id::RequestId;
 
-const FABRO_BODY_TOO_LARGE: &str = "Failed to buffer the request body: length limit exceeded";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Family {
-    Fabro,
-    Mastra,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rejection {
-    Missing,
-    Invalid,
-    Expired,
+#[derive(Clone, Debug, PartialEq)]
+pub struct HttpError {
+    pub status: StatusCode,
+    pub detail: String,
+    pub code: Option<String>,
+    pub meta: Option<Map<String, Value>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Denial {
-    Forbidden,
-    Permission(String),
-    CrossOrigin,
+pub struct ErrorIssue {
+    pub path: Vec<String>,
+    pub code: String,
+    pub message: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Context {
-    Query,
+pub enum ValidationContext {
     Body,
+    Query,
     Path,
 }
 
-impl Context {
-    const fn label(self) -> &'static str {
+impl ValidationContext {
+    fn label(self) -> &'static str {
         match self {
-            Context::Query => "query parameters",
-            Context::Body => "request body",
-            Context::Path => "path parameters",
+            Self::Body => "Invalid request body",
+            Self::Query => "Invalid query parameters",
+            Self::Path => "Invalid path parameters",
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Issue {
-    pub(crate) field: String,
-    pub(crate) message: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ModelNotAllowed {
-    pub(crate) code: String,
-    pub(crate) message: String,
-    pub(crate) allowed: Vec<String>,
-    pub(crate) attempted: Option<String>,
-    pub(crate) offending_label: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum ApiError {
-    Unauthorized(Rejection),
-    Forbidden(Denial),
-    NotFound(String),
-    BadRequest(String),
-    ProjectRequired,
+pub enum ApiError {
+    Http(HttpError),
     Validation {
-        context: Context,
-        issues: Vec<Issue>,
+        context: ValidationContext,
+        issues: Vec<ErrorIssue>,
     },
-    Conflict(String),
-    Coded {
-        status: StatusCode,
-        detail: String,
-        code: &'static str,
-        meta: Option<Map<String, Value>>,
-    },
-    PayloadTooLarge(Option<&'static str>),
-    ModelNotAllowed(Box<ModelNotAllowed>),
-    BadGateway(String),
-    Unavailable(String),
-    Internal(String),
 }
 
-struct Entry {
-    status: StatusCode,
-    detail: String,
-    code: Option<&'static str>,
-    meta: Option<Map<String, Value>>,
+impl fmt::Display for ApiError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Http(error) => formatter.write_str(&error.detail),
+            Self::Validation { context, .. } => formatter.write_str(context.label()),
+        }
+    }
 }
 
-impl Entry {
-    fn plain(status: StatusCode, detail: impl Into<String>) -> Self {
-        Self {
+impl std::error::Error for ApiError {}
+
+impl ApiError {
+    pub fn new(status: StatusCode, detail: impl Into<String>) -> Self {
+        Self::Http(HttpError {
             status,
             detail: detail.into(),
             code: None,
             meta: None,
-        }
-    }
-}
-
-impl ApiError {
-    pub(crate) fn not_found(message: impl Into<String>) -> Self {
-        ApiError::NotFound(message.into())
+        })
     }
 
-    pub(crate) fn bad_request(message: impl Into<String>) -> Self {
-        ApiError::BadRequest(message.into())
+    pub fn with_code(
+        status: StatusCode,
+        detail: impl Into<String>,
+        code: impl Into<String>,
+    ) -> Self {
+        Self::Http(HttpError {
+            status,
+            detail: detail.into(),
+            code: Some(code.into()),
+            meta: None,
+        })
     }
 
-    pub(crate) fn internal(message: impl Into<String>) -> Self {
-        ApiError::Internal(message.into())
+    pub fn with_code_and_meta(
+        status: StatusCode,
+        detail: impl Into<String>,
+        code: impl Into<String>,
+        meta: Map<String, Value>,
+    ) -> Self {
+        Self::Http(HttpError {
+            status,
+            detail: detail.into(),
+            code: Some(code.into()),
+            meta: Some(meta),
+        })
     }
 
-    pub(crate) fn invalid_body(message: impl Into<String>) -> Self {
-        ApiError::Validation {
-            context: Context::Body,
-            issues: vec![Issue {
-                field: "body".to_owned(),
-                message: message.into(),
-            }],
-        }
+    pub fn bad_request(detail: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, detail)
     }
 
-    pub(crate) fn status(&self) -> StatusCode {
+    pub fn unauthorized() -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, "Authentication required.")
+    }
+
+    pub fn unauthorized_with_code(code: impl Into<String>) -> Self {
+        Self::with_code(StatusCode::UNAUTHORIZED, "Authentication required.", code)
+    }
+
+    pub fn forbidden() -> Self {
+        Self::new(StatusCode::FORBIDDEN, "Access denied.")
+    }
+
+    pub fn not_found(detail: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, detail)
+    }
+
+    pub fn validation(issues: Vec<ErrorIssue>) -> Self {
+        Self::validation_for(ValidationContext::Body, issues)
+    }
+
+    pub fn validation_for(context: ValidationContext, issues: Vec<ErrorIssue>) -> Self {
+        Self::Validation { context, issues }
+    }
+
+    pub fn status(&self) -> StatusCode {
         match self {
-            ApiError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
-            ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
-            ApiError::NotFound(_) => StatusCode::NOT_FOUND,
-            ApiError::BadRequest(_) | ApiError::ProjectRequired | ApiError::Validation { .. } => {
-                StatusCode::BAD_REQUEST
-            }
-            ApiError::Conflict(_) => StatusCode::CONFLICT,
-            ApiError::Coded { status, .. } => *status,
-            ApiError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
-            ApiError::ModelNotAllowed(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            ApiError::BadGateway(_) => StatusCode::BAD_GATEWAY,
-            ApiError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
-            ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Http(error) => error.status,
+            Self::Validation { .. } => StatusCode::BAD_REQUEST,
         }
     }
 
-    pub(crate) fn respond(&self, family: Family, request_id: Option<&RequestId>) -> Response {
-        match family {
-            Family::Fabro => self.fabro(request_id),
-            Family::Mastra => self.mastra(),
-        }
-    }
-
-    pub(crate) fn fabro(&self, request_id: Option<&RequestId>) -> Response {
-        if let ApiError::PayloadTooLarge(None) = self {
-            let mut response = (StatusCode::PAYLOAD_TOO_LARGE, FABRO_BODY_TOO_LARGE).into_response();
-            response.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/plain; charset=utf-8"),
-            );
-            return response;
-        }
-        (self.status(), Json(self.fabro_body(request_id))).into_response()
-    }
-
-    pub(crate) fn fabro_body(&self, request_id: Option<&RequestId>) -> Value {
-        let mut body = Map::new();
-        body.insert(
-            "errors".to_owned(),
-            Value::Array(vec![self.fabro_entry(request_id)]),
-        );
-        if let Some(id) = request_id {
-            body.insert("request_id".to_owned(), json!(id.as_str()));
-        }
-        Value::Object(body)
-    }
-
-    pub(crate) fn fabro_entry(&self, request_id: Option<&RequestId>) -> Value {
-        let entry = self.fabro_parts();
-        let mut object = Map::new();
-        object.insert("status".to_owned(), json!(entry.status.as_u16().to_string()));
-        object.insert(
-            "title".to_owned(),
-            json!(entry.status.canonical_reason().unwrap_or("Unknown")),
-        );
-        object.insert("detail".to_owned(), json!(entry.detail));
-        if let Some(code) = entry.code {
-            object.insert("code".to_owned(), json!(code));
-        }
-        if let Some(meta) = entry.meta {
-            object.insert("meta".to_owned(), Value::Object(meta));
-        }
-        if let Some(id) = request_id {
-            object.insert("request_id".to_owned(), json!(id.as_str()));
-        }
-        Value::Object(object)
-    }
-
-    fn fabro_parts(&self) -> Entry {
+    pub fn encode_fabro(&self, request_id: Option<RequestId>) -> Response {
         let status = self.status();
+        let rendered = request_id.map(|id| id.render());
+        let mut entry = Map::new();
+        entry.insert("status".into(), json!(status.as_u16().to_string()));
+        entry.insert(
+            "title".into(),
+            json!(status.canonical_reason().unwrap_or("Unknown")),
+        );
+        entry.insert("detail".into(), json!(self.fabro_detail()));
+        if let Self::Http(error) = self {
+            if let Some(code) = &error.code {
+                entry.insert("code".into(), json!(code));
+            }
+            if let Some(meta) = &error.meta {
+                entry.insert("meta".into(), Value::Object(meta.clone()));
+            }
+        }
+        if let Some(request_id) = &rendered {
+            entry.insert("request_id".into(), json!(request_id));
+        }
+        let mut body = Map::new();
+        body.insert("errors".into(), Value::Array(vec![Value::Object(entry)]));
+        if let Some(request_id) = rendered {
+            body.insert("request_id".into(), json!(request_id));
+        }
+        let mut response = (status, Json(Value::Object(body))).into_response();
+        if let Some(request_id) = request_id {
+            if let Ok(value) = axum::http::HeaderValue::from_str(&request_id.render()) {
+                response
+                    .headers_mut()
+                    .insert(super::request_id::HEADER, value);
+            }
+        }
+        response
+    }
+
+    pub fn encode_mastra(&self) -> Response {
+        let status = self.status();
+        let body = match self {
+            Self::Validation { context, issues } => json!({
+                "error": context.label(),
+                "issues": issues.iter().map(|issue| json!({
+                    "field": if issue.path.is_empty() { "root".to_owned() } else { issue.path.join(".") },
+                    "code": issue.code,
+                    "message": issue.message
+                })).collect::<Vec<_>>()
+            }),
+            Self::Http(error) => {
+                let mut body = Map::new();
+                body.insert("error".into(), json!(error.detail));
+                if let Some(code) = &error.code {
+                    body.insert("code".into(), json!(code));
+                }
+                if let Some(meta) = &error.meta {
+                    body.insert("meta".into(), Value::Object(meta.clone()));
+                }
+                Value::Object(body)
+            }
+        };
+        (status, Json(body)).into_response()
+    }
+
+    fn fabro_detail(&self) -> &str {
         match self {
-            ApiError::Unauthorized(rejection) => Entry {
-                status,
-                detail: "Authentication required.".to_owned(),
-                code: match rejection {
-                    Rejection::Missing => None,
-                    Rejection::Invalid => Some("access_token_invalid"),
-                    Rejection::Expired => Some("access_token_expired"),
-                },
-                meta: None,
-            },
-            ApiError::Forbidden(_) => Entry::plain(status, "Access denied."),
-            ApiError::NotFound(message)
-            | ApiError::BadRequest(message)
-            | ApiError::Conflict(message)
-            | ApiError::BadGateway(message)
-            | ApiError::Unavailable(message)
-            | ApiError::Internal(message) => Entry::plain(status, message.clone()),
-            ApiError::ProjectRequired => Entry {
-                status,
-                detail: project_required_message().to_owned(),
-                code: Some("project_required"),
-                meta: None,
-            },
-            ApiError::Validation { context, issues } => Entry::plain(
-                status,
-                format!("Invalid {}: {}", context.label(), join_issues(issues)),
-            ),
-            ApiError::Coded {
-                detail, code, meta, ..
-            } => Entry {
-                status,
-                detail: detail.clone(),
-                code: Some(code),
-                meta: meta.clone(),
-            },
-            ApiError::PayloadTooLarge(code) => Entry {
-                status,
-                detail: "Request body too large.".to_owned(),
-                code: *code,
-                meta: None,
-            },
-            ApiError::ModelNotAllowed(denied) => Entry::plain(status, denied.message.clone()),
+            Self::Http(error) => &error.detail,
+            Self::Validation { context, .. } => context.label(),
         }
     }
-
-    pub(crate) fn mastra(&self) -> Response {
-        (self.status(), Json(self.mastra_body())).into_response()
-    }
-
-    pub(crate) fn mastra_body(&self) -> Value {
-        match self {
-            ApiError::Unauthorized(Rejection::Missing) => json!({"error": "Authentication required"}),
-            ApiError::Unauthorized(_) => json!({"error": "Invalid or expired token"}),
-            ApiError::Forbidden(Denial::Permission(permission)) => json!({
-                "error": "Forbidden",
-                "message": format!("Missing required permission: {permission}"),
-            }),
-            ApiError::Forbidden(_) => json!({"error": "Forbidden"}),
-            ApiError::NotFound(message)
-            | ApiError::BadRequest(message)
-            | ApiError::Conflict(message)
-            | ApiError::BadGateway(message)
-            | ApiError::Unavailable(message) => json!({"error": message}),
-            ApiError::Internal(_) => json!({"error": "Internal Server Error"}),
-            ApiError::ProjectRequired => json!({"error": project_required_message()}),
-            ApiError::Validation { context, issues } => json!({
-                "error": format!("Invalid {}", context.label()),
-                "issues": issues
-                    .iter()
-                    .map(|issue| json!({"field": issue.field, "message": issue.message}))
-                    .collect::<Vec<_>>(),
-            }),
-            ApiError::Coded { detail, code, .. } => json!({"error": detail, "code": code}),
-            ApiError::PayloadTooLarge(_) => json!({"error": "Request body too large"}),
-            ApiError::ModelNotAllowed(denied) => json!({
-                "error": {
-                    "code": denied.code,
-                    "message": denied.message,
-                    "allowed": denied.allowed,
-                    "attempted": denied.attempted,
-                    "offendingLabel": denied.offending_label,
-                },
-            }),
-        }
-    }
-}
-
-const fn project_required_message() -> &'static str {
-    "Project is required: send the X-Scarlett-Project header."
-}
-
-fn join_issues(issues: &[Issue]) -> String {
-    issues
-        .iter()
-        .map(|issue| format!("{}: {}", issue.field, issue.message))
-        .collect::<Vec<_>>()
-        .join("; ")
 }
 
 #[cfg(test)]
-#[path = "error_tests.rs"]
-mod tests;
+mod tests {
+    use axum::body::{Body, to_bytes};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::*;
+
+    async fn body(response: Response) -> Value {
+        let bytes = to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap_or_else(|error| panic!("error body: {error}"));
+        serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("error json: {error}"))
+    }
+
+    #[tokio::test]
+    async fn fabro_error_body_is_literal_and_carries_request_id() {
+        let id = RequestId::from_uuid(Uuid::nil());
+        let response = ApiError::with_code(
+            StatusCode::UNAUTHORIZED,
+            "Authentication required.",
+            "access_token_expired",
+        )
+        .encode_fabro(Some(id));
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            response
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok()),
+            Some("00000000-0000-0000-0000-000000000000")
+        );
+        assert_eq!(
+            body(response).await,
+            json!({
+                "errors": [{
+                    "status": "401",
+                    "title": "Unauthorized",
+                    "detail": "Authentication required.",
+                    "code": "access_token_expired",
+                    "request_id": "00000000-0000-0000-0000-000000000000"
+                }],
+                "request_id": "00000000-0000-0000-0000-000000000000"
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn mastra_error_and_validation_bodies_are_literal() {
+        let missing = ApiError::not_found("Run not found").encode_mastra();
+        assert_eq!(body(missing).await, json!({"error": "Run not found"}));
+        let invalid = ApiError::validation(vec![ErrorIssue {
+            path: vec!["runId".into()],
+            code: "invalid_type".into(),
+            message: "Required".into(),
+        }])
+        .encode_mastra();
+        assert_eq!(
+            body(invalid).await,
+            json!({
+                "error": "Invalid request body",
+                "issues": [{"field": "runId", "code": "invalid_type", "message": "Required"}]
+            })
+        );
+        let issue = ErrorIssue {
+            path: vec!["limit".into()],
+            code: "too_big".into(),
+            message: "Too large".into(),
+        };
+        assert_eq!(
+            body(
+                ApiError::validation_for(ValidationContext::Query, vec![issue.clone()])
+                    .encode_mastra()
+            )
+            .await,
+            json!({
+                "error": "Invalid query parameters",
+                "issues": [{"field": "limit", "code": "too_big", "message": "Too large"}]
+            })
+        );
+        assert_eq!(
+            body(ApiError::validation_for(ValidationContext::Path, vec![issue]).encode_mastra())
+                .await,
+            json!({
+                "error": "Invalid path parameters",
+                "issues": [{"field": "limit", "code": "too_big", "message": "Too large"}]
+            })
+        );
+    }
+
+    #[test]
+    fn response_type_is_send() {
+        fn assert_send<T: Send>(_: T) {}
+        assert_send(Body::empty());
+    }
+}
