@@ -16,6 +16,9 @@ use crate::units::{
     parity::{ApiPrincipal, ProjectScope, mastra::stored_scope::StoredScope},
 };
 
+#[cfg(test)]
+#[path = "a2a/cancel_tests.rs"]
+mod cancel_tests;
 #[path = "a2a/generation.rs"]
 mod generation;
 #[path = "a2a/send.rs"]
@@ -26,6 +29,8 @@ mod subscription;
 mod tasks;
 #[path = "a2a/wire.rs"]
 mod wire;
+#[cfg(test)]
+const TASK_MIGRATION: &str = include_str!("../../../../../../migrations/0452-a2a-tasks.sql");
 
 use send::message_send;
 use subscription::*;

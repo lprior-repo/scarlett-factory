@@ -83,15 +83,15 @@ async fn abort_scoped_run(
     agent_id: &str,
     task_id: &str,
 ) {
-    let owned = load_task(&storage.pool, scope, agent_id, task_id)
-        .await
-        .ok()
-        .flatten()
-        .is_some();
-    if owned {
-        use crate::units::factory_scarlett_api_agent_subscribe as runs;
-        let _ = runs::abort_run(runs::storage_instance_id(storage), agent_id, task_id).await;
-    }
+    use crate::units::factory_scarlett_api_agent_subscribe as runs;
+    let _ = runs::abort_run(
+        runs::storage_instance_id(storage),
+        agent_id,
+        task_id,
+        scope.org_id(),
+        scope.project_id(),
+    )
+    .await;
 }
 
 pub(super) async fn get_task(

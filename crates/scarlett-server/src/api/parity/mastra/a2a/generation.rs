@@ -15,7 +15,15 @@ pub(super) async fn execute(
     mut task: Value,
     streaming: bool,
 ) -> Result<Value, sqlx::Error> {
-    let generation = dispatch(storage, &scope, &stored_scope, agent_id, parts, input, streaming);
+    let generation = dispatch(
+        storage,
+        &scope,
+        &stored_scope,
+        agent_id,
+        parts,
+        input,
+        streaming,
+    );
     let outcome = tokio::select! {
         result = generation => result,
         _ = tokio::time::sleep(Duration::from_secs(180)) => {
@@ -63,14 +71,14 @@ fn outcome_state(task: &Value) -> &str {
 }
 
 async fn abort_owned(storage: &ProjectReads, scope: &ProjectScope, agent_id: &str, task_id: &str) {
-    if load_task(&storage.pool, scope, agent_id, task_id)
-        .await
-        .ok()
-        .flatten()
-        .is_some()
-    {
-        let _ = runs::abort_run(runs::storage_instance_id(storage), agent_id, task_id).await;
-    }
+    let _ = runs::abort_run(
+        runs::storage_instance_id(storage),
+        agent_id,
+        task_id,
+        scope.org_id(),
+        scope.project_id(),
+    )
+    .await;
 }
 
 async fn wait_for_cancel(
