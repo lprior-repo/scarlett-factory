@@ -28,6 +28,7 @@ mod configuration_tests;
 pub use crate::units::parity::ProjectScope as Scope;
 pub use configuration_service::ConfigurationService;
 pub(super) use configuration_store::lock_environment_for_automation_reference_check;
+pub(crate) use configuration_store::seed_default_environment;
 pub use configuration_store::{EnvironmentStore, McpServerStore, PgConfigurationStore};
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;

@@ -217,6 +217,11 @@ async fn initialize(
     .execute(&mut *transaction)
     .await?;
     sqlx::raw_sql(include_str!(
+        "../../../../migrations/0110-install-session.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
         "../../../../migrations/0120-api-workflow-versions.sql"
     ))
     .execute(&mut *transaction)

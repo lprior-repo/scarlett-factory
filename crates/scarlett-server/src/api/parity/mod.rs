@@ -445,14 +445,14 @@ mod registry_tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Fabro)
                 .count(),
-            76
+            84
         );
         assert_eq!(
             OPERATIONS
                 .iter()
                 .filter(|operation| operation.state == State::ExistingSurface)
                 .count(),
-            91
+            83
         );
         let keys = OPERATIONS
             .iter()
@@ -577,7 +577,7 @@ mod registry_tests {
             .clone()
             .oneshot(local_request(Method::GET, "/install/session"))
             .await?;
-        assert_eq!(local.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(local.status(), StatusCode::IM_A_TEAPOT);
         let implemented = app
             .clone()
             .oneshot(local_request(Method::POST, "/auth/login/dev-token"))

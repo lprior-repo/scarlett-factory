@@ -29,6 +29,7 @@ form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink", "io"] }
 gitlab = { version = "=0.1907.0", default-features = false, features = ["client_api"] }
 globset = "0.4"
+hex = "0.4"
 hkdf = "0.12"
 hmac = "0.12"
 http-body-util = "0.1"

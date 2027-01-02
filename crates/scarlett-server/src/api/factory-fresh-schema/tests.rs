@@ -129,6 +129,7 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_provider_accounts".to_owned(),
         "scarlett_agent_model_selections".to_owned(),
         "factory_manual_run_consents".to_owned(),
+        "scarlett_install_session".to_owned(),
         "scarlett_api_run_pull_requests".to_owned(),
         "scarlett_mcp_tasks".to_owned(),
         "scarlett_trace_score_jobs".to_owned(),

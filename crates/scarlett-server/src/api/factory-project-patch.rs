@@ -4,11 +4,11 @@ use super::factory_js_text::is_whitespace as js_space;
 use super::factory_model_pack_input::{model_id, parse_fields};
 use super::factory_projects::PackSet;
 
-pub(super) struct NewProject<'a> {
-    pub(super) name: &'a str,
-    pub(super) description: Option<&'a str>,
-    pub(super) default_model_id: Option<&'a str>,
-    pub(super) model_scope: &'a str,
+pub(crate) struct NewProject<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) description: Option<&'a str>,
+    pub(crate) default_model_id: Option<&'a str>,
+    pub(crate) model_scope: &'a str,
 }
 
 impl<'a> NewProject<'a> {
