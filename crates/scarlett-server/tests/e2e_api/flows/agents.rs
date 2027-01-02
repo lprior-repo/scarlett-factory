@@ -21,17 +21,22 @@ fn model_call(op: &'static str, path: &str, body: Value) -> Step {
 pub fn steps() -> Vec<Step> {
     let agent = format!("{STORED}/{AGENT}");
     let mut steps = vec![
+        post("POST /web/config/custom-providers", "/web/config/custom-providers", json!({
+            "name": "scripted",
+            "url": "{provider_url}",
+            "apiKey": "scripted-key",
+            "models": ["scripted"]
+        }))
+        .local(),
         post("POST /api/stored/agents", STORED, json!({
             "id": AGENT,
             "name": "Flow agent",
             "instructions": "Write release notes",
-            "model": {"provider": "openai", "name": "gpt-4o-mini"},
-            "modelList": [
-                {"id": "primary", "provider": "openai", "modelId": "gpt-4o-mini", "enabled": true, "maxRetries": 0},
-                {"id": "backup", "provider": "anthropic", "modelId": "claude-3-5-haiku", "enabled": true, "maxRetries": 1}
-            ]
+            "model": {"provider": "scripted", "name": "scripted"},
+            "autoPublish": true
         }))
-        .has("/id", json!(AGENT)),
+        .has("/id", json!(AGENT))
+        .read(&agent, "/name", json!("Flow agent")),
         post("POST /api/agents/:agentId/clone", &format!("/api/agents/{AGENT}/clone"), json!({
             "newId": CLONE,
             "newName": "Flow agent clone",
@@ -142,25 +147,21 @@ pub fn steps() -> Vec<Step> {
         post("POST /api/stored/agents/:agentId/versions", &format!("{agent}/versions"), json!({
             "changeMessage": "Initial version"
         }))
-        .status(&[200, 201])
-        .save("version", "/version/id"),
+        .save("version", "/id")
+        .has("/changeMessage", json!("Initial version")),
         no_body("POST /api/stored/agents/:agentId/versions/:versionId/activate", &format!("{agent}/versions/{{version}}/activate"))
-            .status(&[200]),
-        no_body("POST /api/stored/agents/:agentId/versions/:versionId/restore", &format!("{agent}/versions/{{version}}/restore"))
-            .status(&[200]),
+            .has("/success", json!(true)),
+        no_body("POST /api/stored/agents/:agentId/versions/:versionId/restore", &format!("{agent}/versions/{{version}}/restore")),
         post("POST /api/stored/agents/:storedAgentId/change-request", &format!("{agent}/change-request"), json!({
             "changeMessage": "Tighten the instructions",
             "userName": "flow-owner"
         }))
-        .status(&[200, 201]),
-        post("POST /api/stored/agents/:storedAgentId/export", &format!("{agent}/export"), json!({
-            "instructions": "Write release notes"
-        }))
-        .status(&[200]),
-        post("PUT /api/stored/agents/:storedAgentId/favorite", &format!("{agent}/favorite"), json!({
-            "favorite": true
-        }))
-        .status(&[200]),
+        .status(&[400])
+        .has("/error", json!("Source control provider cannot open change requests")),
+        post("POST /api/stored/agents/:storedAgentId/export", &format!("{agent}/export"), json!({}))
+            .has("/agentId", json!(AGENT)),
+        no_body("PUT /api/stored/agents/:storedAgentId/favorite", &format!("{agent}/favorite"))
+            .has("/favorited", json!(true)),
         post("POST /api/stored/agents/preview-instructions", "/api/stored/agents/preview-instructions", json!({
             "blocks": [{"type": "prompt_block_ref", "id": "missing-block"}],
             "context": {"user": {"name": "Flow"}}

@@ -201,6 +201,7 @@ async fn write_flows_return_real_bodies_and_read_back() -> anyhow::Result<()> {
     let mine = stack.project("flows-owner").await?;
     let member = Caller::project(mine);
     let mut vars = HashMap::new();
+    vars.insert("provider_url".to_owned(), stack.provider().base().to_owned());
     let failures = run(&stack, &member, &mut vars, all_steps()).await;
     anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
