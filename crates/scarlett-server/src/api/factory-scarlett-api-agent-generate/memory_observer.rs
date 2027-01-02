@@ -12,9 +12,15 @@ use scarlett_runtime::memory::om::{
 };
 use scarlett_runtime::observation::observe::thread_metadata::get_thread_om_metadata;
 use scarlett_runtime::pg::{
-    om_lifecycle::{OmLifecycleError, SystemClock, set_pending_message_tokens},
+    memory_api::MemoryScope,
+    om_lifecycle::{
+        OmLifecycleError, SystemClock, set_pending_message_tokens,
+        set_pending_message_tokens_tenant_scoped,
+    },
     om_record::{
-        InitializeInput, OmRecordError, get_observational_memory, initialize_observational_memory,
+        InitializeInput, OmRecordError, get_observational_memory,
+        get_observational_memory_tenant_scoped, initialize_observational_memory,
+        initialize_observational_memory_tenant_scoped,
     },
 };
 use serde_json::Value;
@@ -65,6 +71,7 @@ pub(in super::super) enum Error {
 
 pub(in super::super) struct Prepared {
     pub(super) status: Option<Value>,
+    scope: MemoryScope,
     record_id: String,
     pending_tokens: i64,
 }
@@ -90,8 +97,9 @@ impl Prepared {
     }
 
     pub(super) async fn commit(&self, pool: &PgPool) -> Result<(), Error> {
-        set_pending_message_tokens(
+        set_pending_message_tokens_tenant_scoped(
             pool,
+            &self.scope,
             &SystemClock,
             &self.record_id,
             self.pending_tokens as f64,
@@ -103,11 +111,14 @@ impl Prepared {
 
 pub(super) async fn context(
     pool: &PgPool,
+    scope: &MemoryScope,
     thread: &str,
     resource: &str,
     stored: Option<&Value>,
 ) -> Result<Vec<String>, Error> {
-    let Some(record) = get_observational_memory(pool, Some(thread), resource).await? else {
+    let Some(record) =
+        get_observational_memory_tenant_scoped(pool, scope, Some(thread), resource).await?
+    else {
         return Ok(Vec::new());
     };
     if record.resource_id != resource || record.thread_id.as_deref() != Some(thread) {
@@ -207,7 +218,8 @@ pub(super) async fn prepare(
 ) -> Result<Prepared, Error> {
     let defaults = CONFIG.as_ref().map_err(|_| Error::Config)?;
     let config = run.observer_config.as_ref().unwrap_or(defaults);
-    let mut record = get_or_create(pool, &run.thread, &run.resource, now, config).await?;
+    let mut record =
+        get_or_create(pool, &run.scope, &run.thread, &run.resource, now, config).await?;
     if record.resource_id != run.resource || record.thread_id.as_deref() != Some(&run.thread) {
         return Err(Error::Scope);
     }
@@ -262,6 +274,7 @@ pub(super) async fn prepare(
         run.save(pool, now, None).await?;
         let result = observer_commit::commit(
             pool,
+            &run.scope,
             &record,
             &batch,
             &output,
@@ -291,6 +304,7 @@ pub(super) async fn prepare(
     let part = om_status_part(&record, Some(&run.thread), 0, &status)?;
     Ok(Prepared {
         status: Some(part),
+        scope: run.scope.clone(),
         record_id: record.id,
         pending_tokens,
     })
@@ -334,7 +348,7 @@ pub(in crate::units) async fn notification_pending_tokens(
         .as_ref()
         .map_err(|_| "invalid Factory observational-memory configuration".to_owned())?;
     let now = Utc::now();
-    let record = get_or_create(pool, thread, resource, now, config)
+    let record = get_or_create_legacy(pool, thread, resource, now, config)
         .await
         .map_err(|error| error.to_string())?;
     if record.resource_id != resource {
@@ -357,7 +371,7 @@ pub(in crate::units) async fn notification_pending_tokens(
         .map_err(|error| error.to_string())
 }
 
-async fn get_or_create(
+async fn get_or_create_legacy(
     pool: &PgPool,
     thread: &str,
     resource: &str,
@@ -370,6 +384,48 @@ async fn get_or_create(
     let timezone = iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned());
     Ok(initialize_observational_memory(
         pool,
+        InitializeInput {
+            id: &Uuid::new_v4().to_string(),
+            thread_id: Some(thread),
+            resource_id: resource,
+            active_observations: "",
+            is_observing: false,
+            is_reflecting: false,
+            is_buffering_observation: false,
+            is_buffering_reflection: false,
+            last_buffered_at_tokens: 0.0,
+            last_buffered_at_time: now.timestamp_millis() as f64,
+            observation_token_count: 0.0,
+            total_tokens_observed: 0.0,
+            total_tokens_reflected: 0.0,
+            pending_message_tokens: 0.0,
+            last_observed_at_ms: now.timestamp_millis(),
+            last_reflected_at_ms: now.timestamp_millis(),
+            observed_message_ids: None,
+            observed_timezone: Some(&timezone),
+            config,
+        },
+    )
+    .await?)
+}
+
+async fn get_or_create(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread: &str,
+    resource: &str,
+    now: DateTime<Utc>,
+    config: &Value,
+) -> Result<ObservationalMemoryRecord, Error> {
+    if let Some(record) =
+        get_observational_memory_tenant_scoped(pool, scope, Some(thread), resource).await?
+    {
+        return Ok(record);
+    }
+    let timezone = iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned());
+    Ok(initialize_observational_memory_tenant_scoped(
+        pool,
+        scope,
         InitializeInput {
             id: &Uuid::new_v4().to_string(),
             now_ms: now.timestamp_millis(),

@@ -831,7 +831,7 @@ pub(super) async fn enhance_instructions(
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
     }
-    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+    let scope = match StoredScope::require(&storage.pool, &request, request.headers()).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };

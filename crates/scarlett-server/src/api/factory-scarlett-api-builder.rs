@@ -875,8 +875,6 @@ pub(crate) async fn handle(
                 super::factory_scarlett_api_agent_generate::handle(
                     Extension(storage),
                     request.extensions().get().cloned().map(Extension),
-                    #[cfg(test)]
-                    request.extensions().get().cloned().map(Extension),
                     request,
                 )
                 .await

@@ -83,8 +83,6 @@ pub(super) fn invoke_agent<'a>(
         let response = factory_scarlett_api_agent_generate::handle(
             Extension(services.storage.clone()),
             services.extensions.get().cloned().map(Extension),
-            #[cfg(test)]
-            services.extensions.get().cloned().map(Extension),
             request,
         )
         .await;

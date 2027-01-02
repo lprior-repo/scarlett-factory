@@ -280,6 +280,7 @@ async fn seed_network_root(pool: &sqlx::PgPool, agents: Value) -> TestResult {
     crate::boot::initialize(pool)
         .await
         .map_err(std::io::Error::other)?;
+    crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(pool).await?;
     sqlx::query("INSERT INTO scarlett_agents (id,status,\"activeVersionId\",\"authorId\",visibility,\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,'local','private',now(),now())")
         .bind(STORED_ROOT)
         .bind(format!("{STORED_ROOT}-v1"))
@@ -864,6 +865,7 @@ async fn takeover_fences_stale_claim_and_journal_epoch() -> TestResult {
         run_id,
         "local",
         Some(("local", run_id)),
+        None,
         &HeaderMap::new(),
     )
     .await
@@ -894,6 +896,7 @@ async fn takeover_fences_stale_claim_and_journal_epoch() -> TestResult {
         run_id,
         "local",
         Some(("local", run_id)),
+        None,
         &HeaderMap::new(),
     )
     .await

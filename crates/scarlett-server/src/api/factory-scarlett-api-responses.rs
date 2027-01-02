@@ -10,6 +10,7 @@ use super::factory_scarlett_api_auth::{
     BODY_LIMIT, parse_json_body, payload_too_large, received_type, root_object_error,
 };
 use super::factory_scarlett_api_stored_agents::{hono_param, models::Selections};
+use super::parity::mastra::stored_scope::StoredScope;
 use super::{ProjectReads, native_json};
 
 pub(super) use super::factory_scarlett_api_agent_generate::{
@@ -105,6 +106,13 @@ async fn create(request: Request, project_id: Uuid) -> Response {
             "Internal Server Error",
         );
     };
+    let Some(scope) = StoredScope::from_verified(&parts.extensions) else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            headers,
+            "Internal Server Error",
+        );
+    };
     let caller = compose::scope(&parts.extensions);
     let selections = parts
         .extensions
@@ -113,7 +121,7 @@ async fn create(request: Request, project_id: Uuid) -> Response {
     let stream = input.stream;
     let result = execute(
         storage,
-        super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions),
+        &scope,
         selections,
         input,
         caller,
@@ -132,7 +140,7 @@ async fn create(request: Request, project_id: Uuid) -> Response {
 
 async fn execute(
     project: &ProjectReads,
-    scope: Option<&super::parity::mastra::stored_scope::StoredScope>,
+    scope: &StoredScope,
     selections: Option<&Selections>,
     mut input: Create<'_>,
     caller: &str,

@@ -73,9 +73,7 @@ impl SignalType {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.as_str() == text)
+        Self::ALL.into_iter().find(|kind| kind.as_str() == text)
     }
 }
 
@@ -262,7 +260,10 @@ impl Schedule {
         let prefix = Self::id_prefix(target);
         let slug = raw.trim().strip_prefix(prefix).unwrap_or(raw.trim());
         let mut id = prefix.to_owned();
-        for word in slug.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()) {
+        for word in slug
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+        {
             if id.len() > prefix.len() {
                 id.push('-');
             }
@@ -297,6 +298,8 @@ pub struct Trigger {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TriggerOutcome {
+    Pending,
+    Running,
     Published,
     Succeeded,
     Delivered,
@@ -315,7 +318,9 @@ pub enum TriggerOutcome {
 }
 
 impl TriggerOutcome {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
+        Self::Pending,
+        Self::Running,
         Self::Published,
         Self::Succeeded,
         Self::Delivered,
@@ -335,6 +340,8 @@ impl TriggerOutcome {
 
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
             Self::Published => "published",
             Self::Succeeded => "succeeded",
             Self::Delivered => "delivered",

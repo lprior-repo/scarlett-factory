@@ -87,7 +87,7 @@ pub(in crate::units) async fn import_registry_skill(
     input: Value,
 ) -> Response {
     let headers = request.headers();
-    let scope = match StoredScope::require(request.extensions(), headers) {
+    let scope = match StoredScope::require(pool, &request, headers).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };

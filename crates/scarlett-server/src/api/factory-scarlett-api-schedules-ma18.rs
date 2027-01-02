@@ -2,7 +2,7 @@
 
 //! Production mount for the project-scoped schedules API (`scarlett-ma18-schedules`).
 //!
-//! Requests carrying an `x-scarlett-project` header are served by the MA18 service;
+//! Requests carrying a verified project scope are served by the MA18 service;
 //! everything else keeps flowing through the legacy unscoped handlers. The MA18
 //! service owns the scoped rows (those with non-null `org_id`/`project_id`), so the
 //! legacy worker is explicitly excluded from them (see `schedule_worker.rs`).
@@ -18,9 +18,9 @@ use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
 
-use scarlett_ma18_schedules::domain::{Schedule, Target, TargetKind, TriggerOutcome};
+use scarlett_ma18_schedules::domain::{AgentTarget, Schedule, Target, TargetKind, TriggerOutcome};
+use scarlett_ma18_schedules::events::PostgresTaskEvents;
 use scarlett_ma18_schedules::http::HttpState;
-use scarlett_ma18_schedules::memory::task_event_matches;
 use scarlett_ma18_schedules::ports::{
     Clock, Fire, FireOutcome, Ids, PortError, Principal, PrincipalPort, ProjectResolver,
     ProjectScope, Projects, Scheduler, SystemClock, TargetAccess, TargetCatalog, TaskEvents,
@@ -37,8 +37,10 @@ use super::super::factory_scarlett_api_agent_generate as generate;
 use super::super::factory_scarlett_api_agents::agent_is_registered;
 use super::super::factory_scarlett_api_workflows::workflow_is_registered;
 use super::super::factory_scarlett_api_workflows::{
-    WorkflowRunStart, is_processor_workflow, persist_scheduled_processor,
+    StartError, WorkflowRunStart, is_processor_workflow, persist_scheduled_processor,
 };
+use super::super::parity::mastra::stored_scope::StoredScope;
+use super::super::parity::{ApiPrincipal, PrincipalKind, ProjectScope as VerifiedProjectScope};
 use super::{ProjectReads, native_json};
 
 const CROSS_PROCESS_RECHECK: Duration = Duration::from_secs(5);
@@ -87,7 +89,7 @@ fn http_state(projects: &ProjectReads) -> HttpState {
     let background_tasks = Arc::new(BackgroundTaskService::new(
         store,
         Arc::new(PostgresTaskRunner::new(pool.clone())),
-        Arc::new(PostgresTaskEvents { pool }),
+        Arc::new(PostgresTaskEvents::new(pool)),
     ));
     HttpState {
         schedules,
@@ -128,10 +130,9 @@ impl PrincipalPort for LocalPrincipal {
 
     fn requested_project(request: &Request) -> Option<String> {
         request
-            .headers()
-            .get("x-scarlett-project")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned)
+            .extensions()
+            .get::<super::super::parity::ProjectScope>()
+            .map(|scope| scope.project_id().to_string())
     }
 }
 
@@ -292,21 +293,13 @@ struct ProductionScheduler {
 impl Scheduler for ProductionScheduler {
     async fn fire(
         &self,
-        _scope: &ProjectScope,
+        scope: &ProjectScope,
         schedule: &Schedule,
         fire: &Fire,
     ) -> Result<FireOutcome, PortError> {
         match &schedule.target {
             Target::Workflow(target) => fire_workflow(&self.projects, schedule, target, fire).await,
-            Target::Agent(target) => {
-                fire_agent(
-                    &self.projects,
-                    target.agent_id.as_str(),
-                    &target.prompt,
-                    fire,
-                )
-                .await
-            }
+            Target::Agent(target) => fire_agent(&self.projects, scope, target, fire).await,
         }
     }
 }
@@ -368,6 +361,10 @@ async fn fire_workflow(
                 error,
             })
         }
+        Err(StartError::ScheduleCollision) => {
+            let _ = tx.rollback().await;
+            existing_workflow_outcome(projects, &target.workflow_id, &fire.claim_id).await
+        }
         Err(error) => {
             let _ = tx.rollback().await;
             Ok(FireOutcome {
@@ -379,33 +376,90 @@ async fn fire_workflow(
     }
 }
 
+async fn existing_workflow_outcome(
+    projects: &ProjectReads,
+    workflow_id: &str,
+    run_id: &str,
+) -> Result<FireOutcome, PortError> {
+    let status = sqlx::query_scalar::<_, String>(
+        "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_optional(&projects.pool)
+    .await
+    .map_err(|error| PortError::Internal(error.to_string()))?;
+    let Some(status) = status else {
+        return Err(PortError::Internal(
+            "Scheduled workflow collision had no persisted run".to_owned(),
+        ));
+    };
+    let failed = !matches!(status.as_str(), "success" | "running" | "suspended");
+    Ok(FireOutcome {
+        run_id: Some(run_id.to_owned()),
+        outcome: if failed {
+            TriggerOutcome::Failed
+        } else {
+            TriggerOutcome::Published
+        },
+        error: failed.then(|| format!("Scheduled workflow run finished as {status}")),
+    })
+}
+
 async fn fire_agent(
     projects: &ProjectReads,
-    agent_id: &str,
-    prompt: &str,
+    scope: &ProjectScope,
+    target: &AgentTarget,
     fire: &Fire,
 ) -> Result<FireOutcome, PortError> {
-    if agent_is_registered(agent_id) {
+    if target.agent_id.is_empty()
+        || !target
+            .agent_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
+    {
         return Ok(FireOutcome {
             run_id: None,
             outcome: TriggerOutcome::Failed,
-            error: Some("Scheduled agent target has no native executor".to_owned()),
+            error: Some("Invalid scheduled agent ID".to_owned()),
         });
     }
-    let request = Request::post(format!("/api/agents/{agent_id}/generate"))
+    let mut input = serde_json::json!({
+        "messages": target.prompt,
+        "runId": fire.claim_id,
+    });
+    if let (Some(thread), Some(resource)) =
+        (target.thread_id.as_deref(), target.resource_id.as_deref())
+    {
+        input["memory"] = serde_json::json!({"thread": thread, "resource": resource});
+    }
+    let mut request = Request::post(format!("/api/agents/{}/generate", target.agent_id))
         .header(axum::http::header::HOST, "localhost")
         .header(axum::http::header::ORIGIN, "http://localhost")
         .header(axum::http::header::CONTENT_TYPE, "application/json")
-        .body(axum::body::Body::from(
-            serde_json::json!({"messages": prompt, "runId": fire.claim_id}).to_string(),
-        ))
+        .body(axum::body::Body::from(input.to_string()))
         .map_err(|error| PortError::Internal(error.to_string()))?;
-    let response = generate::handle(
-        Extension(projects.clone()),
+    request
+        .extensions_mut()
+        .insert(VerifiedProjectScope::new(scope.org.clone(), scope.project));
+    request.extensions_mut().insert(ApiPrincipal::new(
+        scope.org.clone(),
+        "local",
+        vec![scope.project],
+        Some(scope.project),
+        PrincipalKind::Local,
+    ));
+    request
+        .extensions_mut()
+        .insert(StoredScope::new(scope.org.clone(), scope.project, "local"));
+    let response = generate::dispatch(
+        projects.clone(),
         None,
         #[cfg(test)]
         None,
         request,
+        None,
+        None,
     )
     .await;
     if !response.status().is_success() {
@@ -441,63 +495,6 @@ async fn fire_agent(
 }
 
 // ---------------------------------------------------------------------------
-// Background task events (SSE) — backed by Postgres LISTEN/NOTIFY
-// ---------------------------------------------------------------------------
-
-struct PostgresTaskEvents {
-    pool: PgPool,
-}
-
-#[async_trait]
-impl TaskEvents for PostgresTaskEvents {
-    async fn subscribe(
-        &self,
-        scope: &ProjectScope,
-        filter: &TaskStreamFilter,
-    ) -> Result<tokio::sync::mpsc::Receiver<Result<Value, PortError>>, PortError> {
-        let (tx, rx) = tokio::sync::mpsc::channel(64);
-        let pool = self.pool.clone();
-        let scope = scope.clone();
-        let filter = filter.clone();
-        tokio::spawn(async move {
-            let result = async {
-                let mut listener = sqlx::postgres::PgListener::connect_with(&pool)
-                    .await
-                    .map_err(|error| PortError::Internal(error.to_string()))?;
-                let channel = format!("scarlett:background-tasks:{}:{}", scope.org, scope.project);
-                listener
-                    .listen(&channel)
-                    .await
-                    .map_err(|error| PortError::Internal(error.to_string()))?;
-                loop {
-                    let Some(notification) = listener
-                        .try_recv()
-                        .await
-                        .map_err(|error| PortError::Internal(error.to_string()))?
-                    else {
-                        return Err(PortError::Internal(
-                            "background task event listener disconnected".to_owned(),
-                        ));
-                    };
-                    let event: Value = serde_json::from_str(notification.payload())
-                        .map_err(|error| PortError::Internal(error.to_string()))?;
-                    if !task_event_matches(&event, &filter) {
-                        continue;
-                    }
-                    if tx.send(Ok(event)).await.is_err() {
-                        return Ok(());
-                    }
-                }
-            };
-            if let Err(error) = result.await {
-                let _ = tx.send(Err(error)).await;
-            }
-        });
-        Ok(rx)
-    }
-}
-
-// ---------------------------------------------------------------------------
 // IDs
 // ---------------------------------------------------------------------------
 
@@ -523,12 +520,24 @@ pub(super) async fn run_due(
 ) -> u64 {
     let service = service(&projects);
     let pool = projects.pool.clone();
-    factory_route_dispatch_supervisor::run_owned(wake, shutdown, move || {
-        let service = Arc::clone(&service);
-        let pool = pool.clone();
-        async move { attempt(&service, &pool).await }
+    let fires = Arc::new(tokio::sync::Mutex::new(tokio::task::JoinSet::new()));
+    let settled = factory_route_dispatch_supervisor::run_owned(wake, shutdown, {
+        let fires = Arc::clone(&fires);
+        move || {
+            let service = Arc::clone(&service);
+            let pool = pool.clone();
+            let fires = Arc::clone(&fires);
+            async move { attempt(&service, &pool, &fires).await }
+        }
     })
-    .await
+    .await;
+    let mut fires = fires.lock().await;
+    while let Some(result) = fires.join_next().await {
+        if let Err(error) = result {
+            tracing::error!(%error, "Supervised schedule fire task failed");
+        }
+    }
+    settled
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -544,6 +553,7 @@ enum DispatchError {
 async fn attempt(
     service: &Arc<ScheduleService>,
     pool: &PgPool,
+    fires: &Arc<tokio::sync::Mutex<tokio::task::JoinSet<()>>>,
 ) -> Result<PumpOutcome, DispatchError> {
     let scopes = tokio::time::timeout(DISPATCH_DEADLINE, due_scopes(pool))
         .await
@@ -561,11 +571,20 @@ async fn attempt(
     }
     let mut dispatched = 0usize;
     for scope in scopes {
-        let count = tokio::time::timeout(DISPATCH_DEADLINE, service.dispatch_due(&scope))
+        let pending = tokio::time::timeout(DISPATCH_DEADLINE, service.claim_next(&scope, None))
             .await
             .map_err(|_| DispatchError::Deadline)?
             .map_err(|error| DispatchError::Service(format!("{error:?}")))?;
-        dispatched += count;
+        let Some(pending) = pending else {
+            continue;
+        };
+        dispatched += 1;
+        let service = Arc::clone(service);
+        fires.lock().await.spawn(async move {
+            if let Err(error) = service.execute_pending(&scope, pending).await {
+                tracing::error!(?error, "Supervised schedule fire settlement failed");
+            }
+        });
     }
     Ok(if dispatched > 0 {
         PumpOutcome::Settled
@@ -576,9 +595,13 @@ async fn attempt(
 
 async fn due_scopes(pool: &PgPool) -> Result<Vec<ProjectScope>, sqlx::Error> {
     let rows: Vec<(String, uuid::Uuid)> = sqlx::query_as(
-        "SELECT DISTINCT org_id, project_id FROM public.scarlett_schedules \
+        "SELECT org_id, project_id FROM public.scarlett_schedules \
          WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND status = 'active' \
-         AND next_fire_at <= (extract(epoch FROM transaction_timestamp()) * 1000)::bigint",
+         AND next_fire_at <= (extract(epoch FROM transaction_timestamp()) * 1000)::bigint \
+         UNION SELECT org_id, project_id FROM public.scarlett_schedule_triggers \
+         WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND (outcome = 'pending' \
+         OR (outcome = 'running' AND actual_fire_at + 180000 <= \
+         (extract(epoch FROM transaction_timestamp()) * 1000)::bigint))",
     )
     .fetch_all(pool)
     .await?;
@@ -589,11 +612,14 @@ async fn due_scopes(pool: &PgPool) -> Result<Vec<ProjectScope>, sqlx::Error> {
 }
 
 async fn earliest_due(pool: &PgPool) -> Result<Option<i64>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT next_fire_at FROM public.scarlett_schedules \
+    sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT MIN(due) FROM (SELECT next_fire_at AS due FROM public.scarlett_schedules \
          WHERE org_id IS NOT NULL AND project_id IS NOT NULL AND status = 'active' \
-         ORDER BY next_fire_at LIMIT 1",
+         UNION ALL SELECT CASE WHEN outcome = 'pending' THEN actual_fire_at \
+         ELSE actual_fire_at + 180000 END FROM public.scarlett_schedule_triggers \
+         WHERE org_id IS NOT NULL AND project_id IS NOT NULL \
+         AND outcome IN ('pending','running')) pending",
     )
-    .fetch_optional(pool)
+    .fetch_one(pool)
     .await
 }

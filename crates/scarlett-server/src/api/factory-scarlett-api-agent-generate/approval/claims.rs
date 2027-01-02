@@ -24,6 +24,38 @@ pub(in crate::units) enum ClaimError {
     Database(#[from] sqlx::Error),
 }
 
+pub(in crate::units) async fn abort_approval(
+    pool: &PgPool,
+    owner: &str,
+    agent: &str,
+    run_id: Option<&str>,
+    thread_id: Option<&str>,
+    resource_id: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE public.scarlett_workflow_snapshot
+           SET snapshot=(snapshot - 'claimExpiresAt' - 'executionOwner')
+                       || '{"status":"aborted","claim":null}'::jsonb,
+               "updatedAt"=now(),"updatedAtZ"=now()
+           WHERE workflow_name=$1 AND snapshot->>'owner'=$2 AND snapshot->>'agentId'=$3
+             AND snapshot->>'status' IN ('suspended','resuming','retryable')
+             AND NOT snapshot ? 'executionStarted'
+             AND ($4::text IS NULL OR run_id=$4)
+             AND ($5::text IS NULL OR COALESCE(snapshot#>>'{input,memory,thread,id}',
+                   snapshot#>>'{input,memory,thread}')=$5)
+             AND ($6::text IS NULL OR "resourceId"=$6)"#,
+    )
+    .bind(WORKFLOW)
+    .bind(owner)
+    .bind(agent)
+    .bind(run_id)
+    .bind(thread_id)
+    .bind(resource_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub(in crate::units) async fn claim(
     pool: &PgPool,
     owner: &str,
@@ -42,7 +74,12 @@ pub(super) async fn claim_for(
     agent: &str,
     body: &Value,
     approved: bool,
-    native: Option<(bool, &ProjectReads, &HeaderMap)>,
+    native: Option<(
+        bool,
+        &ProjectReads,
+        &scarlett_runtime::pg::memory_api::MemoryScope,
+        &HeaderMap,
+    )>,
 ) -> Result<(Cursor, Option<ThreadRunGuard>), ClaimError> {
     let run_id = body["runId"].as_str();
     let thread = body["threadId"]
@@ -73,7 +110,7 @@ pub(super) async fn claim_for(
  ORDER BY run_id LIMIT 2 FOR UPDATE"#).bind(WORKFLOW).bind(owner).bind(agent).bind(run_id).bind(thread).bind(resource).bind(call_id).fetch_all(&mut *tx).await?;
     let mut state = rows.pop().ok_or(ClaimError::Missing)?.0;
     let mode_matches = match native {
-        Some((stream, _, _)) => state.network.is_none() && state.stream == stream,
+        Some((stream, _, _, _)) => state.network.is_none() && state.stream == stream,
         None => state.stream && state.network.is_some(),
     };
     if !rows.is_empty() || !mode_matches {
@@ -113,17 +150,20 @@ pub(super) async fn claim_for(
     }
     let mut reservation = None;
     if state.pending().next().is_none() {
-        if let Some((_, storage, headers)) = native {
+        if let Some((_, storage, scope, headers)) = native {
             let model = state.input["model"].as_str().ok_or(ClaimError::Conflict)?;
             reservation = Some(
-                super::super::queue::direct(
+                super::super::queue::direct_in(
                     storage,
+                    &mut tx,
+                    scope,
                     agent,
                     &state.input,
                     &state.run_id,
                     model,
                     headers,
                 )
+                .await
                 .map_err(|response| ClaimError::Admission(Box::new(response)))?,
             );
         }
@@ -280,6 +320,34 @@ pub(in crate::units) async fn mark_execution_started(
         )
     })?;
     Ok(changed)
+}
+
+pub(in crate::units) async fn renew_execution(
+    pool: &PgPool,
+    run_id: &str,
+    token: &str,
+) -> Result<(), sqlx::Error> {
+    let changed = sqlx::query(
+        r#"UPDATE public.scarlett_workflow_snapshot
+           SET snapshot=jsonb_set(snapshot,'{claimExpiresAt}',
+                 to_jsonb(floor(extract(epoch FROM clock_timestamp())*1000)::bigint+$4::bigint)),
+               "updatedAt"=now(),"updatedAtZ"=now()
+           WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3
+             AND snapshot->>'status'='resuming' AND snapshot->>'executionOwner'=$3
+             AND snapshot->>'executionStarted'='true'"#,
+    )
+    .bind(WORKFLOW)
+    .bind(run_id)
+    .bind(token)
+    .bind(LEASE_MS)
+    .execute(pool)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(sqlx::Error::Protocol(
+            "Approval execution lease is no longer owned by this run".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Returns an expired claim to its pending decision, if no tool started under it. The caller holds

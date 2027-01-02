@@ -18,8 +18,8 @@ use std::sync::{
 #[path = "approval/claims.rs"]
 mod claims;
 pub(in crate::units) use claims::{
-    ClaimError, RESUME_UNCERTAIN, claim, mark_execution_started, persist_network_executed, release,
-    resume_uncertain,
+    ClaimError, RESUME_UNCERTAIN, abort_approval, claim, mark_execution_started,
+    persist_network_executed, release, resume_uncertain,
 };
 use claims::{claim_for, restore_before_execution};
 
@@ -27,6 +27,13 @@ use super::super::factory_scarlett_api_agent_subscribe::ThreadRunGuard;
 
 pub(in crate::units) struct Reservation {
     guard: ThreadRunGuard,
+    started: Arc<AtomicBool>,
+}
+
+struct PendingRestore {
+    pool: PgPool,
+    run_id: String,
+    claim: Option<String>,
     started: Arc<AtomicBool>,
 }
 
@@ -269,11 +276,14 @@ impl Gate {
             return Ok(());
         };
         let mut execution = self.execution.lock().await;
-        if execution.is_some() {
-            return Ok(());
-        }
         let run_id = self.input["runId"].as_str().unwrap_or_default();
-        let claimed = mark_execution_started(&self.pool, run_id, token).await?;
+        let claimed = match execution.as_deref() {
+            Some(active) => {
+                claims::renew_execution(&self.pool, run_id, active).await?;
+                active.to_owned()
+            }
+            None => mark_execution_started(&self.pool, run_id, token).await?,
+        };
         *execution = Some(claimed);
         Ok(())
     }
@@ -483,7 +493,6 @@ pub(in crate::units) async fn decide_native(
     Extension(storage): Extension<super::ProjectReads>,
     Path(agent): Path<String>,
     judge: Option<Extension<super::super::factory_stored_judge_runtime::StoredJudgeConfig>>,
-    #[cfg(test)] endpoint: Option<Extension<super::ProviderEndpointOverride>>,
     request: Request,
 ) -> Response {
     let Ok(auth) = super::resolve_request_auth(&request) else {
@@ -502,6 +511,20 @@ pub(in crate::units) async fn decide_native(
         _ => return super::plain_not_found(request.headers()),
     };
     let (parts, body) = request.into_parts();
+    let Some(scope) = parts
+        .extensions
+        .get::<super::super::ProjectScope>()
+        .cloned()
+        .map(|scope| {
+            scarlett_runtime::pg::memory_api::MemoryScope::new(scope.org_id(), scope.project_id())
+        })
+    else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            &parts.headers,
+        );
+    };
     let Ok(bytes) = axum::body::to_bytes(body, 4_718_592).await else {
         return native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -557,6 +580,8 @@ pub(in crate::units) async fn decide_native(
         }
     }
     let headers = parts.headers.clone();
+    let pending = Arc::new(std::sync::Mutex::new(None));
+    let pending_task = Arc::clone(&pending);
     let execution = tokio::spawn(async move {
         match claim_for(
             &storage.pool,
@@ -564,7 +589,7 @@ pub(in crate::units) async fn decide_native(
             &agent,
             &input,
             approved,
-            Some((stream, &storage, &parts.headers)),
+            Some((stream, &storage, &scope, &parts.headers)),
         )
         .await
         {
@@ -574,11 +599,17 @@ pub(in crate::units) async fn decide_native(
                 let headers = parts.headers.clone();
                 let run_id = state.run_id.clone();
                 let claim = state.claim.clone();
+                if let Ok(mut slot) = pending_task.lock() {
+                    *slot = Some(PendingRestore {
+                        pool: pool.clone(),
+                        run_id: run_id.clone(),
+                        claim: claim.clone(),
+                        started: Arc::clone(&started),
+                    });
+                }
                 let response = super::dispatch(
                     storage,
                     judge,
-                    #[cfg(test)]
-                    endpoint,
                     Request::from_parts(parts, Body::empty()),
                     Some(state),
                     Some(Reservation {
@@ -631,6 +662,18 @@ pub(in crate::units) async fn decide_native(
         Ok(response) => response,
         Err(error) => {
             tracing::error!(%error, "Agent approval execution stopped");
+            let pending = pending.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(pending) = pending
+                && !pending.started.load(Ordering::Acquire)
+                && let Err(restore) = restore_before_execution(
+                    &pending.pool,
+                    &pending.run_id,
+                    pending.claim.as_deref(),
+                )
+                .await
+            {
+                tracing::error!(%restore, "Could not restore interrupted approval claim");
+            }
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Agent approval execution failed"}),

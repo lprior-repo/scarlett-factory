@@ -2,6 +2,8 @@ use axum::{Router, routing::any};
 
 use super::*;
 
+pub(super) const CMS_ENABLED: bool = true;
+
 pub(super) fn router() -> Router<Original> {
     Router::new()
         .route(

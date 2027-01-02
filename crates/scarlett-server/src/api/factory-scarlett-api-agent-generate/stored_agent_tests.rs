@@ -158,6 +158,7 @@ async fn responses(
 }
 
 async fn seed(pool: &PgPool) -> Result<(), sqlx::Error> {
+    crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(pool).await?;
     sqlx::query(r#"INSERT INTO scarlett_agents (id, status, "activeVersionId", "authorId", visibility, "createdAt", "updatedAt") VALUES
         ('stored-native-agent', 'published', 'ver-stored-native', 'local', NULL, now(), now()),
         ('stored-draft-agent', 'draft', 'ver-stored-draft', 'local', NULL, now(), now()),

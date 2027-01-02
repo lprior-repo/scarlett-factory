@@ -258,6 +258,11 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
         if let Some(verdict) = gate.call_decision(round, call_id, name) {
             return match verdict {
                 Ok(()) => {
+                    gate.start_tool().await.map_err(|error| {
+                        scarlett_runtime::turn::FactoryError::new(format!(
+                            "Could not start approved tool: {error}"
+                        ))
+                    })?;
                     let result = match self.resolve(name, arguments).await {
                         Ok(Some(result)) => result,
                         Ok(None) => return Ok(None),

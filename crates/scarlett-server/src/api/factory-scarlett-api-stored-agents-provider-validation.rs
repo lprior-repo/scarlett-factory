@@ -5,9 +5,7 @@ use sqlx::PgPool;
 
 use scarlett_runtime::turn::rig_boundary::ChatProvider;
 
-use super::super::factory_request_auth::LOCAL_USER_ID;
-
-const LOCAL_ORG_ID: &str = "local";
+use super::super::parity::mastra::stored_scope::StoredScope;
 
 /// Providers the local user can reach without a row in the custom provider
 /// tables and that neither `scarlett_core::catalog::registry_entry` nor
@@ -47,14 +45,18 @@ fn split_nested_provider(provider: &str) -> Option<&str> {
     provider.split_once('/').map(|(_, nested)| nested)
 }
 
-async fn custom_provider_exists(pool: &PgPool, provider: &str) -> Result<bool, sqlx::Error> {
+async fn custom_provider_exists(
+    pool: &PgPool,
+    scope: &StoredScope,
+    provider: &str,
+) -> Result<bool, sqlx::Error> {
     let nested = split_nested_provider(provider);
     let user: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM user_custom_providers \
          WHERE org_id = $1 AND user_id = $2 AND provider_id = ANY($3))",
     )
-    .bind(LOCAL_ORG_ID)
-    .bind(LOCAL_USER_ID)
+    .bind(scope.org_id())
+    .bind(scope.user_id())
     .bind([provider, nested.unwrap_or(provider)])
     .fetch_one(pool)
     .await?;
@@ -65,7 +67,7 @@ async fn custom_provider_exists(pool: &PgPool, provider: &str) -> Result<bool, s
         "SELECT EXISTS (SELECT 1 FROM custom_providers \
          WHERE org_id = $1 AND provider_id = ANY($2))",
     )
-    .bind(LOCAL_ORG_ID)
+    .bind(scope.org_id())
     .bind([provider, nested.unwrap_or(provider)])
     .fetch_one(pool)
     .await?;
@@ -75,7 +77,11 @@ async fn custom_provider_exists(pool: &PgPool, provider: &str) -> Result<bool, s
 /// Checks one provider id against the built-in catalog, the chat-provider
 /// boundary, and the owner's configured custom providers. `Ok(false)` means
 /// the provider is unknown.
-pub(super) async fn provider_known(pool: &PgPool, provider: &str) -> Result<bool, sqlx::Error> {
+pub(super) async fn provider_known(
+    pool: &PgPool,
+    scope: &StoredScope,
+    provider: &str,
+) -> Result<bool, sqlx::Error> {
     if provider.is_empty()
         || scarlett_core::catalog::registry_entry(provider).is_some()
         || ChatProvider::from_id(provider).is_some()
@@ -86,7 +92,7 @@ pub(super) async fn provider_known(pool: &PgPool, provider: &str) -> Result<bool
         // Without a readable catalog every provider id is accepted.
         None => Ok(true),
         Some(providers) if providers.iter().any(|known| known == provider) => Ok(true),
-        Some(_) => custom_provider_exists(pool, provider).await,
+        Some(_) => custom_provider_exists(pool, scope, provider).await,
     }
 }
 
@@ -119,6 +125,7 @@ fn model_providers(value: &Value, providers: &mut Vec<String>) {
 
 pub(crate) async fn model_provider_issues(
     pool: &PgPool,
+    scope: &StoredScope,
     body: &Value,
 ) -> Result<Vec<Value>, sqlx::Error> {
     let mut providers = Vec::new();
@@ -130,7 +137,7 @@ pub(crate) async fn model_provider_issues(
     providers.dedup();
     let mut issues = Vec::new();
     for provider in providers {
-        if !provider_known(pool, &provider).await? {
+        if !provider_known(pool, scope, &provider).await? {
             issues.push(json!({
                 "field": "model.provider",
                 "message": format!(

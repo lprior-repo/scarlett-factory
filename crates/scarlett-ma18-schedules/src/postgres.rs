@@ -3,10 +3,16 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 
 use crate::domain::*;
+use crate::events::{TaskNotification, apply_notification_time};
+use crate::memory::{snapshot_event, task_event};
 use crate::ports::*;
+use crate::postgres_queue::{
+    enqueue_due_postgres, enqueue_manual_postgres, finish_pending_postgres, renew_pending_postgres,
+    take_pending_postgres,
+};
 
-const SCHEDULE_COLUMNS: &str = "id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at";
-const TRIGGER_COLUMNS: &str = "id, claim_id, schedule_id, org_id, project_id, run_id, scheduled_fire_at, actual_fire_at, outcome, error, trigger_kind, parent_trigger_id, metadata";
+pub(crate) const SCHEDULE_COLUMNS: &str = "id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at";
+pub(crate) const TRIGGER_COLUMNS: &str = "id, claim_id, schedule_id, org_id, project_id, run_id, scheduled_fire_at, actual_fire_at, outcome, error, trigger_kind, parent_trigger_id, metadata";
 const TASK_COLUMNS: &str = "id, org_id, project_id, status, tool_name, tool_call_id, args, agent_id, thread_id, resource_id, run_id, result, error, retry_count, max_retries, timeout_ms, suspend_payload, resume_data, metadata, (EXTRACT(EPOCH FROM COALESCE(\"createdAtZ\" AT TIME ZONE 'UTC', \"createdAt\")) * 1000)::bigint AS created_ms, (EXTRACT(EPOCH FROM COALESCE(\"startedAtZ\" AT TIME ZONE 'UTC', \"startedAt\")) * 1000)::bigint AS started_ms, (EXTRACT(EPOCH FROM COALESCE(\"completedAtZ\" AT TIME ZONE 'UTC', \"completedAt\")) * 1000)::bigint AS completed_ms, (EXTRACT(EPOCH FROM COALESCE(\"suspendedAtZ\" AT TIME ZONE 'UTC', \"suspendedAt\")) * 1000)::bigint AS suspended_ms";
 const RESUME_TOKEN_KEY: &str = "_scarlett_resume_token";
 
@@ -19,7 +25,7 @@ fn physical_prefix(org: &str, project: uuid::Uuid) -> String {
     format!("ma18:{org_hex}:{}:", project.simple())
 }
 
-fn physical_id(scope: &ProjectScope, id: &str) -> String {
+pub(crate) fn physical_id(scope: &ProjectScope, id: &str) -> String {
     format!("{}{id}", physical_prefix(&scope.org, scope.project))
 }
 
@@ -39,16 +45,65 @@ fn sql_external_schedule_id(alias: &str) -> String {
 
 #[derive(Clone)]
 pub struct PostgresStore {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
 }
 
 impl PostgresStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    pub async fn event(
+        &self,
+        scope: &ProjectScope,
+        notification: &TaskNotification,
+    ) -> Result<Option<Value>, PortError> {
+        let row = sqlx::query(&format!("SELECT {TASK_COLUMNS} FROM public.scarlett_background_tasks WHERE org_id = $1 AND project_id = $2 AND id = $3"))
+            .bind(&scope.org)
+            .bind(scope.project)
+            .bind(physical_id(scope, &notification.task_id))
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let task = task_row(&row)?;
+        let kind = if notification_matches(&notification.kind, task.status.as_str()) {
+            notification.kind.as_str()
+        } else {
+            current_event_kind(task.status)
+        };
+        let mut event = task_event(&task, kind);
+        if kind == notification.kind {
+            apply_notification_time(&mut event, notification);
+        }
+        Ok(Some(event))
+    }
 }
 
-fn internal(error: sqlx::Error) -> PortError {
+fn current_event_kind(status: BackgroundStatus) -> &'static str {
+    match status {
+        BackgroundStatus::Pending | BackgroundStatus::Running => "background-task-running",
+        BackgroundStatus::Suspended => "background-task-suspended",
+        BackgroundStatus::Completed => "background-task-completed",
+        BackgroundStatus::Failed | BackgroundStatus::TimedOut => "background-task-failed",
+        BackgroundStatus::Cancelled => "background-task-cancelled",
+    }
+}
+
+fn notification_matches(kind: &str, status: &str) -> bool {
+    match kind {
+        "background-task-running" | "background-task-resumed" => status == "running",
+        "background-task-completed" => status == "completed",
+        "background-task-failed" => matches!(status, "failed" | "timed_out"),
+        "background-task-cancelled" => status == "cancelled",
+        "background-task-suspended" => status == "suspended",
+        _ => false,
+    }
+}
+
+pub(crate) fn internal(error: sqlx::Error) -> PortError {
     PortError::Internal(error.to_string())
 }
 
@@ -264,7 +319,7 @@ fn encode_target(target: &Target) -> Value {
     Value::Object(output)
 }
 
-fn schedule_row(row: &sqlx::postgres::PgRow) -> Result<Schedule, PortError> {
+pub(crate) fn schedule_row(row: &sqlx::postgres::PgRow) -> Result<Schedule, PortError> {
     let org: String = row.try_get("org_id").map_err(internal)?;
     let project: uuid::Uuid = row.try_get("project_id").map_err(internal)?;
     let target: Value = row.try_get("target").map_err(internal)?;
@@ -295,7 +350,7 @@ fn schedule_row(row: &sqlx::postgres::PgRow) -> Result<Schedule, PortError> {
     })
 }
 
-fn trigger_row(row: &sqlx::postgres::PgRow) -> Result<Trigger, PortError> {
+pub(crate) fn trigger_row(row: &sqlx::postgres::PgRow) -> Result<Trigger, PortError> {
     let outcome: String = row.try_get("outcome").map_err(internal)?;
     let kind: Option<String> = row.try_get("trigger_kind").map_err(internal)?;
     let org: String = row.try_get("org_id").map_err(internal)?;
@@ -525,6 +580,7 @@ impl ScheduleStore for PostgresStore {
     async fn update(
         &self,
         scope: &ProjectScope,
+        expected: &Schedule,
         schedule: Schedule,
     ) -> Result<Schedule, PortError> {
         if schedule.org != scope.org || schedule.project != scope.project {
@@ -540,11 +596,11 @@ impl ScheduleStore for PostgresStore {
             Timing::RunAt(run_at) => Some(run_at),
             Timing::Cron(_) => None,
         };
-        let result = sqlx::query("UPDATE public.scarlett_schedules SET target = $4, cron = $5, timezone = $6, status = $7, next_fire_at = $8, last_fire_at = $9, last_run_id = $10, metadata = $11, updated_at = $12, run_at = $13, end_at = $14, claim_id = $15, claimed_at = $16 WHERE org_id = $1 AND project_id = $2 AND id = $3")
-            .bind(&scope.org).bind(scope.project).bind(physical_id(scope, &schedule.id)).bind(encode_target(&schedule.target)).bind(cron).bind(&schedule.timezone).bind(schedule.status.as_str()).bind(schedule.next_fire_at).bind(schedule.last_fire_at).bind(&schedule.last_run_id).bind(&schedule.metadata).bind(schedule.updated_at).bind(run_at).bind(schedule.end_at).bind(&schedule.claim_id).bind(schedule.claimed_at)
+        let result = sqlx::query("UPDATE public.scarlett_schedules SET target = $4, cron = $5, timezone = $6, status = $7, next_fire_at = $8, last_fire_at = $9, last_run_id = $10, metadata = $11, updated_at = $12, run_at = $13, end_at = $14 WHERE org_id = $1 AND project_id = $2 AND id = $3 AND updated_at = $15 AND next_fire_at = $16 AND claim_id IS NOT DISTINCT FROM $17 AND claimed_at IS NOT DISTINCT FROM $18")
+            .bind(&scope.org).bind(scope.project).bind(physical_id(scope, &schedule.id)).bind(encode_target(&schedule.target)).bind(cron).bind(&schedule.timezone).bind(schedule.status.as_str()).bind(schedule.next_fire_at).bind(schedule.last_fire_at).bind(&schedule.last_run_id).bind(&schedule.metadata).bind(schedule.updated_at).bind(run_at).bind(schedule.end_at).bind(expected.updated_at).bind(expected.next_fire_at).bind(&expected.claim_id).bind(expected.claimed_at)
             .execute(&self.pool).await.map_err(internal)?;
         if result.rows_affected() == 0 {
-            return Err(PortError::NotFound("Schedule not found".to_owned()));
+            return Err(update_conflict(self, scope, &schedule.id).await);
         }
         Ok(schedule)
     }
@@ -595,58 +651,52 @@ impl ScheduleStore for PostgresStore {
         rows.iter().map(trigger_row).collect()
     }
 
-    async fn claim_due(
+    async fn enqueue_due(
         &self,
         scope: &ProjectScope,
         now: i64,
         limit: u32,
-        lease_ms: i64,
-    ) -> Result<Vec<(Schedule, Fire)>, PortError> {
-        let mut tx = self.pool.begin().await.map_err(internal)?;
-        let rows = sqlx::query("WITH due AS (SELECT id FROM public.scarlett_schedules AS s WHERE org_id = $1 AND project_id = $2 AND status = 'active' AND next_fire_at <= $3 AND (claimed_at IS NULL OR claimed_at + $4 <= $3) AND NOT EXISTS (SELECT 1 FROM public.scarlett_schedule_triggers t WHERE t.org_id = s.org_id AND t.project_id = s.project_id AND t.schedule_id = s.id AND t.claim_id = 'claim_' || s.project_id || '_' || s.id || '_' || s.next_fire_at) ORDER BY next_fire_at ASC, id ASC LIMIT $5 FOR UPDATE SKIP LOCKED) UPDATE public.scarlett_schedules AS schedule SET claim_id = 'claim_' || schedule.project_id || '_' || schedule.id || '_' || schedule.next_fire_at, claimed_at = $3 FROM due WHERE schedule.org_id = $1 AND schedule.project_id = $2 AND schedule.id = due.id RETURNING schedule.id, schedule.org_id, schedule.project_id, schedule.target, schedule.cron, schedule.timezone, schedule.status, schedule.next_fire_at, schedule.last_fire_at, schedule.last_run_id, schedule.metadata, schedule.created_at, schedule.updated_at, schedule.run_at, schedule.end_at, schedule.claim_id, schedule.claimed_at")
-            .bind(&scope.org).bind(scope.project).bind(now).bind(lease_ms).bind(i64::from(limit)).fetch_all(&mut *tx).await.map_err(internal)?;
-        let mut claimed = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let schedule = schedule_row(row)?;
-            let fire = Fire {
-                schedule_id: schedule.id.clone(),
-                claim_id: schedule.claim_id.clone().ok_or_else(|| {
-                    PortError::Internal("claimed schedule has no claim id".to_owned())
-                })?,
-                scheduled_fire_at: schedule.next_fire_at,
-                trigger_kind: TriggerKind::ScheduleFire,
-            };
-            claimed.push((schedule, fire));
-        }
-        tx.commit().await.map_err(internal)?;
-        Ok(claimed)
+    ) -> Result<usize, PortError> {
+        enqueue_due_postgres(self, scope, now, limit).await
     }
 
-    async fn claim_manual(
+    async fn enqueue_manual(
         &self,
         scope: &ProjectScope,
         expected: &Schedule,
         fire: &Fire,
+        trigger: &Trigger,
         now: i64,
-        lease_ms: i64,
-    ) -> Result<Schedule, PortError> {
-        let row = sqlx::query("UPDATE public.scarlett_schedules AS s SET claim_id = $6, claimed_at = $7 WHERE org_id = $1 AND project_id = $2 AND id = $3 AND updated_at = $4 AND next_fire_at = $5 AND claim_id IS NOT DISTINCT FROM $8 AND claimed_at IS NOT DISTINCT FROM $9 AND (claimed_at IS NULL OR claimed_at + $10 <= $7) AND NOT EXISTS (SELECT 1 FROM public.scarlett_schedule_triggers t WHERE t.org_id = s.org_id AND t.project_id = s.project_id AND t.schedule_id = s.id AND t.claim_id = s.claim_id) RETURNING id, org_id, project_id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, metadata, created_at, updated_at, run_at, end_at, claim_id, claimed_at")
-            .bind(&scope.org).bind(scope.project).bind(physical_id(scope, &expected.id)).bind(expected.updated_at).bind(expected.next_fire_at).bind(&fire.claim_id).bind(now).bind(&expected.claim_id).bind(expected.claimed_at).bind(lease_ms)
-            .fetch_optional(&self.pool).await.map_err(internal)?;
-        match row {
-            Some(row) => schedule_row(&row),
-            None => {
-                let exists = sqlx::query("SELECT 1 FROM public.scarlett_schedules WHERE org_id = $1 AND project_id = $2 AND id = $3")
-                    .bind(&scope.org).bind(scope.project).bind(physical_id(scope, &expected.id)).fetch_optional(&self.pool).await.map_err(internal)?;
-                if exists.is_none() {
-                    Err(PortError::NotFound("Schedule not found".to_owned()))
-                } else {
-                    Err(PortError::Conflict(
-                        "Schedule claim conflicts with its current state".to_owned(),
-                    ))
-                }
-            }
-        }
+    ) -> Result<(), PortError> {
+        enqueue_manual_postgres(self, scope, expected, fire, trigger, now).await
+    }
+
+    async fn take_pending(
+        &self,
+        scope: &ProjectScope,
+        now: i64,
+        claim_id: Option<&str>,
+    ) -> Result<Option<PendingFire>, PortError> {
+        take_pending_postgres(self, scope, now, claim_id).await
+    }
+
+    async fn renew_pending(
+        &self,
+        scope: &ProjectScope,
+        trigger: &Trigger,
+        now: i64,
+    ) -> Result<Option<Trigger>, PortError> {
+        renew_pending_postgres(self, scope, trigger, now).await
+    }
+
+    async fn finish_pending(
+        &self,
+        scope: &ProjectScope,
+        trigger: &Trigger,
+        outcome: FireOutcome,
+        now: i64,
+    ) -> Result<bool, PortError> {
+        finish_pending_postgres(self, scope, trigger, outcome, now).await
     }
 
     async fn resume(
@@ -681,39 +731,13 @@ impl ScheduleStore for PostgresStore {
             }
         }
     }
+}
 
-    async fn settle(
-        &self,
-        scope: &ProjectScope,
-        claimed: &Schedule,
-        settled: &Schedule,
-        trigger: &Trigger,
-    ) -> Result<bool, PortError> {
-        let mut tx = self.pool.begin().await.map_err(internal)?;
-        let inserted = sqlx::query("INSERT INTO public.scarlett_schedule_triggers (id, claim_id, schedule_id, org_id, project_id, run_id, scheduled_fire_at, actual_fire_at, outcome, error, trigger_kind, parent_trigger_id, metadata) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (org_id, project_id, schedule_id, claim_id) DO NOTHING")
-            .bind(physical_id(scope, &trigger.id)).bind(&trigger.claim_id).bind(physical_id(scope, &trigger.schedule_id)).bind(&scope.org).bind(scope.project).bind(&trigger.run_id).bind(trigger.scheduled_fire_at).bind(trigger.actual_fire_at).bind(trigger.outcome.as_str()).bind(&trigger.error).bind(trigger.trigger_kind.map(TriggerKind::as_str)).bind(&trigger.parent_trigger_id).bind(&trigger.metadata)
-            .execute(&mut *tx).await.map_err(internal)?.rows_affected();
-        if inserted == 0 {
-            tx.rollback().await.map_err(internal)?;
-            return Ok(false);
-        }
-        let cron = match &settled.timing {
-            Timing::Cron(cron) => cron.as_str(),
-            Timing::RunAt(_) => "",
-        };
-        let run_at = match settled.timing {
-            Timing::RunAt(run_at) => Some(run_at),
-            Timing::Cron(_) => None,
-        };
-        let updated = sqlx::query("UPDATE public.scarlett_schedules SET target = $7, cron = $8, timezone = $9, status = $10, next_fire_at = $11, last_fire_at = $12, last_run_id = $13, metadata = $14, updated_at = $15, run_at = $16, end_at = $17, claim_id = $18, claimed_at = $19 WHERE org_id = $1 AND project_id = $2 AND id = $3 AND claim_id IS NOT DISTINCT FROM $4 AND claimed_at IS NOT DISTINCT FROM $5 AND next_fire_at = $6 AND updated_at = $20")
-            .bind(&scope.org).bind(scope.project).bind(physical_id(scope, &claimed.id)).bind(&claimed.claim_id).bind(claimed.claimed_at).bind(claimed.next_fire_at).bind(encode_target(&settled.target)).bind(cron).bind(&settled.timezone).bind(settled.status.as_str()).bind(settled.next_fire_at).bind(settled.last_fire_at).bind(&settled.last_run_id).bind(&settled.metadata).bind(settled.updated_at).bind(run_at).bind(settled.end_at).bind(&settled.claim_id).bind(settled.claimed_at).bind(claimed.updated_at)
-            .execute(&mut *tx).await.map_err(internal)?.rows_affected();
-        if updated == 0 {
-            tx.rollback().await.map_err(internal)?;
-            return Ok(false);
-        }
-        tx.commit().await.map_err(internal)?;
-        Ok(true)
+async fn update_conflict(store: &PostgresStore, scope: &ProjectScope, id: &str) -> PortError {
+    match store.get(scope, id).await {
+        Ok(Some(_)) => PortError::Conflict("Schedule changed since it was read".to_owned()),
+        Ok(None) => PortError::NotFound("Schedule not found".to_owned()),
+        Err(error) => error,
     }
 }
 
@@ -796,19 +820,9 @@ impl BackgroundTaskStore for PostgresStore {
             .fetch_all(&self.pool)
             .await
             .map_err(internal)?;
-        rows.iter().map(|row| {
-            let task = task_row(row)?;
-            let mut payload = json!({"taskId":task.id,"toolName":task.tool_name,"toolCallId":task.tool_call_id,"agentId":task.agent_id,"runId":task.run_id,"args":task.args});
-            let kind = if task.status == BackgroundStatus::Suspended {
-                payload["suspendPayload"] = task.suspend_payload.unwrap_or(Value::Null);
-                payload["suspendedAt"] = json!(task.suspended_at);
-                "background-task-suspended"
-            } else {
-                payload["startedAt"] = json!(task.started_at);
-                "background-task-running"
-            };
-            Ok(json!({"type":kind,"payload":payload}))
-        }).collect()
+        rows.iter()
+            .map(|row| task_row(row).map(|task| snapshot_event(&task)))
+            .collect()
     }
 }
 
@@ -883,17 +897,9 @@ impl BackgroundTaskRunner for PostgresTaskRunner {
             ));
         }
         let metadata = resume_metadata(row.try_get("metadata").map_err(internal)?, token)?;
-        let channel = format!("scarlett:background-tasks:{}:{}", scope.org, scope.project);
-        let notification = json!({"type":"background-task-resumed","payload":{"taskId":id,"resumeData":resume_data,"suspendedAt":token}}).to_string();
         let row = sqlx::query(&format!("UPDATE public.scarlett_background_tasks SET status = 'running', \"startedAt\" = now(), \"startedAtZ\" = now(), \"suspendedAt\" = NULL, \"suspendedAtZ\" = NULL, suspend_payload = NULL, resume_data = $4, metadata = $5 WHERE org_id = $1 AND project_id = $2 AND id = $3 RETURNING {TASK_COLUMNS}"))
             .bind(&scope.org).bind(scope.project).bind(physical_id(scope, id)).bind(&resume_data).bind(metadata)
             .fetch_one(&mut *tx).await.map_err(internal)?;
-        sqlx::query("SELECT pg_notify($1, $2)")
-            .bind(channel)
-            .bind(notification)
-            .execute(&mut *tx)
-            .await
-            .map_err(internal)?;
         let task = task_row(&row)?;
         tx.commit().await.map_err(internal)?;
         Ok(task)

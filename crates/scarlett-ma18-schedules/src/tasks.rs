@@ -134,14 +134,14 @@ impl BackgroundTaskService {
         let live = self.events.subscribe(scope, &filter).await?;
         let snapshot = self.store.snapshot(scope, &filter).await?;
         let stream = async_stream::stream! {
-            let mut live = tokio_stream::wrappers::ReceiverStream::new(live);
+            let mut live = live;
             let mut snapshot = snapshot.into_iter();
             let mut superseded = std::collections::HashSet::new();
             let mut snapshot_pending = true;
             loop {
                 tokio::select! {
                     biased;
-                    event = live.next() => {
+                    event = live.recv() => {
                         match event {
                             Some(Ok(event)) => {
                                 if snapshot_pending && event.get("type").and_then(Value::as_str) != Some("background-task-output") {
@@ -151,8 +151,14 @@ impl BackgroundTaskService {
                                 }
                                 yield Ok(sse(event));
                             }
-                            Some(Err(error)) => yield Ok(sse(serde_json::json!({"type":"background-task-error","payload":{"message":error_message(&error)}}))),
-                            None => break,
+                            Some(Err(error)) => {
+                                yield Ok(sse(serde_json::json!({"type":"background-task-resync","payload":{"message":error_message(&error)}})));
+                                break;
+                            }
+                            None => {
+                                yield Ok(sse(serde_json::json!({"type":"background-task-resync","payload":{}})));
+                                break;
+                            }
                         }
                     }
                     next = async { snapshot.next() }, if snapshot_pending => {
@@ -168,7 +174,6 @@ impl BackgroundTaskService {
                     }
                 }
             }
-            yield Ok(axum::response::sse::Event::default().data("[DONE]"));
         };
         Ok(stream)
     }

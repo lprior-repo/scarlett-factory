@@ -85,6 +85,229 @@ pub async fn get_thread(
         .await?)
 }
 
+pub async fn get_thread_resource(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<Option<Value>, MemoryError> {
+    get_thread_resource_in(pool, scope, thread_id, resource_id).await
+}
+
+pub async fn get_thread_resource_in<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    scope: &MemoryScope,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<Option<Value>, MemoryError> {
+    let statement = format!(
+        r#"SELECT {THREAD_JSON} FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2 AND org_id=$3 AND project_id=$4"#
+    );
+    Ok(sqlx::query_scalar::<_, Value>(&statement)
+        .bind(thread_id)
+        .bind(resource_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(executor)
+        .await?)
+}
+
+pub async fn ensure_thread(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<bool, MemoryError> {
+    let inserted = sqlx::query(
+        r#"INSERT INTO scarlett_threads (id,"resourceId",title,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id)
+        VALUES ($1,$2,'',NOW(),NOW(),NOW(),NOW(),$3,$4) ON CONFLICT (id) DO NOTHING"#,
+    )
+    .bind(thread_id)
+    .bind(resource_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if inserted != 0 {
+        return Ok(true);
+    }
+    Ok(get_thread_resource(pool, scope, thread_id, resource_id)
+        .await?
+        .is_some())
+}
+
+pub async fn append_turn(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    messages: &[NewMessage<'_>],
+    prior: Option<&Value>,
+) -> Result<(), MemoryError> {
+    let mut tx = pool.begin().await?;
+    append_turn_in(&mut tx, scope, messages, prior).await?;
+    tx.commit().await.map_err(Into::into)
+}
+
+pub async fn append_turn_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &MemoryScope,
+    messages: &[NewMessage<'_>],
+    prior: Option<&Value>,
+) -> Result<(), MemoryError> {
+    let mut ids = std::collections::HashSet::with_capacity(messages.len());
+    if messages.iter().any(|message| !ids.insert(message.id)) {
+        return Err(MemoryError::MessageScope);
+    }
+    write_append_messages(tx, scope, messages, prior).await
+}
+
+async fn write_append_messages(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &MemoryScope,
+    messages: &[NewMessage<'_>],
+    prior: Option<&Value>,
+) -> Result<(), MemoryError> {
+    if messages.is_empty() {
+        return Ok(());
+    }
+    let mut threads = messages
+        .iter()
+        .map(|message| (message.thread_id, message.resource_id))
+        .collect::<Vec<_>>();
+    threads.sort_unstable();
+    threads.dedup();
+    for (thread_id, resource_id) in threads {
+        let owned = sqlx::query_scalar::<_, bool>(
+            r#"SELECT "resourceId"=$1 FROM scarlett_threads WHERE id=$2 AND org_id=$3 AND project_id=$4"#,
+        )
+        .bind(resource_id)
+        .bind(thread_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(&mut **tx)
+        .await?;
+        if owned != Some(true) {
+            return Err(MemoryError::ThreadNotFound(thread_id.to_owned()));
+        }
+        sqlx::query(BUMP_THREAD)
+            .bind(thread_id)
+            .bind(scope.org_id())
+            .bind(scope.project_id())
+            .execute(&mut **tx)
+            .await?;
+    }
+    for message in messages {
+        if let Some(prior) = prior.filter(|prior| prior["id"] == message.id) {
+            if message.role != "assistant"
+                || prior["role"] != "assistant"
+                || prior["threadId"] != message.thread_id
+                || prior["resourceId"] != message.resource_id
+            {
+                return Err(MemoryError::MessageScope);
+            }
+            let saved = sqlx::query(
+                r#"UPDATE scarlett_messages SET content=$4 WHERE id=$1 AND thread_id=$2 AND "resourceId"=$3 AND org_id=$6 AND project_id=$7 AND role='assistant' AND public.scarlett_message_content(content)=$5"#,
+            )
+            .bind(message.id)
+            .bind(message.thread_id)
+            .bind(message.resource_id)
+            .bind(message.content)
+            .bind(&prior["content"])
+            .bind(scope.org_id())
+            .bind(scope.project_id())
+            .execute(&mut **tx)
+            .await?;
+            if saved.rows_affected() == 0 {
+                return Err(MemoryError::MessageScope);
+            }
+            continue;
+        }
+        let saved = sqlx::query(concat!(
+            "INSERT INTO scarlett_messages (id,thread_id,content,role,type,\"createdAt\",\"createdAtZ\",\"resourceId\",org_id,project_id) ",
+            "VALUES ($1,$2,$3,$4,",
+            "CASE WHEN $4='signal' THEN COALESCE($3::text::json #>> '{metadata,signal,tagName}','v2') ",
+            "WHEN $4='assistant' AND $3::text::json #>> '{parts,0,type}'='data-om-observation-start' THEN 'text' ELSE 'v2' END,",
+            "COALESCE($5::timestamptz,NOW()) AT TIME ZONE 'UTC',COALESCE($5::timestamptz,NOW()),$6,$7,$8) ",
+            "ON CONFLICT (id) DO UPDATE SET content=EXCLUDED.content,role=EXCLUDED.role,type=EXCLUDED.type ",
+            "WHERE scarlett_messages.thread_id=EXCLUDED.thread_id AND scarlett_messages.\"resourceId\"=EXCLUDED.\"resourceId\" ",
+            "AND scarlett_messages.org_id=EXCLUDED.org_id AND scarlett_messages.project_id=EXCLUDED.project_id"
+        ))
+        .bind(message.id)
+        .bind(message.thread_id)
+        .bind(message.content)
+        .bind(message.role)
+        .bind(message.created_at)
+        .bind(message.resource_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .execute(&mut **tx)
+        .await?;
+        if saved.rows_affected() == 0 {
+            return Err(MemoryError::MessageScope);
+        }
+    }
+    Ok(())
+}
+
+pub async fn list_messages(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+    resource_id: &str,
+    offset: i64,
+    limit: i64,
+    order: Order,
+) -> Result<Vec<Value>, MemoryError> {
+    let direction = order.sql();
+    let statement = format!(
+        r#"{} AND org_id=$5 AND project_id=$6 ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#,
+        super::scarlett_memory::SCOPED_MESSAGES
+    );
+    let messages = sqlx::query_scalar(&statement)
+        .bind(thread_id)
+        .bind(resource_id)
+        .bind(limit)
+        .bind(offset)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_all(pool)
+        .await?;
+    Ok(super::scarlett_memory::project_messages(messages))
+}
+
+pub async fn unobserved_messages(
+    pool: &PgPool,
+    scope: &MemoryScope,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<Vec<Value>, MemoryError> {
+    let statement = format!(
+        r#"{} AND org_id=$5 AND project_id=$6
+        AND {} >= COALESCE((
+            SELECT date_trunc('milliseconds', "lastObservedAtZ" AT TIME ZONE 'UTC') + interval '1 millisecond'
+            FROM "public"."scarlett_observational_memory"
+            WHERE "lookupKey"=$3 AND "resourceId"=$2 AND org_id=$5 AND project_id=$6
+            ORDER BY {} LIMIT 1
+        ), '-infinity'::timestamp)
+        ORDER BY "createdAt", id"#,
+        super::scarlett_memory::SCOPED_MESSAGES,
+        super::memory_messages::ORDER_KEY,
+        super::om_record::GENERATION_ORDER
+    );
+    let messages = sqlx::query_scalar(&statement)
+        .bind(thread_id)
+        .bind(resource_id)
+        .bind(crate::pg::om_record::lookup_key(
+            Some(thread_id),
+            resource_id,
+        ))
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_all(pool)
+        .await?;
+    Ok(super::scarlett_memory::project_messages(messages))
+}
+
 type Discovered = (String, String, Option<String>);
 
 const BEGIN_READ_COMMITTED: &str = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED";

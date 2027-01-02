@@ -425,6 +425,13 @@ pub(crate) async fn recover_start_leases(pool: &sqlx::PgPool) -> (u64, u64) {
     (tasks, scores)
 }
 
+pub(crate) async fn run_agent_queue_recovery(
+    storage: ProjectReads,
+    stop: tokio::sync::watch::Receiver<bool>,
+) {
+    factory_scarlett_api_agent_generate::run_queue_recovery(storage, stop).await
+}
+
 pub(crate) async fn run_lease_recovery(
     storage: ProjectReads,
     stop: tokio::sync::watch::Receiver<bool>,

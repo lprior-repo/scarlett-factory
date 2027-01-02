@@ -886,6 +886,9 @@ async fn mounted_disconnect_honors_resolved_agent_pins_and_force() {
     .execute(&storage.pool)
     .await
     .expect("seed connection rows");
+    crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(&storage.pool)
+        .await
+        .expect("scope seeded rows");
     sqlx::query(
         r#"INSERT INTO scarlett_agents
            (id, status, "activeVersionId", "authorId", "createdAt", "updatedAt") VALUES

@@ -555,7 +555,7 @@ async fn execute(
         return Err("Scheduled agent target has no native executor");
     }
     let prompt = checked_prompt(target.get("prompt"))?;
-    let request = Request::post(format!("/api/agents/{agent}/generate"))
+    let mut request = Request::post(format!("/api/agents/{agent}/generate"))
         .header(header::HOST, "localhost")
         .header("origin", "http://localhost")
         .header(header::CONTENT_TYPE, "application/json")
@@ -563,17 +563,14 @@ async fn execute(
             json!({"messages":prompt,"runId":claim.id}).to_string(),
         ))
         .map_err(|_| "Could not build native scheduled agent request")?;
+    #[cfg(test)]
+    if let Some(endpoint) = endpoint {
+        request.extensions_mut().insert(endpoint.clone());
+    }
     if !resolve_request_auth(&request).is_ok_and(|caller| owned_by(target, &caller)) {
         return Err("Scheduled agent owner is not authorized");
     }
-    let response = generate::handle(
-        Extension(projects.clone()),
-        None,
-        #[cfg(test)]
-        endpoint.cloned().map(Extension),
-        request,
-    )
-    .await;
+    let response = generate::handle(Extension(projects.clone()), None, request).await;
     if !response.status().is_success() {
         return Err(match response.status() {
             StatusCode::NOT_FOUND => "Scheduled agent is no longer available to its owner",

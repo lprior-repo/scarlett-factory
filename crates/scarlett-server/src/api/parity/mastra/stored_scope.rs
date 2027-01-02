@@ -158,6 +158,13 @@ impl StoredScope {
         }
     }
 
+    pub(crate) fn from_verified(extensions: &Extensions) -> Option<Self> {
+        let project = extensions.get::<crate::units::parity::ProjectScope>()?;
+        let principal = extensions.get::<crate::units::parity::ApiPrincipal>()?;
+        (project.org_id() == principal.org_id() && principal.allows_project(project.project_id()))
+            .then(|| Self::new(project.org_id(), project.project_id(), principal.user_id()))
+    }
+
     pub(crate) async fn resolve(mut request: Request, next: Next) -> Response {
         if Self::of(request.extensions()).is_some() {
             return next.run(request).await;

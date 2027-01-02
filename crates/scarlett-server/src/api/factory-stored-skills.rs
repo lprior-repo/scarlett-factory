@@ -683,11 +683,11 @@ async fn delete_skill(
 }
 
 pub(super) async fn skills(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
-    let scope = match StoredScope::require(request.extensions(), headers) {
+    let scope = match StoredScope::require(pool, &request, headers).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };
-    let path = request.uri().path().to_owned();
+    let path = crate::units::raw_uri(&request).path().to_owned();
     let method = request.method().clone();
     let tail = path.strip_prefix("/api/stored/skills").unwrap_or("");
     let (id, operation) = match tail.strip_prefix('/') {

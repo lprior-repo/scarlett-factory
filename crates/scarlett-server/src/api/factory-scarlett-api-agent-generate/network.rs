@@ -1,3 +1,4 @@
+use super::super::parity::mastra::stored_scope::StoredScope;
 use super::{ProjectReads, ToolPolicy, memory, queue, stored, stream};
 use crate::units::{
     factory_health,
@@ -28,6 +29,7 @@ pub(in crate::units) struct PendingTool {
 struct Network {
     storage: ProjectReads,
     auth: RequestAuth,
+    scope: scarlett_runtime::pg::memory_api::MemoryScope,
     parts: Parts,
     input: Value,
     agent_id: String,
@@ -233,6 +235,17 @@ async fn run(
             return $response;
         }};
     }
+    let Some(stored_scope) = StoredScope::from_verified(&parts.extensions) else {
+        return_after_recovery!(native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Internal Server Error"}),
+            headers,
+        ));
+    };
+    let scope = scarlett_runtime::pg::memory_api::MemoryScope::new(
+        stored_scope.org_id(),
+        stored_scope.project_id(),
+    );
     if input.get("memory").is_some()
         && input["memory"]["resource"]
             .as_str()
@@ -287,9 +300,10 @@ async fn run(
             .extensions
             .get::<std::sync::Arc<Selections>>()
             .map(AsRef::as_ref);
-        let scope = super::super::parity::mastra::stored_scope::StoredScope::of(&parts.extensions);
         let configured =
-            match Selections::generation(selected, scope, &agent_id, &root, false).await {
+            match Selections::generation(selected, Some(&stored_scope), &agent_id, &root, false)
+                .await
+            {
                 Ok(configured) => configured,
                 Err(error) => return_after_recovery!(super::selection_unavailable(&error, headers)),
             };
@@ -330,7 +344,7 @@ async fn run(
             &storage.pool,
             &agent_id,
             &auth.user_id,
-            stored::Options::new(&input, &parts, "network"),
+            stored::Options::new(&input, &parts, "network", &stored_scope),
         )
         .await
         {
@@ -398,6 +412,7 @@ async fn run(
     let write_memory = !read_only;
     let context = match memory::network_context(
         &storage.pool,
+        &scope,
         &thread,
         &resource,
         history_limit as i64,
@@ -469,6 +484,7 @@ async fn run(
         &run_id,
         &auth.user_id,
         Some((resource.as_str(), thread.as_str())),
+        Some(&scope),
         headers,
     )
     .await;
@@ -503,6 +519,7 @@ async fn run(
     let mut network = Network {
         storage,
         auth,
+        scope,
         parts,
         input,
         agent_id,
@@ -535,6 +552,7 @@ async fn run(
         && resume.is_none()
         && let Err(error) = memory::append_network(
             &network.storage.pool,
+            &network.scope,
             &network.thread,
             &network.resource,
             "user",
@@ -794,6 +812,7 @@ async fn persist_frame(
     if !truncated && let Some(text) = network.terminal_memory.as_deref() {
         memory::append_network_in(
             &mut tx,
+            &network.scope,
             &network.thread,
             &network.resource,
             "assistant",
@@ -981,6 +1000,7 @@ impl Network {
             browser: None,
             browser_scope: None,
             auth: self.auth.clone(),
+            scope: self.scope.clone(),
             judge: self.parts.extensions.get().cloned().unwrap_or_default(),
             #[cfg(test)]
             endpoint_override: self.parts.extensions.get().cloned().map(Extension),

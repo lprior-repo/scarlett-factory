@@ -1027,7 +1027,11 @@ pub(super) fn router_with_provider_registry(
         .merge(api_background_task_routes::stream_router())
         .merge(api_auth_routes::fallback_routes())
         .merge(api_mcp_routes::router())
-        .merge(factory_scarlett_api_auth::ma19_system::router())
+        .merge(
+            factory_scarlett_api_auth::ma19_system::router().layer(Extension(
+                factory_scarlett_api_auth::ma19_system::CmsEnabled(api_stored_routes::CMS_ENABLED),
+            )),
+        )
         .merge(api_builder_routes::router())
         .merge(api_schedule_routes::router())
         .merge(factory_web_health_routes::router())
@@ -1056,6 +1060,8 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_api_agent_builder_routes::router())
         .merge(factory_api_provider_routes::router(provider_registry))
         .merge(super::parity::mastra::ma21::routes().with_state(()))
+        .merge(super::parity::mastra::a2a::routes())
+        .merge(super::parity::mastra::ma21::channel_routes())
         .merge(factory_web_source_control_routes::router())
         .merge(super::fabro::insights::routes(
             super::fabro::insights::InsightsState::postgres(projects.pool.clone()),

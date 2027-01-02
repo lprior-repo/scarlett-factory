@@ -124,15 +124,23 @@ impl ScheduleStore for MemoryStore {
     async fn update(
         &self,
         scope: &ProjectScope,
+        expected: &Schedule,
         schedule: Schedule,
     ) -> Result<Schedule, PortError> {
         let mut state = lock(&self.state)?;
         let key = key(scope, &schedule.id);
         let current = state
             .schedules
-            .get_mut(&key)
+            .get(&key)
             .ok_or_else(|| PortError::NotFound("Schedule not found".to_owned()))?;
-        *current = schedule.clone();
+        if current.updated_at != expected.updated_at
+            || current.next_fire_at != expected.next_fire_at
+            || current.claim_id != expected.claim_id
+            || current.claimed_at != expected.claimed_at
+        {
+            return Err(claim_conflict());
+        }
+        state.schedules.insert(key, schedule.clone());
         Ok(schedule)
     }
 
@@ -174,61 +182,63 @@ impl ScheduleStore for MemoryStore {
         Ok(triggers)
     }
 
-    async fn claim_due(
+    async fn enqueue_due(
         &self,
         scope: &ProjectScope,
         now: i64,
         limit: u32,
-        lease_ms: i64,
-    ) -> Result<Vec<(Schedule, Fire)>, PortError> {
+    ) -> Result<usize, PortError> {
         let mut state = lock(&self.state)?;
         let mut ids = state
             .schedules
             .values()
             .filter(|schedule| {
-                let claim_id = format!(
-                    "claim_{}_{}_{}",
-                    scope.project, schedule.id, schedule.next_fire_at
-                );
                 schedule.org == scope.org
                     && schedule.project == scope.project
                     && schedule.status == Status::Active
                     && schedule.next_fire_at <= now
-                    && schedule
-                        .claimed_at
-                        .is_none_or(|claimed| claimed.saturating_add(lease_ms) <= now)
-                    && !trigger_exists(&state, scope, &schedule.id, &claim_id)
             })
             .map(|schedule| schedule.id.clone())
             .collect::<Vec<_>>();
         ids.sort();
         ids.truncate(limit as usize);
-        let mut claimed = Vec::with_capacity(ids.len());
+        let mut enqueued = 0;
         for id in ids {
-            let Some(schedule) = state.schedules.get_mut(&key(scope, &id)) else {
-                continue;
-            };
+            let schedule = state
+                .schedules
+                .get(&key(scope, &id))
+                .cloned()
+                .ok_or_else(|| PortError::NotFound("Schedule not found".to_owned()))?;
             let fire = Fire {
                 schedule_id: id.clone(),
-                claim_id: format!("claim_{}_{}_{}", scope.project, id, schedule.next_fire_at),
+                claim_id: occurrence_id(scope, &id, schedule.next_fire_at),
                 scheduled_fire_at: schedule.next_fire_at,
                 trigger_kind: TriggerKind::ScheduleFire,
             };
-            schedule.claim_id = Some(fire.claim_id.clone());
-            schedule.claimed_at = Some(now);
-            claimed.push((schedule.clone(), fire));
+            if trigger_exists(&state, scope, &id, &fire.claim_id) {
+                advance_due(scope, &id, now, &mut state)?;
+                continue;
+            }
+            let trigger = pending_trigger(scope, &fire, now);
+            state
+                .triggers
+                .entry(key(scope, &id))
+                .or_default()
+                .push(trigger);
+            advance_due(scope, &id, now, &mut state)?;
+            enqueued += 1;
         }
-        Ok(claimed)
+        Ok(enqueued)
     }
 
-    async fn claim_manual(
+    async fn enqueue_manual(
         &self,
         scope: &ProjectScope,
         expected: &Schedule,
         fire: &Fire,
+        trigger: &Trigger,
         now: i64,
-        lease_ms: i64,
-    ) -> Result<Schedule, PortError> {
+    ) -> Result<(), PortError> {
         let mut state = lock(&self.state)?;
         let key = key(scope, &expected.id);
         let current = state
@@ -238,23 +248,134 @@ impl ScheduleStore for MemoryStore {
         if current.updated_at != expected.updated_at
             || current.claim_id != expected.claim_id
             || current.claimed_at != expected.claimed_at
-            || current
-                .claimed_at
-                .is_some_and(|claimed| claimed.saturating_add(lease_ms) > now)
-            || current
-                .claim_id
-                .as_deref()
-                .is_some_and(|claim_id| trigger_exists(&state, scope, &expected.id, claim_id))
+            || current.next_fire_at != expected.next_fire_at
         {
             return Err(claim_conflict());
         }
-        let current = state
+        if trigger_exists(&state, scope, &expected.id, &fire.claim_id) {
+            return Ok(());
+        }
+        state.triggers.entry(key).or_default().push(trigger.clone());
+        Ok(())
+    }
+
+    async fn take_pending(
+        &self,
+        scope: &ProjectScope,
+        now: i64,
+        claim_id: Option<&str>,
+    ) -> Result<Option<PendingFire>, PortError> {
+        let mut state = lock(&self.state)?;
+        let ids = state
             .schedules
+            .values()
+            .filter(|schedule| schedule.org == scope.org && schedule.project == scope.project)
+            .map(|schedule| schedule.id.clone())
+            .collect::<Vec<_>>();
+        for id in ids {
+            let key = key(scope, &id);
+            let Some(index) = state.triggers.get(&key).and_then(|triggers| {
+                triggers.iter().position(|trigger| {
+                    claim_id.is_none_or(|wanted| trigger.claim_id == wanted)
+                        && (trigger.outcome == TriggerOutcome::Pending
+                            || (trigger.outcome == TriggerOutcome::Running
+                                && trigger.actual_fire_at.saturating_add(RECOVERY_LEASE_MS) <= now))
+                })
+            }) else {
+                continue;
+            };
+            let schedule = state
+                .schedules
+                .get(&key)
+                .cloned()
+                .ok_or_else(|| PortError::NotFound("Schedule not found".to_owned()))?;
+            let trigger = state
+                .triggers
+                .get_mut(&key)
+                .and_then(|triggers| triggers.get_mut(index))
+                .ok_or_else(|| PortError::NotFound("Trigger not found".to_owned()))?;
+            trigger.outcome = TriggerOutcome::Running;
+            trigger.actual_fire_at = now;
+            let fire = Fire {
+                schedule_id: id.clone(),
+                claim_id: trigger.claim_id.clone(),
+                scheduled_fire_at: trigger.scheduled_fire_at,
+                trigger_kind: trigger
+                    .trigger_kind
+                    .ok_or_else(|| PortError::Internal("pending trigger has no kind".to_owned()))?,
+            };
+            return Ok(Some(PendingFire {
+                schedule,
+                fire,
+                trigger: trigger.clone(),
+            }));
+        }
+        Ok(None)
+    }
+
+    async fn renew_pending(
+        &self,
+        scope: &ProjectScope,
+        trigger: &Trigger,
+        now: i64,
+    ) -> Result<Option<Trigger>, PortError> {
+        let mut state = lock(&self.state)?;
+        let key = key(scope, &trigger.schedule_id);
+        let stored = state
+            .triggers
             .get_mut(&key)
-            .ok_or_else(|| PortError::NotFound("Schedule not found".to_owned()))?;
-        current.claim_id = Some(fire.claim_id.clone());
-        current.claimed_at = Some(now);
-        Ok(current.clone())
+            .and_then(|triggers| {
+                triggers
+                    .iter_mut()
+                    .find(|item| item.claim_id == trigger.claim_id)
+            })
+            .filter(|stored| {
+                stored.outcome == TriggerOutcome::Running
+                    && stored.actual_fire_at == trigger.actual_fire_at
+            });
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        stored.actual_fire_at = now;
+        Ok(Some(stored.clone()))
+    }
+
+    async fn finish_pending(
+        &self,
+        scope: &ProjectScope,
+        trigger: &Trigger,
+        outcome: FireOutcome,
+        now: i64,
+    ) -> Result<bool, PortError> {
+        let mut state = lock(&self.state)?;
+        let key = key(scope, &trigger.schedule_id);
+        let Some(stored) = state.triggers.get_mut(&key).and_then(|triggers| {
+            triggers
+                .iter_mut()
+                .find(|item| item.claim_id == trigger.claim_id)
+        }) else {
+            return Ok(false);
+        };
+        if stored.outcome != TriggerOutcome::Running
+            || stored.actual_fire_at != trigger.actual_fire_at
+        {
+            return Ok(false);
+        }
+        *stored = trigger.clone();
+        stored.outcome = outcome.outcome;
+        stored.error = outcome.error.clone();
+        stored.run_id = outcome.run_id.clone();
+        stored.actual_fire_at = now;
+        if trigger.trigger_kind == Some(TriggerKind::ScheduleFire) {
+            if let Some(schedule) = state.schedules.get_mut(&key) {
+                schedule.last_fire_at = Some(trigger.scheduled_fire_at);
+                schedule.last_run_id = outcome.run_id.clone();
+                schedule.updated_at = now;
+                schedule.claim_id = None;
+                schedule.claimed_at = None;
+            }
+        }
+        Ok(true)
     }
 
     async fn resume(
@@ -280,37 +401,48 @@ impl ScheduleStore for MemoryStore {
         state.schedules.insert(key, resumed.clone());
         Ok(resumed.clone())
     }
+}
 
-    async fn settle(
-        &self,
-        scope: &ProjectScope,
-        claimed: &Schedule,
-        settled: &Schedule,
-        trigger: &Trigger,
-    ) -> Result<bool, PortError> {
-        let mut state = lock(&self.state)?;
-        let key = key(scope, &claimed.id);
-        if trigger_exists(&state, scope, &claimed.id, &trigger.claim_id) {
-            return Ok(false);
-        }
-        let Some(current) = state.schedules.get(&key) else {
-            return Ok(false);
-        };
-        if current.claim_id != claimed.claim_id
-            || current.claimed_at != claimed.claimed_at
-            || current.next_fire_at != claimed.next_fire_at
-            || current.updated_at != claimed.updated_at
-        {
-            return Ok(false);
-        }
-        state
-            .triggers
-            .entry(key.clone())
-            .or_default()
-            .push(trigger.clone());
-        state.schedules.insert(key, settled.clone());
-        Ok(true)
+fn pending_trigger(scope: &ProjectScope, fire: &Fire, now: i64) -> Trigger {
+    Trigger {
+        id: fire.claim_id.clone(),
+        claim_id: fire.claim_id.clone(),
+        schedule_id: fire.schedule_id.clone(),
+        org: scope.org.clone(),
+        project: scope.project,
+        run_id: None,
+        scheduled_fire_at: fire.scheduled_fire_at,
+        actual_fire_at: now,
+        outcome: TriggerOutcome::Pending,
+        error: None,
+        trigger_kind: Some(fire.trigger_kind),
+        parent_trigger_id: None,
+        metadata: None,
     }
+}
+
+fn advance_due(
+    scope: &ProjectScope,
+    id: &str,
+    now: i64,
+    state: &mut State,
+) -> Result<(), PortError> {
+    let schedule = state
+        .schedules
+        .get_mut(&key(scope, id))
+        .ok_or_else(|| PortError::NotFound("Schedule not found".to_owned()))?;
+    let (next, completed) = cadence::following_fire(schedule, now)
+        .map_err(|error| PortError::Internal(error.to_string()))?;
+    if let Some(next) = next {
+        schedule.next_fire_at = next;
+    }
+    if completed {
+        schedule.status = Status::Completed;
+    }
+    schedule.updated_at = now;
+    schedule.claim_id = None;
+    schedule.claimed_at = None;
+    Ok(())
 }
 
 fn task_matches(task: &BackgroundTask, filter: &TaskFilter) -> bool {
@@ -521,7 +653,6 @@ impl BackgroundTaskRunner for MemoryRunner {
                 "Background task suspension has changed since it was read".to_owned(),
             ));
         }
-        publications.push(serde_json::json!({"type":"background-task-resumed","payload":{"taskId":id,"resumeData":resume_data,"suspendedAt":token}}));
         let current = state
             .tasks
             .get_mut(&key)
@@ -532,21 +663,58 @@ impl BackgroundTaskRunner for MemoryRunner {
         current.suspend_payload = None;
         current.resume_data = Some(resume_data);
         current.resume_token = Some(token);
-        Ok(current.clone())
+        let event = task_event(current, "background-task-resumed");
+        let current = current.clone();
+        drop(state);
+        publications.push(event);
+        Ok(current)
     }
 }
 
+pub fn task_event(task: &BackgroundTask, kind: &str) -> Value {
+    let mut payload = serde_json::json!({
+        "taskId": task.id,
+        "toolName": task.tool_name,
+        "toolCallId": task.tool_call_id,
+        "agentId": task.agent_id,
+        "runId": task.run_id,
+        "threadId": task.thread_id,
+        "resourceId": task.resource_id,
+        "args": task.args,
+    });
+    match kind {
+        "background-task-running" => payload["startedAt"] = Value::from(task.started_at),
+        "background-task-resumed" => {
+            payload["resumeData"] = task.resume_data.clone().unwrap_or(Value::Null);
+            payload["suspendedAt"] = Value::from(task.resume_token.flatten());
+        }
+        "background-task-completed" => {
+            payload["result"] = task.result.clone().unwrap_or(Value::Null);
+            payload["completedAt"] = Value::from(task.completed_at);
+        }
+        "background-task-failed" => {
+            payload["error"] = task.error.clone().unwrap_or(Value::Null);
+            payload["completedAt"] = Value::from(task.completed_at);
+        }
+        "background-task-cancelled" => {
+            payload["completedAt"] = Value::from(task.completed_at);
+        }
+        "background-task-suspended" => {
+            payload["suspendPayload"] = task.suspend_payload.clone().unwrap_or(Value::Null);
+            payload["suspendedAt"] = Value::from(task.suspended_at);
+        }
+        _ => {}
+    }
+    serde_json::json!({"type":kind,"payload":payload})
+}
+
 pub fn snapshot_event(task: &BackgroundTask) -> Value {
-    let mut payload = serde_json::json!({"taskId":task.id,"toolName":task.tool_name,"toolCallId":task.tool_call_id,"agentId":task.agent_id,"runId":task.run_id,"args":task.args});
     let kind = if task.status == BackgroundStatus::Suspended {
-        payload["suspendPayload"] = task.suspend_payload.clone().unwrap_or(Value::Null);
-        payload["suspendedAt"] = Value::from(task.suspended_at);
         "background-task-suspended"
     } else {
-        payload["startedAt"] = Value::from(task.started_at);
         "background-task-running"
     };
-    serde_json::json!({"type":kind,"payload":payload})
+    task_event(task, kind)
 }
 
 #[derive(Clone)]
@@ -598,14 +766,14 @@ impl TaskEvents for MemoryEvents {
         &self,
         scope: &ProjectScope,
         filter: &TaskStreamFilter,
-    ) -> Result<tokio::sync::mpsc::Receiver<Result<Value, PortError>>, PortError> {
+    ) -> Result<TaskEventStream, PortError> {
         let (sender, receiver) = tokio::sync::mpsc::channel(64);
         lock(&self.subscribers)?.push(MemorySubscriber {
             scope: scope.clone(),
             filter: filter.clone(),
             sender,
         });
-        Ok(receiver)
+        Ok(TaskEventStream::buffered(receiver))
     }
 }
 

@@ -759,8 +759,8 @@ async fn concurrent_patch_and_version_create_use_fresh_draft_and_next_numbers()
     app.seed_agent().await?;
     app.install(
         r#"
-        INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt")
-        SELECT 'legacy-duplicate',"agentId","versionNumber",name,instructions,model,now()
+        INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt",org_id,project_id)
+        SELECT 'legacy-duplicate',"agentId","versionNumber",name,instructions,model,now(),org_id,project_id
         FROM scarlett_agent_versions WHERE "agentId"='subject';
         "#,
     )
@@ -986,7 +986,7 @@ async fn restore_accepts_valid_older_and_fresh_snapshots() -> Result<(), TestErr
         json!({"provider":"openai","name":"gpt-4o"})
     );
     assert_eq!(restored_fresh["defaultOptions"], json!({"temperature":0.2}));
-    assert_eq!(restored_fresh["browser"], false);
+    assert!(restored_fresh.get("browser").is_none());
     let (_, fresh_versions) = snapshot(&app.pool, "fresh-restore").await?;
     assert_eq!(fresh_versions.len(), 2);
     assert_eq!(

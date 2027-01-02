@@ -4,7 +4,6 @@ use axum::http::Extensions;
 use serde_json::Value;
 use sqlx::{Executor, PgPool, Postgres};
 
-use super::super::factory_request_auth::LOCAL_ORG_ID;
 use super::super::factory_scarlett_api_conversations::ConversationScope;
 
 #[path = "compose_context.rs"]
@@ -41,7 +40,8 @@ pub(in super::super) enum Error {
 
 pub(in super::super) struct Inputs<'a> {
     pub scope: &'a str,
-    pub project: Option<String>,
+    pub organization: &'a str,
+    pub project: &'a str,
     pub body: Option<&'a Value>,
     pub query: Option<&'a str>,
 }
@@ -83,7 +83,14 @@ pub(in super::super) async fn resolve(
     let ids = references(blocks)?;
     // Keep the !Send rule-work counter out of the future suspended by this lookup.
     let context = Context::new(inputs.body, inputs.query)?;
-    let published = load_published(pool, &ids, inputs.scope, inputs.project.as_deref()).await?;
+    let published = load_published(
+        pool,
+        &ids,
+        inputs.scope,
+        Some(inputs.organization),
+        Some(inputs.project),
+    )
+    .await?;
     let mut output = String::new();
     let mut part = String::new();
     for block in blocks {
@@ -140,9 +147,10 @@ pub(in super::super) async fn check_references(
     db: impl Executor<'_, Database = Postgres>,
     blocks: &[Value],
     scope: &str,
+    organization: Option<&str>,
     project: Option<&str>,
 ) -> Result<(), Error> {
-    load_published(db, &references(blocks)?, scope, project)
+    load_published(db, &references(blocks)?, scope, organization, project)
         .await
         .map(drop)
 }
@@ -151,6 +159,7 @@ async fn load_published(
     db: impl Executor<'_, Database = Postgres>,
     ids: &[&str],
     scope: &str,
+    organization: Option<&str>,
     project: Option<&str>,
 ) -> Result<HashMap<String, Published>, Error> {
     if ids.is_empty() {
@@ -165,7 +174,8 @@ async fn load_published(
           FROM unnest($1::text[]) WITH ORDINALITY AS requested(id, ord)
           LEFT JOIN scarlett_prompt_blocks p
             ON p.id = requested.id AND p.metadata -> $2::text = to_jsonb($3::text)
-           AND p."organizationId" = $5 AND p."projectId" = $6
+           AND p."organizationId" IS NOT DISTINCT FROM $5
+           AND p."projectId" IS NOT DISTINCT FROM $6
           LEFT JOIN scarlett_prompt_block_versions v
             ON p.status = 'published' AND p."activeVersionId" <> ''
            AND v.id = p."activeVersionId" AND v."blockId" = p.id
@@ -176,7 +186,7 @@ async fn load_published(
     .bind(SCOPE_KEY)
     .bind(scope)
     .bind(MAX_SNAPSHOT_BYTES)
-    .bind(LOCAL_ORG_ID)
+    .bind(organization)
     .bind(project)
     .fetch_all(db)
     .await?;
