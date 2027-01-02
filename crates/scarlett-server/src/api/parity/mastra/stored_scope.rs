@@ -1,4 +1,5 @@
 use axum::{
+    extract::Request,
     http::{Extensions, HeaderMap, StatusCode},
     response::Response,
 };
@@ -7,14 +8,15 @@ use sqlx::{Postgres, QueryBuilder};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::units::native_json;
+use crate::units::{factory_request_auth, native_json};
 
+pub(crate) const PROJECT_HEADER: &str = "x-scarlett-project";
 pub(crate) const PROJECT_REQUIRED: &str = "Select a project with X-Scarlett-Project.";
+pub(crate) const PROJECT_NOT_FOUND: &str = "Project not found";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StoredScope {
     org_id: Arc<str>,
-    project_id: Uuid,
     project_key: Arc<str>,
     user_id: Arc<str>,
     permissions: Option<Arc<[String]>>,
@@ -68,7 +70,6 @@ pub(crate) enum AuthorFilter {
 }
 
 impl StoredScope {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(
         org_id: impl Into<Arc<str>>,
         project_id: Uuid,
@@ -76,14 +77,13 @@ impl StoredScope {
     ) -> Self {
         Self {
             org_id: org_id.into(),
-            project_id,
             project_key: project_id.to_string().into(),
             user_id: user_id.into(),
             permissions: None,
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn with_permissions(mut self, permissions: Vec<String>) -> Self {
         self.permissions = Some(permissions.into());
         self
@@ -91,10 +91,6 @@ impl StoredScope {
 
     pub(crate) fn org_id(&self) -> &str {
         &self.org_id
-    }
-
-    pub(crate) const fn project_id(&self) -> Uuid {
-        self.project_id
     }
 
     pub(crate) fn project_key(&self) -> &str {
@@ -120,17 +116,60 @@ impl StoredScope {
         &self.user_id
     }
 
-    pub(crate) fn require(
-        extensions: &Extensions,
+    pub(crate) async fn require(
+        pool: &sqlx::PgPool,
+        request: &Request,
         headers: &HeaderMap,
     ) -> Result<Self, Box<Response>> {
-        Self::of(extensions).cloned().ok_or_else(|| {
-            Box::new(native_json(
+        let auth = factory_request_auth::resolve_request_auth(request).map_err(|error| {
+            let (status, message) = match error {
+                factory_request_auth::RequestAuthError::AuthRequired => {
+                    (StatusCode::UNAUTHORIZED, "Authentication required")
+                }
+                factory_request_auth::RequestAuthError::OrgRequired => {
+                    (StatusCode::FORBIDDEN, "Organization required")
+                }
+            };
+            Box::new(native_json(status, json!({"error":message}), headers))
+        })?;
+        let values = request.headers().get_all(PROJECT_HEADER).iter().collect::<Vec<_>>();
+        let project_id = match values.as_slice() {
+            [value] => value
+                .to_str()
+                .ok()
+                .and_then(|value| Uuid::parse_str(value).ok()),
+            _ => None,
+        };
+        let Some(project_id) = project_id else {
+            return Err(Box::new(native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":PROJECT_REQUIRED}),
                 headers,
+            )));
+        };
+        let exists = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM factory_projects WHERE org_id=$1 AND id=$2::uuid)",
+        )
+        .bind(&auth.org_id)
+        .bind(project_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| {
+            tracing::error!("Stored project scope lookup failed: {error}");
+            Box::new(native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Internal Server Error"}),
+                headers,
             ))
-        })
+        })?;
+        if !exists {
+            return Err(Box::new(native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":PROJECT_NOT_FOUND}),
+                headers,
+            )));
+        }
+        Ok(Self::new(auth.org_id, project_id, auth.user_id))
     }
 
     pub(crate) fn permit(
@@ -245,16 +284,6 @@ impl AuthorFilter {
                     .push(" AND ")
                     .push(public);
             }
-        }
-    }
-
-    pub(crate) fn matches(&self, owner: Option<&str>, public: bool) -> bool {
-        match self {
-            Self::Unrestricted => true,
-            Self::Exact(author) => owner == Some(author),
-            Self::OwnedOrPublic(caller) => public || owner.is_none_or(|owner| owner == caller),
-            Self::PublicOrOwnedBy(_) => public || owner.is_none(),
-            Self::PublicOf(author) => public && owner == Some(author),
         }
     }
 }

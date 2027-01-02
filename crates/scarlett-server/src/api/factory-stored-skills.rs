@@ -1,6 +1,6 @@
-use super::factory_scarlett_api_stored_agents::{hono_param, storage_failure};
-use super::parity::mastra::stored_query::{Order, Page, QueryReader};
-use super::parity::mastra::stored_scope::AuthorFilter;
+use crate::units::factory_scarlett_api_stored_agents::{hono_param, storage_failure};
+use crate::units::parity::mastra::stored_query::{Order, Page, QueryReader};
+use crate::units::parity::mastra::stored_scope::AuthorFilter;
 use super::*;
 use sqlx::{Postgres, QueryBuilder};
 
@@ -683,7 +683,7 @@ async fn delete_skill(
 }
 
 pub(super) async fn skills(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
-    let scope = match StoredScope::require(request.extensions(), headers) {
+    let scope = match StoredScope::require(pool, &request, headers).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };

@@ -185,7 +185,7 @@ fn obj() -> Value {
 }
 
 fn value(row: &sqlx::postgres::PgRow, column: &str) -> Value {
-    row.get::<Value, _>(column)
+    row.get::<Option<Value>, _>(column).unwrap_or_default()
 }
 
 pub(super) fn strip(value: &mut Value, fields: &[&str]) {
@@ -261,23 +261,6 @@ fn invalid_request_body(headers: &HeaderMap, issues: Vec<Value>) -> Response {
         json!({"error":"Invalid request body","issues":issues}),
         headers,
     )
-}
-
-fn query_num(uri: &axum::http::Uri, key: &str, default: i64) -> i64 {
-    query(uri, key)
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(default)
-}
-
-fn pagination_with_default(uri: &axum::http::Uri, default_per_page: i64) -> (i64, i64) {
-    (
-        query_num(uri, "page", 0).max(0),
-        query_num(uri, "perPage", default_per_page).clamp(0, 100),
-    )
-}
-
-fn pagination(uri: &axum::http::Uri) -> (i64, i64) {
-    pagination_with_default(uri, 100)
 }
 
 async fn get_record(pool: &PgPool, sql: &str, id: &str) -> Result<Option<Value>, sqlx::Error> {

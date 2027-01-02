@@ -21,7 +21,7 @@ pub(in crate::units) async fn handle(
         return response(StatusCode::UNAUTHORIZED, "unauthorized", request.headers());
     }
     let headers = request.headers().clone();
-    let scope = match StoredScope::require(request.extensions(), &headers) {
+    let scope = match StoredScope::require(&storage.pool, &request, &headers).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };

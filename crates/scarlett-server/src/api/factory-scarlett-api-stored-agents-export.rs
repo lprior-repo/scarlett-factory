@@ -240,7 +240,7 @@ pub(super) async fn referencing_dependents(
     scope: &StoredScope,
     id: &str,
 ) -> sqlx::Result<Dependents> {
-    let mut sql = QueryBuilder::new(
+    let mut sql = QueryBuilder::<Postgres>::new(
         "SELECT a.id,v.name,v.agents,(a.\"authorId\" IS NULL OR a.visibility='public' OR a.\"authorId\"=",
     );
     sql.push_bind(scope.user_id()).push(

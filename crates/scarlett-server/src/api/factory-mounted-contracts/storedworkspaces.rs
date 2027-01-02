@@ -1,13 +1,109 @@
 use super::*;
 
+const OWN_PROJECT: &str = "0340e8400-e29b-41d4-a716-446655440001";
+const FOREIGN_PROJECT: &str = "0340e8400-e29b-41d4-a716-446655440002";
+
+async fn project_router(fx: &Fixture) -> TestResult<Router> {
+    sqlx::query(
+        "INSERT INTO factory_projects (id,org_id,created_by,name,created_at,updated_at) VALUES \
+         ($1::uuid,'local','local','Stored scope owner',now(),now()),\
+         ($2::uuid,'foreign-org','foreign','Stored scope foreign',now(),now()) \
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(OWN_PROJECT)
+    .bind(FOREIGN_PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    Ok(integration_router(fx, &[]))
+}
+
+async fn send_project(
+    router: &Router,
+    method: Method,
+    path: &str,
+    project: Option<&str>,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost");
+    if let Some(project) = project {
+        builder = builder.header("x-scarlett-project", project);
+    }
+    let request = match body {
+        Some(value) => builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(value.to_string()))?,
+        None => builder.body(Body::empty())?,
+    };
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024).await?;
+    Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+}
+
 #[tokio::test]
-async fn mounted_stored_workspace_rejects_unaddressable_slash_ids() -> TestResult {
+async fn mounted_stored_scope_rejects_missing_malformed_unknown_and_foreign_projects() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-    let (status, rejected) = send(
+    let router = project_router(&fx).await?;
+    for project in [None, Some("not-a-uuid"), Some("")] {
+        let (status, body) = send_project(
+            &router,
+            Method::GET,
+            "/api/stored/workspaces",
+            project,
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "Select a project with X-Scarlett-Project.");
+    }
+    for project in [uuid::Uuid::nil().to_string(), FOREIGN_PROJECT.to_owned()] {
+        let (status, body) = send_project(
+            &router,
+            Method::GET,
+            "/api/stored/workspaces",
+            Some(&project),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"], "Project not found");
+    }
+    let duplicate = Request::builder()
+        .method(Method::GET)
+        .uri("/api/stored/workspaces")
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header("x-scarlett-project", OWN_PROJECT)
+        .header("x-scarlett-project", OWN_PROJECT)
+        .body(Body::empty())?;
+    let response = router.clone().oneshot(duplicate).await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let (status, body) = send_project(
+        &router,
+        Method::GET,
+        "/api/stored/workspaces",
+        Some(OWN_PROJECT),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["workspaces"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_stored_workspace_with_a_slash_in_its_id_is_addressed_encoded() -> TestResult {
+    let fx = fixture().await?;
+    let router = project_router(&fx).await?;
+    let (status, created) = send_project(
         &router,
         Method::POST,
         "/api/stored/workspaces",
+        Some(OWN_PROJECT),
         Some(json!({
             "id": "team/workspace",
             "name": "Team",
@@ -15,13 +111,73 @@ async fn mounted_stored_workspace_rejects_unaddressable_slash_ids() -> TestResul
         })),
     )
     .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
-    assert_eq!(rejected["error"], "Workspace ID must not contain '/'");
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["id"], "team/workspace");
 
-    let (status, listed) = send(&router, Method::GET, "/api/stored/workspaces", None).await?;
-    assert_eq!(status, StatusCode::OK, "{listed}");
-    assert_eq!(listed["total"], 0);
-    assert_eq!(listed["workspaces"].as_array().map(Vec::len), Some(0));
+    let (status, read) = send_project(
+        &router,
+        Method::GET,
+        "/api/stored/workspaces/team%2Fworkspace",
+        Some(OWN_PROJECT),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read["id"], "team/workspace");
+    let (status, _) = send_project(
+        &router,
+        Method::GET,
+        "/api/stored/workspaces/team/workspace",
+        Some(OWN_PROJECT),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, missing) = send_project(
+        &router,
+        Method::GET,
+        "/api/stored/workspaces/x%2Fy",
+        Some(OWN_PROJECT),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    assert_eq!(missing["error"], "Stored workspace with id x/y not found");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_stored_workspace_traversal_id_is_only_an_encoded_database_key() -> TestResult {
+    let fx = fixture().await?;
+    let router = project_router(&fx).await?;
+    let (status, created) = send_project(
+        &router,
+        Method::POST,
+        "/api/stored/workspaces",
+        Some(OWN_PROJECT),
+        Some(json!({"id":"../../etc","name":"Traversal key"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, read) = send_project(
+        &router,
+        Method::GET,
+        "/api/stored/workspaces/..%2F..%2Fetc",
+        Some(OWN_PROJECT),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read["id"], "../../etc");
+    let (status, literal) = send_project(
+        &router,
+        Method::GET,
+        "/api/stored/workspaces/../../etc",
+        Some(OWN_PROJECT),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{literal}");
     Ok(())
 }
 
@@ -344,6 +500,7 @@ async fn mounted_stored_workspace_empty_id_uses_derived_id() -> TestResult {
 async fn mounted_stored_workspace_lists_more_than_one_hundred_items() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
+    crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(&fx.pool).await?;
     sqlx::query(
         "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") SELECT 'mounted-ws-page-' || n,'draft','local','{}'::jsonb,now(),now() FROM generate_series(1,101) AS n",
     )
@@ -588,6 +745,7 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
     let version_id = "mounted-ws-invalid-persisted-config-v1";
     let timestamp = "2024-02-03T04:05:06.123456Z";
 
+    crate::units::parity::mastra::stored_scope::test_support::scope_raw_inserts(&fx.pool).await?;
     sqlx::query(
         "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft','local',$2,$3::timestamp,$3::timestamp)",
     )

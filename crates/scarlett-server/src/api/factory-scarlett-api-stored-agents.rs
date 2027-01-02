@@ -811,7 +811,7 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    let scope = match StoredScope::require(request.extensions(), &headers) {
+    let scope = match StoredScope::require(&storage.pool, &request, &headers).await {
         Ok(scope) => scope,
         Err(refused) => return *refused,
     };

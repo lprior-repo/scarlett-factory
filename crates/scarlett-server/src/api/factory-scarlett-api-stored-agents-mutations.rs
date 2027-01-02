@@ -546,12 +546,12 @@ async fn update_agent(
     let config = writer.resolved("draft").await?;
     let changes_configuration = CONFIG.iter().any(|field| body.get(*field).is_some());
     if agent_is_registered(id) {
-        if changes_configuration && let Some(body) = body.as_object_mut() {
-            if !body.contains_key("instructions")
-                && let Some(saved) = config.get("instructions")
-            {
-                body.insert("instructions".to_owned(), saved.clone());
-            }
+        if changes_configuration
+            && let Some(body) = body.as_object_mut()
+            && !body.contains_key("instructions")
+            && let Some(saved) = config.get("instructions")
+        {
+            body.insert("instructions".to_owned(), saved.clone());
         }
         if changes_configuration {
             let owned = validation::owned_configuration(id, &body)?.into_owned();
