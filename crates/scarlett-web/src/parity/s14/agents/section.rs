@@ -94,6 +94,12 @@ impl Section {
         }
     }
 
+    pub(crate) fn required_done(draft: &Draft) -> bool {
+        [Self::Information, Self::Instructions]
+            .into_iter()
+            .all(|section| section.is_done(draft))
+    }
+
     pub(crate) fn summary(self, draft: &Draft) -> String {
         let counted = |count: usize, one: &str| match count {
             0 => "None selected".to_owned(),

@@ -671,6 +671,19 @@ fn one_draft_holds_the_edits_of_all_nine_sections() {
 }
 
 #[test]
+fn navigation_requires_identity_and_instructions() {
+    let mut draft = Draft::default();
+    assert!(!Section::required_done(&draft));
+    draft = ready();
+    assert!(Section::required_done(&draft));
+    draft.model.provider.clear();
+    assert!(!Section::required_done(&draft));
+    draft.model.provider = "openai".into();
+    draft.blocks[0].body = BlockBody::Text(" ".into());
+    assert!(!Section::required_done(&draft));
+}
+
+#[test]
 fn section_addresses_round_trip_through_the_router() {
     for agent in [None, Some("support desk".to_owned())] {
         for section in Section::ALL {

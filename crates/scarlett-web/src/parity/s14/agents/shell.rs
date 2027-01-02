@@ -334,7 +334,7 @@ fn SectionNav(place: Place) -> Element {
 #[component]
 fn BottomBar(place: Place, busy: Signal<Busy>, run: EventHandler<Action>) -> Element {
     let session = use_context::<Editor>().session;
-    let done = place.section.is_done(session.read().shown());
+    let done = Section::required_done(session.read().shown());
     let back = place
         .section
         .previous()

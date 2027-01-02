@@ -10,10 +10,7 @@ use super::{
         use_listing,
     },
 };
-use crate::{
-    api::encode,
-    ui::{Button, Field, Icon},
-};
+use crate::ui::{Button, Field, Icon};
 
 const SKILLS: &str = "/api/stored/skills";
 
@@ -153,7 +150,6 @@ fn AddSkill(on_close: EventHandler<()>, on_created: EventHandler<()>) -> Element
         _ => None,
     });
     let workspace = workspace.filter(|id| !id.is_empty());
-    let target = workspace.clone();
     let submit = move |event: FormEvent| {
         event.prevent_default();
         if busy() {
@@ -179,23 +175,9 @@ fn AddSkill(on_close: EventHandler<()>, on_created: EventHandler<()>) -> Element
         }
         problem.set(None);
         busy.set(true);
-        let workspace = target.clone();
+        let workspace = workspace.clone();
         spawn(async move {
             let files = skill_files(&title, &text);
-            if let Some(workspace) = &workspace {
-                let folder = files[0]["name"].as_str().unwrap_or("untitled");
-                let net = editor.net();
-                let writes = [("SKILL.md", text.as_str()), ("LICENSE.md", "")].map(|(file, content)| {
-                    net.send(Call::send(
-                        Verb::Post,
-                        format!("/api/workspaces/{}/fs/write", encode(workspace)),
-                        json!({"path": format!("skills/{folder}/{file}"), "content": content, "recursive": true}),
-                    ))
-                });
-                if let Err(failure) = futures::future::try_join_all(writes).await {
-                    tracing::warn!(%failure, "Workspace file write failed; saving the skill only");
-                }
-            }
             let created = editor
                 .net()
                 .send(Call::send(
@@ -255,16 +237,17 @@ fn AddSkill(on_close: EventHandler<()>, on_created: EventHandler<()>) -> Element
                 }
                 if places.is_empty() {
                     p { class: "muted", "No workspace available. The skill will be saved to the database only." }
-                } else {
-                    Field { id: "skill-workspace", label: "Workspace",
-                        select { id: "skill-workspace", value: workspace.clone().unwrap_or_default(), onchange: move |event| chosen.set(Some(event.value())),
-                            option { value: "", selected: workspace.is_none(), "No workspace" }
-                            for place in places {
-                                option { key: "{place.id}", value: "{place.id}", selected: workspace.as_ref() == Some(&place.id), "{place.name}" }
-                            }
+            } else {
+                Field { id: "skill-workspace", label: "Workspace",
+                    select { id: "skill-workspace", value: workspace.clone().unwrap_or_default(), onchange: move |event| chosen.set(Some(event.value())),
+                        option { value: "", selected: workspace.is_none(), "No workspace" }
+                        for place in places {
+                            option { key: "{place.id}", value: "{place.id}", selected: workspace.as_ref() == Some(&place.id), "{place.name}" }
                         }
                     }
                 }
+                p { class: "muted", "The skill files are stored with the skill. Writing them into the workspace filesystem is not available." }
+            }
                 FieldError { message: problem() }
                 div { class: "actions",
                     Button { onclick: move |_| on_close.call(()), "Cancel" }
