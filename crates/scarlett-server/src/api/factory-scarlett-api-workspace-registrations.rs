@@ -10,7 +10,7 @@ use scarlett_runtime::session_runtime::{
 use serde_json::{Value, json};
 
 use super::{ProjectReads, native_json};
-use crate::units::factory_request_auth::RequestAuth;
+use crate::units::{factory_request_auth::RequestAuth, parity::mastra::stored_scope::StoredScope};
 
 pub(in crate::units) async fn read<T: Send + 'static>(
     storage: &ProjectReads,
@@ -21,6 +21,23 @@ pub(in crate::units) async fn read<T: Send + 'static>(
     let Some(entry) = storage.sessions.registered_workspace(id) else {
         return Ok(None);
     };
+    read_entry(storage, auth, entry, operation).await
+}
+
+#[cfg(target_os = "linux")]
+pub(in crate::units) async fn read_scoped<T: Send + 'static>(
+    storage: &ProjectReads,
+    auth: &RequestAuth,
+    scope: &StoredScope,
+    id: &str,
+    operation: impl FnOnce(&Checkout) -> T + Send + 'static,
+) -> Result<Option<T>, ReadError> {
+    let Some(entry) = storage.sessions.registered_workspace(id) else {
+        return Ok(None);
+    };
+    if entry.binding().project_id != scope.project_id() {
+        return Ok(None);
+    }
     read_entry(storage, auth, entry, operation).await
 }
 
@@ -154,7 +171,7 @@ pub(super) fn info(id: &str, detail: bool, bm25: bool, skills: bool, read_only: 
             "readOnly": read_only
         });
     } else {
-        info["source"] = json!("legacy");
+        info["source"] = json!("mastra");
     }
     info
 }

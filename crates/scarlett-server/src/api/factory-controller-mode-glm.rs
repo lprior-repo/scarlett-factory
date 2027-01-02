@@ -13,7 +13,7 @@ use crate::units::{
     factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
 };
 
-const MODES: &[&str] = &["build"];
+const MODES: &[&str] = &["build", "plan"];
 
 pub(super) async fn switch(
     registry: &Registry,

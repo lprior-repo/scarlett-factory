@@ -104,11 +104,33 @@ impl Drop for Worker {
     }
 }
 
+async fn project_fixture(db: &ReplayDb) -> TestResult<(Router, PgPool)> {
+    use crate::units::factory_scarlett_api_stored_resources::test_support::{PROJECT, mount};
+
+    let (router, pool) = mounted_fixture(db, true).await?;
+    let router = mount(&pool, router).await?;
+    sqlx::query(r#"UPDATE scarlett_datasets SET "projectId"=$1 WHERE id='ds'"#)
+        .bind(PROJECT)
+        .execute(&pool)
+        .await?;
+    Ok((router, pool))
+}
+
 async fn activate_latest(router: &Router, id: &str) -> TestResult<String> {
+    let versions = ok(
+        router,
+        Method::GET,
+        &format!("/api/stored/scorers/{id}/versions?perPage=1"),
+        json!({}),
+    )
+    .await?;
+    let latest = versions["versions"][0]["id"]
+        .as_str()
+        .ok_or("missing latest scorer version id")?;
     let response = ok(
         router,
         Method::POST,
-        &format!("/api/stored/scorers/{id}/versions/@latest/activate"),
+        &format!("/api/stored/scorers/{id}/versions/{latest}/activate"),
         json!({}),
     )
     .await?;
@@ -133,7 +155,7 @@ async fn publish_judge(router: &Router) -> TestResult<String> {
 }
 
 async fn setup(db: &ReplayDb, runtime: &ScoringRuntime) -> TestResult<(Router, PgPool, String)> {
-    let (router, pool) = mounted_fixture(db, true).await?;
+    let (router, pool) = project_fixture(db).await?;
     let router = router.layer(Extension(runtime.clone()));
     publish_judge(&router).await?;
     let item = add(
@@ -278,7 +300,7 @@ async fn targeted_scoring_fallback_republish_uses_admitted_versions_and_rescores
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut gateway = Gateway::start().await?;
     let runtime = ScoringRuntime::new(gateway.config.clone());
-    let (router, pool) = mounted_fixture(&db, true).await?;
+    let (router, pool) = project_fixture(&db).await?;
     let router = router.layer(Extension(runtime.clone()));
     ok(
         &router,
@@ -426,7 +448,7 @@ async fn targeted_scoring_rejects_scorer_without_supported_stored_judge() -> Tes
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut gateway = Gateway::start().await?;
     let runtime = ScoringRuntime::new(gateway.config.clone());
-    let (router, pool) = mounted_fixture(&db, true).await?;
+    let (router, pool) = project_fixture(&db).await?;
     let router = router.layer(Extension(runtime.clone()));
     publish_judge(&router).await?;
     let preset = "native-preset";

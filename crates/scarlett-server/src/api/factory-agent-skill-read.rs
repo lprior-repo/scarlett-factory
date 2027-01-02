@@ -3,7 +3,7 @@ use super::{
     not_found,
 };
 use crate::units::{
-    factory_request_auth::LOCAL_USER_ID, factory_scarlett_api_stored_agents as agents,
+    factory_scarlett_api_stored_agents as agents, parity::mastra::stored_scope::StoredScope,
 };
 
 pub(in crate::units) async fn get_agent_skill(
@@ -14,6 +14,10 @@ pub(in crate::units) async fn get_agent_skill(
     if let Some(response) = super::route_gate_failure(&request) {
         return response;
     }
+    let scope = match StoredScope::require(request.extensions(), request.headers()) {
+        Ok(scope) => scope,
+        Err(refused) => return *refused,
+    };
     let identifier = crate::units::query_pairs(&request)
         .and_then(|pairs| {
             pairs
@@ -45,7 +49,7 @@ pub(in crate::units) async fn get_agent_skill(
             assignments,
         )
     } else {
-        stored = match agents::published_agent(&storage.pool, &agent_id).await {
+        stored = match agents::published_agent_in(&storage.pool, Some(&scope), &agent_id).await {
             Ok(Some(agent)) => agent,
             Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
             Err(_) => return failed(),
@@ -55,7 +59,7 @@ pub(in crate::units) async fn get_agent_skill(
             .as_ref()
             .filter(|value| value.as_object().is_some_and(|map| !map.is_empty()))
         {
-            match versioned(&storage.pool, assignments, &identifier).await {
+            match versioned(&storage.pool, &scope, assignments, &identifier).await {
                 Ok(Some(skill)) => return native_json(StatusCode::OK, skill, headers),
                 Ok(None) => {}
                 Err(_) => return failed(),
@@ -76,7 +80,7 @@ pub(in crate::units) async fn get_agent_skill(
             );
         };
         let key = identifier.clone();
-        match registrations::read(&storage, &auth, id, move |checkout| {
+        match registrations::read_scoped(&storage, &auth, &scope, id, move |checkout| {
             workspace_skills::assigned_detail(checkout, &key, assignments.as_ref())
         })
         .await
@@ -92,6 +96,7 @@ pub(in crate::units) async fn get_agent_skill(
 
 async fn versioned(
     pool: &sqlx::PgPool,
+    scope: &StoredScope,
     assignments: &Value,
     identifier: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
@@ -107,11 +112,13 @@ async fn versioned(
             'references', coalesce(v."references",'[]'::jsonb),
             'scripts', coalesce(v.scripts,'[]'::jsonb), 'assets', coalesce(v.assets,'[]'::jsonb)))
         FROM jsonb_each($1::jsonb) AS a(id,config)
-        JOIN scarlett_skills s ON s.id=a.id
-        JOIN scarlett_skill_versions v ON v."skillId"=s.id AND v.id=coalesce(
+        JOIN scarlett_skills s ON s.id=a.id AND s.org_id=$4 AND s.project_id=$5::uuid
+        JOIN scarlett_skill_versions v ON v.org_id=s.org_id AND v.project_id=s.project_id
+            AND v."skillId"=s.id AND v.id=coalesce(
             nullif(a.config->>'pin',''),
             CASE WHEN a.config->>'strategy'='latest' THEN coalesce(s."activeVersionId",
-                (SELECT newest.id FROM scarlett_skill_versions newest WHERE newest."skillId"=s.id
+                (SELECT newest.id FROM scarlett_skill_versions newest WHERE newest.org_id=s.org_id
+                    AND newest.project_id=s.project_id AND newest."skillId"=s.id
                  ORDER BY newest."versionNumber" DESC LIMIT 1)) END)
         WHERE v.name=$2 AND v.tree->'entries' ? 'SKILL.md'
             AND (s."authorId" IS NULL OR s."authorId"=$3 OR s.visibility='public')
@@ -119,7 +126,9 @@ async fn versioned(
     )
     .bind(assignments)
     .bind(name)
-    .bind(LOCAL_USER_ID)
+    .bind(scope.user_id())
+    .bind(scope.org_id())
+    .bind(scope.project_key())
     .fetch_optional(pool)
     .await
 }

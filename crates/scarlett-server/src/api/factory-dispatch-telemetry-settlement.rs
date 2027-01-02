@@ -279,7 +279,16 @@ pub(super) async fn settle(
     let started = run
         .started_at
         .and_then(DateTime::<Utc>::from_timestamp_millis);
-    emit(tx, &trace, started, ended, receipt.end().outcome, evidence).await?;
+    emit(
+        tx,
+        &trace,
+        project_uuid(&staged.factory_project_id),
+        started,
+        ended,
+        receipt.end().outcome,
+        evidence,
+    )
+    .await?;
     Ok(usage)
 }
 
@@ -435,7 +444,16 @@ pub(super) async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
             &row.run_id,
             row.attempt,
         );
-        emit(&mut tx, &trace, started, ended, outcome, &evidence).await?;
+        emit(
+            &mut tx,
+            &trace,
+            project_uuid(&row.factory_project_id),
+            started,
+            ended,
+            outcome,
+            &evidence,
+        )
+        .await?;
         consumed.push(row.run_id);
         drained += 1;
     }
@@ -493,9 +511,14 @@ fn span_id(trace: &str, index: usize) -> String {
     id
 }
 
+fn project_uuid(id: &str) -> Option<uuid::Uuid> {
+    uuid::Uuid::parse_str(id).ok()
+}
+
 async fn emit(
     tx: &mut Tx<'_>,
     trace: &str,
+    project: Option<uuid::Uuid>,
     started: Option<DateTime<Utc>>,
     ended: DateTime<Utc>,
     outcome: RunOutcome,
@@ -531,7 +554,7 @@ async fn emit(
         model: None,
         attributes: evidence.incomplete.then(|| json!({"usageIncomplete":true})),
     }
-    .insert(tx, trace)
+    .insert(tx, trace, project)
     .await?;
     let complete_offset = evidence.calls.len();
     for (index, call) in evidence.interrupted_calls.iter().enumerate() {
@@ -556,9 +579,10 @@ async fn emit(
             model: call.model.as_deref(),
             attributes: Some(json!({"usageIncomplete":true})),
         }
-        .insert(tx, trace)
+        .insert(tx, trace, project)
         .await?;
-        call.emit_metrics(tx, trace, &id, interrupted).await?;
+        call.emit_metrics(tx, trace, project, &id, interrupted)
+            .await?;
     }
     for (index, call) in evidence.calls.iter().enumerate() {
         let id = span_id(trace, index + 1);
@@ -582,9 +606,9 @@ async fn emit(
             model: call.model.as_deref(),
             attributes: None,
         }
-        .insert(tx, trace)
+        .insert(tx, trace, project)
         .await?;
-        call.emit_metrics(tx, trace, &id, ended, evidence.incomplete)
+        call.emit_metrics(tx, trace, project, &id, ended, evidence.incomplete)
             .await?;
     }
     Ok(())
@@ -605,17 +629,22 @@ struct Span<'a> {
 }
 
 impl Span<'_> {
-    async fn insert(self, tx: &mut Tx<'_>, trace: &str) -> Result<(), sqlx::Error> {
+    async fn insert(
+        self,
+        tx: &mut Tx<'_>,
+        trace: &str,
+        project: Option<uuid::Uuid>,
+    ) -> Result<(), sqlx::Error> {
         sqlx::query(r#"INSERT INTO public.scarlett_ai_spans
             ("traceId","spanId","parentSpanId",name,"spanType","isEvent",
              "startedAt","endedAt","createdAt","startedAtZ","endedAtZ","createdAtZ",
-             "organizationId","userId","serviceName",environment,provider,model,outcome,error,attributes)
-             VALUES ($1,$2,$3,$4,$5,false,$6,$7,$7,$8,$9,$9,'local','local','scarlett','local',$10,$11,$12,$13,$14)"#)
+             "organizationId","userId","serviceName",environment,provider,model,outcome,error,attributes,project_id)
+             VALUES ($1,$2,$3,$4,$5,false,$6,$7,$7,$8,$9,$9,'local','local','scarlett','local',$10,$11,$12,$13,$14,$15)"#)
             .bind(trace).bind(self.id).bind(self.parent).bind(self.name).bind(self.kind)
             .bind(self.started.naive_utc()).bind(self.ended.naive_utc())
             .bind(self.started).bind(self.ended)
             .bind(self.provider.map(Provider::name)).bind(self.model)
-            .bind(self.outcome).bind(self.error).bind(self.attributes)
+            .bind(self.outcome).bind(self.error).bind(self.attributes).bind(project)
             .execute(&mut **tx).await?;
         Ok(())
     }
@@ -648,6 +677,7 @@ impl InterruptedCall {
         &self,
         tx: &mut Tx<'_>,
         trace: &str,
+        project: Option<uuid::Uuid>,
         span: &str,
         ended: DateTime<Utc>,
     ) -> Result<(), sqlx::Error> {
@@ -670,8 +700,8 @@ impl InterruptedCall {
             if let Some(price) = price {
                 price.allocate(&mut payload);
             }
-            sqlx::query("INSERT INTO public.scarlett_observability_events (kind,id,payload,timestamp) VALUES ('metric',$1,$2,$3)")
-                .bind(id).bind(payload).bind(ended).execute(&mut **tx).await?;
+            sqlx::query("INSERT INTO public.scarlett_observability_events (kind,id,payload,timestamp,project_id) VALUES ('metric',$1,$2,$3,$4)")
+                .bind(id).bind(payload).bind(ended).bind(project).execute(&mut **tx).await?;
         }
         Ok(())
     }
@@ -704,6 +734,7 @@ impl Call {
         &self,
         tx: &mut Tx<'_>,
         trace: &str,
+        project: Option<uuid::Uuid>,
         span: &str,
         ended: DateTime<Utc>,
         incomplete: bool,
@@ -729,8 +760,8 @@ impl Call {
             if let Some(price) = price {
                 price.allocate(&mut payload);
             }
-            sqlx::query("INSERT INTO public.scarlett_observability_events (kind,id,payload,timestamp) VALUES ('metric',$1,$2,$3)")
-                .bind(id).bind(payload).bind(ended).execute(&mut **tx).await?;
+            sqlx::query("INSERT INTO public.scarlett_observability_events (kind,id,payload,timestamp,project_id) VALUES ('metric',$1,$2,$3,$4)")
+                .bind(id).bind(payload).bind(ended).bind(project).execute(&mut **tx).await?;
         }
         Ok(())
     }
