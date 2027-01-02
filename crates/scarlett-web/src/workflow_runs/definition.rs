@@ -6,6 +6,7 @@ use super::actions::{self, Action};
 use super::reads::{WORKFLOWS, WorkflowSegment};
 use super::{RunMonitor, runs_route};
 use crate::api::{ApiError, get};
+use crate::view::{CodeView, JsonEditor};
 use crate::{routes::Route, shell::ErrorNotice};
 
 #[derive(Deserialize)]
@@ -100,7 +101,7 @@ fn definition_contents(definition: &Definition) -> Element {
             if let Some(steps) = definition.step_graph.as_ref().or(definition.steps.as_ref()).filter(|steps| {
                 !steps.is_null() && !steps.as_array().is_some_and(Vec::is_empty) && !steps.as_object().is_some_and(serde_json::Map::is_empty)
             }) {
-                pre { "{steps:#}" }
+                CodeView { text: format!("{steps:#}") }
             } else {
                 p { "No steps recorded for this workflow." }
             }
@@ -108,7 +109,7 @@ fn definition_contents(definition: &Definition) -> Element {
         section {
             h2 { "Input schema" }
             if let Some(schema) = schema {
-                pre { "{schema}" }
+                CodeView { text: schema }
             } else {
                 p { "No input schema published for this workflow." }
             }
@@ -118,7 +119,7 @@ fn definition_contents(definition: &Definition) -> Element {
 
 #[component]
 fn StartRun(workflow_id: WorkflowSegment) -> Element {
-    let mut input = use_signal(|| "{}".to_owned());
+    let input = use_signal(|| "{}".to_owned());
     let mut action = use_signal(Action::default);
     let mut prepared = use_signal(|| None::<WorkflowSegment>);
     let navigator = use_navigator();
@@ -155,13 +156,7 @@ fn StartRun(workflow_id: WorkflowSegment) -> Element {
                         }
                     },
                     label { r#for: "workflow-input", "JSON input" }
-                    textarea {
-                        id: "workflow-input",
-                        rows: "5",
-                        value: "{input}",
-                        disabled: state.pending(),
-                        oninput: move |event| input.set(event.value()),
-                    }
+                    JsonEditor { id: "workflow-input", value: input, rows: 5, disabled: state.pending() }
                     crate::ui::Button { primary: true, submit: true, disabled: state.pending(),
                         if state.pending() { "Starting…" } else { "Start run" }
                     }

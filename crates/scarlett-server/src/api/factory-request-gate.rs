@@ -264,7 +264,6 @@ fn auth_mode(path: &str, method: &str) -> RouteAuth {
         {
             RouteAuth::PublicReadOnly
         }
-        _ if matches!(method, "GET" | "HEAD") => RouteAuth::PublicReadOnly,
         _ => RouteAuth::Standard,
     }
 }
@@ -274,6 +273,102 @@ pub(super) fn local_host<'a>(view: impl Into<crate::request_view::RequestView<'a
         return false;
     };
     request_origin.host_str().is_some_and(loopback)
+}
+
+const BROWSER_READ_PATHS: &[&str] = &[
+    "/web/factory/projects/{id}/run-queue",
+    "/web/factory/projects/{id}/session-rows",
+    "/web/factory/projects/{id}/work-items",
+];
+const FORWARDED_HEADERS: &[&str] = &["forwarded", "x-forwarded-host", "x-forwarded-proto"];
+
+pub(super) fn local_read(request: &Request) -> bool {
+    if FORWARDED_HEADERS
+        .iter()
+        .any(|name| request.headers().contains_key(*name))
+    {
+        return false;
+    }
+    if browser_read_route(request) && request.headers().contains_key("sec-fetch-site") {
+        browser_read(request)
+    } else {
+        local_request(request)
+    }
+}
+
+pub(super) fn browser_read(request: &Request) -> bool {
+    if !browser_read_route(request) || !browser_fetch_proof(request) {
+        return false;
+    }
+    if request.headers().contains_key(header::ORIGIN) {
+        return local_request(request);
+    }
+    direct_loopback_read(request)
+}
+
+fn browser_read_route(request: &Request) -> bool {
+    matches!(request.method(), &Method::GET | &Method::HEAD)
+        && BROWSER_READ_PATHS
+            .iter()
+            .any(|pattern| raw_route_matches(pattern, request.uri().path()))
+}
+
+fn browser_fetch_proof(request: &Request) -> bool {
+    let mut sites = request.headers().get_all("sec-fetch-site").iter();
+    matches!(sites.next(), Some(site) if site.as_bytes() == b"same-origin")
+        && sites.next().is_none()
+        && !FORWARDED_HEADERS
+            .iter()
+            .any(|name| request.headers().contains_key(*name))
+}
+
+fn raw_route_matches(pattern: &str, path: &str) -> bool {
+    let mut patterns = pattern.split('/');
+    let mut paths = path.split('/');
+    loop {
+        match (patterns.next(), paths.next()) {
+            (None, None) => return true,
+            (Some(pattern), Some(path)) if pattern.starts_with('{') && pattern.ends_with('}') => {
+                if path.is_empty() {
+                    return false;
+                }
+            }
+            (Some(pattern), Some(path)) if pattern == path => (),
+            _ => return false,
+        }
+    }
+}
+
+fn direct_loopback_read(request: &Request) -> bool {
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    let Some(host) = hosts.next().and_then(|host| host.to_str().ok()) else {
+        return false;
+    };
+    if hosts.next().is_some()
+        || request
+            .uri()
+            .scheme_str()
+            .is_some_and(|scheme| scheme != "http")
+    {
+        return false;
+    }
+    let Some(authority) = http_authority(host) else {
+        return false;
+    };
+    if request
+        .uri()
+        .authority()
+        .is_some_and(|uri| uri != &authority)
+    {
+        return false;
+    }
+    authority.host().is_some_and(loopback)
+}
+
+fn http_authority(host: &str) -> Option<axum::http::uri::Authority> {
+    let authority = host.parse::<axum::http::uri::Authority>().ok()?;
+    let url = url::Url::parse(&format!("http://{authority}")).ok()?;
+    valid_origin(&url).then_some(authority)
 }
 
 pub(super) fn native_flow_read(request: &Request) -> bool {
@@ -506,6 +601,10 @@ pub(super) fn not_found(request: &Request) -> Response {
 }
 
 #[cfg(test)]
+#[path = "factory-request-gate-browser-tests.rs"]
+mod browser_read_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{matching_routes, response};
     use axum::body::Body;
@@ -715,9 +814,10 @@ mod tests {
             .expect("valid forwarded request");
         assert_eq!(
             response(&forwarded_https)
-                .expect("forwarded headers must not establish a local operator")
+                .expect("forwarded HTTPS must be refused")
                 .status(),
-            StatusCode::UNAUTHORIZED
+            StatusCode::UNAUTHORIZED,
+            "forwarded headers must never authorize a login-free local request"
         );
     }
 

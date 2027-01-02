@@ -3,6 +3,8 @@ use std::str::FromStr;
 
 use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
 use crate::pages::*;
+use crate::parity::s14::agents::{CreateAgent, EditAgent};
+use crate::parity::s14::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWithoutProject};
 use crate::shell::AppShell;
 use crate::workflow_runs::{
     WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows,
@@ -13,8 +15,46 @@ pub(crate) enum Route {
     #[layout(AppShell)]
     #[route("/")]
     Home {},
+    #[route("/prompts")]
+    PromptsWithoutProject {},
+    #[route("/factories/:project_id/prompts?:sort&:dir")]
+    Prompts {
+        project_id: String,
+        sort: Option<String>,
+        dir: Option<String>,
+    },
+    #[route("/factories/:project_id/cms/prompts/create")]
+    CreatePrompt { project_id: String },
+    #[route("/factories/:project_id/cms/prompts/:prompt_block_id/edit?:versionId")]
+    EditPrompt {
+        project_id: String,
+        prompt_block_id: String,
+        versionId: Option<String>,
+    },
     #[route("/factories/:project_id")]
     FactoryHome { project_id: String },
+    #[route("/factories/:project_id/home")]
+    FactoryHomePage { project_id: String },
+    #[route("/factories/:project_id/start/prototype")]
+    StartPrototype { project_id: String },
+    #[route("/factories/:project_id/start?:workflow_id")]
+    Start {
+        project_id: String,
+        workflow_id: Option<String>,
+    },
+    #[route("/factories/:project_id/chats/new")]
+    ChatsNew { project_id: String },
+    #[route("/factories/:project_id/chats/:chat_id")]
+    ChatsDetail { project_id: String, chat_id: String },
+    #[route("/factories/:project_id/ask-fabro?:run_id")]
+    AskFabro {
+        project_id: String,
+        run_id: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id")]
+    RunDetail { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/ask")]
+    RunAskFabro { project_id: String, run_id: String },
     #[route("/factories/:project_id/activity")]
     Activity { project_id: String },
     #[route("/factories/:project_id/attention")]
@@ -136,6 +176,32 @@ pub(crate) enum Route {
     SettingsPersonalModels { project_id: String },
     #[route("/factories/:project_id/settings/skills/:name")]
     SettingsSkill { project_id: String, name: String },
+    #[route("/factories/:project_id/settings/environments/new?:provider")]
+    SettingsEnvironmentsNew {
+        project_id: String,
+        provider: Option<String>,
+    },
+    #[route("/factories/:project_id/settings/environments/:environment_id/edit")]
+    SettingsEnvironmentsEdit {
+        project_id: String,
+        environment_id: String,
+    },
+    #[route("/factories/:project_id/settings/mcps/new?:..query")]
+    SettingsMcpsNew {
+        project_id: String,
+        query: McpNewQuery,
+    },
+    #[route("/factories/:project_id/settings/mcps/:mcp_id/edit")]
+    SettingsMcpsEdit { project_id: String, mcp_id: String },
+    #[route("/factories/:project_id/settings/variables/new")]
+    SettingsVariablesNew { project_id: String },
+    #[route("/factories/:project_id/settings/variables/:name/edit")]
+    SettingsVariablesEdit { project_id: String, name: String },
+    #[route("/factories/:project_id/settings/secrets/new?:name")]
+    SettingsSecretsNew {
+        project_id: String,
+        name: Option<String>,
+    },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
     #[route("/factories/:project_id/user/new/:draft_session_id")]
@@ -196,6 +262,36 @@ pub(crate) enum Route {
         thread_id: String,
         sessionId: Option<String>,
     },
+    #[layout(!AppShell)]
+    #[route("/install")]
+    Install {},
+    #[layout(!AppShell)]
+    #[route("/install/welcome")]
+    InstallWelcome {},
+    #[layout(!AppShell)]
+    #[route("/install/server")]
+    InstallServer {},
+    #[layout(!AppShell)]
+    #[route("/install/object-store")]
+    InstallObjectStore {},
+    #[layout(!AppShell)]
+    #[route("/install/sandbox")]
+    InstallSandbox {},
+    #[layout(!AppShell)]
+    #[route("/install/llm")]
+    InstallLlm {},
+    #[layout(!AppShell)]
+    #[route("/install/github/done")]
+    InstallGithubDone {},
+    #[layout(!AppShell)]
+    #[route("/install/github")]
+    InstallGithub {},
+    #[layout(!AppShell)]
+    #[route("/install/review")]
+    InstallReview {},
+    #[layout(!AppShell)]
+    #[route("/install/finishing")]
+    InstallFinishing {},
     #[route("/onboarding")]
     Onboarding {},
     #[route("/settings/connections")]
@@ -228,8 +324,44 @@ pub(crate) enum Route {
         workflow_id: WorkflowSegment,
         run_id: WorkflowSegment,
     },
+    #[route("/cms/agents/create/:..section?:project")]
+    CreateAgent {
+        section: Vec<String>,
+        project: Option<String>,
+    },
+    #[route("/cms/agents/:agent_id/edit/:..section?:project&:versionId")]
+    EditAgent {
+        agent_id: String,
+        section: Vec<String>,
+        project: Option<String>,
+        versionId: Option<String>,
+    },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct McpNewQuery {
+    pub(crate) transport: Option<String>,
+}
+
+impl From<&str> for McpNewQuery {
+    fn from(query: &str) -> Self {
+        let transport = query.split('&').find_map(|part| {
+            let (key, value) = part.split_once('=')?;
+            (key == "type").then(|| value.to_owned())
+        });
+        Self { transport }
+    }
+}
+
+impl std::fmt::Display for McpNewQuery {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(transport) = &self.transport {
+            write!(formatter, "type={transport}")?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn board_route(project_id: &str, board_id: &str, item: Option<String>) -> Route {
@@ -412,6 +544,77 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn install_routes_parse() {
+        assert_eq!(route("/install"), Route::Install {});
+        assert_eq!(route("/install/welcome"), Route::InstallWelcome {});
+        assert_eq!(route("/install/server"), Route::InstallServer {});
+        assert_eq!(route("/install/object-store"), Route::InstallObjectStore {});
+        assert_eq!(route("/install/sandbox"), Route::InstallSandbox {});
+        assert_eq!(route("/install/llm"), Route::InstallLlm {});
+        assert_eq!(route("/install/github"), Route::InstallGithub {});
+        assert_eq!(route("/install/github/done"), Route::InstallGithubDone {});
+        assert_eq!(route("/install/review"), Route::InstallReview {});
+        assert_eq!(route("/install/finishing"), Route::InstallFinishing {});
+    }
+
+    #[test]
+    fn s3_deep_links_keep_project_and_resource_scope() {
+        assert_eq!(
+            route("/factories/f1/home"),
+            Route::FactoryHomePage {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/start/prototype"),
+            Route::StartPrototype {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/start?workflow_id=wf1"),
+            Route::Start {
+                project_id: "f1".into(),
+                workflow_id: Some("wf1".into())
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/chats/new"),
+            Route::ChatsNew {
+                project_id: "f1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/chats/chat1"),
+            Route::ChatsDetail {
+                project_id: "f1".into(),
+                chat_id: "chat1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/ask-fabro?run_id=run1"),
+            Route::AskFabro {
+                project_id: "f1".into(),
+                run_id: Some("run1".into())
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/runs/run1"),
+            Route::RunDetail {
+                project_id: "f1".into(),
+                run_id: "run1".into()
+            }
+        );
+        assert_eq!(
+            route("/factories/f1/runs/run1/ask"),
+            Route::RunAskFabro {
+                project_id: "f1".into(),
+                run_id: "run1".into()
+            }
+        );
     }
 
     #[test]
