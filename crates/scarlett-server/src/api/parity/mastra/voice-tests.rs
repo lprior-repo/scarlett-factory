@@ -17,6 +17,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 const FIXTURES: &str = include_str!("../../factory-mounted-contracts/voice-fixtures.sql");
 const FACTORY_PROJECT: &str = "00000000-0000-4000-8000-000000000061";
 pub(super) const PROJECT: &str = "00000000-0000-4000-8000-000000000062";
+const NON_FACTORY_PROJECT: &str = "00000000-0000-4000-8000-000000000064";
 const FOREIGN_PROJECT: &str = "00000000-0000-4000-8000-000000000063";
 const AUDIO: &[u8] = b"\x00\x01recorded audio\xff";
 const SPEECH: &[u8] = b"ID3\x00\xffrecorded speech";
@@ -77,8 +78,15 @@ pub(super) async fn voice(
 }
 
 pub(super) async fn seed_project(fx: &Fixture) -> TestResult {
-    sqlx::query("INSERT INTO factory_projects (id,org_id,created_by,name,model_scope,created_at,updated_at) VALUES ($1::uuid,'local','local','voice project','org',now(),now())")
+    sqlx::query("INSERT INTO factory_projects (id,org_id,created_by,name,model_scope,created_at,updated_at) VALUES ($1::uuid,'local','local','voice project','factory',now(),now())")
         .bind(PROJECT)
+        .execute(&fx.pool)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn add_factory_key(fx: &Fixture) -> TestResult {
+    sqlx::query("INSERT INTO model_provider_credentials (id,org_id,user_id,provider,type,data,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000074','local',NULL,'openai-codex','api_key','{\"type\":\"api_key\",\"key\":\"synthetic-factory-openai\"}'::json,now(),now())")
         .execute(&fx.pool)
         .await?;
     Ok(())
@@ -88,6 +96,7 @@ async fn keyed() -> TestResult<(Fixture, Router)> {
     let fx = fixture().await?;
     crate::units::factory_web_voice::ensure_schema(&fx.pool).await?;
     sqlx::raw_sql(FIXTURES).execute(&fx.pool).await?;
+    add_factory_key(&fx).await?;
     let router = router_for(&fx).await?;
     Ok((fx, router))
 }
@@ -178,6 +187,9 @@ async fn answer(State(provider): State<Provider>, request: axum::extract::Reques
     if asked("rate-limit") {
         return provider_error(StatusCode::TOO_MANY_REQUESTS);
     }
+    if asked("provider-error") {
+        return provider_error(StatusCode::INTERNAL_SERVER_ERROR);
+    }
     if path == "/v1/audio/transcriptions" {
         if asked("hang") {
             let _held = provider.hold("listen-started", "listen-stopped");
@@ -196,7 +208,7 @@ async fn answer(State(provider): State<Provider>, request: axum::extract::Reques
                 (held, false),
             ))
         });
-        return Body::from_stream(stream).into_response();
+        return ([(header::CONTENT_TYPE, "audio/mpeg")], Body::from_stream(stream)).into_response();
     }
     if asked("silence") {
         return StatusCode::OK.into_response();
@@ -204,7 +216,7 @@ async fn answer(State(provider): State<Provider>, request: axum::extract::Reques
     if asked("too-big") {
         return Body::from(vec![0_u8; 16 * 1024 * 1024 + 1]).into_response();
     }
-    Body::from(SPEECH).into_response()
+    ([(header::CONTENT_TYPE, "audio/mpeg")], Body::from(SPEECH)).into_response()
 }
 
 async fn recorded() -> TestResult<Vec<Captured>> {
@@ -288,18 +300,12 @@ async fn listener_reports_whether_the_selected_project_can_transcribe() -> TestR
 }
 
 #[tokio::test]
-async fn organization_keys_never_configure_agent_voice() -> TestResult {
+async fn user_keys_configure_web_voice_but_never_factory_agent_voice() -> TestResult {
     let (fx, router) = keyed().await?;
-    sqlx::query("DELETE FROM model_provider_credentials WHERE provider <> 'openai-codex'")
+    sqlx::query("DELETE FROM model_provider_credentials WHERE user_id IS NULL")
         .execute(&fx.pool)
         .await?;
-    let shared = sqlx::query(
-        "UPDATE model_provider_credentials SET user_id = NULL WHERE provider = 'openai-codex'",
-    )
-    .execute(&fx.pool)
-    .await?;
-    assert_eq!(shared.rows_affected(), 1);
-    for project in [PROJECT, FACTORY_PROJECT] {
+    for project in [PROJECT, FACTORY_PROJECT, NON_FACTORY_PROJECT] {
         for (method, path, body, expected) in [
             (Method::GET, SPEAKERS, None, (StatusCode::OK, json!([]))),
             (
@@ -334,15 +340,24 @@ async fn organization_keys_never_configure_agent_voice() -> TestResult {
             );
         }
     }
+    let (status, settings) = send(&router, Method::GET, "/web/voice/settings", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(settings["scope"], "user");
+    assert_eq!(
+        settings["effective"],
+        json!({"provider":"openai","model":"whisper-1"})
+    );
+    let (status, live) = send(&router, Method::POST, "/web/voice/live-session", None).await?;
+    assert_eq!((status, live), (StatusCode::OK, json!({"mode":"batch"})));
     Ok(())
 }
 
 #[tokio::test]
-async fn speak_streams_recorded_audio_and_keeps_the_failure_reason() -> TestResult {
+async fn speak_streams_recorded_audio_and_uses_the_fixed_failure() -> TestResult {
     if !is_child() {
         let seen = recorded().await?;
         assert!(seen.iter().all(|call| call.path == "/v1/audio/speech"
-            && call.authorization == "Bearer synthetic-local-openai"));
+            && call.authorization == "Bearer synthetic-factory-openai"));
         let sent = |index: usize| serde_json::from_slice::<Value>(&seen[index].body);
         assert_eq!(
             sent(0)?,
@@ -362,7 +377,7 @@ async fn speak_streams_recorded_audio_and_keeps_the_failure_reason() -> TestResu
         (json!({"text":"hi","speakerId":"echo"}), "audio/mpeg"),
         (
             json!({"text":"hi","options":{"responseFormat":"wav"}}),
-            "audio/wav",
+            "audio/mpeg",
         ),
     ] {
         let (status, headers, bytes) =
@@ -371,18 +386,7 @@ async fn speak_streams_recorded_audio_and_keeps_the_failure_reason() -> TestResu
         assert_eq!(headers[header::CONTENT_TYPE], content_type);
         assert_eq!(bytes.as_ref(), SPEECH);
     }
-    for (text, message) in [
-        (
-            "reject-key",
-            "Speech generation failed: the text-to-speech provider rejected the API key.",
-        ),
-        (
-            "rate-limit",
-            "Speech generation failed: the text-to-speech provider is rate limiting requests, try again shortly.",
-        ),
-        ("silence", "Failed to generate speech"),
-        ("too-big", "Failed to generate speech"),
-    ] {
+    for text in ["reject-key", "rate-limit", "silence", "too-big"] {
         assert_eq!(
             voice(
                 &router,
@@ -392,7 +396,10 @@ async fn speak_streams_recorded_audio_and_keeps_the_failure_reason() -> TestResu
                 Some(json!({"text":text})),
             )
             .await?,
-            (StatusCode::INTERNAL_SERVER_ERROR, json!({"error":message})),
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Failed to generate speech"}),
+            ),
             "{text}"
         );
     }
@@ -455,7 +462,7 @@ async fn listen_transcribes_json_and_uploads_and_keeps_the_failure_reason() -> T
         assert!(
             seen.iter()
                 .all(|call| call.path == "/v1/audio/transcriptions"
-                    && call.authorization == "Bearer synthetic-local-openai")
+                    && call.authorization == "Bearer synthetic-factory-openai")
         );
         for call in &seen[..4] {
             assert!(call.body.windows(AUDIO.len()).any(|part| part == AUDIO));
@@ -463,6 +470,19 @@ async fn listen_transcribes_json_and_uploads_and_keeps_the_failure_reason() -> T
             assert!(wire.contains("name=\"model\"\r\n\r\ngpt-4o-mini-transcribe\r\n"));
             assert!(wire.contains("name=\"language\"\r\n\r\nen\r\n"));
             assert!(wire.contains("filename=\"audio.wav\""));
+        }
+        for (marker, expected) in [("reject-key", 1), ("rate-limit", 2), ("provider-error", 2)] {
+            let calls = seen
+                .iter()
+                .filter(|call| {
+                    call.path == "/v1/audio/transcriptions"
+                        && call
+                            .body
+                            .windows(marker.len())
+                            .any(|part| part == marker.as_bytes())
+                })
+                .count();
+            assert_eq!(calls, expected, "{marker}");
         }
         return Ok(());
     }
@@ -512,6 +532,10 @@ async fn listen_transcribes_json_and_uploads_and_keeps_the_failure_reason() -> T
             "rate-limit",
             "Transcription failed: the speech-to-text provider is rate limiting requests, try again shortly.",
         ),
+        (
+            "provider-error",
+            "Transcription failed: the speech-to-text provider is unavailable, try again shortly.",
+        ),
     ] {
         assert_eq!(
             voice(
@@ -522,7 +546,8 @@ async fn listen_transcribes_json_and_uploads_and_keeps_the_failure_reason() -> T
                 Some(json!({"audio":"AQID","options":{"prompt":prompt}})),
             )
             .await?,
-            (StatusCode::INTERNAL_SERVER_ERROR, json!({"error":message}))
+            (StatusCode::INTERNAL_SERVER_ERROR, json!({"error":message})),
+            "{prompt}"
         );
     }
     Ok(())
@@ -708,6 +733,7 @@ async fn every_voice_operation_refuses_other_projects_and_remote_callers() -> Te
         }
         for project in [
             FOREIGN_PROJECT,
+            NON_FACTORY_PROJECT,
             "00000000-0000-4000-8000-000000000099",
             "not-a-project",
         ] {
@@ -854,8 +880,8 @@ async fn deprecated_voice_aliases_stay_unimplemented() -> TestResult {
         assert_eq!(
             voice(&router, Some(PROJECT), method, path, None).await?,
             (
-                StatusCode::NOT_IMPLEMENTED,
-                json!({"error":"Not implemented","operation":operation,"slice":"MA22"})
+                StatusCode::NOT_FOUND,
+                json!({"error":"Not Found"})
             )
         );
     }

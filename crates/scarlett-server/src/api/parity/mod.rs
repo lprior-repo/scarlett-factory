@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn registry_has_every_operation_once_and_expected_cutover_states() {
-        assert_eq!(OPERATIONS.len(), 630);
+        assert_eq!(OPERATIONS.len(), 627);
         assert_eq!(
             OPERATIONS
                 .iter()
@@ -240,7 +240,7 @@ mod tests {
                 .iter()
                 .filter(|operation| operation.family == Family::Mastra)
                 .count(),
-            465
+            462
         );
         assert_eq!(
             OPERATIONS
@@ -272,7 +272,7 @@ mod tests {
                 .filter(|operation| operation.state == State::Typed501
                     && operation.family == Family::Mastra)
                 .count(),
-            80
+            77
         );
         assert_eq!(
             OPERATIONS

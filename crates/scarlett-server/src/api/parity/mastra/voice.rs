@@ -62,10 +62,8 @@ async fn read(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let (parts, _) = request.into_parts();
-    let headers = parts.headers;
-    match authorize(storage, agent_id, &headers).await {
-        Ok(scope) => agent::execute(storage, &scope, &headers, action).await,
+    match authorize(storage, agent_id, &request).await {
+        Ok(scope) => agent::execute(storage, &scope, request.headers(), action).await,
         Err(response) => response,
     }
 }
@@ -79,7 +77,7 @@ async fn speak(
     if let Some(response) = post_gate(&request) {
         return response;
     }
-    let scope = match authorize(&storage, &agent_id, &headers).await {
+    let scope = match authorize(&storage, &agent_id, &request).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -102,7 +100,7 @@ async fn listen(
     if let Some(response) = post_gate(&request) {
         return response;
     }
-    let scope = match authorize(&storage, &agent_id, &headers).await {
+    let scope = match authorize(&storage, &agent_id, &request).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -119,11 +117,19 @@ async fn listen(
 async fn authorize(
     storage: &ProjectReads,
     agent_id: &str,
-    headers: &HeaderMap,
+    request: &Request,
 ) -> Result<Scope, Response> {
-    let scope = project_scope(storage, headers).await?;
+    let headers = request.headers();
+    let auth = factory_request_auth::resolve_request_auth(request).map_err(|_| {
+        native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            headers,
+        )
+    })?;
+    let scope = project_scope(storage, headers, &auth).await?;
     let found = agent_is_registered(agent_id)
-        || stored_agent_visible(storage, agent_id)
+        || stored_agent_visible(storage, agent_id, &auth.user_id)
             .await
             .map_err(|_| internal_error(headers))?;
     found
@@ -131,7 +137,11 @@ async fn authorize(
         .ok_or_else(|| agent_not_found(agent_id, headers))
 }
 
-async fn project_scope(storage: &ProjectReads, headers: &HeaderMap) -> Result<Scope, Response> {
+async fn project_scope(
+    storage: &ProjectReads,
+    headers: &HeaderMap,
+    auth: &factory_request_auth::RequestAuth,
+) -> Result<Scope, Response> {
     let missing = || {
         native_json(
             StatusCode::NOT_FOUND,
@@ -152,14 +162,18 @@ async fn project_scope(storage: &ProjectReads, headers: &HeaderMap) -> Result<Sc
         .ok()
         .filter(|_| values.next().is_none())
         .ok_or_else(missing)?;
-    factory_projects::get(&storage.pool, LOCAL_ORG, id)
+    let project = factory_projects::get(&storage.pool, &auth.org_id, id)
         .await
         .map_err(|_| internal_error(headers))?
         .ok_or_else(missing)?;
-    Ok(Scope::user())
+    Scope::for_project(&project["project"], auth).ok_or_else(missing)
 }
 
-async fn stored_agent_visible(storage: &ProjectReads, id: &str) -> Result<bool, sqlx::Error> {
+async fn stored_agent_visible(
+    storage: &ProjectReads,
+    id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
     let agent =
         factory_scarlett_api_stored_agents::get_resolved(&storage.pool, id, "published").await?;
     Ok(agent.is_some_and(|agent| {
@@ -167,7 +181,7 @@ async fn stored_agent_visible(storage: &ProjectReads, id: &str) -> Result<bool, 
             && factory_scarlett_api_agent_generate::visible(
                 agent["authorId"].as_str(),
                 agent["visibility"].as_str(),
-                factory_request_auth::LOCAL_USER_ID,
+                user_id,
             )
     }))
 }
@@ -250,7 +264,26 @@ async fn read_form(
 ) -> Result<Recording, Response> {
     let invalid = |_: multer::Error| invalid_body("Failed to parse multipart form data", headers);
     let boundary = multer::parse_boundary(content_type).map_err(invalid)?;
-    let mut form = multer::Multipart::new(request.into_body().into_data_stream(), boundary);
+    let too_large = || {
+        native_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error": "Request body too large"}),
+            headers,
+        )
+    };
+    if request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok())
+        .is_some_and(|size| size > LISTEN_BODY_LIMIT)
+    {
+        return Err(too_large());
+    }
+    let bytes = to_bytes(request.into_body(), LISTEN_BODY_LIMIT)
+        .await
+        .map_err(|_| too_large())?;
+    let mut form = multer::Multipart::new(bytes, boundary);
     let mut fields = Map::new();
     let mut file = None;
     while let Some(field) = form.next_field().await.map_err(invalid)? {

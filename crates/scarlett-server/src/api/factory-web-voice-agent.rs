@@ -1,6 +1,7 @@
 use super::{
-    AUDIO_FILETYPES, Duration, ProjectReads, Scope, api_keys, cors, key_for, native_json, provider,
-    rate_key, rate_limited, selection_in, user_error,
+    AUDIO_FILETYPES, Duration, PersistentReserveError, ProjectReads, Scope, api_keys, cors, key_for,
+    native_json, provider, rate_limited_response, reserve_persistent_rate_limit, selection_in,
+    unavailable, user_error,
 };
 use axum::{
     body::{Body, Bytes},
@@ -14,7 +15,6 @@ use serde_json::{Map, Value, json};
 const NO_PROVIDER: &str = "No voice provider configured";
 const SPEECH_FAILED: &str = "Failed to generate speech";
 const MAX_SPEECH_BYTES: usize = 16 * 1024 * 1024;
-const MAX_ERROR_BYTES: usize = 64 * 1024;
 
 pub(in crate::units) struct Recording {
     pub(in crate::units) fields: Map<String, Value>,
@@ -49,10 +49,22 @@ pub(in crate::units) async fn execute(
             match (action, key) {
                 (Action::Speak(_), None) => failed(StatusCode::BAD_REQUEST, NO_PROVIDER, headers),
                 (Action::Speak(body), Some(key)) => {
-                    if let Some(response) = rate_limited(&rate_key(scope), true) {
-                        return cors(response, headers);
+                    let mut reservation = match reserve_persistent_rate_limit(&storage.pool, scope)
+                        .await
+                    {
+                        Ok(reservation) => reservation,
+                        Err(PersistentReserveError::Limited(retry_after)) => {
+                            return cors(rate_limited_response(retry_after), headers);
+                        }
+                        Err(PersistentReserveError::Storage) => return unavailable(headers),
+                    };
+                    let response = speak(storage, key, body, headers).await;
+                    if response.status().is_success()
+                        && reservation.commit().await.is_err()
+                    {
+                        return unavailable(headers);
                     }
-                    speak(storage, key, body, headers).await
+                    response
                 }
                 (_, None) => native_json(StatusCode::OK, json!([]), headers),
                 (_, Some(_)) => {
@@ -94,9 +106,14 @@ async fn listen(
         }
         Err(response) => return response,
     };
-    if let Some(response) = rate_limited(&selected.rate_key, true) {
-        return cors(response, headers);
-    }
+    let mut reservation =
+        match reserve_persistent_rate_limit(&storage.pool, &selected.scope).await {
+            Ok(reservation) => reservation,
+            Err(PersistentReserveError::Limited(retry_after)) => {
+                return cors(rate_limited_response(retry_after), headers);
+            }
+            Err(PersistentReserveError::Storage) => return unavailable(headers),
+        };
     let result = provider::transcribe(
         &storage.provider_check_client,
         selected.entry.resolver,
@@ -108,7 +125,12 @@ async fn listen(
     )
     .await;
     match result {
-        Ok(text) => native_json(StatusCode::OK, json!({"text":text}), headers),
+        Ok(text) => {
+            if reservation.commit().await.is_err() {
+                return unavailable(headers);
+            }
+            native_json(StatusCode::OK, json!({"text":text}), headers)
+        }
         Err(failure) => failed(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("Transcription failed: {}.", failure.reason()),
@@ -180,15 +202,12 @@ async fn speak(
     let format = options
         .remove("responseFormat")
         .unwrap_or_else(|| json!("mp3"));
-    let content_type = match format.as_str() {
-        Some("mp3") => "audio/mpeg",
-        Some("wav") => "audio/wav",
-        Some("opus") => "audio/ogg",
-        Some("aac") => "audio/aac",
-        Some("flac") => "audio/flac",
-        Some("pcm") => "audio/pcm",
-        _ => return user_error(headers, "Unsupported speech format."),
-    };
+    if !matches!(
+        format.as_str(),
+        Some("mp3" | "wav" | "opus" | "aac" | "flac" | "pcm")
+    ) {
+        return user_error(headers, "Unsupported speech format.");
+    }
     let text = body.remove("text").unwrap_or_default();
     options.insert("input".into(), text);
     options.insert("voice".into(), speaker);
@@ -206,46 +225,34 @@ async fn speak(
         .timeout(Duration::from_secs(60))
         .send()
         .await;
-    relay_speech(response, content_type, headers).await
-}
-
-fn speech_failure(failure: &provider::Failure, headers: &HeaderMap) -> Response {
-    let reason = failure.reason().replace("speech-to-text", "text-to-speech");
-    failed(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        &format!("Speech generation failed: {reason}."),
-        headers,
-    )
-}
-
-async fn error_body(response: &mut reqwest::Response) -> String {
-    let mut body = Vec::new();
-    while body.len() < MAX_ERROR_BYTES {
-        match response.chunk().await {
-            Ok(Some(chunk)) => {
-                body.extend_from_slice(&chunk[..chunk.len().min(MAX_ERROR_BYTES - body.len())]);
-            }
-            _ => break,
-        }
-    }
-    String::from_utf8_lossy(&body).into_owned()
+    relay_speech(response, headers).await
 }
 
 async fn relay_speech(
     response: Result<reqwest::Response, reqwest::Error>,
-    content_type: &'static str,
     headers: &HeaderMap,
 ) -> Response {
     let fail = || failed(StatusCode::INTERNAL_SERVER_ERROR, SPEECH_FAILED, headers);
     let mut response = match response {
         Ok(response) => response,
-        Err(error) => return speech_failure(&provider::connection(&error), headers),
+        Err(_) => return fail(),
     };
-    let status = response.status();
-    if !status.is_success() {
-        let body = error_body(&mut response).await;
-        return speech_failure(&provider::rejection(status.as_u16(), &body), headers);
+    if !response.status().is_success() {
+        return fail();
     }
+    let Some(content_type) = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .filter(|value| {
+            value
+                .to_str()
+                .ok()
+                .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("audio/"))
+        })
+        .cloned()
+    else {
+        return fail();
+    };
     if response
         .content_length()
         .is_some_and(|size| size > MAX_SPEECH_BYTES as u64)
@@ -254,7 +261,7 @@ async fn relay_speech(
     }
     let first = match response.chunk().await {
         Ok(Some(chunk)) if !chunk.is_empty() && chunk.len() <= MAX_SPEECH_BYTES => chunk,
-        Err(error) => return speech_failure(&provider::connection(&error), headers),
+        Err(_) => return fail(),
         _ => return fail(),
     };
     let remaining = MAX_SPEECH_BYTES - first.len();
@@ -272,10 +279,7 @@ async fn relay_speech(
     );
     let audio = futures_util::stream::once(async move { Ok(first) }).chain(rest);
     let mut reply = Response::new(Body::from_stream(audio));
-    reply.headers_mut().insert(
-        header::CONTENT_TYPE,
-        header::HeaderValue::from_static(content_type),
-    );
+    reply.headers_mut().insert(header::CONTENT_TYPE, content_type);
     cors(reply, headers)
 }
 
@@ -296,10 +300,10 @@ mod streaming_tests {
                     let first = futures_util::stream::once(async {
                         Ok::<_, io::Error>(Bytes::from_static(b"RIFF"))
                     });
-                    Body::from_stream(first.chain(futures_util::stream::pending()))
+                    ([(header::CONTENT_TYPE, "audio/wav")], Body::from_stream(first.chain(futures_util::stream::pending())))
                 }),
             )
-            .route("/empty", get(|| async { Body::empty() }));
+            .route("/empty", get(|| async { ([(header::CONTENT_TYPE, "audio/mpeg")], Body::empty()) }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let mut tasks = tokio::task::JoinSet::new();
@@ -312,7 +316,7 @@ mod streaming_tests {
         let headers = HeaderMap::new();
         let reply = timeout(
             Duration::from_secs(2),
-            relay_speech(request("speech").await, "audio/wav", &headers),
+            relay_speech(request("speech").await, &headers),
         )
         .await?;
         assert_eq!(reply.status(), StatusCode::OK);
@@ -323,7 +327,7 @@ mod streaming_tests {
             .ok_or("missing first frame")??;
         assert_eq!(first.as_ref(), b"RIFF");
         for path in ["empty", "missing"] {
-            let reply = relay_speech(request(path).await, "audio/mpeg", &headers).await;
+            let reply = relay_speech(request(path).await, &headers).await;
             assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
         }
         Ok(())

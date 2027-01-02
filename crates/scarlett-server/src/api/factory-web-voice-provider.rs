@@ -88,7 +88,7 @@ pub(super) fn status_error(status: u16, body: &str, retry_header: Option<&str>) 
         .or_else(|| parsed.as_ref().map(Value::to_string))
         .filter(|message| !message.is_empty())
         .unwrap_or_else(|| format!("{status} status code (no body)"));
-    let mut object = json!({"name": "Error", "message": message, "status": status});
+    let mut object = json!({"name": "Error", "message": message, "statusCode": status});
     if let Some(error) = error {
         for key in ["code", "type"] {
             if let Some(value) = error.get(key).filter(|value| !value.is_null()) {
@@ -241,7 +241,7 @@ pub(super) async fn transcribe_deepgram_at(
         return Err(Failure(json!({
             "name": "DeepgramApiError",
             "message": message,
-            "status": status,
+            "statusCode": status,
             "__dgError": true
         })));
     }

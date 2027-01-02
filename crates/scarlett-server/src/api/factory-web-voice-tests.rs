@@ -79,6 +79,22 @@ fn retryable_provider_statuses_are_retried() {
 }
 
 #[test]
+fn terminal_provider_statuses_use_the_shared_classifier_status() {
+    for (status, reason) in [
+        (401, "the speech-to-text provider rejected the API key"),
+        (
+            500,
+            "the speech-to-text provider is unavailable, try again shortly",
+        ),
+    ] {
+        let failure = provider::status_error(status, "secret provider detail", Some("false"))
+            .expect("terminal provider failure");
+        assert_eq!(failure.reason(), reason, "{status}");
+        assert!(!failure.reason().contains("secret provider detail"));
+    }
+}
+
+#[test]
 fn rate_limiter_refuses_after_twenty_hits() {
     let key = RateTestKey::new("rate-test");
     for _ in 0..VOICE_REQUESTS_PER_MINUTE {

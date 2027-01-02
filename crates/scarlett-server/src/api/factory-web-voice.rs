@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::factory_sandbox_env_input::{SecretKey, factory_secret_read::read_secret};
+use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 use super::{ProjectReads, factory_projects, native_json};
 
 #[path = "factory-web-voice-agent.rs"]
@@ -228,18 +229,20 @@ pub(super) struct Scope {
 }
 
 impl Scope {
-    pub(super) fn user() -> Self {
+    pub(super) fn user(auth: &RequestAuth) -> Self {
         Self {
             name: "user",
             user_keys: true,
-            org_id: LOCAL.to_owned(),
-            user_id: LOCAL.to_owned(),
+            org_id: auth.org_id.clone(),
+            user_id: auth.user_id.clone(),
         }
     }
 
-    fn for_project(record: &Value) -> Option<Self> {
-        if record["modelScope"].as_str() != Some("factory") {
-            return Some(Self::user());
+    pub(super) fn for_project(record: &Value, auth: &RequestAuth) -> Option<Self> {
+        if record["modelScope"].as_str() != Some("factory")
+            || record["orgId"].as_str() != Some(auth.org_id.as_str())
+        {
+            return None;
         }
         Some(Self {
             name: "factory",
@@ -328,23 +331,25 @@ fn query_factory_id(request: &Request) -> Option<String> {
 
 async fn resolve_scope(
     storage: &ProjectReads,
+    auth: &RequestAuth,
     headers: &axum::http::HeaderMap,
     factory_id: Option<&str>,
 ) -> Result<Scope, Response> {
-    let Some(id) = factory_id else {
-        return Ok(Scope::user());
-    };
-    let project = factory_projects::get(&storage.pool, LOCAL, id)
-        .await
-        .map_err(|_| internal_error(headers))?;
-    let Some(project) = project else {
-        return Err(native_json(
+    let not_found = || {
+        native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"factory_project_not_found"}),
             headers,
-        ));
+        )
     };
-    Scope::for_project(&project["project"]).ok_or_else(|| internal_error(headers))
+    let Some(id) = factory_id else {
+        return Ok(Scope::user(auth));
+    };
+    let project = factory_projects::get(&storage.pool, &auth.org_id, id)
+        .await
+        .map_err(|_| internal_error(headers))?
+        .ok_or_else(not_found)?;
+    Scope::for_project(&project["project"], auth).ok_or_else(not_found)
 }
 
 pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
@@ -491,6 +496,16 @@ pub(super) fn internal_error(headers: &axum::http::HeaderMap) -> Response {
 
 pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Request) -> Response {
     let headers = request.headers().clone();
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                &headers,
+            );
+        }
+    };
     let (factory_id, body) = if method == Method::GET {
         (query_factory_id(&request), None)
     } else {
@@ -515,7 +530,7 @@ pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Re
         Some(Ok(update)) => update,
         None => None,
     };
-    let scope = match resolve_scope(storage, &headers, factory_id.as_deref()).await {
+    let scope = match resolve_scope(storage, &auth, &headers, factory_id.as_deref()).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -567,10 +582,11 @@ struct Selection {
 
 async fn selection(
     storage: &ProjectReads,
+    auth: &RequestAuth,
     headers: &axum::http::HeaderMap,
     factory_id: Option<&str>,
 ) -> Result<Selection, Response> {
-    let scope = resolve_scope(storage, headers, factory_id).await?;
+    let scope = resolve_scope(storage, auth, headers, factory_id).await?;
     selection_in(storage, headers, scope).await
 }
 
@@ -756,6 +772,16 @@ async fn transcribe(
     request: Request,
 ) -> Response {
     let headers = request.headers().clone();
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                &headers,
+            );
+        }
+    };
     let mime_type = request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -769,14 +795,25 @@ async fn transcribe(
             &headers,
         );
     }
-    let selection = match selection(&storage, &headers, query_factory_id(&request).as_deref()).await
+    let selection = match selection(
+        &storage,
+        &auth,
+        &headers,
+        query_factory_id(&request).as_deref(),
+    )
+    .await
     {
         Ok(selection) => selection,
         Err(response) => return response,
     };
-    if let Some(response) = rate_limited(&selection.rate_key, true) {
-        return cors(response, &headers);
-    }
+    let mut reservation = match reserve_persistent_rate_limit(&storage.pool, &selection.scope).await
+    {
+        Ok(reservation) => reservation,
+        Err(PersistentReserveError::Limited(retry_after)) => {
+            return cors(rate_limited_response(retry_after), &headers);
+        }
+        Err(PersistentReserveError::Storage) => return unavailable(&headers),
+    };
     let body = match axum::body::to_bytes(request.into_body(), MAX_TRANSCRIBE_AUDIO_BYTES).await {
         Ok(bytes) => bytes,
         Err(_) => return too_long(&headers),
@@ -796,11 +833,16 @@ async fn transcribe(
     )
     .await;
     match text {
-        Ok(text) => native_json(
-            StatusCode::OK,
-            json!({"text":text,"provider":entry.provider,"model":entry.model}),
-            &headers,
-        ),
+        Ok(text) => {
+            if reservation.commit().await.is_err() {
+                return unavailable(&headers);
+            }
+            native_json(
+                StatusCode::OK,
+                json!({"text":text,"provider":entry.provider,"model":entry.model}),
+                &headers,
+            )
+        }
         Err(failure) => native_json(
             StatusCode::BAD_GATEWAY,
             json!({"error":format!("Transcription failed: {}.", failure.reason())}),
@@ -815,7 +857,23 @@ async fn live_session(
     request: Request,
 ) -> Response {
     let headers = request.headers().clone();
-    let selection = match selection(&storage, &headers, query_factory_id(&request).as_deref()).await
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                &headers,
+            );
+        }
+    };
+    let selection = match selection(
+        &storage,
+        &auth,
+        &headers,
+        query_factory_id(&request).as_deref(),
+    )
+    .await
     {
         Ok(selection) => selection,
         Err(response) => return response,

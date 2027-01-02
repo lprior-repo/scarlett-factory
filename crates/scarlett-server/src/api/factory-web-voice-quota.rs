@@ -28,6 +28,7 @@ pub(in crate::units) enum PersistentReserveError {
 
 impl PendingVoiceSlot {
     async fn finish(&self, pool: &PgPool, commit: bool) -> Result<(), sqlx::Error> {
+        let mut transaction = pool.begin().await?;
         let updated = sqlx::query(
             "UPDATE voice_live_mint_quota_slots
              SET committed_at = CASE WHEN $5 THEN clock_timestamp() ELSE committed_at END,
@@ -40,12 +41,22 @@ impl PendingVoiceSlot {
         .bind(self.slot)
         .bind(&self.id)
         .bind(commit)
-        .execute(pool)
+        .execute(&mut *transaction)
         .await?;
         if commit && updated.rows_affected() != 1 {
             return Err(sqlx::Error::RowNotFound);
         }
-        Ok(())
+        if commit {
+            sqlx::query(
+                "INSERT INTO voice_live_mint_quota (org_id, user_id, committed_at)
+                 VALUES ($1, $2, clock_timestamp())",
+            )
+            .bind(&self.org_id)
+            .bind(&self.user_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await
     }
 }
 
