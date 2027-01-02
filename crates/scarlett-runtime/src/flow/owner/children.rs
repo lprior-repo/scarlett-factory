@@ -74,12 +74,13 @@ fn assemble(
     assert!(source.len() <= MAX_WORKFLOW_BYTES);
     let max_executions = u32::try_from(scarlett_flow::limits::MAX_EXECUTIONS)
         .map_err(|_| refused("execution limit out of range"))?;
-    let event = Event::Started {
-        context: Rc::new(context),
-        entry: None,
-        execution: 0,
+    let event = Event::started(
+        scarlett_flow::Rules::newest(),
+        Rc::new(context),
+        None,
+        0,
         max_executions,
-    };
+    );
     let body = serde_json::to_string(&event)
         .map_err(|_| refused("child workflow input cannot be encoded"))?;
     if body.len() > MAX_PAYLOAD_BYTES {

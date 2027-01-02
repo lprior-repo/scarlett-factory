@@ -1,1 +1,1 @@
-mastra-reference:https://mastra.ai/reference/schedules/overview | pending | schedules | parity/source/mastra-reference.md:343 | Overview | - | -
+mastra-reference:https://mastra.ai/reference/schedules/overview | pending | schedules | docs/src/content/en/reference/sidebars.js:718 | Overview | - | -
