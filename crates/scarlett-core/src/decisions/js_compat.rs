@@ -38,7 +38,8 @@ pub fn base64url_lenient(value: &str) -> String {
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            bytes.push((acc >> bits) as u8);
+            let [byte, ..] = (acc >> bits).to_le_bytes();
+            bytes.push(byte);
             acc &= (1 << bits) - 1;
         }
     }
