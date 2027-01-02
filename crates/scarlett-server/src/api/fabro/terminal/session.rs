@@ -13,7 +13,11 @@ use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval, timeout};
 
-use super::RunSandbox;
+use std::sync::Arc;
+
+use uuid::Uuid;
+
+use super::{RunSandbox, TerminalAccess, TerminalProject};
 
 const MAX_CONTROL_BYTES: usize = 4096;
 const MAX_QUEUED_INPUT: usize = 256 * 1024;
@@ -24,6 +28,7 @@ const SILENT_CLIENT: Duration = Duration::from_secs(90);
 const STALLED_CLIENT: Duration = Duration::from_secs(60);
 const LAST_OUTPUT_WAIT: Duration = Duration::from_secs(1);
 const FAREWELL_WAIT: Duration = Duration::from_secs(5);
+const REAUTHORIZE_EVERY: Duration = Duration::from_secs(15);
 
 type Sink = SplitSink<WebSocket, Message>;
 
@@ -67,6 +72,9 @@ pub(super) fn parse_control(text: &str) -> Result<Control, &'static str> {
 pub(super) async fn serve(
     socket: WebSocket,
     sandbox: RunSandbox,
+    access: Arc<dyn TerminalAccess>,
+    project: TerminalProject,
+    run: Uuid,
     host_path: Option<&str>,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -86,6 +94,7 @@ pub(super) async fn serve(
     let mut end = tokio::select! {
         end = receive(&mut stream, input, reply) => end,
         end = transmit(&mut sink, &mut output, &mut shell, replies) => end,
+        end = reauthorize(access, project, run) => end,
         _ = stop.wait_for(|stopped| *stopped) => End::Closed,
     };
     if let Err(error) = shell.end().await {
@@ -100,6 +109,22 @@ pub(super) async fn serve(
         End::Gone => None,
     };
     farewell(sink, stream, last).await;
+}
+
+async fn reauthorize(
+    access: Arc<dyn TerminalAccess>,
+    project: TerminalProject,
+    run: Uuid,
+) -> End {
+    let mut tick = interval(REAUTHORIZE_EVERY);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    tick.tick().await;
+    loop {
+        tick.tick().await;
+        if access.still_authorized(&project, run).await.is_err() {
+            return End::Closed;
+        }
+    }
 }
 
 fn open(sandbox: RunSandbox, host_path: Option<&str>) -> Result<LocalPty, String> {

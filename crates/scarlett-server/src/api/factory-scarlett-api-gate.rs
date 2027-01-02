@@ -152,7 +152,11 @@ pub(crate) async fn authenticate_with_pool(
     host_global: bool,
 ) -> Result<(), ApiError> {
     if !public && !host_global {
-        let (principal, scope) = super::parity::authorize_request(pool, request).await?;
+        let (principal, scope) = if super::fabro::terminal::registered(method, path) {
+            super::parity::authorize_websocket_request(pool, request).await?
+        } else {
+            super::parity::authorize_request(pool, request).await?
+        };
         request.extensions_mut().insert(scope);
         request.extensions_mut().insert(principal);
         return Ok(());
