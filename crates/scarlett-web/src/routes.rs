@@ -152,6 +152,31 @@ pub(crate) enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
+    #[route("/factories/:project_id/runs/:run_id/files?:scope&:commit")]
+    RunFiles {
+        project_id: String,
+        run_id: String,
+        scope: Option<String>,
+        commit: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/artifacts")]
+    RunArtifacts { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/logs")]
+    RunLogs { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/events?:view")]
+    RunEvents {
+        project_id: String,
+        run_id: String,
+        view: Option<String>,
+    },
+    #[route("/factories/:project_id/runs/:run_id/source")]
+    RunSource { project_id: String, run_id: String },
+    #[route("/factories/:project_id/runs/:run_id/settings?:view")]
+    RunSettings {
+        project_id: String,
+        run_id: String,
+        view: Option<String>,
+    },
     #[route("/factories/:project_id/rules?:group#:fragment")]
     RuleDecisions {
         project_id: String,
@@ -544,6 +569,35 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn all_six_evidence_routes_parse_with_their_queries() {
+        assert!(matches!(
+            route("/factories/f1/runs/r1/files?scope=all&commit=abc"),
+            Route::RunFiles { project_id, run_id, scope: Some(scope), commit: Some(commit) }
+                if project_id == "f1" && run_id == "r1" && scope == "all" && commit == "abc"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/artifacts"),
+            Route::RunArtifacts { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/logs"),
+            Route::RunLogs { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/events?view=events"),
+            Route::RunEvents { view: Some(view), .. } if view == "events"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/source"),
+            Route::RunSource { project_id, run_id } if project_id == "f1" && run_id == "r1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/runs/r1/settings?view=json"),
+            Route::RunSettings { view: Some(view), .. } if view == "json"
+        ));
     }
 
     #[test]
