@@ -186,6 +186,122 @@ async fn push_event_rejects_invalid_timestamp_without_creating_run() -> TestResu
 }
 
 #[tokio::test]
+async fn push_event_end_persists_results_and_rejects_unsupported_events() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    for run in [
+        "mounted-push-end",
+        "mounted-push-end-failed",
+        "mounted-push-end-unsupported",
+    ] {
+        let (status, prepared) = send(
+            &router,
+            Method::POST,
+            &format!("/api/workflows/{WORKFLOW}/create-run?runId={run}"),
+            Some(json!({})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{prepared}");
+    }
+    for (id, kind) in [
+        ("mounted-push-end-suspend", "workflow.suspend"),
+        ("mounted-push-end-resume", "workflow.resume"),
+    ] {
+        let (status, reply) = send(
+            &router,
+            Method::POST,
+            "/api/workflows/events",
+            Some(json!({"event":{
+                "id":id,
+                "type":kind,
+                "runId":"mounted-push-end-unsupported",
+                "createdAt":"2026-06-01T12:00:00.000Z",
+                "data":{"workflowId":WORKFLOW}
+            }})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+    }
+    for (run, event_id, prev_result, expected) in [
+        (
+            "mounted-push-end",
+            "mounted-push-end-success",
+            json!({"status":"success","output":{"phase":"done","messages":[]}}),
+            "success",
+        ),
+        (
+            "mounted-push-end-failed",
+            "mounted-push-end-failure",
+            json!({"status":"failed","error":{"message":"end failure"}}),
+            "failed",
+        ),
+    ] {
+        let (status, reply) = send(
+            &router,
+            Method::POST,
+            "/api/workflows/events",
+            Some(json!({"event":{
+                "id":event_id,
+                "type":"workflow.end",
+                "runId":run,
+                "createdAt":"2026-06-01T12:00:00.000Z",
+                "data":{"workflowId":WORKFLOW,"prevResult":prev_result}
+            }})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        let (status, detail) = send(
+            &router,
+            Method::GET,
+            &format!("/api/workflows/{WORKFLOW}/runs/{run}"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["status"], expected);
+        if expected == "success" {
+            assert_eq!(detail["result"], json!({"phase":"done","messages":[]}));
+        } else {
+            assert_eq!(detail["error"]["message"], "end failure");
+        }
+    }
+    let (status, detail) = send(
+        &router,
+        Method::GET,
+        &format!("/api/workflows/{WORKFLOW}/runs/mounted-push-end-unsupported"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["status"], "pending");
+
+    let (status, reply) = send(
+        &router,
+        Method::POST,
+        "/api/workflows/events",
+        Some(json!({"event":{
+            "id":"mounted-push-end-invalid",
+            "type":"workflow.end",
+            "runId":"mounted-push-end-unsupported",
+            "createdAt":"2026-06-01T12:00:00.000Z",
+            "data":{"workflowId":WORKFLOW,"prevResult":{"status":"running"}}
+        }})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+    let (status, detail) = send(
+        &router,
+        Method::GET,
+        &format!("/api/workflows/{WORKFLOW}/runs/mounted-push-end-unsupported"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["status"], "pending");
+    Ok(())
+}
+
+#[tokio::test]
 async fn broker_events_preserve_scope_and_cannot_replace_terminal_results() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;

@@ -116,20 +116,54 @@ async fn seed_active(
     Ok(elapsed)
 }
 
-async fn source_admission(fx: &Fixture) -> TestResult<(Value, String)> {
+async fn source_admission(fx: &Fixture, run_id: &str) -> TestResult<(Value, String)> {
     let admitted = sqlx::query_scalar::<_, Value>(
-        "SELECT record FROM public.scarlett_workflow_engine_events WHERE workflow_name=$1 AND run_id='mounted-restart-source' AND seq=1",
+        "SELECT record FROM public.scarlett_workflow_engine_events WHERE workflow_name=$1 AND run_id=$2 AND seq=1",
     )
     .bind(WORKFLOW)
+    .bind(run_id)
     .fetch_one(&fx.pool)
     .await?;
     let digest = sqlx::query_scalar::<_, String>(
-        "SELECT header->>'scarlettDigest' FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id='mounted-restart-source'",
+        "SELECT header->>'scarlettDigest' FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
     )
     .bind(WORKFLOW)
+    .bind(run_id)
     .fetch_one(&fx.pool)
     .await?;
     Ok((admitted, digest))
+}
+
+async fn raw_body(router: &Router, path: &str, body: &str) -> TestResult<(StatusCode, Value)> {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_owned()))?;
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await?;
+    Ok((status, serde_json::from_slice(&bytes)?))
+}
+
+async fn journal_state(fx: &Fixture, run_id: &str) -> TestResult<(String, i64)> {
+    let status = sqlx::query_scalar::<_, String>(
+        "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(WORKFLOW)
+    .bind(run_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    let records = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM public.scarlett_workflow_engine_events WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(WORKFLOW)
+    .bind(run_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    Ok((status, records))
 }
 
 #[tokio::test]
@@ -148,7 +182,7 @@ async fn stored_restart_replays_only_the_unfinished_suffix() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::OK, "{started}");
     assert_eq!(started["status"], "success");
-    let (admitted, digest) = source_admission(&fx).await?;
+    let (admitted, digest) = source_admission(&fx, "mounted-restart-source").await?;
 
     create(&router, "mounted-restart-target").await?;
     let elapsed = seed_active(&fx, "mounted-restart-target", &admitted, &digest).await?;
@@ -205,6 +239,159 @@ async fn stored_restart_replays_only_the_unfinished_suffix() -> TestResult {
     )
     .await?;
     assert_eq!(status, StatusCode::CONFLICT, "{terminal}");
+
+    let (status, stored) = send(
+        &router,
+        Method::POST,
+        &format!("{BASE}/restart-async?runId=mounted-restart-target"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["status"], json!("success"));
+    assert_eq!(stored["result"], json!({"value":"sentinel"}));
+    assert_eq!(stored["stepExecutionPath"], json!(["prefix", "wait"]));
+    assert_eq!(stored["steps"]["prefix"]["status"], json!("success"));
+    assert_eq!(stored["steps"]["wait"]["status"], json!("success"));
+    assert!(stored.get("input").is_some(), "{stored}");
+    assert_eq!(
+        journal_state(&fx, "mounted-restart-target").await?.0,
+        "success"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_restart_rejects_invalid_bodies_before_any_effect() -> TestResult {
+    let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
+    let router = router_for(&fx).await?;
+    save(&router).await?;
+    create(&router, "mounted-restart-source").await?;
+    let (status, started) = send(
+        &router,
+        Method::POST,
+        &format!("{BASE}/start-async?runId=mounted-restart-source"),
+        Some(json!({"inputData":{}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let (admitted, digest) = source_admission(&fx, "mounted-restart-source").await?;
+    create(&router, "mounted-restart-invalid").await?;
+    seed_active(&fx, "mounted-restart-invalid", &admitted, &digest).await?;
+    let before = journal_state(&fx, "mounted-restart-invalid").await?;
+    assert_eq!(before, ("running".to_owned(), 4));
+
+    for body in [
+        "{",
+        "[1,2]",
+        "null",
+        "{\"requestContext\":null}",
+        "{\"requestContext\":[]}",
+        "{\"tracingOptions\":\"trace\"}",
+    ] {
+        let (status, rejected) = raw_body(
+            &router,
+            &format!("{BASE}/restart?runId=mounted-restart-invalid"),
+            body,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {rejected}");
+        assert_eq!(
+            journal_state(&fx, "mounted-restart-invalid").await?,
+            before,
+            "rejected body {body} mutated the run"
+        );
+    }
+
+    let (status, rejected) = raw_body(
+        &router,
+        &format!("{BASE}/restart-async?runId=mounted-restart-invalid"),
+        "{\"tracingOptions\":42}",
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected["issues"][0]["field"], json!("tracingOptions"));
+    assert_eq!(journal_state(&fx, "mounted-restart-invalid").await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_restart_replays_waiting_and_merges_request_context() -> TestResult {
+    let fx = fixture().await?;
+    scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&fx.pool).await?;
+    let router = router_for(&fx).await?;
+    save(&router).await?;
+    create(&router, "mounted-restart-context-source").await?;
+    let (status, started) = send(
+        &router,
+        Method::POST,
+        &format!("{BASE}/start-async?runId=mounted-restart-context-source"),
+        Some(json!({"inputData":{},"requestContext":{
+            "stored":1,"shared":"old",
+            "mastra__authToken":"**redacted**","mastra__user":{"id":"stored-user"},
+            "user":{"id":"legacy-user"}
+        }})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let (admitted, digest) = source_admission(&fx, "mounted-restart-context-source").await?;
+    assert_eq!(
+        admitted["requestContext"],
+        json!({
+            "stored":1,"shared":"old",
+            "mastra__authToken":"**redacted**","mastra__user":{"id":"stored-user"},
+            "user":{"id":"legacy-user"}
+        })
+    );
+
+    create(&router, "mounted-restart-waiting").await?;
+    seed_active(&fx, "mounted-restart-waiting", &admitted, &digest).await?;
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_runs
+         SET status='waiting', header=jsonb_set(header, '{status}', '\"waiting\"'::jsonb, true)
+         WHERE workflow_name=$1 AND run_id='mounted-restart-waiting'",
+    )
+    .bind(WORKFLOW)
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, restarted) = send(
+        &router,
+        Method::POST,
+        &format!("{BASE}/restart-async?runId=mounted-restart-waiting"),
+        Some(
+            json!({"requestContext":{"shared":"new","added":2},"tracingOptions":{},"unknown":true}),
+        ),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{restarted}");
+    assert_eq!(restarted["status"], json!("success"));
+    assert_eq!(restarted["result"], json!({"value":"sentinel"}));
+    let context: Value = sqlx::query_scalar(
+        "SELECT header->'requestContext' FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id='mounted-restart-waiting'",
+    )
+    .bind(WORKFLOW)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(context, json!({"stored":1,"shared":"new","added":2}));
+    let stored_admission: Value = sqlx::query_scalar(
+        "SELECT record FROM public.scarlett_workflow_engine_events
+         WHERE workflow_name=$1 AND run_id='mounted-restart-waiting' AND seq=1",
+    )
+    .bind(WORKFLOW)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(
+        stored_admission, admitted,
+        "restart rewrote pinned admission"
+    );
+    let (status, records) = journal_state(&fx, "mounted-restart-waiting").await?;
+    assert_eq!(status, "success");
+    assert!(
+        records > 4,
+        "waiting run did not resume its journal: {records}"
+    );
     Ok(())
 }
 

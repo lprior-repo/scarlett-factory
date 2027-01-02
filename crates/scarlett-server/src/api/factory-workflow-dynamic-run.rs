@@ -24,6 +24,7 @@ use scarlett_runtime::{
     workflow::journal,
 };
 use serde_json::{Map, Value, json};
+use sqlx::{Postgres, Transaction};
 use std::collections::BTreeMap;
 #[path = "factory-workflow-dynamic-run/durable_timer.rs"]
 mod durable_timer;
@@ -121,6 +122,11 @@ async fn checkpoint(
             tx.commit().await?;
             return Ok(true);
         }
+        Some((status, true)) if starting && mode == StartMode::Recover && status == "waiting" => {
+            claim_waiting(&mut tx, run, &status).await?;
+            tx.commit().await?;
+            return Ok(true);
+        }
         Some((status, true)) if starting && mode == StartMode::Recover => {
             return Err(StartError::StartState(status));
         }
@@ -160,9 +166,32 @@ async fn checkpoint(
     Ok(true)
 }
 
+async fn claim_waiting(
+    tx: &mut Transaction<'_, Postgres>,
+    run: MountedRun<'_>,
+    status: &str,
+) -> Result<(), StartError> {
+    let updated = sqlx::query(
+        "UPDATE public.scarlett_workflow_runs
+          SET status = 'running', header = jsonb_set(header, '{status}', '\"running\"'::jsonb, true)
+         WHERE workflow_name = $1 AND run_id = $2 AND status = 'waiting'
+           AND ($3::text IS NULL OR project_id = $3)",
+    )
+    .bind(run.workflow_id)
+    .bind(run.run_id)
+    .bind(run.project_id)
+    .execute(&mut **tx)
+    .await?;
+    if updated.rows_affected() != 1 {
+        return Err(StartError::StartState(status.to_owned()));
+    }
+    Ok(())
+}
+
 async fn execute(
     run: MountedRun<'_>,
     body: &Value,
+    admission_body: &Value,
     fence: RunWriteFence<'_>,
     digest: &str,
     input: Value,
@@ -187,7 +216,7 @@ async fn execute(
         path: Vec::new(),
     };
     let (execution, outcome, terminal_seq) =
-        native::run(execution, run, fence, digest, input, body).await?;
+        native::run(execution, run, fence, digest, input, admission_body).await?;
     result["steps"] = Value::Object(execution.steps);
     result["stepExecutionPath"] = json!(execution.path);
     result["input"] = execution.init_data;
@@ -212,7 +241,16 @@ async fn recover(
     run: MountedRun<'_>,
     body: &Value,
 ) -> Result<Value, Response> {
-    start_mode(services, run, body, StartMode::Recover).await
+    start_mode(services, run, body, body, StartMode::Recover).await
+}
+
+async fn recover_with_admission(
+    services: &Services<'_>,
+    run: MountedRun<'_>,
+    body: &Value,
+    admission_body: &Value,
+) -> Result<Value, Response> {
+    start_mode(services, run, body, admission_body, StartMode::Recover).await
 }
 
 async fn start(
@@ -224,6 +262,7 @@ async fn start(
     start_mode(
         services,
         run,
+        body,
         body,
         if existing {
             StartMode::Existing
@@ -238,6 +277,7 @@ async fn start_mode(
     services: &Services<'_>,
     run: MountedRun<'_>,
     body: &Value,
+    admission_body: &Value,
     mode: StartMode,
 ) -> Result<Value, Response> {
     let headers = services.headers;
@@ -274,7 +314,7 @@ async fn start_mode(
         back_off: false,
     };
     let lease_result = with_cancelable_workflow_run_lease(run.pool, lease, async |fence| {
-        execute(run, body, fence, &digest, input, mode).await
+        execute(run, body, admission_body, fence, &digest, input, mode).await
     })
     .await;
     let (settled, lost_ownership) = match lease_result {

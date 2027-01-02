@@ -1,4 +1,7 @@
-use super::{MountedRun, Services, error, invalid_query, recover};
+use super::{
+    MountedRun, Services, error, invalid_body, invalid_query, recover_with_admission,
+    workflow_execution_body,
+};
 use crate::units::{ProjectReads, native_json, parity::mastra::stored_scope::StoredScope};
 use axum::{
     extract::Request,
@@ -6,6 +9,9 @@ use axum::{
     response::Response,
 };
 use scarlett_core::workflows::engine;
+use scarlett_runtime::pg::workflow_snapshot_compat::{
+    WorkflowRunDetailError, read_v2_workflow_run_detail_project,
+};
 use serde_json::{Map, Value, json};
 
 struct StoredRun {
@@ -32,12 +38,19 @@ pub(in crate::units) async fn handle(
         );
     };
     let extensions = request.extensions().clone();
+    let body = match workflow_execution_body(request, headers, true).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if let Err(response) = restart_options(&body, headers) {
+        return response;
+    }
     let services = Services {
         storage,
         extensions: &extensions,
         headers,
     };
-    match restart(&services, scope, workflow_id, run_id).await {
+    match restart(&services, scope, workflow_id, run_id, route, &body).await {
         Ok(result) if route == "restart-async" => native_json(StatusCode::OK, result, headers),
         Ok(_) => native_json(
             StatusCode::OK,
@@ -48,25 +61,41 @@ pub(in crate::units) async fn handle(
     }
 }
 
+fn restart_options(body: &Value, headers: &HeaderMap) -> Result<(), Response> {
+    for field in ["requestContext", "tracingOptions"] {
+        if body.get(field).is_some_and(|value| !value.is_object()) {
+            return Err(invalid_body(
+                field,
+                "Invalid input: expected object",
+                headers,
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn restart(
     services: &Services<'_>,
     scope: &StoredScope,
     workflow_id: &str,
     run_id: &str,
+    route: &str,
+    options: &Value,
 ) -> Result<Value, Response> {
     let headers = services.headers;
     let stored = load(services.storage, scope, workflow_id, run_id, headers).await?;
-    if stored.status != "running" {
-        return Err(error(
-            StatusCode::CONFLICT,
-            &format!(
-                "Workflow run cannot be restarted from status {}",
-                stored.status
-            ),
-            headers,
-        ));
+    if matches!(stored.status.as_str(), "success" | "failed" | "tripwire") {
+        if route == "restart-async" {
+            return stored_result(services.storage, scope, workflow_id, run_id, headers).await;
+        }
+        return Err(inactive(headers));
     }
-    let (workflow, body) = pinned(workflow_id, &stored, headers)?;
+    if !matches!(stored.status.as_str(), "running" | "waiting") {
+        return Err(inactive(headers));
+    }
+    let (workflow, admission_body) = pinned(workflow_id, &stored, headers)?;
+    let mut body = admission_body.clone();
+    merge_request_context(&mut body, options);
     let run = MountedRun {
         pool: &services.storage.pool,
         workflow_id,
@@ -74,7 +103,128 @@ async fn restart(
         run_id,
         project_id: Some(scope.project_key()),
     };
-    recover(services, run, &body).await
+    recover_with_admission(services, run, &body, &admission_body).await
+}
+
+fn without_live_request_keys(context: &Map<String, Value>) -> Map<String, Value> {
+    const LIVE: [&str; 6] = [
+        "mastra__authToken",
+        "mastra__normalizedUser",
+        "mastra__user",
+        "mastra__userPermissions",
+        "mastra__userRoles",
+        "mastra__knowledgePrincipals",
+    ];
+    let aliases = [
+        ("user", "mastra__user"),
+        ("userRoles", "mastra__userRoles"),
+        ("userPermissions", "mastra__userPermissions"),
+    ];
+    let mut rest = context.clone();
+    for (alias, key) in aliases {
+        if rest.contains_key(key) {
+            rest.remove(alias);
+        }
+    }
+    for key in LIVE {
+        rest.remove(key);
+    }
+    rest
+}
+
+fn inactive(headers: &HeaderMap) -> Response {
+    error(
+        StatusCode::CONFLICT,
+        "This workflow run was not active",
+        headers,
+    )
+}
+
+fn merge_request_context(body: &mut Value, options: &Value) {
+    let stored = body
+        .get("requestContext")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut context = without_live_request_keys(&stored);
+    if let Some(overrides) = options.get("requestContext").and_then(Value::as_object) {
+        for (key, value) in overrides {
+            context.insert(key.clone(), value.clone());
+        }
+    }
+    body["requestContext"] = Value::Object(context);
+}
+
+async fn stored_result(
+    storage: &ProjectReads,
+    scope: &StoredScope,
+    workflow_id: &str,
+    run_id: &str,
+    headers: &HeaderMap,
+) -> Result<Value, Response> {
+    let detail = read_v2_workflow_run_detail_project(
+        &storage.pool,
+        workflow_id,
+        run_id,
+        scope.project_key(),
+        None,
+    )
+    .await
+    .map_err(|cause| match cause {
+        WorkflowRunDetailError::Budget => error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Workflow snapshot exceeds the run read budget",
+            headers,
+        ),
+        cause => {
+            tracing::warn!(%cause, "Workflow restart result lookup failed");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Error restarting workflow run",
+                headers,
+            )
+        }
+    })?;
+    let Some(detail) = detail else {
+        return Err(error(
+            StatusCode::NOT_FOUND,
+            "Workflow run not found",
+            headers,
+        ));
+    };
+    Ok(workflow_result(run_id, detail.snapshot))
+}
+
+fn workflow_result(run_id: &str, snapshot: Value) -> Value {
+    let mut result = Map::new();
+    result.insert("runId".to_owned(), json!(run_id));
+    for field in [
+        "status",
+        "result",
+        "error",
+        "tripwire",
+        "stepExecutionPath",
+        "resumeLabels",
+    ] {
+        if let Some(value) = snapshot.get(field) {
+            result.insert(field.to_owned(), value.clone());
+        }
+    }
+    let mut steps = snapshot
+        .get("context")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let input = steps.shift_remove("input").unwrap_or_else(|| json!({}));
+    result.insert("steps".to_owned(), Value::Object(steps));
+    result.insert("input".to_owned(), input);
+    if let Some(state) = snapshot
+        .get("value")
+        .filter(|value| value.as_object().is_some_and(|state| !state.is_empty()))
+    {
+        result.insert("state".to_owned(), state.clone());
+    }
+    Value::Object(result)
 }
 
 async fn load(
@@ -167,4 +317,81 @@ fn pinned(
         }
     }
     Ok((workflow, Value::Object(body)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_options_require_objects() {
+        let headers = HeaderMap::new();
+        assert!(restart_options(&json!({}), &headers).is_ok());
+        assert!(
+            restart_options(&json!({"requestContext":{},"tracingOptions":{}}), &headers).is_ok()
+        );
+        assert!(restart_options(&json!({"unknown":true}), &headers).is_ok());
+        for body in [
+            json!({"requestContext":null}),
+            json!({"requestContext":[]}),
+            json!({"tracingOptions":"trace"}),
+        ] {
+            let response = restart_options(&body, &headers).expect_err("invalid restart option");
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
+    }
+
+    #[test]
+    fn restart_context_drops_live_stored_keys_and_keeps_supplied_values() {
+        let mut body = json!({"requestContext":{
+            "stored":1,"shared":"old",
+            "mastra__authToken":"secret","mastra__user":{"id":"old-user"},
+            "mastra__userRoles":["old-role"],"mastra__knowledgePrincipals":["old-principal"],
+            "user":{"id":"legacy"},"userRoles":["legacy-role"]
+        },"inputData":{}});
+        merge_request_context(
+            &mut body,
+            &json!({"requestContext":{"shared":"new","added":2}}),
+        );
+        assert_eq!(
+            body["requestContext"],
+            json!({"stored":1,"shared":"new","added":2})
+        );
+        assert_eq!(body["inputData"], json!({}));
+        merge_request_context(&mut body, &json!({"tracingOptions":{}}));
+        assert_eq!(body["requestContext"]["shared"], json!("new"));
+        let mut supplied_live = json!({"requestContext":{"stored":1},"inputData":{}});
+        merge_request_context(
+            &mut supplied_live,
+            &json!({"requestContext":{"mastra__authToken":"**redacted**","mastra__user":{"id":"request-user"}}}),
+        );
+        assert_eq!(
+            supplied_live["requestContext"],
+            json!({"stored":1,"mastra__authToken":"**redacted**","mastra__user":{"id":"request-user"}})
+        );
+    }
+
+    #[test]
+    fn terminal_snapshot_becomes_a_stored_workflow_result() {
+        let result = workflow_result(
+            "run-1",
+            json!({
+                "status":"success",
+                "result":{"done":true},
+                "stepExecutionPath":["first"],
+                "resumeLabels":{"first":"label"},
+                "value":{"saved":true},
+                "context":{"input":{"value":1},"first":{"status":"success","output":2}}
+            }),
+        );
+        assert_eq!(result["runId"], json!("run-1"));
+        assert_eq!(result["status"], json!("success"));
+        assert_eq!(result["result"], json!({"done":true}));
+        assert_eq!(result["input"], json!({"value":1}));
+        assert_eq!(result["steps"].get("input"), None);
+        assert_eq!(result["steps"]["first"]["output"], json!(2));
+        assert_eq!(result["state"], json!({"saved":true}));
+        assert_eq!(result["stepExecutionPath"], json!(["first"]));
+        assert_eq!(result["resumeLabels"], json!({"first":"label"}));
+    }
 }

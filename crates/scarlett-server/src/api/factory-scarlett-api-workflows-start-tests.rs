@@ -258,7 +258,6 @@ async fn create_run_rejects_invalid_body_without_creating_a_run() -> TestResult 
     for (id, body) in [
         ("create-invalid-resource", json!({"resourceId":17})),
         ("create-invalid-scorers", json!({"disableScorers":"yes"})),
-        ("create-invalid-extra", json!({"unexpected":true})),
     ] {
         let response = request(
             &mounted,
@@ -268,9 +267,20 @@ async fn create_run_rejects_invalid_body_without_creating_a_run() -> TestResult 
             StatusCode::BAD_REQUEST,
         )
         .await?;
-        assert_eq!(response["error"], "Invalid body");
+        assert_eq!(response["error"], "Invalid request body");
         assert_no_workflow_run(&pool, "code-agent-input-processor", id).await?;
     }
+    let response = request(
+        &mounted,
+        Method::POST,
+        &format!("{INPUT}/create-run?runId=create-unknown-keys"),
+        Body::from(json!({"unexpected":true,"inputData":{}}).to_string()),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(response, json!({"runId":"create-unknown-keys"}));
+    let detail = get(&mounted, &format!("{INPUT}/runs/create-unknown-keys")).await?;
+    assert_eq!(detail["status"], "pending");
     Ok(())
 }
 

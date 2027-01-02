@@ -120,12 +120,12 @@ async fn scan(
          JOIN public.scarlett_workflow_engine_events e
            ON e.workflow_name = r.workflow_name AND e.run_id = r.run_id AND e.seq = 1
          LEFT JOIN public.scarlett_workflow_run_owners o ON o.\"runId\" = r.run_id
-         WHERE r.status = 'running'
-           AND r.header->>'scarlettEngine' = 'scarlett-v1'
-           AND r.header->>'scarlettDigest' IS NOT NULL
-           AND r.project_id IS NOT NULL AND r.project_id <> ''
-           AND e.digest = r.header->>'scarlettDigest'
-           AND (o.\"runId\" IS NULL OR o.\"leaseExpiresAt\" IS NULL OR o.\"leaseExpiresAt\" <= $1)
+         WHERE r.status IN ('running', 'waiting')
+            AND r.header->>'scarlettEngine' = 'scarlett-v1'
+            AND r.header->>'scarlettDigest' IS NOT NULL
+            AND r.project_id IS NOT NULL AND r.project_id <> ''
+            AND e.digest = r.header->>'scarlettDigest'
+            AND (o.\"runId\" IS NULL OR o.\"leaseExpiresAt\" IS NULL OR o.\"leaseExpiresAt\" <= $1)
            AND ($2::text IS NULL OR (r.workflow_name, r.run_id) > ($2, $3))
          ORDER BY r.workflow_name, r.run_id
          LIMIT $4",
@@ -153,8 +153,8 @@ pub(in crate::units) async fn recover_one(
          JOIN public.scarlett_workflow_engine_events e
            ON e.workflow_name = r.workflow_name AND e.run_id = r.run_id AND e.seq = 1
          LEFT JOIN public.scarlett_workflow_run_owners o ON o.\"runId\" = r.run_id
-         WHERE r.workflow_name = $1 AND r.run_id = $2 AND r.status = 'running'
-           AND r.header->>'scarlettEngine' = 'scarlett-v1'
+         WHERE r.workflow_name = $1 AND r.run_id = $2 AND r.status IN ('running', 'waiting')
+            AND r.header->>'scarlettEngine' = 'scarlett-v1'
            AND r.header->>'scarlettDigest' IS NOT NULL
            AND r.project_id IS NOT NULL AND r.project_id <> ''
            AND e.digest = r.header->>'scarlettDigest'
@@ -229,7 +229,8 @@ pub(in crate::units) async fn recover_one(
         run_id,
         project_id: Some(&project_id),
     };
-    super::recover(&services, run, &Value::Object(body))
+    let body = Value::Object(body);
+    super::recover(&services, run, &body)
         .await
         .map(|_| ())
         .map_err(|_| "workflow recovery execution failed".to_owned())
