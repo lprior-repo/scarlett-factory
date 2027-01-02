@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use js_sys::Date;
 use serde::Deserialize;
 
-use crate::{ErrorNotice, Route, api, dates};
+use crate::{api, dates, routes::Route, shell::ErrorNotice};
 
 const PAGE_SIZE: u32 = 25;
 

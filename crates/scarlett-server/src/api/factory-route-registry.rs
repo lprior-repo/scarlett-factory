@@ -47,6 +47,7 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
                 )
                 || path_matches("/api/workflows/:workflowId/time-travel-stream", path)))
         || registered_in(ROUTES, &[], false, method, path)
+        || super::parity::find(method, path).is_some()
 }
 
 pub(super) fn registered_request(request: &Request, path: &str) -> bool {

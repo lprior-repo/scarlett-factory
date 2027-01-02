@@ -3,7 +3,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use serde_json::Value;
 
-use crate::{ErrorNotice, api};
+use crate::{api, shell::ErrorNotice};
 
 mod answer;
 mod cancel;
@@ -17,7 +17,7 @@ use picker::{ProjectPicker, RunPicker};
 use preview::YamlPreview;
 
 const NATIVE_STYLES: &str = r#"
-.native-inspector { background: #fff; color: #172033; border: 1px solid #dce2ec; border-radius: 16px; padding: clamp(16px, 3vw, 32px); margin: 24px 0; min-width: 0; line-height: 1.55; box-shadow: 0 4px 20px #17203308; }
+.native-inspector { background: var(--panel); color: var(--text); border: 1px solid var(--rule); border-radius: 16px; padding: clamp(16px, 3vw, 32px); margin: 24px 0; min-width: 0; line-height: 1.55; box-shadow: 0 4px 20px #17203308; }
 .native-inspector *, .native-inspector *::before, .native-inspector *::after { box-sizing: border-box; }
 .native-inspector h2 { margin: 0 0 12px; font-size: 1.5rem; }
 .native-inspector h3 { margin: 28px 0 12px; font-size: 1.1rem; overflow-wrap: anywhere; }
@@ -25,27 +25,27 @@ const NATIVE_STYLES: &str = r#"
 .native-inspector label { display: inline-block; margin: 8px 10px 8px 0; font-weight: 600; }
 .native-inspector button, .native-inspector select { margin: 6px 10px 6px 0; max-width: 100%; min-height: 40px; }
 .native-inspector button { white-space: normal; }
-.native-inspector select { background: #fff; color: #172033; }
-.native-inspector :is(button, input, select, textarea, summary, a, table, pre):focus-visible { outline: 3px solid #315bce; outline-offset: 3px; }
+.native-inspector select { background: var(--panel); color: var(--text); }
+.native-inspector :is(button, input, select, textarea, summary, a, table, pre):focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .native-inspector > a { display: inline-block; margin: 10px 0; }
-.native-inspector form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 16px; align-items: center; padding: 20px; margin: 24px 0; background: #f5f7fb; border: 1px solid #dce2ec; border-radius: 12px; }
+.native-inspector form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 16px; align-items: center; padding: 20px; margin: 24px 0; background: var(--soft); border: 1px solid var(--rule); border-radius: 12px; }
 .native-inspector form label { margin: 0; }
 .native-inspector form input { width: min(100%, 44ch); min-width: 0; padding: 10px 12px; font: 0.95rem ui-monospace, SFMono-Regular, Consolas, monospace; }
 .native-inspector form button { grid-column: 2; justify-self: start; margin: 0; }
-.native-inspector #native-yaml-editor { margin: 20px 0; padding: 18px; border: 1px solid #dce2ec; border-radius: 12px; background: #f8fafc; }
+.native-inspector #native-yaml-editor { margin: 20px 0; padding: 18px; border: 1px solid var(--rule); border-radius: 12px; background: var(--soft); }
 .native-inspector #native-yaml-editor summary { cursor: pointer; font-weight: 650; padding: 4px 0; }
-.native-inspector #native-yaml-source { display: block; width: 100%; min-height: 380px; padding: 16px; margin: 0 0 14px; resize: vertical; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow: auto; font: 0.9rem/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; color: #172033; background: #fff; border: 1px solid #b7c4d8; border-radius: 10px; }
+.native-inspector #native-yaml-source { display: block; width: 100%; min-height: 380px; padding: 16px; margin: 0 0 14px; resize: vertical; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow: auto; font: 0.9rem/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--text); background: var(--panel); border: 1px solid var(--stroke); border-radius: 10px; }
 .native-inspector #native-yaml-diagram { display: block; margin-top: 18px; border-radius: 12px; background: #101827; }
-.native-inspector #native-run-table { display: block; width: 100%; overflow-x: auto; border-collapse: collapse; margin: 18px 0; border: 1px solid #dce2ec; border-radius: 10px; }
+.native-inspector #native-run-table { display: block; width: 100%; overflow-x: auto; border-collapse: collapse; margin: 18px 0; border: 1px solid var(--rule); border-radius: 10px; }
 .native-inspector #native-run-table caption { text-align: left; font-weight: 650; padding: 12px 16px; }
-.native-inspector #native-run-table :is(th, td) { text-align: left; padding: 12px 16px; white-space: nowrap; border-bottom: 1px solid #e5eaf2; }
-.native-inspector #native-run-table th { background: #f1f5fa; font-size: 0.85rem; }
+.native-inspector #native-run-table :is(th, td) { text-align: left; padding: 12px 16px; white-space: nowrap; border-bottom: 1px solid var(--rule); }
+.native-inspector #native-run-table th { background: var(--soft); font-size: 0.85rem; }
 .native-inspector #native-run-table button { margin: 0; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; }
 .native-inspector .workflow-run-meta { gap: 10px 24px; margin: 20px 0; }
-.native-inspector pre { max-width: 100%; overflow-x: auto; padding: 16px; border-radius: 10px; background: #f8fafc; }
-.native-inspector [role='group'] { padding: 16px; margin: 14px 0; border: 1px solid #b7c4d8; border-radius: 10px; background: #f5f7fb; }
+.native-inspector pre { max-width: 100%; overflow-x: auto; padding: 16px; border-radius: 10px; background: var(--soft); }
+.native-inspector [role='group'] { padding: 16px; margin: 14px 0; border: 1px solid var(--stroke); border-radius: 10px; background: var(--soft); }
 .native-inspector .native-answer-value { display: block; width: 100%; min-height: 6em; resize: vertical; padding: 10px; font: inherit; }
-.native-inspector [role='alert'] { color: #a12525; }
+.native-inspector [role='alert'] { color: var(--error); }
 .native-inspector [role='status']:empty { display: none; }
 @media (max-width: 640px) {
  .native-inspector form { grid-template-columns: minmax(0, 1fr); padding: 14px; }
@@ -326,6 +326,18 @@ fn field(report: &Value, key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspector_surfaces_and_text_follow_theme_roles() {
+        assert!(
+            NATIVE_STYLES
+                .contains(".native-inspector { background: var(--panel); color: var(--text);")
+        );
+        assert!(!NATIVE_STYLES.contains("background: #fff;"));
+        assert!(!NATIVE_STYLES.contains("color: #172033;"));
+        assert!(NATIVE_STYLES.contains("[role='alert'] { color: var(--error); }"));
+        assert!(NATIVE_STYLES.contains("background: var(--soft);"));
+    }
 
     #[test]
     fn native_target_builds_scoped_path_and_normalizes_uuid() -> Result<(), &'static str> {

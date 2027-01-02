@@ -67,15 +67,16 @@ fn compile(source: String, context: Value, parent_digest: Vec<u8>) -> Option<Sta
     }
     assert!(graph.len() <= MAX_WORKFLOW_BYTES);
     assert!(source.len() <= MAX_WORKFLOW_BYTES);
-    let event = Event::Started {
-        context: Rc::new(context),
-        entry: None,
-        execution: 0,
-        max_executions: match u32::try_from(scarlett_flow::limits::MAX_EXECUTIONS) {
+    let event = Event::started(
+        scarlett_flow::Rules::newest(),
+        Rc::new(context),
+        None,
+        0,
+        match u32::try_from(scarlett_flow::limits::MAX_EXECUTIONS) {
             Ok(limit) => limit,
             Err(_) => return None,
         },
-    };
+    );
     let body = serde_json::to_string(&event).ok()?;
     if body.len() > MAX_PAYLOAD_BYTES {
         return None;

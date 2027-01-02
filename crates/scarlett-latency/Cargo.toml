@@ -1,0 +1,23 @@
+[package]
+name = "scarlett-latency"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "scarlett-latency"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+scarlett-flow = { path = "../scarlett-flow" }
+scarlett-runtime = { path = "../scarlett-runtime" }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "uuid"] }
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+[lints]
+workspace = true
