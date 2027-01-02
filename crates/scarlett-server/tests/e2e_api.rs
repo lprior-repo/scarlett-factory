@@ -9,6 +9,7 @@ mod fire_crash;
 mod flows;
 mod isolation;
 mod journeys;
+mod run_artifacts;
 mod run_controls;
 mod run_lineage;
 mod run_reads;
