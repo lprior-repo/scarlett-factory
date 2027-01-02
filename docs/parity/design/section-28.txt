@@ -1,0 +1,5 @@
+design:28.1 | pending | section-28 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1401 | Keep an asynchronous shared record of engineering findings; a coordinator assigns ownership without relaying everything | - | -
+design:28.2 | pending | section-28 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1403 | Each claim carries source, revision, scope, evidence, assumptions, cost and invalidation conditions | - | -
+design:28.3 | pending | section-28 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1403 | Distinguish observation, hypothesis, verified result, vote, stale result and refutation | - | -
+design:28.4 | pending | section-28 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1405 | On a counterexample, find affected claims, plans, edits and checks; pause only dependent work; notify owners; keep history | - | -
+design:28.5 | pending | section-28 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1405 | Test by retracting a shared premise in flight: dependent work must not publish, unrelated work continues | - | -

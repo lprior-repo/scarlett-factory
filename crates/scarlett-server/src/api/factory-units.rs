@@ -37,19 +37,17 @@ mod factory_scarlett_api_responses;
 #[path = "factory-scarlett-api-responses-mounted-tests.rs"]
 mod factory_scarlett_api_responses_mounted_tests;
 
-// Fabro API slice (FB10). Compiled into the server crate here; the live
-// router mount is owned by the F1/F3/F4 integration, which supplies the
-// production RunDirectory, ModelCatalog and TurnEngine adapters.
 #[cfg_attr(not(test), allow(dead_code))]
 #[path = "fabro/mod.rs"]
 pub(crate) mod fabro;
-
 #[path = "factory-api-reference.rs"]
 mod factory_api_reference;
 #[path = "factory-api-root.rs"]
 mod factory_api_root;
 #[path = "factory-public-origin.rs"]
 mod factory_public_origin;
+#[path = "parity/mod.rs"]
+pub(crate) mod parity;
 
 #[path = "factory-agent-skills.rs"]
 mod factory_agent_skills;

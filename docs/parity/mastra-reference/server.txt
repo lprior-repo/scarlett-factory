@@ -1,15 +1,15 @@
-mastra-reference:https://mastra.ai/reference/server/builtin-mcp-tools | pending | server | parity/source/mastra-reference.md:344 | Built-in MCP tools | - | -
-mastra-reference:https://mastra.ai/reference/server/create-route | pending | server | parity/source/mastra-reference.md:345 | createRoute() | - | -
-mastra-reference:https://mastra.ai/reference/server/dispatch-route | pending | server | parity/source/mastra-reference.md:346 | dispatchRoute() | - | -
-mastra-reference:https://mastra.ai/reference/server/elysia-adapter | pending | server | parity/source/mastra-reference.md:347 | Elysia Adapter | - | -
-mastra-reference:https://mastra.ai/reference/server/express-adapter | pending | server | parity/source/mastra-reference.md:348 | Express Adapter | - | -
-mastra-reference:https://mastra.ai/reference/server/fastify-adapter | pending | server | parity/source/mastra-reference.md:349 | Fastify Adapter | - | -
-mastra-reference:https://mastra.ai/reference/server/hono-adapter | pending | server | parity/source/mastra-reference.md:350 | Hono Adapter | - | -
-mastra-reference:https://mastra.ai/reference/server/invoke-route | pending | server | parity/source/mastra-reference.md:351 | invokeRoute() | - | -
-mastra-reference:https://mastra.ai/reference/server/koa-adapter | pending | server | parity/source/mastra-reference.md:352 | Koa Adapter | - | -
-mastra-reference:https://mastra.ai/reference/server/mastra-server | pending | server | parity/source/mastra-reference.md:353 | MastraServer | - | -
-mastra-reference:https://mastra.ai/reference/server/nestjs-adapter | pending | server | parity/source/mastra-reference.md:354 | NestJS Adapter | - | -
-mastra-reference:https://mastra.ai/reference/server/next-adapter | pending | server | parity/source/mastra-reference.md:355 | Next.js Adapter | - | -
-mastra-reference:https://mastra.ai/reference/server/register-api-route | pending | server | parity/source/mastra-reference.md:356 | registerApiRoute() | - | -
-mastra-reference:https://mastra.ai/reference/server/routes | pending | server | parity/source/mastra-reference.md:357 | Server Routes | - | -
-mastra-reference:https://mastra.ai/reference/server/tanstack-start-adapter | pending | server | parity/source/mastra-reference.md:358 | TanStack Start Adapter | - | -
+mastra-reference:https://mastra.ai/reference/server/builtin-mcp-tools | pending | server | docs/src/content/en/reference/sidebars.js:725 | Built-in MCP tools | - | -
+mastra-reference:https://mastra.ai/reference/server/create-route | pending | server | docs/src/content/en/reference/sidebars.js:726 | createRoute() | - | -
+mastra-reference:https://mastra.ai/reference/server/dispatch-route | pending | server | docs/src/content/en/reference/sidebars.js:727 | dispatchRoute() | - | -
+mastra-reference:https://mastra.ai/reference/server/elysia-adapter | pending | server | docs/src/content/en/reference/sidebars.js:728 | Elysia Adapter | - | -
+mastra-reference:https://mastra.ai/reference/server/express-adapter | pending | server | docs/src/content/en/reference/sidebars.js:729 | Express Adapter | - | -
+mastra-reference:https://mastra.ai/reference/server/fastify-adapter | pending | server | docs/src/content/en/reference/sidebars.js:730 | Fastify Adapter | - | -
+mastra-reference:https://mastra.ai/reference/server/hono-adapter | pending | server | docs/src/content/en/reference/sidebars.js:731 | Hono Adapter | - | -
+mastra-reference:https://mastra.ai/reference/server/invoke-route | pending | server | docs/src/content/en/reference/sidebars.js:732 | invokeRoute() | - | -
+mastra-reference:https://mastra.ai/reference/server/koa-adapter | pending | server | docs/src/content/en/reference/sidebars.js:733 | Koa Adapter | - | -
+mastra-reference:https://mastra.ai/reference/server/mastra-server | pending | server | docs/src/content/en/reference/sidebars.js:734 | MastraServer | - | -
+mastra-reference:https://mastra.ai/reference/server/nestjs-adapter | pending | server | docs/src/content/en/reference/sidebars.js:735 | NestJS Adapter | - | -
+mastra-reference:https://mastra.ai/reference/server/next-adapter | pending | server | docs/src/content/en/reference/sidebars.js:736 | Next.js Adapter | - | -
+mastra-reference:https://mastra.ai/reference/server/register-api-route | pending | server | docs/src/content/en/reference/sidebars.js:737 | registerApiRoute() | - | -
+mastra-reference:https://mastra.ai/reference/server/routes | pending | server | docs/src/content/en/reference/sidebars.js:738 | Server Routes | - | -
+mastra-reference:https://mastra.ai/reference/server/tanstack-start-adapter | pending | server | docs/src/content/en/reference/sidebars.js:739 | TanStack Start Adapter | - | -

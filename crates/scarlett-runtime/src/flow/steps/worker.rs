@@ -18,6 +18,13 @@ const CLAIM_MS: i64 = 30_000;
 const RENEW_MS: u64 = 10_000;
 const RENEW: Duration = Duration::from_millis(RENEW_MS);
 
+async fn expire(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
 pub struct Worker {
     pub pool: PgPool,
     pub machine: String,
@@ -51,30 +58,36 @@ impl Worker {
                         Some(value) => value,
                         None => usize::MAX,
                     };
-                    if let Some(claim) = self.claim(queue).await? {
-                        return Ok(Some(((queue, claim), next)));
+                    if let Some((claim, deadline)) = self.claim(queue).await? {
+                        return Ok(Some(((queue, claim, deadline), next)));
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         });
         claims
-            .try_for_each_concurrent(usize::from(jobs.get()), |(queue, claim)| async move {
-                self.process(claim, queue).await.map(|_| ())
-            })
+            .try_for_each_concurrent(
+                usize::from(jobs.get()),
+                |(queue, claim, deadline)| async move {
+                    self.process(claim, deadline, queue).await.map(|_| ())
+                },
+            )
             .await
     }
 
     pub async fn tick(&self, requested_queue: &str) -> Result<bool, sqlx::Error> {
         assert!(CLAIM_MS > 0);
         assert!(CLAIM_MS < i64::MAX);
-        let Some(claim) = self.claim(requested_queue).await? else {
+        let Some((claim, deadline)) = self.claim(requested_queue).await? else {
             return Ok(false);
         };
-        self.process(claim, requested_queue).await
+        self.process(claim, deadline, requested_queue).await
     }
 
-    async fn claim(&self, requested_queue: &str) -> Result<Option<StepClaim>, sqlx::Error> {
+    async fn claim(
+        &self,
+        requested_queue: &str,
+    ) -> Result<Option<(StepClaim, Option<Instant>)>, sqlx::Error> {
         match requested_queue {
             "model" if self.model.is_some() => {}
             "judge" if self.judge.is_some() => {}
@@ -87,7 +100,8 @@ impl Worker {
             "model" | "judge" | "publish" | "sandbox" | "local_lease"
         ));
         assert!(CLAIM_MS > 0);
-        steps::claim_for(
+        let sent = Instant::now();
+        let claimed = steps::claim_for(
             &self.pool,
             requested_queue,
             &self.machine,
@@ -95,23 +109,34 @@ impl Worker {
             CLAIM_MS,
             Some(ENGINE_VERSION),
         )
-        .await
+        .await?;
+        Ok(claimed.map(|(claim, left)| (claim, left.and_then(|left| sent.checked_add(left)))))
     }
 
-    async fn process(&self, claim: StepClaim, requested_queue: &str) -> Result<bool, sqlx::Error> {
+    async fn process(
+        &self,
+        claim: StepClaim,
+        deadline: Option<Instant>,
+        requested_queue: &str,
+    ) -> Result<bool, sqlx::Error> {
         assert!(CLAIM_MS > 0);
         assert!(Duration::from_secs(2) > Duration::ZERO);
         let signals = Signals::default();
         let work = self.execute(&claim, requested_queue, signals.clone());
         tokio::pin!(work);
-        let outcome = tokio::select! {
+        let stopped = tokio::select! {
             biased;
-            result = self.maintain(&claim, &signals) => {
+            result = self.maintain(&claim, &signals) => Err(result),
+            outcome = &mut work => Ok(outcome),
+            () = expire(deadline) => Err(Ok(false)),
+        };
+        let outcome = match stopped {
+            Ok(outcome) => outcome,
+            Err(result) => {
                 signals.kill.cancel();
                 let _ = tokio::time::timeout(Duration::from_secs(2), &mut work).await;
                 return result;
             }
-            outcome = &mut work => outcome,
         };
         if signals.kill.is_cancelled() {
             return steps::acknowledge_kill(&self.pool, &claim).await;

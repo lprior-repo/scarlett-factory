@@ -3,7 +3,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use serde::Deserialize;
 
-use crate::{FactoryShellData, api::BoardCatalog, board_route, dates};
+use crate::{api::BoardCatalog, dates, routes::board_route, shell::FactoryShellData};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
