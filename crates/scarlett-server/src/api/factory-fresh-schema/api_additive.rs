@@ -12,6 +12,7 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
         include_str!("../../../../../migrations/0451-cost-controls.sql"),
         include_str!("../../../../../migrations/0461-cost-approval-consumption.sql"),
         include_str!("../../../../../migrations/0462-cost-dispatch-approval.sql"),
+        include_str!("../../../../../migrations/0463-agent-call-costs.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&mut **transaction).await?;
     }
