@@ -1,6 +1,7 @@
 use crate::error::{ParityError, Result, io_error};
+use crate::exclusions::Exclusions;
 use crate::extract::{Extracted, SourceSet};
-use crate::row::Row;
+use crate::row::{Row, Status};
 use crate::source::SOURCES;
 use crate::text::{file_stem, is_extension, list_dir};
 use std::collections::{BTreeMap, HashMap};
@@ -11,11 +12,23 @@ pub const LEDGER_DIR: &str = "parity";
 fn load_file(path: &Path, source_dir: &str, rows: &mut Vec<Row>) -> Result<()> {
     let text = std::fs::read_to_string(path).map_err(|error| io_error(path, error))?;
     let stem = file_stem(path);
-    for (index, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
-        let fail = |reason: String| ParityError::Row { path: path.to_path_buf(), line: index + 1, reason };
+    for (index, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+    {
+        let fail = |reason: String| ParityError::Row {
+            path: path.to_path_buf(),
+            line: index + 1,
+            reason,
+        };
         let row = Row::parse(line).map_err(&fail)?;
         if row.source.name() != source_dir || row.area != stem {
-            return Err(fail(format!("row belongs in {}/{}.txt", row.source.name(), row.area)));
+            return Err(fail(format!(
+                "row belongs in {}/{}.txt",
+                row.source.name(),
+                row.area
+            )));
         }
         rows.push(row);
     }
@@ -58,10 +71,22 @@ fn merge_one(extracted: &Extracted, previous: &mut HashMap<String, Row>) -> Row 
     row
 }
 
+pub fn apply_exclusions(rows: &mut [Row], exclusions: &Exclusions) {
+    for row in rows.iter_mut().filter(|row| row.status == Status::Pending) {
+        if let Some(ruling) = exclusions.user_ruling(&row.id) {
+            row.status = Status::ApprovedExclusion;
+            row.notes = ruling.to_string();
+        }
+    }
+}
+
 pub fn write(docs: &Path, rows: &[Row]) -> Result<()> {
     let mut files: BTreeMap<PathBuf, Vec<&Row>> = BTreeMap::new();
     for row in rows {
-        let path = docs.join(LEDGER_DIR).join(row.source.name()).join(format!("{}.txt", row.area));
+        let path = docs
+            .join(LEDGER_DIR)
+            .join(row.source.name())
+            .join(format!("{}.txt", row.area));
         files.entry(path).or_default().push(row);
     }
     remove_stale(docs, &files)?;
@@ -79,7 +104,10 @@ fn remove_stale(docs: &Path, keep: &BTreeMap<PathBuf, Vec<&Row>>) -> Result<()> 
         if !dir.is_dir() {
             continue;
         }
-        for path in list_dir(&dir)?.into_iter().filter(|p| is_extension(p, "txt")) {
+        for path in list_dir(&dir)?
+            .into_iter()
+            .filter(|p| is_extension(p, "txt"))
+        {
             if !keep.contains_key(&path) {
                 std::fs::remove_file(&path).map_err(|error| io_error(&path, error))?;
             }
@@ -103,11 +131,20 @@ mod tests {
     use crate::source::Source;
 
     fn extracted(key: &str) -> Extracted {
-        Extracted { source: Source::FabroApi, key: key.into(), area: "runs".into(), location: "f:1".into(), title: "t".into() }
+        Extracted {
+            source: Source::FabroApi,
+            key: key.into(),
+            area: "runs".into(),
+            location: "f:1".into(),
+            title: "t".into(),
+        }
     }
 
     fn set(keys: &[&str]) -> Vec<SourceSet> {
-        vec![SourceSet { source: Source::FabroApi, rows: keys.iter().map(|k| extracted(k)).collect() }]
+        vec![SourceSet {
+            source: Source::FabroApi,
+            rows: keys.iter().map(|k| extracted(k)).collect(),
+        }]
     }
 
     #[test]

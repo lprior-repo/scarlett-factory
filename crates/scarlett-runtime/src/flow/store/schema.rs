@@ -7,23 +7,25 @@ const SCHEMA_SQL: &str = include_str!("schema.sql");
 const RUN_STREAM_SQL: &str = include_str!("../../../../../migrations/0320-run-stream.sql");
 const RUN_STREAM_RECORD_FK_SQL: &str =
     include_str!("../../../../../migrations/0321-run-stream-record-fk.sql");
+const EFFECT_RECEIPT_SQL: &str = include_str!("../../../../../migrations/0380-effect-receipt.sql");
 
-fn migrations() -> [&'static str; 5] {
+fn migrations() -> [&'static str; 6] {
     let migrations = [
         SCHEMA_SQL,
         FLOW_AWAKEABLES_DDL,
         FLOW_PROMISES_DDL,
         RUN_STREAM_SQL,
         RUN_STREAM_RECORD_FK_SQL,
+        EFFECT_RECEIPT_SQL,
     ];
-    assert!(migrations.len() == 5);
+    assert!(migrations.len() == 6);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     migrations
 }
 
 pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
     let migrations = migrations();
-    assert!(migrations.len() == 5);
+    assert!(migrations.len() == 6);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")

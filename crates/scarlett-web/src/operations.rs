@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-use crate::{ErrorNotice, Route, api, api::ApiError, feed, settings::verification};
+use crate::{api, api::ApiError, feed, routes::Route, settings::verification, shell::ErrorNotice};
 use scarlett_core::operations::{QueueCounts, QueueSlots};
 
 const CONTROLLER: &str = "code";
@@ -330,7 +330,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                             }
                         }
                     }
-                    Link { to: crate::Route::Work { project_id: project_id.clone(), item: None }, "Open work queue" }
+                    Link { to: crate::routes::Route::Work { project_id: project_id.clone(), item: None }, "Open work queue" }
                 }
                 crate::ui::Panel { class: "operations-card", heading: "operations-runs-heading",
                     h3 { id: "operations-runs-heading", "Controller-wide running agents" }
@@ -530,10 +530,11 @@ fn unpriced_groups(rows: &[UsageRow]) -> (usize, usize) {
     let mut missing = 0;
     for row in rows {
         let evidence = row.cost.as_ref();
-        if valid_cost(row.measures.cost).is_some() {
+        let numeric_cost = valid_cost(row.measures.cost).is_some();
+        if numeric_cost && matches!(reported_unit(evidence), Some(unit) if unit != "mixed") {
             continue;
         }
-        if reports_cost_telemetry(evidence) {
+        if numeric_cost || reports_cost_telemetry(evidence) {
             observed += 1;
         } else {
             missing += 1;
@@ -552,9 +553,15 @@ fn valid_coverage(evidence: Option<&CostEvidence>) -> Option<f64> {
         .filter(|coverage| coverage.is_finite() && (0.0..=1.0).contains(coverage))
 }
 
+fn reported_unit(evidence: Option<&CostEvidence>) -> Option<&str> {
+    evidence
+        .and_then(|evidence| evidence.unit.as_deref())
+        .map(str::trim)
+        .filter(|unit| !unit.is_empty())
+}
+
 fn reports_cost_telemetry(evidence: Option<&CostEvidence>) -> bool {
-    evidence.and_then(|evidence| evidence.unit.as_deref()) == Some("mixed")
-        || valid_coverage(evidence).is_some()
+    reported_unit(evidence) == Some("mixed") || valid_coverage(evidence).is_some()
 }
 
 fn whole_number(value: Option<f64>) -> String {
@@ -564,7 +571,7 @@ fn whole_number(value: Option<f64>) -> String {
 }
 
 fn cost_label(cost: Option<f64>, evidence: Option<&CostEvidence>) -> String {
-    let unit = evidence.and_then(|evidence| evidence.unit.as_deref());
+    let unit = reported_unit(evidence);
     if unit == Some("mixed") {
         return "Mixed units".into();
     }
@@ -847,5 +854,39 @@ mod tests {
         assert_eq!(kind_counts(&page, "automation-failed"), (2, 1));
         assert_eq!(kind_counts(&page, "automation-proposed"), (0, 0));
         assert_eq!(kind_counts(&page, "agent-waiting"), (0, 0));
+    }
+
+    #[test]
+    fn counts_unqualified_numeric_prices_without_treating_them_as_missing_usage() {
+        let response: UsageResponse = serde_json::from_value(json!({"rows": [
+            {"dimensions": {}, "measures": {"cost.sum": 1.25},
+             "cost": {"coverage": 0.5, "unit": null}},
+            {"dimensions": {}, "measures": {"cost.sum": 2.0},
+             "cost": {"unit": " mixed "}},
+            {"dimensions": {}, "measures": {"cost.sum": 0.5},
+             "cost": {"coverage": 1.0, "unit": "   "}},
+            {"dimensions": {}, "measures": {"cost.sum": 0.0}},
+            {"dimensions": {}, "measures": {"cost.sum": 0.0},
+             "cost": {"coverage": 1.0, "unit": " USD "}},
+            {"dimensions": {}, "measures": {"count": 1}}
+        ]}))
+        .expect("synthetic usage rows should deserialize");
+        assert_eq!(unpriced_groups(&response.rows), (4, 1));
+        let labels: Vec<_> = response
+            .rows
+            .iter()
+            .map(|row| cost_label(row.measures.cost, row.cost.as_ref()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Unit unavailable · 50% priced",
+                "Mixed units",
+                "Unit unavailable",
+                "Unit unavailable",
+                "0.0000 USD",
+                "No usage telemetry",
+            ]
+        );
     }
 }

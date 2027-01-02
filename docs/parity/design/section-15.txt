@@ -1,0 +1,17 @@
+design:15.1 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:496 | Plan station: smart tier turns a failing KR into a bead with a hypothesis. | - | -
+design:15.10 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:510 | Pull, not push: implementation starts only when review queue has room; planning fills only to capacity. | - | -
+design:15.11 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:511 | WIP limits cap work in progress at each station, not only GPU slots. | - | -
+design:15.12 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:512 | Stop the line: red main pauses every lane touching the affected area until fixed. | - | -
+design:15.13 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:513 | Mistake-proofing: worker cannot edit locked contract tests; typed interfaces; fast gate order rejects bad output. | - | -
+design:15.14 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:514 | Standard work: every station runs a versioned `factory-skills/` skill; station improvement means skill improvement. | - | -
+design:15.15 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:515 | Level loading: feeder mixes Flow Item types to domain targets instead of taking all features first. | - | -
+design:15.16 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:516 | Find the constraint: improve the slowest station first via weekly constraint pick. | - | -
+design:15.17 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:517 | Kaizen: small, continuous, measured improvements through the improvement loop. | - | -
+design:15.2 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:497 | Contract station: smart tier writes locked acceptance tests, types, and invariants. | - | -
+design:15.3 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:498 | Implement station: cheap tier writes code against the locked contract. | - | -
+design:15.4 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:499 | Gate station: machines run compile, lint, contract tests, and full `moon ci`, cheapest first. | - | -
+design:15.5 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:500 | Review station: mid tier checks diff against contract and hypothesis. | - | -
+design:15.6 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:501 | Merge station: serialize onto latest main and re-run gate. | - | -
+design:15.7 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:502 | Outcome station: rerun goal checks at merge commit and record the change. | - | -
+design:15.8 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:508 | Small batches: cheap model finishes a bead in one session; planner splits larger work; limit about 300 lines or one module. | - | -
+design:15.9 | pending | section-15 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:509 | One-piece flow: one bead at a time per lane slot, never batched build/review. | - | -

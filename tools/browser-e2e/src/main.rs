@@ -1840,7 +1840,7 @@ fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &st
     until("return to a remaining board", || {
         Ok((work_project(&s.current_url()?, base).as_deref() == Some(project)).then_some(()))
     })?;
-    s.find(&link("//nav[@aria-label='Workspace']", "Work"))?;
+    s.find(&link("//nav[@aria-label='Work']", "Work"))?;
     if http.get(&board).send()?.status().as_u16() != 404
         || s.count(&link(
             "//nav[@aria-label='Boards']",
@@ -1853,7 +1853,7 @@ fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &st
 }
 
 fn verify_overview(s: &Session<'_>, project: &str) -> Res<()> {
-    s.click(&link("//nav[@aria-label='Workspace']", "Operations"))?;
+    s.click(&link("//nav[@aria-label='Observe']", "Operations"))?;
     s.wait_text("No delivery metrics were recorded for this period.")?;
     load_fixture(&format!(
         r#"UPDATE factory_board_items SET stages='["planning"]'::jsonb,
