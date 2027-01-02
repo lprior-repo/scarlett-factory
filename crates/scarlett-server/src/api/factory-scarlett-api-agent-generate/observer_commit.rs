@@ -1,17 +1,20 @@
 use scarlett_runtime::memory::om::{message::OmMessage, record::ObservationalMemoryRecord};
 use scarlett_runtime::observation::observe::{
-    commit::{CommitError as HeadCommitError, CommitHooks, HeadCommit, commit_to_head},
+    commit::{
+        CommitError as HeadCommitError, CommitHooks, HeadCommit, commit_to_head_tenant_scoped,
+    },
     compose::{ComposeError, ComposeInput, ProcessedObservations, compose},
     observer_output::parse_observer_output,
-    persist::{PersistError, PersistInput, persist_thread},
+    persist::{PersistError, PersistInput, persist_thread_tenant_scoped},
     prompt::built_in_extractors,
     temporal::TemporalMessage,
     thread_metadata::ExtractorSlot,
     thread_tag::ObservationScope,
 };
 use scarlett_runtime::pg::{
+    memory_api::MemoryScope,
     om_lifecycle::FixedClock,
-    om_record::{OmRecordError, get_observational_memory},
+    om_record::{OmRecordError, get_observational_memory_tenant_scoped},
 };
 use serde_json::Value;
 use sqlx::PgPool;
@@ -64,6 +67,7 @@ pub(super) enum CommitError {
 
 pub(super) async fn commit(
     pool: &PgPool,
+    scope: &MemoryScope,
     origin: &ObservationalMemoryRecord,
     messages: &[OmMessage],
     output: &str,
@@ -102,8 +106,9 @@ pub(super) async fn commit(
     let initial = recompose(origin, parsed)?;
     let cycle_message_ids: Vec<String> =
         messages.iter().map(|message| message.id.clone()).collect();
-    let (processed, already_covered) = match commit_to_head(
+    let (processed, already_covered) = match commit_to_head_tenant_scoped(
         pool,
+        scope,
         &FixedClock(now_ms),
         origin.clone(),
         origin.active_observations.clone(),
@@ -160,13 +165,22 @@ pub(super) async fn commit(
             extractors: &EXTRACTOR_SLOTS,
             messages: &temporal_messages,
         };
-        persist_thread(pool, now_ms, thread_id, &origin.resource_id, &input, None)
-            .await?
-            .ok_or(CommitError::Scope)?;
-    }
-    let record = get_observational_memory(pool, Some(thread_id), &origin.resource_id)
+        persist_thread_tenant_scoped(
+            pool,
+            scope,
+            now_ms,
+            thread_id,
+            &origin.resource_id,
+            &input,
+            None,
+        )
         .await?
-        .ok_or(CommitError::MissingRecord)?;
+        .ok_or(CommitError::Scope)?;
+    }
+    let record =
+        get_observational_memory_tenant_scoped(pool, scope, Some(thread_id), &origin.resource_id)
+            .await?
+            .ok_or(CommitError::MissingRecord)?;
 
     if record.resource_id != origin.resource_id
         || record.thread_id != origin.thread_id
