@@ -33,8 +33,11 @@ pub(crate) fn router() -> Router<Original> {
     Router::new()
         .route("/api/agents/{agent_id}/voice/listener", any(get_listener))
         .route("/api/agents/{agent_id}/voice/speakers", any(get_speakers))
+        .route("/api/agents/{agent_id}/speakers", any(get_speakers))
         .route("/api/agents/{agent_id}/voice/speak", any(speak))
+        .route("/api/agents/{agent_id}/speak", any(speak))
         .route("/api/agents/{agent_id}/voice/listen", any(listen))
+        .route("/api/agents/{agent_id}/listen", any(listen))
 }
 
 async fn get_speakers(
