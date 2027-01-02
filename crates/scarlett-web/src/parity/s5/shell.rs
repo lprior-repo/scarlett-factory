@@ -242,18 +242,44 @@ pub fn apply_generation<T: Clone>(
     Some(update)
 }
 
+pub fn evidence_route(context: &ScreenContext, tab: Option<EvidenceTab>) -> crate::routes::Route {
+    let project_id = context.project_id.clone();
+    let run_id = context.run_id.clone();
+    match tab {
+        None => crate::routes::Route::RunFiles {
+            project_id,
+            run_id,
+            scope: None,
+            commit: None,
+        },
+        Some(EvidenceTab::Artifacts) => crate::routes::Route::RunArtifacts { project_id, run_id },
+        Some(EvidenceTab::Logs) => crate::routes::Route::RunLogs { project_id, run_id },
+        Some(EvidenceTab::Events) => crate::routes::Route::RunEvents {
+            project_id,
+            run_id,
+            view: None,
+        },
+        Some(EvidenceTab::Source) => crate::routes::Route::RunSource { project_id, run_id },
+        Some(EvidenceTab::Settings) => crate::routes::Route::RunSettings {
+            project_id,
+            run_id,
+            view: None,
+        },
+    }
+}
+
 #[component]
 pub fn EvidenceNav(context: ScreenContext, active: Option<EvidenceTab>) -> Element {
     rsx! {
         nav { aria_label: "Evidence views",
             Link {
-                to: context.path("files").trim_start_matches("/dioxus").to_owned(),
+                to: evidence_route(&context, None),
                 aria_current: if active.is_none() { "page" } else { "false" },
                 "Files"
             }
             for tab in TABS {
                 Link {
-                    to: context.path(tab.suffix()).trim_start_matches("/dioxus").to_owned(),
+                    to: evidence_route(&context, Some(tab)),
                     aria_current: if active == Some(tab) { "page" } else { "false" },
                     "{tab.label()}"
                 }

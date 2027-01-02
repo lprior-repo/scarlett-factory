@@ -86,6 +86,7 @@ pub fn shell(
             .find(|item| item.name == name)
             .map(|item| item.href)
     });
+    let select_project_id = project_id.clone();
     rsx! {
         div { class: "s9-platform-settings",
             nav { aria_label: "Settings sections",
@@ -103,7 +104,7 @@ pub fn shell(
                         }
                         for item in super::platform::NAV_SECTIONS.iter().flat_map(|section| section.items) {
                             if item.href == selected {
-                                let _ = navigator.push(item.target(&project_id));
+                                let _ = navigator.push(item.target(&select_project_id));
                                 return;
                             }
                         }

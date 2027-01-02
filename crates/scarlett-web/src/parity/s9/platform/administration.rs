@@ -271,7 +271,7 @@ fn sandbox_row(id: &str, enabled: bool, path: Option<&str>, project_id: &str) ->
     };
     let secret_target = secret.map(|name| crate::Route::SettingsSecretsNew {
         project_id: project_id.to_owned(),
-        name: Some(name),
+        name: Some(name.to_owned()),
     });
     rsx! {
         div { class: "s9-provider-row",
