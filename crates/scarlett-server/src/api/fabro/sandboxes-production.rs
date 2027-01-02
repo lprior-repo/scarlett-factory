@@ -442,13 +442,14 @@ impl SandboxHandle for LocalSandbox {
             ));
         }
         let relative = relative_path(&self.path, requested_path)?;
+        let root = open_dir(&self.root, &relative)?;
         let mut entries = Vec::new();
-        let mut pending = vec![(relative, 1usize)];
-        while let Some((path, level)) = pending.pop() {
-            let directory = open_dir(&self.root, &path)?;
-            for entry in Dir::read_from(directory).map_err(fs_error)? {
+        let mut pending = vec![(root, String::new(), 1usize)];
+        while let Some((directory, parent, level)) = pending.pop() {
+            for entry in Dir::read_from(&directory).map_err(fs_error)? {
                 let entry = entry.map_err(fs_error)?;
-                let name = entry.file_name().to_str().ok_or(PortError::PathEscape)?;
+                let leaf = entry.file_name();
+                let name = leaf.to_str().ok_or(PortError::PathEscape)?;
                 if matches!(name, "." | "..") {
                     continue;
                 }
@@ -457,19 +458,19 @@ impl SandboxHandle for LocalSandbox {
                         "file listing limit exceeded".to_string(),
                     ));
                 }
-                let child = if path == "." {
-                    name.to_string()
-                } else {
-                    format!("{path}/{name}")
-                };
-                let stat = fs::statat(&self.root, &child, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+                let stat = fs::statat(&directory, leaf, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
                     .map_err(fs_error)?;
                 let kind = FileType::from_raw_mode(stat.st_mode);
                 let is_dir = kind == FileType::Directory;
-                let is_file = kind == FileType::RegularFile;
+                let is_file = kind == FileType::RegularFile && stat.st_nlink == 1;
                 if !is_dir && !is_file {
                     continue;
                 }
+                let child = if parent.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{parent}/{name}")
+                };
                 entries.push(FileEntry {
                     path: child.clone(),
                     is_dir,
@@ -481,7 +482,8 @@ impl SandboxHandle for LocalSandbox {
                             "file listing limit exceeded".to_string(),
                         ));
                     }
-                    pending.push((child, level + 1));
+                    let child_directory = open_dir(&directory, leaf)?;
+                    pending.push((child_directory, child, level + 1));
                 }
             }
         }
@@ -493,13 +495,17 @@ impl SandboxHandle for LocalSandbox {
         let file = fs::openat2(
             &self.root,
             &relative,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            OFlags::RDONLY
+                .union(OFlags::NONBLOCK)
+                .union(OFlags::NOCTTY)
+                .union(OFlags::CLOEXEC)
+                .union(OFlags::NOFOLLOW),
             Mode::empty(),
             CONTAINED,
         )
         .map_err(fs_error)?;
         let stat = fs::fstat(&file).map_err(fs_error)?;
-        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_nlink != 1 {
             return Err(PortError::PathEscape);
         }
         let size = u64::try_from(stat.st_size).map_err(|_| PortError::PathEscape)?;
@@ -646,6 +652,22 @@ mod tests {
         assert!(sandbox.upload("escape", b"replacement").await.is_err());
         assert_eq!(std::fs::read("/etc/passwd")?, passwd);
         assert!(sandbox.list_dir(".", MAX_DEPTH + 1).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn local_files_reject_fifos_and_hardlinks() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let sandbox = LocalSandbox::new(directory.path().to_str().ok_or("path")?)?;
+        fs::mkfifoat(&sandbox.root, "fifo", Mode::from_raw_mode(0o600))?;
+        assert!(sandbox.download("fifo").await.is_err());
+        let external = outside.path().join("secret");
+        std::fs::write(&external, b"outside")?;
+        std::fs::hard_link(&external, directory.path().join("hardlink"))?;
+        assert!(sandbox.download("hardlink").await.is_err());
+        let entries = sandbox.list_dir(".", 1).await?;
+        assert!(!entries.iter().any(|entry| entry.path == "hardlink"));
         Ok(())
     }
 
