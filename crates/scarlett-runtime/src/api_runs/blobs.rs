@@ -46,6 +46,23 @@ impl fmt::Display for InvalidBlobHash {
 
 impl std::error::Error for InvalidBlobHash {}
 
+#[derive(Clone, Copy, Debug)]
+pub struct RunScope<'a> {
+    pub org: &'a str,
+    pub project: &'a str,
+    pub run_id: Uuid,
+}
+
+impl<'a> RunScope<'a> {
+    pub fn new(org: &'a str, project: &'a str, run_id: Uuid) -> Self {
+        Self {
+            org,
+            project,
+            run_id,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CaptureEntry {
     pub run_id: Uuid,
@@ -84,6 +101,8 @@ pub enum BlobError {
     InvalidEntry,
     #[error("run was deleted")]
     RunDeleted,
+    #[error("run is not in this project")]
+    RunNotFound,
     #[error("run does not own the blob")]
     NotOwned,
 }
@@ -98,10 +117,10 @@ impl BlobStore {
         Self { pool }
     }
 
-    pub async fn write(&self, run_id: Uuid, bytes: &[u8]) -> Result<BlobHash, BlobError> {
+    pub async fn write(&self, run: RunScope<'_>, bytes: &[u8]) -> Result<BlobHash, BlobError> {
         let hash = BlobHash::of(bytes);
         let size = stored_usize(bytes.len())?;
-        let mut transaction = self.begin_write(run_id).await?;
+        let mut transaction = self.begin_write(run).await?;
         sqlx::query(
             "INSERT INTO public.scarlett_api_blobs (hash, content, size) VALUES ($1, $2, $3) ON CONFLICT (hash) DO NOTHING",
         )
@@ -110,12 +129,17 @@ impl BlobStore {
         .bind(size)
         .execute(&mut *transaction)
         .await?;
-        own(&mut transaction, run_id, &hash).await?;
+        own(&mut transaction, run, &hash).await?;
         transaction.commit().await?;
         Ok(hash)
     }
 
-    pub async fn give(&self, from: Uuid, to: Uuid, hash: &BlobHash) -> Result<(), BlobError> {
+    pub async fn give(
+        &self,
+        from: RunScope<'_>,
+        to: RunScope<'_>,
+        hash: &BlobHash,
+    ) -> Result<(), BlobError> {
         let mut transaction = self.begin_write(to).await?;
         if !owns(&mut transaction, from, hash).await? {
             return Err(BlobError::NotOwned);
@@ -125,11 +149,19 @@ impl BlobStore {
         Ok(())
     }
 
-    pub async fn read(&self, run_id: Uuid, hash: &BlobHash) -> Result<Option<Vec<u8>>, BlobError> {
+    pub async fn read(
+        &self,
+        run: RunScope<'_>,
+        hash: &BlobHash,
+    ) -> Result<Option<Vec<u8>>, BlobError> {
         sqlx::query_scalar(
-            "SELECT blob.content FROM public.scarlett_api_blobs blob JOIN public.scarlett_api_blob_owners owner ON owner.hash = blob.hash WHERE owner.run_id = $1 AND owner.hash = $2",
+            "SELECT blob.content FROM public.scarlett_api_blobs blob
+             JOIN public.scarlett_api_blob_owners owner ON owner.hash = blob.hash
+             WHERE owner.org = $1 AND owner.project_id = $2 AND owner.run_id = $3 AND owner.hash = $4",
         )
-        .bind(run_id)
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
         .bind(hash.as_str())
         .fetch_optional(&self.pool)
         .await
@@ -138,7 +170,7 @@ impl BlobStore {
 
     pub async fn put_capture(
         &self,
-        run_id: Uuid,
+        run: RunScope<'_>,
         expected: &BlobHash,
         bytes: &[u8],
     ) -> Result<bool, BlobError> {
@@ -146,11 +178,16 @@ impl BlobStore {
             return Ok(false);
         }
         let size = stored_usize(bytes.len())?;
-        let mut transaction = self.begin_write(run_id).await?;
+        let mut transaction = self.begin_write(run).await?;
         sqlx::query(
-            "INSERT INTO public.scarlett_api_artifact_captures (run_id, hash, content, size) VALUES ($1, $2, $3, $4) ON CONFLICT (run_id, hash) DO NOTHING",
+            "INSERT INTO public.scarlett_api_artifact_captures
+                 (org, project_id, run_id, hash, content, size)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (run_id, hash) DO NOTHING",
         )
-        .bind(run_id)
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
         .bind(expected.as_str())
         .bind(bytes)
         .bind(size)
@@ -162,42 +199,64 @@ impl BlobStore {
 
     pub async fn read_capture(
         &self,
-        run_id: Uuid,
+        run: RunScope<'_>,
         hash: &BlobHash,
     ) -> Result<Option<Vec<u8>>, BlobError> {
         sqlx::query_scalar(
-            "SELECT content FROM public.scarlett_api_artifact_captures WHERE run_id = $1 AND hash = $2",
+            "SELECT content FROM public.scarlett_api_artifact_captures
+             WHERE org = $1 AND project_id = $2 AND run_id = $3 AND hash = $4",
         )
-        .bind(run_id)
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
         .bind(hash.as_str())
         .fetch_optional(&self.pool)
         .await
         .map_err(Into::into)
     }
 
-    pub async fn delete_capture(&self, run_id: Uuid, hash: &BlobHash) -> Result<(), BlobError> {
+    pub async fn delete_capture(
+        &self,
+        run: RunScope<'_>,
+        hash: &BlobHash,
+    ) -> Result<(), BlobError> {
         sqlx::query(
-            "DELETE FROM public.scarlett_api_artifact_captures WHERE run_id = $1 AND hash = $2",
+            "DELETE FROM public.scarlett_api_artifact_captures
+             WHERE org = $1 AND project_id = $2 AND run_id = $3 AND hash = $4",
         )
-        .bind(run_id)
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
         .bind(hash.as_str())
         .execute(&self.pool)
         .await?;
         Ok(())
     }
 
-    pub async fn record_capture(&self, entry: &CaptureEntry) -> Result<(), BlobError> {
+    pub async fn record_capture(
+        &self,
+        run: RunScope<'_>,
+        entry: &CaptureEntry,
+    ) -> Result<(), BlobError> {
+        if entry.run_id != run.run_id {
+            return Err(BlobError::InvalidEntry);
+        }
         let size = stored_u64(entry.size)?;
-        let mut transaction = self.begin_write(entry.run_id).await?;
-        if entry.source == CaptureSource::Blob
-            && !owns(&mut transaction, entry.run_id, &entry.hash).await?
-        {
+        let mut transaction = self.begin_write(run).await?;
+        if entry.source == CaptureSource::Blob && !owns(&mut transaction, run, &entry.hash).await? {
             return Err(BlobError::NotOwned);
         }
         sqlx::query(
-            "INSERT INTO public.scarlett_api_blob_captures (run_id, stage_id, retry, relative_path, hash, size, source) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (run_id, stage_id, retry, relative_path) DO UPDATE SET hash = EXCLUDED.hash, size = EXCLUDED.size, source = EXCLUDED.source",
+            "INSERT INTO public.scarlett_api_blob_captures
+                 (org, project_id, run_id, stage_id, retry, relative_path, hash, size, source)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT (run_id, stage_id, retry, relative_path) DO UPDATE
+             SET hash = EXCLUDED.hash, size = EXCLUDED.size, source = EXCLUDED.source,
+                 org = EXCLUDED.org, project_id = EXCLUDED.project_id",
         )
-        .bind(entry.run_id)
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
         .bind(&entry.stage_id)
         .bind(i64::from(entry.retry))
         .bind(&entry.relative_path)
@@ -210,11 +269,15 @@ impl BlobStore {
         Ok(())
     }
 
-    pub async fn list_captures(&self, run_id: Uuid) -> Result<Vec<CaptureEntry>, BlobError> {
+    pub async fn list_captures(&self, run: RunScope<'_>) -> Result<Vec<CaptureEntry>, BlobError> {
         let rows = sqlx::query_as::<_, CaptureRow>(
-            "SELECT run_id, stage_id, retry, relative_path, hash, size, source FROM public.scarlett_api_blob_captures WHERE run_id = $1",
+            "SELECT run_id, stage_id, retry, relative_path, hash, size, source
+             FROM public.scarlett_api_blob_captures
+             WHERE org = $1 AND project_id = $2 AND run_id = $3",
         )
-        .bind(run_id)
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(CaptureEntry::try_from).collect()
@@ -222,16 +285,23 @@ impl BlobStore {
 
     pub async fn put_historical(
         &self,
-        run_id: Uuid,
+        run: RunScope<'_>,
         key: &ArtifactKey,
         bytes: &[u8],
     ) -> Result<(), BlobError> {
         let size = stored_usize(bytes.len())?;
-        let mut transaction = self.begin_write(run_id).await?;
+        let mut transaction = self.begin_write(run).await?;
         sqlx::query(
-            "INSERT INTO public.scarlett_api_artifact_objects (run_id, stage_id, retry, relative_path, content, size) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (run_id, stage_id, retry, relative_path) DO UPDATE SET content = EXCLUDED.content, size = EXCLUDED.size",
+            "INSERT INTO public.scarlett_api_artifact_objects
+                 (org, project_id, run_id, stage_id, retry, relative_path, content, size)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             ON CONFLICT (run_id, stage_id, retry, relative_path) DO UPDATE
+             SET content = EXCLUDED.content, size = EXCLUDED.size,
+                 org = EXCLUDED.org, project_id = EXCLUDED.project_id",
         )
-        .bind(run_id)
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
         .bind(&key.stage_id)
         .bind(i64::from(key.retry))
         .bind(&key.relative_path)
@@ -245,13 +315,17 @@ impl BlobStore {
 
     pub async fn read_historical(
         &self,
-        run_id: Uuid,
+        run: RunScope<'_>,
         key: &ArtifactKey,
     ) -> Result<Option<Vec<u8>>, BlobError> {
         sqlx::query_scalar(
-            "SELECT content FROM public.scarlett_api_artifact_objects WHERE run_id = $1 AND stage_id = $2 AND retry = $3 AND relative_path = $4",
+            "SELECT content FROM public.scarlett_api_artifact_objects
+             WHERE org = $1 AND project_id = $2 AND run_id = $3
+               AND stage_id = $4 AND retry = $5 AND relative_path = $6",
         )
-        .bind(run_id)
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
         .bind(&key.stage_id)
         .bind(i64::from(key.retry))
         .bind(&key.relative_path)
@@ -260,26 +334,48 @@ impl BlobStore {
         .map_err(Into::into)
     }
 
-    pub async fn list_historical(&self, run_id: Uuid) -> Result<Vec<HistoricalEntry>, BlobError> {
+    pub async fn list_historical(
+        &self,
+        run: RunScope<'_>,
+    ) -> Result<Vec<HistoricalEntry>, BlobError> {
         let rows = sqlx::query_as::<_, HistoricalRow>(
-            "SELECT stage_id, retry, relative_path, size FROM public.scarlett_api_artifact_objects WHERE run_id = $1",
+            "SELECT stage_id, retry, relative_path, size
+             FROM public.scarlett_api_artifact_objects
+             WHERE org = $1 AND project_id = $2 AND run_id = $3",
         )
-        .bind(run_id)
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(HistoricalRow::into_entry).collect()
     }
 
-    async fn begin_write(&self, run_id: Uuid) -> Result<Transaction<'_, Postgres>, BlobError> {
+    async fn begin_write(&self, run: RunScope<'_>) -> Result<Transaction<'_, Postgres>, BlobError> {
         let mut transaction = self.pool.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 130))")
-            .bind(run_id.to_string())
+            .bind(run.run_id.to_string())
             .execute(&mut *transaction)
             .await?;
-        let deleted: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_artifact_deleted_runs WHERE run_id = $1)",
+        let present: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_runs
+             WHERE org = $1 AND project_id = $2 AND run_id = $3)",
         )
-        .bind(run_id)
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if !present {
+            return Err(BlobError::RunNotFound);
+        }
+        let deleted: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_artifact_deleted_runs
+             WHERE org = $1 AND project_id = $2 AND run_id = $3)",
+        )
+        .bind(run.org)
+        .bind(run.project)
+        .bind(run.run_id)
         .fetch_one(&mut *transaction)
         .await?;
         if deleted {
@@ -291,21 +387,23 @@ impl BlobStore {
 
 pub async fn delete_for_run(
     transaction: &mut Transaction<'_, Postgres>,
-    run_id: Uuid,
+    run: RunScope<'_>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 130))")
-        .bind(run_id.to_string())
+        .bind(run.run_id.to_string())
         .execute(&mut **transaction)
         .await?;
     for statement in [
-        "INSERT INTO public.scarlett_api_artifact_deleted_runs (run_id) VALUES ($1) ON CONFLICT (run_id) DO NOTHING",
-        "DELETE FROM public.scarlett_api_blob_captures WHERE run_id = $1",
-        "DELETE FROM public.scarlett_api_artifact_captures WHERE run_id = $1",
-        "DELETE FROM public.scarlett_api_artifact_objects WHERE run_id = $1",
-        "DELETE FROM public.scarlett_api_blob_owners WHERE run_id = $1",
+        "INSERT INTO public.scarlett_api_artifact_deleted_runs (org, project_id, run_id) VALUES ($1, $2, $3) ON CONFLICT (run_id) DO NOTHING",
+        "DELETE FROM public.scarlett_api_blob_captures WHERE org = $1 AND project_id = $2 AND run_id = $3",
+        "DELETE FROM public.scarlett_api_artifact_captures WHERE org = $1 AND project_id = $2 AND run_id = $3",
+        "DELETE FROM public.scarlett_api_artifact_objects WHERE org = $1 AND project_id = $2 AND run_id = $3",
+        "DELETE FROM public.scarlett_api_blob_owners WHERE org = $1 AND project_id = $2 AND run_id = $3",
     ] {
         sqlx::query(statement)
-            .bind(run_id)
+            .bind(run.org)
+            .bind(run.project)
+            .bind(run.run_id)
             .execute(&mut **transaction)
             .await?;
     }
@@ -314,13 +412,16 @@ pub async fn delete_for_run(
 
 async fn own(
     transaction: &mut Transaction<'_, Postgres>,
-    run_id: Uuid,
+    run: RunScope<'_>,
     hash: &BlobHash,
 ) -> Result<(), BlobError> {
     sqlx::query(
-        "INSERT INTO public.scarlett_api_blob_owners (run_id, hash) VALUES ($1, $2) ON CONFLICT (run_id, hash) DO NOTHING",
+        "INSERT INTO public.scarlett_api_blob_owners (org, project_id, run_id, hash)
+         VALUES ($1, $2, $3, $4) ON CONFLICT (run_id, hash) DO NOTHING",
     )
-    .bind(run_id)
+    .bind(run.org)
+    .bind(run.project)
+    .bind(run.run_id)
     .bind(hash.as_str())
     .execute(&mut **transaction)
     .await?;
@@ -329,13 +430,16 @@ async fn own(
 
 async fn owns(
     transaction: &mut Transaction<'_, Postgres>,
-    run_id: Uuid,
+    run: RunScope<'_>,
     hash: &BlobHash,
 ) -> Result<bool, BlobError> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_blob_owners WHERE run_id = $1 AND hash = $2)",
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_blob_owners
+         WHERE org = $1 AND project_id = $2 AND run_id = $3 AND hash = $4)",
     )
-    .bind(run_id)
+    .bind(run.org)
+    .bind(run.project)
+    .bind(run.run_id)
     .bind(hash.as_str())
     .fetch_one(&mut **transaction)
     .await

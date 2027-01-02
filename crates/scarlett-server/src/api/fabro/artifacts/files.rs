@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
+use axum::Extension;
 use axum::response::{IntoResponse, Response};
 use futures_util::FutureExt as _;
 use jiff::Timestamp;
@@ -19,7 +20,7 @@ use super::diff::{
 };
 use super::git::GitWorkspace;
 use super::patch::{PatchEntry, parse_section, split_sections};
-use super::ports::{Access, ArtifactError, FinalDiff, ProjectId, RunId, StoredPatch};
+use super::ports::{Access, ArtifactError, BaseCommit, Caller, FinalDiff, FinalDiffResult, ProjectId, RunId, StoredPatch};
 use super::{ArtifactState, authenticated, invalid_query};
 
 const FILE_BYTES_CAP: u64 = 256 * 1024;
@@ -328,17 +329,18 @@ pub(super) async fn list_run_files(
     State(state): State<ArtifactState>,
     Path(id): Path<String>,
     params: Result<Query<ListRunFilesParams>, QueryRejection>,
-    headers: HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    project_scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
     let run_id = RunId::parse(&id)?;
-    let caller = authenticated(&state, &headers, run_id, Access::UserOnly).await?;
+    let caller = authenticated(principal, project_scope, run_id, Access::UserOnly)?;
     let Query(params) = params.map_err(invalid_query)?;
     let selection = params.selection()?;
-    state.runs.projection(caller, run_id).await?;
+    state.runs.projection(caller.clone(), run_id).await?;
     let project = caller.project;
     match selection {
         Selection::Range { from, to } => {
-            let workspace = state.workspaces.open(project, run_id).await?;
+            let workspace = state.workspaces.open(&caller, run_id).await?;
             let head = resolve(workspace.as_ref(), &to).await?;
             match committed(workspace.as_ref(), &from, &head.sha).await {
                 Ok(listing) => {
@@ -365,7 +367,7 @@ pub(super) async fn list_run_files(
             let shared = state
                 .files_in_flight
                 .share(key, async move {
-                    materialize(&owned, project, run_id, scope).await
+                    materialize(&owned, caller, run_id, scope).await
                 })
                 .await;
             match shared.as_ref() {
@@ -378,18 +380,20 @@ pub(super) async fn list_run_files(
 
 async fn materialize(
     state: &ArtifactState,
-    project: ProjectId,
+    caller: Caller,
     run_id: RunId,
     scope: QueryScope,
 ) -> Result<RunFileList, ArtifactError> {
-    let Some(base) = state.bases.base_commit(project, run_id).await? else {
-        return Ok(empty());
+    let base = match state.bases.base_commit(&caller, run_id).await? {
+        None => return Ok(empty()),
+        Some(BaseCommit::Unavailable) => return Err(ArtifactError::not_available("Run base commit is not available.")),
+        Some(BaseCommit::Captured(base)) => base,
     };
     if !is_object_id(&base) {
         return Err(ArtifactError::internal("Run base SHA is not valid."));
     }
     let result = async {
-        let workspace = state.workspaces.open(project, run_id).await?;
+        let workspace = state.workspaces.open(&caller, run_id).await?;
         from_workspace(workspace.as_ref(), &base, scope).await
     }
     .await;
@@ -405,10 +409,10 @@ async fn materialize(
         result => return result,
     };
     tracing::warn!(%run_id, status = error.status.as_u16(), "Run workspace was not readable");
-    match state.final_diffs.final_diff(project, run_id).await? {
-        Some(stored) => from_stored(state, run_id, stored).await,
-        None if error.status == StatusCode::CONFLICT => Ok(empty()),
-        None => Err(error),
+    match state.final_diffs.final_diff(&caller, run_id).await? {
+        None => Ok(empty()),
+        Some(FinalDiffResult::Unavailable) => Err(ArtifactError::not_available("Run final diff is not available.")),
+        Some(FinalDiffResult::Captured(stored)) => from_stored(state, &caller, run_id, stored).await,
     }
 }
 
@@ -444,6 +448,7 @@ async fn from_workspace(
 
 async fn from_stored(
     state: &ArtifactState,
+    caller: &Caller,
     run_id: RunId,
     stored: FinalDiff,
 ) -> Result<RunFileList, ArtifactError> {
@@ -452,7 +457,7 @@ async fn from_stored(
         StoredPatch::Blob(hash) => {
             let bytes = state
                 .store
-                .read_blob(run_id, &hash)
+                .read_blob(caller, run_id, &hash)
                 .await
                 .map_err(|_| {
                     tracing::error!(%run_id, "Final patch blob could not be read");

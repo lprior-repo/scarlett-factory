@@ -7,7 +7,7 @@ use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use http_body_util::{BodyExt as _, Limited};
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +23,7 @@ pub mod ports;
 use archive::{artifact_archive_body, latest_run_artifacts, read_artifact};
 use ports::{
     Access, Artifact, ArtifactError, ArtifactSource, ArtifactStorePort, BaseCommitPort, Caller,
-    FinalDiffPort, PrincipalPort, RunId, RunPort, RunProjection, StageId, WorkspacePort, authorize,
+    FinalDiffPort, Principal, ProjectId, RunId, RunPort, RunProjection, StageId, WorkspacePort, authorize,
     validate_relative_path,
 };
 
@@ -33,7 +33,6 @@ pub const BLOB_MAX_BODY_BYTES: usize = 4_718_592;
 #[derive(Clone)]
 pub struct ArtifactState {
     pub runs: Arc<dyn RunPort>,
-    pub principals: Arc<dyn PrincipalPort>,
     pub store: Arc<dyn ArtifactStorePort>,
     pub bases: Arc<dyn BaseCommitPort>,
     pub final_diffs: Arc<dyn FinalDiffPort>,
@@ -70,45 +69,56 @@ where
         .with_state(state)
 }
 
-async fn authenticated(
-    state: &ArtifactState,
-    headers: &HeaderMap,
+fn authenticated(
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
     run_id: RunId,
     access: Access,
 ) -> Result<Caller, ArtifactError> {
-    authorize(state.principals.caller(headers).await?, run_id, access)
+    let principal = principal.ok_or_else(|| ArtifactError::new(StatusCode::UNAUTHORIZED, "Authentication required."))?.0;
+    let scope = scope.ok_or_else(ArtifactError::run_not_found)?.0;
+    if principal.org_id() != scope.org_id() || !principal.allows_project(scope.project_id()) {
+        return Err(ArtifactError::run_not_found());
+    }
+    let kind = match principal.kind() {
+        crate::units::parity::PrincipalKind::Worker { run_id, .. } => Principal::Worker { run_id: RunId::from_uuid(*run_id) },
+        _ => Principal::User,
+    };
+    authorize(Some(Caller { org: Arc::from(scope.org_id()), project: ProjectId(scope.project_id()), principal: kind }), run_id, access)
 }
 
 async fn write_run_artifact_content(
     State(state): State<ArtifactState>,
     Path((id, digest)): Path<(String, String)>,
-    headers: HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
     body: Body,
 ) -> Result<Response, ArtifactError> {
-    write_capture(&state, id, digest, &headers, body).await
+    write_capture(&state, id, digest, principal, scope, body).await
 }
 
 async fn write_capture(
     state: &ArtifactState,
     id: String,
     digest: String,
-    headers: &HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
     body: Body,
 ) -> Result<Response, ArtifactError> {
     let run_id = RunId::parse(&id)?;
-    let caller = authenticated(state, headers, run_id, Access::WorkerOnly).await?;
+    let caller = authenticated(principal, scope, run_id, Access::WorkerOnly)?;
     if !valid_hash(&digest) {
         return Err(ArtifactError::bad_request("Invalid blob hash."));
     }
     let expected = digest.to_ascii_lowercase();
     let bytes = read_capture_body(body).await?;
-    let projection = state.runs.projection(caller, run_id).await?;
+    let projection = state.runs.projection(caller.clone(), run_id).await?;
     if projection.archived {
         return Err(archived_error(run_id));
     }
     let matches = state
         .store
-        .put_capture(run_id, &expected, &bytes)
+        .put_capture(&caller, run_id, &expected, &bytes)
         .await
         .map_err(|error| {
             if error.status == StatusCode::NOT_FOUND {
@@ -124,7 +134,7 @@ async fn write_capture(
     }
     let confirmed = state
         .runs
-        .confirm_after_capture(caller, run_id)
+        .confirm_after_capture(caller.clone(), run_id)
         .await
         .map_err(|error| {
             tracing::error!(%run_id, status = error.status.as_u16(), "Run lookup after artifact upload failed");
@@ -133,7 +143,7 @@ async fn write_capture(
     if confirmed.is_some() {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
-    if let Err(error) = state.store.delete_capture(run_id, &expected).await {
+    if let Err(error) = state.store.delete_capture(&caller, run_id, &expected).await {
         tracing::error!(%run_id, status = error.status.as_u16(), "Artifact cleanup after run deletion failed");
     }
     Err(ArtifactError::run_not_found())
@@ -169,26 +179,28 @@ fn valid_hash(value: &str) -> bool {
 async fn write_run_blob(
     State(state): State<ArtifactState>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
     body: Body,
 ) -> Result<Response, ArtifactError> {
-    write_blob(&state, id, &headers, body).await
+    write_blob(&state, id, principal, scope, body).await
 }
 
 async fn write_blob(
     state: &ArtifactState,
     id: String,
-    headers: &HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
     body: Body,
 ) -> Result<Response, ArtifactError> {
     let run_id = RunId::parse(&id)?;
-    let caller = authenticated(state, headers, run_id, Access::WorkerOrUser).await?;
-    let projection = state.runs.projection(caller, run_id).await?;
+    let caller = authenticated(principal, scope, run_id, Access::WorkerOrUser)?;
+    let projection = state.runs.projection(caller.clone(), run_id).await?;
     if projection.archived {
         return Err(archived_error(run_id));
     }
     let body = read_body(body, BLOB_MAX_BODY_BYTES).await?;
-    let hash = state.store.write_blob(run_id, &body).await?;
+    let hash = state.store.write_blob(&caller, run_id, &body).await?;
     Ok(Json(WriteBlobResponse { hash }).into_response())
 }
 
@@ -200,24 +212,26 @@ struct WriteBlobResponse {
 async fn read_run_blob(
     State(state): State<ArtifactState>,
     Path((id, hash)): Path<(String, String)>,
-    headers: HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
-    read_blob(&state, id, hash, &headers).await
+    read_blob(&state, id, hash, principal, scope).await
 }
 
 async fn read_blob(
     state: &ArtifactState,
     id: String,
     hash: String,
-    headers: &HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
     let run_id = RunId::parse(&id)?;
     if !valid_hash(&hash) {
         return Err(ArtifactError::bad_request("Invalid blob hash."));
     }
-    let caller = authenticated(state, headers, run_id, Access::WorkerOrUser).await?;
-    state.runs.projection(caller, run_id).await?;
-    match state.store.read_blob(run_id, &hash.to_ascii_lowercase()).await? {
+    let caller = authenticated(principal, scope, run_id, Access::WorkerOrUser)?;
+    state.runs.projection(caller.clone(), run_id).await?;
+    match state.store.read_blob(&caller, run_id, &hash.to_ascii_lowercase()).await? {
         Some(bytes) => Ok(octet_stream(bytes)),
         None => Err(ArtifactError::not_found("Blob not found.")),
     }
@@ -235,20 +249,22 @@ fn octet_stream(bytes: Vec<u8>) -> Response {
 async fn list_run_artifacts(
     State(state): State<ArtifactState>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
-    list_artifacts(&state, id, &headers).await
+    list_artifacts(&state, id, principal, scope).await
 }
 
 async fn list_artifacts(
     state: &ArtifactState,
     id: String,
-    headers: &HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
     let run_id = RunId::parse(&id)?;
-    let caller = authenticated(state, headers, run_id, Access::UserOnly).await?;
-    let projection = state.runs.projection(caller, run_id).await?;
-    let entries = merged_artifacts(state, run_id, &projection).await?;
+    let caller = authenticated(principal, scope, run_id, Access::UserOnly)?;
+    let projection = state.runs.projection(caller.clone(), run_id).await?;
+    let entries = merged_artifacts(state, &caller, run_id, &projection).await?;
     Ok(Json(RunArtifactListResponse {
         data: entries.iter().map(RunArtifactEntry::from).collect(),
     })
@@ -283,6 +299,7 @@ impl From<&Artifact> for RunArtifactEntry {
 
 async fn merged_artifacts(
     state: &ArtifactState,
+    caller: &Caller,
     run_id: RunId,
     projection: &RunProjection,
 ) -> Result<Vec<Artifact>, ArtifactError> {
@@ -302,7 +319,7 @@ async fn merged_artifacts(
                 source: ArtifactSource::Capture(capture.source, capture.hash.clone()),
             });
     }
-    for stored in state.store.list_historical(run_id).await? {
+    for stored in state.store.list_historical(caller, run_id).await? {
         merged
             .entry(artifact_key(
                 stored.stage_id.clone(),
@@ -327,27 +344,29 @@ fn artifact_key(stage_id: StageId, retry: u32, path: &str) -> (StageId, u32, Str
 async fn download_run_artifacts(
     State(state): State<ArtifactState>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
-    download_artifacts(&state, id, &headers).await
+    download_artifacts(&state, id, principal, scope).await
 }
 
 async fn download_artifacts(
     state: &ArtifactState,
     id: String,
-    headers: &HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
     let run_id = RunId::parse(&id)?;
-    let caller = authenticated(state, headers, run_id, Access::UserOnly).await?;
-    let projection = state.runs.projection(caller, run_id).await?;
-    let entries = merged_artifacts(state, run_id, &projection)
+    let caller = authenticated(principal, scope, run_id, Access::UserOnly)?;
+    let projection = state.runs.projection(caller.clone(), run_id).await?;
+    let entries = merged_artifacts(state, &caller, run_id, &projection)
         .await
         .map_err(|error| {
             tracing::error!(%run_id, status = error.status.as_u16(), "Artifact archive listing failed");
             ArtifactError::internal("Artifact archive could not be prepared.")
         })?;
     let artifacts = latest_run_artifacts(run_id, entries, &projection);
-    let body = artifact_archive_body(state.store.clone(), run_id, artifacts);
+    let body = artifact_archive_body(state.store.clone(), caller, run_id, artifacts);
     let mut response = body.into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -370,22 +389,24 @@ async fn download_artifacts(
 async fn list_stage_artifacts(
     State(state): State<ArtifactState>,
     Path((id, stage_id)): Path<(String, String)>,
-    headers: HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
-    stage_artifacts(&state, id, stage_id, &headers).await
+    stage_artifacts(&state, id, stage_id, principal, scope).await
 }
 
 async fn stage_artifacts(
     state: &ArtifactState,
     id: String,
     stage_id: String,
-    headers: &HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
     let run_id = RunId::parse(&id)?;
     let stage_id = StageId::parse(&stage_id)?;
-    let caller = authenticated(state, headers, run_id, Access::UserOnly).await?;
-    let projection = state.runs.projection(caller, run_id).await?;
-    let entries = merged_artifacts(state, run_id, &projection).await?;
+    let caller = authenticated(principal, scope, run_id, Access::UserOnly)?;
+    let projection = state.runs.projection(caller.clone(), run_id).await?;
+    let entries = merged_artifacts(state, &caller, run_id, &projection).await?;
     Ok(Json(StageArtifactListResponse {
         data: entries
             .iter()
@@ -422,10 +443,11 @@ async fn get_stage_artifact(
     State(state): State<ArtifactState>,
     Path((id, stage_id)): Path<(String, String)>,
     params: Result<Query<ArtifactFilenameParams>, QueryRejection>,
-    headers: HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
     let Query(params) = params.map_err(invalid_query)?;
-    stage_artifact(&state, id, stage_id, params, &headers).await
+    stage_artifact(&state, id, stage_id, params, principal, scope).await
 }
 
 pub(super) fn invalid_query(rejection: QueryRejection) -> ArtifactError {
@@ -437,7 +459,8 @@ async fn stage_artifact(
     id: String,
     stage_id: String,
     params: ArtifactFilenameParams,
-    headers: &HeaderMap,
+    principal: Option<Extension<crate::units::parity::ApiPrincipal>>,
+    scope: Option<Extension<crate::units::parity::ProjectScope>>,
 ) -> Result<Response, ArtifactError> {
     let run_id = RunId::parse(&id)?;
     let stage_id = StageId::parse(&stage_id)?;
@@ -448,8 +471,8 @@ async fn stage_artifact(
         .retry
         .ok_or_else(|| ArtifactError::bad_request("Missing retry query parameter."))?;
     let relative_path = validate_relative_path("filename", &filename)?;
-    let caller = authenticated(state, headers, run_id, Access::UserOnly).await?;
-    let projection = state.runs.projection(caller, run_id).await?;
+    let caller = authenticated(principal, scope, run_id, Access::UserOnly)?;
+    let projection = state.runs.projection(caller.clone(), run_id).await?;
     let capture = projection.captures.iter().find(|capture| {
         capture.stage_id == stage_id
             && capture.retry == retry
@@ -465,7 +488,7 @@ async fn stage_artifact(
         size: capture.map_or(0, |capture| capture.size),
         source,
     };
-    let bytes = read_artifact(&state.store, run_id, &artifact).await?;
+    let bytes = read_artifact(&state.store, &caller, run_id, &artifact).await?;
     bytes
         .map(octet_stream)
         .ok_or_else(|| ArtifactError::not_found("Artifact not found."))

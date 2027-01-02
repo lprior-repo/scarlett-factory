@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Json;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
 use serde::Serialize;
@@ -24,6 +24,10 @@ impl RunId {
 
     pub fn uuid(self) -> Uuid {
         Uuid::from_u128(self.0.0)
+    }
+
+    pub fn from_uuid(value: Uuid) -> Self {
+        Self(Ulid(value.as_u128()))
     }
 }
 
@@ -90,10 +94,17 @@ pub enum Principal {
     User,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Caller {
+    pub org: Arc<str>,
     pub project: ProjectId,
     pub principal: Principal,
+}
+
+impl Caller {
+    pub fn project_key(&self) -> String {
+        self.project.0.to_string()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -183,14 +194,14 @@ impl ArtifactError {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, detail)
     }
 
-    pub fn unavailable(detail: impl Into<String>) -> Self {
+    pub fn workspace_unavailable(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, detail)
     }
 
-    pub fn unconnected(detail: impl Into<String>) -> Self {
+    pub fn not_available(detail: impl Into<String>) -> Self {
         Self {
-            code: Some("not_implemented"),
-            ..Self::new(StatusCode::NOT_IMPLEMENTED, detail)
+            code: Some("not_available"),
+            ..Self::new(StatusCode::CONFLICT, detail)
         }
     }
 }
@@ -237,18 +248,19 @@ pub trait RunPort: Send + Sync + 'static {
     ) -> Result<Option<RunProjection>, ArtifactError>;
 }
 
-#[async_trait]
-pub trait PrincipalPort: Send + Sync + 'static {
-    async fn caller(&self, headers: &HeaderMap) -> Result<Option<Caller>, ArtifactError>;
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BaseCommit {
+    Captured(String),
+    Unavailable,
 }
 
 #[async_trait]
 pub trait BaseCommitPort: Send + Sync + 'static {
     async fn base_commit(
         &self,
-        project: ProjectId,
+        caller: &Caller,
         run_id: RunId,
-    ) -> Result<Option<String>, ArtifactError>;
+    ) -> Result<Option<BaseCommit>, ArtifactError>;
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -264,20 +276,26 @@ pub struct FinalDiff {
     pub concluded_at: Timestamp,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FinalDiffResult {
+    Captured(FinalDiff),
+    Unavailable,
+}
+
 #[async_trait]
 pub trait FinalDiffPort: Send + Sync + 'static {
     async fn final_diff(
         &self,
-        project: ProjectId,
+        caller: &Caller,
         run_id: RunId,
-    ) -> Result<Option<FinalDiff>, ArtifactError>;
+    ) -> Result<Option<FinalDiffResult>, ArtifactError>;
 }
 
 #[async_trait]
 pub trait WorkspacePort: Send + Sync + 'static {
     async fn open(
         &self,
-        project: ProjectId,
+        caller: &Caller,
         run_id: RunId,
     ) -> Result<Arc<dyn GitWorkspace>, ArtifactError>;
 }
@@ -307,24 +325,27 @@ pub fn authorize(
 
 #[async_trait]
 pub trait ArtifactStorePort: Send + Sync + 'static {
-    async fn write_blob(&self, run_id: RunId, bytes: &[u8]) -> Result<String, ArtifactError>;
-    async fn read_blob(&self, run_id: RunId, hash: &str)
+    async fn write_blob(&self, caller: &Caller, run_id: RunId, bytes: &[u8]) -> Result<String, ArtifactError>;
+    async fn read_blob(&self, caller: &Caller, run_id: RunId, hash: &str)
         -> Result<Option<Vec<u8>>, ArtifactError>;
     async fn put_capture(
         &self,
+        caller: &Caller,
         run_id: RunId,
         expected: &str,
         bytes: &[u8],
     ) -> Result<bool, ArtifactError>;
     async fn read_capture(
         &self,
+        caller: &Caller,
         run_id: RunId,
         hash: &str,
     ) -> Result<Option<Vec<u8>>, ArtifactError>;
-    async fn delete_capture(&self, run_id: RunId, hash: &str) -> Result<(), ArtifactError>;
-    async fn list_historical(&self, run_id: RunId) -> Result<Vec<StoredArtifact>, ArtifactError>;
+    async fn delete_capture(&self, caller: &Caller, run_id: RunId, hash: &str) -> Result<(), ArtifactError>;
+    async fn list_historical(&self, caller: &Caller, run_id: RunId) -> Result<Vec<StoredArtifact>, ArtifactError>;
     async fn read_historical(
         &self,
+        caller: &Caller,
         run_id: RunId,
         stage_id: &StageId,
         retry: u32,
