@@ -174,11 +174,16 @@ async fn voice_and_browser_reads_report_unconfigured_capabilities() -> anyhow::R
     );
 
     let deprecated = stack.get(&caller, "/api/agents/code-agent/speakers").await?;
+    expect(&deprecated, 501, "deprecated speakers route")?;
     anyhow::ensure!(
-        deprecated.status == speakers.status && deprecated.json == speakers.json,
-        "deprecated speakers differs from voice speakers: {} vs {}",
-        deprecated.text,
-        speakers.text
+        deprecated.json
+            == json!({
+                "error":"Not implemented",
+                "operation":"GET_SPEAKERS_DEPRECATED_ROUTE",
+                "slice":"MA22"
+            }),
+        "unexpected deprecated speakers body: {}",
+        deprecated.text
     );
 
     let listener = stack
@@ -221,7 +226,7 @@ async fn agent_objective_round_trip_uses_the_persisted_thread() -> anyhow::Resul
         .post(
             &local,
             "/api/agent-controller/code/sessions",
-            &json!({"sessionId":"agent-objective-session","resourceId":"agent-objective-resource","threadId":"agent-objective-thread"}),
+            &json!({"sessionId":"agent-objective-session","resourceId":"local","threadId":"agent-objective-thread"}),
         )
         .await?;
     expect(&created, 200, "create objective session")?;

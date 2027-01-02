@@ -808,7 +808,7 @@ async fn mcp_rest_reads_require_project_scope_and_return_catalogue_data() -> any
 
     let executed = stack
         .send(
-            &local,
+            &scoped,
             "POST",
             "/api/mcp/scarlett/tools/list_agents/execute",
             Some(json!({"data":{}}).to_string().into_bytes()),

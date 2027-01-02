@@ -11,11 +11,16 @@ async fn public_entry_points_serve_html_and_health() -> anyhow::Result<()> {
     let local = Caller::local();
 
     let root = stack.get(&local, "/").await?;
-    expect(&root, 200, "welcome page")?;
+    expect(&root, 200, "JSON discovery root")?;
     anyhow::ensure!(
-        root.text.contains("<html") || root.text.contains("<!doctype"),
-        "welcome page is not HTML: {}",
-        &root.text[..root.text.len().min(200)]
+        root.json
+            == json!({"urls":{
+                "openapi_url":"/api/v1/openapi.json",
+                "current_user_url":"/api/v1/user",
+                "health_url":"/health"
+            }}),
+        "unexpected discovery root: {}",
+        root.text
     );
 
     let api_root = stack.get(&local, "/api").await?;

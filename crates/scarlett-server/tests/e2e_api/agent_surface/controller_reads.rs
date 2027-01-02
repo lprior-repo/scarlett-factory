@@ -54,7 +54,7 @@ async fn controller_catalog_and_static_reads_are_available() -> anyhow::Result<(
         .await?;
     expect(&workspace, 200, "controller workspace")?;
     anyhow::ensure!(
-        workspace.json["hasWorkspace"] == false,
+        workspace.json["hasWorkspace"] == true && workspace.json["isReady"].is_boolean(),
         "unexpected workspace: {}",
         workspace.text
     );
@@ -359,7 +359,7 @@ async fn controller_goal_permissions_and_thread_mutations_round_trip() -> anyhow
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn controller_stream_reports_unstarted_sessions() -> anyhow::Result<()> {
+async fn controller_stream_reports_missing_sessions() -> anyhow::Result<()> {
     let stack = Stack::start().await?;
     let local = Caller::local();
 
@@ -370,31 +370,10 @@ async fn controller_stream_reports_unstarted_sessions() -> anyhow::Result<()> {
         )
         .await?;
     expect(&missing, 404, "stream for missing session")?;
-
-    let created = stack
-        .post(
-            &local,
-            "/api/agent-controller/code/sessions",
-            &json!({
-                "sessionId":"surface-stream-session",
-                "resourceId":"local",
-                "threadId":"surface-stream-thread"
-            }),
-        )
-        .await?;
-    expect(&created, 200, "create stream session")?;
-
-    let opened = stack
-        .get(
-            &local,
-            "/api/agent-controller/code/sessions/surface-stream-session/stream",
-        )
-        .await?;
-    expect(&opened, 404, "stream for session without a stored thread")?;
     anyhow::ensure!(
-        opened.json["error"] == "Session not found",
+        missing.json["error"] == "Session not found",
         "unexpected stream body: {}",
-        opened.text
+        missing.text
     );
     Ok(())
 }

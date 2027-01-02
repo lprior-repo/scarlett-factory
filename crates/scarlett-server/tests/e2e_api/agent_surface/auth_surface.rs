@@ -110,7 +110,12 @@ async fn auth_callbacks_and_dev_token_login_enforce_local_and_configuration() ->
     expect(&github_connect_anonymous, 401, "anonymous github connect")?;
 
     let gitlab_connect = stack.get(&local, "/auth/gitlab/connect").await?;
-    expect(&gitlab_connect, 302, "unconfigured gitlab connect")?;
+    expect(&gitlab_connect, 503, "unconfigured gitlab connect")?;
+    anyhow::ensure!(
+        gitlab_connect.json == json!({"error":"gitlab_oauth_not_configured"}),
+        "unexpected gitlab connect body: {}",
+        gitlab_connect.text
+    );
     let gitlab_connect_anonymous = stack
         .get(&Caller::Anonymous, "/auth/gitlab/connect")
         .await?;
@@ -129,15 +134,11 @@ async fn auth_callbacks_and_dev_token_login_enforce_local_and_configuration() ->
     );
 
     let gitlab_callback = stack.get(&local, "/auth/gitlab/callback").await?;
-    expect(&gitlab_callback, 302, "unconfigured gitlab callback")?;
-    let gitlab_location = gitlab_callback
-        .headers
-        .get("location")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
+    expect(&gitlab_callback, 400, "gitlab callback without parameters")?;
     anyhow::ensure!(
-        gitlab_location.contains("error="),
-        "gitlab callback did not report an error: {gitlab_location}"
+        gitlab_callback.json == json!({"error":"invalid_gitlab_oauth_callback"}),
+        "unexpected gitlab callback body: {}",
+        gitlab_callback.text
     );
 
     let dev = stack
@@ -183,7 +184,13 @@ async fn local_auth_identity_and_channel_provider_gates_are_visible() -> anyhow:
     let platforms = stack.get(&local, "/api/channels/platforms").await?;
     expect(&platforms, 501, "channel platforms without provider registry")?;
     anyhow::ensure!(
-        platforms.json["error"].as_str().is_some_and(|error| error.contains("channel")),
+        platforms.json
+            == json!({
+                "error":"Not implemented",
+                "operation":"LIST_CHANNEL_PLATFORMS_ROUTE",
+                "slice":"MA21",
+                "dependency":"channel provider registry"
+            }),
         "unexpected channel platform error: {}",
         platforms.text
     );
