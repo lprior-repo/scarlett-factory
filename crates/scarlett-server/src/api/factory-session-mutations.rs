@@ -306,7 +306,7 @@ fn owner_session_response(headers: &axum::http::HeaderMap, value: &Value) -> Res
 }
 
 fn internal_error(headers: &axum::http::HeaderMap, context: &str, error: &sqlx::Error) -> Response {
-    eprintln!("{context}: {error}");
+    tracing::error!("{context}: {error}");
     error_response(
         headers,
         "Internal server error",
@@ -581,7 +581,7 @@ pub(super) async fn owner(
                     )
                     .await
                     {
-                        eprintln!("Native session ownership audit record failed: {error}");
+                        tracing::error!("Native session ownership audit record failed: {error}");
                     }
                     match find_session(&storage.pool, integrations, &session_id).await {
                         Ok(Some(updated)) => native_json(

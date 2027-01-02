@@ -602,6 +602,8 @@ pub(super) async fn handle(
             info["observabilityStorageType"] = json!("pg");
             let flags = &mut info["capabilities"];
             flags["logs"] = json!(true);
+            flags["metrics"] = json!(true);
+            flags["scores"] = json!({"list": true, "aggregate": true, "breakdown": true, "timeseries": true, "percentiles": true});
             flags["feedback"] = json!(true);
             flags["feedbackReplacement"] = json!(true);
             flags["threadQuery"] = json!(true);

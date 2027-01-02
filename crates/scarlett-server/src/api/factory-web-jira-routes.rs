@@ -156,7 +156,7 @@ async fn status(Extension(_storage): Extension<ProjectReads>, request: Request) 
             request.headers(),
         ),
         Err(message) => {
-            eprintln!("Native Jira status read failed: {message}");
+            tracing::error!("Native Jira status read failed: {message}");
             native_json(
                 StatusCode::BAD_GATEWAY,
                 json!({

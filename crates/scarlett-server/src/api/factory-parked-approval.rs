@@ -74,7 +74,7 @@ pub(super) async fn handle(
         Ok(Some(session)) => session,
         Ok(None) => return reply(StatusCode::NOT_FOUND, "Session not found"),
         Err(error) => {
-            eprintln!("Native parked approval session lookup failed: {error}");
+            tracing::error!("Native parked approval session lookup failed: {error}");
             return reply(StatusCode::INTERNAL_SERVER_ERROR, "internal_error");
         }
     };

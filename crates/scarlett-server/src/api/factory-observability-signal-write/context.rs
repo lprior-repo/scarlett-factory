@@ -48,9 +48,9 @@ pub(super) async fn resolve(
             _ => return Err("invalid signal context result".to_owned()),
         }
     }
-    let Some(_root) = root else {
+    if root.is_none() {
         return Ok(Err(trace_not_found()));
-    };
+    }
     let Some(target) = target else {
         return Ok(Err(span_not_found()));
     };
@@ -68,29 +68,16 @@ pub(super) async fn resolve(
         .as_object_mut()
         .ok_or_else(|| "invalid signal payload".to_owned())?;
     for key in CONTEXT_FIELDS {
-        payload.insert((*key).to_owned(), Value::Null);
-    }
-    for key in CONTEXT_FIELDS {
-        if let Some(value) = target.get(*key) {
-            let mapped = if *key == "executionSource" {
-                target.get("source").unwrap_or(value)
-            } else {
-                value
-            };
-            payload.insert((*key).to_owned(), mapped.clone());
-        }
-    }
-    for key in [
-        "tags",
-        "rootEntityType",
-        "rootEntityId",
-        "rootEntityName",
-        "rootEntityVersionId",
-    ] {
-        payload.insert(
-            (*key).to_owned(),
-            selected_root.get(key).cloned().unwrap_or(Value::Null),
-        );
+        let value = match *key {
+            "executionSource" => target.get("source").or_else(|| target.get(*key)),
+            "tags"
+            | "rootEntityType"
+            | "rootEntityId"
+            | "rootEntityName"
+            | "rootEntityVersionId" => selected_root.get(*key),
+            _ => target.get(*key),
+        };
+        payload.insert((*key).to_owned(), value.cloned().unwrap_or(Value::Null));
     }
     for (destination, parent_field, target_field) in [
         ("parentEntityType", "entityType", "parentEntityType"),

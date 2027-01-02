@@ -344,6 +344,9 @@ mod observability_score_timeseries_tests;
 mod observability_signal_delete;
 #[path = "factory-observability-signal-delta.rs"]
 mod observability_signal_delta;
+#[cfg(test)]
+#[path = "factory-observability-ma10-tests.rs"]
+mod observability_ma10_tests;
 #[path = "factory-observability-signal-write.rs"]
 mod observability_signal_write;
 #[path = "factory-observability-span-aggregate.rs"]

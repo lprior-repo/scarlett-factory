@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::{fmt, sync::Arc};
 
-pub const LOCAL_MODEL: &str = "qwen4-35b-a3b";
+pub const LOCAL_MODEL: &str = "muse-glimmer-1.5-30b";
+
+pub const BASELINE_MODEL: &str = "qwen4-35b-a3b";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Invalid {
@@ -219,7 +221,6 @@ impl TryFrom<f64> for Score {
         if !v.is_finite() || !(0.0..=100.0).contains(&v) {
             return Err(Invalid::Score);
         }
-        // Nonnegative finite floats sort by their bits. Normalize negative zero.
         Ok(Self(v.abs().to_bits()))
     }
 }

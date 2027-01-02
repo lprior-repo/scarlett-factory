@@ -518,14 +518,15 @@ pub(super) fn SessionModelPicker(mut data: SessionData) -> Element {
                             spawn(async move {
                                 match api::put::<SavedSelection>("/web/config/session-model", &body).await {
                                     Ok(response) => {
-                                        draft.set(None);
                                         if ack_confirmed(&response, submitted) {
+                                            draft.set(None);
                                             success.set(Some("Session model saved.".to_owned()));
+                                        } else {
+                                            failure.set(Some("The session model was not confirmed by the server.".to_owned()));
                                         }
                                         data.restart();
                                     }
                                     Err(error) => {
-                                        draft.set(None);
                                         failure.set(Some(error.to_string()));
                                         data.restart();
                                     }

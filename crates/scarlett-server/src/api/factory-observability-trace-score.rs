@@ -4,7 +4,10 @@ use sqlx::PgPool;
 
 use super::{
     factory_request_auth::RequestAuth,
-    factory_stored_judge_runtime::{self, StoredJudgeConfig, TraceScoreTarget, TraceScorerError},
+    factory_stored_judge_runtime::{
+        self, StoredJudgeConfig, TraceScoreTarget, TraceScorerError,
+    },
+    parity::mastra::stored_scope::StoredScope,
 };
 
 pub(super) const BODY_LIMIT: usize = 262_144;
@@ -105,9 +108,15 @@ pub(super) async fn handle(
     });
     let pool = pool.clone();
     let auth = auth.clone();
-    tokio::spawn(async move {
-        factory_stored_judge_runtime::execute_trace_scoring(pool, scorer, auth, targets, permit)
-            .await;
+    crate::units::background_tasks::spawn(async move {
+        factory_stored_judge_runtime::execute_trace_scoring(
+            pool, scorer, auth, project_id, targets, permit, owner_id,
+        )
+        .await;
     });
     Ok((StatusCode::OK, response))
+}
+
+pub(crate) async fn recover_interrupted(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    trace_score_jobs::recover_expired(pool).await
 }

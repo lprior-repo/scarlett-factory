@@ -1,12 +1,24 @@
+pub use scarlett_core::domain::js_text::is_whitespace as is_js_space;
+
 pub fn trim(text: &str) -> &str {
-    text.trim_matches(|ch: char| ch != '\u{85}' && (ch.is_whitespace() || ch == '\u{feff}'))
+    text.trim_matches(is_js_space)
+}
+
+pub fn js_trim(text: &str) -> &str {
+    trim(text)
+}
+
+pub fn js_trim_start(text: &str) -> &str {
+    text.trim_start_matches(is_js_space)
+}
+
+pub fn js_trim_end(text: &str) -> &str {
+    text.trim_end_matches(is_js_space)
 }
 
 pub fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
-
-pub use scarlett_core::domain::js_text::is_whitespace as is_js_space;
 
 pub fn to_number(text: &str) -> f64 {
     let text = trim(text);
@@ -57,13 +69,19 @@ fn is_decimal_literal(text: &str) -> bool {
         index += 1;
     }
     let mut mantissa_digits = 0;
-    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+    for _ in 0..bytes.len() {
+        if !bytes.get(index).is_some_and(u8::is_ascii_digit) {
+            break;
+        }
         index += 1;
         mantissa_digits += 1;
     }
     if bytes.get(index) == Some(&b'.') {
         index += 1;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+        for _ in index..bytes.len() {
+            if !bytes.get(index).is_some_and(u8::is_ascii_digit) {
+                break;
+            }
             index += 1;
             mantissa_digits += 1;
         }
@@ -77,7 +95,10 @@ fn is_decimal_literal(text: &str) -> bool {
             index += 1;
         }
         let exponent_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+        for _ in index..bytes.len() {
+            if !bytes.get(index).is_some_and(u8::is_ascii_digit) {
+                break;
+            }
             index += 1;
         }
         if index == exponent_start {

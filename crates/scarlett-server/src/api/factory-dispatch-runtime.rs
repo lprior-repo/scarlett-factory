@@ -144,7 +144,7 @@ impl Runtime {
             let telemetry_enabled = super::observability_store::enabled();
             let telemetry_pool = storage.pool.clone();
             let owner = format!("factory:{}", uuid::Uuid::new_v4());
-            eprintln!("Factory dispatcher online: {owner}");
+            tracing::error!("Factory dispatcher online: {owner}");
             let dispatcher = Dispatcher::with_ledger(
                 owner.clone(),
                 storage.pool.clone(),

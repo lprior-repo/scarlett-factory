@@ -2,20 +2,14 @@ use super::{Hasher, RequestId, SessionId};
 use hashlink::LinkedHashMap;
 use indexmap::IndexMap;
 
-/// Where a waiter could run: bit 0 is the cloud, then one bit per card. It
-/// stays fixed while the request waits, so a wake skips whole lanes at once.
 pub(super) type Class = u8;
-/// Only the cloud: what a permit can start.
 pub(super) const CLOUD: Class = 1;
 const LANES: usize = 8;
 const END: usize = usize::MAX;
 
-/// What `expire` learns about a waiter. A lane is in wait order, so a
-/// `Young` one ends its lane.
 pub(super) enum Age {
     Expired,
     Young,
-    /// Keeps its place but waits on no clock, such as a granted request.
     Held,
 }
 
@@ -23,18 +17,19 @@ pub(super) enum Age {
 struct List {
     first: usize,
     last: usize,
+    swept: u64,
+    resume: usize,
 }
 
 impl List {
     const EMPTY: Self = Self {
         first: END,
         last: END,
+        swept: 0,
+        resume: END,
     };
 }
 
-// A worker is a cache identity, not an extra turn. Unattributed clients
-// share one bucket. Only a successful grant moves a root to the back.
-// Inside a root, `seq` restores arrival order across the lanes.
 #[derive(Debug)]
 struct Bucket([List; LANES]);
 
@@ -60,9 +55,9 @@ pub(super) struct Queue {
     index: IndexMap<RequestId, usize, Hasher>,
     free: Option<usize>,
     seq: u64,
+    epoch: u64,
 }
 
-// The lane whose cursor has waited longest.
 fn oldest(slots: &[Node], at: &[usize; LANES]) -> Option<usize> {
     (0..LANES)
         .filter(|&lane| at[lane] != END)
@@ -104,7 +99,6 @@ impl Queue {
         .map(|i| &self.slots[i].id)
     }
 
-    // Arrival order across the lanes under these cursors.
     fn merged(&self, mut at: [usize; LANES]) -> impl Iterator<Item = (usize, &RequestId)> {
         std::iter::from_fn(move || {
             let lane = oldest(&self.slots, &at)?;
@@ -120,7 +114,6 @@ impl Queue {
             .flat_map(|b| b.0.iter().flat_map(|l| self.lane(l.first)))
     }
 
-    /// Each lane apart, oldest first: only its oldest can hit a wait limit next.
     pub(super) fn lanes(&self) -> impl Iterator<Item = impl Iterator<Item = &RequestId>> {
         self.roots.values().flat_map(|b| {
             b.0.iter()
@@ -140,7 +133,6 @@ impl Queue {
             prev: END,
             next: END,
         };
-        // Entry::or_insert would move an existing root on every arrival.
         if let Some(bucket) = self.roots.get_mut(root) {
             let list = &mut bucket.0[lane];
             if list.last == END {
@@ -152,7 +144,12 @@ impl Queue {
             list.last = i;
         } else {
             let mut bucket = Bucket([List::EMPTY; LANES]);
-            bucket.0[lane] = List { first: i, last: i };
+            bucket.0[lane] = List {
+                first: i,
+                last: i,
+                swept: self.epoch.wrapping_sub(1),
+                resume: END,
+            };
             self.roots.insert(root.clone(), bucket);
         }
         if i == self.slots.len() {
@@ -177,8 +174,6 @@ impl Queue {
         }
     }
 
-    /// Visits waiters oldest first within each root, never past the first
-    /// `Young` one of a lane.
     pub(super) fn expire(&mut self, mut age: impl FnMut(RequestId) -> Age) {
         let Self {
             roots,
@@ -206,7 +201,6 @@ impl Queue {
         });
     }
 
-    /// FIFO among the waiters `free` could serve. Others are never visited.
     pub(super) fn select<T>(
         &self,
         free: Class,
@@ -239,5 +233,47 @@ impl Queue {
                 self.roots.remove(root);
             }
         }
+    }
+
+    pub(super) fn begin_sweep(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    pub(super) fn sweep_select<T>(
+        &mut self,
+        dead_roots: usize,
+        free: Class,
+        choose: impl Fn(RequestId) -> Option<T>,
+    ) -> (Option<(RequestId, usize, T)>, usize) {
+        let mut dead = dead_roots;
+        for bucket in self.roots.values_mut().skip(dead_roots) {
+            let mut at = std::array::from_fn(|lane| {
+                let cursor = &mut bucket.0[lane];
+                if lane as Class & free == 0 {
+                    return END;
+                }
+                if cursor.swept != self.epoch {
+                    cursor.swept = self.epoch;
+                    cursor.resume = cursor.first;
+                }
+                cursor.resume
+            });
+            while let Some(lane) = oldest(&self.slots, &at) {
+                let i = at[lane];
+                let id = self.slots[i].id;
+                let next = self.slots[i].next;
+                bucket.0[lane].resume = next;
+                at[lane] = next;
+                if let Some(value) = choose(id) {
+                    return (Some((id, i, value)), dead);
+                }
+            }
+            dead += 1;
+        }
+        (None, dead)
+    }
+
+    pub(super) fn sweep_grant(&mut self, root: &Option<SessionId>, i: usize) {
+        self.grant(root, i);
     }
 }

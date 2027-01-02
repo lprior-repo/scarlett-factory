@@ -25,7 +25,10 @@ pub fn seed_session_org<S: SessionState>(
     session: &mut S,
     org_id: Option<&str>,
 ) -> Result<(), S::Error> {
-    let resolved = org_id.map(trim).unwrap_or("");
+    let resolved = match org_id.map(trim) {
+        Some(value) => value,
+        None => "",
+    };
     let state = session.snapshot();
     let mut updates = Map::new();
     if resolved.is_empty() {

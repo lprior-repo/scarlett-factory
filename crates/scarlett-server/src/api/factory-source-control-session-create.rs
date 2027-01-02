@@ -166,13 +166,7 @@ pub(super) enum CreateError {
     #[error("Session {0} already holds this branch but does not belong to this factory.")]
     OwnershipMismatch(String),
     #[error(transparent)]
-    Database(sqlx::Error),
-}
-
-impl From<sqlx::Error> for CreateError {
-    fn from(error: sqlx::Error) -> Self {
-        Self::Database(error)
-    }
+    Database(#[from] sqlx::Error),
 }
 
 fn is_unique_violation(error: &sqlx::Error) -> bool {

@@ -15,18 +15,12 @@ const OP_PUT: u8 = 1;
 const OP_DELETE: u8 = 2;
 const OP_CLEAR: u8 = 3;
 
-fn usize_to_u32(len: usize) -> u32 {
-    match u32::try_from(len) {
-        Ok(v) => v,
-        Err(_) => panic!("length exceeds u32"),
-    }
+fn usize_to_u32(len: usize) -> Result<u32, DurableError> {
+    u32::try_from(len).map_err(|_| DurableError::LengthOverflow)
 }
 
-fn usize_to_u64(len: usize) -> u64 {
-    match u64::try_from(len) {
-        Ok(v) => v,
-        Err(_) => panic!("length exceeds u64"),
-    }
+fn usize_to_u64(len: usize) -> Result<u64, DurableError> {
+    u64::try_from(len).map_err(|_| DurableError::LengthOverflow)
 }
 
 fn le_u32_at(data: &[u8], pos: usize) -> Option<(u32, usize)> {
@@ -79,6 +73,8 @@ pub enum DurableError {
     BadRecord(String),
     #[error("unknown op kind {0}")]
     UnknownOp(u8),
+    #[error("length exceeds {0} range")]
+    LengthOverflow(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +85,7 @@ pub enum DurableOp {
 }
 
 impl DurableOp {
-    fn encode(&self) -> Vec<u8> {
+    fn encode(&self) -> Result<Vec<u8>, DurableError> {
         assert!(matches!(
             self,
             Self::Put { .. } | Self::Delete { .. } | Self::Clear
@@ -98,14 +94,14 @@ impl DurableOp {
         match self {
             Self::Put { key, value } => {
                 out.push(OP_PUT);
-                push_u32_le(&mut out, usize_to_u32(key.len()));
+                push_u32_le(&mut out, usize_to_u32(key.len())?);
                 out.extend_from_slice(key);
-                push_u32_le(&mut out, usize_to_u32(value.len()));
+                push_u32_le(&mut out, usize_to_u32(value.len())?);
                 out.extend_from_slice(value);
             }
             Self::Delete { key } => {
                 out.push(OP_DELETE);
-                push_u32_le(&mut out, usize_to_u32(key.len()));
+                push_u32_le(&mut out, usize_to_u32(key.len())?);
                 out.extend_from_slice(key);
             }
             Self::Clear => {
@@ -116,7 +112,7 @@ impl DurableOp {
         }
         assert!(!out.is_empty());
         assert!(out.len() >= 1);
-        out
+        Ok(out)
     }
 
     fn decode(data: &[u8]) -> Result<Self, DurableError> {
@@ -194,7 +190,7 @@ pub struct StateMachine {
 }
 
 impl StateMachine {
-    pub fn apply(&mut self, op: &DurableOp, lsn: u64) {
+    pub fn apply(&mut self, op: DurableOp, lsn: u64) {
         assert!(lsn >= 1);
         assert!(matches!(
             op,
@@ -202,10 +198,10 @@ impl StateMachine {
         ));
         match op {
             DurableOp::Put { key, value } => {
-                self.state.insert(key.clone(), value.clone());
+                self.state.insert(key, value);
             }
             DurableOp::Delete { key } => {
-                self.state.remove(key);
+                self.state.remove(&key);
             }
             DurableOp::Clear => {
                 self.state.clear();
@@ -224,17 +220,17 @@ impl StateMachine {
         self.last_lsn
     }
 
-    fn encode_state(&self) -> Vec<u8> {
+    fn encode_state(&self) -> Result<Vec<u8>, DurableError> {
         let mut out = Vec::new();
-        push_u32_le(&mut out, usize_to_u32(self.state.len()));
+        push_u32_le(&mut out, usize_to_u32(self.state.len())?);
         for (key, value) in &self.state {
-            push_u32_le(&mut out, usize_to_u32(key.len()));
+            push_u32_le(&mut out, usize_to_u32(key.len())?);
             out.extend_from_slice(key);
-            push_u32_le(&mut out, usize_to_u32(value.len()));
+            push_u32_le(&mut out, usize_to_u32(value.len())?);
             out.extend_from_slice(value);
         }
         assert!(out.len() >= 4);
-        out
+        Ok(out)
     }
 
     fn decode_state(bytes: &[u8]) -> Result<Self, DurableError> {
@@ -293,7 +289,7 @@ struct Snapshot {
 
 impl Snapshot {
     fn write(dir: &Path, machine: &StateMachine) -> Result<(), DurableError> {
-        let state_bytes = machine.encode_state();
+        let state_bytes = machine.encode_state()?;
         assert!(!state_bytes.is_empty() || machine.state().is_empty());
         assert!(state_bytes.len() >= 4);
         let mut hasher = Sha256::new();
@@ -309,7 +305,7 @@ impl Snapshot {
         file.write_all(SNAPSHOT_MAGIC)?;
         file.write_all(&SNAPSHOT_VERSION.to_le_bytes())?;
         file.write_all(&machine.last_lsn().to_le_bytes())?;
-        file.write_all(&usize_to_u64(state_bytes.len()).to_le_bytes())?;
+        file.write_all(&usize_to_u64(state_bytes.len())?.to_le_bytes())?;
         file.write_all(&digest)?;
         file.write_all(&state_bytes)?;
         file.sync_all()?;
@@ -439,7 +435,7 @@ impl DurableStore {
             assert!(record.lsn > snapshot_lsn);
             assert!(record.lsn >= 1);
             let op = DurableOp::decode(&record.data)?;
-            machine.apply(&op, record.lsn);
+            machine.apply(op, record.lsn);
             assert!(machine.last_lsn() == record.lsn);
             assert!(machine.last_lsn() >= 1);
             applied.push(record);
@@ -460,12 +456,12 @@ impl DurableStore {
         })
     }
 
-    pub fn append(&mut self, op: &DurableOp) -> Result<u64, DurableError> {
+    pub fn append(&mut self, op: DurableOp) -> Result<u64, DurableError> {
         assert!(matches!(
             op,
             DurableOp::Put { .. } | DurableOp::Delete { .. } | DurableOp::Clear
         ));
-        let record = self.writer.append(&op.encode())?;
+        let record = self.writer.append(&op.encode()?)?;
         assert!(record.lsn >= 1);
         self.machine.apply(op, record.lsn);
         assert!(self.machine.last_lsn() == record.lsn);

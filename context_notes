@@ -1,26 +1,9 @@
-# replay-id: improvement replay suite for first-review removal decision
+#### Notebook CostRecovery
 
-## Goal
-Reproducible replay evidence for historical first-review removal decision. Genuine evidence only. No policy changes, no builds, no commits. Worktree: /home/lewis/src/isoloated/scarlett-dec27-replay @ 3dcaa0f4fe.
-
-## Key code (existing, no edits needed)
-- crates/scarlett-core/src/daily.rs:168 ReviewReplay {cards, priced, cost_usd, returned}, MIN_CARDS=5, keep_review() = cards>=5 && returned>0
-- crates/scarlett-runtime/src/review_replay.sql: SQL over scarlett.event (publish → first complete review run_end, return detection via stage_enter pr-review→execute)
-- crates/scarlett-runtime/src/daily.rs:168 binds org_id=$1, project_id=$2, to=$3
-- crates/scarlett-runtime/tests/flow/daily.rs:255 test `only_the_first_completed_review_after_publish_counts` (5 cards, 4 priced, 1 returned, $1.00, keep_review true)
-- crates/scarlett-web/src/daily.rs:197-209 UI panel
-
-## Live evidence (psql on scarlett_native @ socket /home/lewis/.local/state/scarlett-pg/sock :54341, user lewis)
-- org_id='local', project 6dc173e6-de53-43ee-bc77-3a855842366f (AWS Inventory)
-- review_replay.sql result with $3='now()': 8 | 8 | 0.002425 | 1 → keep_review true
-- 8 first completed reviews per card confirmed by independent CTE breakdown; returned=t only for ee44820d (card sent pr-review→execute by agent:a509c3f9 at 21:29:51 Dec 23, review run_end factory-kickoff:76710dcd…:1 cost 0.000089)
-- Other 7 cards returned=f (review accepted, pr-review→execute never followed or not agent-initiated)
-- Latest events show live UI matches: 8 priced cards $0.0024, 1 return, keep decision
-
-## Pending parent IRC answer
-"Live Operations already shows 8 priced cards $0.0024, 1 return and keep decision. Reuse existing replay. If existing named tests already cover it, report evidence instead of adding redundant work."
-
-## Final report content (to deliver)
-- Existing replay evidence: UI, SQL, live DB, unit/integration test, predeclared n>=5 zero-missed-returns criterion
-- No new code needed: existing ReviewReplay already covers decision surface
-- Genuine evidence only, no synthetic data added
+- Assigned production fix in /home/lewis/src/isoloated/train/costcontrol: legacy expired pending uniqueness and deterministic duplicate handling; coordinate with CostAgentCalls; confirm sqlx fetch_optional semantics; preserve history and unique authorization under races; cover expiry after upgrade.
+- Changed cost_approvals.rs: shared retire_stale_approvals retires duplicate pending rows (newest created_at,id retained) and expired rows, bumps project revision; reuse request selects newest unexpired pending FOR UPDATE and refreshes that same row on changed context.
+- Changed cost_dispatch_approval.rs: uses same cleanup for all required budgets before planning; removed duplicate local helper.
+- Changed migration 0462: drops legacy factory_cost_approvals_start_pending_unique and factory_cost_approvals_pending_start_unique as well as factory_cost_approvals_blocked_start_unique, then creates blocked_start_unique over org/project/budget/pending_start for pending rows.
+- Changed migration_upgrade.rs and mod.rs: added real ignored PostgreSQL upgrade/race test using two request transactions and Barrier, starting from an expired legacy row; expects both requests to return same replacement approval, old row expired, then approve and race dispatches; expects one consumption/context/grant and two approvals total.
+- Earlier migration_upgrade.rs includes multi-budget, duplicate pending history, interrupted install, authorization/provider-call rollback and idempotency coverage.
+- No cargo builds/tests run per assignment; rustfmt parse checks and git diff --check passed. Main must run ignored PG tests and compile checks.

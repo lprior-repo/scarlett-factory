@@ -134,7 +134,7 @@ pub(super) fn ThreadActions(
                     "data-testid": "session-delete-confirm",
                     disabled: busy(),
                     onclick: move |_| run.call(Action::Delete),
-                    "Confirm delete"
+                    if busy() { "Deleting…" } else { "Confirm delete" }
                 }
                 button {
                     r#type: "button",

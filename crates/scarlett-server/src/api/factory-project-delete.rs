@@ -205,7 +205,7 @@ fn not_found(headers: &HeaderMap) -> Response {
 }
 
 fn internal(error: &sqlx::Error, headers: &HeaderMap) -> Response {
-    eprintln!("Native project deletion failed: {error}");
+    tracing::error!("Native project deletion failed: {error}");
     let message = error
         .as_database_error()
         .map_or("Internal server error", |error| error.message());

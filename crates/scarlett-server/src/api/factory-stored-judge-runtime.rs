@@ -170,6 +170,7 @@ struct TraceSpan {
 
 struct TraceScoreWrite<'a> {
     auth: &'a RequestAuth,
+    project_id: &'a str,
     span: &'a TraceSpan,
     definition: &'a Definition,
     judged: &'a JudgeOutput,
@@ -408,7 +409,8 @@ async fn score_one_trace(
     pool: &PgPool,
     scorer: &TraceScorer,
     auth: &RequestAuth,
-    target: TraceScoreTarget,
+    project_id: &str,
+    target: &TraceScoreTarget,
     deadline: Instant,
 ) -> Result<(), &'static str> {
     let database = Database { pool, deadline };
@@ -425,6 +427,7 @@ async fn score_one_trace(
                WHERE s."traceId" = $1
                  AND (s."organizationId" IS NULL OR s."organizationId" = $3)
                  AND (s."userId" IS NULL OR s."userId" = $4)
+                 AND s."projectId" = $5
                  AND (($2::text IS NOT NULL AND s."spanId" = $2)
                       OR ($2::text IS NULL AND s."parentSpanId" IS NULL))
                ORDER BY s."startedAt", s."spanId"
@@ -434,6 +437,7 @@ async fn score_one_trace(
             .bind(target.span_id.as_deref())
             .bind(&auth.org_id)
             .bind(&auth.user_id)
+            .bind(project_id)
             .fetch_optional(connection)
             .await
         })
@@ -466,6 +470,7 @@ async fn score_one_trace(
                 &run_id,
                 TraceScoreWrite {
                     auth,
+                    project_id,
                     span: &span,
                     definition: &scorer.definition,
                     judged: &judged,
@@ -528,7 +533,7 @@ async fn persist_trace_score(
     .bind(Json(&write.span.input))
     .bind(Json(&write.span.output))
     .bind(json!({"traceId":write.span.trace_id,"spanId":write.span.span_id}))
-    .bind(write.span.resource_id.as_deref())
+    .bind(write.project_id)
     .bind(evidence)
     .bind((!metadata.is_empty()).then_some(Value::Object(metadata)))
     .bind(now.naive_utc())
@@ -541,7 +546,8 @@ async fn persist_trace_score(
                jsonb_build_object('type','score','scoreId',$3,'scorerId',$4,'score',$5,'createdAt',$6::timestamptz))
            WHERE "traceId"=$1 AND "spanId"=$2
              AND ("organizationId" IS NULL OR "organizationId"=$7)
-             AND ("userId" IS NULL OR "userId"=$8)"#,
+             AND ("userId" IS NULL OR "userId"=$8)
+             AND "projectId"=$9"#,
     )
     .bind(&write.span.trace_id)
     .bind(&write.span.span_id)
@@ -551,6 +557,7 @@ async fn persist_trace_score(
     .bind(now)
     .bind(&write.auth.org_id)
     .bind(&write.auth.user_id)
+    .bind(write.project_id)
     .execute(connection)
     .await?;
     if attached.rows_affected() != 1 {

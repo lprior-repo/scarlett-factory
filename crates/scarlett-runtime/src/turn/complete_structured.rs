@@ -290,6 +290,14 @@ fn safe_provider_base(base: &str) -> Result<&str, StructuredError> {
 }
 
 fn gemini_schema(schema: &Value) -> Value {
+    const MAX_SCHEMA_DEPTH: usize = 128;
+    gemini_schema_at(schema, 0, MAX_SCHEMA_DEPTH)
+}
+
+fn gemini_schema_at(schema: &Value, depth: usize, max_depth: usize) -> Value {
+    if depth >= max_depth {
+        return json!({"type": "object"});
+    }
     const KEPT: &[&str] = &[
         "description",
         "required",
@@ -310,16 +318,22 @@ fn gemini_schema(schema: &Value) -> Value {
     if let Some(Value::Object(properties)) = map.get("properties") {
         let converted: Map<String, Value> = properties
             .iter()
-            .map(|(key, value)| (key.clone(), gemini_schema(value)))
+            .map(|(key, value)| (key.clone(), gemini_schema_at(value, depth + 1, max_depth)))
             .collect();
         out.insert("properties".to_owned(), Value::Object(converted));
     }
     if let Some(items) = map.get("items") {
-        out.insert("items".to_owned(), gemini_schema(items));
+        out.insert(
+            "items".to_owned(),
+            gemini_schema_at(items, depth + 1, max_depth),
+        );
     }
     for key in ["anyOf", "oneOf", "allOf"] {
         if let Some(Value::Array(list)) = map.get(key) {
-            let converted = list.iter().map(gemini_schema).collect();
+            let converted = list
+                .iter()
+                .map(|item| gemini_schema_at(item, depth + 1, max_depth))
+                .collect();
             out.insert(key.to_owned(), Value::Array(converted));
         }
     }
@@ -532,12 +546,25 @@ fn to_output_schema(schema: Value) -> rig_core::schemars::Schema {
 }
 
 fn adapt_schema(schema: &Value, dialect: Dialect) -> Value {
+    const MAX_SCHEMA_DEPTH: usize = 128;
+    adapt_schema_at(schema, dialect, 0, MAX_SCHEMA_DEPTH)
+}
+
+fn adapt_schema_at(schema: &Value, dialect: Dialect, depth: usize, max_depth: usize) -> Value {
+    if depth >= max_depth {
+        return json!({"type": "object"});
+    }
     match schema {
         Value::Object(map) => {
             let mut out: Map<String, Value> = map
                 .iter()
                 .filter(|(key, _)| !matches!(key.as_str(), "minItems" | "maxItems"))
-                .map(|(key, value)| (key.clone(), adapt_schema(value, dialect)))
+                .map(|(key, value)| {
+                    (
+                        key.clone(),
+                        adapt_schema_at(value, dialect, depth + 1, max_depth),
+                    )
+                })
                 .collect();
             if let Some(note) = array_length_note(map, dialect) {
                 let description = match map.get("description").and_then(Value::as_str) {
@@ -560,7 +587,7 @@ fn adapt_schema(schema: &Value, dialect: Dialect) -> Value {
         Value::Array(items) => Value::Array(
             items
                 .iter()
-                .map(|item| adapt_schema(item, dialect))
+                .map(|item| adapt_schema_at(item, dialect, depth + 1, max_depth))
                 .collect(),
         ),
         other => other.clone(),

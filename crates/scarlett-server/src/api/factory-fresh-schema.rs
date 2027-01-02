@@ -227,6 +227,8 @@ async fn initialize(
     )
     .execute(&mut *transaction)
     .await?;
+    scarlett_runtime::flow::store::schema::install_in(&mut transaction).await?;
+    api_additive::install(&mut transaction).await?;
     for (name, definition) in ADDITIVE_INDEXES {
         ensure_index(&mut transaction, name, definition).await?;
     }
@@ -270,10 +272,10 @@ async fn initialize(
     ledger::record(&mut transaction, &applied).await?;
     transaction.commit().await?;
     if renamed > 0 {
-        eprintln!("moved {renamed} mastra_* table(s) to their scarlett_* names");
+        tracing::error!("moved {renamed} mastra_* table(s) to their scarlett_* names");
     }
     if rewritten > 0 {
-        eprintln!("renamed old keys and values inside {rewritten} stored row(s)");
+        tracing::error!("renamed old keys and values inside {rewritten} stored row(s)");
     }
     Ok(outcome)
 }
@@ -543,6 +545,8 @@ mod shadow;
 mod sources;
 #[path = "factory-fresh-schema/stored_values.rs"]
 mod stored_values;
+#[path = "factory-fresh-schema/api_additive.rs"]
+mod api_additive;
 
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;

@@ -36,10 +36,13 @@ impl WorkspaceWriter<'_> {
                 .filter(|size| *size <= 16 * 1024 * 1024)
                 .ok_or(FsError::Limit)?;
         }
-        for path in &paths {
-            if paths
-                .iter()
-                .any(|other| other != path && other.starts_with(&format!("{path}/")))
+        let mut sorted: Vec<&String> = paths.iter().collect();
+        sorted.sort();
+        for window in sorted.windows(2) {
+            let (first, second) = (window[0], window[1]);
+            if second
+                .strip_prefix(first)
+                .is_some_and(|rest| rest.starts_with('/'))
             {
                 return Err(FsError::Unsafe);
             }

@@ -50,7 +50,7 @@ pub(super) async fn handle(
             Ok(Some(body)) => (StatusCode::OK, body),
             Ok(None) => (StatusCode::NOT_FOUND, json!({"error":"Project not found"})),
             Err(error) => {
-                eprintln!("Native skill catalog failed: {error}");
+                tracing::error!("Native skill catalog failed: {error}");
                 return native_json(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     json!({"error":"Internal Server Error"}),

@@ -169,7 +169,7 @@ fn obj() -> Value {
 }
 
 fn value(row: &sqlx::postgres::PgRow, column: &str) -> Value {
-    row.get::<Value, _>(column)
+    row.try_get::<Option<Value>, _>(column).unwrap_or_default().unwrap_or(Value::Null)
 }
 
 pub(super) fn strip(value: &mut Value, fields: &[&str]) {

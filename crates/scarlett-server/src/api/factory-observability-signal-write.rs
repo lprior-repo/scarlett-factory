@@ -491,13 +491,6 @@ async fn persist(
                 tx.rollback().await.map_err(db_error)?;
                 return Ok(not_found("Score"));
             }
-            if !same_millisecond(existing.timestamp, signal.timestamp) {
-                tx.rollback().await.map_err(db_error)?;
-                return Ok((
-                    StatusCode::CONFLICT,
-                    json!({"error":"Score already exists with a different timestamp"}),
-                ));
-            }
             replace_payload(&mut tx, &signal).await?;
             score_response(&signal)
         }

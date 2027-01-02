@@ -476,6 +476,8 @@ mod tests {
         let mut draft = Draft::edit(&saved("A", "0 * * * *", json!({"name":"first"})));
         draft.input = "null".into();
         draft.cron = "15 * * * *".into();
+        assert_eq!(draft.input, "null");
+        assert_eq!(draft.cron, "15 * * * *");
         draft = Draft::edit(&saved("B", "30 * * * *", json!({"name":"second"})));
         draft.remove("A");
         assert_eq!(draft.id.as_deref(), Some("B"));

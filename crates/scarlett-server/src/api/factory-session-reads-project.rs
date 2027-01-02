@@ -300,7 +300,7 @@ pub(super) async fn user_session_handle(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native user session lookup failed: {error}");
+            tracing::error!("Native user session lookup failed: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal Server Error"}),
@@ -336,7 +336,7 @@ pub(super) async fn handle(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native project sessions fallback: {error}");
+            tracing::error!("Native project sessions fallback: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal Server Error"}),

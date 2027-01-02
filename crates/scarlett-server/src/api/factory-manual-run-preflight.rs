@@ -102,7 +102,7 @@ pub(super) async fn handle(
             );
         }
         Err(failure) => {
-            eprintln!("Native run start project lookup failed: {failure}");
+            tracing::error!("Native run start project lookup failed: {failure}");
             return error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal server error",
@@ -136,7 +136,7 @@ pub(super) async fn handle(
     let verdict = match check_run(&storage.pool, &project, &start, storage.integrations).await {
         Ok(verdict) => verdict,
         Err(failure) => {
-            eprintln!("Native run start preflight lookup failed: {failure}");
+            tracing::error!("Native run start preflight lookup failed: {failure}");
             return error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal server error",
@@ -167,7 +167,7 @@ pub(super) async fn handle(
                 super::factory_intake_registry::registry_snapshot(&storage.pool, LOCAL, &project)
                     .await
             {
-                eprintln!("Native run start board seed failed: {failure}");
+                tracing::error!("Native run start board seed failed: {failure}");
                 return error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Internal server error",
@@ -176,7 +176,7 @@ pub(super) async fn handle(
             }
         }
         Err(failure) => {
-            eprintln!("Native run start board lookup failed: {failure}");
+            tracing::error!("Native run start board lookup failed: {failure}");
             return error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal server error",
@@ -224,7 +224,7 @@ pub(super) async fn handle(
             &parts.headers,
         ),
         Err(failure) => {
-            eprintln!("Native run start failed: {failure}");
+            tracing::error!("Native run start failed: {failure}");
             error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal server error",

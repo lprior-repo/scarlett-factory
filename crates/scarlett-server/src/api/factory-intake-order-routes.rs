@@ -62,7 +62,7 @@ pub(super) async fn handle(
     match get(&storage.pool, LOCAL, &project).await {
         Ok(reply) => order_response(reply, request.headers()),
         Err(error) => {
-            eprintln!("Native intake order read error: {error}");
+            tracing::error!("Native intake order read error: {error}");
             write_error("intake order read", error, request.headers())
         }
     }
@@ -100,7 +100,7 @@ pub(super) async fn reroute(
             write_error("reroute", error, request.headers())
         }
         Err(error) => {
-            eprintln!("Native intake reroute preview error: {error}");
+            tracing::error!("Native intake reroute preview error: {error}");
             write_error("reroute preview", error, request.headers())
         }
     }
@@ -170,7 +170,7 @@ async fn apply_reroute(
         metadata: json!({"moved":moved,"skipped":skipped,"moves":plan.groups}),
     };
     if let Err(error) = factory_audit_write::record(pool, event, headers).await {
-        eprintln!("Native intake reroute audit failed: {error}");
+        tracing::error!("Native intake reroute audit failed: {error}");
     }
     Ok(json!({"moved":moved,"skipped":skipped}))
 }
@@ -225,7 +225,7 @@ fn invalid_edit_response(message: String) -> Reply {
 }
 
 fn write_error(operation: &str, error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
-    eprintln!("Native intake {operation} error: {error}");
+    tracing::error!("Native intake {operation} error: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal Server Error"}),
@@ -291,7 +291,7 @@ async fn audit(pool: &PgPool, project: &str, action: &str, metadata: Value, head
         metadata,
     };
     if let Err(error) = factory_audit_write::record(pool, event, headers).await {
-        eprintln!("Native intake order audit failed: {error}");
+        tracing::error!("Native intake order audit failed: {error}");
     }
 }
 

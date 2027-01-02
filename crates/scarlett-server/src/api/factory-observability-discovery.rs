@@ -415,7 +415,7 @@ pub(super) async fn read(
         ),
         _ => return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"}))),
     };
-    let values: Vec<String> = match args.len() {
+    let mut values: Vec<String> = match args.len() {
         0 => sqlx::query_scalar(sql).fetch_all(client).await,
         1 => {
             sqlx::query_scalar(sql)
@@ -432,6 +432,17 @@ pub(super) async fn read(
         }
     }
     .map_err(|e| e.to_string())?;
+    let mut extra: Vec<String> = match path {
+        "/api/observability/discovery/entity-types" => sqlx::query_scalar("SELECT DISTINCT payload->>'entityType' FROM scarlett_observability_events WHERE COALESCE(payload->>'entityType','') <> '' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1").fetch_all(client).await,
+        "/api/observability/discovery/entity-names" => sqlx::query_scalar("SELECT DISTINCT payload->>'entityName' FROM scarlett_observability_events WHERE COALESCE(payload->>'entityName','') <> '' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' AND ($1='' OR payload->>'entityType'=$1) ORDER BY 1").bind(&args[0]).fetch_all(client).await,
+        "/api/observability/discovery/service-names" => sqlx::query_scalar("SELECT DISTINCT payload->>'serviceName' FROM scarlett_observability_events WHERE COALESCE(payload->>'serviceName','') <> '' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1").fetch_all(client).await,
+        "/api/observability/discovery/environments" => sqlx::query_scalar("SELECT DISTINCT payload->>'environment' FROM scarlett_observability_events WHERE COALESCE(payload->>'environment','') <> '' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1").fetch_all(client).await,
+        _ => sqlx::query_scalar("SELECT DISTINCT payload->>'tags' FROM scarlett_observability_events WHERE COALESCE(payload->>'tags','') <> '' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1").fetch_all(client).await,
+    }
+    .map_err(|e| e.to_string())?;
+    values.append(&mut extra);
+    values.sort();
+    values.dedup();
     let key = match path {
         "/api/observability/discovery/entity-names" => "names",
         "/api/observability/discovery/entity-types" => "entityTypes",

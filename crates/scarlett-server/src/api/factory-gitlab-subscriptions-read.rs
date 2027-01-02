@@ -81,7 +81,7 @@ pub(in crate::units) async fn handle(
             request.headers(),
         ),
         Err(projection_error) => {
-            eprintln!("GitLab subscription projection failed: {projection_error}");
+            tracing::error!("GitLab subscription projection failed: {projection_error}");
             respond(
                 StatusResponse {
                     status: StatusCode::INTERNAL_SERVER_ERROR,

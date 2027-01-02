@@ -175,7 +175,7 @@ impl CustomProviders {
             let outcome = match readiness::migrate_secrets(&owner, &pool, crypto).await {
                 Ok(()) => Readiness::Ready,
                 Err(error) => {
-                    eprintln!("Native Factory custom-provider readiness failed: {error}");
+                    tracing::error!("Native Factory custom-provider readiness failed: {error}");
                     Readiness::Failed
                 }
             };

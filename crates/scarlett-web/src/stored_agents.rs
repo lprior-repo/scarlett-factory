@@ -368,6 +368,9 @@ async fn read_preview(
                     .decode()
                     .map_err(|_| "Could not decode the final preview stream chunk.".to_owned())?,
             );
+            if pending.len() > MAX_EVENT_BYTES {
+                return Err("Stored-agent preview contained an oversized event.".into());
+            }
             if !pending.is_empty() {
                 accept_sse_frame(
                     &pending,

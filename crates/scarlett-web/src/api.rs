@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display};
 
 use gloo_net::http::{Method, Request, RequestBuilder, Response};
@@ -599,6 +599,8 @@ struct DecisionPage {
     next_cursor: Option<String>,
 }
 
+const MAX_DECISION_PAGES: usize = 20;
+
 pub(super) async fn latest_work_item_decision(
     project: &str,
     work_item_id: &str,
@@ -621,7 +623,13 @@ pub(super) async fn latest_work_item_decision(
             .find(matches_card));
     }
     let mut cursor: Option<String> = None;
+    let mut seen_cursors: BTreeSet<String> = BTreeSet::new();
+    let mut pages = 0usize;
     loop {
+        pages += 1;
+        if pages > MAX_DECISION_PAGES {
+            return Ok(None);
+        }
         let mut request = Request::get(&path).query([
             (
                 "statuses",
@@ -641,6 +649,9 @@ pub(super) async fn latest_work_item_decision(
         let Some(next) = page.next_cursor.filter(|value| !value.is_empty()) else {
             return Ok(None);
         };
+        if !seen_cursors.insert(next.clone()) {
+            return Ok(None);
+        }
         cursor = Some(next);
     }
 }

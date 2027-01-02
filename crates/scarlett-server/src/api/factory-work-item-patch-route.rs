@@ -109,7 +109,7 @@ pub(super) async fn handle(
             &parts.headers,
         ),
         Err(error) => {
-            eprintln!("Native work-item patch failed: {error}");
+            tracing::error!("Native work-item patch failed: {error}");
             reply(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
         }
     }

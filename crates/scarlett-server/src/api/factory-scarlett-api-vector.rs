@@ -27,6 +27,7 @@ async fn dispatch_store(
     else {
         return vector_missing(vector_name, headers);
     };
+    store.set_namespace(headers.get("x-vector-namespace").and_then(|v| v.to_str().ok()).map(str::to_owned));
     let result = match route {
         BodyRoute::CreateIndex => store.create_index(body).await,
         BodyRoute::Upsert => store.upsert(body).await,
@@ -64,6 +65,7 @@ pub(super) async fn indexes(
         .as_ref()
         .filter(|store| store.config().store_name == vector_name)
     {
+        store.set_namespace(request.headers().get("x-vector-namespace").and_then(|v| v.to_str().ok()).map(str::to_owned));
         return store_list(store, request.headers()).await;
     }
     vector_missing(&vector_name, request.headers())
@@ -81,6 +83,7 @@ pub(super) async fn describe(
         .filter(|store| store.config().store_name == vector_name)
     {
         let headers = request.headers();
+        store.set_namespace(headers.get("x-vector-namespace").and_then(|v| v.to_str().ok()).map(str::to_owned));
         let result = store.describe_index(&index_name).await;
         return match result {
             Ok(value) => cors_json(StatusCode::OK, value, headers),
@@ -110,6 +113,7 @@ pub(super) async fn delete_index(
     else {
         return vector_missing(&vector_name, headers);
     };
+    store.set_namespace(headers.get("x-vector-namespace").and_then(|v| v.to_str().ok()).map(str::to_owned));
     match store.delete_index(&index_name).await {
         Ok(value) => cors_json(StatusCode::OK, value, headers),
         Err(error) => native_error(error.status, error.message, headers),
@@ -151,7 +155,7 @@ fn expose_vector_headers(mut response: Response) -> Response {
     response
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum BodyRoute {
     Upsert,
     CreateIndex,
@@ -213,17 +217,17 @@ impl BodyRoute {
     fn handler_error(self, body: &Value) -> Option<&'static str> {
         let index_empty = body["indexName"].as_str().is_some_and(str::is_empty);
         match self {
-            Self::Upsert => index_empty
-                .then_some("Invalid request index. indexName and vectors array are required."),
+            Self::Upsert => (index_empty
+                || body["vectors"].as_array().is_none_or(|vectors| vectors.is_empty()))
+            .then_some("Invalid request index. indexName and vectors array are required."),
             Self::CreateIndex => (index_empty
-                || body["dimension"]
-                    .as_f64()
-                    .is_some_and(|dimension| dimension <= 0.0))
+                || body["dimension"].as_i64().is_none_or(|dimension| dimension <= 0))
             .then_some(
                 "Invalid request index, indexName and positive dimension number are required.",
             ),
-            Self::Query => index_empty
-                .then_some("Invalid request query. indexName and queryVector array are required."),
+            Self::Query => (index_empty
+                || body["queryVector"].as_array().is_none_or(|vector| vector.is_empty()))
+            .then_some("Invalid request query. indexName and queryVector array are required."),
         }
     }
 }
@@ -346,6 +350,27 @@ pub(super) async fn vector_post(
     let Some(body) = parsed else {
         return vector_missing(&vector_name, &parts.headers);
     };
+    if route == BodyRoute::Upsert || route == BodyRoute::Query {
+        let array = if route == BodyRoute::Upsert {
+            body["vectors"].as_array()
+        } else {
+            body["queryVector"].as_array()
+        };
+        if let Some(array) = array {
+            let finite = array.iter().all(|value| {
+                value.as_array().is_some_and(|row| {
+                    row.iter().all(|number| number.as_f64().is_some_and(f64::is_finite))
+                })
+            });
+            if !finite {
+                return cors_json(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"Invalid request body","issues":[{"field":"vectors","message":"Invalid input: expected finite numbers"}]}),
+                    &parts.headers,
+                );
+            }
+        }
+    }
     if let Some(message) = route.handler_error(&body) {
         return cors_json(
             StatusCode::BAD_REQUEST,

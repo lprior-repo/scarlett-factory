@@ -106,20 +106,40 @@ pub(super) async fn start(
     Ok(())
 }
 
+pub(super) fn is_waiting_budget(status: Option<&str>) -> bool {
+    matches!(
+        status,
+        Some("waiting-budget" | "waiting_budget" | "awaiting-budget" | "budget-waiting" | "awaiting-budget-approval")
+    )
+}
+
 pub(super) fn active(status: Option<&str>) -> bool {
     matches!(
         status,
         Some("pending" | "running" | "waiting" | "suspended")
-    )
+    ) || is_waiting_budget(status)
+}
+
+const MAX_POLL_ATTEMPTS: u32 = 180;
+const POLL_INTERVAL_MS: u32 = 2000;
+
+pub(super) fn poll_exhausted(attempts: u32) -> bool {
+    attempts >= MAX_POLL_ATTEMPTS
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), expect(unused_mut, unused_variables))]
 pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>, RunReadError>>) {
     #[cfg(target_arch = "wasm32")]
+    let mut attempts: u32 = 0;
+    #[cfg(target_arch = "wasm32")]
     while let Some(window) = web_sys::window() {
+        attempts = attempts.saturating_add(1);
+        if poll_exhausted(attempts) {
+            return;
+        }
         let timer = js_sys::Promise::new(&mut |resolve, reject| {
             if let Err(error) =
-                window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 2000)
+                window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, POLL_INTERVAL_MS)
             {
                 let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &error);
             }
@@ -127,13 +147,16 @@ pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>,
         if wasm_bindgen_futures::JsFuture::from(timer).await.is_err() {
             return;
         }
-        let should_refresh = run.finished()
-            && matches!(
+        if run.finished() {
+            let should_refresh = matches!(
                 &*run.peek(),
                 Some(Ok(Some(detail))) if active(detail.status.as_deref())
             );
-        if should_refresh {
-            run.restart();
+            if should_refresh {
+                run.restart();
+            } else {
+                return;
+            }
         }
     }
 }
@@ -179,6 +202,19 @@ pub(super) fn CancelRun(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_budget_runs_are_active_and_polling_is_bounded() {
+        assert!(is_waiting_budget(Some("waiting-budget")));
+        assert!(is_waiting_budget(Some("awaiting-budget-approval")));
+        assert!(active(Some("waiting-budget")));
+        assert!(active(Some("running")));
+        assert!(!active(Some("success")));
+        assert!(!active(None));
+        assert!(!poll_exhausted(0));
+        assert!(!poll_exhausted(MAX_POLL_ATTEMPTS - 1));
+        assert!(poll_exhausted(MAX_POLL_ATTEMPTS));
+    }
 
     #[test]
     fn invalid_json_keeps_the_form_idle_and_corrected_input_can_submit() {

@@ -53,7 +53,7 @@ pub(super) async fn handle(
 }
 
 fn internal(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
-    eprintln!("Native intake dry run failed: {error}");
+    tracing::error!("Native intake dry run failed: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal Server Error"}),

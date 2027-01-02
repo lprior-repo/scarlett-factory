@@ -52,7 +52,7 @@ pub fn resolve_metrics_config(
 ) -> Option<MetricsConfig> {
     let env_groups = env
         .get("FACTORY_METRICS")
-        .map(|value| trim_js(value))
+        .map(|value| crate::memory::js::js_trim(value))
         .filter(|value| !value.is_empty());
     let requested = match env_groups {
         Some(value) if is_off(value) => return None,
@@ -60,7 +60,7 @@ pub fn resolve_metrics_config(
         Some(value) => GroupRequest::Names(
             value
                 .split(',')
-                .map(trim_js)
+                .map(crate::memory::js::js_trim)
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned)
                 .collect(),
@@ -137,102 +137,11 @@ fn parse_groups(request: &GroupRequest) -> (BTreeSet<String>, Vec<String>) {
 pub fn metrics_service(env: &BTreeMap<String, String>) -> Service {
     match env.get("SCARLETT_WORKERS") {
         None => Service::All,
-        Some(workers) if trim_js(workers) == "false" => Service::Api,
+        Some(workers) if crate::memory::js::js_trim(workers) == "false" => Service::Api,
         Some(_) => Service::Worker,
     }
 }
 
 pub fn js_number(text: &str) -> f64 {
-    let trimmed = trim_js(text);
-    if trimmed.is_empty() {
-        return 0.0;
-    }
-    for (prefix, radix) in [
-        ("0x", 16),
-        ("0X", 16),
-        ("0o", 8),
-        ("0O", 8),
-        ("0b", 2),
-        ("0B", 2),
-    ] {
-        if let Some(digits) = trimmed.strip_prefix(prefix) {
-            return parse_radix(digits, radix);
-        }
-    }
-    match trimmed {
-        "Infinity" | "+Infinity" => f64::INFINITY,
-        "-Infinity" => f64::NEG_INFINITY,
-        _ if is_decimal_literal(trimmed) => trimmed.parse::<f64>().unwrap_or(f64::NAN),
-        _ => f64::NAN,
-    }
-}
-
-fn parse_radix(digits: &str, radix: u32) -> f64 {
-    if digits.is_empty() {
-        return f64::NAN;
-    }
-    let mut value = 0.0_f64;
-    for ch in digits.chars() {
-        match ch.to_digit(radix) {
-            Some(digit) => value = value * f64::from(radix) + f64::from(digit),
-            None => return f64::NAN,
-        }
-    }
-    value
-}
-
-fn is_decimal_literal(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    if matches!(bytes.first(), Some(b'+' | b'-')) {
-        i += 1;
-    }
-    let int_start = i;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    let mut mantissa_digits = i - int_start;
-    if bytes.get(i) == Some(&b'.') {
-        i += 1;
-        let frac_start = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        mantissa_digits += i - frac_start;
-    }
-    if mantissa_digits == 0 {
-        return false;
-    }
-    if matches!(bytes.get(i), Some(b'e' | b'E')) {
-        i += 1;
-        if matches!(bytes.get(i), Some(b'+' | b'-')) {
-            i += 1;
-        }
-        let exp_start = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        if i == exp_start {
-            return false;
-        }
-    }
-    i == bytes.len()
-}
-
-fn trim_js(text: &str) -> &str {
-    text.trim_matches(|ch| {
-        matches!(
-            ch,
-            '\u{0009}'..='\u{000d}'
-                | ' '
-                | '\u{00a0}'
-                | '\u{1680}'
-                | '\u{2000}'..='\u{200a}'
-                | '\u{2028}'..='\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-        )
-    })
+    crate::memory::js::to_number(text)
 }

@@ -814,7 +814,7 @@ async fn collection(
     let total = match count {
         Ok(total) => total as usize,
         Err(cause) => {
-            eprintln!("Stored-resource list count failed: {cause}");
+            tracing::error!("Stored-resource list count failed: {cause}");
             return error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal Server Error",
@@ -844,7 +844,7 @@ async fn collection(
     let rows = match rows {
         Ok(rows) => rows,
         Err(cause) => {
-            eprintln!("Stored-resource list query failed: {cause}");
+            tracing::error!("Stored-resource list query failed: {cause}");
             return error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal Server Error",

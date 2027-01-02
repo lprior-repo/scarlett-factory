@@ -103,7 +103,7 @@ impl IntegrationReadiness {
                 Ok(())
             }
             Err(error) => {
-                eprintln!("[factory] integrations storage failed to initialize: {error}");
+                tracing::error!("[factory] integrations storage failed to initialize: {error}");
                 Err(error.failure())
             }
         }
@@ -183,7 +183,7 @@ async fn guard_request(State(guard): State<Guard>, request: Request, next: Next)
 }
 
 fn unavailable(integration: &str, failure: Failure) -> Response {
-    eprintln!("[factory] {integration} integration is unavailable");
+    tracing::error!("[factory] {integration} integration is unavailable");
     let cause = match failure {
         Failure::SecretKey => "Factory needs its encryption key. This deployment is using a different one than before. Set FACTORY_CREDENTIAL_ENCRYPTION_KEY and redeploy.".to_owned(),
         Failure::Other => format!(

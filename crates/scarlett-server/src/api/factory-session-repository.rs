@@ -145,7 +145,7 @@ pub(super) async fn handle(
     match read(&storage, &project, &card).await {
         Ok(Read::Native(status, value)) => native_json(status, value, request.headers()),
         Err(error) => {
-            eprintln!("Native session repository lookup failed: {error}");
+            tracing::error!("Native session repository lookup failed: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Internal Server Error"}),

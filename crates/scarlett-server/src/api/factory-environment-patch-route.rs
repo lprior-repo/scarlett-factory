@@ -75,7 +75,7 @@ pub(super) async fn handle(storage: ProjectReads, id: &str, request: Request) ->
 }
 
 fn internal(error: &sqlx::Error, headers: &HeaderMap) -> Response {
-    eprintln!("Native project environment update failed: {error}");
+    tracing::error!("Native project environment update failed: {error}");
     let message = error
         .as_database_error()
         .map_or("Internal server error", |error| error.message());

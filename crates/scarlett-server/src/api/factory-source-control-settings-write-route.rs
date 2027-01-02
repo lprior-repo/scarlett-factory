@@ -69,7 +69,7 @@ fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
 }
 
 fn internal(error: &sqlx::Error, headers: &HeaderMap) -> Response {
-    eprintln!("Native source-control settings write failed: {error}");
+    tracing::error!("Native source-control settings write failed: {error}");
     let message = error
         .as_database_error()
         .map_or_else(|| error.to_string(), |cause| cause.message().to_owned());

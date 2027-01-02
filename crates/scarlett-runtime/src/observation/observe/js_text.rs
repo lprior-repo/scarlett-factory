@@ -1,32 +1,4 @@
-pub fn is_js_space(ch: char) -> bool {
-    matches!(
-        ch,
-        '\t' | '\n' | '\u{000B}' | '\u{000C}' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
-
-pub fn js_trim(text: &str) -> &str {
-    text.trim_matches(is_js_space)
-}
-
-pub fn js_trim_start(text: &str) -> &str {
-    text.trim_start_matches(is_js_space)
-}
-
-pub fn js_trim_end(text: &str) -> &str {
-    text.trim_end_matches(is_js_space)
-}
-
-pub fn utf16_len(text: &str) -> usize {
-    text.chars().map(char::len_utf16).sum()
-}
+pub use crate::memory::js::{is_js_space, js_trim, js_trim_end, js_trim_start, utf16_len};
 
 pub fn js_number_text(value: f64) -> String {
     crate::embed::js_number::js_number_to_string(value)
@@ -37,7 +9,10 @@ pub fn safe_slice_units(text: &str, max_units: usize) -> &str {
     for (index, ch) in text.char_indices() {
         units += ch.len_utf16();
         if units > max_units {
-            return &text[..index];
+            return match text.get(..index) {
+                Some(slice) => slice,
+                None => text,
+            };
         }
     }
     text
