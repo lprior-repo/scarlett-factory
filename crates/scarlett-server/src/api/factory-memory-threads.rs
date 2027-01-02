@@ -1,4 +1,5 @@
 use super::*;
+use sqlx::{Postgres, Transaction};
 
 enum CreateThreadError {
     Storage,
@@ -60,6 +61,99 @@ fn thread_exists_conflict(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
+async fn lock_create_thread(
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: &MemoryScope,
+    thread_id: &str,
+) -> Result<Option<Value>, CreateThreadError> {
+    sqlx::query_scalar::<_, Value>(&format!(
+        r#"SELECT jsonb_build_object('thread',{THREAD_JSON},'parent',"parentThreadId") FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
+        THREAD_JSON = memory_api::THREAD_JSON,
+    ))
+    .bind(thread_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|_| CreateThreadError::Storage)
+}
+
+async fn update_create_thread_tx(
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: &MemoryScope,
+    body: &Value,
+    thread_id: &str,
+    resource_id: &str,
+    title: &str,
+    existing: &Value,
+) -> Result<Value, CreateThreadError> {
+    let existing_thread = &existing["thread"];
+    if existing_thread["resourceId"].as_str() != Some(resource_id) {
+        return Err(CreateThreadError::Forbidden);
+    }
+    if existing["parent"].is_string() {
+        return Err(CreateThreadError::BranchParticipant);
+    }
+    let descendants = sqlx::query_scalar::<_, i64>(
+        r#"SELECT COUNT(*) FROM scarlett_threads WHERE "parentThreadId"=$1 AND org_id=$2 AND project_id=$3"#,
+    )
+    .bind(thread_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(|_| CreateThreadError::Storage)?;
+    if descendants != 0 {
+        return Err(CreateThreadError::BranchParticipant);
+    }
+    let metadata = prepared_metadata(body.get("metadata"), existing_thread.get("metadata"))
+        .map_err(CreateThreadError::Reserved)?;
+    let statement = format!(
+        r#"UPDATE scarlett_threads SET title=$2,metadata=$3,"updatedAt"=NOW(),"updatedAtZ"=NOW()
+        WHERE id=$1 AND "resourceId"=$4 AND org_id=$5 AND project_id=$6
+        RETURNING {THREAD_JSON}"#,
+        THREAD_JSON = memory_api::THREAD_JSON,
+    );
+    sqlx::query_scalar::<_, Value>(&statement)
+        .bind(thread_id)
+        .bind(title)
+        .bind(metadata.as_ref())
+        .bind(resource_id)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|_| CreateThreadError::Storage)?
+        .ok_or(CreateThreadError::Storage)
+}
+
+async fn insert_create_thread_tx(
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: &MemoryScope,
+    thread_id: &str,
+    resource_id: &str,
+    title: &str,
+    metadata: Option<&Value>,
+) -> Result<Option<Value>, CreateThreadError> {
+    let statement = format!(
+        r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id)
+        VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW(),$5,$6)
+        ON CONFLICT (id) DO NOTHING
+        RETURNING {THREAD_JSON}"#,
+        THREAD_JSON = memory_api::THREAD_JSON,
+    );
+    sqlx::query_scalar::<_, Value>(&statement)
+        .bind(thread_id)
+        .bind(resource_id)
+        .bind(title)
+        .bind(metadata)
+        .bind(scope.org_id())
+        .bind(scope.project_id())
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|_| CreateThreadError::Storage)
+}
+
 async fn create_thread_tx(
     pool: &PgPool,
     scope: &MemoryScope,
@@ -69,64 +163,44 @@ async fn create_thread_tx(
     title: &str,
 ) -> Result<(Value, bool), CreateThreadError> {
     let mut transaction = pool.begin().await.map_err(|_| CreateThreadError::Storage)?;
-    let existing = sqlx::query_scalar::<_, Value>(&format!(
-        r#"SELECT jsonb_build_object('thread',{THREAD_JSON},'parent',"parentThreadId") FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE"#,
-        THREAD_JSON = memory_api::THREAD_JSON,
-    ))
-    .bind(thread_id)
-    .bind(scope.org_id())
-    .bind(scope.project_id())
-    .fetch_optional(&mut *transaction)
-    .await
-    .map_err(|_| CreateThreadError::Storage)?;
+    let existing = lock_create_thread(&mut transaction, scope, thread_id).await?;
     if let Some(row) = existing.as_ref() {
-        let existing_thread = &row["thread"];
-        if existing_thread["resourceId"].as_str() != Some(resource_id) {
-            return Err(CreateThreadError::Forbidden);
-        }
-        if row["parent"].is_string() {
-            return Err(CreateThreadError::BranchParticipant);
-        }
-        let descendants = sqlx::query_scalar::<_, i64>(
-            r#"SELECT COUNT(*) FROM scarlett_threads WHERE "parentThreadId"=$1 AND org_id=$2 AND project_id=$3"#,
+        let thread = update_create_thread_tx(
+            &mut transaction,
+            scope,
+            body,
+            thread_id,
+            resource_id,
+            title,
+            row,
         )
-        .bind(thread_id)
-        .bind(scope.org_id())
-        .bind(scope.project_id())
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(|_| CreateThreadError::Storage)?;
-        if descendants != 0 {
-            return Err(CreateThreadError::BranchParticipant);
-        }
+        .await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|_| CreateThreadError::Storage)?;
+        return Ok((thread, true));
     }
-    let metadata = prepared_metadata(
-        body.get("metadata"),
-        existing
-            .as_ref()
-            .and_then(|row| row["thread"].get("metadata")),
+    let metadata =
+        prepared_metadata(body.get("metadata"), None).map_err(CreateThreadError::Reserved)?;
+    let inserted = insert_create_thread_tx(
+        &mut transaction,
+        scope,
+        thread_id,
+        resource_id,
+        title,
+        metadata.as_ref(),
     )
-    .map_err(CreateThreadError::Reserved)?;
-    let empty = Value::Null;
-    let statement = format!(
-        r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ",org_id,project_id)
-        VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW(),$5,$6)
-        ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title,metadata=EXCLUDED.metadata,"updatedAt"=NOW(),"updatedAtZ"=NOW()
-        WHERE scarlett_threads."resourceId"=EXCLUDED."resourceId" AND scarlett_threads.org_id=EXCLUDED.org_id AND scarlett_threads.project_id=EXCLUDED.project_id
-        RETURNING {THREAD_JSON}"#,
-        THREAD_JSON = memory_api::THREAD_JSON,
-    );
-    let thread = sqlx::query_scalar::<_, Value>(&statement)
-        .bind(thread_id)
-        .bind(resource_id)
-        .bind(title)
-        .bind(metadata.as_ref().unwrap_or(&empty))
-        .bind(scope.org_id())
-        .bind(scope.project_id())
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|_| CreateThreadError::Storage)?;
-    let Some(thread) = thread else {
+    .await?;
+    if let Some(thread) = inserted {
+        transaction
+            .commit()
+            .await
+            .map_err(|_| CreateThreadError::Storage)?;
+        return Ok((thread, false));
+    }
+    let existing = lock_create_thread(&mut transaction, scope, thread_id).await?;
+    let Some(row) = existing else {
         let foreign = sqlx::query_scalar::<_, i64>("SELECT 1 FROM scarlett_threads WHERE id=$1")
             .bind(thread_id)
             .fetch_optional(&mut *transaction)
@@ -138,11 +212,21 @@ async fn create_thread_tx(
             CreateThreadError::Forbidden
         });
     };
+    let thread = update_create_thread_tx(
+        &mut transaction,
+        scope,
+        body,
+        thread_id,
+        resource_id,
+        title,
+        &row,
+    )
+    .await?;
     transaction
         .commit()
         .await
         .map_err(|_| CreateThreadError::Storage)?;
-    Ok((thread, existing.is_some()))
+    Ok((thread, true))
 }
 fn generated_thread_id() -> String {
     let nanos = std::time::SystemTime::now()
@@ -703,6 +787,7 @@ pub(super) async fn clone_thread(
                        'lastMessageId',(SELECT old_id FROM copied ORDER BY COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC') DESC,old_id DESC LIMIT 1)
                      ))),NOW(),NOW(),NOW(),NOW(),$8,$9
                    FROM scarlett_threads source WHERE source.id=$1 AND source.org_id=$8 AND source.project_id=$9
+                   ON CONFLICT (id) DO NOTHING
                    RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,
                        'createdAt',"createdAtZ",'updatedAt',"updatedAtZ") AS thread
                ), inserted AS (
@@ -738,6 +823,9 @@ pub(super) async fn clone_thread(
         .fetch_optional(&mut *transaction)
         .await
         .map_err(|_| CloneThreadError::Storage)?;
+        if cloned.is_none() {
+            return Err(classify_clone_destination(&mut transaction, scope, &new_id).await?);
+        }
         if let Some(value) = cloned.as_mut().and_then(Value::as_object_mut) {
             let id_map = value.remove("idMap").ok_or(CloneThreadError::Storage)?;
             if include_observation
@@ -790,11 +878,42 @@ pub(super) async fn clone_thread(
             headers,
         ),
         Err(CloneThreadError::DestinationExists) => thread_exists_conflict(headers),
+        Err(CloneThreadError::NotFound) => thread_not_found(headers),
         Err(CloneThreadError::Storage) => storage_failure(headers),
     }
+}
+
+async fn classify_clone_destination(
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: &MemoryScope,
+    new_id: &str,
+) -> Result<CloneThreadError, CloneThreadError> {
+    let visible = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM scarlett_threads WHERE id=$1 AND org_id=$2 AND project_id=$3",
+    )
+    .bind(new_id)
+    .bind(scope.org_id())
+    .bind(scope.project_id())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|_| CloneThreadError::Storage)?;
+    if visible.is_some() {
+        return Ok(CloneThreadError::DestinationExists);
+    }
+    let foreign = sqlx::query_scalar::<_, i64>("SELECT 1 FROM scarlett_threads WHERE id=$1")
+        .bind(new_id)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|_| CloneThreadError::Storage)?;
+    Ok(if foreign.is_some() {
+        CloneThreadError::NotFound
+    } else {
+        CloneThreadError::Storage
+    })
 }
 
 enum CloneThreadError {
     Storage,
     DestinationExists,
+    NotFound,
 }
