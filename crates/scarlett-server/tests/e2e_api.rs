@@ -1,4 +1,5 @@
 mod agent_streams;
+mod agent_surface;
 mod bodies;
 mod cases;
 mod contracts;
