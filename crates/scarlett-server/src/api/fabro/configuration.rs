@@ -42,7 +42,7 @@ impl ConfigurationKind {
 
 #[derive(Debug, Error)]
 pub enum ConfigurationError {
-    #[error("{kind} id {value:?} must match [a-z0-9][a-z0-9-]{{0,62}}", kind = .kind.noun())]
+    #[error("invalid {kind} id: {kind} id {value:?} must match [a-z0-9][a-z0-9-]{{0,62}}", kind = .kind.noun())]
     InvalidId {
         kind: ConfigurationKind,
         value: String,
@@ -132,6 +132,12 @@ impl ConfigurationRevision {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn parse_for(kind: ConfigurationKind, value: &str) -> Result<Self, ConfigurationError> {
+        value.parse().map_err(|_| {
+            ConfigurationError::Validation(format!("invalid {} revision: {value:?}", kind.noun()))
+        })
     }
 }
 
@@ -432,7 +438,7 @@ impl From<&McpServer> for McpServerView {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Size(u64);
 
 impl Size {
@@ -477,7 +483,7 @@ impl FromStr for Size {
         let number = trimmed[..split]
             .parse::<u64>()
             .map_err(|_| ConfigurationError::Validation(format!("invalid size {value:?}")))?;
-        let multiplier = match &trimmed[split..] {
+        let multiplier = match trimmed[split..].trim() {
             "" | "GB" => 1_000_000_000,
             "B" => 1,
             "KB" => 1_000,
@@ -516,26 +522,24 @@ impl<'de> Deserialize<'de> for Size {
         }
         match Repr::deserialize(deserializer)? {
             Repr::String(value) => value.parse().map_err(serde::de::Error::custom),
-            Repr::Integer(value) => value
-                .checked_mul(1_000_000_000)
-                .map(Self)
-                .ok_or_else(|| serde::de::Error::custom("size overflows u64")),
+            Repr::Integer(value) => Ok(Self(value.saturating_mul(1_000_000_000))),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Duration(u64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Duration(std::time::Duration);
 
 impl Duration {
     pub fn as_millis(self) -> u64 {
-        self.0
+        u64::try_from(self.0.as_millis()).unwrap_or(u64::MAX)
     }
 }
 
 impl fmt::Display for Duration {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0 == 0 {
+        let milliseconds = self.0.as_millis();
+        if milliseconds == 0 {
             return formatter.write_str("0s");
         }
         for (unit, suffix) in [
@@ -544,11 +548,11 @@ impl fmt::Display for Duration {
             (60_000, "m"),
             (1_000, "s"),
         ] {
-            if self.0.is_multiple_of(unit) {
-                return write!(formatter, "{}{suffix}", self.0 / unit);
+            if milliseconds.is_multiple_of(unit) {
+                return write!(formatter, "{}{suffix}", milliseconds / unit);
             }
         }
-        write!(formatter, "{}ms", self.0)
+        write!(formatter, "{milliseconds}ms")
     }
 }
 
@@ -570,21 +574,24 @@ impl FromStr for Duration {
         let number = trimmed[..split]
             .parse::<u64>()
             .map_err(|_| ConfigurationError::Validation(format!("invalid duration {value:?}")))?;
-        let multiplier = match &trimmed[split..] {
-            "ms" => 1,
-            "s" => 1_000,
-            "m" => 60_000,
-            "h" => 3_600_000,
-            "d" => 86_400_000,
+        if trimmed[split..].bytes().any(|byte| byte.is_ascii_digit()) {
+            return Err(ConfigurationError::Validation(format!(
+                "invalid composed duration {value:?}"
+            )));
+        }
+        let duration = match &trimmed[split..] {
+            "ms" => std::time::Duration::from_millis(number),
+            "s" => std::time::Duration::from_secs(number),
+            "m" => std::time::Duration::from_secs(number.saturating_mul(60)),
+            "h" => std::time::Duration::from_secs(number.saturating_mul(3_600)),
+            "d" => std::time::Duration::from_secs(number.saturating_mul(86_400)),
             unit => {
                 return Err(ConfigurationError::Validation(format!(
                     "invalid duration unit {unit:?}"
                 )));
             }
         };
-        number.checked_mul(multiplier).map(Self).ok_or_else(|| {
-            ConfigurationError::Validation(format!("duration {value:?} overflows u64"))
-        })
+        Ok(Self(duration))
     }
 }
 
@@ -783,9 +790,7 @@ fn normalize_provider(value: &str) -> Result<String, String> {
     })
 }
 
-fn deserialize_provider<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<String, D::Error> {
+fn deserialize_provider<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     normalize_provider(&String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 

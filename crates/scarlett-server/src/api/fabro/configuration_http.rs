@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use axum::extract::{Path, Request, State};
 use axum::extract::DefaultBodyLimit;
+use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -45,11 +45,7 @@ impl RouteError {
         }
     }
 
-    fn with_code(
-        status: StatusCode,
-        detail: impl Into<String>,
-        code: &'static str,
-    ) -> Self {
+    fn with_code(status: StatusCode, detail: impl Into<String>, code: &'static str) -> Self {
         Self {
             status,
             detail: detail.into(),
@@ -82,9 +78,7 @@ impl From<ConfigurationError> for RouteError {
             ConfigurationError::NotFound { .. } => Self::not_found(error.to_string()),
             ConfigurationError::AlreadyExists { .. }
             | ConfigurationError::StaleRevision { .. }
-            | ConfigurationError::Reserved(_) => {
-                Self::new(StatusCode::CONFLICT, error.to_string())
-            }
+            | ConfigurationError::Reserved(_) => Self::new(StatusCode::CONFLICT, error.to_string()),
             ConfigurationError::EnvironmentInUse(_) => Self::with_code(
                 StatusCode::CONFLICT,
                 error.to_string(),
@@ -182,16 +176,22 @@ async fn authorize(State(pool): State<PgPool>, mut request: Request, next: Next)
                 .into_response();
         }
     };
-    let scope = match project_scope(&pool, &auth.org_id, request.headers()).await {
-        Ok(scope) => scope,
-        Err(error) => return error.into_response(),
-    };
+    let principal = request
+        .extensions()
+        .get::<crate::parity::principal::ApiPrincipal>()
+        .cloned();
+    let scope =
+        match project_scope(&pool, principal.as_ref(), &auth.org_id, request.headers()).await {
+            Ok(scope) => scope,
+            Err(error) => return error.into_response(),
+        };
     request.extensions_mut().insert(scope);
     next.run(request).await
 }
 
 async fn project_scope(
     pool: &PgPool,
+    principal: Option<&crate::parity::principal::ApiPrincipal>,
     org_id: &str,
     headers: &HeaderMap,
 ) -> Result<Scope, RouteError> {
@@ -209,6 +209,9 @@ async fn project_scope(
                 .map_err(|_| RouteError::not_found("project not found"))?;
             let project_id = uuid::Uuid::parse_str(value)
                 .map_err(|_| RouteError::not_found(format!("project not found: {value}")))?;
+            if principal.is_some_and(|principal| !principal.allows_project(project_id)) {
+                return Err(RouteError::not_found(format!("project not found: {value}")));
+            }
             let exists: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
             )
@@ -223,11 +226,13 @@ async fn project_scope(
             project_id
         }
         None => {
-            let rows = sqlx::query("SELECT id::text AS id FROM factory_projects WHERE org_id = $1 ORDER BY id LIMIT 2")
-                .bind(org_id)
-                .fetch_all(pool)
-                .await
-                .map_err(|_| RouteError::internal("project store operation failed"))?;
+            let rows = sqlx::query(
+                "SELECT id::text AS id FROM factory_projects WHERE org_id = $1 ORDER BY id LIMIT 2",
+            )
+            .bind(org_id)
+            .fetch_all(pool)
+            .await
+            .map_err(|_| RouteError::internal("project store operation failed"))?;
             if rows.len() != 1 {
                 return Err(RouteError::bad_request("X-Scarlett-Project is required"));
             }
@@ -238,6 +243,11 @@ async fn project_scope(
                 .map_err(|_| RouteError::internal("project store operation failed"))?
         }
     };
+    if principal.is_some_and(|principal| !principal.allows_project(project_id)) {
+        return Err(RouteError::not_found(format!(
+            "project not found: {project_id}"
+        )));
+    }
     Ok(Scope::new(org_id.to_owned(), project_id))
 }
 
@@ -294,7 +304,11 @@ fn required_revision(
         .strip_prefix('"')
         .and_then(|unquoted| unquoted.strip_suffix('"'))
         .unwrap_or(value);
-    value.parse().map_err(|error: ConfigurationError| {
+    let kind = match resource {
+        "mcp server" => ConfigurationKind::McpServer,
+        _ => ConfigurationKind::Environment,
+    };
+    ConfigurationRevision::parse_for(kind, value).map_err(|error| {
         RouteError::bad_request(format!("invalid If-Match {resource} revision: {error}"))
     })
 }

@@ -92,11 +92,15 @@ fn reject_nul_mcp(replacement: &McpServerReplace) -> Result<(), ConfigurationErr
 }
 
 pub fn validate_environment(settings: &EnvironmentSettings) -> Result<(), ConfigurationError> {
-    normalize_provider(&settings.provider).map_err(ConfigurationError::Validation)?;
+    let provider =
+        normalize_provider(&settings.provider).map_err(ConfigurationError::Validation)?;
     if let Some(cwd) = settings.cwd.as_deref() {
         reject_nul("cwd", cwd)?;
         if cwd.trim().is_empty() {
-            return Err(environment_invalid("environment.cwd", "cwd must not be empty"));
+            return Err(environment_invalid(
+                "environment.cwd",
+                "cwd must not be empty",
+            ));
         }
         if !std::path::Path::new(cwd).is_absolute() {
             return Err(environment_invalid(
@@ -114,21 +118,24 @@ pub fn validate_environment(settings: &EnvironmentSettings) -> Result<(), Config
             ));
         }
     }
-    if settings.provider == "local"
-        && matches!(settings.network.mode, NetworkMode::Block | NetworkMode::CidrAllowList)
+    if provider == "local"
+        && matches!(
+            settings.network.mode,
+            NetworkMode::Block | NetworkMode::CidrAllowList
+        )
     {
         return Err(environment_invalid(
             "environment.network.mode",
             "local environments cannot enforce blocked or CIDR allow-list networking",
         ));
     }
-    if settings.provider == "docker" && settings.network.mode == NetworkMode::CidrAllowList {
+    if provider == "docker" && settings.network.mode == NetworkMode::CidrAllowList {
         return Err(environment_invalid(
             "environment.network.mode",
             "docker environments cannot enforce CIDR allow-list networking",
         ));
     }
-    if settings.provider == "daytona"
+    if provider == "daytona"
         && settings.image.docker.is_some()
         && settings.image.dockerfile.is_some()
     {

@@ -659,29 +659,14 @@ impl PgConfigurationStore {
         scope: Scope,
         connection: &mut PgConnection,
     ) -> Result<RunDefaults, ConfigurationError> {
-        let inserted = sqlx::query(
-            "INSERT INTO scarlett_api_environment_seed (org_id, project_id) VALUES ($1, $2) ON CONFLICT (org_id, project_id) DO NOTHING RETURNING org_id",
+        let seeded: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM scarlett_api_environment_seed WHERE org_id = $1 AND project_id = $2)",
         )
         .bind(scope.org_id())
         .bind(scope.project_id().to_string())
-        .fetch_optional(&mut *connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
-        if inserted.is_some() {
-            let default = default_environment()?;
-            bind_environment_write(
-                sqlx::query(
-                    "INSERT INTO scarlett_api_environments (org_id, project_id, id, revision, provider, cwd, image_docker, image_dockerfile_inline, resources_cpu, resources_memory, resources_disk, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, lifecycle_auto_stop, labels_json, env_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) ON CONFLICT (org_id, project_id, id) DO NOTHING",
-                ),
-                &scope,
-                &default.id,
-                &default.revision,
-                &default.settings,
-            )?
-            .execute(&mut *connection)
-            .await
-            .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
-        }
         let environment_rows = sqlx::query(&format!(
             "SELECT {} FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 ORDER BY id",
             environment_columns()
@@ -695,6 +680,13 @@ impl PgConfigurationStore {
             .iter()
             .map(environment_from_row)
             .collect::<Result<Vec<_>, _>>()?;
+        if !seeded
+            && !environments
+                .iter()
+                .any(|environment| environment.id.as_str() == "default")
+        {
+            environments.push(default_environment()?);
+        }
         environments.push(local_environment()?);
         environments.sort_by(|left, right| left.id.cmp(&right.id));
         let mcp_rows = sqlx::query(&format!(
@@ -705,7 +697,10 @@ impl PgConfigurationStore {
         .fetch_all(&mut *connection)
         .await
         .map_err(|_| ConfigurationError::store(ConfigurationKind::McpServer))?;
-        let mcp_servers = mcp_rows.iter().map(mcp_from_row).collect::<Result<Vec<_>, _>>()?;
+        let mcp_servers = mcp_rows
+            .iter()
+            .map(mcp_from_row)
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(RunDefaults {
             environments,
             mcp_servers,
@@ -746,6 +741,22 @@ impl PgConfigurationStore {
             .await
             .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))
     }
+}
+
+pub(crate) async fn lock_environment_for_automation_reference_check(
+    connection: &mut PgConnection,
+    scope: &Scope,
+    id: &ConfigurationId,
+) -> Result<Option<String>, ConfigurationError> {
+    sqlx::query_scalar(
+        "SELECT revision FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE",
+    )
+    .bind(scope.org_id())
+    .bind(scope.project_id().to_string())
+    .bind(id.as_str())
+    .fetch_optional(connection)
+    .await
+    .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))
 }
 
 impl EnvironmentStore for PgConfigurationStore {
@@ -913,38 +924,9 @@ impl EnvironmentStore for PgConfigurationStore {
                 .begin()
                 .await
                 .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
-            let actual_revision = sqlx::query(
-                "SELECT revision FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE",
-            )
-            .bind(scope.org_id())
-            .bind(scope.project_id().to_string())
-            .bind(id.as_str())
-            .fetch_optional(&mut *transaction)
-            .await
-            .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?
-            .map(|row| {
-                row.try_get::<String, _>("revision")
-                    .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))
-            })
-            .transpose()?;
-            if actual_revision.is_some() {
-                let automation = sqlx::query(
-                    "SELECT id FROM scarlett_api_automations WHERE org = $1 AND project = $2 AND environment_id = $3 LIMIT 1",
-                )
-                .bind(scope.org_id())
-                .bind(scope.project_id().to_string())
-                .bind(id.as_str())
-                .fetch_optional(&mut *transaction)
-                .await
-                .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
-                if automation.is_some() {
-                    transaction
-                        .rollback()
-                        .await
-                        .map_err(|_| ConfigurationError::store(ConfigurationKind::Environment))?;
-                    return Err(ConfigurationError::EnvironmentInUse(id));
-                }
-            }
+            let actual_revision =
+                lock_environment_for_automation_reference_check(&mut transaction, &scope, &id)
+                    .await?;
             let row = sqlx::query(
                 "DELETE FROM scarlett_api_environments WHERE org_id = $1 AND project_id = $2 AND id = $3 AND revision = $4 RETURNING revision",
             )
