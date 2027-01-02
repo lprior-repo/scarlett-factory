@@ -180,6 +180,7 @@ async fn initialize(
     scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::run_start::lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
+    scarlett_runtime::api_vault::VaultStore::ensure_schema_in(&mut transaction).await?;
     sqlx::raw_sql(include_str!(
         "../../../../migrations/gitlab-notification-deliveries.sql"
     ))

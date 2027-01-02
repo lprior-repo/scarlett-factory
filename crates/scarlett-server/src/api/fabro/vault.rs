@@ -7,15 +7,16 @@ use async_trait::async_trait;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
-use rig_reqwest::reqwest;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use axum::{Extension, Json, Router};
+use futures_util::StreamExt as _;
+use rig_reqwest::reqwest;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use scarlett_runtime::api_vault::{
-    SecretMetadata, SecretType, VaultError, VaultScope, VaultStore, Variable,
+    SecretMetadata, SecretType, Variable, VaultError, VaultScope, VaultStore,
     validate_bootstrap_name, validate_oauth,
 };
 
@@ -25,6 +26,7 @@ use super::super::parity::request_id::RequestId;
 
 const DAYTONA_BASE_URL: &str = "https://app.daytona.io/api";
 const DAYTONA_TIMEOUT: Duration = Duration::from_secs(15);
+const DAYTONA_RESPONSE_LIMIT: usize = 64 * 1024;
 const REQUIRED_PERMISSIONS: [&str; 4] = [
     "write:snapshots",
     "delete:snapshots",
@@ -207,7 +209,10 @@ impl DaytonaProbe for HttpDaytonaProbe {
         let response = request.send().await.map_err(|error| DaytonaProbeError {
             message: error.to_string(),
         })?;
-        if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        if matches!(
+            response.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ) {
             return Ok(DaytonaCheck::Invalid(
                 "Daytona API key was rejected. Regenerate the key with all snapshot and sandbox scopes."
                     .to_owned(),
@@ -218,10 +223,9 @@ impl DaytonaProbe for HttpDaytonaProbe {
                 message: format!("Daytona returned {}", response.status()),
             });
         }
-        let key = response
-            .json::<DaytonaKey>()
-            .await
-            .map_err(|error| DaytonaProbeError {
+        let body = read_daytona_body(response).await?;
+        let key =
+            serde_json::from_slice::<DaytonaKey>(&body).map_err(|error| DaytonaProbeError {
                 message: error.to_string(),
             })?;
         let missing = REQUIRED_PERMISSIONS
@@ -238,6 +242,35 @@ impl DaytonaProbe for HttpDaytonaProbe {
             )))
         }
     }
+}
+
+async fn read_daytona_body(response: reqwest::Response) -> Result<Vec<u8>, DaytonaProbeError> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > DAYTONA_RESPONSE_LIMIT as u64)
+    {
+        return Err(DaytonaProbeError {
+            message: "Daytona response exceeded the 64 KiB limit".to_owned(),
+        });
+    }
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| DaytonaProbeError {
+            message: error.to_string(),
+        })?;
+        if body
+            .len()
+            .checked_add(chunk.len())
+            .is_none_or(|length| length > DAYTONA_RESPONSE_LIMIT)
+        {
+            return Err(DaytonaProbeError {
+                message: "Daytona response exceeded the 64 KiB limit".to_owned(),
+            });
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 #[derive(Deserialize)]
@@ -285,22 +318,32 @@ pub fn router(state: VaultState) -> Router {
         )
         .route(
             "/api/v1/variables/{name}",
-            get(get_variable).put(update_variable).delete(delete_variable),
+            get(get_variable)
+                .put(update_variable)
+                .delete(delete_variable),
         )
         .with_state(state)
 }
 
 pub fn production(storage: &super::super::ProjectReads) -> Router {
-    match configured(storage) {
-        Ok(router) => router,
-        Err(_) => Router::new().fallback(|| async {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Secret and variable storage is unavailable",
-            )
-            .encode_fabro(None)
-        }),
-    }
+    configured(storage).unwrap_or_else(|_| unavailable_router())
+}
+
+fn unavailable_router() -> Router {
+    Router::new()
+        .route("/api/v1/secrets", any(unavailable))
+        .route("/api/v1/variables", any(unavailable))
+        .route("/api/v1/variables/{name}", any(unavailable))
+}
+
+async fn unavailable(Extension(request_id): Extension<RequestId>) -> Response {
+    error_response(
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Secret and variable storage is unavailable",
+        ),
+        request_id,
+    )
 }
 
 fn configured(storage: &super::super::ProjectReads) -> Result<Router, VaultError> {
@@ -343,9 +386,7 @@ fn store_error(error: VaultError, resource: Resource) -> ApiError {
             ApiError::bad_request(format!("{field} contains a NUL character"))
         }
         VaultError::InvalidOauth => ApiError::bad_request("invalid oauth credential JSON"),
-        VaultError::InvalidScope(field) => {
-            ApiError::bad_request(format!("invalid {field}"))
-        }
+        VaultError::InvalidScope(field) => ApiError::bad_request(format!("invalid {field}")),
         VaultError::Corrupt(_) | VaultError::Encryption | VaultError::Database(_) => {
             let detail = match resource {
                 Resource::Secrets => "secret store operation failed",
@@ -521,9 +562,7 @@ async fn get_variable(
             .await
             .map_err(|error| store_error(error, Resource::Variables))
             .and_then(|variable| {
-                variable.ok_or_else(|| {
-                    ApiError::not_found(format!("variable not found: {name}"))
-                })
+                variable.ok_or_else(|| ApiError::not_found(format!("variable not found: {name}")))
             }),
         Err(error) => Err(error),
     };
@@ -544,12 +583,7 @@ async fn update_variable(
     let result = match vault_scope(&scope) {
         Ok(scope) => state
             .store
-            .update_variable(
-                &scope,
-                &name,
-                &input.value,
-                input.description.as_deref(),
-            )
+            .update_variable(&scope, &name, &input.value, input.description.as_deref())
             .await
             .map_err(|error| store_error(error, Resource::Variables)),
         Err(error) => Err(error),
@@ -583,6 +617,113 @@ mod tests {
         let probe = HttpDaytonaProbe::new(reqwest::Client::new(), "not a url", None);
         let result = futures_executor::block_on(probe.check("secret"));
         assert!(result.is_err());
+    }
+
+    async fn serve_daytona(
+        status: StatusCode,
+        permissions: Vec<String>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let app = Router::new().route(
+            "/api-keys/current",
+            get(move |headers: axum::http::HeaderMap| {
+                let permissions = permissions.clone();
+                async move {
+                    assert_eq!(
+                        headers
+                            .get(header::AUTHORIZATION)
+                            .and_then(|value| value.to_str().ok()),
+                        Some("Bearer daytona-test-key")
+                    );
+                    assert_eq!(
+                        headers
+                            .get("x-daytona-organization-id")
+                            .and_then(|value| value.to_str().ok()),
+                        Some("org-test")
+                    );
+                    (status, Json(json!({ "permissions": permissions })))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|error| panic!("listener: {error}"));
+        let address = listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("address: {error}"));
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{address}"), task)
+    }
+
+    fn probe(base_url: String) -> HttpDaytonaProbe {
+        HttpDaytonaProbe::new(
+            reqwest::Client::new(),
+            base_url,
+            Some("org-test".to_owned()),
+        )
+    }
+
+    #[tokio::test]
+    async fn daytona_probe_checks_headers_and_reports_missing_scopes_in_order() {
+        let (base_url, server) = serve_daytona(
+            StatusCode::OK,
+            vec!["write:snapshots".to_owned(), "delete:sandboxes".to_owned()],
+        )
+        .await;
+        let result = probe(base_url).check("daytona-test-key").await;
+        server.abort();
+        assert_eq!(
+            result.unwrap_or_else(|error| panic!("probe: {error:?}")),
+            DaytonaCheck::Invalid(
+                "Daytona API key is missing required scopes: delete:snapshots, write:sandboxes. Regenerate the key with all snapshot and sandbox scopes.".to_owned()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn daytona_probe_distinguishes_rejection_from_upstream_failure() {
+        for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+            let (base_url, server) = serve_daytona(status, Vec::new()).await;
+            let result = probe(base_url).check("daytona-test-key").await;
+            server.abort();
+            assert!(matches!(
+                result.unwrap_or_else(|error| panic!("probe: {error:?}")),
+                DaytonaCheck::Invalid(_)
+            ));
+        }
+        let (base_url, server) = serve_daytona(StatusCode::INTERNAL_SERVER_ERROR, Vec::new()).await;
+        let result = probe(base_url).check("daytona-test-key").await;
+        server.abort();
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn daytona_probe_rejects_chunked_responses_over_the_limit() {
+        let app = Router::new().route(
+            "/api-keys/current",
+            get(|| async {
+                axum::body::Body::from_stream(tokio_stream::iter([
+                    Ok::<_, std::io::Error>(bytes::Bytes::from(vec![b' '; DAYTONA_RESPONSE_LIMIT])),
+                    Ok::<_, std::io::Error>(bytes::Bytes::from_static(b" ")),
+                ]))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|error| panic!("listener: {error}"));
+        let address = listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("address: {error}"));
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let result = probe(format!("http://{address}"))
+            .check("daytona-test-key")
+            .await;
+        server.abort();
+        let error = result.unwrap_or_else(|check| panic!("unexpected check: {check:?}"));
+        assert!(error.message.contains("64 KiB limit"));
     }
 
     #[test]

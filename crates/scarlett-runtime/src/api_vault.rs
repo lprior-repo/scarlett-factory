@@ -3,7 +3,7 @@ use std::path::{Component, Path};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use jiff::Timestamp;
 use ring::{
-    aead::{Aad, AES_256_GCM, LessSafeKey, Nonce, UnboundKey},
+    aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
     rand::{SecureRandom, SystemRandom},
 };
 use serde::{Deserialize, Serialize};
@@ -92,10 +92,7 @@ impl VaultScope {
         let project_id = project_id.into();
         validate_scope_part(&org_id, "org_id")?;
         validate_scope_part(&project_id, "project_id")?;
-        Ok(Self {
-            org_id,
-            project_id,
-        })
+        Ok(Self { org_id, project_id })
     }
 
     pub fn org_id(&self) -> &str {
@@ -300,11 +297,7 @@ impl VaultStore {
         secret_metadata(&row)
     }
 
-    pub async fn remove_secret(
-        &self,
-        scope: &VaultScope,
-        name: &str,
-    ) -> Result<(), VaultError> {
+    pub async fn remove_secret(&self, scope: &VaultScope, name: &str) -> Result<(), VaultError> {
         if name.contains('\0') {
             return Err(VaultError::SecretNotFound(name.to_owned()));
         }
@@ -344,10 +337,7 @@ impl VaultStore {
         .map(|value| value.flatten())
     }
 
-    pub async fn list_variables(
-        &self,
-        scope: &VaultScope,
-    ) -> Result<Vec<Variable>, VaultError> {
+    pub async fn list_variables(&self, scope: &VaultScope) -> Result<Vec<Variable>, VaultError> {
         let rows = sqlx::query(
             "SELECT name, value, description, \
              to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at, \
@@ -447,11 +437,7 @@ impl VaultStore {
         variable_from_row(&row)
     }
 
-    pub async fn remove_variable(
-        &self,
-        scope: &VaultScope,
-        name: &str,
-    ) -> Result<(), VaultError> {
+    pub async fn remove_variable(&self, scope: &VaultScope, name: &str) -> Result<(), VaultError> {
         validate_variable_name(name)?;
         let result = sqlx::query(
             "DELETE FROM public.scarlett_api_variables WHERE org_id = $1 AND project_id = $2 AND name = $3",
@@ -490,7 +476,8 @@ impl VaultStore {
     }
 
     fn associated_data(scope: &VaultScope, name: &str) -> Vec<u8> {
-        let mut data = Vec::with_capacity(scope.org_id.len() + scope.project_id.len() + name.len() + 3);
+        let mut data =
+            Vec::with_capacity(scope.org_id.len() + scope.project_id.len() + name.len() + 3);
         data.extend_from_slice(&[ENVELOPE_VERSION]);
         data.extend_from_slice(scope.org_id.as_bytes());
         data.push(0);
@@ -500,12 +487,7 @@ impl VaultStore {
         data
     }
 
-    fn encrypt(
-        &self,
-        scope: &VaultScope,
-        name: &str,
-        value: &str,
-    ) -> Result<String, VaultError> {
+    fn encrypt(&self, scope: &VaultScope, name: &str, value: &str) -> Result<String, VaultError> {
         let mut nonce = [0_u8; NONCE_BYTES];
         SystemRandom::new()
             .fill(&mut nonce)
@@ -526,12 +508,7 @@ impl VaultStore {
         Ok(BASE64.encode(envelope))
     }
 
-    fn decrypt(
-        &self,
-        scope: &VaultScope,
-        name: &str,
-        encoded: &str,
-    ) -> Result<String, VaultError> {
+    fn decrypt(&self, scope: &VaultScope, name: &str, encoded: &str) -> Result<String, VaultError> {
         let envelope = BASE64
             .decode(encoded)
             .map_err(|_| VaultError::Corrupt("invalid secret envelope encoding"))?;
@@ -551,7 +528,8 @@ impl VaultStore {
                 &mut bytes,
             )
             .map_err(|_| VaultError::Corrupt("secret authentication failed"))?;
-        String::from_utf8(plaintext.to_vec()).map_err(|_| VaultError::Corrupt("invalid secret text"))
+        String::from_utf8(plaintext.to_vec())
+            .map_err(|_| VaultError::Corrupt("invalid secret text"))
     }
 }
 

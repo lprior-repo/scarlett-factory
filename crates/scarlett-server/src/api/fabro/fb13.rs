@@ -1,9 +1,4 @@
-#[cfg(test)]
-use axum::Router;
-
 use crate::units::parity::Operation;
-#[cfg(test)]
-use crate::units::parity::typed501_router_for;
 
 pub(crate) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -89,43 +84,26 @@ pub(crate) const OPERATIONS: &[Operation] = &[
 ];
 
 #[cfg(test)]
-pub(crate) fn router() -> Router {
-    typed501_router_for(OPERATIONS)
-}
-
-#[cfg(test)]
 mod tests {
-    use axum::{
-        body::Body,
-        http::{Request, StatusCode},
-    };
-    use tower::ServiceExt;
+    use super::OPERATIONS;
+    use crate::units::parity::{Family, State, find, sample_path};
 
-    use super::{OPERATIONS, router};
-    use crate::units::parity::sample_path;
-
-    #[tokio::test]
-    async fn every_fb13_operation_reaches_its_typed_slice() -> Result<(), Box<dyn std::error::Error>>
-    {
+    #[test]
+    fn every_fb13_operation_is_registered_as_an_existing_surface() {
         assert_eq!(OPERATIONS.len(), 8);
-        let app = router();
-        for operation in OPERATIONS
-            .iter()
-            .filter(|operation| operation.state == crate::units::parity::State::Typed501)
-        {
-            let request = Request::builder()
-                .method(operation.method)
-                .uri(sample_path(operation.path))
-                .body(Body::empty())?;
-            let response = app.clone().oneshot(request).await?;
-            assert_eq!(
-                response.status(),
-                StatusCode::NOT_IMPLEMENTED,
-                "{} {}",
-                operation.method,
-                operation.path
-            );
+        let mut pairs = std::collections::BTreeSet::new();
+        for operation in OPERATIONS {
+            assert_eq!(operation.family, Family::Fabro);
+            assert_eq!(operation.slice, "FB13");
+            assert_eq!(operation.state, State::ExistingSurface);
+            assert!(!operation.public);
+            assert_eq!(operation.body_limit, 4_718_592);
+            assert!(pairs.insert((operation.method, operation.path)));
+            let method = axum::http::Method::from_bytes(operation.method.as_bytes())
+                .unwrap_or_else(|error| panic!("method: {error}"));
+            let registered = find(&method, &sample_path(operation.path))
+                .unwrap_or_else(|| panic!("missing {} {}", operation.method, operation.path));
+            assert_eq!(registered, operation);
         }
-        Ok(())
     }
 }
