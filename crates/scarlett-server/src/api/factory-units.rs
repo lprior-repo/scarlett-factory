@@ -768,6 +768,8 @@ pub(crate) mod mcp_metadata;
 pub(crate) mod fabro_sandboxes;
 #[path = "fabro/sandboxes-production.rs"]
 pub(crate) mod fabro_sandboxes_production;
+#[path = "fabro/sandboxes-driver.rs"]
+pub(crate) mod fabro_sandboxes_driver;
 #[cfg(test)]
 #[path = "fabro/sandboxes-tests.rs"]
 mod fabro_sandboxes_tests;
