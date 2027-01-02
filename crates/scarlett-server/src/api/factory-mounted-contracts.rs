@@ -13,6 +13,110 @@ use tower::ServiceExt as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+const MCP_TEST_PROJECT: &str = "a7100000-0000-4000-8000-000000000001";
+
+fn mcp_credential_id(project: &str) -> TestResult<uuid::Uuid> {
+    let project = uuid::Uuid::parse_str(project)?;
+    let mut bytes = *project.as_bytes();
+    bytes[0] ^= 0x5a;
+    Ok(uuid::Uuid::from_bytes(bytes))
+}
+
+fn mcp_credential_token(project: &str) -> String {
+    format!("mcp-contract-token-{project}")
+}
+
+async fn seed_mcp_credential(
+    fx: &Fixture,
+    project: &str,
+    default_project_id: Option<uuid::Uuid>,
+) -> TestResult<uuid::Uuid> {
+    seed_mcp_identity_credential(fx, project, project, default_project_id).await
+}
+
+async fn seed_mcp_identity_credential(
+    fx: &Fixture,
+    identity: &str,
+    project: &str,
+    default_project_id: Option<uuid::Uuid>,
+) -> TestResult<uuid::Uuid> {
+    use super::parity::principal::{CredentialKind, CredentialStore, NewCredential};
+
+    let id = mcp_credential_id(identity)?;
+    let existing = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM scarlett_api_credentials WHERE id = $1)",
+    )
+    .bind(id)
+    .fetch_one(&fx.pool)
+    .await?;
+    if existing {
+        return Ok(id);
+    }
+    let projects = [uuid::Uuid::parse_str(project)?];
+    let token = mcp_credential_token(identity);
+    let now = jiff::Timestamp::now();
+    CredentialStore::new(fx.pool.clone())
+        .insert(NewCredential {
+            id,
+            token: &token,
+            kind: CredentialKind::Token,
+            org_id: "local",
+            user_id: "local",
+            project_ids: &projects,
+            default_project_id,
+            run_id: None,
+            sandbox_inventory: false,
+            run_tools: false,
+            expires_at: now + jiff::Span::new().hours(1),
+            created_at: now,
+        })
+        .await?;
+    Ok(id)
+}
+
+fn with_mcp_credential(router: Router, project: &str) -> TestResult<Router> {
+    let token =
+        axum::http::HeaderValue::from_str(&format!("Bearer {}", mcp_credential_token(project)))?;
+    Ok(router.layer(axum::middleware::map_request(
+        move |mut request: Request<Body>| {
+            let token = token.clone();
+            async move {
+                request.headers_mut().insert(header::AUTHORIZATION, token);
+                request
+            }
+        },
+    )))
+}
+
+async fn seed_mcp_project(fx: &Fixture, org_id: &str, project: &str) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1::uuid, $2, 'local', 'MCP contract project', now(), now()) \
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(project)
+    .bind(org_id)
+    .execute(&fx.pool)
+    .await?;
+    Ok(())
+}
+
+async fn mcp_authenticated(fx: &Fixture, router: Router, project: &str) -> TestResult<Router> {
+    seed_mcp_project(fx, "local", project).await?;
+    seed_mcp_credential(fx, project, None).await?;
+    with_mcp_credential(router, project)
+}
+
+fn mcp_identity(project: &str) -> TestResult<String> {
+    Ok(format!("credential:{}", mcp_credential_id(project)?))
+}
+
+fn mcp_owner(project: &str) -> TestResult<String> {
+    Ok(crate::units::builtin_mcp::tasks::hash(&mcp_identity(
+        project,
+    )?))
+}
+
 const MEMORY_TEST_ORG: &str = "mounted-memory-org";
 const MEMORY_TEST_PROJECT: &str = "11111111-1111-1111-1111-111111111111";
 

@@ -48,7 +48,7 @@ impl TaskError {
     }
 }
 
-pub(super) fn hash(text: &str) -> String {
+pub(in crate::units) fn hash(text: &str) -> String {
     BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(text))
 }
 
@@ -167,6 +167,7 @@ fn wire(task_id: &str, task: &StoredTask) -> Value {
 pub(super) struct Tasks {
     pub(super) scope: Scope,
     pub(super) invoker: Invoker,
+    pub(super) principal: String,
 }
 
 impl Tasks {
@@ -199,11 +200,12 @@ impl Tasks {
             .map_err(TaskError::internal)
     }
 
-    async fn one(&self, key: &str, principal: Option<&str>) -> Result<StoredTask, TaskError> {
+    async fn one(&self, key: &str) -> Result<StoredTask, TaskError> {
+        let owner = hash(&self.principal);
         self.stored(&TaskFilter {
             limit: 1,
             task_key: Some(key),
-            principal_key: principal,
+            principal_key: Some(owner.as_str()),
             ..TaskFilter::default()
         })
         .await?
@@ -212,6 +214,8 @@ impl Tasks {
     }
 
     pub(super) async fn list(&self, mut filter: TaskFilter<'_>) -> Result<Value, TaskError> {
+        let owner = hash(&self.principal);
+        filter.principal_key = Some(owner.as_str());
         let limit = usize::try_from(filter.limit).unwrap_or_default();
         filter.limit = filter.limit.saturating_add(1);
         let mut stored = self.stored(&filter).await?;
@@ -237,13 +241,13 @@ impl Tasks {
     }
 
     pub(super) async fn find(&self, task_id: &str) -> Result<Value, TaskError> {
-        let task = self.one(&hash(task_id), None).await?;
+        let task = self.one(&hash(task_id)).await?;
         let run = self.run(&task).await?;
         Ok(json!({"task":summary(&task, &run)}))
     }
 
-    pub(super) async fn get(&self, task_id: &str, principal: &str) -> Result<Value, TaskError> {
-        let task = self.one(&hash(task_id), Some(&hash(principal))).await?;
+    pub(super) async fn get(&self, task_id: &str) -> Result<Value, TaskError> {
+        let task = self.one(&hash(task_id)).await?;
         let run = self.run(&task).await?;
         let mut body = wire(task_id, &task);
         if let Some((field, value)) = outcome(&task, &run) {
@@ -252,12 +256,13 @@ impl Tasks {
         Ok(body)
     }
 
-    pub(super) async fn owned(&self, task_id: &str, principal: &str) -> Result<String, TaskError> {
-        let task = self.one(&hash(task_id), Some(&hash(principal))).await?;
+    pub(super) async fn owned(&self, task_id: &str) -> Result<String, TaskError> {
+        let task = self.one(&hash(task_id)).await?;
         Ok(task.task_key)
     }
 
     pub(super) async fn cancel(&self, key: &str) -> Result<(), TaskError> {
+        self.one(key).await?;
         let (workflow, run) = cancel_task(&self.scope.pool, self.scope.project.key(), ID, key)
             .await
             .map_err(TaskError::internal)?
@@ -274,7 +279,7 @@ impl Tasks {
     }
 
     pub(super) async fn answer(&self, key: &str, responses: &Value) -> Result<(), TaskError> {
-        let task = self.one(key, None).await?;
+        let task = self.one(key).await?;
         if task.status != TaskStatus::InputRequired {
             return Err(TaskError::NotFound);
         }
@@ -307,7 +312,6 @@ impl Tasks {
     pub(super) async fn create(
         &self,
         start: WorkflowStart,
-        principal: &str,
     ) -> Result<Result<Value, String>, TaskError> {
         let run_id = uuid::Uuid::new_v4().to_string();
         let base = format!("/api/workflows/{}", segment(&start.workflow_id));
@@ -333,14 +337,14 @@ impl Tasks {
                 surface: SURFACE,
                 workflow_name: &start.workflow_id,
                 run_id: &run_id,
-                principal_key: &hash(principal),
-                client_label: Some(principal),
+                principal_key: &hash(&self.principal),
+                client_label: Some(&self.principal),
                 ttl_ms: TTL_MS,
             },
         )
         .await
         .map_err(TaskError::internal)?;
-        let task = self.one(&key, None).await?;
+        let task = self.one(&key).await?;
         let tasks = self.clone();
         let path = format!("{base}/start?runId={run_id}");
         tokio::spawn(async move {

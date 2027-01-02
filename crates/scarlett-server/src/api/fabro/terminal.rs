@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use futures_util::future::BoxFuture;
+use futures_util::FutureExt;
 use scarlett_runtime::workspace::local_sandbox::LocalSandboxSpec;
 use serde_json::json;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
@@ -60,6 +61,107 @@ pub(crate) trait TerminalAccess: Send + Sync + 'static {
         project: &'a TerminalProject,
         run: Uuid,
     ) -> BoxFuture<'a, Result<RunSandbox, Response>>;
+
+    fn still_authorized<'a>(
+        &'a self,
+        project: &'a TerminalProject,
+        run: Uuid,
+    ) -> BoxFuture<'a, Result<(), Response>>;
+}
+
+#[derive(Clone)]
+pub(crate) struct DatabaseAccess {
+    pool: sqlx::PgPool,
+}
+
+impl DatabaseAccess {
+    pub(crate) fn new(pool: sqlx::PgPool) -> Self {
+        Self { pool }
+    }
+
+    async fn sandbox_ref(&self, project: &TerminalProject, run: Uuid) -> Result<Option<String>, Response> {
+        sqlx::query_scalar(
+            "SELECT s.sandbox_ref FROM public.scarlett_api_runs m
+             JOIN flow.run r ON r.run_id=m.run_id AND r.project_id=m.project_id
+             JOIN flow.scope s ON s.run_id=r.run_id AND s.execution=r.execution
+             WHERE m.org=$1 AND m.project_id=$2 AND m.run_id=$3
+               AND s.state='held' AND s.sandbox_ref IS NOT NULL
+             ORDER BY s.scope, s.instance DESC LIMIT 1",
+        )
+        .bind(&project.org_id)
+        .bind(project.project_id.to_string())
+        .bind(run)
+        .fetch_optional(&self.pool)
+        .await
+        .map(|value| value.flatten())
+        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "Run lookup failed."))
+    }
+
+    async fn run_exists(&self, project: &TerminalProject, run: Uuid) -> Result<bool, Response> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_api_runs \
+             WHERE org=$1 AND project_id=$2 AND run_id=$3)",
+        )
+        .bind(&project.org_id)
+        .bind(project.project_id.to_string())
+        .bind(run)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "Run lookup failed."))
+    }
+}
+
+impl TerminalAccess for DatabaseAccess {
+    fn project<'a>(&'a self, parts: &'a Parts) -> BoxFuture<'a, Result<TerminalProject, Response>> {
+        let project = parts
+            .extensions
+            .get::<crate::units::parity::ProjectScope>()
+            .map(|scope| TerminalProject {
+                org_id: scope.org_id().to_owned(),
+                project_id: scope.project_id(),
+            })
+            .ok_or_else(|| {
+                error_response(StatusCode::UNAUTHORIZED, "Authentication required.")
+            });
+        async move { project }.boxed()
+    }
+
+    fn run_sandbox<'a>(
+        &'a self,
+        project: &'a TerminalProject,
+        run: Uuid,
+    ) -> BoxFuture<'a, Result<RunSandbox, Response>> {
+        async move {
+            if !self.run_exists(project, run).await? {
+                return Ok(RunSandbox::UnknownRun);
+            }
+            match self.sandbox_ref(project, run).await? {
+                Some(directory) => Ok(RunSandbox::Local(LocalSandboxSpec {
+                    id: run.to_string(),
+                    working_directory: directory,
+                    timeout_ms: scarlett_runtime::workspace::local_sandbox::LOCAL_SANDBOX_TIMEOUT_MS,
+                    env: Default::default(),
+                })),
+                None => Ok(RunSandbox::Missing),
+            }
+        }
+        .boxed()
+    }
+
+    fn still_authorized<'a>(
+        &'a self,
+        project: &'a TerminalProject,
+        run: Uuid,
+    ) -> BoxFuture<'a, Result<(), Response>> {
+        async move {
+            if self.run_exists(project, run).await? {
+                Ok(())
+            } else {
+                Err(error_response(StatusCode::UNAUTHORIZED, "Authentication required."))
+            }
+        }
+        .boxed()
+    }
 }
 
 #[derive(Clone)]
@@ -151,6 +253,7 @@ async fn admit(run: &str, parts: &mut Parts) -> Result<Response, Response> {
         .await
         .map_err(IntoResponse::into_response)?;
     let slot = terminals.reserve()?;
+    let access = Arc::clone(&access);
     Ok(upgrade
         .protocols([PROTOCOL])
         .max_message_size(MAX_MESSAGE_BYTES)
@@ -161,6 +264,9 @@ async fn admit(run: &str, parts: &mut Parts) -> Result<Response, Response> {
             session::serve(
                 socket,
                 sandbox,
+                access,
+                project,
+                run,
                 terminals.host_path.as_deref(),
                 terminals.stop,
             )

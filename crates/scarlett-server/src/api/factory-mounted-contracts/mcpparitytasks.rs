@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 const TASKS: &str = "/api/mcp/scarlett/tasks";
 const TASKS_EXTENSION: &str = "io.modelcontextprotocol/tasks";
-const ANONYMOUS: &str = "Lxg6TmRJOvPzd_dF7aUCNjzT5-9uTSZtREdY3gqF_Mg";
+
 const ASK: &str = "8BIKpKRdi6FMio68DbxJYwPVRZb7yBA5xGx1qkyI40Y";
 
 type Calls = Arc<Mutex<Vec<(String, Value)>>>;
@@ -94,6 +94,8 @@ fn with_approval_workflow(router: Router, pool: sqlx::PgPool, calls: Calls) -> R
 }
 
 async fn seed(pool: &sqlx::PgPool, project: &str, key: &str, status: &str) -> TestResult {
+    let identity = mcp_identity(project)?;
+    let owner = crate::units::builtin_mcp::tasks::hash(&identity);
     sqlx::query(
         r#"INSERT INTO public.scarlett_workflow_runs
             (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
@@ -118,8 +120,8 @@ async fn seed(pool: &sqlx::PgPool, project: &str, key: &str, status: &str) -> Te
             surface: "start_workflow",
             workflow_name: "approval",
             run_id: &format!("run-{key}"),
-            principal_key: ANONYMOUS,
-            client_label: Some("anonymous"),
+            principal_key: &owner,
+            client_label: Some(&identity),
             ttl_ms: 86_400_000,
         },
     )
@@ -204,8 +206,8 @@ async fn a_started_workflow_is_a_task_that_outlives_the_server() -> TestResult {
     let task = &found["task"];
     assert_eq!(task["status"], "completed");
     assert_eq!(task["surface"], "start_workflow");
-    assert_eq!(task["principalKey"], ANONYMOUS);
-    assert_eq!(task["clientLabel"], "anonymous");
+    assert_eq!(task["principalKey"], mcp_owner(PROJECT)?);
+    assert_eq!(task["clientLabel"], mcp_identity(PROJECT)?);
     assert_eq!(task["result"], finished["result"]);
     let (status, listed) = send(&restarted, Method::GET, TASKS, None).await?;
     assert_eq!(status, StatusCode::OK, "{listed}");
@@ -249,7 +251,8 @@ async fn a_started_workflow_is_a_task_that_outlives_the_server() -> TestResult {
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     assert_eq!(keys(&neighbour, "").await?.0, Vec::<String>::new());
 
-    let (status, refused) = post(&server, "find", json!({"taskId":id})).await?;
+    let projectless = mcp_authenticated(&fx, server, PROJECT).await?;
+    let (status, refused) = post(&projectless, "find", json!({"taskId":id})).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(refused["code"], "project_required");
     let read_only = in_project(
@@ -260,6 +263,31 @@ async fn a_started_workflow_is_a_task_that_outlives_the_server() -> TestResult {
     .await?;
     let (_, narrowed) = send(&read_only, Method::GET, TASKS, None).await?;
     assert_eq!(narrowed, json!({"surfaces":[],"tasks":[]}));
+    Ok(())
+}
+
+const PEER: &str = "a7100000-0000-4000-8000-000000000009";
+
+#[tokio::test]
+async fn another_credential_in_the_same_project_cannot_read_or_list_tasks() -> TestResult {
+    let fx = fixture().await?;
+    let base = with_approval_workflow(router_for(&fx).await?, fx.pool.clone(), Calls::default());
+    let server = hosted(base, HostOptions::default());
+    let router = in_project(&fx, server.clone(), PROJECT).await?;
+    let peer = in_project_as(&fx, server, PEER, PROJECT).await?;
+    let task_id = "credential-owned-task-id";
+    let key = crate::units::builtin_mcp::tasks::hash(task_id);
+    seed(&fx.pool, PROJECT, &key, "success").await?;
+    assert_eq!(keys(&router, "").await?.0, [key.clone()]);
+    assert_eq!(keys(&peer, "").await?.0, Vec::<String>::new());
+    let (status, found) = post(&router, "find", json!({"taskId":task_id})).await?;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    let (status, hidden) = post(&peer, "find", json!({"taskId":task_id})).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    assert_eq!(hidden, json!({"error":"Task not found"}));
+    let (status, hidden) = post(&peer, &format!("{key}/cancel"), json!({})).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    assert_eq!(hidden, json!({"error":"Task not found"}));
     Ok(())
 }
 
@@ -288,8 +316,6 @@ async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
         keys(&router, "limit=2&cursor=middle").await?,
         (vec!["oldest".to_owned()], Value::Null)
     );
-    let other = "client=someone-else";
-    let own = format!("client={ANONYMOUS}&status=working");
     for (query, expected) in [
         ("status=input_required", vec!["oldest"]),
         ("status=completed", vec!["middle"]),
@@ -297,8 +323,8 @@ async fn task_lists_filter_and_page_inside_one_project() -> TestResult {
         ("surface=another", vec![]),
         ("key=hidden", vec![]),
         ("cursor=hidden", vec![]),
-        (other, vec![]),
-        (own.as_str(), vec!["newest"]),
+        ("client=someone-else", vec!["newest"]),
+        ("client=someone-else&status=working", vec![]),
     ] {
         assert_eq!(keys(&router, query).await?.0, expected, "{query}");
     }
