@@ -106,8 +106,9 @@ impl AwakeableId {
 
     pub fn encode(self) -> String {
         let mut array = [0u8; AWAKEABLE_RAW_LEN];
-        array[..16].copy_from_slice(self.run_id.as_bytes());
-        array[16..].copy_from_slice(&self.entry_index.to_be_bytes());
+        let (run_bytes, entry_bytes) = array.split_at_mut(16);
+        run_bytes.copy_from_slice(self.run_id.as_bytes());
+        entry_bytes.copy_from_slice(&self.entry_index.to_be_bytes());
         format!("{AWAKEABLE_ID_PREFIX}{}", URL_SAFE.encode(array))
     }
 
@@ -277,11 +278,10 @@ impl PromiseStateMachine {
         let current = self
             .states
             .entry(key.to_owned())
-            .or_insert(PromiseState::Pending)
-            .clone();
-        let next = complete_state(key, &current, completion)?;
+            .or_insert(PromiseState::Pending);
+        let next = complete_state(key, current, completion)?;
         if let Some(next) = next {
-            self.states.insert(key.to_owned(), next);
+            *current = next;
             Ok(true)
         } else {
             Ok(false)
@@ -305,14 +305,11 @@ impl Waiters {
     fn subscribe(&self, key: &str) -> watch::Receiver<PromiseState> {
         assert!(!key.is_empty());
         assert!(key.len() >= 1);
-        let sender = {
-            let mut senders = self.lock();
-            senders
-                .entry(key.to_owned())
-                .or_insert_with(|| watch::channel(PromiseState::Pending).0)
-                .clone()
-        };
-        sender.subscribe()
+        let mut senders = self.lock();
+        senders
+            .entry(key.to_owned())
+            .or_insert_with(|| watch::channel(PromiseState::Pending).0)
+            .subscribe()
     }
 
     fn notify(&self, key: &str, state: PromiseState) {
@@ -471,13 +468,14 @@ impl DurablePromiseStore {
     }
 
     pub async fn wait(&self, id: AwakeableId) -> Result<PromiseState, PromiseError> {
-        self.wait_target(Target::Awakeable, id.encode()).await
+        let key = id.encode();
+        self.wait_target(Target::Awakeable, &key).await
     }
 
     pub async fn wait_promise(&self, key: &str) -> Result<PromiseState, PromiseError> {
         assert!(!key.is_empty());
         assert!(key.len() >= 1);
-        self.wait_target(Target::Promise, key.to_owned()).await
+        self.wait_target(Target::Promise, key).await
     }
 
     async fn lock_target(
@@ -544,8 +542,8 @@ impl DurablePromiseStore {
         };
         let next = complete_state(key, &current, completion)?;
         let changed = next.is_some();
-        if let Some(next) = next.clone() {
-            let (state, value, error) = completion_parts(&next);
+        if let Some(next) = &next {
+            let (state, value, error) = completion_parts(next);
             let query = if row.is_some() {
                 target.update()
             } else {
@@ -573,60 +571,58 @@ impl DurablePromiseStore {
         Ok(changed)
     }
 
-    async fn wait_target(&self, target: Target, key: String) -> Result<PromiseState, PromiseError> {
+    async fn wait_target(&self, target: Target, key: &str) -> Result<PromiseState, PromiseError> {
         assert!(!key.is_empty());
         assert!(key.len() >= 1);
         let initial = self
-            .peek_target(target, &key)
+            .peek_target(target, key)
             .await?
-            .ok_or_else(|| PromiseError::NotFound(key.clone()))?;
+            .ok_or_else(|| PromiseError::NotFound(key.to_owned()))?;
         if initial.is_terminal() {
             return Ok(initial);
         }
-        let mut receiver = self.waiters.subscribe(&key);
-        if receiver.borrow().is_terminal() {
-            return Ok(receiver.borrow().clone());
+        let mut receiver = self.waiters.subscribe(key);
+        {
+            let borrowed = receiver.borrow();
+            if borrowed.is_terminal() {
+                return Ok(borrowed.clone());
+            }
         }
         let current = self
-            .peek_target(target, &key)
+            .peek_target(target, key)
             .await?
-            .ok_or_else(|| PromiseError::NotFound(key.clone()))?;
+            .ok_or_else(|| PromiseError::NotFound(key.to_owned()))?;
         if current.is_terminal() {
             return Ok(current);
         }
-        let mut attempts: u32 = 0;
-        while attempts < WAIT_MAX_ATTEMPTS {
-            assert!(attempts < WAIT_MAX_ATTEMPTS);
-            attempts = attempts
-                .checked_add(1)
-                .ok_or_else(|| PromiseError::WaiterClosed(key.clone()))?;
+        for _ in 0..WAIT_MAX_ATTEMPTS {
             match tokio::time::timeout(WAIT_POLL_INTERVAL, receiver.changed()).await {
                 Ok(Ok(())) => {}
-                Ok(Err(_)) => return Err(PromiseError::WaiterClosed(key)),
+                Ok(Err(_)) => return Err(PromiseError::WaiterClosed(key.to_owned())),
                 Err(_) => {
                     let state = self
-                        .peek_target(target, &key)
+                        .peek_target(target, key)
                         .await?
-                        .ok_or_else(|| PromiseError::NotFound(key.clone()))?;
+                        .ok_or_else(|| PromiseError::NotFound(key.to_owned()))?;
                     if state.is_terminal() {
                         return Ok(state);
                     }
                 }
             }
-            let state = receiver.borrow().clone();
+            let state = receiver.borrow();
             if state.is_terminal() {
-                return Ok(state);
+                return Ok(state.clone());
             }
         }
-        Err(PromiseError::WaiterClosed(key))
+        Err(PromiseError::WaiterClosed(key.to_owned()))
     }
 }
 
-fn completion_parts(state: &PromiseState) -> (&'static str, Option<Value>, Option<String>) {
+fn completion_parts(state: &PromiseState) -> (&'static str, Option<&Value>, Option<&str>) {
     match state {
         PromiseState::Pending => ("pending", None, None),
-        PromiseState::Resolved(value) => ("resolved", Some(value.clone()), None),
-        PromiseState::Rejected(error) => ("rejected", None, Some(error.clone())),
+        PromiseState::Resolved(value) => ("resolved", Some(value), None),
+        PromiseState::Rejected(error) => ("rejected", None, Some(error.as_str())),
     }
 }
 
