@@ -31,6 +31,7 @@ mod models;
 mod new_session;
 mod operations;
 mod overview;
+mod parity;
 mod rule_decisions;
 mod schedules;
 mod sessions;
@@ -161,6 +162,13 @@ enum Route {
     Schedules { project_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
+    #[route("/knowledge?:instance&:page&:item&:view")]
+    KnowledgeExplorer {
+        instance: Option<String>,
+        page: Option<String>,
+        item: Option<String>,
+        view: Option<String>,
+    },
     #[route("/factories/:project_id/settings")]
     SettingsIndex { project_id: String },
     #[route("/factories/:project_id/settings/board?:new&:board")]
@@ -668,6 +676,33 @@ fn Knowledge(project_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+/// Standalone knowledge explorer (`parity::s18`): unlike the per-factory page
+/// above it also lists the instances a project exposes, so it is reachable
+/// without first picking a factory.
+#[component]
+fn KnowledgeExplorer(
+    instance: Option<String>,
+    page: Option<String>,
+    item: Option<String>,
+    view: Option<String>,
+) -> Element {
+    let query = [
+        ("instance", instance),
+        ("page", page),
+        ("item", item),
+        ("view", view),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| {
+        value
+            .filter(|value| !value.is_empty())
+            .map(|value| format!("{key}={}", api::encode(&value)))
+    })
+    .collect::<Vec<_>>()
+    .join("&");
+    rsx! { parity::s18::screen::KnowledgeScreen { initial_query: query } }
+}
+
 #[component]
 fn RuleDecisions(project_id: String, group: Option<String>, fragment: String) -> Element {
     let child = rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group, fragment } };
@@ -1069,6 +1104,19 @@ mod tests {
 
     #[test]
     fn shipped_client_addresses_reach_their_pages_not_the_not_found_page() {
+        assert!(matches!(
+            route("/knowledge"),
+            Route::KnowledgeExplorer { .. }
+        ));
+        assert!(matches!(
+            route("/knowledge?instance=main&page=p1&item=i1&view=page"),
+            Route::KnowledgeExplorer {
+                instance: Some(instance),
+                page: Some(page),
+                item: Some(item),
+                view: Some(view),
+            } if instance == "main" && page == "p1" && item == "i1" && view == "page"
+        ));
         assert!(matches!(
             route("/factories/f1/cards/abc"),
             Route::Card { work_item_id, .. } if work_item_id == "abc"

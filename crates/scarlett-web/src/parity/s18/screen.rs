@@ -14,7 +14,8 @@ use super::controller::{
     Controller, LiveState, TicketedWork, Work, WorkKind, apply_filters, clear_focus,
     ensure_timeline, focus_item, initial_work, link_counts_work, linked_page_work, live_error, live_message,
     more_notes, more_sequence, more_timeline, more_tree, navigation_work, page_work, polling,
-    refresh_work, set_search_query, timeline_links_work, toggle_tree,
+    refresh_work, retry_sequence_page, set_search_query, timeline_links_work, toggle_tree,
+    valid_datetime_filters,
 };
 use super::graph::{self, visible_links};
 use super::refs::{BodySegment, KnowledgeRefIndex, render_body};
@@ -49,7 +50,7 @@ fn is_visible() -> bool {
         .unwrap_or(true)
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Dispatch {
     state: Signal<Controller>,
     client: Signal<Rc<HttpKnowledgeClient>>,
@@ -62,25 +63,28 @@ struct Dispatch {
 }
 
 impl Dispatch {
-    fn changed(&self) {
-        self.revision.set(self.revision.peek().wrapping_add(1));
+    fn changed(mut self) {
+        { let next = self.revision.peek().wrapping_add(1); self.revision.set(next); }
     }
 
-    fn send_ticketed(&self, ticketed: TicketedWork) {
+    fn send_ticketed(self, ticketed: TicketedWork) {
         let dispatch = self.clone();
         spawn(async move {
             dispatch.deliver(ticketed).await;
         });
     }
 
-    async fn deliver(&self, ticketed: TicketedWork) {
+    async fn deliver(mut self, ticketed: TicketedWork) {
+        if !self.state.read().is_current(&ticketed) {
+            return;
+        }
         let client = self.client.peek().clone();
         let result = execute(&client, &ticketed.work).await;
         let (applied, follow_ups) = {
             let mut controller = self.state.write();
             let applied = controller.apply(&ticketed, result);
             let follow_ups = if applied {
-                self.follow_ups(&mut controller, ticketed.work.kind())
+                Self::follow_ups(&mut controller, ticketed.work.kind())
             } else {
                 Vec::new()
             };
@@ -89,13 +93,16 @@ impl Dispatch {
         if !applied {
             return;
         }
-        self.revision.set(self.revision.peek().wrapping_add(1));
+        { let next = self.revision.peek().wrapping_add(1); self.revision.set(next); }
         for follow_up in follow_ups {
+            if !self.state.read().is_current(&follow_up) {
+                continue;
+            }
             Box::pin(self.deliver(follow_up)).await;
         }
     }
 
-    fn follow_ups(&self, controller: &mut Controller, kind: WorkKind) -> Vec<TicketedWork> {
+    fn follow_ups(controller: &mut Controller, kind: WorkKind) -> Vec<TicketedWork> {
         match kind {
             WorkKind::Instances => navigation_work(controller)
                 .into_iter()
@@ -125,7 +132,7 @@ impl Dispatch {
         }
     }
 
-    fn send(&self, work: Work) {
+    fn send(mut self, work: Work) {
         let ticketed = {
             let mut controller = self.state.write();
             controller.enqueue(work)
@@ -135,54 +142,58 @@ impl Dispatch {
         }
     }
 
-    fn send_all(&self, work: Vec<Work>) {
+    fn send_all(mut self, work: Vec<Work>) {
         for item in work {
             self.send(item);
         }
     }
 
-    fn request(&self, work: Option<TicketedWork>) {
+    fn request(self, work: Option<TicketedWork>) {
         if let Some(work) = work {
             self.send_ticketed(work);
         }
     }
 
-    fn select_instance(&self, key: String) {
-        self.stream_generation.set(self.stream_generation.peek().wrapping_add(1));
+    fn select_instance(mut self, key: String) {
+        { let next = self.stream_generation.peek().wrapping_add(1); self.stream_generation.set(next); }
         self.state.write().select_instance(&key);
         self.search_input.set(String::new());
         self.navigate();
     }
 
-    fn open_page(&self, page_id: String, item_id: Option<String>) {
+    fn open_page(mut self, page_id: String, item_id: Option<String>) {
         self.state.write().select_page(&page_id, item_id.as_deref());
         self.search_input.set(String::new());
         self.navigate();
     }
 
-    fn change_view(&self, view: ExplorerView) {
+    fn change_view(mut self, view: ExplorerView) {
         self.state.write().select_view(view);
         self.navigate();
     }
 
-    fn clear_page(&self) {
+    fn clear_page(mut self) {
         self.state.write().clear_page();
         self.navigate();
     }
 
-    fn back(&self) {
+    fn back(mut self) {
         if self.state.write().back() {
             self.navigate();
         }
     }
 
-    fn navigate(&self) {
-        let work = navigation_work(&self.state.read());
+    fn navigate(mut self) {
+        let work = {
+            let mut controller = self.state.write();
+            controller.advance_generation();
+            navigation_work(&controller)
+        };
         self.changed();
         self.send_all(work);
     }
 
-    fn connect(&self, project: String, organization: String) {
+    fn connect(mut self, project: String, organization: String) {
         {
             let mut state = self.state.write();
             state.project = project.clone();
@@ -193,10 +204,8 @@ impl Dispatch {
             project,
             organization,
         )));
-        self.stream_generation
-            .set(self.stream_generation.peek().wrapping_add(1));
-        self.poll_generation
-            .set(self.poll_generation.peek().wrapping_add(1));
+        { let next = self.stream_generation.peek().wrapping_add(1); self.stream_generation.set(next); }
+        { let next = self.poll_generation.peek().wrapping_add(1); self.poll_generation.set(next); }
         self.changed();
         self.send(Work::Instances);
     }
@@ -204,20 +213,20 @@ impl Dispatch {
 
 #[component]
 pub fn KnowledgeScreen(initial_query: String) -> Element {
-    let state = use_signal(|| {
+    let mut state = use_signal(|| {
         let mut controller = Controller::default();
         controller.url = ExplorerUrl::parse(&initial_query);
         controller
     });
-    let client = use_signal(|| Rc::new(HttpKnowledgeClient::default()));
-    let revision = use_signal(|| 0_u64);
-    let search_input = use_signal(String::new);
-    let search_generation = use_signal(|| 0_u64);
-    let stream_generation = use_signal(|| 0_u64);
-    let poll_generation = use_signal(|| 0_u64);
-    let visible = use_signal(is_visible);
-    let project_input = use_signal(String::new);
-    let organization_input = use_signal(String::new);
+    let mut client = use_signal(|| Rc::new(HttpKnowledgeClient::default()));
+    let mut revision = use_signal(|| 0_u64);
+    let mut search_input = use_signal(String::new);
+    let mut search_generation = use_signal(|| 0_u64);
+    let mut stream_generation = use_signal(|| 0_u64);
+    let mut poll_generation = use_signal(|| 0_u64);
+    let mut visible = use_signal(is_visible);
+    let mut project_input = use_signal(String::new);
+    let mut organization_input = use_signal(String::new);
     let dispatch = Dispatch {
         state,
         client,
@@ -244,7 +253,7 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
         }
     });
 
-    let effect_dispatch = dispatch.clone();
+    let mut effect_dispatch = dispatch.clone();
     use_effect(move || {
         if client.peek().project().is_empty() {
             return;
@@ -252,15 +261,15 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
         effect_dispatch.send_all(initial_work(&state.peek().url));
     });
 
-    let effect_dispatch = dispatch.clone();
+    let mut effect_dispatch = dispatch.clone();
     use_effect(move || {
         let query = search_input.read().clone();
         let generation = search_generation.peek().wrapping_add(1);
         search_generation.set(generation);
-        let dispatch = effect_dispatch.clone();
+        let mut dispatch = effect_dispatch.clone();
         spawn(async move {
             sleep(SEARCH_DEBOUNCE_MS).await;
-            if search_generation.peek() != generation {
+            if *search_generation.peek() != generation {
                 return;
             }
             let work = set_search_query(&mut dispatch.state.write(), &query);
@@ -273,33 +282,33 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
         state.with(|controller| controller.selected_instance().map(str::to_owned))
     });
     let configured_for_stream = !state.read().project.is_empty();
-    let effect_dispatch = dispatch.clone();
+    let mut effect_dispatch = dispatch.clone();
     use_effect(move || {
         stream_generation.read();
-        let is_visible = *visible.read();
+        let currently_visible = *visible.read();
         let Some(key) = selected_key
             .read()
             .clone()
-            .filter(|_| configured_for_stream && is_visible)
+            .filter(|_| configured_for_stream && currently_visible)
         else {
             return;
         };
-        let generation = stream_generation.peek();
-        let dispatch = effect_dispatch.clone();
+        let generation = *stream_generation.peek();
+        let mut dispatch = effect_dispatch.clone();
         spawn(async move {
             run_events(dispatch, key, generation).await;
         });
     });
 
-    let effect_dispatch = dispatch.clone();
+    let mut effect_dispatch = dispatch.clone();
     use_effect(move || {
-        let generation = poll_generation.read();
-        let is_visible = *visible.read();
+        let generation = *poll_generation.read();
+        let currently_visible = *visible.read();
         let configured = !client.read().project().is_empty();
-        if !configured || !is_visible {
+        if !configured || !currently_visible {
             return;
         }
-        let dispatch = effect_dispatch.clone();
+        let mut dispatch = effect_dispatch.clone();
         spawn(async move {
             loop {
                 let live = dispatch.state.with_peek(|controller| controller.live);
@@ -309,7 +318,7 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
                     POLL_INTERVAL_MS
                 };
                 sleep(interval).await;
-                if poll_generation.peek() != generation || !is_visible() {
+                if *poll_generation.peek() != generation || !is_visible() {
                     return;
                 }
                 let work = dispatch
@@ -320,7 +329,7 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
         });
     });
 
-    let effect_dispatch = dispatch.clone();
+    let mut effect_dispatch = dispatch.clone();
     use_effect(move || {
         revision.read();
         let should_load = state.with_peek(|controller| {
@@ -339,7 +348,7 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
         }
     });
 
-    let effect_dispatch = dispatch.clone();
+    let mut effect_dispatch = dispatch.clone();
     use_effect(move || {
         revision.read();
         let should_load = state.with_peek(|controller| {
@@ -358,12 +367,12 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
         let document = web_sys::window().and_then(|window| window.document())?;
         let callback = Rc::new(Closure::<dyn FnMut()>::new(move || {
             let now_visible = is_visible();
-            let was_visible = visible.peek();
+            let was_visible = *visible.peek();
             visible.set(now_visible);
-            stream_generation.set(stream_generation.peek().wrapping_add(1));
-            poll_generation.set(poll_generation.peek().wrapping_add(1));
+            { let next = stream_generation.peek().wrapping_add(1); stream_generation.set(next); }
+            { let next = poll_generation.peek().wrapping_add(1); poll_generation.set(next); }
             if now_visible && !was_visible {
-                revision.set(revision.peek().wrapping_add(1));
+                { let next = revision.peek().wrapping_add(1); revision.set(next); }
             }
         }));
         document
@@ -409,10 +418,10 @@ pub fn KnowledgeScreen(initial_query: String) -> Element {
     }
 
     let snapshot = state.with(|controller| controller.clone());
-    knowledge_body(&snapshot, &dispatch)
+    knowledge_body(&snapshot, dispatch)
 }
 
-fn knowledge_body(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+fn knowledge_body(snapshot: &Controller, dispatch: Dispatch) -> Element {
     let instances = snapshot.instances.data.as_ref();
     rsx! {
         section { class: "knowledge-screen",
@@ -422,7 +431,7 @@ fn knowledge_body(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                     aria_label: "Knowledge instance",
                     value: snapshot.selected_instance().unwrap_or_default(),
                     onchange: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |event| dispatch.select_instance(event.value())
                     },
                     for instance in instances.into_iter().flat_map(|data| data.instances.iter()) {
@@ -445,16 +454,16 @@ fn knowledge_body(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                 p { "None are registered on this server, or you don't have access to any." }
             }
             if instances.is_some() && snapshot.selected_instance().is_none() && snapshot.instances.error.is_none() {
-                knowledge_setup()
+                {knowledge_setup()}
             }
             if snapshot.selected_instance().is_some() {
-                {explorer(snapshot, dispatch)}
+                {explorer(snapshot, dispatch.clone())}
             }
         }
     }
 }
 
-fn instance_failure(snapshot: &Controller, dispatch: &Dispatch, error: &ClientError) -> Element {
+fn instance_failure(snapshot: &Controller, dispatch: Dispatch, error: &ClientError) -> Element {
     match error {
         ClientError::Unauthorized => rsx! {
             div { role: "alert",
@@ -468,13 +477,13 @@ fn instance_failure(snapshot: &Controller, dispatch: &Dispatch, error: &ClientEr
                 p { "{error}" }
             }
         },
-        ClientError::NotFound => knowledge_setup(),
+        ClientError::NotFound => {knowledge_setup()},
         _ => rsx! {
             div { role: "alert",
                 h2 { "Failed to load Knowledge" }
                 p { "{error}" }
                 button { onclick: {
-                    let dispatch = dispatch.clone();
+                    let mut dispatch = dispatch.clone();
                     move |_| dispatch.send(Work::Instances)
                 }, "Retry" }
             }
@@ -492,7 +501,7 @@ fn knowledge_setup() -> Element {
     }
 }
 
-fn explorer(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+fn explorer(snapshot: &Controller, dispatch: Dispatch) -> Element {
     let view = snapshot.url.effective_view();
     rsx! {
         div { role: "tablist", aria_label: "Knowledge views",
@@ -503,11 +512,11 @@ fn explorer(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                     aria_selected: view == tab,
                     tabindex: if view == tab { "0" } else { "-1" },
                     onclick: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |_| dispatch.change_view(tab)
                     },
                     onkeydown: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |event| {
                             let key = event.key();
                             if key == Key::ArrowRight {
@@ -527,12 +536,12 @@ fn explorer(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                 placeholder: "Search pages and notes",
                 value: "{dispatch.search_input}",
                 oninput: {
-                    let dispatch = dispatch.clone();
+                    let mut dispatch = dispatch.clone();
                     move |event| dispatch.search_input.set(event.value())
                 },
             }
         }
-        {search_results(snapshot, dispatch)}
+        {search_results(snapshot, dispatch.clone())}
         if snapshot.graph.loading && snapshot.graph.data.is_none() {
             p { role: "status", "Loading knowledge" }
         }
@@ -551,9 +560,9 @@ fn explorer(snapshot: &Controller, dispatch: &Dispatch) -> Element {
             p { "Agents add pages and notes to Knowledge as they run. They will appear here." }
         }
         match view {
-            ExplorerView::Tree => rsx! { tree_pane(snapshot, dispatch) },
-            ExplorerView::Graph => rsx! { graph_pane(snapshot, dispatch) },
-            ExplorerView::Page => rsx! { page_pane(snapshot, dispatch) },
+            ExplorerView::Tree => {tree_pane(snapshot, dispatch.clone())},
+            ExplorerView::Graph => {graph_pane(snapshot, dispatch.clone())},
+            ExplorerView::Page => {page_pane(snapshot, dispatch.clone())},
         }
         p { role: "status", "{live_label(snapshot.live)}" }
         if let Some(error) = snapshot.live_error.as_ref() {
@@ -571,7 +580,7 @@ fn live_label(live: LiveState) -> &'static str {
     }
 }
 
-fn search_results(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+fn search_results(snapshot: &Controller, dispatch: Dispatch) -> Element {
     if snapshot.search_query.trim().chars().count() < super::controller::MIN_SEARCH_LENGTH {
         return rsx! {};
     }
@@ -591,7 +600,7 @@ fn search_results(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                         aria_selected: "false",
                         button {
                             onclick: {
-                                let dispatch = dispatch.clone();
+                                let mut dispatch = dispatch.clone();
                                 let id = hit.page().id.clone();
                                 move |_| dispatch.open_page(id.clone(), None)
                             },
@@ -610,7 +619,7 @@ fn search_results(snapshot: &Controller, dispatch: &Dispatch) -> Element {
     }
 }
 
-fn tree_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+fn tree_pane(snapshot: &Controller, dispatch: Dispatch) -> Element {
     let Some(level) = snapshot.tree.levels.get(&None) else {
         return rsx! { div { role: "status", aria_label: "Loading pages", "Loading pages" } };
     };
@@ -635,7 +644,7 @@ fn tree_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                 if level.next_cursor.is_some() {
                     button {
                         onclick: {
-                            let dispatch = dispatch.clone();
+                            let mut dispatch = dispatch.clone();
                             move |_| {
                                 let work = {
                                     let mut controller = dispatch.state.write();
@@ -658,7 +667,7 @@ fn tree_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
 
 fn tree_levels(
     snapshot: &Controller,
-    dispatch: &Dispatch,
+    dispatch: Dispatch,
     parent: Option<String>,
     depth: usize,
 ) -> Element {
@@ -672,7 +681,7 @@ fn tree_levels(
                 li { key: "{page.id}",
                     button {
                         onclick: {
-                            let dispatch = dispatch.clone();
+                            let mut dispatch = dispatch.clone();
                             let id = page.id.clone();
                             move |_| dispatch.open_page(id.clone(), None)
                         },
@@ -689,7 +698,7 @@ fn tree_levels(
                             aria_label: "{expand_label(snapshot, &page)}",
                             aria_expanded: snapshot.tree.expanded.contains(&page.id),
                             onclick: {
-                                let dispatch = dispatch.clone();
+                                let mut dispatch = dispatch.clone();
                                 let id = page.id.clone();
                                 move |_| {
                                     let work = {
@@ -718,7 +727,7 @@ fn tree_levels(
                             if child_level.next_cursor.is_some() {
                                 button {
                                     onclick: {
-                                        let dispatch = dispatch.clone();
+                                        let mut dispatch = dispatch.clone();
                                         let id = page.id.clone();
                                         move |_| {
                                             let work = {
@@ -751,8 +760,8 @@ fn expand_label(snapshot: &Controller, page: &KnowledgePage) -> String {
     }
 }
 
-fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
-    let graph = snapshot.graph.data.cloned().unwrap_or_default();
+fn graph_pane(snapshot: &Controller, dispatch: Dispatch) -> Element {
+    let graph = snapshot.graph.data.as_ref().cloned().unwrap_or_default();
     let selected = snapshot.url.page.clone();
     let ids = graph
         .pages
@@ -768,7 +777,7 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                     disabled: snapshot.focus_history.is_empty(),
                     title: if snapshot.focus_history.is_empty() { "Nothing to go back to yet" } else { "Back to the previous page" },
                     onclick: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |_| dispatch.back()
                     },
                     "Back"
@@ -777,7 +786,7 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                     aria_label: "All links",
                     aria_pressed: snapshot.all_links,
                     onclick: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |_| {
                             let mut controller = dispatch.state.write();
                             controller.all_links = !controller.all_links;
@@ -791,7 +800,7 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                     aria_label: "Link counts",
                     aria_pressed: snapshot.show_link_counts,
                     onclick: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |_| {
                             let work = {
                                 let mut controller = dispatch.state.write();
@@ -807,7 +816,7 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                 if selected.is_some() {
                     button {
                         onclick: {
-                            let dispatch = dispatch.clone();
+                            let mut dispatch = dispatch.clone();
                             move |_| dispatch.clear_page()
                         },
                         "Clear selection"
@@ -816,26 +825,26 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
             }
             div { role: "group", aria_label: "Zoom",
                 button { aria_label: "Zoom out", title: "Zoom out", onclick: {
-                    let dispatch = dispatch.clone();
+                    let mut dispatch = dispatch.clone();
                     move |_| zoom(dispatch.clone(), -1)
                 }, "Zoom out" }
                 button { aria_label: "Zoom in", title: "Zoom in", onclick: {
-                    let dispatch = dispatch.clone();
+                    let mut dispatch = dispatch.clone();
                     move |_| zoom(dispatch.clone(), 1)
                 }, "Zoom in" }
                 button { aria_label: "Fit view", title: "Fit view", onclick: {
-                    let dispatch = dispatch.clone();
+                    let mut dispatch = dispatch.clone();
                     move |_| zoom(dispatch.clone(), 0)
                 }, "Fit view" }
             }
-            div { "data-testid": "knowledge-graph-container", style: "transform: scale({}); transform-origin: center;", snapshot.graph_zoom,
+            div { "data-testid": "knowledge-graph-container", style: format!("transform: scale({}); transform-origin: center;", snapshot.graph_zoom),
                 ul {
                     for page in graph.pages.iter() {
                         li { key: "{page.id}",
                             button {
                                 aria_label: "Open {page.name}",
                                 onclick: {
-                                    let dispatch = dispatch.clone();
+                                    let mut dispatch = dispatch.clone();
                                     let id = page.id.clone();
                                     move |_| dispatch.open_page(id.clone(), None)
                                 },
@@ -888,13 +897,13 @@ fn graph_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                 }
             }
             if selected.is_some() {
-                {timeline_card(snapshot, dispatch)}
+                {timeline_card(snapshot, dispatch.clone())}
             }
         }
     }
 }
 
-fn zoom(dispatch: Dispatch, direction: i32) {
+fn zoom(mut dispatch: Dispatch, direction: i32) {
     let mut controller = dispatch.state.write();
     controller.graph_zoom = if direction == 0 {
         1.0
@@ -905,7 +914,7 @@ fn zoom(dispatch: Dispatch, direction: i32) {
     dispatch.changed();
 }
 
-fn timeline_card(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+fn timeline_card(snapshot: &Controller, dispatch: Dispatch) -> Element {
     let items = snapshot
         .timeline
         .items
@@ -937,7 +946,7 @@ fn timeline_card(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                     li { key: "{item.id}",
                         button {
                             onclick: {
-                                let dispatch = dispatch.clone();
+                                let mut dispatch = dispatch.clone();
                                 let id = item.id.clone();
                                 move |_| {
                                     let work = {
@@ -967,7 +976,7 @@ fn timeline_card(snapshot: &Controller, dispatch: &Dispatch) -> Element {
             if snapshot.timeline.items.data.as_ref().and_then(|data| data.next_cursor.as_ref()).is_some() {
                 button {
                     onclick: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |_| {
                             let work = {
                                 let mut controller = dispatch.state.write();
@@ -989,7 +998,7 @@ fn item_link_rows(
     more: &[(String, bool)],
     item_id: &str,
     snapshot: &Controller,
-    dispatch: &Dispatch,
+    dispatch: Dispatch,
 ) -> Element {
     let incoming = rows
         .iter()
@@ -1009,7 +1018,7 @@ fn item_link_rows(
                         key: "{row.page_id}:{row.end_item_id:?}:{row.incoming}",
                         button {
                             onclick: {
-                                let dispatch = dispatch.clone();
+                                let mut dispatch = dispatch.clone();
                                 let page_id = row.page_id.clone();
                                 let item_id = row.end_item_id.clone();
                                 move |_| dispatch.open_page(page_id.clone(), item_id.clone())
@@ -1031,7 +1040,7 @@ fn item_link_rows(
     }
 }
 
-fn render_linked_pages_for(item_id: &str, snapshot: &Controller, dispatch: &Dispatch) -> Element {
+fn render_linked_pages_for(item_id: &str, snapshot: &Controller, dispatch: Dispatch) -> Element {
     let Some(links) = snapshot.timeline.links.data.as_ref() else {
         return rsx! {};
     };
@@ -1066,7 +1075,7 @@ fn render_linked_pages_for(item_id: &str, snapshot: &Controller, dispatch: &Disp
                 li { key: "{page.id}",
                     button {
                         onclick: {
-                            let dispatch = dispatch.clone();
+                            let mut dispatch = dispatch.clone();
                             let id = page.id.clone();
                             move |_| dispatch.open_page(id.clone(), None)
                         },
@@ -1078,7 +1087,7 @@ fn render_linked_pages_for(item_id: &str, snapshot: &Controller, dispatch: &Disp
     }
 }
 
-fn render_item_body(body: &Option<String>, snapshot: &Controller, dispatch: &Dispatch) -> Element {
+fn render_item_body(body: &Option<String>, snapshot: &Controller, dispatch: Dispatch) -> Element {
     let Some(body) = body.as_deref() else {
         return rsx! {};
     };
@@ -1101,7 +1110,7 @@ fn render_item_body(body: &Option<String>, snapshot: &Controller, dispatch: &Dis
                                     "data-testid": "knowledge-body-link",
                                     title: "{link.ref_}",
                                     onclick: {
-                                        let dispatch = dispatch.clone();
+                                        let mut dispatch = dispatch.clone();
                                         let id = page.id.clone();
                                         move |_| dispatch.open_page(id.clone(), Some(item_id.clone()))
                                     },
@@ -1114,7 +1123,7 @@ fn render_item_body(body: &Option<String>, snapshot: &Controller, dispatch: &Dis
                                     "data-testid": "knowledge-body-link",
                                     title: "{link.ref_}",
                                     onclick: {
-                                        let dispatch = dispatch.clone();
+                                        let mut dispatch = dispatch.clone();
                                         let id = page.id.clone();
                                         move |_| dispatch.open_page(id.clone(), None)
                                     },
@@ -1137,7 +1146,7 @@ fn render_item_body(body: &Option<String>, snapshot: &Controller, dispatch: &Dis
     }
 }
 
-fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> Element {
+fn sequence_view(snapshot: &Controller, dispatch: Dispatch, position: bool) -> Element {
     let info = snapshot
         .page
         .data
@@ -1155,7 +1164,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                         r#type: "search",
                         value: "{snapshot.filters.query}",
                         oninput: {
-                            let dispatch = dispatch.clone();
+                            let mut dispatch = dispatch.clone();
                             move |event| {
                                 let value = event.value();
                                 let work = {
@@ -1175,7 +1184,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                             r#type: "datetime-local",
                             value: "{snapshot.filters.from}",
                             oninput: {
-                                let dispatch = dispatch.clone();
+                                let mut dispatch = dispatch.clone();
                             move |event| {
                                 let value = event.value();
                                 let work = {
@@ -1194,7 +1203,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                             r#type: "datetime-local",
                             value: "{snapshot.filters.to}",
                             oninput: {
-                                let dispatch = dispatch.clone();
+                                let mut dispatch = dispatch.clone();
                             move |event| {
                                 let value = event.value();
                                 let work = {
@@ -1217,7 +1226,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                             super::controller::TypeFilter::Type(kind) => kind.as_str(),
                         },
                         onchange: {
-                            let dispatch = dispatch.clone();
+                            let mut dispatch = dispatch.clone();
                             move |event| {
                                 let value = event.value();
                                 let work = {
@@ -1247,7 +1256,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                 button {
                     aria_pressed: snapshot.filters.reversed,
                     onclick: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |_| {
                             let work = {
                                 let mut controller = dispatch.state.write();
@@ -1261,11 +1270,40 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                     "Reverse order"
                 }
             }
-            if snapshot.sequence.pages.iter().any(|page| page.loading) && items.is_empty() {
-                p { role: "status", "Loading items…" }
+            if !position && !valid_datetime_filters(&snapshot.filters) {
+                p { role: "alert", "Enter a valid local date and time." }
+            }
+            if snapshot.sequence.loading() {
+                p { role: "status",
+                    if items.is_empty() {
+                        "Loading items…"
+                    } else {
+                        "Loading more items…"
+                    }
+                }
             }
             if let Some(error) = snapshot.sequence.load_error() {
-                p { role: "alert", "Failed to load the items: {error}" }
+                p { role: "alert",
+                    if snapshot.sequence.failed_page_index() == Some(0) {
+                        "Failed to load the items: {error}"
+                    } else {
+                        "Failed to load more items: {error}"
+                    }
+                }
+                button {
+                    onclick: {
+                        let mut dispatch = dispatch.clone();
+                        move |_| {
+                            let work = {
+                                let mut controller = dispatch.state.write();
+                                retry_sequence_page(&mut controller, position)
+                            };
+                            dispatch.request(work);
+                            dispatch.changed();
+                        }
+                    },
+                    "Retry"
+                }
             }
             if !items.is_empty() || focused.is_some() {
                 ol { aria_label: "Sequence items",
@@ -1280,7 +1318,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                         }
                     }
                 }
-            } else if !snapshot.sequence.pages.iter().any(|page| page.loading) && snapshot.sequence.load_error().is_none() {
+            } else if !snapshot.sequence.loading() && snapshot.sequence.load_error().is_none() {
                 p { "No items here yet." }
             }
             if snapshot.sequence.focused.loading {
@@ -1291,8 +1329,11 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
             }
             if snapshot.sequence.next_cursor().is_some() {
                 button {
+                    // A page is already in flight: another click would enqueue
+                    // the same index and invalidate its ticket.
+                    disabled: snapshot.sequence.loading(),
                     onclick: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |_| {
                             let work = {
                                 let mut controller = dispatch.state.write();
@@ -1302,13 +1343,19 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
                             dispatch.changed();
                         }
                     },
-                    "Load more"
+                    if position {
+                        "Load more items"
+                    } else if snapshot.filters.reversed {
+                        "Load newer items"
+                    } else {
+                        "Load older items"
+                    }
                 }
             }
             if focused_id.is_some() {
                 button {
                     onclick: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |_| {
                             clear_focus(&mut dispatch.state.write());
                             dispatch.changed();
@@ -1324,7 +1371,7 @@ fn sequence_view(snapshot: &Controller, dispatch: &Dispatch, position: bool) -> 
 fn sequence_item_row(
     item: &KnowledgeSequenceItem,
     snapshot: &Controller,
-    dispatch: &Dispatch,
+    dispatch: Dispatch,
     focused: bool,
 ) -> Element {
     let id = item.id.clone();
@@ -1352,7 +1399,7 @@ fn sequence_item_row(
                     if let Some(page_id) = item.page_id.as_ref() {
                         button {
                             onclick: {
-                                let dispatch = dispatch.clone();
+                                let mut dispatch = dispatch.clone();
                                 let id = page_id.clone();
                                 move |_| dispatch.open_page(id.clone(), None)
                             },
@@ -1389,7 +1436,7 @@ fn sequence_item_row(
                 button {
                     aria_label: "Focus item",
                     onclick: {
-                        let dispatch = dispatch.clone();
+                        let mut dispatch = dispatch.clone();
                         move |_| {
                             let work = {
                                 let mut controller = dispatch.state.write();
@@ -1425,9 +1472,9 @@ fn property_text(value: &serde_json::Value) -> String {
     }
 }
 
-async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
+async fn run_events(mut dispatch: Dispatch, key: String, generation: u64) {
     loop {
-        if dispatch.stream_generation.peek() != generation {
+        if *dispatch.stream_generation.peek() != generation {
             return;
         }
         {
@@ -1456,7 +1503,7 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
         let response = match request.send().await {
             Ok(response) => response,
             Err(error) => {
-                if dispatch.stream_generation.peek() != generation {
+                if *dispatch.stream_generation.peek() != generation {
                     return;
                 }
                 live_error(
@@ -1472,7 +1519,7 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
         if !response.ok() {
             let error = status_error(response.status());
             let final_error = error.is_final();
-            if dispatch.stream_generation.peek() != generation {
+            if *dispatch.stream_generation.peek() != generation {
                 return;
             }
             live_error(&mut dispatch.state.write(), error);
@@ -1485,7 +1532,7 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
             continue;
         }
         let Some(body) = response.body() else {
-            if dispatch.stream_generation.peek() != generation {
+            if *dispatch.stream_generation.peek() != generation {
                 return;
             }
             live_error(
@@ -1505,7 +1552,7 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
         let reader: ReadableStreamDefaultReader = body.get_reader().unchecked_into();
         let mut buffer = String::new();
         loop {
-            if dispatch.stream_generation.peek() != generation {
+            if *dispatch.stream_generation.peek() != generation {
                 abort.abort();
                 let _ = reader.cancel();
                 return;
@@ -1514,7 +1561,7 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
             let result = match JsFuture::from(promise).await {
                 Ok(result) => result,
                 Err(error) => {
-                    if dispatch.stream_generation.peek() != generation {
+                    if *dispatch.stream_generation.peek() != generation {
                         abort.abort();
                         let _ = reader.cancel();
                         return;
@@ -1574,7 +1621,7 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
             }
         }
         let _ = reader.release_lock();
-        if dispatch.stream_generation.peek() != generation {
+        if *dispatch.stream_generation.peek() != generation {
             return;
         }
         live_error(
@@ -1586,7 +1633,7 @@ async fn run_events(dispatch: Dispatch, key: String, generation: u64) {
     }
 }
 
-fn page_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
+fn page_pane(snapshot: &Controller, dispatch: Dispatch) -> Element {
     let Some(page_id) = snapshot.url.page.clone() else {
         return rsx! { div { role: "tabpanel", aria_label: "Page", p { "Select a page to read it." } } };
     };
@@ -1606,7 +1653,7 @@ fn page_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                         if !error.is_final() { h2 { "Failed to load the page" } }
                         p { "{error}" }
                         button { onclick: {
-                            let dispatch = dispatch.clone();
+                            let mut dispatch = dispatch.clone();
                             let id = page_id.clone();
                             move |_| {
                                 let key = dispatch.state.read().selected_instance().unwrap_or_default().to_owned();
@@ -1631,7 +1678,7 @@ fn page_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
                         button {
                             key: "{ancestor.id}",
                             onclick: {
-                                let dispatch = dispatch.clone();
+                                let mut dispatch = dispatch.clone();
                                 let id = ancestor.id.clone();
                                 move |_| dispatch.open_page(id.clone(), None)
                             },
@@ -1658,7 +1705,7 @@ fn page_pane(snapshot: &Controller, dispatch: &Dispatch) -> Element {
     }
 }
 
-fn page_links_section(snapshot: &Controller, dispatch: &Dispatch, page: &KnowledgePage) -> Element {
+fn page_links_section(snapshot: &Controller, dispatch: Dispatch, page: &KnowledgePage) -> Element {
     let links = snapshot.page_links.data.as_ref();
     let outgoing = links
         .map(|links| {
@@ -1694,7 +1741,7 @@ fn page_links_section(snapshot: &Controller, dispatch: &Dispatch, page: &Knowled
                         li { key: "{edge.from_page_id}:{edge.to_page_id}:{edge.kind}",
                             button {
                                 onclick: {
-                                    let dispatch = dispatch.clone();
+                                    let mut dispatch = dispatch.clone();
                                     let id = edge.to_page_id.clone();
                                     move |_| dispatch.open_page(id.clone(), None)
                                 },
@@ -1711,7 +1758,7 @@ fn page_links_section(snapshot: &Controller, dispatch: &Dispatch, page: &Knowled
                         li { key: "{edge.from_page_id}:{edge.to_page_id}:{edge.kind}",
                             button {
                                 onclick: {
-                                    let dispatch = dispatch.clone();
+                                    let mut dispatch = dispatch.clone();
                                     let id = edge.from_page_id.clone();
                                     move |_| dispatch.open_page(id.clone(), None)
                                 },
@@ -1728,7 +1775,7 @@ fn page_links_section(snapshot: &Controller, dispatch: &Dispatch, page: &Knowled
     }
 }
 
-fn notes_section(snapshot: &Controller, dispatch: &Dispatch, view: &KnowledgePageView) -> Element {
+fn notes_section(snapshot: &Controller, dispatch: Dispatch, view: &KnowledgePageView) -> Element {
     rsx! {
         section { aria_label: "Notes",
             h3 { "Notes" }
@@ -1750,7 +1797,7 @@ fn notes_section(snapshot: &Controller, dispatch: &Dispatch, view: &KnowledgePag
             if view.notes_next_cursor.is_some() {
                 button {
                                     onclick: {
-                                        let dispatch = dispatch.clone();
+                                        let mut dispatch = dispatch.clone();
                                         move |_| {
                                             let work = {
                                                 let mut controller = dispatch.state.write();
@@ -1806,7 +1853,7 @@ fn stamped_section(view: &KnowledgePageView) -> Element {
     }
 }
 
-fn related_section(view: &KnowledgePageView, dispatch: &Dispatch) -> Element {
+fn related_section(view: &KnowledgePageView, dispatch: Dispatch) -> Element {
     rsx! {
         section { aria_label: "Pages",
             h3 { "Related pages" }
@@ -1818,7 +1865,7 @@ fn related_section(view: &KnowledgePageView, dispatch: &Dispatch) -> Element {
                     li { key: "{page.id}",
                         button {
                             onclick: {
-                                let dispatch = dispatch.clone();
+                                let mut dispatch = dispatch.clone();
                                 let id = page.id.clone();
                                 move |_| dispatch.open_page(id.clone(), None)
                             },

@@ -28,7 +28,10 @@ pub fn visible_links(
         .iter()
         .map(String::as_str)
         .collect::<std::collections::BTreeSet<_>>();
-    let mut unique = BTreeMap::new();
+    // Keep first-seen order: the focus cap is applied to the edges in the
+    // order supplied by the graph, not to lexicographically sorted page IDs.
+    let mut seen = std::collections::BTreeSet::new();
+    let mut unique = Vec::new();
     for edge in edges {
         if edge.source == edge.target
             || !known.contains(edge.source.as_str())
@@ -36,79 +39,79 @@ pub fn visible_links(
         {
             continue;
         }
-        unique
-            .entry((edge.kind.clone(), edge.source.clone(), edge.target.clone()))
-            .or_insert_with(|| VisibleLink {
+        let key = (edge.kind.clone(), edge.source.clone(), edge.target.clone());
+        if seen.insert(key) {
+            unique.push(VisibleLink {
                 source: edge.source.clone(),
                 target: edge.target.clone(),
                 kind: edge.kind.clone(),
             });
+        }
     }
-    let unique = unique.into_values().collect::<Vec<_>>();
-    let pairs = unique
-        .iter()
-        .map(|edge| ((edge.source.clone(), edge.target.clone()), edge))
-        .collect::<BTreeMap<_, _>>();
+    let edge_key = |edge: &VisibleLink| {
+        (
+            edge.kind.clone(),
+            edge.source.clone(),
+            edge.target.clone(),
+        )
+    };
     let mut shown = std::collections::BTreeSet::new();
     let mut more = LinkCount::default();
     if all {
-        shown.extend(
-            unique
-                .iter()
-                .map(|edge| (edge.kind.clone(), edge.source.clone(), edge.target.clone())),
-        );
+        shown.extend(unique.iter().map(edge_key));
     } else if let Some(selected) = selected {
+        // Cap distinct neighbouring pages, not individual edge kinds. Once a
+        // page is admitted or over the cap, all of its edge kinds share that
+        // decision; otherwise one page could consume the cap twice and be
+        // reported as both visible and hidden.
         let mut admitted = std::collections::BTreeSet::new();
         let mut over = std::collections::BTreeSet::new();
         let (mut incoming, mut outgoing) = (0, 0);
         for edge in &unique {
-            let side = if edge.source == selected {
-                &mut outgoing
+            let (side, neighbour, is_outgoing) = if edge.source == selected {
+                (&mut outgoing, &edge.target, true)
             } else if edge.target == selected {
-                &mut incoming
+                (&mut incoming, &edge.source, false)
             } else {
                 continue;
             };
-            let pair = (edge.source.clone(), edge.target.clone());
-            if !admitted.contains(&pair) && !over.contains(&pair) {
+            if !admitted.contains(neighbour) && !over.contains(neighbour) {
                 if *side >= FOCUS_LINK_CAP {
-                    over.insert(pair);
-                    if edge.source == selected {
+                    over.insert(neighbour.clone());
+                    if is_outgoing {
                         more.outgoing += 1;
                     } else {
                         more.incoming += 1;
                     }
                 } else {
-                    admitted.insert(pair.clone());
+                    admitted.insert(neighbour.clone());
                     *side += 1;
                 }
             }
-            if admitted.contains(&pair) {
-                shown.insert((edge.kind.clone(), edge.source.clone(), edge.target.clone()));
+            if admitted.contains(neighbour) {
+                shown.insert(edge_key(edge));
             }
         }
     }
     let drawn = unique
         .iter()
-        .filter(|edge| {
-            shown.contains(&(edge.kind.clone(), edge.source.clone(), edge.target.clone()))
-        })
+        .filter(|edge| shown.contains(&edge_key(edge)))
         .map(|edge| (edge.source.clone(), edge.target.clone()))
         .collect::<std::collections::BTreeSet<_>>();
     let mut hidden = BTreeMap::<String, LinkCount>::new();
-    for ((source, target), _) in &pairs {
-        if drawn.contains(&(source.clone(), target.clone())) {
+    let mut hidden_pairs = std::collections::BTreeSet::new();
+    for edge in &unique {
+        let key = (edge.source.clone(), edge.target.clone());
+        if drawn.contains(&key) || !hidden_pairs.insert(key) {
             continue;
         }
-        hidden.entry(source.clone()).or_default().outgoing += 1;
-        hidden.entry(target.clone()).or_default().incoming += 1;
+        hidden.entry(edge.source.clone()).or_default().outgoing += 1;
+        hidden.entry(edge.target.clone()).or_default().incoming += 1;
     }
     LinkVisibility {
         edges: unique
             .into_iter()
-            .filter(|edge| {
-                shown.contains(&(edge.kind.clone(), edge.source.clone(), edge.target.clone()))
-            })
+            .filter(|edge| shown.contains(&edge_key(edge)))
             .collect(),
         hidden,
         more,

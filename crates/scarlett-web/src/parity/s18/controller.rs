@@ -14,12 +14,18 @@ pub struct Remote<T> {
     pub data: Option<T>,
     pub loading: bool,
     pub error: Option<ClientError>,
+    pub generation: u64,
 }
 
 impl<T> Remote<T> {
-    pub fn start(&mut self) {
+    pub fn start(&mut self, generation: u64) {
+        self.generation = generation;
         self.loading = true;
         self.error = None;
+    }
+
+    pub fn needs_load(&self, generation: u64) -> bool {
+        self.data.is_none() && (self.generation != generation || !self.loading)
     }
 
     pub fn finish(&mut self, result: Result<T, ClientError>) {
@@ -29,7 +35,10 @@ impl<T> Remote<T> {
                 self.data = Some(data);
                 self.error = None;
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.data = None;
+                self.error = Some(error);
+            }
         }
     }
 }
@@ -114,20 +123,48 @@ impl SequenceState {
     }
 
     pub fn next_cursor(&self) -> Option<String> {
-        if self
-            .pages
-            .iter()
-            .any(|page| page.loading || page.data.is_none())
-        {
-            return None;
+        let mut next_cursor = None;
+        for page in &self.pages {
+            let Some(data) = page.data.as_ref() else {
+                break;
+            };
+            next_cursor = data.next_cursor.clone();
         }
+        next_cursor
+    }
+
+    pub fn loading(&self) -> bool {
+        self.pages.iter().any(|page| page.loading)
+    }
+
+    /// The cursor a reload of `index` must use, or `None` when the pages before
+    /// `index` do not form a contiguous chain (reloading then would silently
+    /// restart the sequence at page 0 and desynchronise cursors from pages).
+    pub fn cursor_for(&self, index: usize) -> Option<Option<String>> {
+        if index == 0 {
+            return Some(None);
+        }
+        let previous = self.pages.get(index - 1)?.data.as_ref()?;
+        previous.next_cursor.clone().map(Some)
+    }
+
+    pub fn failed_page_index(&self) -> Option<usize> {
         self.pages
-            .last()
-            .and_then(|page| page.data.as_ref()?.next_cursor.clone())
+            .iter()
+            .position(|page| page.data.is_none())
+            .filter(|index| self.pages[*index].error.is_some())
     }
 
     pub fn load_error(&self) -> Option<&ClientError> {
-        self.pages.iter().find_map(|page| page.error.as_ref())
+        self.failed_page_index()
+            .and_then(|index| self.pages[index].error.as_ref())
+    }
+
+    fn reload_index(&self, generation: u64) -> Option<usize> {
+        self.pages
+            .iter()
+            .position(|page| page.needs_load(generation))
+            .filter(|index| self.cursor_for(*index).is_some())
     }
 }
 
@@ -224,6 +261,10 @@ pub enum Work {
     },
 }
 
+fn sequence_ticket_key(key: &str, page_id: &str, index: usize) -> String {
+    format!("sequence:{key}:{page_id}:{index}")
+}
+
 impl Work {
     pub fn ticket_key(&self) -> String {
         match self {
@@ -237,22 +278,8 @@ impl Work {
                 key,
                 page_id,
                 index,
-                request,
-            } => format!(
-                "sequence:{key}:{page_id}:{index}:{:?}",
-                (
-                    &request.item_id,
-                    &request.since,
-                    &request.until,
-                    &request.order,
-                    &request.types,
-                    request.untyped,
-                    request.include_deleted,
-                    &request.q,
-                    &request.cursor,
-                    request.limit,
-                )
-            ),
+                ..
+            } => sequence_ticket_key(key, page_id, *index),
             Self::FocusedItem {
                 key,
                 page_id,
@@ -354,7 +381,7 @@ impl WorkResult {
             Self::Search(_) => WorkKind::Search,
             Self::Sequence { .. } => WorkKind::Sequence,
             Self::FocusedItem(_) => WorkKind::FocusedItem,
-            Self::TimelineItems(_) => WorkKind::TimelineItems,
+            Self::TimelineItems { .. } => WorkKind::TimelineItems,
             Self::TimelineLinks(_) => WorkKind::TimelineLinks,
             Self::LinkCounts(_) => WorkKind::LinkCounts,
             Self::PageLinks(_) => WorkKind::PageLinks,
@@ -433,11 +460,15 @@ impl Controller {
             .map(|instance| instance.key.as_str())
     }
 
+    pub fn advance_generation(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     pub fn set_url(&mut self, url: ExplorerUrl) {
         let instance_changed = self.url.instance != url.instance;
         let page_changed = self.url.page != url.page;
         let item_changed = self.url.item != url.item;
-        self.generation += 1;
+        self.advance_generation();
         self.url = url;
         if instance_changed {
             self.graph = Remote::default();
@@ -524,13 +555,14 @@ impl Controller {
 
     pub fn enqueue(&mut self, work: Work) -> Option<TicketedWork> {
         let ticket = self.next_ticket(&work.ticket_key());
+        let generation = self.generation;
         let accepted = match &work {
             Work::Instances => {
-                self.instances.start();
+                self.instances.start(generation);
                 true
             }
             Work::Graph { key } if Some(key.as_str()) == self.selected_instance() => {
-                self.graph.start();
+                self.graph.start(generation);
                 true
             }
             Work::Tree {
@@ -555,15 +587,14 @@ impl Controller {
                 if Some(key.as_str()) == self.selected_instance()
                     && self.url.page.as_deref() == Some(page_id.as_str()) =>
             {
-                self.page.start();
+                self.page.start(generation);
                 true
             }
             Work::MoreNotes { key, page_id, .. }
                 if Some(key.as_str()) == self.selected_instance()
                     && self.url.page.as_deref() == Some(page_id.as_str()) =>
             {
-                self.page.loading = true;
-                self.page.error = None;
+                self.page.start(generation);
                 true
             }
             Work::Activity { key, request } => {
@@ -572,7 +603,7 @@ impl Controller {
                 {
                     false
                 } else {
-                    self.activity.start();
+                    self.activity.start(generation);
                     true
                 }
             }
@@ -581,7 +612,7 @@ impl Controller {
                     && query.trim().chars().count() >= MIN_SEARCH_LENGTH
                     && query == &self.search_query
                 {
-                    self.search.start();
+                    self.search.start(generation);
                     true
                 } else {
                     false
@@ -601,7 +632,7 @@ impl Controller {
                 if *index == self.sequence.pages.len() {
                     self.sequence.pages.push(Remote::default());
                 }
-                self.sequence.pages[*index].start();
+                self.sequence.pages[*index].start(generation);
                 true
             }
             Work::FocusedItem {
@@ -612,7 +643,7 @@ impl Controller {
                 && self.url.page.as_deref() == Some(page_id.as_str())
                 && self.url.item.as_deref() == Some(item_id.as_str()) =>
             {
-                self.sequence.focused.start();
+                self.sequence.focused.start(generation);
                 true
             }
             Work::TimelineItems {
@@ -624,7 +655,7 @@ impl Controller {
                 if *append && self.timeline.items.data.is_none() {
                     false
                 } else if self.timeline.page_id.as_deref() == Some(page_id.as_str()) {
-                    self.timeline.items.start();
+                    self.timeline.items.start(generation);
                     true
                 } else {
                     false
@@ -634,21 +665,21 @@ impl Controller {
                 if Some(key.as_str()) == self.selected_instance() =>
             {
                 if self.timeline.page_id.as_deref() == Some(page_id.as_str()) {
-                    self.timeline.links.start();
+                    self.timeline.links.start(generation);
                     true
                 } else {
                     false
                 }
             }
             Work::LinkCounts { key, .. } if Some(key.as_str()) == self.selected_instance() => {
-                self.link_counts.start();
+                self.link_counts.start(generation);
                 true
             }
             Work::PageLinks { key, page_id, .. }
                 if Some(key.as_str()) == self.selected_instance()
                     && self.url.page.as_deref() == Some(page_id.as_str()) =>
             {
-                self.page_links.start();
+                self.page_links.start(generation);
                 true
             }
             Work::LinkedPage { key, reference, .. }
@@ -657,7 +688,7 @@ impl Controller {
                 self.linked_pages
                     .entry(reference.clone())
                     .or_default()
-                    .start();
+                    .start(generation);
                 true
             }
             _ => false,
@@ -841,7 +872,7 @@ pub fn sequence_request(
     filters: &SequenceFilters,
     cursor: Option<String>,
     position: bool,
-) -> SequenceRequest {
+) -> Option<SequenceRequest> {
     let mut request = SequenceRequest {
         cursor,
         ..SequenceRequest::default()
@@ -851,10 +882,10 @@ pub fn sequence_request(
     }
     if !position {
         if !filters.from.trim().is_empty() {
-            request.since = Some(local_datetime_to_utc(&filters.from));
+            request.since = local_datetime_to_utc(&filters.from);
         }
         if !filters.to.trim().is_empty() {
-            request.until = Some(local_datetime_to_utc(&filters.to));
+            request.until = local_datetime_to_utc(&filters.to);
         }
     }
     match &filters.type_filter {
@@ -865,35 +896,198 @@ pub fn sequence_request(
     if !filters.query.is_empty() {
         request.q = Some(filters.query.clone());
     }
-    request
+    if !position
+        && ((!filters.from.trim().is_empty() && request.since.is_none())
+            || (!filters.to.trim().is_empty() && request.until.is_none()))
+    {
+        return None;
+    }
+    Some(request)
 }
 
-pub fn local_datetime_to_utc(value: &str) -> String {
-    let Some((date, time)) = value.split_once('T') else {
-        return value.to_owned();
+pub fn valid_datetime_filters(filters: &SequenceFilters) -> bool {
+    (filters.from.trim().is_empty() || valid_local_datetime(&filters.from))
+        && (filters.to.trim().is_empty() || valid_local_datetime(&filters.to))
+}
+
+/// The components of a `datetime-local` value, shared by validation and
+/// conversion so the two can never disagree about what is accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LocalDateTime {
+    year: u32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    millisecond: u32,
+}
+
+/// Builds the instant from the parsed components instead of reparsing the raw
+/// string, so validation and conversion accept exactly the same values and
+/// `Date` interprets every field as local time like `datetime-local` does.
+#[cfg(target_arch = "wasm32")]
+pub fn local_datetime_to_utc(value: &str) -> Option<String> {
+    let local = parse_local_datetime(value)?;
+    let date = js_sys::Date::new_with_year_month_day_hr_min_sec_milli(
+        local.year,
+        (local.month - 1) as i32,
+        local.day as i32,
+        local.hour as i32,
+        local.minute as i32,
+        local.second as i32,
+        local.millisecond as i32,
+    );
+    date.set_full_year(local.year);
+    (date.get_time().is_finite())
+        .then(|| date.to_iso_string().as_string())
+        .flatten()
+}
+
+/// Non-wasm builds have no browser timezone; the native conversion treats the
+/// local value as UTC so the same parser drives tests and the wasm build.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn local_datetime_to_utc(value: &str) -> Option<String> {
+    let local = parse_local_datetime(value)?;
+    let days = days_from_civil(local.year as i64, local.month, local.day);
+    let seconds = days * 86_400
+        + i64::from(local.hour) * 3_600
+        + i64::from(local.minute) * 60
+        + i64::from(local.second);
+    let (year, month, day, hour, minute, second) = civil_from_unix(seconds)?;
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z",
+        local.millisecond
+    ))
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`), used by the native conversion.
+#[cfg(not(target_arch = "wasm32"))]
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = year - i64::from(month <= 2);
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month = i64::from(month);
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn civil_from_unix(seconds: i64) -> Option<(i64, u32, u32, u32, u32, u32)> {
+    let days = seconds.div_euclid(86_400);
+    let seconds_of_day = seconds.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
+    let year = year + i64::from(month <= 2);
+    Some((
+        year,
+        month as u32,
+        day as u32,
+        (seconds_of_day / 3_600) as u32,
+        ((seconds_of_day % 3_600) / 60) as u32,
+        (seconds_of_day % 60) as u32,
+    ))
+}
+
+fn valid_local_datetime(value: &str) -> bool {
+    parse_local_datetime(value).is_some()
+}
+
+fn parse_local_datetime(value: &str) -> Option<LocalDateTime> {
+    let (date, time) = value.split_once('T')?;
+    let mut date_parts = date.split('-');
+    let (Some(year), Some(month), Some(day), None) = (
+        date_parts.next(),
+        date_parts.next(),
+        date_parts.next(),
+        date_parts.next(),
+    ) else {
+        return None;
     };
-    let mut parts = date.split('-');
-    let (Some(year), Some(month), Some(day), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return value.to_owned();
+    let numeric = |part: &str, width: usize| {
+        part.len() == width && part.bytes().all(|byte| byte.is_ascii_digit())
     };
-    if year.len() != 4
-        || month.len() != 2
-        || day.len() != 2
-        || !year.bytes().all(|byte| byte.is_ascii_digit())
-        || !month.bytes().all(|byte| byte.is_ascii_digit())
-        || !day.bytes().all(|byte| byte.is_ascii_digit())
-        || !time.split_once(':').is_some_and(|(hour, minute)| {
-            hour.len() == 2
-                && minute.len() == 2
-                && hour.bytes().all(|byte| byte.is_ascii_digit())
-                && minute.bytes().all(|byte| byte.is_ascii_digit())
-        })
-    {
-        return value.to_owned();
+    if !numeric(year, 4) || !numeric(month, 2) || !numeric(day, 2) {
+        return None;
     }
-    format!("{value}:00Z")
+    let year = year.parse::<u32>().ok()?;
+    let month = month.parse::<u32>().ok()?;
+    let day = day.parse::<u32>().ok()?;
+    // `datetime-local` carries four-digit years; year 0000 has no meaningful
+    // browser-local instant and is rejected rather than silently reinterpreted.
+    if !(1..=9_999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=days_in_month(year, month)).contains(&day)
+    {
+        return None;
+    }
+    let (time, fraction) = match time.split_once('.') {
+        Some((time, fraction)) => (time, Some(fraction)),
+        None => (time, None),
+    };
+    let time_parts = time.split(':').collect::<Vec<_>>();
+    if !(2..=3).contains(&time_parts.len())
+        || !time_parts.iter().all(|part| numeric(part, 2))
+        // A fractional second is only meaningful once seconds are present.
+        || (fraction.is_some() && time_parts.len() != 3)
+    {
+        return None;
+    }
+    let hour = time_parts[0].parse::<u32>().ok()?;
+    let minute = time_parts[1].parse::<u32>().ok()?;
+    let second = match time_parts.get(2) {
+        Some(part) => part.parse::<u32>().ok()?,
+        None => 0,
+    };
+    if hour >= 24 || minute >= 60 || second >= 60 {
+        return None;
+    }
+    let millisecond = match fraction {
+        // Millisecond precision is what `Date` keeps; extra digits are truncated
+        // rather than rejected, matching the input's own precision rules.
+        Some(fraction)
+            if !fraction.is_empty()
+                && fraction.len() <= 9
+                && fraction.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            let mut padded = fraction.to_owned();
+            while padded.len() < 3 {
+                padded.push('0');
+            }
+            padded[..3].parse::<u32>().ok()?
+        }
+        Some(_) => return None,
+        None => 0,
+    };
+    Some(LocalDateTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        millisecond,
+    })
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year % 400 == 0 || (year % 4 == 0 && year % 100 != 0) => 29,
+        2 => 28,
+        _ => 0,
+    }
 }
 
 pub fn focus_request(item_id: String) -> SequenceRequest {
@@ -950,14 +1144,20 @@ pub fn page_work(controller: &mut Controller) -> Vec<TicketedWork> {
     let Some(page_id) = controller.url.page.clone() else {
         return Vec::new();
     };
-    let Some(view) = controller.page.data.as_ref() else {
-        return Vec::new();
+    let generation = controller.generation;
+    let sequence = {
+        let Some(view) = controller.page.data.as_ref() else {
+            return Vec::new();
+        };
+        if view.page.id != page_id || controller.url.effective_view() != ExplorerView::Page {
+            return Vec::new();
+        }
+        view.sequence.as_ref().map(|sequence| {
+            sequence.order_by == SequenceOrder::Position
+        })
     };
-    if view.page.id != page_id || controller.url.effective_view() != ExplorerView::Page {
-        return Vec::new();
-    }
     let mut work = Vec::new();
-    if controller.activity.data.is_none() && !controller.activity.loading {
+    if controller.activity.needs_load(generation) {
         if let Some(ticketed) = controller.enqueue(Work::Activity {
             key: key.clone(),
             request: ActivityRequest {
@@ -968,7 +1168,7 @@ pub fn page_work(controller: &mut Controller) -> Vec<TicketedWork> {
             work.push(ticketed);
         }
     }
-    if controller.page_links.data.is_none() && !controller.page_links.loading {
+    if controller.page_links.needs_load(generation) {
         if let Some(ticketed) = controller.enqueue(Work::PageLinks {
             key: key.clone(),
             page_id: page_id.clone(),
@@ -976,17 +1176,29 @@ pub fn page_work(controller: &mut Controller) -> Vec<TicketedWork> {
             work.push(ticketed);
         }
     }
-    let info = view.sequence.as_ref();
-    let position = info.is_some_and(|sequence| sequence.order_by == SequenceOrder::Position);
-    if info.is_some() && controller.sequence.pages.is_empty() {
-        let request = sequence_request(&controller.filters, None, position);
-        if let Some(ticketed) = controller.enqueue(Work::Sequence {
-            key: key.clone(),
-            page_id: page_id.clone(),
-            index: 0,
-            request,
-        }) {
-            work.push(ticketed);
+    if let Some(position) = sequence {
+        work.extend(reanchor_sequence(controller, position));
+        let reload = controller.sequence.reload_index(generation);
+        let cursor = match reload {
+            Some(index) => controller
+                .sequence
+                .cursor_for(index)
+                .map(|cursor| (index, cursor)),
+            None if controller.sequence.pages.is_empty() => Some((0, None)),
+            None => None,
+        };
+        if let Some((index, cursor)) = cursor {
+            let Some(request) = sequence_request(&controller.filters, cursor, position) else {
+                return work;
+            };
+            if let Some(ticketed) = controller.enqueue(Work::Sequence {
+                key: key.clone(),
+                page_id: page_id.clone(),
+                index,
+                request,
+            }) {
+                work.push(ticketed);
+            }
         }
     }
     work.extend(linked_page_work(controller));
@@ -1066,12 +1278,15 @@ pub fn more_notes(controller: &mut Controller) -> Option<TicketedWork> {
 }
 
 pub fn apply_filters(controller: &mut Controller, position: bool) -> Option<TicketedWork> {
+    if !position && !valid_datetime_filters(&controller.filters) {
+        return None;
+    }
     let key = controller.selected_instance()?.to_owned();
     let page_id = controller.url.page.clone()?;
     controller.invalidate_sequence(&key, &page_id);
     controller.sequence.clear();
     controller.sequence.pages.push(Remote::default());
-    let request = sequence_request(&controller.filters, None, position);
+    let request = sequence_request(&controller.filters, None, position)?;
     controller.enqueue(Work::Sequence {
         key,
         page_id,
@@ -1080,12 +1295,45 @@ pub fn apply_filters(controller: &mut Controller, position: bool) -> Option<Tick
     })
 }
 
-pub fn more_sequence(controller: &mut Controller, position: bool) -> Option<TicketedWork> {
-    let cursor = controller.sequence.next_cursor()?;
-    let index = controller.sequence.pages.len();
+pub fn retry_sequence_page(controller: &mut Controller, position: bool) -> Option<TicketedWork> {
+    let index = controller.sequence.failed_page_index()?;
+    let cursor = controller.sequence.cursor_for(index)?;
     let key = controller.selected_instance()?.to_owned();
     let page_id = controller.url.page.clone()?;
-    let request = sequence_request(&controller.filters, Some(cursor.clone()), position);
+    let request = sequence_request(&controller.filters, cursor, position)?;
+    controller.enqueue(Work::Sequence {
+        key,
+        page_id,
+        index,
+        request,
+    })
+}
+
+pub fn more_sequence(controller: &mut Controller, position: bool) -> Option<TicketedWork> {
+    // Never enqueue the same index twice: a second click would bump the ticket
+    // and orphan the request already in flight.
+    if controller.sequence.loading() {
+        return None;
+    }
+    let cursor = controller.sequence.next_cursor()?;
+    let index = controller
+        .sequence
+        .pages
+        .iter()
+        .position(|page| page.data.is_none())
+        .unwrap_or(controller.sequence.pages.len());
+    let key = controller.selected_instance()?.to_owned();
+    let page_id = controller.url.page.clone()?;
+    // Validate the filters and build the request before touching any state, so
+    // an invalid datetime-local filter cannot discard already-loaded pages.
+    let request = sequence_request(&controller.filters, Some(cursor.clone()), position)?;
+    if index + 1 < controller.sequence.pages.len() {
+        for page_index in index + 1..controller.sequence.pages.len() {
+            controller.next_ticket(&sequence_ticket_key(&key, &page_id, page_index));
+        }
+        controller.sequence.pages.truncate(index + 1);
+        controller.sequence.cursors.truncate(index.min(controller.sequence.cursors.len()));
+    }
     let ticketed = controller.enqueue(Work::Sequence {
         key,
         page_id,
@@ -1190,7 +1438,7 @@ pub fn live_message(controller: &mut Controller, key: &str, event: &str) {
     if event == "connected" {
         return;
     }
-    controller.generation += 1;
+    controller.advance_generation();
 }
 
 pub fn refresh_work(controller: &Controller) -> Vec<Work> {
@@ -1360,20 +1608,31 @@ pub fn reanchor_sequence(controller: &mut Controller, position: bool) -> Vec<Tic
         if previous.next_cursor.as_deref() == Some(controller.sequence.cursors[index].as_str()) {
             continue;
         }
-        match &previous.next_cursor {
-            Some(cursor) => controller.sequence.cursors[index] = cursor.clone(),
-            None => {
-                controller.sequence.cursors.truncate(index);
-                controller.sequence.pages.truncate(index + 1);
-                break;
-            }
-        }
-        let cursor = controller.sequence.cursors[index].clone();
         let next_index = index + 1;
-        if next_index == controller.sequence.pages.len() {
+        let Some(next_cursor) = previous.next_cursor.clone() else {
+            controller.sequence.cursors.truncate(index);
+            for page_index in next_index..controller.sequence.pages.len() {
+                controller.next_ticket(&sequence_ticket_key(&key, &page_id, page_index));
+            }
+            controller.sequence.pages.truncate(next_index);
+            break;
+        };
+        if next_index > controller.sequence.pages.len() {
+            break;
+        }
+        // Build and validate the replacement request before mutating anything,
+        // so an invalid filter leaves the loaded pages and their tickets alone.
+        let Some(request) = sequence_request(&controller.filters, Some(next_cursor.clone()), position)
+        else {
+            break;
+        };
+        controller.sequence.cursors[index] = next_cursor;
+        if next_index < controller.sequence.pages.len() {
+            controller.next_ticket(&sequence_ticket_key(&key, &page_id, next_index));
+            controller.sequence.pages[next_index] = Remote::default();
+        } else {
             controller.sequence.pages.push(Remote::default());
         }
-        let request = sequence_request(&controller.filters, Some(cursor), position);
         if let Some(ticketed) = controller.enqueue(Work::Sequence {
             key: key.clone(),
             page_id: page_id.clone(),
@@ -1483,19 +1742,21 @@ mod tests {
     }
 
     #[test]
-    fn sequence_items_stop_at_first_unloaded_page() {
+    fn sequence_items_stop_at_first_data_less_page() {
         let mut controller = controller_with_instance();
         controller.sequence.pages = vec![
             Remote {
                 data: Some(sequence_page(vec![item("a")], Some("c1".to_owned()))),
                 loading: false,
                 error: None,
+                ..Remote::default()
             },
             Remote::default(),
             Remote {
                 data: Some(sequence_page(vec![item("b")], None)),
                 loading: false,
                 error: None,
+                ..Remote::default()
             },
         ];
         let ids = controller
@@ -1504,36 +1765,45 @@ mod tests {
             .map(|item| item.id.as_str())
             .collect::<Vec<_>>();
         assert_eq!(ids, vec!["a"]);
-        assert_eq!(controller.sequence.next_cursor(), None);
+        assert_eq!(controller.sequence.next_cursor().as_deref(), Some("c1"));
     }
 
     #[test]
-    fn sequence_next_cursor_waits_for_loading_pages() {
-        let mut controller = controller_with_instance();
-        controller.sequence.pages = vec![
-            Remote {
-                data: Some(sequence_page(vec![], Some("c1".to_owned()))),
-                loading: true,
-                error: None,
-            },
-            Remote::default(),
-        ];
-        assert_eq!(controller.sequence.next_cursor(), None);
-    }
-
-    #[test]
-    fn sequence_next_cursor_requires_all_pages_loaded() {
+    fn sequence_next_cursor_stops_at_first_data_less_page() {
         let mut controller = controller_with_instance();
         controller.sequence.pages = vec![
             Remote {
                 data: Some(sequence_page(vec![], Some("c1".to_owned()))),
                 loading: false,
                 error: None,
+                ..Remote::default()
+            },
+            Remote::default(),
+            Remote {
+                data: Some(sequence_page(vec![], Some("c2".to_owned()))),
+                loading: false,
+                error: None,
+                ..Remote::default()
+            },
+        ];
+        assert_eq!(controller.sequence.next_cursor().as_deref(), Some("c1"));
+    }
+
+    #[test]
+    fn sequence_next_cursor_uses_last_of_contiguous_loaded_pages() {
+        let mut controller = controller_with_instance();
+        controller.sequence.pages = vec![
+            Remote {
+                data: Some(sequence_page(vec![], Some("c1".to_owned()))),
+                loading: false,
+                error: None,
+                ..Remote::default()
             },
             Remote {
                 data: Some(sequence_page(vec![], Some("c2".to_owned()))),
                 loading: false,
                 error: None,
+                ..Remote::default()
             },
         ];
         assert_eq!(controller.sequence.next_cursor().as_deref(), Some("c2"));
@@ -1720,10 +1990,10 @@ mod tests {
             reversed: true,
             type_filter: TypeFilter::Type("deploy".to_owned()),
         };
-        let request = sequence_request(&filters, Some("cursor1".to_owned()), false);
+        let request = sequence_request(&filters, Some("cursor1".to_owned()), false).unwrap();
         assert_eq!(request.q.as_deref(), Some("deploy"));
-        assert_eq!(request.since.as_deref(), Some("2027-01-01T10:00:00Z"));
-        assert_eq!(request.until.as_deref(), Some("2027-01-02T10:00:00Z"));
+        assert_eq!(request.since.as_deref(), local_datetime_to_utc(&filters.from).as_deref());
+        assert_eq!(request.until.as_deref(), local_datetime_to_utc(&filters.to).as_deref());
         assert_eq!(request.order.as_deref(), Some("asc"));
         assert_eq!(request.types, vec!["deploy".to_owned()]);
         assert_eq!(request.cursor.as_deref(), Some("cursor1"));
@@ -1737,7 +2007,7 @@ mod tests {
             reversed: true,
             ..Default::default()
         };
-        let request = sequence_request(&filters, None, true);
+        let request = sequence_request(&filters, None, true).unwrap();
         assert_eq!(request.since, None);
         assert_eq!(request.until, None);
         assert_eq!(request.order.as_deref(), Some("desc"));
@@ -1749,7 +2019,7 @@ mod tests {
             type_filter: TypeFilter::Untyped,
             ..Default::default()
         };
-        let request = sequence_request(&filters, None, false);
+        let request = sequence_request(&filters, None, false).unwrap();
         assert!(request.untyped);
         assert!(request.types.is_empty());
     }
@@ -1782,6 +2052,7 @@ mod tests {
             data: Some(sequence_page(vec![item("present")], None)),
             loading: false,
             error: None,
+            ..Remote::default()
         }];
         assert!(focused_outside_list(&controller));
         controller.url.item = Some("present".to_owned());
@@ -1818,6 +2089,7 @@ mod tests {
             )),
             loading: false,
             error: None,
+            ..Remote::default()
         }];
         let refs = linked_refs(&controller);
         assert!(refs.contains(&"site:docs#intro@item1".to_owned()));
@@ -1880,6 +2152,7 @@ mod tests {
                 data: Some(page_view("p2")),
                 loading: false,
                 error: None,
+                ..Remote::default()
             },
         );
         let fetched = fetched_by_ref(&controller);
@@ -1950,6 +2223,7 @@ mod tests {
             data: Some(sequence_page(vec![item("a")], None)),
             loading: false,
             error: None,
+            ..Remote::default()
         }];
         controller.set_url(ExplorerUrl {
             instance: Some("main".to_owned()),
@@ -2053,11 +2327,13 @@ mod tests {
                 data: Some(sequence_page(vec![item("a")], None)),
                 loading: false,
                 error: None,
+                ..Remote::default()
             },
             Remote {
                 data: Some(sequence_page(vec![item("b")], None)),
                 loading: false,
                 error: None,
+                ..Remote::default()
             },
         ];
         controller.sequence.cursors = vec!["old-cursor".to_owned()];
@@ -2065,6 +2341,85 @@ mod tests {
         assert!(work.is_empty());
         assert_eq!(controller.sequence.pages.len(), 1);
         assert!(controller.sequence.cursors.is_empty());
+    }
+
+    #[test]
+    fn more_sequence_fills_first_unloaded_page() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.sequence.pages = vec![
+            Remote {
+                data: Some(sequence_page(vec![item("a")], Some("c1".to_owned()))),
+                ..Remote::default()
+            },
+            Remote {
+                error: Some(ClientError::Failed("failed".to_owned())),
+                ..Remote::default()
+            },
+            Remote {
+                data: Some(sequence_page(vec![item("stale")], None)),
+                ..Remote::default()
+            },
+        ];
+        let work = more_sequence(&mut controller, false).unwrap();
+        let Work::Sequence { index, request, .. } = work.work else {
+            unreachable!()
+        };
+        assert_eq!(index, 1);
+        assert_eq!(request.cursor.as_deref(), Some("c1"));
+        assert_eq!(controller.sequence.pages.len(), 2);
+    }
+
+    #[test]
+    fn reanchor_replaces_existing_page_and_rejects_its_old_ticket() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.sequence.pages = vec![
+            Remote {
+                data: Some(sequence_page(vec![item("a")], Some("new-cursor".to_owned()))),
+                ..Remote::default()
+            },
+            Remote {
+                data: Some(sequence_page(vec![item("stale")], None)),
+                ..Remote::default()
+            },
+        ];
+        controller.sequence.cursors = vec!["old-cursor".to_owned()];
+        let old = controller
+            .enqueue(Work::Sequence {
+                key: "main".to_owned(),
+                page_id: "p1".to_owned(),
+                index: 1,
+                request: SequenceRequest {
+                    cursor: Some("old-cursor".to_owned()),
+                    ..SequenceRequest::default()
+                },
+            })
+            .unwrap();
+        let work = reanchor_sequence(&mut controller, false);
+        assert_eq!(work.len(), 1);
+        assert!(!controller.is_current(&old));
+        assert!(controller.is_current(&work[0]));
+        assert!(controller.sequence.pages[1].data.is_none());
+        let Work::Sequence { request, index, .. } = &work[0].work else {
+            unreachable!()
+        };
+        assert_eq!(*index, 1);
+        assert_eq!(request.cursor.as_deref(), Some("new-cursor"));
+    }
+
+    #[test]
+    fn invalid_datetime_filter_preserves_pages_and_sends_no_request() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.filters.from = "invalid".to_owned();
+        controller.sequence.pages.push(Remote {
+            data: Some(sequence_page(vec![item("a")], None)),
+            ..Remote::default()
+        });
+        assert!(apply_filters(&mut controller, false).is_none());
+        assert_eq!(controller.sequence.pages.len(), 1);
+        assert!(controller.sequence.pages[0].data.is_some());
     }
 
     #[test]
@@ -2092,6 +2447,44 @@ mod tests {
         assert!(result.is_none());
         assert!(controller.search.data.is_none());
         assert!(controller.search_query.is_empty());
+    }
+
+    #[test]
+    fn page_work_retries_failed_sequence_and_stale_activity() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.url.view = Some(ExplorerView::Page);
+        controller.page.data = Some(KnowledgePageView {
+            page: KnowledgePage {
+                id: "p1".to_owned(),
+                sequence: Some(PageSequence {
+                    order_by: SequenceOrder::Position,
+                    item_count: None,
+                }),
+                ..Default::default()
+            },
+            sequence: Some(PageSequenceInfo {
+                order_by: SequenceOrder::Position,
+                item_schema: None,
+            }),
+            ..Default::default()
+        });
+        controller.sequence.pages.push(Remote {
+            error: Some(ClientError::Failed("failed".to_owned())),
+            ..Remote::default()
+        });
+        controller.activity = Remote {
+            loading: true,
+            generation: controller.generation.wrapping_sub(1),
+            error: Some(ClientError::Failed("failed".to_owned())),
+            data: None,
+        };
+        let work = page_work(&mut controller);
+        assert!(work.iter().any(|ticketed| matches!(
+            ticketed.work,
+            Work::Sequence { index: 0, .. }
+        )));
+        assert!(work.iter().any(|ticketed| matches!(ticketed.work, Work::Activity { .. })));
     }
 
     #[test]
@@ -2135,12 +2528,264 @@ mod tests {
     }
 
     #[test]
-    fn local_datetime_values_are_sent_as_utc() {
+    fn local_datetime_values_are_validated_before_conversion() {
+        assert!(valid_local_datetime("2027-01-01T12:30"));
+        assert!(valid_local_datetime("2027-01-01T12:30:45"));
+        assert!(!valid_local_datetime("2027-01-01T12:30:45:00"));
+        assert!(!valid_local_datetime("2027-02-29T12:30"));
+        assert!(!valid_local_datetime("2027-01-01T24:00"));
+        assert!(!valid_local_datetime("invalid"));
+        assert_eq!(local_datetime_to_utc("invalid"), None);
+        assert_eq!(local_datetime_to_utc("2027-01-01T12:30:45:00"), None);
+        // Validation and conversion share one parser, so they agree on every value.
+        for value in [
+            "2027-01-01T12:30",
+            "2027-01-01T12:30:45",
+            "2027-01-01T12:30:45.5",
+            "2027-01-01T12:30:45.123",
+            "2027-01-01T12:30:45.123456",
+            "0000-01-01T12:30",
+            "9999-12-31T23:59:59.999",
+            "2027-01-01T12:30.123",
+            "2027-01-01T12:30:45.",
+            "2027-01-01T12:30:45.abc",
+            "2027-01-01T12:30:45.1234567890",
+        ] {
+            assert_eq!(
+                valid_local_datetime(value),
+                local_datetime_to_utc(value).is_some(),
+                "validation and conversion disagree on {value:?}"
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn local_datetime_accepts_fractional_seconds_and_rejects_year_zero() {
+        assert!(valid_local_datetime("2027-01-01T12:30:45.5"));
+        assert!(valid_local_datetime("2027-01-01T12:30:45.123"));
+        assert!(!valid_local_datetime("0000-01-01T12:30"));
+        assert!(!valid_local_datetime("2027-01-01T12:30.123"));
         assert_eq!(
-            local_datetime_to_utc("2027-01-01T12:30"),
-            "2027-01-01T12:30:00Z"
+            local_datetime_to_utc("2027-01-01T12:30").as_deref(),
+            Some("2027-01-01T12:30:00.000Z")
         );
-        assert_eq!(local_datetime_to_utc("invalid"), "invalid");
+        assert_eq!(
+            local_datetime_to_utc("2027-01-01T12:30:45.5").as_deref(),
+            Some("2027-01-01T12:30:45.500Z")
+        );
+        assert_eq!(
+            local_datetime_to_utc("2027-01-01T12:30:45.123456").as_deref(),
+            Some("2027-01-01T12:30:45.123Z")
+        );
+        assert_eq!(
+            local_datetime_to_utc("0001-01-01T00:00").as_deref(),
+            Some("0001-01-01T00:00:00.000Z")
+        );
+        assert_eq!(
+            local_datetime_to_utc("1970-01-01T00:00").as_deref(),
+            Some("1970-01-01T00:00:00.000Z")
+        );
+        assert_eq!(
+            local_datetime_to_utc("2000-02-29T23:59:59.999").as_deref(),
+            Some("2000-02-29T23:59:59.999Z")
+        );
+        assert_eq!(local_datetime_to_utc("0000-01-01T00:00"), None);
+    }
+
+    #[test]
+    fn failed_remote_drops_stale_data_and_becomes_reloadable() {
+        let mut remote = Remote {
+            data: Some(sequence_page(vec![item("stale")], Some("c1".to_owned()))),
+            loading: true,
+            generation: 3,
+            ..Remote::default()
+        };
+        remote.finish(Err(ClientError::Failed("failed".to_owned())));
+        assert!(remote.data.is_none());
+        assert!(remote.error.is_some());
+        assert!(!remote.loading);
+        assert!(remote.needs_load(3));
+    }
+
+    #[test]
+    fn sequence_loading_covers_pages_beyond_the_first() {
+        let mut controller = controller_with_instance();
+        controller.sequence.pages = vec![
+            Remote {
+                data: Some(sequence_page(vec![item("a")], Some("c1".to_owned()))),
+                ..Remote::default()
+            },
+            Remote {
+                loading: true,
+                ..Remote::default()
+            },
+        ];
+        assert!(controller.sequence.loading());
+    }
+
+    #[test]
+    fn more_sequence_is_suppressed_while_a_page_is_in_flight() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.sequence.pages.push(Remote {
+            data: Some(sequence_page(vec![item("a")], Some("c1".to_owned()))),
+            ..Remote::default()
+        });
+        let first = more_sequence(&mut controller, false).unwrap();
+        assert!(controller.sequence.loading());
+        assert!(more_sequence(&mut controller, false).is_none());
+        assert_eq!(controller.sequence.pages.len(), 2);
+        // The request already in flight keeps its ticket.
+        assert!(controller.is_current(&first));
+    }
+
+    #[test]
+    fn more_sequence_with_invalid_filter_keeps_pages_and_tickets() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.filters.from = "not-a-datetime".to_owned();
+        controller.sequence.pages = vec![
+            Remote {
+                data: Some(sequence_page(vec![item("a")], Some("c1".to_owned()))),
+                ..Remote::default()
+            },
+            Remote {
+                error: Some(ClientError::Failed("failed".to_owned())),
+                ..Remote::default()
+            },
+            Remote {
+                data: Some(sequence_page(vec![item("b")], None)),
+                ..Remote::default()
+            },
+        ];
+        controller.sequence.cursors = vec!["c1".to_owned()];
+        assert!(more_sequence(&mut controller, false).is_none());
+        assert_eq!(controller.sequence.pages.len(), 3);
+        assert!(controller.sequence.pages[1].error.is_some());
+        assert!(controller.sequence.pages[2].data.is_some());
+        assert_eq!(controller.sequence.cursors.len(), 1);
+    }
+
+    #[test]
+    fn reanchor_with_invalid_filter_keeps_pages_cursor_and_ticket() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.filters.to = "not-a-datetime".to_owned();
+        controller.sequence.pages = vec![
+            Remote {
+                data: Some(sequence_page(vec![item("a")], Some("new-cursor".to_owned()))),
+                ..Remote::default()
+            },
+            Remote {
+                data: Some(sequence_page(vec![item("b")], None)),
+                ..Remote::default()
+            },
+        ];
+        controller.sequence.cursors = vec!["old-cursor".to_owned()];
+        let old = controller
+            .enqueue(Work::Sequence {
+                key: "main".to_owned(),
+                page_id: "p1".to_owned(),
+                index: 1,
+                request: SequenceRequest {
+                    cursor: Some("old-cursor".to_owned()),
+                    ..SequenceRequest::default()
+                },
+            })
+            .unwrap();
+        assert!(reanchor_sequence(&mut controller, false).is_empty());
+        assert_eq!(controller.sequence.pages.len(), 2);
+        assert!(controller.sequence.pages[1].data.is_some());
+        assert_eq!(
+            controller.sequence.cursors.as_slice(),
+            &["old-cursor".to_owned()]
+        );
+        assert!(controller.is_current(&old));
+    }
+
+    #[test]
+    fn reload_refuses_an_index_whose_cursor_is_absent() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.url.view = Some(ExplorerView::Page);
+        controller.page.data = Some(KnowledgePageView {
+            page: KnowledgePage {
+                id: "p1".to_owned(),
+                sequence: Some(PageSequence {
+                    order_by: SequenceOrder::Position,
+                    item_count: None,
+                }),
+                ..Default::default()
+            },
+            sequence: Some(PageSequenceInfo {
+                order_by: SequenceOrder::Position,
+                item_schema: None,
+            }),
+            ..Default::default()
+        });
+        // Page 0 is the last page (no next cursor) but page 1 lost its data.
+        controller.sequence.pages = vec![
+            Remote {
+                data: Some(sequence_page(vec![item("a")], None)),
+                ..Remote::default()
+            },
+            Remote {
+                error: Some(ClientError::Failed("failed".to_owned())),
+                ..Remote::default()
+            },
+        ];
+        let work = page_work(&mut controller);
+        assert!(
+            !work
+                .iter()
+                .any(|ticketed| matches!(ticketed.work, Work::Sequence { .. })),
+            "reloading index 1 without a cursor would fetch page 0 again"
+        );
+        assert!(retry_sequence_page(&mut controller, true).is_none());
+        assert_eq!(controller.sequence.pages.len(), 2);
+    }
+
+    #[test]
+    fn reload_uses_the_cursor_before_the_failed_page() {
+        let mut controller = controller_with_instance();
+        controller.url.page = Some("p1".to_owned());
+        controller.url.view = Some(ExplorerView::Page);
+        controller.page.data = Some(KnowledgePageView {
+            page: KnowledgePage {
+                id: "p1".to_owned(),
+                sequence: Some(PageSequence {
+                    order_by: SequenceOrder::Position,
+                    item_count: None,
+                }),
+                ..Default::default()
+            },
+            sequence: Some(PageSequenceInfo {
+                order_by: SequenceOrder::Position,
+                item_schema: None,
+            }),
+            ..Default::default()
+        });
+        controller.sequence.pages = vec![
+            Remote {
+                data: Some(sequence_page(vec![item("a")], Some("c1".to_owned()))),
+                ..Remote::default()
+            },
+            Remote {
+                error: Some(ClientError::Failed("failed".to_owned())),
+                ..Remote::default()
+            },
+        ];
+        let work = page_work(&mut controller);
+        let sequence = work
+            .iter()
+            .find(|ticketed| matches!(ticketed.work, Work::Sequence { .. }))
+            .unwrap();
+        let Work::Sequence { index, request, .. } = &sequence.work else {
+            unreachable!()
+        };
+        assert_eq!(*index, 1);
+        assert_eq!(request.cursor.as_deref(), Some("c1"));
     }
 
     #[test]
