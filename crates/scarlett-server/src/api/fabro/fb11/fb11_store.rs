@@ -3,11 +3,11 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
-use super::configuration::{
+use super::super::configuration::{
     ConfigurationError, ConfigurationId, ConfigurationKind,
     lock_environment_for_automation_reference_check,
 };
-use super::fb11_model::{
+use super::model::{
     Automation, AutomationId, AutomationReplace, GitTarget, RunTarget, ScheduleTrigger, Trigger,
     normalize_replacement, normalize_stored,
 };
@@ -375,7 +375,7 @@ fn decode_automations(rows: &[sqlx::postgres::PgRow]) -> Result<Vec<Automation>,
                 .try_get("trigger_enabled")
                 .map_err(|_| StoreError::Database)?;
             let trigger = match kind.as_str() {
-                "api" => Trigger::Api(super::fb11_model::ApiTrigger {
+                "api" => Trigger::Api(super::model::ApiTrigger {
                     id: trigger_id,
                     enabled,
                 }),

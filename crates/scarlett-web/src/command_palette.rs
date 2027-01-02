@@ -6,6 +6,7 @@ use web_sys::{HtmlDialogElement, KeyboardEvent};
 
 use crate::{
     api, features,
+    parity::SelectedProject,
     routes::Route,
     shell::{ShellCatalog, catalog_for_project},
 };
@@ -105,6 +106,7 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     });
     let flags = features::use_flags();
     let shell_data = use_context::<ShellCatalog>();
+    let selected_project = use_context::<SelectedProject>();
 
     if !is_open() {
         return rsx! {};
@@ -144,7 +146,16 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
         query.set(String::new());
         active.set(0);
     };
+    let mut selected_project = selected_project;
     let mut run = move |route: Route| {
+        let target = match &route {
+            Route::FactoryHome { project_id } => Some(project_id.clone()),
+            _ => current_project_id(&route.to_string()).map(str::to_owned),
+        };
+        match target {
+            Some(project_id) => selected_project.choose(Some(project_id)),
+            None => selected_project.choose(None),
+        }
         close();
         navigator.push(route);
     };
