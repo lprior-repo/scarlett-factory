@@ -236,21 +236,46 @@ fn read_project(url: &LoopbackUrl, project: &str, date: &str) -> ProjectData {
     }
 }
 
+pub fn current_utc_date() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_else(|error| -(error.duration().as_secs() as i64));
+    utc_date(seconds)
+}
+
+fn utc_date(seconds: i64) -> String {
+    let days = seconds.div_euclid(86_400);
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
 fn run_page_path(project: &str, filter: &RunFilter, before: Option<&str>) -> Result<String, ApiError> {
     let project = encode_segment(project)?;
-    let mut path = format!("/api/flow/{project}/runs?");
+    encode_date(&filter.date)?;
+    let mut path = format!(
+        "/web/factory/projects/{project}/costs/runs?from={}T00:00:00Z&to={}T23:59:59.999999999Z&limit=25",
+        filter.date, filter.date
+    );
     if let Some(before) = before {
-        path.push_str("before=");
+        path.push_str("&before=");
         path.push_str(&encode_segment(before)?);
-        path.push('&');
     }
     if let Some(status) = &filter.status {
         encode_status(status)?;
-        path.push_str("status=");
+        path.push_str("&status=");
         path.push_str(status);
-    }
-    if path.ends_with('?') || path.ends_with('&') {
-        path.pop();
     }
     Ok(path)
 }
@@ -402,13 +427,20 @@ mod tests {
     }
 
     #[test]
-    fn run_page_uses_only_settled_cursor_and_status_fields() {
-        let filter = RunFilter { status: Some("failed".into()) };
+    fn utc_dates_cover_epoch_and_leap_days() {
+        assert_eq!(utc_date(0), "1970-01-01");
+        assert_eq!(utc_date(1_582_934_400), "2020-02-29");
+        assert_eq!(utc_date(-1), "1969-12-31");
+    }
+
+    #[test]
+    fn run_page_uses_cost_window_cursor_and_status_fields() {
+        let filter = RunFilter { status: Some("failed".into()), date: "2027-01-01".into() };
         assert_eq!(
-            run_page_path("p1", &filter, Some("00000000-0000-0000-0000-000000000001")).unwrap(),
-            "/api/flow/p1/runs?before=00000000-0000-0000-0000-000000000001&status=failed"
+            run_page_path("p1", &filter, Some("cursor")).unwrap(),
+            "/web/factory/projects/p1/costs/runs?from=2027-01-01T00:00:00Z&to=2027-01-01T23:59:59.999999999Z&limit=25&before=cursor&status=failed"
         );
-        assert_eq!(run_page_path("p1", &RunFilter::default(), None).unwrap(), "/api/flow/p1/runs");
-        assert!(run_page_path("p1", &RunFilter { status: Some("unknown".into()) }, None).is_err());
+        assert!(run_page_path("p1", &RunFilter::default(), None).is_err());
+        assert!(run_page_path("p1", &RunFilter { status: Some("unknown".into()), date: "2027-01-01".into() }, None).is_err());
     }
 }
