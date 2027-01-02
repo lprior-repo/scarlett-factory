@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 
 use super::super::{
     AccessContext, ClientError,
-    components::{error_notice, shell},
+    components::{error_notice_for, shell},
     live::{DebugCategory, RunStreamItem, append_live_event, filter_events},
     stream::{EventStreamClient, StreamState, StreamUpdate, StreamUpdateHandler},
 };
@@ -39,10 +39,10 @@ pub fn live_events_screen(events: Arc<dyn EventStreamClient>, access: AccessCont
                     StreamState::Live => connection.set("Live"),
                     StreamState::Disconnected => {
                         connection.set("Reconnecting");
-                        stream_error.set(Some(ClientError {
-                            status: 0,
-                            message: "Event stream disconnected.".into(),
-                        }));
+                        stream_error.set(Some(
+                            ClientError::new(0, "Event stream disconnected.")
+                                .at(super::super::api::ATTACH_ROUTE),
+                        ));
                     }
                 }
             });
@@ -116,7 +116,7 @@ pub fn live_events_screen(events: Arc<dyn EventStreamClient>, access: AccessCont
                 }
             }
             if let Some(error) = stream_error.read().as_ref() {
-                {error_notice(error, EventHandler::new(move |()| retry += 1), !snapshot.is_empty())}
+                {error_notice_for(error, error.route, EventHandler::new(move |()| retry += 1), !snapshot.is_empty())}
             }
             if dropped() {
                 p { class: "s9-notice", role: "status", "Older events dropped; the buffer holds the newest 1000 events." }

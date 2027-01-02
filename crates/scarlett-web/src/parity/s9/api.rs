@@ -9,17 +9,41 @@ pub type ClientFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 pub struct ClientError {
     pub status: u16,
     pub message: String,
+    pub route: Option<&'static str>,
 }
 
 impl ClientError {
+    pub fn new(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+            route: None,
+        }
+    }
+
+    pub fn at(mut self, route: &'static str) -> Self {
+        self.route = Some(route);
+        self
+    }
+
     pub fn state(&self) -> &'static str {
         match self.status {
             401 => "Not signed in",
             403 => "Forbidden",
+            404 => "Route not mounted",
             _ => "Request failed",
         }
     }
 }
+
+pub const SERVER_SETTINGS_ROUTE: &str = "GET /api/v1/settings";
+pub const SYSTEM_INFO_ROUTE: &str = "GET /api/v1/system/info";
+pub const SYSTEM_RESOURCES_ROUTE: &str = "GET /api/v1/system/resources";
+pub const INTEGRATIONS_ROUTE: &str = "GET /api/v1/system/integrations";
+pub const PROVIDERS_ROUTE: &str = "GET /api/v1/providers";
+pub const MODELS_ROUTE: &str = "GET /api/v1/models";
+pub const MODEL_TEST_ROUTE: &str = "POST /api/v1/models/{id}/test";
+pub const ATTACH_ROUTE: &str = "GET /api/v1/attach";
 
 impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -27,7 +51,29 @@ impl std::fmt::Display for ClientError {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AccessProbe {
+    pub authenticated: bool,
+    pub project_listed: bool,
+    pub project_readable: bool,
+}
+
+pub const PROJECTS_ROUTE: &str = "GET /web/factory/projects";
+pub const PROJECT_ROUTE: &str = "GET /web/factory/projects/{id}";
+
+#[derive(Deserialize)]
+struct ProjectListResponse {
+    projects: Vec<ProjectEntry>,
+}
+
+#[derive(Deserialize)]
+struct ProjectEntry {
+    id: String,
+}
+
 pub trait PlatformClient {
+    fn access(&self, project_id: &str) -> ClientFuture<'_, Result<AccessProbe, ClientError>>;
+
     fn server_settings(
         &self,
         project_id: &str,
@@ -60,17 +106,30 @@ pub trait PlatformClient {
 pub struct HttpPlatformClient;
 
 impl PlatformClient for HttpPlatformClient {
+    fn access(&self, project_id: &str) -> ClientFuture<'_, Result<AccessProbe, ClientError>> {
+        let project_id = project_id.to_owned();
+        Box::pin(async move { probe_access(&project_id).await })
+    }
+
     fn server_settings(
         &self,
         project_id: &str,
     ) -> ClientFuture<'_, Result<ServerSettings, ClientError>> {
         let project_id = project_id.to_owned();
-        Box::pin(async move { get("/api/v1/settings", &project_id).await })
+        Box::pin(async move {
+            get("/api/v1/settings", &project_id)
+                .await
+                .map_err(|error| error.at(SERVER_SETTINGS_ROUTE))
+        })
     }
 
     fn system_info(&self, project_id: &str) -> ClientFuture<'_, Result<SystemInfo, ClientError>> {
         let project_id = project_id.to_owned();
-        Box::pin(async move { get("/api/v1/system/info", &project_id).await })
+        Box::pin(async move {
+            get("/api/v1/system/info", &project_id)
+                .await
+                .map_err(|error| error.at(SYSTEM_INFO_ROUTE))
+        })
     }
 
     fn system_resources(
@@ -78,7 +137,11 @@ impl PlatformClient for HttpPlatformClient {
         project_id: &str,
     ) -> ClientFuture<'_, Result<SystemResources, ClientError>> {
         let project_id = project_id.to_owned();
-        Box::pin(async move { get("/api/v1/system/resources", &project_id).await })
+        Box::pin(async move {
+            get("/api/v1/system/resources", &project_id)
+                .await
+                .map_err(|error| error.at(SYSTEM_RESOURCES_ROUTE))
+        })
     }
 
     fn integrations(
@@ -89,7 +152,8 @@ impl PlatformClient for HttpPlatformClient {
         Box::pin(async move {
             Ok(
                 get::<IntegrationsResponse>("/api/v1/system/integrations", &project_id)
-                    .await?
+                    .await
+                    .map_err(|error| error.at(INTEGRATIONS_ROUTE))?
                     .data,
             )
         })
@@ -99,7 +163,8 @@ impl PlatformClient for HttpPlatformClient {
         let project_id = project_id.to_owned();
         Box::pin(async move {
             Ok(get::<ProviderList>("/api/v1/providers", &project_id)
-                .await?
+                .await
+                .map_err(|error| error.at(PROVIDERS_ROUTE))?
                 .data)
         })
     }
@@ -122,7 +187,9 @@ impl PlatformClient for HttpPlatformClient {
                     encode(&provider),
                     encode(&query)
                 );
-                let page = get::<ModelPage>(&url, &project_id).await?;
+                let page = get::<ModelPage>(&url, &project_id)
+                    .await
+                    .map_err(|error| error.at(MODELS_ROUTE))?;
                 let count = page.data.len() as u64;
                 rows.extend(page.data);
                 if !page.meta.has_more || count == 0 {
@@ -153,21 +220,54 @@ impl PlatformClient for HttpPlatformClient {
                 .header(PROJECT_HEADER, project_id)
                 .send()
                 .await
-                .map_err(transport_error)?;
-            decode(response).await
+                .map_err(transport_error)
+                .map_err(|error| error.at(MODEL_TEST_ROUTE))?;
+            decode(response)
+                .await
+                .map_err(|error| error.at(MODEL_TEST_ROUTE))
         })
     }
 }
 
 pub const PROJECT_HEADER: &str = "X-Scarlett-Project";
 
+async fn probe_access(project_id: &str) -> Result<AccessProbe, ClientError> {
+    let required = required_project(Some(project_id))?;
+    let listed = match get::<ProjectListResponse>("/web/factory/projects", required).await {
+        Ok(list) => list.projects.iter().any(|project| project.id == required),
+        Err(error) if error.status == 401 || error.status == 403 => {
+            return Err(error.at(PROJECTS_ROUTE));
+        }
+        Err(error) => return Err(error.at(PROJECTS_ROUTE)),
+    };
+    if !listed {
+        return Ok(AccessProbe {
+            authenticated: true,
+            project_listed: false,
+            project_readable: false,
+        });
+    }
+    match get::<serde_json::Value>(&format!("/web/factory/projects/{}", encode(required)), required)
+        .await
+    {
+        Ok(_) => Ok(AccessProbe {
+            authenticated: true,
+            project_listed: true,
+            project_readable: true,
+        }),
+        Err(error) if error.status == 401 || error.status == 403 => Ok(AccessProbe {
+            authenticated: error.status != 401,
+            project_listed: true,
+            project_readable: false,
+        }),
+        Err(error) => Err(error.at(PROJECT_ROUTE)),
+    }
+}
+
 pub fn required_project(project_id: Option<&str>) -> Result<&str, ClientError> {
     project_id
         .filter(|project_id| !project_id.trim().is_empty())
-        .ok_or_else(|| ClientError {
-            status: 400,
-            message: "Choose a project before making this request.".into(),
-        })
+        .ok_or_else(|| ClientError::new(400, "Choose a project before making this request."))
 }
 
 pub fn encode_public(value: &str) -> String {
@@ -179,10 +279,7 @@ fn encode(value: &str) -> String {
 }
 
 pub(super) fn transport_error(error: gloo_net::Error) -> ClientError {
-    ClientError {
-        status: 0,
-        message: format!("Could not reach the server: {error}"),
-    }
+    ClientError::new(0, format!("Could not reach the server: {error}"))
 }
 
 async fn get<T: DeserializeOwned>(url: &str, project_id: &str) -> Result<T, ClientError> {
@@ -216,10 +313,7 @@ pub(super) async fn response_error(response: gloo_net::http::Response) -> Client
             403 => "Forbidden".to_owned(),
             _ => format!("Server returned HTTP {status}"),
         });
-    ClientError {
-        status,
-        message: detail,
-    }
+    ClientError::new(status, detail)
 }
 
 #[derive(Debug, Deserialize)]
@@ -641,29 +735,13 @@ mod tests {
 
     #[test]
     fn error_states_and_upstream_detail_are_distinct() {
+        assert_eq!(ClientError::new(401, "No").state(), "Not signed in");
+        assert_eq!(ClientError::new(403, "No").state(), "Forbidden");
+        assert_eq!(ClientError::new(404, "No").state(), "Route not mounted");
+        assert_eq!(ClientError::new(500, "bad").state(), "Request failed");
         assert_eq!(
-            ClientError {
-                status: 401,
-                message: "No".into()
-            }
-            .state(),
-            "Not signed in"
-        );
-        assert_eq!(
-            ClientError {
-                status: 403,
-                message: "No".into()
-            }
-            .state(),
-            "Forbidden"
-        );
-        assert_eq!(
-            ClientError {
-                status: 500,
-                message: "bad".into()
-            }
-            .state(),
-            "Request failed"
+            ClientError::new(404, "No").at(SERVER_SETTINGS_ROUTE).route,
+            Some(SERVER_SETTINGS_ROUTE)
         );
         let body: ErrorResponse =
             serde_json::from_str(r#"{"errors":[{"detail":"Invalid filter"}]}"#).unwrap();

@@ -66,6 +66,12 @@ pub fn shell(
     active: Option<&str>,
     body: Element,
 ) -> Element {
+    let project_id = project_id.unwrap_or("").to_owned();
+    let index_href = if project_id.is_empty() {
+        "/settings".to_string()
+    } else {
+        format!("/factories/{project_id}/settings/platform")
+    };
     rsx! {
         div { class: "s9-platform-settings",
             nav { aria_label: "Settings sections",
@@ -82,9 +88,14 @@ pub fn shell(
                             }
                         }
                     },
-                    option { value: "", "Settings" }
-                    for section in super::platform::NAV_SECTIONS.iter().flat_map(|section| section.items) {
-                        option { key: "{section.href}", value: "{section.href}", selected: active == Some(section.name), "{section.name}" }
+                    option { value: "{index_href}", "Settings" }
+                    for item in super::platform::NAV_SECTIONS.iter().flat_map(|section| section.items) {
+                        option {
+                            key: "{item.href}",
+                            value: "{item.route(&project_id)}",
+                            selected: active == Some(item.name),
+                            "{item.name}"
+                        }
                     }
                 }
                 ul {
@@ -95,7 +106,7 @@ pub fn shell(
                                 for item in section.items {
                                     li { key: "{item.href}",
                                         a {
-                                            href: "{item.href}",
+                                            href: "{item.route(&project_id)}",
                                             aria_current: if active == Some(item.name) { "page" } else { "false" },
                                             "{item.name}"
                                         }
@@ -107,7 +118,7 @@ pub fn shell(
                 }
             }
             main {
-                if let Some(project_id) = project_id {
+                if !project_id.is_empty() {
                     p { class: "s9-project-scope", "Project: {project_id}" }
                 }
                 h1 { "{title}" }
@@ -150,20 +161,43 @@ pub fn skeleton() -> Element {
 }
 
 pub fn error_notice(error: &ClientError, retry: EventHandler<()>, stale: bool) -> Element {
+    error_notice_for(error, error.route, retry, stale)
+}
+
+pub fn error_notice_for(
+    error: &ClientError,
+    route: Option<&str>,
+    retry: EventHandler<()>,
+    stale: bool,
+) -> Element {
     let message = error.message.clone();
     let state = error.state();
+    let route = route.map(str::to_owned);
+    let not_mounted = error.status == 404;
     rsx! {
         div { class: "s9-error", role: "alert",
             strong { "{state}" }
+            if not_mounted {
+                p { "This server has no route mounted for the request this screen made." }
+            }
             p { "{message}" }
+            if let Some(route) = route {
+                p { class: "s9-mono", "Route: {route}" }
+                if not_mounted {
+                    p { "The route is named here so the missing mount can be implemented on the server; no data is shown in its place." }
+                }
+            }
             if stale { span { class: "s9-badge", "Stale" } }
             button { r#type: "button", onclick: move |_| retry.call(()), "Retry" }
         }
     }
 }
 
-pub fn access_error(access: &AccessContext, kind: super::ScreenKind) -> Option<Element> {
-    access.authorize(kind).err()
+pub fn access_refusal(access: &AccessContext, kind: super::ScreenKind) -> Option<Element> {
+    access
+        .authorize(kind)
+        .err()
+        .map(|refusal| refusal.render(kind))
 }
 
 pub fn meter(percent: Option<f64>, label: &str) -> Element {
@@ -199,7 +233,7 @@ pub fn render(element: Element) -> String {
 }
 
 #[cfg(test)]
-fn collect_text(node: &dioxus_core::VNode) -> String {
+pub(crate) fn collect_text(node: &dioxus_core::VNode) -> String {
     let mut text = String::new();
     for root in node.template.roots {
         text.push_str(&collect_static(
@@ -212,7 +246,7 @@ fn collect_text(node: &dioxus_core::VNode) -> String {
 }
 
 #[cfg(test)]
-fn collect_attributes(attributes: &[dioxus_core::Attribute], text: &mut String) {
+pub(crate) fn collect_attributes(attributes: &[dioxus_core::Attribute], text: &mut String) {
     for attribute in attributes {
         if let dioxus_core::AttributeValue::Text(value) = &attribute.value {
             text.push(' ');
@@ -223,7 +257,7 @@ fn collect_attributes(attributes: &[dioxus_core::Attribute], text: &mut String) 
 }
 
 #[cfg(test)]
-fn collect_static(
+pub(crate) fn collect_static(
     node: &dioxus_core::TemplateNode,
     dynamics: &[dioxus_core::DynamicNode],
     attributes: &[Box<[dioxus_core::Attribute]>],
@@ -271,11 +305,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn not_mounted_errors_name_the_route() {
+        fn fixture(error: ClientError) -> Element {
+            error_notice_for(
+                &error,
+                Some("GET /api/v1/settings"),
+                EventHandler::new(|()| {}),
+                false,
+            )
+        }
+        let mut dom = VirtualDom::new_with_props(fixture, ClientError::new(404, "Server returned HTTP 404"));
+        dom.rebuild_in_place();
+        let mut text = String::new();
+        for id in 0..1024 {
+            let Some(scope) = dom.get_scope(ScopeId(id)) else { break };
+            text.push_str(&collect_text(scope.root_node()));
+        }
+        assert!(text.contains("no route mounted"));
+        assert!(text.contains("GET /api/v1/settings"));
+
+        let mut dom = VirtualDom::new_with_props(fixture, ClientError::new(500, "bad"));
+        dom.rebuild_in_place();
+        let mut text = String::new();
+        for id in 0..1024 {
+            let Some(scope) = dom.get_scope(ScopeId(id)) else { break };
+            text.push_str(&collect_text(scope.root_node()));
+        }
+        assert!(!text.contains("no route mounted"));
+    }
+
+    #[test]
     fn failed_refresh_retains_last_good_data() {
-        let error = ClientError {
-            status: 500,
-            message: "offline".into(),
-        };
+        let error = ClientError::new(500, "offline");
         let remote = Remote::Failed {
             error,
             retained: Some(vec![1, 2]),

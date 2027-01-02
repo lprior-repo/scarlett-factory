@@ -229,7 +229,12 @@ pub(crate) static NAV: &[NavEntry] = &[
                 project_id,
                 section: "preferences".into(),
             },
-            |route| matches!(route, Route::Settings { .. }),
+            |route| matches!(
+                route,
+                Route::Settings { .. }
+                    | Route::PlatformSettings { .. }
+                    | Route::PlatformSettingsSection { .. }
+            ),
         ),
         "Go to Settings",
         |project_id| Route::SettingsIndex { project_id },

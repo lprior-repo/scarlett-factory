@@ -134,6 +134,16 @@ pub(crate) enum Route {
     SettingsFactoryMemory { project_id: String },
     #[route("/factories/:project_id/settings/personal-models")]
     SettingsPersonalModels { project_id: String },
+    #[route("/factories/:project_id/settings/platform")]
+    PlatformSettings { project_id: String },
+    #[route("/factories/:project_id/settings/platform/:section")]
+    PlatformSettingsSection { project_id: String, section: String },
+    #[route("/factories/:project_id/v2/settings")]
+    V2Settings { project_id: String },
+    #[route("/factories/:project_id/studio/settings")]
+    StudioSettings { project_id: String },
+    #[route("/factories/:project_id/studio/resources")]
+    StudioResources { project_id: String },
     #[route("/factories/:project_id/settings/skills/:name")]
     SettingsSkill { project_id: String, name: String },
     #[route("/factories/:project_id/settings/:section")]
@@ -320,6 +330,7 @@ mod tests {
     use std::str::FromStr;
 
     use super::{Route, config_route, return_to_route};
+    use crate::parity;
 
     fn route(path: &str) -> Route {
         Route::from_str(path).unwrap_or_else(|error| panic!("{path} should parse: {error}"))
@@ -347,6 +358,46 @@ mod tests {
             route("/factories/f1/settings/board?board=ops"),
             Route::SettingsBoard { board: Some(board), .. } if board == "ops"
         ));
+        for (section, kind) in [
+            ("server", parity::s9::ScreenKind::Server),
+            ("models", parity::s9::ScreenKind::Models),
+            ("integrations", parity::s9::ScreenKind::Integrations),
+            ("sandboxes", parity::s9::ScreenKind::Sandboxes),
+            ("security", parity::s9::ScreenKind::Security),
+            ("storage", parity::s9::ScreenKind::Storage),
+            ("monitoring", parity::s9::ScreenKind::Monitoring),
+            ("live-events", parity::s9::ScreenKind::LiveEvents),
+            ("environments", parity::s9::ScreenKind::Environments),
+            ("mcps", parity::s9::ScreenKind::Mcps),
+            ("variables", parity::s9::ScreenKind::Variables),
+            ("secrets", parity::s9::ScreenKind::Secrets),
+        ] {
+            let path = format!("/factories/f1/settings/platform/{section}");
+            assert_eq!(
+                route(&path),
+                Route::PlatformSettingsSection {
+                    project_id: "f1".into(),
+                    section: section.into(),
+                }
+            );
+            assert_eq!(crate::pages::platform_screen(section), Some(kind));
+        }
+        assert_eq!(
+            route("/factories/f1/settings/platform"),
+            Route::PlatformSettings { project_id: "f1".into() }
+        );
+        assert_eq!(
+            route("/factories/f1/v2/settings"),
+            Route::V2Settings { project_id: "f1".into() }
+        );
+        assert_eq!(
+            route("/factories/f1/studio/settings"),
+            Route::StudioSettings { project_id: "f1".into() }
+        );
+        assert_eq!(
+            route("/factories/f1/studio/resources"),
+            Route::StudioResources { project_id: "f1".into() }
+        );
         for page in ["models", "preferences"] {
             assert!(matches!(
                 route(&format!("/factories/f1/settings/{page}")),

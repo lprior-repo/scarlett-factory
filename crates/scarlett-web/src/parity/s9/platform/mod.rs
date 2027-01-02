@@ -3,23 +3,34 @@ mod catalog;
 mod live_events;
 mod overview;
 
-use std::sync::Arc;
-
-use super::{AccessContext, api::PlatformClient};
-
 pub use administration::{
     integrations_screen, monitoring_screen, sandboxes_screen, security_screen, server_screen,
     storage_screen,
 };
 pub use catalog::models_screen;
 pub use live_events::live_events_screen;
-pub use overview::{settings_index, v2_settings_placeholder};
+pub use overview::{settings_index, unimplemented_screen, v2_settings_placeholder};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NavItem {
     pub name: &'static str,
     pub href: &'static str,
     pub description: &'static str,
+}
+
+impl NavItem {
+    pub fn section(&self) -> &str {
+        self.href.trim_start_matches("/settings/")
+    }
+
+    pub fn route(&self, project_id: &str) -> String {
+        let section = self.section();
+        if section == self.href {
+            format!("/factories/{project_id}{}", self.href)
+        } else {
+            format!("/factories/{project_id}/settings/platform/{section}")
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,21 +129,12 @@ pub const NAV_SECTIONS: &[NavSection] = &[
     },
 ];
 
-pub fn project_path(access: &AccessContext, suffix: &str) -> String {
-    let project = access.project_id.as_deref().unwrap_or("");
-    format!("/factories/{project}{suffix}")
-}
-
-pub fn client_scope(client: Arc<dyn PlatformClient>) -> Arc<dyn PlatformClient> {
-    client
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn index_navigation_has_all_twelve_upstream_cards() {
+    fn index_navigation_cards_all_have_screens() {
         let cards = NAV_SECTIONS
             .iter()
             .flat_map(|section| section.items)
@@ -141,5 +143,16 @@ mod tests {
         assert_eq!(cards[0].description, "LLM providers and credentials.");
         assert_eq!(cards[11].name, "Live Events");
         assert_eq!(NAV_SECTIONS[3].label, "");
+        for card in cards {
+            assert!(
+                crate::pages::platform_screen(card.section()).is_some(),
+                "{} has no screen",
+                card.href
+            );
+            assert_eq!(
+                card.route("f1"),
+                format!("/factories/f1/settings/platform/{}", card.section())
+            );
+        }
     }
 }

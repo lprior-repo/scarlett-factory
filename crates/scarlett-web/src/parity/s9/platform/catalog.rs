@@ -228,10 +228,9 @@ fn models_panel(
                 }
                 button {
                     r#type: "button",
-                    disabled: running || rows_empty || !access.can_test_models,
-                    title: if access.can_test_models { "" } else { "Model testing is not permitted for this project." },
+                    disabled: running || rows_empty,
                     onclick: move |_| {
-                        if running || rows.is_empty() || !access.can_test_models { return; }
+                        if running || rows.is_empty() { return; }
                         let test_client = client.clone();
                         let offerings = rows.clone();
                         let project_id = project_id.clone();

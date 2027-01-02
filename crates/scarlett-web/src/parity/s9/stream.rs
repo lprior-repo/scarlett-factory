@@ -64,10 +64,7 @@ async fn attach_once(
         .collect::<Vec<_>>()
         .join(",");
     if query.is_empty() {
-        return Err(ClientError {
-            status: 400,
-            message: "No runs in this project are available to stream.".into(),
-        });
+        return Err(ClientError::new(400, "No runs in this project are available to stream.").at(super::api::ATTACH_ROUTE));
     }
     let url = format!("/api/v1/attach?run_id={query}");
     let response = Request::get(&url)
@@ -75,19 +72,16 @@ async fn attach_once(
         .header(super::api::PROJECT_HEADER, project_id)
         .send()
         .await
-        .map_err(super::api::transport_error)?;
+        .map_err(super::api::transport_error)
+        .map_err(|error| error.at(super::api::ATTACH_ROUTE))?;
     if !response.ok() {
-        return Err(super::api::response_error(response).await);
+        return Err(super::api::response_error(response)
+            .await
+            .at(super::api::ATTACH_ROUTE));
     }
-    let stream = response.body().ok_or_else(|| ClientError {
-        status: 0,
-        message: "The event stream has no response body.".into(),
-    })?;
+    let stream = response.body().ok_or_else(|| ClientError::new(0, "The event stream has no response body.").at(super::api::ATTACH_ROUTE))?;
     let reader: ReadableStreamDefaultReader = stream.get_reader().unchecked_into();
-    let decoder = web_sys::TextDecoder::new().map_err(|error| ClientError {
-        status: 0,
-        message: format!("Could not decode the event stream: {error:?}"),
-    })?;
+    let decoder = web_sys::TextDecoder::new().map_err(|error| ClientError::new(0, format!("Could not decode the event stream: {error:?}")).at(super::api::ATTACH_ROUTE))?;
     let decode_options = web_sys::TextDecodeOptions::new();
     decode_options.set_stream(true);
     let mut pending = String::new();
@@ -99,10 +93,7 @@ async fn attach_once(
     loop {
         let result = JsFuture::from(reader.read())
             .await
-            .map_err(|error| ClientError {
-                status: 0,
-                message: format!("Event stream failed: {error:?}"),
-            })?;
+            .map_err(|error| ClientError::new(0, format!("Event stream failed: {error:?}")).at(super::api::ATTACH_ROUTE))?;
         let done = js_sys::Reflect::get(&result, &wasm_bindgen::JsValue::from_str("done"))
             .ok()
             .and_then(|value| value.as_bool())
@@ -111,17 +102,11 @@ async fn attach_once(
             break;
         }
         let value = js_sys::Reflect::get(&result, &wasm_bindgen::JsValue::from_str("value"))
-            .map_err(|error| ClientError {
-                status: 0,
-                message: format!("Event stream returned an invalid chunk: {error:?}"),
-            })?;
+            .map_err(|error| ClientError::new(0, format!("Event stream returned an invalid chunk: {error:?}")).at(super::api::ATTACH_ROUTE))?;
         let bytes = Uint8Array::new(&value);
         let chunk = decoder
             .decode_with_u8_array_and_options(&bytes.to_vec(), &decode_options)
-            .map_err(|error| ClientError {
-                status: 0,
-                message: format!("Could not decode the event stream: {error:?}"),
-            })?;
+            .map_err(|error| ClientError::new(0, format!("Could not decode the event stream: {error:?}")).at(super::api::ATTACH_ROUTE))?;
         pending.push_str(&chunk);
         while let Some(end) = pending.find("\n\n") {
             let frame = pending[..end].replace("\r\n", "\n");
@@ -139,10 +124,7 @@ async fn attach_once(
     }
     let final_chunk = decoder
         .decode_with_u8_array(&[])
-        .map_err(|error| ClientError {
-            status: 0,
-            message: format!("Could not decode the event stream: {error:?}"),
-        })?;
+        .map_err(|error| ClientError::new(0, format!("Could not decode the event stream: {error:?}")).at(super::api::ATTACH_ROUTE))?;
     pending.push_str(&final_chunk);
     if let Some(item) = parse_data_frame(&pending) {
         items.push(item);
@@ -166,10 +148,7 @@ async fn attach_once(
     _run_ids: &[String],
     _update: impl FnMut(StreamUpdate),
 ) -> Result<(), ClientError> {
-    Err(ClientError {
-        status: 0,
-        message: "Event streams require the web renderer.".into(),
-    })
+    Err(ClientError::new(0, "Event streams require the web renderer.").at(super::api::ATTACH_ROUTE))
 }
 
 pub fn parse_data_frame(frame: &str) -> Option<RunStreamItem> {
