@@ -149,8 +149,9 @@ pub(crate) fn migrate_from_auth(
         return Ok(false);
     }
     let auth_text = fs::read_to_string(&auth_path)?;
-    let Ok(auth_root) = serde_json::from_str::<Value>(&auth_text) else {
-        return Ok(false);
+    let auth_root = match serde_json::from_str::<Value>(&auth_text) {
+        Ok(auth_root) => auth_root,
+        Err(_) => return Ok(false),
     };
     let mut auth = match auth_root {
         Value::Null => return Err(SettingsError::AuthNotObject),
@@ -167,10 +168,16 @@ pub(crate) fn migrate_from_auth(
     }
 
     let path_text = settings_path.to_string_lossy().into_owned();
-    let from_file = fs::read_to_string(settings_path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|raw| build_doc(&raw, &path_text, false).ok());
+    let from_file = match fs::read_to_string(settings_path) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(raw) => match build_doc(&raw, &path_text, false) {
+                Ok(doc) => Some(doc),
+                Err(_) => None,
+            },
+            Err(_) => None,
+        },
+        Err(_) => None,
+    };
     let mut settings = match from_file {
         Some((doc, experimental_agent_settings_path)) => Settings {
             doc,

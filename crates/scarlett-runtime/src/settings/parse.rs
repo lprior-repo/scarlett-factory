@@ -32,7 +32,10 @@ fn parse_web_search_provider_with_default(value: Option<&Value>, default: Value)
 
 fn parse_thinking_level_with_default(value: Option<&Value>, default: Value) -> Value {
     if is_thinking_level(value) {
-        value.cloned().unwrap_or(default)
+        match value {
+            Some(value) => value.clone(),
+            None => default,
+        }
     } else {
         default
     }
@@ -121,9 +124,12 @@ pub fn load_pack_account_preferences(
 }
 
 pub fn parse_preview_lines(raw: Option<&Value>) -> Value {
-    let value = finite_number(field(raw, "previewLines"))
+    let value = match finite_number(field(raw, "previewLines"))
         .or_else(|| finite_number(field(raw, "quietModeMaxToolPreviewLines")))
-        .unwrap_or(DEFAULT_PREVIEW_LINES as f64);
+    {
+        Some(value) => value,
+        None => DEFAULT_PREVIEW_LINES as f64,
+    };
     let clamped = value.floor().clamp(0.0, PREVIEW_LINES_MAX as f64);
     json!(clamped as i64)
 }
@@ -131,9 +137,18 @@ pub fn parse_preview_lines(raw: Option<&Value>) -> Value {
 pub fn parse_preferences(raw_preferences: Option<&Value>) -> Obj {
     let raw = raw_preferences.filter(|v| is_object_like(Some(v)));
     let mut out = default_section("preferences");
-    let thinking_default = out.get("thinkingLevel").cloned().unwrap_or(Value::Null);
-    let subagents_default = out.get("subagentsEnabled").cloned().unwrap_or(Value::Null);
-    let web_search_default = out.get("webSearchProvider").cloned().unwrap_or(Value::Null);
+    let thinking_default = match out.get("thinkingLevel") {
+        Some(value) => value.clone(),
+        None => Value::Null,
+    };
+    let subagents_default = match out.get("subagentsEnabled") {
+        Some(value) => value.clone(),
+        None => Value::Null,
+    };
+    let web_search_default = match out.get("webSearchProvider") {
+        Some(value) => value.clone(),
+        None => Value::Null,
+    };
     crate::settings::js::spread_into(&mut out, raw);
     let raw_bool = |key: &str| field(raw, key);
     out.insert(
