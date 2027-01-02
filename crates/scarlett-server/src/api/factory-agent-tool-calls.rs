@@ -10,6 +10,8 @@ use super::{
 #[cfg(target_os = "linux")]
 use super::workspace_reads;
 
+use scarlett_runtime::knowledge_context::KnowledgeExecutionContext;
+
 pub(in crate::units) fn listing_name(tool_id: &str) -> Option<&'static str> {
     [
         "list-available-agents",
@@ -181,6 +183,7 @@ pub(in crate::units) struct BuilderResolver<'a> {
     pub task_tools: bool,
     pub task_thread: Option<&'a str>,
     pub task_read_only: bool,
+    pub knowledge: &'a KnowledgeExecutionContext,
 }
 
 impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
