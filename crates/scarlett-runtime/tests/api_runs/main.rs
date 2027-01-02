@@ -1,9 +1,11 @@
 mod atomic;
+mod schema_install;
 mod create;
 mod isolation;
 mod lifecycle;
 mod manage;
 mod paging;
 mod plans;
+mod prune;
 mod scoping;
 mod support;

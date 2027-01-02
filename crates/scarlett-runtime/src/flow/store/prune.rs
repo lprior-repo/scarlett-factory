@@ -178,7 +178,7 @@ impl ProjectRun {
             size_bytes: 0,
             orphan: false,
             workflow: row.try_get("workflow")?,
-            labels: match row.try_get("labels")? {
+            labels: match row.try_get::<Value, _>("labels")? {
                 Value::Object(labels) => labels,
                 _ => Map::new(),
             },

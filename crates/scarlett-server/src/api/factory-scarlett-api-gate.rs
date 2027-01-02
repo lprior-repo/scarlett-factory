@@ -92,7 +92,7 @@ async fn dispatch(request: Request, next: Next) -> Response {
     }
     let path = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
     if !registered_method(request.method(), &path) {
-        return not_found();
+        return super::parity::method_not_allowed(&path).unwrap_or_else(not_found);
     }
     let limit = body_limit(request.method(), &path);
     if let Some(limit) = limit {
@@ -236,12 +236,105 @@ fn append_vary_origin(headers: &mut HeaderMap) {
 #[cfg(test)]
 mod tests {
     use axum::{
+        Router,
         body::{Body, HttpBody},
-        http::{HeaderValue, header},
+        http::{HeaderValue, StatusCode, header},
+        middleware,
         response::Response,
+        routing::any,
     };
+    use tower::ServiceExt;
 
-    use super::head_response;
+    use super::{DEFAULT_BODY_LIMIT, head_response};
++
++    async fn gate_request(
++        method: &str,
++        path: &str,
++        origin: Option<&str>,
++        body: Body,
++    ) -> Result<Response, Box<dyn std::error::Error>> {
++        let mut request = Request::builder()
++            .method(method)
++            .uri(path)
++            .header("host", "localhost:4111");
++        if let Some(origin) = origin {
++            request = request.header(header::ORIGIN, origin);
++        }
++        let response = Router::new()
++            .fallback(any(|| async { (StatusCode::OK, "route reached") }))
++            .layer(middleware::from_fn(super::handle))
++            .oneshot(request.body(body)?)
++            .await?;
++        Ok(response)
++    }
++
++    #[tokio::test]
++    async fn served_fabro_paths_reject_wrong_methods_before_routing()
++    -> Result<(), Box<dyn std::error::Error>> {
++        for (method, path, allow) in [
++            ("GET", "/api/v1/system/prune/runs", "POST"),
++            ("POST", "/api/v1/system/info", "GET,HEAD"),
++            ("DELETE", "/api/v1/settings", "GET,HEAD"),
++        ] {
++            let response = gate_request(
++                method,
++                path,
++                Some("http://localhost:4111"),
++                Body::empty(),
++            )
++            .await?;
++            assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
++            assert_eq!(response.headers()[header::ALLOW], allow, "{method} {path}");
++            assert!(
++                axum::body::to_bytes(response.into_body(), 64)
++                    .await?
++                    .is_empty()
++            );
++        }
++        Ok(())
++    }
++
++    #[tokio::test]
++    async fn method_rejection_preserves_auth_not_found_and_body_limits()
++    -> Result<(), Box<dyn std::error::Error>> {
++        let response = gate_request(
++            "GET",
++            "/api/v1/system/prune/runs",
++            None,
++            Body::empty(),
++        )
++        .await?;
++        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
++
++        let response = gate_request(
++            "GET",
++            "/api/v1/system/absent",
++            Some("http://localhost:4111"),
++            Body::empty(),
++        )
++        .await?;
++        assert_eq!(response.status(), StatusCode::NOT_FOUND);
++        assert_eq!(
++            axum::body::to_bytes(response.into_body(), 64).await?.as_ref(),
++            b"404 Not Found"
++        );
++
++        let response = gate_request(
++            "POST",
++            "/api/v1/system/prune/runs",
++            Some("http://localhost:4111"),
++            Body::from(vec![0; DEFAULT_BODY_LIMIT + 1]),
++        )
++        .await?;
++        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
++        assert_eq!(
++            axum::body::to_bytes(response.into_body(), 128)
++                .await?
++                .as_ref(),
++            br#"{"error":"Request body too large"}"#
++        );
++        Ok(())
++    }
 
     async fn catalog_request(
         method: &str,
@@ -250,8 +343,8 @@ mod tests {
         origins: &[&str],
         sites: &[&str],
     ) -> Result<Response, Box<dyn std::error::Error>> {
-        use axum::{Router, extract::Request, http::StatusCode, middleware, routing::any};
-        use tower::ServiceExt;
+        use axum::extract::Request;
+ 
 
         let mut request = Request::builder()
             .method(method)

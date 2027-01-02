@@ -89,7 +89,7 @@ impl RunStore for SystemRunStore {
                     .map(|stored| &stored.record)
                     .filter(|record| !finished || !record.status.is_active())
                     .map(|record| record.size_bytes)
-                    .sum()
+                    .sum::<u64>()
             };
             Ok(HostRunUsage {
                 database_bytes: size(false),

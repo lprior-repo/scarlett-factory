@@ -200,6 +200,7 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    scarlett_runtime::flow::store::schema::install_in(&mut transaction).await?;
     for migration in api_additive::ADDITIVE_MIGRATIONS {
         sqlx::raw_sql(migration)
             .execute(&mut *transaction)
