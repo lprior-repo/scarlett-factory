@@ -276,11 +276,15 @@ async fn maintenance_connection_does_not_inherit_startup_timeouts() -> Result<()
     ))
     .execute(&mut lab.admin)
     .await?;
-    let mut plain = PgConnection::connect_with(lab.pool.connect_options()).await?;
-    let inherited: String = sqlx::query_scalar("SHOW lock_timeout")
+    let mut plain = PgConnection::connect_with(&lab.pool.connect_options()).await?;
+    let inherited_lock_timeout: String = sqlx::query_scalar("SHOW lock_timeout")
         .fetch_one(&mut plain)
         .await?;
-    assert_eq!(inherited, "30s");
+    let inherited_statement_timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&mut plain)
+        .await?;
+    assert_eq!(inherited_lock_timeout, "30s");
+    assert_eq!(inherited_statement_timeout, "30s");
     plain.close().await?;
     let indexes = super::performance_index_pool(&lab.pool).await?;
     let mut connection = indexes.acquire().await?;
