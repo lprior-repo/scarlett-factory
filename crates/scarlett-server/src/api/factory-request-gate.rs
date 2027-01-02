@@ -105,7 +105,10 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         return Some(bad_request(request.headers()));
     }
     let mode = auth_mode(allowed.unwrap_or(first).path, method);
-    if !matches!(mode, RouteAuth::PublicReadOnly) && !local_request(request) {
+    if !matches!(mode, RouteAuth::PublicReadOnly)
+        && !local_request(request)
+        && !browser_read(request)
+    {
         return Some(unauthorized(mode, request.headers()));
     }
     if allowed.is_some() {
@@ -274,6 +277,49 @@ pub(super) fn local_host(request: &Request) -> bool {
         return false;
     };
     request_origin.host_str().is_some_and(loopback)
+}
+
+const BROWSER_READ_PATHS: &[&str] = &[
+    "/web/factory/projects/{id}/run-queue",
+    "/web/factory/projects/{id}/session-rows",
+    "/web/factory/projects/{id}/work-items",
+];
+const FORWARDED_HEADERS: &[&str] = &["forwarded", "x-forwarded-host", "x-forwarded-proto"];
+
+pub(super) fn browser_read(request: &Request) -> bool {
+    if !matches!(request.method(), &Method::GET | &Method::HEAD)
+        || !BROWSER_READ_PATHS
+            .iter()
+            .any(|pattern| route_matches(pattern, request.uri().path()))
+    {
+        return false;
+    }
+    let mut sites = request.headers().get_all("sec-fetch-site").iter();
+    if !matches!(sites.next(), Some(site) if site.as_bytes() == b"same-origin")
+        || sites.next().is_some()
+        || FORWARDED_HEADERS
+            .iter()
+            .any(|name| request.headers().contains_key(*name))
+    {
+        return false;
+    }
+    if request.headers().contains_key(header::ORIGIN) {
+        return local_request(request);
+    }
+    direct_loopback_read(request)
+}
+
+fn direct_loopback_read(request: &Request) -> bool {
+    if request.headers().get_all(header::HOST).iter().count() > 1
+        || request
+            .uri()
+            .scheme_str()
+            .is_some_and(|scheme| scheme != "http")
+    {
+        return false;
+    }
+    request_origin(request)
+        .is_some_and(|origin| origin.scheme() == "http" && origin.host_str().is_some_and(loopback))
 }
 
 pub(super) fn native_flow_read(request: &Request) -> bool {
@@ -478,6 +524,10 @@ pub(super) fn not_found(request: &Request) -> Response {
     add_gate_cors(request.headers(), response.headers_mut());
     response
 }
+
+#[cfg(test)]
+#[path = "factory-request-gate-browser-tests.rs"]
+mod browser_read_tests;
 
 #[cfg(test)]
 mod tests {
