@@ -1,0 +1,124 @@
+use std::sync::Arc;
+
+use scarlett_runtime::turn::{approval_park::ApprovalHub, controller_turn::ToolPermission};
+
+use super::{
+    tool_grants,
+    tool_permissions::{Origin, Scoped, category},
+};
+use crate::units::factory_scarlett_api_agent_controller::{
+    lifecycle::ensure_thread, test_support::storage_at,
+};
+
+const RESOURCE: &str = "d9100000-0000-4000-8000-000000000001";
+const REPOSITORY: &str = "d9100000-0000-4000-8000-000000000002";
+const SESSION: &str = "durable-grants-session";
+const THREAD: &str = SESSION;
+
+type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+#[tokio::test]
+async fn saved_grant_survives_reload_and_deny_or_revoke_changes_the_next_call() -> TestResult {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    tool_grants::ensure_schema(&storage.pool).await?;
+    ensure_thread(&storage.pool, THREAD, RESOURCE, REPOSITORY).await?;
+    let hub = Arc::new(ApprovalHub::default());
+    let policies = Scoped {
+        pool: storage.pool.clone(),
+        hub: Arc::clone(&hub),
+        thread: THREAD.to_owned(),
+        resource: RESOURCE.to_owned(),
+        session: None,
+        origin: Origin::Chat,
+    };
+    assert_eq!(
+        policies.resolve("factory_apply_patch").await,
+        ToolPermission::Ask
+    );
+    tool_grants::save(
+        &storage.pool,
+        RESOURCE,
+        THREAD,
+        category("factory_apply_patch").expect("patch category"),
+        "factory_apply_patch",
+    )
+    .await?;
+    hub.with_state(|state| state.grant_category("factory_apply_patch", THREAD))?;
+    assert_eq!(
+        policies.resolve("factory_apply_patch").await,
+        ToolPermission::Allow
+    );
+    let restored = Arc::new(ApprovalHub::default());
+    tool_grants::restore(&storage.pool, &restored, RESOURCE, THREAD).await?;
+    let restored_policies = Scoped {
+        pool: storage.pool.clone(),
+        hub: restored,
+        thread: THREAD.to_owned(),
+        resource: RESOURCE.to_owned(),
+        session: None,
+        origin: Origin::Chat,
+    };
+    assert_eq!(
+        restored_policies.resolve("factory_write_plan").await,
+        ToolPermission::Allow
+    );
+    assert_eq!(
+        restored_policies.resolve("factory_apply_patch").await,
+        ToolPermission::Allow
+    );
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata = metadata || '{"permissionRules":{"categories":{"edit":"deny"}}}'::jsonb WHERE id = $1"#)
+        .bind(THREAD)
+        .execute(&storage.pool)
+        .await?;
+    assert_eq!(
+        policies.resolve("factory_apply_patch").await,
+        ToolPermission::Deny
+    );
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata = metadata || '{"permissionRules":{"categories":{"edit":"ask"}}}'::jsonb WHERE id = $1"#)
+        .bind(THREAD)
+        .execute(&storage.pool)
+        .await?;
+    let revoked = tool_grants::revoke(&storage.pool, RESOURCE, THREAD, "edit").await?;
+    assert_eq!(revoked.as_deref(), Some("factory_apply_patch"));
+    tool_grants::remove_live(&hub, THREAD, "edit")?;
+    assert_eq!(
+        policies.resolve("factory_apply_patch").await,
+        ToolPermission::Ask
+    );
+    assert_eq!(
+        policies.resolve("factory_write_plan").await,
+        ToolPermission::Ask
+    );
+    assert_eq!(
+        tool_grants::revoke(&storage.pool, RESOURCE, THREAD, "edit").await?,
+        None
+    );
+    tool_grants::save(
+        &storage.pool,
+        RESOURCE,
+        THREAD,
+        "edit",
+        "factory_apply_patch",
+    )
+    .await?;
+    hub.with_state(|state| state.grant_category("factory_apply_patch", THREAD))?;
+    tool_grants::remove_live(&hub, THREAD, "edit")?;
+    assert_eq!(
+        policies.resolve("factory_apply_patch").await,
+        ToolPermission::Allow
+    );
+    tool_grants::revoke(&storage.pool, RESOURCE, THREAD, "edit").await?;
+    assert_eq!(
+        policies.resolve("factory_apply_patch").await,
+        ToolPermission::Ask
+    );
+    tool_grants::remove_live(&restored_policies.hub, THREAD, "edit")?;
+    assert_eq!(
+        restored_policies.resolve("factory_apply_patch").await,
+        ToolPermission::Ask
+    );
+    Ok(())
+}

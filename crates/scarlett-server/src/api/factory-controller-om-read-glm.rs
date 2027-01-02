@@ -36,9 +36,9 @@ const LOCAL: &str = "local";
 
 const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by sessionId";
 
-const VALID_MODE_IDS: [&str; 1] = ["build"];
+const VALID_MODE_IDS: [&str; 2] = ["build", "plan"];
 
-const META_SQL: &str = "SELECT metadata FROM scarlett_threads WHERE id = $1";
+const META_SQL: &str = "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2";
 
 const TASK_STATE_SQL: &str =
     "SELECT value FROM scarlett_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";
@@ -243,6 +243,7 @@ pub(super) async fn handle_overview(
     }
     let stored_metadata: Result<Option<Option<Value>>, sqlx::Error> = sqlx::query_scalar(META_SQL)
         .bind(&thread_id)
+        .bind(&resource)
         .fetch_optional(&storage.pool)
         .await;
     let metadata = match stored_metadata {
@@ -252,8 +253,13 @@ pub(super) async fn handle_overview(
     let metadata = metadata
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
+    let mode_id = metadata
+        .get("currentModeId")
+        .and_then(Value::as_str)
+        .filter(|mode| VALID_MODE_IDS.contains(mode))
+        .unwrap_or("build");
     let model_id =
-        migrated_model_id(&metadata, "build").unwrap_or_else(|| registry.build_model.clone());
+        migrated_model_id(&metadata, mode_id).unwrap_or_else(|| registry.build_model.clone());
     let tasks = match overview_tasks(&storage.pool, &thread_id).await {
         Ok(tasks) => tasks,
         Err(error) => return storage_failure(error, &headers),
@@ -275,7 +281,7 @@ pub(super) async fn handle_overview(
     body.insert("sessionId".to_owned(), json!(session_id));
     body.insert("resourceId".to_owned(), json!(resource));
     body.insert("threadId".to_owned(), json!(thread_id));
-    body.insert("modeId".to_owned(), json!("build"));
+    body.insert("modeId".to_owned(), json!(mode_id));
     body.insert("modelId".to_owned(), json!(model_id));
     body.insert("running".to_owned(), json!(false));
     body.insert("tasks".to_owned(), tasks);

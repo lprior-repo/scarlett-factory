@@ -198,6 +198,8 @@ mod browserreads;
 mod browserstream;
 #[path = "factory-mounted-contracts/controllergoals.rs"]
 mod controllergoals;
+#[path = "factory-mounted-contracts/controllergrants.rs"]
+mod controllergrants;
 #[path = "factory-mounted-contracts/controllernotifications.rs"]
 mod controllernotifications;
 #[path = "factory-mounted-contracts/controllerresources.rs"]

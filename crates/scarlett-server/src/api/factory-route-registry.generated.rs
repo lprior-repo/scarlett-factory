@@ -3,6 +3,7 @@ const ROUTES: &[Route] = &[
     Route { method: "ALL", path: "/api/mcp/:serverId/mcp" },
     Route { method: "ALL", path: "/api/mcp/:serverId/sse" },
     Route { method: "DELETE", path: "/api/agent-controller/:controllerId/sessions/:sessionId/goal" },
+    Route { method: "DELETE", path: "/api/agent-controller/:controllerId/sessions/:sessionId/permissions/grants/categories/:category" },
     Route { method: "DELETE", path: "/api/agent-controller/:controllerId/sessions/:sessionId/threads/:threadId" },
     Route { method: "DELETE", path: "/api/agents/:agentId/threads/:threadId/objective" },
     Route { method: "DELETE", path: "/api/datasets/:datasetId" },
