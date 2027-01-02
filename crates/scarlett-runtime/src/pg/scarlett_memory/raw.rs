@@ -60,7 +60,7 @@ async fn save_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     messages: &[NewMessage<'_>],
 ) -> Result<(), MemoryError> {
-    let mut requested: Vec<String> = messages.iter().map(|m| m.id.to_owned()).collect();
+    let mut requested: Vec<&str> = messages.iter().map(|m| m.id).collect();
     requested.sort_unstable();
     requested.dedup();
     let discovered = discover_messages(tx, &requested).await?;
@@ -71,9 +71,9 @@ async fn save_in_tx(
     verify_sources_match_destinations(messages, &discovered)?;
     let thread_ids = destinations
         .iter()
-        .map(|(thread_id, _)| (*thread_id).to_owned())
+        .map(|(thread_id, _)| *thread_id)
         .collect::<Vec<_>>();
-    bump_threads(tx, thread_ids).await?;
+    bump_threads(tx, &thread_ids).await?;
     write_verified_plan(tx, messages, &discovered).await
 }
 
@@ -81,16 +81,16 @@ async fn delete_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     ids: &[String],
 ) -> Result<(), MemoryError> {
-    let mut distinct: Vec<String> = ids.to_vec();
+    let mut distinct: Vec<&str> = ids.iter().map(String::as_str).collect();
     distinct.sort_unstable();
     distinct.dedup();
     let discovered = discover_messages(tx, &distinct).await?;
     if discovered.is_empty() {
         return Ok(());
     }
-    let mut parents: Vec<String> = discovered
+    let mut parents: Vec<&str> = discovered
         .values()
-        .map(|discovered| discovered.1.clone())
+        .map(|discovered| discovered.1.as_str())
         .collect();
     parents.sort_unstable();
     parents.dedup();
@@ -110,14 +110,14 @@ async fn delete_in_tx(
     Ok(())
 }
 
-fn save_parent_threads(
-    messages: &[NewMessage<'_>],
-    discovered: &BTreeMap<String, Discovered>,
-) -> Vec<String> {
-    let mut parents: Vec<String> = messages
+fn save_parent_threads<'a>(
+    messages: &[NewMessage<'a>],
+    discovered: &'a BTreeMap<String, Discovered>,
+) -> Vec<&'a str> {
+    let mut parents: Vec<&str> = messages
         .iter()
-        .map(|message| message.thread_id.to_owned())
-        .chain(discovered.values().map(|discovered| discovered.1.clone()))
+        .map(|message| message.thread_id)
+        .chain(discovered.values().map(|discovered| discovered.1.as_str()))
         .collect();
     parents.sort_unstable();
     parents.dedup();
@@ -126,7 +126,7 @@ fn save_parent_threads(
 
 async fn discover_messages(
     tx: &mut Transaction<'_, Postgres>,
-    ids: &[String],
+    ids: &[&str],
 ) -> Result<BTreeMap<String, Discovered>, MemoryError> {
     let rows = sqlx::query_as::<_, Discovered>(DISCOVER_MESSAGES)
         .bind(ids)
@@ -137,12 +137,12 @@ async fn discover_messages(
 
 async fn lock_threads(
     tx: &mut Transaction<'_, Postgres>,
-    ids: &[String],
+    ids: &[&str],
 ) -> Result<HashMap<String, Option<String>>, MemoryError> {
     let mut locked = HashMap::with_capacity(ids.len());
     for thread_id in ids {
         let row = sqlx::query_as::<_, (String, Option<String>)>(LOCK_THREAD)
-            .bind(thread_id)
+            .bind(*thread_id)
             .fetch_optional(&mut **tx)
             .await?;
         if let Some((id, resource)) = row {
@@ -210,15 +210,15 @@ fn verify_sources_match_destinations(
 
 async fn bump_threads(
     tx: &mut Transaction<'_, Postgres>,
-    thread_ids: Vec<String>,
+    thread_ids: &[&str],
 ) -> Result<(), MemoryError> {
     for thread_id in thread_ids {
         let bumped = sqlx::query(BUMP_THREAD)
-            .bind(&thread_id)
+            .bind(*thread_id)
             .execute(&mut **tx)
             .await?;
         if bumped.rows_affected() == 0 {
-            return Err(MemoryError::ThreadNotFound(thread_id.to_owned()));
+            return Err(MemoryError::ThreadNotFound((*thread_id).to_owned()));
         }
     }
     Ok(())
