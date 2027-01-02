@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn production_router_creates_and_reads_normalized_workflow_schedule() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let run_at = chrono::Utc::now().timestamp_millis() + 60_000;
     let body = json!({
         "id": " Route Evidence Schedule ",
@@ -53,7 +53,7 @@ async fn production_router_creates_and_reads_normalized_workflow_schedule() -> T
 #[tokio::test]
 async fn production_router_posts_stored_mcp_version_snapshot() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let id = "route-evidence-mcp";
     let base = format!("/api/stored/mcp-clients/{id}");
     let config = json!({

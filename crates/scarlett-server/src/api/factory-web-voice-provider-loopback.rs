@@ -1,8 +1,8 @@
-use super::{Failure, multipart, reqwest, transcribe_openai};
+use super::{Failure, multipart, reqwest, transcribe_deepgram_at, transcribe_openai};
 use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
-use axum::response::Response;
+use axum::response::{IntoResponse as _, Response};
 use axum::{Router, serve};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
@@ -213,6 +213,40 @@ async fn dropping_transcription_closes_the_pending_provider_body() {
         .await
         .expect("cancellation closes the upstream body")
         .unwrap();
+}
+
+#[tokio::test]
+async fn deepgram_failures_use_the_shared_classifier_status() {
+    let client = client();
+    for (status, reason) in [
+        (StatusCode::UNAUTHORIZED, "the speech-to-text provider rejected the API key"),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            "the speech-to-text provider is rate limiting requests, try again shortly",
+        ),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the speech-to-text provider is unavailable, try again shortly",
+        ),
+    ] {
+        let fixture = Fixture::start(move || {
+            (
+                status,
+                axum::Json(json!({"message":"secret provider detail"})),
+            )
+                .into_response()
+        })
+        .await;
+        let failure = timeout(
+            WAIT,
+            transcribe_deepgram_at(&client, &fixture.base, KEY, "nova-3", BINARY_AUDIO),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(failure.reason(), reason, "{status}");
+        assert!(!failure.reason().contains("secret provider detail"));
+    }
 }
 
 #[tokio::test]

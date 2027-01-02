@@ -22,9 +22,9 @@ pub(crate) enum CredentialReadError {
     Serialization(#[from] serde_json::Error),
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Scope {
+pub(super) enum Scope {
     User,
     Org,
 }
@@ -68,14 +68,14 @@ struct Row {
     refresh_failed: bool,
 }
 
-struct SecretRow {
-    provider: String,
-    scope: Scope,
-    refresh_failed: bool,
-    secret: Value,
+pub(super) struct SecretRow {
+    pub(super) provider: String,
+    pub(super) scope: Scope,
+    pub(super) refresh_failed: bool,
+    pub(super) secret: Value,
 }
 
-async fn read_secret_rows(
+pub(super) async fn read_secret_rows(
     pool: &PgPool,
     org: &str,
     user: &str,
@@ -142,6 +142,60 @@ async fn read_initialized_credentials(
             provider: row.provider,
             scope: row.scope,
             refresh_failed: row.refresh_failed,
+        })
+        .collect())
+}
+
+/// Decrypted provider credentials for one project, with personal rows first so
+/// callers can apply personal-over-organization precedence. `issue` marks a
+/// credential that cannot be used for provider HTTP calls yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ProjectCredential {
+    pub(super) provider: String,
+    pub(super) personal: bool,
+    pub(super) api_key: Option<String>,
+    pub(super) issue: Option<String>,
+}
+
+pub(super) async fn project_credentials(
+    storage: &super::ProjectReads,
+    org: &str,
+    user: &str,
+    personal_only: bool,
+) -> Result<Vec<ProjectCredential>, CredentialReadError> {
+    let rows = read_secret_rows(&storage.pool, org, user, &storage.sandbox_env_key).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| !personal_only || matches!(row.scope, Scope::User))
+        .map(|row| {
+            let api_key = match row.secret.get("type").and_then(Value::as_str) {
+                Some("api_key") => row
+                    .secret
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .filter(|key| !key.trim_matches(is_whitespace).is_empty())
+                    .map(str::to_owned),
+                _ => None,
+            };
+            let issue = if row.refresh_failed {
+                Some(format!(
+                    "Credential refresh failed for {}; reconnect the provider to continue.",
+                    row.provider
+                ))
+            } else if api_key.is_none() {
+                Some(format!(
+                    "{} credentials are not an API key; connect an API key for server-side inference.",
+                    row.provider
+                ))
+            } else {
+                None
+            };
+            ProjectCredential {
+                provider: row.provider,
+                personal: matches!(row.scope, Scope::User),
+                api_key,
+                issue,
+            }
         })
         .collect())
 }
