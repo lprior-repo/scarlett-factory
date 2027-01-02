@@ -1,10 +1,13 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+use std::time::Duration;
+
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use thiserror::Error;
 
 const STARTUP_SCHEMA_LOCK: i64 = 7_214_013_107;
-const PERFORMANCE_INDEX_LOCK: i64 = 7_214_013_108;
+const PERFORMANCE_INDEX_LOCK: i64 = 7_214_013_111;
+const PERFORMANCE_INDEX_RETRY: Duration = Duration::from_secs(5);
 /// How long one startup statement waits for a lock another session holds.
 const LOCK_TIMEOUT: &str = "30s";
 const EXPECTED_TABLES: &str = include_str!("../../assets/original-tables.txt");
@@ -546,19 +549,7 @@ async fn install_performance_indexes(pool: &sqlx::PgPool) {
             return;
         }
     };
-    let owned: bool = match sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
-        .bind(PERFORMANCE_INDEX_LOCK)
-        .fetch_one(&mut *connection)
-        .await
-    {
-        Ok(owned) => owned,
-        Err(error) => {
-            eprintln!("could not claim performance index maintenance: {error}");
-            return;
-        }
-    };
-    if !owned {
-        eprintln!("another server is building the performance indexes");
+    if !claim_performance_index_lock(&mut connection).await {
         return;
     }
     for (name, definition) in PERFORMANCE_INDEXES {
@@ -573,6 +564,32 @@ async fn install_performance_indexes(pool: &sqlx::PgPool) {
         .await
     {
         eprintln!("could not release performance index maintenance: {error}");
+    }
+}
+
+async fn claim_performance_index_lock(connection: &mut PgConnection) -> bool {
+    let mut announced = false;
+    loop {
+        match sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+            .bind(PERFORMANCE_INDEX_LOCK)
+            .fetch_one(&mut *connection)
+            .await
+        {
+            Ok(true) => return true,
+            Ok(false) => {
+                if !announced {
+                    eprintln!(
+                        "another server is building the performance indexes; waiting for it to finish"
+                    );
+                    announced = true;
+                }
+                tokio::time::sleep(PERFORMANCE_INDEX_RETRY).await;
+            }
+            Err(error) => {
+                eprintln!("could not claim performance index maintenance: {error}");
+                return false;
+            }
+        }
     }
 }
 

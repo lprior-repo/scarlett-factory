@@ -1068,9 +1068,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     {
         indexes.abort();
         let _ = indexes.await;
-        eprintln!(
-            "performance index builds stopped at shutdown; the next start resumes them and clears any invalid index"
-        );
+        eprintln!("performance index builds stopped at shutdown; the next start resumes them");
     }
     // Turns call the router, so it stops after the workers.
     let router_result = match model_router {

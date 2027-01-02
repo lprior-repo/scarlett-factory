@@ -4,7 +4,10 @@ use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection, PgPool};
 use std::str::FromStr;
 
-use super::{FRESH_SCHEMA_STATEMENT_COUNT, StartupSchemaOutcome, ensure_public_schema, sources};
+use super::{
+    FRESH_SCHEMA_STATEMENT_COUNT, PERFORMANCE_INDEX_LOCK, StartupSchemaOutcome,
+    ensure_public_schema, sources,
+};
 use scarlett_runtime::api_runs::{Deletion, Scope, delete};
 use scarlett_runtime::pg::collection::{CollectionSchema, Column, ColumnType, ensure_collection};
 use uuid::Uuid;
@@ -261,9 +264,24 @@ async fn alias_index_survives_until_its_replacement_is_valid() -> Result<(), Box
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn maintenance_connection_does_not_inherit_startup_timeouts() -> Result<(), Box<dyn Error>> {
-    let Some(lab) = Lab::empty("performance_index_timeouts").await? else {
+    let Some(mut lab) = Lab::empty("performance_index_timeouts").await? else {
         return Ok(());
     };
+    sqlx::query(&format!("ALTER DATABASE {} SET lock_timeout = '30s'", lab.name))
+        .execute(&mut lab.admin)
+        .await?;
+    sqlx::query(&format!(
+        "ALTER DATABASE {} SET statement_timeout = '30s'",
+        lab.name
+    ))
+    .execute(&mut lab.admin)
+    .await?;
+    let mut plain = PgConnection::connect_with(lab.pool.connect_options()).await?;
+    let inherited: String = sqlx::query_scalar("SHOW lock_timeout")
+        .fetch_one(&mut plain)
+        .await?;
+    assert_eq!(inherited, "30s");
+    plain.close().await?;
     let indexes = super::performance_index_pool(&lab.pool).await?;
     let mut connection = indexes.acquire().await?;
     let lock_timeout: String = sqlx::query_scalar("SHOW lock_timeout")
@@ -281,28 +299,39 @@ async fn maintenance_connection_does_not_inherit_startup_timeouts() -> Result<()
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_TEST_DISPOSABLE_DB=yes for a fresh disposable database"]
-async fn index_maintenance_yields_to_another_server() -> Result<(), Box<dyn Error>> {
+async fn index_maintenance_waits_for_another_server() -> Result<(), Box<dyn Error>> {
     let Some(lab) = Lab::open("performance_index_advisory_guard").await? else {
         return Ok(());
     };
     let mut held = lab.pool.acquire().await?;
-    sqlx::query("SELECT pg_advisory_lock(7214013108)")
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
         .execute(&mut *held)
         .await?;
-    install_indexes(&lab.pool).await?;
+    let pool = lab.pool.clone();
+    let waiting = tokio::spawn(async move {
+        if let Err(error) = install_indexes(&pool).await {
+            eprintln!("index installation failed: {error}");
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     assert!(!index_present(&lab.pool, "factory_projects_org_updated_id_idx").await?);
-    sqlx::query("SELECT pg_advisory_unlock(7214013108)")
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
         .execute(&mut *held)
         .await?;
-    install_indexes(&lab.pool).await?;
+    waiting.await?;
     assert!(index_present(&lab.pool, "factory_projects_org_updated_id_idx").await?);
-    let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(7214013108)")
+    let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
         .fetch_one(&mut *held)
         .await?;
     assert!(acquired, "installer kept its advisory lock after finishing");
-    sqlx::query("SELECT pg_advisory_unlock(7214013108)")
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(PERFORMANCE_INDEX_LOCK)
         .execute(&mut *held)
         .await?;
+    drop(held);
     lab.finish().await
 }
 
