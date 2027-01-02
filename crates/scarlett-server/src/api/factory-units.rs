@@ -37,12 +37,17 @@ mod factory_scarlett_api_responses;
 #[path = "factory-scarlett-api-responses-mounted-tests.rs"]
 mod factory_scarlett_api_responses_mounted_tests;
 
+#[cfg_attr(not(test), allow(dead_code))]
+#[path = "fabro/mod.rs"]
+pub(crate) mod fabro;
 #[path = "factory-api-reference.rs"]
 mod factory_api_reference;
 #[path = "factory-api-root.rs"]
 mod factory_api_root;
 #[path = "factory-public-origin.rs"]
 mod factory_public_origin;
+#[path = "parity/mod.rs"]
+pub(crate) mod parity;
 
 #[path = "factory-agent-skills.rs"]
 mod factory_agent_skills;
@@ -147,9 +152,6 @@ mod factory_github_pat;
 mod factory_gitlab_identity_store;
 #[path = "factory-health.rs"]
 mod factory_health;
-
-#[path = "fabro/mod.rs"]
-pub(crate) mod fabro;
 
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;

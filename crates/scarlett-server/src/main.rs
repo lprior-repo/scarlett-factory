@@ -24,9 +24,9 @@ mod fresh_schema;
 mod http1_front;
 mod http1_serve;
 mod model_router;
-mod workflow_smoke;
 mod studio_assets;
 mod workflow_import_boot;
+mod workflow_smoke;
 
 use std::error::Error;
 use std::future::Future;
@@ -220,6 +220,12 @@ async fn serve_ui(
     request: Request,
     next: Next,
 ) -> Response {
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.uri().path() == "/"
+        && units::fabro::access::root_json_requested(request.headers())
+    {
+        return next.run(request).await;
+    }
     if units::builtin_mcp::discovery_path(request.uri().path())
         || request.uri().path().starts_with("/browser/")
     {
@@ -943,8 +949,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Mount the Fabro access routes after units::router so they sit outside the
     // Scarlett request gate: the Fabro handlers own their own authentication and
     // error bodies (matching upstream), instead of the gate's catch-all 401/404.
-    // `/` and `/health` stay with the SPA fallback and health router.
-    let fabro_access = units::fabro::router(&projects);
+    // `/health` stays with the existing health router.
+    let fabro_access = units::fabro::router(&projects)?;
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
         .merge(fabro_access)
         .layer(axum::Extension(route_again_wake))
@@ -1126,7 +1132,7 @@ mod serve_until_shutdown_tests {
 
 async fn serve_health_only(address: std::net::SocketAddrV4) -> Result<(), Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind(address).await?;
-    let router = scarlett_runtime::health::install_probe_router();
+    let router = scarlett_runtime::health::probe_router();
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

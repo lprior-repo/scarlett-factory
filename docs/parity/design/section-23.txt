@@ -1,0 +1,26 @@
+design:23.1 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1279 | Vanity metrics: detection = scoreboard has no outcome column, or nobody reads it | - | -
+design:23.10 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1288 | AI in a waterfall: most waiting at plan or contract station | - | -
+design:23.11 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1289 | Overplanning: flow load above limit; velocity below plan | - | -
+design:23.12 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1290 | Separate cadences: more than one weekly review | - | -
+design:23.13 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1291 | Conflicting priorities: merge conflicts concentrated between two goals | - | -
+design:23.14 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1292 | Ambiguous ownership: owner field empty or shared | - | -
+design:23.15 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1293 | Too many objectives: objective count above capacity, or >5 per product | - | -
+design:23.16 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1294 | Paperclip runaway: smart-tier spend per outcome point rising; budget alerts | - | -
+design:23.17 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1295 | Test tampering: contract hash mismatch; reviewer flag | - | -
+design:23.18 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1296 | Goodhart: improvement metric moves while counterweight gets worse | - | -
+design:23.19 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1297 | Reviewer overload: review wait above 40% of flow time | - | -
+design:23.2 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1280 | Local optimization: velocity rising while outcome change per bead falls | - | -
+design:23.20 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1298 | Blaming output first: constraint report says review/merge yet lanes added | - | -
+design:23.21 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1299 | Teaching to the test: holdout disagreement rate rising | - | -
+design:23.22 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1300 | Self-grading: protected-path refusals; gate hash mismatch | - | -
+design:23.23 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1301 | Silent decisions: decisions discovered after merge above 0 | - | -
+design:23.24 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1302 | Frozen scaffolding: no removal experiment since last model change | - | -
+design:23.25 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1303 | Chasing noise: factory changes on signals inside control limits | - | -
+design:23.26 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1304 | Correlated checkers: reviewer and implementer share a model family | - | -
+design:23.3 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1281 | Disconnected inputs: share of beads missing `kr_id` above 0% | - | -
+design:23.4 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1282 | Strategy drift: planned share falling month over month | - | -
+design:23.5 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1283 | Disconnected Outcome Loop: bet verdicts mostly *inconclusive* | - | -
+design:23.6 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1284 | Order taker: beads with empty or boilerplate hypotheses | - | -
+design:23.7 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1285 | Feature factory: feature share above domain target + 15 points | - | -
+design:23.8 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1286 | Tech-debt death spiral: velocity trend down 3 cycles while feature share rises | - | -
+design:23.9 | pending | section-23 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:1287 | Fixed debt allocation: domain presets identical | - | -

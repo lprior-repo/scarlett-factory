@@ -11,10 +11,10 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router, middleware};
-use chrono::{DateTime, Utc};
 use cookie::{Cookie, CookieJar, Key, SameSite};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -71,28 +71,29 @@ pub struct CliSession {
     pub id: Uuid,
     pub login: String,
     pub user_agent: String,
-    pub created_at: DateTime<Utc>,
-    pub last_seen_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub last_seen_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionStoreError {
     Unavailable,
+    NotImplemented { slice: &'static str },
 }
 
 pub trait CliSessionStore: Send + Sync + 'static {
     fn active_sessions<'a>(
         &'a self,
         identity: &'a AccessIdentity,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> AccessFuture<'a, Result<Vec<CliSession>, SessionStoreError>>;
 
     fn revoke<'a>(
         &'a self,
         identity: &'a AccessIdentity,
         id: Uuid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> AccessFuture<'a, Result<bool, SessionStoreError>>;
 }
 
@@ -137,15 +138,15 @@ pub trait DiagnosticsProvider: Send + Sync + 'static {
 }
 
 pub trait Clock: Send + Sync + 'static {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
 #[derive(Debug)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
     }
 }
 
@@ -157,7 +158,10 @@ pub struct AccessIdentity {
 
 impl AccessIdentity {
     pub fn new(issuer: impl Into<String>, subject: impl Into<String>) -> Self {
-        Self { issuer: issuer.into(), subject: subject.into() }
+        Self {
+            issuer: issuer.into(),
+            subject: subject.into(),
+        }
     }
 }
 
@@ -177,6 +181,7 @@ pub struct AccessPrincipal {
 pub enum AuthMethod {
     Github,
     DevToken,
+    Local,
 }
 
 impl AuthMethod {
@@ -184,6 +189,7 @@ impl AuthMethod {
         match self {
             Self::Github => "github",
             Self::DevToken => concat!("dev", "-token"),
+            Self::Local => "local",
         }
     }
 }
@@ -201,7 +207,7 @@ pub enum AuthError {
 pub trait CredentialResolver: Send + Sync + 'static {
     fn resolve<'a>(
         &'a self,
-        headers: &'a HeaderMap,
+        request: &'a Request,
     ) -> AccessFuture<'a, Result<AccessPrincipal, AuthError>>;
 }
 
@@ -223,23 +229,92 @@ pub struct RouteMetadata {
     pub public: bool,
 }
 
-pub fn pinned_openapi_json() -> Value {
+#[derive(Debug, thiserror::Error)]
+pub enum OpenApiError {
+    #[error("invalid embedded Fabro OpenAPI JSON: {0}")]
+    Invalid(serde_json::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AccessInitError {
+    #[error(transparent)]
+    OpenApi(#[from] OpenApiError),
+    #[error(transparent)]
+    SessionKey(#[from] SessionKeyError),
+}
+
+pub fn pinned_openapi_json() -> Result<Value, OpenApiError> {
     serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/fabro-api.json")))
-        .unwrap_or_else(|error| panic!("invalid embedded Fabro OpenAPI JSON: {error}"))
+        .map_err(OpenApiError::Invalid)
 }
 
 pub const ROUTES: [RouteMetadata; 11] = [
-    RouteMetadata { operation_id: "getRoot", method: Method::GET, path: "/", public: true },
-    RouteMetadata { operation_id: "getHealth", method: Method::GET, path: "/health", public: true },
-    RouteMetadata { operation_id: "getApiHealth", method: Method::GET, path: "/api/v1/health", public: true },
-    RouteMetadata { operation_id: "runDiagnostics", method: Method::POST, path: "/api/v1/health/diagnostics", public: false },
-    RouteMetadata { operation_id: "getOpenApiSpec", method: Method::GET, path: "/api/v1/openapi.json", public: true },
-    RouteMetadata { operation_id: "getUser", method: Method::GET, path: "/api/v1/user", public: false },
-    RouteMetadata { operation_id: "getAuthConfig", method: Method::GET, path: "/api/v1/auth/config", public: true },
-    RouteMetadata { operation_id: "getAuthMe", method: Method::GET, path: "/api/v1/auth/me", public: false },
-    RouteMetadata { operation_id: "listAuthSessions", method: Method::GET, path: "/api/v1/auth/sessions", public: false },
-    RouteMetadata { operation_id: "deleteAuthSession", method: Method::DELETE, path: "/api/v1/auth/sessions/{id}", public: false },
-    RouteMetadata { operation_id: "loginDevToken", method: Method::POST, path: "/auth/login/dev-token", public: true },
+    RouteMetadata {
+        operation_id: "getRoot",
+        method: Method::GET,
+        path: "/",
+        public: true,
+    },
+    RouteMetadata {
+        operation_id: "getHealth",
+        method: Method::GET,
+        path: "/health",
+        public: true,
+    },
+    RouteMetadata {
+        operation_id: "getApiHealth",
+        method: Method::GET,
+        path: "/api/v1/health",
+        public: true,
+    },
+    RouteMetadata {
+        operation_id: "runDiagnostics",
+        method: Method::POST,
+        path: "/api/v1/health/diagnostics",
+        public: false,
+    },
+    RouteMetadata {
+        operation_id: "getOpenApiSpec",
+        method: Method::GET,
+        path: "/api/v1/openapi.json",
+        public: true,
+    },
+    RouteMetadata {
+        operation_id: "getUser",
+        method: Method::GET,
+        path: "/api/v1/user",
+        public: false,
+    },
+    RouteMetadata {
+        operation_id: "getAuthConfig",
+        method: Method::GET,
+        path: "/api/v1/auth/config",
+        public: true,
+    },
+    RouteMetadata {
+        operation_id: "getAuthMe",
+        method: Method::GET,
+        path: "/api/v1/auth/me",
+        public: false,
+    },
+    RouteMetadata {
+        operation_id: "listAuthSessions",
+        method: Method::GET,
+        path: "/api/v1/auth/sessions",
+        public: false,
+    },
+    RouteMetadata {
+        operation_id: "deleteAuthSession",
+        method: Method::DELETE,
+        path: "/api/v1/auth/sessions/{id}",
+        public: false,
+    },
+    RouteMetadata {
+        operation_id: "loginDevToken",
+        method: Method::POST,
+        path: "/auth/login/dev-token",
+        public: true,
+    },
 ];
 
 impl AccessState {
@@ -250,9 +325,10 @@ impl AccessState {
         diagnostics: Arc<dyn DiagnosticsProvider>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, SessionKeyError> {
-        let session_secret_configured = config.session_secret.as_deref().is_some_and(|secret| {
-            !secret.is_empty() && secret.len() >= MIN_SESSION_SECRET_BYTES
-        });
+        let session_secret_configured = config
+            .session_secret
+            .as_deref()
+            .is_some_and(|secret| !secret.is_empty() && secret.len() >= MIN_SESSION_SECRET_BYTES);
         let cookie_key = config
             .session_secret
             .as_deref()
@@ -270,7 +346,7 @@ impl AccessState {
         })
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.clock.now()
     }
 }
@@ -318,15 +394,13 @@ fn api_routes(state: Arc<AccessState>) -> Router {
 /// respectively; mounting them here would conflict on duplicate routes. Only
 /// the `/api/v1/*` discovery/auth routes and the dev-token login are mounted
 /// into the real application router through this function.
-pub fn api_router(state: Arc<AccessState>) -> Router {
-    api_routes(state)
+pub fn router(state: Arc<AccessState>) -> Router {
+    Router::new().route("/", get(root)).merge(api_routes(state))
 }
 
-pub fn router(state: Arc<AccessState>) -> Router {
-    Router::new()
-        .route("/", get(root))
-        .route("/health", get(health))
-        .merge(api_routes(state))
+#[cfg(test)]
+fn test_router(state: Arc<AccessState>) -> Router {
+    router(state).route("/health", get(health))
 }
 
 async fn request_id_layer(request: Request, next: middleware::Next) -> Response {
@@ -352,7 +426,12 @@ fn is_json(response: &Response) -> bool {
 }
 
 async fn inject_request_id(response: Response, id: &str) -> Response {
-    if response.body().size_hint().upper().is_none_or(|size| size > MAX_RESPONSE_BODY_BYTES as u64) {
+    if response
+        .body()
+        .size_hint()
+        .upper()
+        .is_none_or(|size| size > MAX_RESPONSE_BODY_BYTES as u64)
+    {
         return response;
     }
     let (mut parts, body) = response.into_parts();
@@ -398,39 +477,43 @@ fn session_cookie_present(headers: &HeaderMap) -> bool {
     parse_cookies(headers).get(SESSION_COOKIE_NAME).is_some()
 }
 
-async fn authenticate(state: &AccessState, headers: &HeaderMap) -> Result<AccessPrincipal, Response> {
+async fn authenticate(state: &AccessState, request: &Request) -> Result<AccessPrincipal, Response> {
+    let headers = request.headers();
     if session_cookie_present(headers) {
-        let session = state.cookie_key.as_ref().and_then(|key| {
-            sessions::read_private_session(headers, key, state.now())
-        });
-        return session.map(|session| session.principal()).ok_or_else(|| {
-            AuthError::Expired.into_response()
-        });
+        let session = state
+            .cookie_key
+            .as_ref()
+            .and_then(|key| sessions::read_private_session(headers, key, state.now()));
+        return session
+            .map(|session| session.principal())
+            .ok_or_else(|| AuthError::Expired.into_response());
     }
-    state.credentials.resolve(headers).await.map_err(|error| error.into_response())
+    state
+        .credentials
+        .resolve(request)
+        .await
+        .map_err(|error| error.into_response())
+}
+
+pub fn root_json_requested(headers: &HeaderMap) -> bool {
+    let accepts_html = headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(super::super::factory_spa::explicitly_accepts_html);
+    !accepts_html && super::super::factory_board_routes::explicitly_accepts_json(headers)
 }
 
 async fn root(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    let accepts_html = accepts(&request, "text/html");
-    if accepts_html || !accepts(&request, "application/json") {
+    if !root_json_requested(request.headers()) {
         return state.config.spa_root.render(request.headers()).await;
     }
     Json(json!({ "urls": {
         "openapi_url": "/api/v1/openapi.json",
         "current_user_url": "/api/v1/user",
         "health_url": "/health",
-    }})).into_response()
-}
-
-fn accepts(request: &Request, media_type: &str) -> bool {
-    request
-        .headers()
-        .get_all(header::ACCEPT)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .filter_map(|value| value.split(';').next())
-        .any(|value| value.trim().eq_ignore_ascii_case(media_type))
+    }}))
+    .into_response()
 }
 
 pub fn health_body(mode: ServerMode) -> Value {
@@ -450,51 +533,73 @@ async fn openapi_spec(State(state): State<Arc<AccessState>>) -> Response {
 }
 
 async fn auth_config(State(state): State<Arc<AccessState>>) -> Response {
-    let methods = state.config.methods.iter().map(|method| method.as_str()).collect::<Vec<_>>();
+    let methods = state
+        .config
+        .methods
+        .iter()
+        .map(|method| method.as_str())
+        .collect::<Vec<_>>();
     Json(json!({ "methods": methods })).into_response()
 }
 
 async fn user(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    match authenticate(&state, request.headers()).await {
+    match authenticate(&state, &request).await {
         Ok(principal) => Json(json!({ "login": principal.login })).into_response(),
         Err(response) => response,
     }
 }
 
 async fn auth_me(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    let principal = match authenticate(&state, request.headers()).await {
+    let principal = match authenticate(&state, &request).await {
         Ok(principal) => principal,
         Err(response) => return response,
     };
-    let demo_mode = parse_cookies(request.headers()).get("fabro-demo").is_some_and(|cookie| cookie.value() == "1");
+    let demo_mode = parse_cookies(request.headers())
+        .get("fabro-demo")
+        .is_some_and(|cookie| cookie.value() == "1");
     Json(sessions::auth_me(&principal, demo_mode)).into_response()
 }
 
 async fn run_diagnostics(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    if let Err(response) = authenticate(&state, request.headers()).await {
+    if let Err(response) = authenticate(&state, &request).await {
         return response;
     }
     match tokio::time::timeout(DIAGNOSTICS_TIMEOUT, state.diagnostics.run()).await {
         Ok(report) => Json(report).into_response(),
-        Err(_) => api_error(StatusCode::GATEWAY_TIMEOUT, "Server diagnostics timed out.", Some("diagnostics_timeout")),
+        Err(_) => api_error(
+            StatusCode::GATEWAY_TIMEOUT,
+            "Server diagnostics timed out.",
+            Some("diagnostics_timeout"),
+        ),
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionEntry {
+    id: String,
+    kind: &'static str,
+    current: bool,
+    provider: &'static str,
+    login: String,
+    label: &'static str,
+    user_agent: Option<String>,
+    created_at: Timestamp,
+    last_seen_at: Timestamp,
+    expires_at: Timestamp,
+    revocable: bool,
+}
+
 async fn list_auth_sessions(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    let now = state.now();
-    let browser_session = state.cookie_key.as_ref().and_then(|key| {
-        sessions::read_private_session(request.headers(), key, now)
-    });
-    if session_cookie_present(request.headers()) && browser_session.is_none() {
-        return AuthError::Expired.into_response();
-    }
-    let principal = match browser_session.as_ref() {
-        Some(session) => session.principal(),
-        None => match state.credentials.resolve(request.headers()).await {
-            Ok(principal) => principal,
-            Err(error) => return error.into_response(),
-        },
+    let principal = match authenticate(&state, &request).await {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
+    let now = state.now();
+    let browser_session = state
+        .cookie_key
+        .as_ref()
+        .and_then(|key| sessions::read_private_session(request.headers(), key, now));
     let mut sessions = Vec::new();
     if let Some(session) = browser_session {
         match session.browser_entry() {
@@ -502,33 +607,67 @@ async fn list_auth_sessions(State(state): State<Arc<AccessState>>, request: Requ
             Err(response) => return response,
         }
     }
-    let cli = match state.cli_sessions.active_sessions(&principal.identity, now).await {
+    let cli = match state
+        .cli_sessions
+        .active_sessions(&principal.identity, now)
+        .await
+    {
         Ok(sessions) => sessions,
-        Err(_) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to list auth sessions.", None),
+        Err(SessionStoreError::NotImplemented { slice }) => {
+            return dependency_not_implemented("listAuthSessions", slice, request.headers());
+        }
+        Err(SessionStoreError::Unavailable) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to list auth sessions.",
+                None,
+            );
+        }
     };
-    sessions.extend(cli.into_iter().map(|session| session_entry(session)));
-    sessions.sort_by(|left: &Value, right: &Value| {
-        right["current"].as_bool().cmp(&left["current"].as_bool()).then_with(|| {
-            right["lastSeenAt"].as_str().cmp(&left["lastSeenAt"].as_str())
-        })
+    sessions.extend(cli.into_iter().map(session_entry));
+    sessions.sort_by(|left, right| {
+        right
+            .current
+            .cmp(&left.current)
+            .then_with(|| right.last_seen_at.cmp(&left.last_seen_at))
     });
     Json(json!({ "sessions": sessions })).into_response()
 }
 
-fn session_entry(session: CliSession) -> Value {
-    json!({
-        "id": format!("cli:{}", session.id),
-        "kind": "cli",
-        "current": false,
-        "provider": "github",
-        "login": session.login,
-        "label": "Fabro CLI",
-        "userAgent": session.user_agent,
-        "createdAt": session.created_at,
-        "lastSeenAt": session.last_seen_at,
-        "expiresAt": session.expires_at,
-        "revocable": true,
-    })
+fn session_entry(session: CliSession) -> SessionEntry {
+    SessionEntry {
+        id: format!("cli:{}", session.id),
+        kind: "cli",
+        current: false,
+        provider: "github",
+        login: session.login,
+        label: "Fabro CLI",
+        user_agent: Some(session.user_agent),
+        created_at: session.created_at,
+        last_seen_at: session.last_seen_at,
+        expires_at: session.expires_at,
+        revocable: true,
+    }
+}
+
+fn dependency_not_implemented(
+    operation: &'static str,
+    slice: &'static str,
+    headers: &HeaderMap,
+) -> Response {
+    super::super::parity::typed_not_implemented(
+        &super::super::parity::Operation {
+            family: super::super::parity::Family::Fabro,
+            operation,
+            method: "GET",
+            path: "",
+            slice,
+            state: super::super::parity::State::Typed501,
+            public: false,
+            body_limit: 0,
+        },
+        headers,
+    )
 }
 
 async fn delete_auth_session(
@@ -536,23 +675,42 @@ async fn delete_auth_session(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let principal = match authenticate(&state, request.headers()).await {
+    let principal = match authenticate(&state, &request).await {
         Ok(principal) => principal,
         Err(response) => return response,
     };
     if id == "browser:current" {
-        return api_error(StatusCode::BAD_REQUEST, "Browser sessions cannot be revoked by this API version.", None);
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Browser sessions cannot be revoked by this API version.",
+            None,
+        );
     }
     let Some(raw_id) = id.strip_prefix("cli:") else {
         return api_error(StatusCode::NOT_FOUND, "Auth session not found.", None);
     };
     let Ok(session_id) = Uuid::parse_str(raw_id) else {
-        return api_error(StatusCode::BAD_REQUEST, "Malformed CLI auth session id.", None);
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Malformed CLI auth session id.",
+            None,
+        );
     };
-    match state.cli_sessions.revoke(&principal.identity, session_id, state.now()).await {
+    match state
+        .cli_sessions
+        .revoke(&principal.identity, session_id, state.now())
+        .await
+    {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "Auth session not found.", None),
-        Err(_) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to revoke auth session.", None),
+        Err(SessionStoreError::NotImplemented { slice }) => {
+            dependency_not_implemented("deleteAuthSession", slice, request.headers())
+        }
+        Err(SessionStoreError::Unavailable) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to revoke auth session.",
+            None,
+        ),
     }
 }
 
@@ -562,8 +720,19 @@ struct DevTokenLoginRequest {
 }
 
 async fn login_dev_token(State(state): State<Arc<AccessState>>, request: Request) -> Response {
+    if !super::super::factory_request_gate::local_request(&request) {
+        return super::super::native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
+    }
     if !state.session_secret_configured {
-        return (StatusCode::CONFLICT, Json(json!({ "error": "SESSION_SECRET is not configured" }))).into_response();
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "SESSION_SECRET is not configured" })),
+        )
+            .into_response();
     }
     let payload = match login_payload(request).await {
         Ok(payload) => payload,
@@ -576,19 +745,43 @@ async fn login_dev_token(State(state): State<Arc<AccessState>>, request: Request
         return JsonError::unauthorized();
     }
     let Some(key) = &state.cookie_key else {
-        return (StatusCode::CONFLICT, Json(json!({ "error": "SESSION_SECRET is not configured" }))).into_response();
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "SESSION_SECRET is not configured" })),
+        )
+            .into_response();
     };
     let now = state.now();
-    let session = sessions::SessionCookie::dev(now);
+    let session = match sessions::SessionCookie::dev(now) {
+        Ok(session) => session,
+        Err(_) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create authenticated session.",
+                None,
+            );
+        }
+    };
     let mut jar = CookieJar::new();
-    let encoded = serde_json::to_string(&session).unwrap_or_default();
+    let encoded = match serde_json::to_string(&session) {
+        Ok(encoded) => encoded,
+        Err(_) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create authenticated session.",
+                None,
+            );
+        }
+    };
     jar.private_mut(key).add(
         Cookie::build((SESSION_COOKIE_NAME, encoded))
             .path("/")
             .http_only(true)
             .same_site(SameSite::Lax)
             .secure(state.config.secure_cookie)
-            .max_age(cookie::time::Duration::seconds(SESSION_LIFETIME.as_secs() as i64))
+            .max_age(cookie::time::Duration::seconds(
+                SESSION_LIFETIME.as_secs() as i64
+            ))
             .build(),
     );
     let mut response = Json(json!({ "ok": true })).into_response();
@@ -604,12 +797,19 @@ struct JsonError;
 
 impl JsonError {
     fn unauthorized() -> Response {
-        (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response()
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Unauthorized" })),
+        )
+            .into_response()
     }
 }
 
 async fn login_payload(request: Request) -> Result<DevTokenLoginRequest, Response> {
-    if request.headers().get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok())
+    if request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .is_none_or(|value| !value.trim().eq_ignore_ascii_case("application/json"))
     {
@@ -647,7 +847,11 @@ pub fn dev_token_matches(provided: &str, expected: &str) -> bool {
 
 fn parse_cookies(headers: &HeaderMap) -> CookieJar {
     let mut jar = CookieJar::new();
-    for raw in headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok()) {
+    for raw in headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+    {
         for part in raw.split(';') {
             if let Ok(cookie) = Cookie::parse_encoded(part.trim().to_owned()) {
                 jar.add_original(cookie.into_owned());

@@ -9,10 +9,8 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::tensor::TensorElementType;
 use ort::value::{Tensor, ValueType};
 use sha2::{Digest, Sha256};
-use tokenizers::{
-    AddedToken, PaddingDirection, PaddingParams, PaddingStrategy, PostProcessor, Tokenizer,
-    TruncationParams,
-};
+
+use super::wordpiece::{WordPiece, WordPieceError};
 
 const DEFAULT_MAX_LENGTH: usize = 512;
 const NORM_EPSILON: f64 = 1e-12;
@@ -188,14 +186,21 @@ fn read_artifact(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-fn tokenizer_err<E: std::fmt::Display>(e: E) -> Error {
-    Error::Tokenizer(e.to_string())
+impl From<WordPieceError> for Error {
+    fn from(error: WordPieceError) -> Self {
+        match error {
+            WordPieceError::Json(_) | WordPieceError::InputTooLong { .. } => {
+                Self::Tokenizer(error.to_string())
+            }
+            other => Self::Config(other.to_string()),
+        }
+    }
 }
 
 fn load_tokenizer(
     artifacts: &mut Artifacts<'_>,
     config: &serde_json::Value,
-) -> Result<(Tokenizer, usize), Error> {
+) -> Result<(WordPiece, usize), Error> {
     let tokenizer_config = artifacts.json("tokenizer_config.json")?;
     let tokens_map = artifacts.json("special_tokens_map.json")?;
 
@@ -216,51 +221,32 @@ fn load_tokenizer(
         .and_then(serde_json::Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| Error::Config("config.json pad_token_id missing or invalid".to_owned()))?;
-    let pad_token = match tokenizer_config.get("pad_token") {
-        Some(serde_json::Value::String(s)) => s.clone(),
-        Some(obj @ serde_json::Value::Object(_)) => added_token_content(obj)?,
+    match tokenizer_config.get("pad_token") {
+        Some(serde_json::Value::String(_)) => {}
+        Some(obj @ serde_json::Value::Object(_)) => {
+            added_token_content(obj)?;
+        }
         _ => {
             return Err(Error::Config(
                 "tokenizer_config.json pad_token missing".to_owned(),
             ));
         }
-    };
-
-    let mut tokenizer = Tokenizer::from_bytes(artifacts.read("tokenizer.json", MAX_JSON_BYTES)?)
-        .map_err(tokenizer_err)?;
-    if tokenizer
-        .get_post_processor()
-        .is_some_and(|processor| processor.added_tokens(false) > max_length)
-    {
-        return Err(Error::Config(
-            "model_max_length is shorter than the tokenizer's special-token prefix and suffix"
-                .to_owned(),
-        ));
     }
-    tokenizer
-        .with_truncation(Some(TruncationParams {
-            max_length,
-            ..TruncationParams::default()
-        }))
-        .map_err(tokenizer_err)?;
-    tokenizer.with_padding(Some(PaddingParams {
-        strategy: PaddingStrategy::Fixed(max_length),
-        direction: PaddingDirection::Right,
+
+    let mut tokenizer = WordPiece::from_bytes(
+        &artifacts.read("tokenizer.json", MAX_JSON_BYTES)?,
+        max_length,
         pad_id,
-        pad_token,
-        ..PaddingParams::default()
-    }));
+    )?;
 
     let entries = tokens_map
         .as_object()
         .ok_or_else(|| Error::Config("special_tokens_map.json must be an object".to_owned()))?;
     for token in entries.values() {
         match token {
-            serde_json::Value::String(s) => {
-                tokenizer.add_special_tokens(&[AddedToken::from(s.clone(), true)]);
-            }
+            serde_json::Value::String(s) => tokenizer.add_special_token(s)?,
             obj @ serde_json::Value::Object(_) => {
-                tokenizer.add_special_tokens(&[added_token(obj)?]);
+                tokenizer.add_special_token(&added_token(obj)?)?;
             }
             _ => {}
         }
@@ -275,17 +261,15 @@ fn added_token_content(obj: &serde_json::Value) -> Result<String, Error> {
         .ok_or_else(|| Error::Config("added token object missing content".to_owned()))
 }
 
-fn added_token(obj: &serde_json::Value) -> Result<AddedToken, Error> {
-    let flag = |key: &str| {
-        obj.get(key)
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
-    };
-    Ok(AddedToken::from(added_token_content(obj)?, true)
-        .single_word(flag("single_word"))
-        .lstrip(flag("lstrip"))
-        .rstrip(flag("rstrip"))
-        .normalized(flag("normalized")))
+fn added_token(obj: &serde_json::Value) -> Result<String, Error> {
+    for key in ["single_word", "lstrip", "rstrip", "normalized"] {
+        if obj.get(key).and_then(serde_json::Value::as_bool) == Some(true) {
+            return Err(Error::Config(format!(
+                "special_tokens_map.json token option {key:?} is not supported; only false is"
+            )));
+        }
+    }
+    added_token_content(obj)
 }
 
 fn output_dimension(output_type: &ValueType, max_length: usize) -> Result<NonZeroU32, Error> {
@@ -343,7 +327,7 @@ fn batch_limit(session: &Session, output: &ValueType, max_length: usize) -> Resu
 }
 
 pub struct LocalBge {
-    tokenizer: Tokenizer,
+    tokenizer: WordPiece,
     session: Session,
     max_length: usize,
     embedding_space_sha256: [u8; 32],
@@ -422,13 +406,10 @@ impl LocalBge {
         let mut mask = Vec::with_capacity(cells);
         let mut type_ids = Vec::with_capacity(cells);
         for text in batch {
-            let encoding = self
-                .tokenizer
-                .encode(text.as_ref(), true)
-                .map_err(tokenizer_err)?;
-            ids.extend(encoding.get_ids().iter().map(|&v| i64::from(v)));
-            mask.extend(encoding.get_attention_mask().iter().map(|&v| i64::from(v)));
-            type_ids.extend(encoding.get_type_ids().iter().map(|&v| i64::from(v)));
+            let encoding = self.tokenizer.encode(text.as_ref())?;
+            ids.extend(encoding.ids.iter().map(|&v| i64::from(v)));
+            mask.extend(encoding.attention_mask.iter().map(|&v| i64::from(v)));
+            type_ids.extend(encoding.type_ids.iter().map(|&v| i64::from(v)));
         }
 
         let outputs = self.session.run(ort::inputs![
@@ -605,3 +586,5 @@ pub fn normalize(v: &[f64]) -> Result<Vec<f64>, Error> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tokenizer_regression;

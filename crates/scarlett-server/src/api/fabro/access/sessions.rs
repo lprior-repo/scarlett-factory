@@ -1,11 +1,14 @@
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use chrono::{DateTime, Utc};
 use cookie::Key;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::{AccessIdentity, AccessPrincipal, AuthError, AuthMethod, api_error, parse_cookies, SESSION_COOKIE_NAME};
+use super::{
+    AccessIdentity, AccessPrincipal, AuthError, AuthMethod, SESSION_COOKIE_NAME, api_error,
+    parse_cookies,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionCookie {
@@ -22,8 +25,9 @@ pub struct SessionCookie {
 }
 
 impl SessionCookie {
-    pub fn dev(now: DateTime<Utc>) -> Self {
-        Self {
+    pub fn dev(now: Timestamp) -> Result<Self, jiff::Error> {
+        let expires_at = now.checked_add(jiff::Span::new().days(30))?;
+        Ok(Self {
             v: 2,
             login: "dev".to_owned(),
             auth_method: AuthMethod::DevToken,
@@ -32,9 +36,9 @@ impl SessionCookie {
             email: "dev@localhost".to_owned(),
             avatar_url: "/images/logo.svg".to_owned(),
             user_url: String::new(),
-            iat: now.timestamp(),
-            exp: (now + chrono::Duration::days(30)).timestamp(),
-        }
+            iat: now.as_second(),
+            exp: expires_at.as_second(),
+        })
     }
 
     pub fn principal(&self) -> AccessPrincipal {
@@ -49,27 +53,27 @@ impl SessionCookie {
         }
     }
 
-    pub fn browser_entry(&self) -> Result<Value, Response> {
+    pub fn browser_entry(&self) -> Result<super::SessionEntry, Response> {
         let created_at = timestamp(self.iat)?;
         let expires_at = timestamp(self.exp)?;
-        Ok(json!({
-            "id": "browser:current",
-            "kind": "browser",
-            "current": true,
-            "provider": self.auth_method.as_str(),
-            "login": self.login,
-            "label": "This browser",
-            "userAgent": Value::Null,
-            "createdAt": created_at,
-            "lastSeenAt": created_at,
-            "expiresAt": expires_at,
-            "revocable": false,
-        }))
+        Ok(super::SessionEntry {
+            id: "browser:current".to_owned(),
+            kind: "browser",
+            current: true,
+            provider: self.auth_method.as_str(),
+            login: self.login.clone(),
+            label: "This browser",
+            user_agent: None,
+            created_at,
+            last_seen_at: created_at,
+            expires_at,
+            revocable: false,
+        })
     }
 }
 
-fn timestamp(value: i64) -> Result<DateTime<Utc>, Response> {
-    DateTime::from_timestamp(value, 0).ok_or_else(|| {
+fn timestamp(value: i64) -> Result<Timestamp, Response> {
+    Timestamp::from_second(value).map_err(|_| {
         api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Authenticated session timestamp is out of range.",
@@ -81,13 +85,13 @@ fn timestamp(value: i64) -> Result<DateTime<Utc>, Response> {
 pub fn read_private_session(
     headers: &HeaderMap,
     key: &Key,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Option<SessionCookie> {
     let jar = parse_cookies(headers);
     let cookie = jar.private(key).get(SESSION_COOKIE_NAME)?;
     let session: SessionCookie = serde_json::from_str(cookie.value()).ok()?;
     if session.v != 2
-        || session.exp <= now.timestamp()
+        || session.exp <= now.as_second()
         || session.identity.issuer.is_empty()
         || session.identity.subject.is_empty()
     {
@@ -144,4 +148,3 @@ impl AuthError {
         }
     }
 }
-

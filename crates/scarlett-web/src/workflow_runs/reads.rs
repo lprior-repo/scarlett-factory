@@ -3,7 +3,10 @@ use std::{collections::BTreeMap, fmt, str::FromStr};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::api::{ApiError, encode, get};
+use crate::{
+    api::{ApiError, encode, get},
+    ui::{Failure, Problem},
+};
 
 pub(super) const PAGE_SIZE: u32 = 50;
 pub(super) const WORKFLOWS: &str = "/api/workflows";
@@ -61,6 +64,15 @@ pub(super) enum RunReadError {
 impl From<ApiError> for RunReadError {
     fn from(error: ApiError) -> Self {
         Self::Request(error)
+    }
+}
+
+impl Failure for RunReadError {
+    fn problem(&self) -> Problem {
+        match self {
+            Self::Request(error) => error.problem(),
+            Self::ScopeMismatch => Problem::Failed,
+        }
     }
 }
 
