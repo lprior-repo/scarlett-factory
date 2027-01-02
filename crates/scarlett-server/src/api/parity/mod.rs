@@ -19,6 +19,10 @@ pub mod error;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod foundation_tests;
+#[cfg(test)]
+mod blocked_routes_tests;
+#[cfg(test)]
+pub(crate) const ROUTE_PROBE: &str = "x-scarlett-route-probe";
 pub mod page;
 pub mod principal;
 pub mod project;
@@ -290,6 +294,18 @@ fn next_not_found(headers: &HeaderMap) -> Response {
 }
 
 pub(crate) async fn outside_api_dispatch(request: Request, next: Next) -> Response {
+    #[cfg(test)]
+    if request.headers().contains_key(ROUTE_PROBE) {
+        return if request
+            .extensions()
+            .get::<axum::extract::MatchedPath>()
+            .is_some()
+        {
+            StatusCode::NO_CONTENT.into_response()
+        } else {
+            StatusCode::NOT_FOUND.into_response()
+        };
+    }
     let path = request.uri().path();
     let Some(operation) = find(request.method(), path).filter(|operation| {
         operation.family == Family::Fabro
