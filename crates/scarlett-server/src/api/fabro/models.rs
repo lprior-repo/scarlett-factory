@@ -299,15 +299,24 @@ impl ModelsService {
     }
 
     pub async fn list_models(&self, caller: &Caller, params: ModelListParams) -> Value {
-        let ready = self.ready(caller).await.unwrap_or_default();
+        let ready = match self.ready(caller).await {
+            Ok(ready) => ready,
+            Err(_) => BTreeSet::new(),
+        };
         let provider = params.provider.as_deref().map(|selector| {
             self.catalog
                 .provider(selector)
                 .map_or_else(|| selector.to_owned(), |entry| entry.id.clone())
         });
         let query = params.query.as_deref().map(str::to_lowercase);
-        let limit = params.limit.clamp(1, 100) as usize;
-        let offset = params.offset.min(MAX_PAGE_OFFSET) as usize;
+        let limit = match usize::try_from(params.limit.clamp(1, 100)) {
+            Ok(limit) => limit,
+            Err(_) => 1,
+        };
+        let offset = match usize::try_from(params.offset.min(MAX_PAGE_OFFSET)) {
+            Ok(offset) => offset,
+            Err(_) => 0,
+        };
         let mut rows = self
             .catalog
             .listed()
@@ -332,7 +341,10 @@ impl ModelsService {
     }
 
     pub async fn list_providers(&self, caller: &Caller) -> Value {
-        let configured = self.configured(caller).await.unwrap_or_default();
+        let configured = match self.configured(caller).await {
+            Ok(configured) => configured,
+            Err(_) => BTreeSet::new(),
+        };
         let data = self
             .catalog
             .listed()
@@ -367,85 +379,64 @@ impl ModelsService {
             .provider
             .as_ref()
             .map_or_else(|| id.to_owned(), |provider| format!("{provider}/{id}"));
+        let (provider, model, secrets) = match self.select_model_probe(&selector, &credentials) {
+            Ok(selection) => selection,
+            Err(report) => return Ok(probe_json(report)),
+        };
+        let probe = self.llm.probe(ProbeRequest {
+            caller: caller.clone(),
+            provider: provider.clone(),
+            model: model.clone(),
+            api_key: None,
+            deep,
+            reasoning_effort: effort,
+            timeout: MODEL_TEST_TIMEOUT,
+        });
+        let report = match tokio::time::timeout(MODEL_TEST_TIMEOUT, probe).await {
+            Ok(report) => report,
+            Err(_) => timeout_probe(&provider, &model),
+        };
+        Ok(probe_json(redact_probe(report, &secrets)))
+    }
+
+    fn select_model_probe(
+        &self,
+        selector: &str,
+        credentials: &[Credential],
+    ) -> Result<(String, String, Vec<String>), ProbeReport> {
         let ready = credentials
             .iter()
             .filter(|credential| credential.issue.is_none())
             .map(|credential| credential.provider.as_str())
             .collect::<BTreeSet<_>>();
-        let selection = self.select_probe(&selector, &ready).or_else(|| {
+        let selection = self.select_probe(selector, &ready).or_else(|| {
             let all = self
                 .catalog
                 .enabled()
                 .map(|provider| provider.id.as_str())
                 .collect::<BTreeSet<_>>();
-            self.select_probe(&selector, &all)
+            self.select_probe(selector, &all)
         });
         let Some((provider, model)) = selection else {
-            return Ok(probe_json(ProbeReport {
-                route: None,
-                outcome: ProbeOutcome::Failed(LlmError {
-                    kind: "model_selection".to_owned(),
-                    message: format!("unknown model selector '{selector}'"),
-                    provider: None,
-                    status: None,
-                    provider_code: None,
-                    retry: json!("none"),
-                    provider_retry_after_millis: None,
-                }),
-                latency_ms: 0,
-                usage: TokenCounts::default(),
-            }));
+            return Err(selection_failure(
+                None,
+                format!("unknown model selector '{selector}'"),
+            ));
         };
         let credential = credentials
             .iter()
             .find(|credential| credential.provider == provider);
         if credential.is_none_or(|credential| credential.issue.is_some()) {
-            return Ok(probe_json(ProbeReport {
-                route: None,
-                outcome: ProbeOutcome::Failed(LlmError {
-                    kind: "model_selection".to_owned(),
-                    message: format!("model provider '{provider}' is unavailable"),
-                    provider: Some(provider),
-                    status: None,
-                    provider_code: None,
-                    retry: json!("none"),
-                    provider_retry_after_millis: None,
-                }),
-                latency_ms: 0,
-                usage: TokenCounts::default(),
-            }));
+            return Err(selection_failure(
+                Some(provider),
+                format!("model provider '{provider}' is unavailable"),
+            ));
         }
-        let secrets = credential
-            .map(|credential| vec![credential.secret.clone()])
-            .unwrap_or_default();
-        let report = tokio::time::timeout(
-            MODEL_TEST_TIMEOUT,
-            self.llm.probe(ProbeRequest {
-                caller: caller.clone(),
-                provider: provider.clone(),
-                model: model.clone(),
-                api_key: None,
-                deep,
-                reasoning_effort: effort,
-                timeout: MODEL_TEST_TIMEOUT,
-            }),
-        )
-        .await
-        .unwrap_or_else(|_| ProbeReport {
-            route: Some(format!("{provider}/{model}")),
-            outcome: ProbeOutcome::Failed(LlmError {
-                kind: "timeout".to_owned(),
-                message: "model probe timed out".to_owned(),
-                provider: Some(provider.clone()),
-                status: None,
-                provider_code: None,
-                retry: json!("none"),
-                provider_retry_after_millis: None,
-            }),
-            latency_ms: MODEL_TEST_TIMEOUT.as_millis() as u64,
-            usage: TokenCounts::default(),
-        });
-        Ok(probe_json(redact_probe(report, &secrets)))
+        let secrets = match credential {
+            Some(credential) => vec![credential.secret.clone()],
+            None => Vec::new(),
+        };
+        Ok((provider, model, secrets))
     }
 
     pub async fn test_provider_credentials(
@@ -491,8 +482,10 @@ impl ModelsService {
         match report {
             Ok(report) if matches!(report.outcome, ProbeOutcome::Passed) => Ok(json!({"ok": true})),
             Ok(report) => {
-                let message = probe_message(&report.outcome)
-                    .unwrap_or_else(|| "provider credential validation failed".to_owned());
+                let message = match probe_message(&report.outcome) {
+                    Some(message) => message,
+                    None => "provider credential validation failed".to_owned(),
+                };
                 let mut secrets = report_secrets(&report);
                 secrets.push(api_key);
                 Err(ApiError::new(
@@ -527,56 +520,21 @@ impl ModelsService {
             let credential = credentials
                 .iter()
                 .find(|credential| credential.provider == provider.id);
-            let secret = credential.map(|credential| credential.secret.clone());
-            async move {
-                if let Some(issue) = credential.and_then(|credential| credential.issue.clone()) {
-                    let secrets = secret.into_iter().collect::<Vec<_>>();
-                    return provider_result(&provider.id, None, Some(redact(&issue, &secrets)));
-                }
-                let Some(model) = provider.probe_model.clone() else {
-                    return provider_result(
-                        &provider.id,
-                        None,
-                        Some("no probe model configured for provider".to_owned()),
-                    );
-                };
-                let request = ProbeRequest {
-                    caller: caller.clone(),
-                    provider: provider.id.clone(),
-                    model: model.clone(),
-                    api_key: None,
-                    deep: false,
-                    reasoning_effort: None,
-                    timeout: PROVIDER_TEST_TIMEOUT,
-                };
-                match tokio::time::timeout(PROVIDER_TEST_TIMEOUT, self.llm.probe(request)).await {
-                    Ok(report) if matches!(report.outcome, ProbeOutcome::Passed) => {
-                        provider_result(&provider.id, Some(model), None)
-                    }
-                    Ok(report) => {
-                        let message = probe_message(&report.outcome)
-                            .unwrap_or_else(|| "provider probe failed".to_owned());
-                        let mut secrets = report_secrets(&report);
-                        secrets.extend(secret);
-                        provider_result(&provider.id, Some(model), Some(redact(&message, &secrets)))
-                    }
-                    Err(_) => provider_result(
-                        &provider.id,
-                        Some(model),
-                        Some("provider probe timed out".to_owned()),
-                    ),
-                }
-            }
+            self.probe_provider(caller, provider, credential)
         }))
         .await;
-        let total = u32::try_from(results.len()).unwrap_or(u32::MAX);
-        let passed = u32::try_from(
-            results
-                .iter()
-                .filter(|result| result.get("status").and_then(Value::as_str) == Some("ok"))
-                .count(),
-        )
-        .unwrap_or(u32::MAX);
+        let total = match u32::try_from(results.len()) {
+            Ok(total) => total,
+            Err(_) => u32::MAX,
+        };
+        let passed_count = results
+            .iter()
+            .filter(|result| result.get("status").and_then(Value::as_str) == Some("ok"))
+            .count();
+        let passed = match u32::try_from(passed_count) {
+            Ok(passed) => passed,
+            Err(_) => u32::MAX,
+        };
         let failed = total.saturating_sub(passed);
         let status = if total > 0 && failed == 0 {
             "ok"
@@ -586,6 +544,54 @@ impl ModelsService {
         Ok(
             json!({"data": results, "summary": {"status": status, "total": total, "passed": passed, "failed": failed}}),
         )
+    }
+
+    async fn probe_provider(
+        &self,
+        caller: &Caller,
+        provider: &ProviderEntry,
+        credential: Option<&Credential>,
+    ) -> Value {
+        let secret = credential.map(|credential| credential.secret.clone());
+        if let Some(issue) = credential.and_then(|credential| credential.issue.clone()) {
+            let secrets = secret.into_iter().collect::<Vec<_>>();
+            return provider_result(&provider.id, None, Some(redact(&issue, &secrets)));
+        }
+        let Some(model) = provider.probe_model.clone() else {
+            return provider_result(
+                &provider.id,
+                None,
+                Some("no probe model configured for provider".to_owned()),
+            );
+        };
+        let request = ProbeRequest {
+            caller: caller.clone(),
+            provider: provider.id.clone(),
+            model: model.clone(),
+            api_key: None,
+            deep: false,
+            reasoning_effort: None,
+            timeout: PROVIDER_TEST_TIMEOUT,
+        };
+        match tokio::time::timeout(PROVIDER_TEST_TIMEOUT, self.llm.probe(request)).await {
+            Ok(report) if matches!(report.outcome, ProbeOutcome::Passed) => {
+                provider_result(&provider.id, Some(model), None)
+            }
+            Ok(report) => {
+                let message = match probe_message(&report.outcome) {
+                    Some(message) => message,
+                    None => "provider probe failed".to_owned(),
+                };
+                let mut secrets = report_secrets(&report);
+                secrets.extend(secret);
+                provider_result(&provider.id, Some(model), Some(redact(&message, &secrets)))
+            }
+            Err(_) => provider_result(
+                &provider.id,
+                Some(model),
+                Some("provider probe timed out".to_owned()),
+            ),
+        }
     }
 
     pub async fn create_completion(
@@ -676,50 +682,10 @@ impl ModelsService {
         ready: &BTreeSet<String>,
     ) -> Result<(String, String), String> {
         if let Some(provider) = explicit {
-            let entry = self
-                .catalog
-                .provider(provider)
-                .ok_or_else(|| format!("unknown model provider '{provider}'"))?;
-            if !ready.contains(&entry.id) {
-                return Err(format!("model provider '{}' is unavailable", entry.id));
-            }
-            return Ok((
-                entry.id.clone(),
-                selector.map_or_else(
-                    || {
-                        entry.default_model.clone().ok_or_else(|| {
-                            format!(
-                                "no default model is available on an eligible provider; providers with defaults: {:?}",
-                                self.providers_with_defaults()
-                            )
-                        })
-                    },
-                    |model| {
-                        Ok(self.catalog.model(&entry.id, model).map_or_else(
-                            || model.to_owned(),
-                            |entry| entry.id.clone(),
-                        ))
-                    },
-                )?,
-            ));
+            return self.select_explicit_completion(provider, selector, ready);
         }
         let Some(selector) = selector else {
-            return self
-                .catalog
-                .listed()
-                .filter(|provider| ready.contains(&provider.id))
-                .find_map(|provider| {
-                    provider
-                        .default_model
-                        .clone()
-                        .map(|model| (provider.id.clone(), model))
-                })
-                .ok_or_else(|| {
-                    format!(
-                        "no default model is available on an eligible provider; providers with defaults: {:?}",
-                        self.providers_with_defaults()
-                    )
-                });
+            return self.default_completion(ready);
         };
         if let Some((prefix, rest)) = selector.split_once('/')
             && let Some(provider) = self.catalog.provider(prefix)
@@ -762,6 +728,55 @@ impl ModelsService {
             .map(|(provider, model)| (provider.id.clone(), model.id.clone()))
             .ok_or_else(|| {
                 format!("model selector '{selector}' is known but has no offering on an eligible provider; available providers: {providers:?}")
+            })
+    }
+
+    fn select_explicit_completion(
+        &self,
+        provider: &str,
+        selector: Option<&str>,
+        ready: &BTreeSet<String>,
+    ) -> Result<(String, String), String> {
+        let entry = self
+            .catalog
+            .provider(provider)
+            .ok_or_else(|| format!("unknown model provider '{provider}'"))?;
+        if !ready.contains(&entry.id) {
+            return Err(format!("model provider '{}' is unavailable", entry.id));
+        }
+        let model = match selector {
+            Some(model) => self
+                .catalog
+                .model(&entry.id, model)
+                .map_or_else(|| model.to_owned(), |entry| entry.id.clone()),
+            None => match &entry.default_model {
+                Some(model) => model.clone(),
+                None => {
+                    return Err(format!(
+                        "no default model is available on an eligible provider; providers with defaults: {:?}",
+                        self.providers_with_defaults()
+                    ));
+                }
+            },
+        };
+        Ok((entry.id.clone(), model))
+    }
+
+    fn default_completion(&self, ready: &BTreeSet<String>) -> Result<(String, String), String> {
+        self.catalog
+            .listed()
+            .filter(|provider| ready.contains(&provider.id))
+            .find_map(|provider| {
+                provider
+                    .default_model
+                    .clone()
+                    .map(|model| (provider.id.clone(), model))
+            })
+            .ok_or_else(|| {
+                format!(
+                    "no default model is available on an eligible provider; providers with defaults: {:?}",
+                    self.providers_with_defaults()
+                )
             })
     }
 
@@ -1006,7 +1021,11 @@ impl IntoResponse for ApiError {
 
 fn error_response(status: StatusCode, detail: &str) -> Response {
     let detail = redact(detail, &[]);
-    let body = json!({"errors": [{"status": status.as_u16().to_string(), "title": status.canonical_reason().unwrap_or("Unknown"), "detail": detail}]});
+    let title = match status.canonical_reason() {
+        Some(reason) => reason,
+        None => "Unknown",
+    };
+    let body = json!({"errors": [{"status": status.as_u16().to_string(), "title": title, "detail": detail}]});
     (status, Json(body)).into_response()
 }
 
@@ -1149,12 +1168,20 @@ fn model_matches(model: &Value, query: Option<&str>) -> bool {
 }
 
 fn model_json(model: &ModelEntry, provider: &ProviderEntry, configured: bool) -> Value {
+    let family = match &model.family {
+        Some(family) => family.clone(),
+        None => model.id.clone(),
+    };
+    let context_window = match model.context_window.map(saturating_i64) {
+        Some(context_window) => context_window,
+        None => 0,
+    };
     json!({
         "id": model.id,
         "provider": provider.id,
-        "family": model.family.clone().unwrap_or_else(|| model.id.clone()),
+        "family": family,
         "display_name": model.display_name,
-        "limits": {"context_window": model.context_window.map(saturating_i64).unwrap_or(0), "max_output": model.max_output.filter(|value| *value > 0).map(saturating_i64)},
+        "limits": {"context_window": context_window, "max_output": model.max_output.filter(|value| *value > 0).map(saturating_i64)},
         "training": model.training,
         "knowledge_cutoff": model.knowledge_cutoff,
         "features": {"tools": model.tools, "vision": model.vision, "reasoning": model.reasoning, "prompt_cache": model.prompt_cache, "sampling": model.sampling},
@@ -1205,7 +1232,10 @@ fn insert_optional(object: &mut Map<String, Value>, key: &str, value: Option<Val
 }
 
 fn saturating_i64(value: u64) -> i64 {
-    i64::try_from(value).unwrap_or(i64::MAX)
+    match i64::try_from(value) {
+        Ok(value) => value,
+        Err(_) => i64::MAX,
+    }
 }
 
 fn parse_effort(value: Option<&str>) -> Result<Option<String>, ApiError> {
@@ -1242,6 +1272,43 @@ fn validate_completion(request: &CreateCompletionRequest) -> Result<(), ApiError
         )));
     }
     Ok(())
+}
+
+fn selection_failure(provider: Option<String>, message: String) -> ProbeReport {
+    ProbeReport {
+        route: None,
+        outcome: ProbeOutcome::Failed(LlmError {
+            kind: "model_selection".to_owned(),
+            message,
+            provider,
+            status: None,
+            provider_code: None,
+            retry: json!("none"),
+            provider_retry_after_millis: None,
+        }),
+        latency_ms: 0,
+        usage: TokenCounts::default(),
+    }
+}
+
+fn timeout_probe(provider: &str, model: &str) -> ProbeReport {
+    ProbeReport {
+        route: Some(format!("{provider}/{model}")),
+        outcome: ProbeOutcome::Failed(LlmError {
+            kind: "timeout".to_owned(),
+            message: "model probe timed out".to_owned(),
+            provider: Some(provider.to_owned()),
+            status: None,
+            provider_code: None,
+            retry: json!("none"),
+            provider_retry_after_millis: None,
+        }),
+        latency_ms: match u64::try_from(MODEL_TEST_TIMEOUT.as_millis()) {
+            Ok(millis) => millis,
+            Err(_) => u64::MAX,
+        },
+        usage: TokenCounts::default(),
+    }
 }
 
 fn probe_json(report: ProbeReport) -> Value {
@@ -1337,7 +1404,10 @@ fn redact_known_credentials(input: &str) -> String {
             r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
         ]
         .into_iter()
-        .filter_map(|pattern| Regex::new(pattern).ok())
+        .filter_map(|pattern| match Regex::new(pattern) {
+            Ok(regex) => Some(regex),
+            Err(_) => None,
+        })
         .collect()
     });
     PATTERNS.iter().fold(input.to_owned(), |output, pattern| {
@@ -1373,11 +1443,18 @@ fn entropy(input: &str) -> f64 {
     for character in input.chars() {
         *counts.entry(character).or_default() += 1;
     }
-    let length = input.chars().count() as f64;
+    let length = match u32::try_from(input.chars().count()) {
+        Ok(length) => f64::from(length),
+        Err(_) => return 0.0,
+    };
     counts
         .values()
         .map(|count| {
-            let probability = *count as f64 / length;
+            let count = match u32::try_from(*count) {
+                Ok(count) => f64::from(count),
+                Err(_) => return 0.0,
+            };
+            let probability = count / length;
             -probability * probability.log2()
         })
         .sum()
