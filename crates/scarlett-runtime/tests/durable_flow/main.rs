@@ -20,6 +20,8 @@ mod cancel;
 mod child_halt;
 mod claim_reuse;
 mod claims;
+#[cfg(target_os = "linux")]
+mod cli_parallel_limit;
 #[cfg(unix)]
 mod cli_service;
 mod cli_structured;
