@@ -43,6 +43,7 @@ impl Caller {
 pub struct Call {
     pub status: u16,
     pub headers: reqwest::header::HeaderMap,
+    pub bytes: Vec<u8>,
     pub text: String,
     pub json: Value,
 }
@@ -243,12 +244,42 @@ impl Stack {
         Ok(token)
     }
 
+    pub async fn worker_token(&self, run: Uuid, projects: &[Uuid]) -> anyhow::Result<String> {
+        let token = format!("e2e-worker-{}", Uuid::new_v4().simple());
+        sqlx::query(
+            "INSERT INTO scarlett_api_credentials \
+             (id, token_hash, kind, org_id, user_id, project_ids, default_project_id, run_id, expires_at, created_at) \
+             VALUES ($1, $2, 'worker', 'local', 'local', $3, $4, $5, now() + interval '1 day', now())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(Sha256::digest(token.as_bytes()).as_slice().to_vec())
+        .bind(projects)
+        .bind(projects.first().copied())
+        .bind(run)
+        .execute(&self.pool)
+        .await?;
+        Ok(token)
+    }
+
     pub async fn call(
         &self,
         caller: &Caller,
         method: &str,
         path: &str,
         body: Option<&Value>,
+    ) -> anyhow::Result<Call> {
+        let bytes = body.map(|body| body.to_string().into_bytes());
+        self.send(caller, method, path, bytes, "application/json", &[]).await
+    }
+
+    pub async fn send(
+        &self,
+        caller: &Caller,
+        method: &str,
+        path: &str,
+        body: Option<Vec<u8>>,
+        content_type: &str,
+        extra: &[(&str, &str)],
     ) -> anyhow::Result<Call> {
         let base = self.base();
         let method: Method = method.parse()?;
@@ -277,19 +308,22 @@ impl Stack {
                 }
             }
         };
+        for (name, value) in extra {
+            request = request.header(*name, *value);
+        }
         if let Some(body) = body {
-            request = request
-                .header("content-type", "application/json")
-                .body(body.to_string());
+            request = request.header("content-type", content_type).body(body);
         }
         let response = request.send().await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let text = response.text().await?;
+        let bytes = response.bytes().await?.to_vec();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         let json = serde_json::from_str(&text).unwrap_or(Value::Null);
         Ok(Call {
             status,
             headers,
+            bytes,
             text,
             json,
         })
