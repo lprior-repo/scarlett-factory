@@ -44,7 +44,6 @@ fn config_from_environment() -> Result<AccessConfig, access::OpenApiError> {
 }
 
 struct ScarlettCredentials {
-    sessions: Arc<PostgresCliSessions>,
     dev_token: Option<String>,
 }
 
@@ -81,15 +80,6 @@ fn bearer_token(request: &Request) -> Option<&str> {
     Some(token)
 }
 
-fn cli_user_agent(request: &Request) -> &str {
-    request
-        .headers()
-        .get(header::USER_AGENT)
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty())
-        .unwrap_or("fabro-cli")
-}
-
 impl CredentialResolver for ScarlettCredentials {
     fn resolve<'a>(
         &'a self,
@@ -105,22 +95,7 @@ impl CredentialResolver for ScarlettCredentials {
                 {
                     return Err(AuthError::Invalid);
                 }
-                let now = jiff::Timestamp::now();
-                let expires_at = now
-                    .checked_add(jiff::Span::new().seconds(
-                        i64::try_from(access::SESSION_LIFETIME.as_secs()).unwrap_or(i64::MAX),
-                    ))
-                    .map_err(|_| AuthError::Store)?;
-                return self
-                    .sessions
-                    .authenticate_cli(
-                        token,
-                        cli_user_agent(request),
-                        now,
-                        expires_at,
-                        &dev_principal(),
-                    )
-                    .await;
+                return Ok(dev_principal());
             }
             if request.headers().contains_key(header::AUTHORIZATION) {
                 return Err(AuthError::Invalid);
@@ -187,7 +162,6 @@ pub fn router(storage: &ProjectReads) -> Result<Router, access::AccessInitError>
     let state = AccessState::new(
         config.clone(),
         Arc::new(ScarlettCredentials {
-            sessions: Arc::clone(&sessions),
             dev_token: config.dev_token.clone(),
         }),
         sessions,
