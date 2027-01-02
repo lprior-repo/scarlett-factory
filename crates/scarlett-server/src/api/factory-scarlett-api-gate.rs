@@ -74,8 +74,10 @@ pub(crate) async fn handle(mut request: Request, next: Next) -> Response {
     let attached = request.extensions().get::<ApiPrincipal>().cloned();
     let resolved = attached.is_some()
         && (public || host_global || request.extensions().get::<ProjectScope>().is_some());
-    let credential_less_public =
-        (public || host_global) && attached.is_none() && !has_explicit_credential(&request);
+    let credential_less_public = (public
+        || is_credential_less_host_global_route(&original_method, &path))
+        && attached.is_none()
+        && !has_explicit_credential(&request);
     let attached_error = if is_options {
         None
     } else {
@@ -181,12 +183,18 @@ fn error_response(path: &str, error: ApiError, request_id: Option<RequestId>) ->
 
 fn is_host_global_route(method: &Method, path: &str) -> bool {
     method == Method::GET
+        && (is_credential_less_host_global_route(method, path)
+            || matches!(
+                path,
+                "/api/v1/settings" | "/api/v1/system/integrations" | "/api/v1/system/resources"
+            ))
+}
+
+fn is_credential_less_host_global_route(method: &Method, path: &str) -> bool {
+    method == Method::GET
         && matches!(
             path,
-            "/api/openapi.json"
-                | "/api/system/api-schema"
-                | "/api/system/packages"
-                | "/api/v1/attach"
+            "/api/openapi.json" | "/api/system/api-schema" | "/api/system/packages"
         )
 }
 
@@ -224,7 +232,16 @@ async fn dispatch(request: Request, next: Next) -> Response {
     }
     let path = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
     if !registered_method(request.method(), &path) {
-        return not_found();
+        let allowed = super::factory_route_registry::allowed_methods(&path);
+        return if allowed.is_empty() {
+            not_found()
+        } else {
+            (
+                StatusCode::METHOD_NOT_ALLOWED,
+                [(header::ALLOW, allowed.join(","))],
+            )
+                .into_response()
+        };
     }
     let limit = body_limit(request.method(), &path);
     if let Some(limit) = limit {
@@ -278,7 +295,6 @@ fn is_public_route(method: &Method, path: &str) -> bool {
 
 fn registered_method(method: &Method, path: &str) -> bool {
     super::factory_route_registry::is_registered(method, path)
-        || super::parity::mounted(method, path)
         || (method == Method::HEAD
             && super::factory_route_registry::is_registered(&Method::GET, path))
 }
@@ -666,19 +682,19 @@ mod tests {
     #[tokio::test]
     async fn native_flow_registry_rejects_wrong_mutation_methods()
     -> Result<(), Box<dyn std::error::Error>> {
-        for (method, path) in [
-            ("PUT", "/api/flow/project-1/runs"),
-            ("PATCH", "/api/flow/project-1/runs"),
-            ("DELETE", "/api/flow/project-1/runs"),
-            ("POST", "/api/flow/project-1/runs/run-1"),
-            ("POST", "/api/flow/project-1/runs/run-1/extra"),
-            ("GET", "/api/flow/project-1/runs/run-1/cancel"),
-            ("DELETE", "/api/flow/project-1/runs/run-1/cancel"),
-            ("PUT", "/api/flow/project-1/runs/run-1/cancel"),
-            ("GET", "/api/flow/project-1/runs/run-1/answer"),
-            ("DELETE", "/api/flow/project-1/runs/run-1/answer"),
-            ("PUT", "/api/flow/project-1/runs/run-1/answer"),
-            ("POST", "/api/flow/project-1/runs/run-1/answer/extra"),
+        for (method, path, allow) in [
+            ("PUT", "/api/flow/project-1/runs", "GET,HEAD,POST"),
+            ("PATCH", "/api/flow/project-1/runs", "GET,HEAD,POST"),
+            ("DELETE", "/api/flow/project-1/runs", "GET,HEAD,POST"),
+            ("POST", "/api/flow/project-1/runs/run-1", "GET,HEAD"),
+            ("POST", "/api/flow/project-1/runs/run-1/extra", ""),
+            ("GET", "/api/flow/project-1/runs/run-1/cancel", "POST"),
+            ("DELETE", "/api/flow/project-1/runs/run-1/cancel", "POST"),
+            ("PUT", "/api/flow/project-1/runs/run-1/cancel", "POST"),
+            ("GET", "/api/flow/project-1/runs/run-1/answer", "POST"),
+            ("DELETE", "/api/flow/project-1/runs/run-1/answer", "POST"),
+            ("PUT", "/api/flow/project-1/runs/run-1/answer", "POST"),
+            ("POST", "/api/flow/project-1/runs/run-1/answer/extra", ""),
         ] {
             let response = catalog_request(
                 method,
@@ -688,11 +704,15 @@ mod tests {
                 &[],
             )
             .await?;
-            assert_eq!(
-                response.status(),
-                axum::http::StatusCode::NOT_FOUND,
-                "{method} {path}"
-            );
+            let expected = if allow.is_empty() {
+                axum::http::StatusCode::NOT_FOUND
+            } else {
+                axum::http::StatusCode::METHOD_NOT_ALLOWED
+            };
+            assert_eq!(response.status(), expected, "{method} {path}");
+            if !allow.is_empty() {
+                assert_eq!(response.headers()[header::ALLOW], allow, "{method} {path}");
+            }
         }
         Ok(())
     }
@@ -753,13 +773,13 @@ mod tests {
     #[tokio::test]
     async fn native_flow_preview_registration_is_exact_and_post_only()
     -> Result<(), Box<dyn std::error::Error>> {
-        for (method, path) in [
-            ("GET", "/api/flow/project-1/preview"),
-            ("HEAD", "/api/flow/project-1/preview"),
-            ("PUT", "/api/flow/project-1/preview"),
-            ("PATCH", "/api/flow/project-1/preview"),
-            ("DELETE", "/api/flow/project-1/preview"),
-            ("POST", "/api/flow/project-1/preview/extra"),
+        for (method, path, allow) in [
+            ("GET", "/api/flow/project-1/preview", "POST"),
+            ("HEAD", "/api/flow/project-1/preview", "POST"),
+            ("PUT", "/api/flow/project-1/preview", "POST"),
+            ("PATCH", "/api/flow/project-1/preview", "POST"),
+            ("DELETE", "/api/flow/project-1/preview", "POST"),
+            ("POST", "/api/flow/project-1/preview/extra", ""),
         ] {
             let response = catalog_request(
                 method,
@@ -769,11 +789,15 @@ mod tests {
                 &[],
             )
             .await?;
-            assert_eq!(
-                response.status(),
-                axum::http::StatusCode::NOT_FOUND,
-                "{method} {path}"
-            );
+            let expected = if allow.is_empty() {
+                axum::http::StatusCode::NOT_FOUND
+            } else {
+                axum::http::StatusCode::METHOD_NOT_ALLOWED
+            };
+            assert_eq!(response.status(), expected, "{method} {path}");
+            if !allow.is_empty() {
+                assert_eq!(response.headers()[header::ALLOW], allow, "{method} {path}");
+            }
         }
         for method in ["GET", "HEAD"] {
             let response = catalog_request(

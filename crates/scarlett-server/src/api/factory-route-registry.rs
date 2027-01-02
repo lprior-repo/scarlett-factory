@@ -58,6 +58,20 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
         || super::parity::find(method, path).is_some()
 }
 
+pub(super) fn allowed_methods(path: &str) -> Vec<&'static str> {
+    [
+        (Method::GET, "GET,HEAD"),
+        (Method::POST, "POST"),
+        (Method::PUT, "PUT"),
+        (Method::PATCH, "PATCH"),
+        (Method::DELETE, "DELETE"),
+    ]
+    .into_iter()
+    .filter(|(method, _)| is_registered(method, path))
+    .map(|(_, allowed)| allowed)
+    .collect()
+}
+
 pub(super) fn registered_request(request: &Request, path: &str) -> bool {
     if path.starts_with("/web/gitlab/") {
         let configured = request
@@ -99,10 +113,6 @@ pub(super) async fn fallback(State(_original): State<Original>, request: Request
     {
         return api_reference_html(request.headers());
     }
-    let request = match super::parity::serve(request).await {
-        Ok(response) => return response,
-        Err(request) => request,
-    };
     if !registered_request(&request, &routed) {
         if request.method() == Method::OPTIONS {
             return preflight(request.headers());
@@ -181,8 +191,7 @@ pub(super) fn should_serve_spa_fallback(
     let is_api = path == "/api" || path.starts_with("/api/");
     let is_docs = path.starts_with("/swagger-ui") || path.starts_with("/openapi.json");
     let is_registered = is_registered(method, path)
-        || (*method == Method::HEAD && is_registered(&Method::GET, path))
-        || super::parity::mounted(method, path);
+        || (*method == Method::HEAD && is_registered(&Method::GET, path));
     (*method == Method::GET || *method == Method::HEAD)
         && !is_api
         && !is_docs
@@ -228,8 +237,7 @@ fn vite_html_fallback(
         });
     let swagger_ui = path == "/swagger-ui";
     let is_registered = is_registered(method, path)
-        || (*method == Method::HEAD && is_registered(&Method::GET, path))
-        || super::parity::mounted(method, path);
+        || (*method == Method::HEAD && is_registered(&Method::GET, path));
     is_get_or_head
         && (path == "/" || explicitly_accepts_html(request_headers))
         && !server_owned
