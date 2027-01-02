@@ -129,18 +129,6 @@ fn retry_after_seconds(header: Option<&str>) -> Option<f64> {
     (number.is_finite() && number > 0.0).then_some(number)
 }
 
-fn integer_to_float(number: i64) -> Option<f64> {
-    let high = match i32::try_from(number >> 32) {
-        Ok(high) => high,
-        Err(_) => return None,
-    };
-    let low = match u32::try_from(number & 0xffff_ffff) {
-        Ok(low) => low,
-        Err(_) => return None,
-    };
-    Some(f64::from(high) * 4_294_967_296.0 + f64::from(low))
-}
-
 fn node_number(value: &str) -> Option<f64> {
     if value.is_empty() {
         return Some(0.0);
@@ -154,7 +142,7 @@ fn node_number(value: &str) -> Option<f64> {
     match radix {
         Some(radix) => match value.get(2..) {
             Some(digits) => match i64::from_str_radix(digits, radix) {
-                Ok(number) => integer_to_float(number),
+                Ok(number) => Some(number as f64),
                 Err(_) => None,
             },
             None => None,
