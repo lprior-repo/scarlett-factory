@@ -990,6 +990,7 @@ impl Network {
         let job = queue::Generation {
             storage: self.storage.clone(),
             browser: None,
+            browser_scope: None,
             auth: self.auth.clone(),
             judge: self.parts.extensions.get().cloned().unwrap_or_default(),
             #[cfg(test)]

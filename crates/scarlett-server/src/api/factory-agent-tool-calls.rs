@@ -522,7 +522,7 @@ pub(in crate::units) async fn execute_agent_tool(
                     .or_else(|| ctx.get("scarlett__threadId"))
             })
             .and_then(Value::as_str);
-        let tools = runtime.tools(&auth, thread);
+        let tools = runtime.tools(&scope, thread);
         let (status, result) = match tools.call(&tool_id, &data).await {
             Ok(result) => (StatusCode::OK, result),
             Err(error) => (StatusCode::BAD_REQUEST, json!({"error":error})),

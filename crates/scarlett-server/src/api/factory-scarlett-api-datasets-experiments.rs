@@ -1404,10 +1404,11 @@ pub(super) async fn update_experiment_result(
         Err(response) => return response,
     };
     if patch.get("status").is_some_and(|status| {
-        !matches!(
-            status.as_str(),
-            Some("needs-review" | "reviewed" | "complete")
-        )
+        !status.is_null()
+            && !matches!(
+                status.as_str(),
+                Some("needs-review" | "reviewed" | "complete")
+            )
     }) || patch.get("tags").is_some_and(|tags| {
         !tags
             .as_array()

@@ -56,6 +56,11 @@ pub(crate) fn FactoryShell(
     let shell = use_resource(use_reactive!(|project_id| async move {
         futures::try_join!(api::project(&project_id), api::catalog(project_id.clone()))
     }));
+    let selected_project = use_context::<parity::SelectedProject>();
+    let reactive_project = project_id.clone();
+    use_effect(use_reactive!(|reactive_project| {
+        selected_project.choose(Some(reactive_project.clone()));
+    }));
     use_context_provider(|| shell);
     let mut shell_data = use_context::<ShellCatalog>();
     use_effect(move || {

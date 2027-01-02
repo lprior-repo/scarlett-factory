@@ -348,98 +348,11 @@ fn path_from_bytes(mut bytes: Vec<u8>, prefix: u8) -> Result<String> {
     String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("path is not UTF-8"))
 }
 
-fn path_from_unquoted(side: &str, prefix: u8) -> Result<String> {
-    side.strip_prefix(&format!("{prefix}/"))
-        .filter(|path| !path.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| anyhow::anyhow!("malformed path"))
-}
-
 fn valid_path_char(c: char) -> bool {
     c == ' '
         || (!c.is_control()
             && !c.is_whitespace()
             && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{2028}' | '\u{2029}'))
-}
-
-fn decode_header_side(side: &str, prefix: u8) -> Result<Option<String>> {
-    let quoted = side.starts_with('"');
-    let (decoded, rest) = if quoted {
-        decode_quoted(side)?
-    } else {
-        (side.as_bytes().to_vec(), "")
-    };
-    ensure!(rest.is_empty(), "malformed quoted path");
-    let mut path = String::from_utf8(decoded).map_err(|_| anyhow::anyhow!("path is not UTF-8"))?;
-    let expected = format!("{}/", prefix as char);
-    if !path.starts_with(&expected) {
-        return Ok(None);
-    }
-    path.drain(..2);
-    ensure!(!path.is_empty(), "empty diff path");
-    Ok(Some(path))
-}
-
-fn decode_quoted(input: &str) -> Result<(Vec<u8>, &str)> {
-    let bytes = input.as_bytes();
-    ensure!(bytes.first() == Some(&b'"'), "malformed quoted path");
-    let mut out = Vec::new();
-    let mut i = 1;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' => return Ok((out, &input[i + 1..])),
-            b'\\' => {
-                i += 1;
-                ensure!(i < bytes.len(), "unterminated path escape");
-                match bytes[i] {
-                    b'"' | b'\\' => out.push(bytes[i]),
-                    b'0'..=b'7' => {
-                        ensure!(
-                            i + 2 < bytes.len()
-                                && bytes[i + 1].is_ascii_digit()
-                                && bytes[i + 1] <= b'7'
-                                && bytes[i + 2].is_ascii_digit()
-                                && bytes[i + 2] <= b'7',
-                            "malformed octal path escape"
-                        );
-                        let value = (bytes[i] - b'0') as u16 * 64
-                            + (bytes[i + 1] - b'0') as u16 * 8
-                            + (bytes[i + 2] - b'0') as u16;
-                        ensure!(
-                            value <= u16::from(u8::MAX),
-                            "octal path escape overflows byte"
-                        );
-                        out.push(value as u8);
-                        i += 2;
-                    }
-                    _ => ensure!(false, "unknown path escape"),
-                }
-            }
-            byte => out.push(byte),
-        }
-        i += 1;
-    }
-    Err(anyhow::anyhow!("unterminated quoted path"))
-}
-
-fn evidence_score(body: &[&str], old: &str, new: &str) -> usize {
-    let old_ok = [
-        format!("--- a/{old}"),
-        format!("rename from {old}"),
-        format!("copy from {old}"),
-    ];
-    let new_ok = [
-        format!("+++ b/{new}"),
-        format!("rename to {new}"),
-        format!("copy to {new}"),
-    ];
-    body.iter()
-        .filter(|line| old_ok.iter().any(|prefix| *line == prefix))
-        .count()
-        + body
-            .iter()
-            .filter(|line| new_ok.iter().any(|prefix| *line == prefix))
-            .count()
 }
 
 /// Parse `-<n>[,<m>] +<n>[,<m>] @@`, mirroring the Python hunk regex. Counts
