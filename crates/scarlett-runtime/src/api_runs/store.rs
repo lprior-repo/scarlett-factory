@@ -285,7 +285,7 @@ pub async fn start(pool: &PgPool, scope: &Scope, mut start: Start) -> Result<Run
         scope.project(),
         &key,
         &start.source,
-        std::mem::take(&mut start.context),
+        start.context.clone(),
         Some(requested),
     )
     .await;

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use std::process::Output;
@@ -65,7 +66,18 @@ impl StepKind for Process {
     const REPEAT: Repeat = Repeat::Safe;
 
     async fn run(&self, input: StepInput, signals: Signals) -> Outcome {
-        outcome(process(&input.job, &signals).await)
+        outcome(process(&input.job, &signals, &BTreeMap::new()).await)
+    }
+}
+
+impl Process {
+    pub async fn run_with_environment(
+        &self,
+        input: StepInput,
+        signals: Signals,
+        environment: &BTreeMap<String, String>,
+    ) -> Outcome {
+        outcome(process(&input.job, &signals, environment).await)
     }
 }
 
@@ -163,20 +175,38 @@ fn text(value: &Value) -> StepResult<&str> {
     Ok(result)
 }
 
-fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
+fn process_args(
+    child: &mut Command,
+    config: &Value,
+    environment: &BTreeMap<String, String>,
+) -> StepResult<()> {
     let program = text(config.get("command").ok_or("process_config")?)?;
     if program.trim().is_empty() || !results::safe(config) {
         return Err("process_config");
     }
     assert!(!program.trim().is_empty());
     assert!(results::safe(config));
+    let mut variables = BTreeMap::new();
     if let Some(env) = config.get("env") {
-        child.args(["/usr/bin/env", "--"]);
         for (name, value) in env.as_object().ok_or("process_config")? {
+            let value = text(value)?;
             if name.is_empty() || name.contains(['=', '\0']) {
                 return Err("process_config");
             }
-            child.arg(format!("{name}={}", text(value)?));
+            variables.insert(name.as_str(), value);
+        }
+    }
+    for (name, value) in environment {
+        if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
+            return Err("process_config");
+        }
+        assert!(!name.is_empty());
+        variables.insert(name.as_str(), value.as_str());
+    }
+    if !variables.is_empty() {
+        child.args(["/usr/bin/env", "--"]);
+        for (name, value) in &variables {
+            child.arg(format!("{name}={value}"));
         }
     }
     let args = config.get("args");
@@ -203,7 +233,11 @@ fn process_args(child: &mut Command, config: &Value) -> StepResult<()> {
     Ok(())
 }
 
-async fn process(job: &Job, signals: &Signals) -> StepResult<Output> {
+async fn process(
+    job: &Job,
+    signals: &Signals,
+    environment: &BTreeMap<String, String>,
+) -> StepResult<Output> {
     let workspace = lock_workspace(
         workspace_path(job)?,
         FlockOperation::NonBlockingLockShared,
@@ -215,7 +249,7 @@ async fn process(job: &Job, signals: &Signals) -> StepResult<Output> {
         None => PathBuf::from(ROOT),
     };
     let mut child = command(&workspace, &cwd, None)?;
-    process_args(&mut child, &job.config)?;
+    process_args(&mut child, &job.config, environment)?;
     execute(child, signals, MAX_PAYLOAD_BYTES, PROCESS_DEADLINE).await
 }
 
@@ -428,7 +462,14 @@ mod tests {
             json!({"command":"echo", "env":{"A=B":"C"}}),
             json!({"command":"echo", "env":{"A":false}}),
         ] {
-            assert!(process_args(&mut Command::new("/usr/bin/bwrap"), &config).is_err());
+            assert!(
+                process_args(
+                    &mut Command::new("/usr/bin/bwrap"),
+                    &config,
+                    &BTreeMap::new()
+                )
+                .is_err()
+            );
         }
     }
 
@@ -456,7 +497,7 @@ mod tests {
             }),
         );
         let signals = Signals::default();
-        let output = process(&init, &signals).await?;
+        let output = process(&init, &signals, &BTreeMap::new()).await?;
         assert!(output.status.success());
         let head = std::str::from_utf8(&output.stdout)?.trim_end();
         let workspace = File::open(root.path())?;
@@ -501,9 +542,11 @@ mod tests {
             root.path(),
             json!({"command":"head -c 300000 /dev/zero >&2"}),
         );
-        let result =
-            tokio::time::timeout(Duration::from_secs(5), process(&flood, &Signals::default()))
-                .await?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            process(&flood, &Signals::default(), &BTreeMap::new()),
+        )
+        .await?;
         assert!(matches!(result, Err("output_limit")));
         Ok(())
     }
@@ -526,12 +569,17 @@ mod tests {
             }),
         );
         let signals = Signals::default();
-        assert!(process(&step, &signals).await?.status.success());
+        assert!(
+            process(&step, &signals, &BTreeMap::new())
+                .await?
+                .status
+                .success()
+        );
         let next = job(
             root.path(),
             json!({"command":"test -z \"$MY_VAR\" && cat sub/out"}),
         );
-        let output = process(&next, &signals).await?;
+        let output = process(&next, &signals, &BTreeMap::new()).await?;
         assert!(output.status.success());
         assert_eq!(output.stdout, b"a b:$(false)");
         Ok(())

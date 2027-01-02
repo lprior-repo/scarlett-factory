@@ -451,40 +451,43 @@ fn configuration_error(error: ConfigurationError) -> ApiError {
 }
 
 #[derive(Serialize)]
-struct ManifestMcpServer<'a> {
+struct ManifestConfigurationRef<'a> {
     id: &'a super::configuration::ConfigurationId,
     revision: &'a super::configuration::ConfigurationRevision,
-    #[serde(flatten)]
-    replacement: &'a super::configuration::McpServerReplace,
 }
 
 #[derive(Serialize)]
 struct ManifestSettings<'a> {
-    environment: &'a Environment,
-    mcp_servers: Vec<ManifestMcpServer<'a>>,
+    environment: ManifestConfigurationRef<'a>,
+    mcp_servers: Vec<ManifestConfigurationRef<'a>>,
 }
 
-fn manifest_snapshot(
-    defaults: &RunDefaults,
+fn selected_environment<'a>(
+    defaults: &'a RunDefaults,
     requested_id: Option<&str>,
-) -> Result<Value, ApiError> {
+) -> Result<&'a Environment, ApiError> {
     let requested_id = requested_id.unwrap_or("default");
-    let environment = defaults
+    defaults
         .environments
         .iter()
         .find(|environment| environment.id.as_str() == requested_id)
         .ok_or_else(|| {
             configuration_error(ConfigurationError::RunEnvironment(requested_id.to_owned()))
-        })?;
+        })
+}
+
+fn manifest_snapshot(defaults: &RunDefaults, environment: &Environment) -> Result<Value, ApiError> {
     let snapshot = ManifestSettings {
-        environment,
+        environment: ManifestConfigurationRef {
+            id: &environment.id,
+            revision: &environment.revision,
+        },
         mcp_servers: defaults
             .mcp_servers
             .iter()
-            .map(|server: &McpServer| ManifestMcpServer {
+            .map(|server: &McpServer| ManifestConfigurationRef {
                 id: &server.id,
                 revision: &server.revision,
-                replacement: &server.replacement,
             })
             .collect(),
     };
@@ -664,10 +667,18 @@ async fn create_run(
         )
         .await
         .map_err(configuration_error)?;
-    intent.manifest_settings = Some(manifest_snapshot(
-        &defaults,
-        intent.environment_id.as_deref(),
-    )?);
+    let environment = selected_environment(&defaults, intent.environment_id.as_deref())?;
+    intent.manifest_settings = Some(manifest_snapshot(&defaults, environment)?);
+    state
+        .configuration
+        .record_run_revisions(
+            Scope::new(scope.org().to_owned(), scope.project()),
+            &mut transaction,
+            environment,
+            &defaults.mcp_servers,
+        )
+        .await
+        .map_err(configuration_error)?;
     intent.environment_id = Some(
         intent
             .environment_id
