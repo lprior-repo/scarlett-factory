@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::configuration::{Duration, PgConfigurationStore, Scope, Size};
 use scarlett_runtime::api_runs::run_settings::{self, RunSettingsError};
+
+use super::configuration::{Duration, PgConfigurationStore, Size};
+use crate::units::parity::ProjectScope;
 
 const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 
@@ -271,7 +273,7 @@ fn resolution_failure(error: RunSettingsError) -> EnvironmentResolutionError {
 impl RunEnvironmentResolver for PgConfigurationStore {
     async fn resolve_run_environment(
         &self,
-        scope: &Scope,
+        scope: &ProjectScope,
         run_id: Uuid,
     ) -> Result<ResolvedRunEnvironment, EnvironmentResolutionError> {
         let scope =

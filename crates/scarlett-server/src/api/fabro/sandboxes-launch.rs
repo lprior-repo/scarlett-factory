@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use sandbox_driver::{Error, ExecControls, ExecResult, ExecSpec, Termination};
 use scarlett_runtime::flow::steps::remote::{
     RemoteCommand, RemoteFailure, RemoteLauncher, RemoteOutcome,
@@ -8,35 +7,13 @@ use scarlett_runtime::flow::steps::remote::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::fabro::run_environment::{
+    EnvironmentResolutionError, ResolvedRunEnvironment, ResolvedSandboxEnvironment,
+    RunEnvironmentResolver,
+};
 use super::fabro_sandboxes_driver::DriverProviders;
-use super::fabro_sandboxes_provision::{EnsureSandboxError, ResolvedSandboxEnvironment};
+use super::fabro_sandboxes_provision::EnsureSandboxError;
 use crate::units::parity::ProjectScope;
-
-#[derive(Clone, Debug)]
-pub(crate) enum ResolvedRunEnvironment {
-    Local {
-        allow_local: bool,
-    },
-    Remote {
-        environment: ResolvedSandboxEnvironment,
-    },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum EnvironmentResolutionError {
-    NotFound,
-    Invalid,
-    Unavailable,
-}
-
-#[async_trait]
-pub(crate) trait RunEnvironmentResolver: Send + Sync {
-    async fn resolve_run_environment(
-        &self,
-        scope: &ProjectScope,
-        run_id: Uuid,
-    ) -> Result<ResolvedRunEnvironment, EnvironmentResolutionError>;
-}
 
 pub(crate) struct RunSandboxLauncher {
     pool: PgPool,
@@ -81,6 +58,12 @@ fn placement(
         ResolvedRunEnvironment::Local { allow_local: false } => Err(RemoteFailure::LocalForbidden),
         ResolvedRunEnvironment::Remote { environment } => Ok(Some(environment)),
     }
+}
+
+fn decide(
+    resolution: Result<ResolvedRunEnvironment, EnvironmentResolutionError>,
+) -> Result<Option<ResolvedSandboxEnvironment>, RemoteFailure> {
+    placement(resolution.map_err(resolve_failure)?)
 }
 
 fn resolve_failure(error: EnvironmentResolutionError) -> RemoteFailure {
@@ -195,11 +178,10 @@ impl RemoteLauncher for RunSandboxLauncher {
     > {
         Box::pin(async move {
             let scope = self.scope(command.run_id).await?;
-            let environment = placement(
+            let environment = decide(
                 self.resolver
                     .resolve_run_environment(&scope, command.run_id)
-                    .await
-                    .map_err(resolve_failure)?,
+                    .await,
             )?;
             match environment {
                 Some(environment) => {
@@ -303,16 +285,28 @@ mod tests {
     #[test]
     fn resolution_errors_never_select_local() {
         assert_eq!(
-            resolve_failure(EnvironmentResolutionError::Unavailable),
+            decide(Err(EnvironmentResolutionError::Unavailable)).unwrap_err(),
             RemoteFailure::Retry
         );
         assert!(matches!(
-            resolve_failure(EnvironmentResolutionError::NotFound),
-            RemoteFailure::Permanent(_)
+            decide(Err(EnvironmentResolutionError::NotFound)),
+            Err(RemoteFailure::Permanent(_))
         ));
         assert!(matches!(
-            resolve_failure(EnvironmentResolutionError::Invalid),
-            RemoteFailure::Permanent(_)
+            decide(Err(EnvironmentResolutionError::Invalid)),
+            Err(RemoteFailure::Permanent(_))
         ));
+    }
+
+    #[test]
+    fn explicit_local_allowance_is_the_only_local_outcome() {
+        assert!(matches!(
+            decide(Ok(ResolvedRunEnvironment::Local { allow_local: true })),
+            Ok(None)
+        ));
+        assert_eq!(
+            decide(Ok(ResolvedRunEnvironment::Local { allow_local: false })).unwrap_err(),
+            RemoteFailure::LocalForbidden
+        );
     }
 }

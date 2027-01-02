@@ -15,6 +15,9 @@ use sqlx::PgPool;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::units::fabro::configuration::{PgConfigurationStore, SettingsHostProcessPolicy};
+use crate::units::fabro::run_environment::RunEnvironmentResolver;
+use crate::units::fabro_sandboxes_launch::RunSandboxLauncher;
 use crate::{launch_environment, run_identity::RunIdentity};
 
 const HEARTBEAT: Duration = Duration::from_secs(5);
@@ -324,6 +327,10 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
         ),
         None => None,
     };
+    let resolver: Arc<dyn RunEnvironmentResolver> = Arc::new(PgConfigurationStore::new(
+        pool.clone(),
+        SettingsHostProcessPolicy::from_environment().local_provider_enabled(),
+    ));
     let worker = Rc::new(Worker {
         pool: pool.clone(),
         machine: settings.identity.machine.clone(),
@@ -331,6 +338,7 @@ async fn run(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
         model,
         judge: None,
         publish: None,
+        remote: Some(Arc::new(RunSandboxLauncher::new(pool.clone(), resolver))),
     });
     let owner = Owner::new(
         pool.clone(),

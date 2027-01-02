@@ -6,10 +6,10 @@ use sandbox_driver::{
     Sandbox, SandboxId, SandboxProvider, SandboxSpec, SandboxState as DriverState,
     SandboxStatus as DriverStatus, WorkspaceOwnership,
 };
-use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+pub(crate) use super::fabro::run_environment::RemoteProvider;
 use super::fabro_sandboxes::{
     PortError, ProviderError, SandboxInfo, SandboxState, SandboxStatus, SandboxWorkspaceOwnership,
 };
@@ -17,32 +17,6 @@ use crate::units::parity::ProjectScope;
 
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(30);
 const DAYTONA_KEY: &str = "DAYTONA_API_KEY";
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum RemoteProvider {
-    Docker,
-    Daytona,
-}
-
-impl RemoteProvider {
-    pub(crate) const ALL: [Self; 2] = [Self::Docker, Self::Daytona];
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Docker => "docker",
-            Self::Daytona => "daytona",
-        }
-    }
-
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        match value {
-            "docker" => Some(Self::Docker),
-            "daytona" => Some(Self::Daytona),
-            _ => None,
-        }
-    }
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RemoteRecord {

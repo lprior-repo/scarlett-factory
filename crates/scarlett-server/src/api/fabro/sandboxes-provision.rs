@@ -3,10 +3,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sandbox_driver::SandboxSpec;
-use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use super::fabro::run_environment::ResolvedSandboxEnvironment;
 use super::fabro_sandboxes_driver::{
     ClientError, CreatedSandbox, DriverProviders, OWNER_LABEL, ProviderClient, ProviderConnector,
     RemoteProvider, RemoteRecord,
@@ -14,12 +14,6 @@ use super::fabro_sandboxes_driver::{
 use crate::units::parity::ProjectScope;
 
 pub(crate) const LEASE_SECS: f64 = 300.0;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct ResolvedSandboxEnvironment {
-    pub provider: RemoteProvider,
-    pub spec: SandboxSpec,
-}
 
 #[derive(Clone, Debug)]
 pub(crate) struct EnsuredSandbox {
