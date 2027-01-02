@@ -894,13 +894,16 @@ async fn postgres_store_allocates_dense_sequences_and_isolates_projects() {
         .execute(&pool)
         .await
         .unwrap();
-    let migration = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../migrations/0150-api-sessions.sql"
-    ))
-    .unwrap()
-    .replace("public.", &format!("{schema}."));
-    sqlx::raw_sql(&migration).execute(&pool).await.unwrap();
+    for migration in [
+        "/../../migrations/0150-api-sessions.sql",
+        "/../../migrations/0460-session-turn-leases.sql",
+    ] {
+        let path = format!("{}{migration}", env!("CARGO_MANIFEST_DIR"));
+        let migration = std::fs::read_to_string(path)
+            .unwrap()
+            .replace("public.", &format!("{schema}."));
+        sqlx::raw_sql(&migration).execute(&pool).await.unwrap();
+    }
     let store = super::sessions::PgSessionStore::new(pool.clone());
     let scope = Scope::new("org", "project");
     let foreign = Scope::new("org", "foreign");

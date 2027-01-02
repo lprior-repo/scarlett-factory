@@ -79,6 +79,7 @@ struct OwnedTurnIdentity {
     principal: String,
     project: String,
     access: super::lifecycle::TurnAccess,
+    run: Option<ulid::Ulid>,
 }
 
 impl OwnedTurnIdentity {
@@ -88,6 +89,7 @@ impl OwnedTurnIdentity {
             principal: identity.principal.to_owned(),
             project: identity.project.to_owned(),
             access: identity.access,
+            run: identity.run,
         }
     }
 
@@ -97,6 +99,7 @@ impl OwnedTurnIdentity {
             principal: &self.principal,
             project: &self.project,
             access: self.access,
+            run: self.run,
         }
     }
 }
@@ -2045,7 +2048,7 @@ impl TurnRuntime {
         input: (&str, Option<(&SignalBinding, &mut Value)>),
         resumed: Option<ResumeTurn>,
         identity: TurnIdentity<'_>,
-        event_tap: Option<tokio::sync::broadcast::Sender<Value>>,
+        event_tap: Option<tokio::sync::mpsc::UnboundedSender<Value>>,
     ) -> Result<
         (
             std::pin::Pin<Box<dyn Future<Output = TurnDisposition> + Send>>,
@@ -2058,6 +2061,14 @@ impl TurnRuntime {
             return Err(TurnStartError::ThreadReserved);
         }
         let interactive = dispatch.is_none();
+        let read_only = identity.access == super::lifecycle::TurnAccess::FabroInteractive;
+        let read_identity = read_only.then(|| {
+            (
+                identity.org.to_owned(),
+                identity.project.to_owned(),
+                identity.run,
+            )
+        });
         let fleet_route = dispatch
             .as_ref()
             .and_then(|job| job.fleet_plan.as_ref())
@@ -2388,7 +2399,7 @@ impl TurnRuntime {
             None => (None, None, None),
         };
         let mut schemas = Vec::new();
-        let sandbox = if let Some(roots) = roots {
+        let sandbox = if !read_only && let Some(roots) = roots {
             let packages = own_packages(&roots.worktree).await;
             schemas.push(cargo_schema(RUN_CARGO_TEST, &packages));
             schemas.push(cargo_schema(RUN_CARGO_CHECK, &packages));
@@ -2626,7 +2637,29 @@ impl TurnRuntime {
                 "Planning configuration requires a writable workspace and both factory_write_plan and submit_plan tools.",
             ));
         }
-        schemas.extend(interactive_tools.schemas());
+        if read_only {
+            schemas.extend(read_tools::schemas());
+        } else {
+            schemas.extend(interactive_tools.schemas());
+        }
+        let read_tools = match read_identity {
+            Some((org, project, run)) => {
+                let run = run.ok_or_else(|| {
+                    TurnStartError::Failed("Scarlett session turn is missing its run id".to_owned())
+                })?;
+                Some(
+                    read_tools::ReadOnlyRunTools::attach(
+                        storage.pool.clone(),
+                        &org,
+                        &project,
+                        scarlett_runtime::api_runs::ulid_to_uuid(run),
+                    )
+                    .await
+                    .map_err(TurnStartError::Failed)?,
+                )
+            }
+            None => None,
+        };
         let repository = match (checkout, server_attempt) {
             (Some(checkout), Some(server_attempt)) => Some(Repository::new(
                 checkout,
@@ -2659,6 +2692,7 @@ impl TurnRuntime {
             outcome,
             repository,
             review: review_tools,
+            read_tools,
         };
         let (provider, mut model, _client, redactor, local_default, authorization) = route;
         let (mut instructions, allowed_tools) = match role {
@@ -2671,6 +2705,9 @@ impl TurnRuntime {
             }
             None => (self.instructions.clone(), None),
         };
+        if read_only {
+            instructions.push_str("\nYou are a read-only analyst inspecting one Scarlett run and its sandbox. Use only the provided read_file, grep, glob, fabro_run_get and fabro_run_events tools; they cannot modify anything. Answer from what those tools return and say when evidence is missing.");
+        }
         if tools
             .review
             .as_ref()
@@ -3314,7 +3351,7 @@ pub(in crate::units) enum FabroTurnOutcome {
 pub(in crate::units) struct FabroTurnHandle {
     pub(in crate::units) run_id: String,
     pub(in crate::units) session_id: String,
-    pub(in crate::units) events: tokio::sync::broadcast::Receiver<Value>,
+    pub(in crate::units) events: tokio::sync::mpsc::UnboundedReceiver<Value>,
     pub(in crate::units) outcome: tokio::sync::oneshot::Receiver<FabroTurnOutcome>,
 }
 
@@ -3327,7 +3364,7 @@ async fn start_controller_turn(
     run_id: &str,
     text: &str,
     identity: TurnIdentity<'_>,
-    event_tap: Option<tokio::sync::broadcast::Sender<Value>>,
+    event_tap: Option<tokio::sync::mpsc::UnboundedSender<Value>>,
 ) -> Result<
     (
         std::pin::Pin<Box<dyn Future<Output = TurnDisposition> + Send>>,
@@ -3358,11 +3395,12 @@ pub(in crate::units) async fn dispatch_fabro_turn(
     org: &str,
     principal: &str,
     project: &str,
+    run: crate::units::fabro::sessions::Ulid,
     session_id: &str,
     run_id: &str,
     text: &str,
 ) -> Result<FabroTurnHandle, TurnStartError> {
-    let (events, receiver) = tokio::sync::broadcast::channel(256);
+    let (events, receiver) = tokio::sync::mpsc::unbounded_channel();
     let (task, initial) = start_controller_turn(
         runtime,
         registry,
@@ -3376,6 +3414,11 @@ pub(in crate::units) async fn dispatch_fabro_turn(
             principal,
             project,
             access: super::lifecycle::TurnAccess::FabroInteractive,
+            run: Some(
+                run.as_str()
+                    .parse()
+                    .map_err(|_| TurnStartError::Failed("invalid Scarlett run id".to_owned()))?,
+            ),
         },
         Some(events),
     )
@@ -4458,6 +4501,8 @@ struct ReportOutcome {
 
 #[path = "factory-controller-interactive.rs"]
 mod interactive;
+#[path = "factory-controller-read-tools.rs"]
+mod read_tools;
 #[path = "factory-controller-tool-grants.rs"]
 pub(in crate::units) mod tool_grants;
 #[cfg(test)]
@@ -4484,6 +4529,7 @@ struct TurnTools {
     outcome: Option<ReportOutcome>,
     repository: Option<Repository>,
     review: Option<(ReviewTools, Arc<Feed>)>,
+    read_tools: Option<read_tools::ReadOnlyRunTools>,
 }
 
 impl TurnTools {
@@ -4599,7 +4645,16 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
         &'a mut self,
         name: &'a str,
     ) -> ControllerTurnFuture<'a, ToolPermission> {
-        Box::pin(self.tools.policies.resolve(name))
+        Box::pin(async move {
+            if self.tools.read_tools.is_some() {
+                return if read_tools::is_read_tool(name) {
+                    ToolPermission::Allow
+                } else {
+                    ToolPermission::Deny
+                };
+            }
+            self.tools.policies.resolve(name).await
+        })
     }
 
     fn interactive<'a>(
@@ -4610,6 +4665,9 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
     {
         Box::pin(async move {
             use scarlett_runtime::turn::controller_turn::InteractiveTool;
+            if self.tools.read_tools.is_some() {
+                return None;
+            }
             let prepared = self.tools.interactive.prepare(name, args).await?;
             let InteractiveTool::Suspend(payload) = prepared else {
                 return Some(prepared);
@@ -4670,6 +4728,9 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
         Box::pin(async move {
             self.provider.authorized_client().await?;
             let tools = &mut self.tools;
+            if let Some(read_tools) = &mut tools.read_tools {
+                return read_tools.run(name, args).await;
+            }
             if name == "factory_write_plan" {
                 return Ok(tools.interactive.write(args, &tools.cancel).await);
             }

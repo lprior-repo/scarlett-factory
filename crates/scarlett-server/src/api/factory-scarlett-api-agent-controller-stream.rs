@@ -295,7 +295,7 @@ impl TurnScope {
 pub(super) struct RunEvents {
     events: Arc<Events>,
     scope: TurnScope,
-    tap: Option<tokio::sync::broadcast::Sender<Value>>,
+    tap: Option<tokio::sync::mpsc::UnboundedSender<Value>>,
 }
 
 impl RunEvents {
@@ -308,7 +308,7 @@ impl RunEvents {
         resource: &str,
         thread: &str,
         run: &str,
-        tap: Option<tokio::sync::broadcast::Sender<Value>>,
+        tap: Option<tokio::sync::mpsc::UnboundedSender<Value>>,
     ) -> Self {
         let scope = TurnScope {
             id: run.into(),

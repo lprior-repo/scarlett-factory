@@ -1,28 +1,46 @@
 use std::collections::HashMap;
-use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc};
+use serde_json::{Value, json};
+use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::{LiveEvent, Scope, SessionStore, Ulid};
+use super::{LiveEvent, Scope, SessionEvent, SessionStore, Ulid};
 
 type TurnKey = (Arc<str>, Arc<str>, String);
 type ActiveSlot = Arc<AsyncMutex<Option<ActiveTurn>>>;
+type EventAck = oneshot::Sender<Result<SessionEvent, String>>;
 
-#[derive(Default)]
-pub struct TurnRuntimes {
-    entries: Mutex<HashMap<TurnKey, ActiveSlot>>,
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
+
+pub enum TurnCommand {
+    Event {
+        name: &'static str,
+        properties: Value,
+        ack: EventAck,
+    },
+    Terminal {
+        name: &'static str,
+        properties: Value,
+        ack: EventAck,
+    },
+    Interrupt {
+        ack: EventAck,
+    },
 }
+
+pub type TurnCommandSender = mpsc::UnboundedSender<TurnCommand>;
 
 struct ActiveTurn {
     turn_id: Ulid,
     cancel: CancellationToken,
-    /// Terminal event already persisted; no later completion may append one.
-    terminal_written: bool,
-    /// Lease given up; a new turn may reserve the session even when the old
-    /// turn's task has not finished yet.
-    released: bool,
+    interrupt: Option<TurnCommandSender>,
+}
+
+pub struct TurnRuntimes {
+    entries: Mutex<HashMap<TurnKey, ActiveSlot>>,
+    owner: String,
 }
 
 pub struct TurnLease {
@@ -57,64 +75,9 @@ impl TurnLease {
         self.cancel.clone()
     }
 
-    pub async fn complete_with<T, E, F, Fut>(&self, complete: F) -> Option<Result<T, E>>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<T, E>>,
-    {
-        complete_turn(&self.active, &self.turn_id, complete, false).await
-    }
-
     pub async fn release(self) {
         release_turn(&self.active, &self.turn_id).await;
     }
-}
-
-pub struct PendingInterrupt {
-    active: ActiveSlot,
-    turn_id: Ulid,
-}
-
-impl PendingInterrupt {
-    pub async fn complete_with<T, E, F, Fut>(&self, complete: F) -> Option<Result<T, E>>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<T, E>>,
-    {
-        complete_turn(&self.active, &self.turn_id, complete, true).await
-    }
-}
-
-async fn complete_turn<T, E, F, Fut>(
-    active: &ActiveSlot,
-    turn_id: &Ulid,
-    complete: F,
-    interrupt: bool,
-) -> Option<Result<T, E>>
-where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<T, E>>,
-{
-    let mut slot = active.lock().await;
-    let current = slot.as_ref()?;
-    if current.turn_id != *turn_id || current.terminal_written || (interrupt && current.released) {
-        return None;
-    }
-    let cancel = current.cancel.clone();
-    let result = complete().await;
-    let current = slot.as_mut()?;
-    current.released = true;
-    if result.is_ok() {
-        current.terminal_written = true;
-    }
-    if interrupt {
-        // The interrupt is no longer pending whether or not its append
-        // succeeded: on success the terminal event is persisted, on failure
-        // the lease is released and the turn is woken so its own completion
-        // still writes the terminal event exactly once.
-        cancel.cancel();
-    }
-    Some(result)
 }
 
 async fn release_turn(active: &ActiveSlot, turn_id: &Ulid) {
@@ -133,9 +96,37 @@ pub enum ReserveTurnError {
     Unavailable,
 }
 
+pub struct PendingInterrupt {
+    cancel: CancellationToken,
+    sender: TurnCommandSender,
+}
+
+impl PendingInterrupt {
+    pub fn cancellation(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
+    pub async fn interrupt(&self) -> Result<SessionEvent, String> {
+        let (ack, result) = oneshot::channel();
+        self.sender
+            .send(TurnCommand::Interrupt { ack })
+            .map_err(|_| "Turn event writer is no longer running.".to_owned())?;
+        result
+            .await
+            .map_err(|_| "Turn event writer dropped the interrupt.".to_owned())?
+    }
+}
+
 impl TurnRuntimes {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
+        Arc::new(Self {
+            entries: Mutex::new(HashMap::new()),
+            owner: Ulid::new().to_string(),
+        })
+    }
+
+    pub fn owner(&self) -> &str {
+        &self.owner
     }
 
     fn key(scope: &Scope, session_id: &Ulid) -> TurnKey {
@@ -162,20 +153,18 @@ impl TurnRuntimes {
         scope: &Scope,
         session_id: &Ulid,
         turn_id: Ulid,
+        writer: TurnCommandSender,
     ) -> Result<TurnLease, ReserveTurnError> {
         let active = self.slot(scope, session_id)?;
         let mut slot = active.lock().await;
-        if let Some(current) = slot.as_ref()
-            && !current.released
-        {
+        if let Some(current) = slot.as_ref() {
             return Err(ReserveTurnError::Active(current.turn_id.clone()));
         }
         let cancel = CancellationToken::new();
         *slot = Some(ActiveTurn {
             turn_id: turn_id.clone(),
             cancel: cancel.clone(),
-            terminal_written: false,
-            released: false,
+            interrupt: Some(writer),
         });
         drop(slot);
         Ok(TurnLease {
@@ -197,14 +186,277 @@ impl TurnRuntimes {
             .ok()?
             .get(&Self::key(scope, session_id))?
             .clone();
-        let matches = active.lock().await.as_ref().is_some_and(|current| {
-            current.turn_id == *turn_id && !current.released && !current.terminal_written
+        let mut slot = active.lock().await;
+        let current = slot.as_mut()?;
+        if current.turn_id != *turn_id {
+            return None;
+        }
+        let sender = current.interrupt.take()?;
+        let pending = PendingInterrupt {
+            cancel: current.cancel.clone(),
+            sender,
+        };
+        pending.cancel.cancel();
+        Some(pending)
+    }
+
+    pub async fn finish(&self, scope: &Scope, session_id: &Ulid, turn_id: &Ulid) {
+        let active = self
+            .entries
+            .lock()
+            .ok()
+            .and_then(|entries| entries.get(&Self::key(scope, session_id)).cloned());
+        if let Some(active) = active {
+            release_turn(&active, turn_id).await;
+        }
+    }
+}
+
+pub struct TurnWriter {
+    commands: TurnCommandSender,
+    cancel: CancellationToken,
+}
+
+impl TurnWriter {
+    pub async fn start(
+        scope: Scope,
+        run_id: Ulid,
+        session_id: Ulid,
+        turn_id: Ulid,
+        store: Arc<dyn SessionStore>,
+        runtimes: Arc<TurnRuntimes>,
+    ) -> Result<Self, ReserveTurnError> {
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let lease = runtimes
+            .reserve(&scope, &session_id, turn_id.clone(), commands.clone())
+            .await?;
+        let cancel = lease.cancellation();
+        let owner = runtimes.owner().to_owned();
+        let task = tokio::spawn(async move {
+            run_writer(
+                scope, run_id, session_id, turn_id, store, runtimes, lease, owner, receiver,
+            )
+            .await;
         });
-        matches.then(|| PendingInterrupt {
-            active,
-            turn_id: turn_id.clone(),
+        drop(task);
+        Ok(Self { commands, cancel })
+    }
+
+    pub fn sender(&self) -> TurnCommandSender {
+        self.commands.clone()
+    }
+
+    pub fn cancellation(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
+    pub async fn send(
+        &self,
+        name: &'static str,
+        properties: Value,
+    ) -> Result<SessionEvent, String> {
+        send_event(&self.commands, name, properties, false).await
+    }
+
+    pub async fn terminate(
+        &self,
+        name: &'static str,
+        properties: Value,
+    ) -> Result<SessionEvent, String> {
+        send_event(&self.commands, name, properties, true).await
+    }
+}
+
+async fn send_event(
+    commands: &TurnCommandSender,
+    name: &'static str,
+    properties: Value,
+    terminal: bool,
+) -> Result<SessionEvent, String> {
+    let (ack, result) = oneshot::channel();
+    let command = if terminal {
+        TurnCommand::Terminal {
+            name,
+            properties,
+            ack,
+        }
+    } else {
+        TurnCommand::Event {
+            name,
+            properties,
+            ack,
+        }
+    };
+    commands
+        .send(command)
+        .map_err(|_| "Turn event writer is no longer running.".to_owned())?;
+    result
+        .await
+        .map_err(|_| "Turn event writer dropped the event.".to_owned())?
+}
+
+pub fn writer_sink(commands: TurnCommandSender) -> super::TurnEventSink {
+    Arc::new(move |name: &'static str, properties: Value| {
+        let commands = commands.clone();
+        Box::pin(async move { send_event(&commands, name, properties, false).await })
+    })
+}
+
+struct WriterState {
+    scope: Scope,
+    run_id: Ulid,
+    session_id: Ulid,
+    turn_id: Ulid,
+    store: Arc<dyn SessionStore>,
+    runtimes: Arc<TurnRuntimes>,
+    owner: String,
+    finished: bool,
+}
+
+impl WriterState {
+    async fn append(&self, name: &str, properties: Value) -> Result<SessionEvent, String> {
+        self.store
+            .append(
+                &self.scope,
+                &self.run_id,
+                &self.session_id,
+                name,
+                properties,
+                jiff::Timestamp::now(),
+            )
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    fn fail_properties(&self, error: &str) -> Value {
+        json!({
+            "turn_id": self.turn_id,
+            "error": error,
+            "code": "agent_error",
+            "retryable": false
         })
     }
+
+    async fn finish(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        if let Err(error) = self
+            .store
+            .release_lease(&self.scope, &self.session_id, &self.turn_id, &self.owner)
+            .await
+        {
+            tracing::error!(%error, "failed to release session turn lease");
+        }
+        self.runtimes
+            .finish(&self.scope, &self.session_id, &self.turn_id)
+            .await;
+    }
+
+    async fn heartbeat(&self) {
+        if let Err(error) = self
+            .store
+            .heartbeat_lease(&self.scope, &self.session_id, &self.turn_id, &self.owner)
+            .await
+        {
+            tracing::error!(%error, "failed to heartbeat session turn lease");
+        }
+    }
+}
+
+async fn run_writer(
+    scope: Scope,
+    run_id: Ulid,
+    session_id: Ulid,
+    turn_id: Ulid,
+    store: Arc<dyn SessionStore>,
+    runtimes: Arc<TurnRuntimes>,
+    lease: TurnLease,
+    owner: String,
+    mut receiver: mpsc::UnboundedReceiver<TurnCommand>,
+) {
+    let mut state = WriterState {
+        scope,
+        run_id,
+        session_id,
+        turn_id,
+        store,
+        runtimes,
+        owner,
+        finished: false,
+    };
+    let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
+    heartbeat.tick().await;
+    loop {
+        let command = tokio::select! {
+            _ = heartbeat.tick(), if !state.finished => {
+                state.heartbeat().await;
+                continue;
+            }
+            command = receiver.recv() => command,
+        };
+        let Some(command) = command else {
+            if !state.finished {
+                let error = "Turn event writer closed before a terminal event.".to_owned();
+                let properties = state.fail_properties(&error);
+                if let Err(append) = state.append("run.session.turn.failed", properties).await {
+                    tracing::error!(error = %append, "failed to persist turn writer failure");
+                }
+            }
+            break;
+        };
+        match command {
+            TurnCommand::Event {
+                name,
+                properties,
+                ack,
+            } => {
+                let result = if state.finished {
+                    Err("Turn already has a terminal event.".to_owned())
+                } else {
+                    state.append(name, properties).await
+                };
+                let _ = ack.send(result);
+            }
+            TurnCommand::Terminal {
+                name,
+                properties,
+                ack,
+            } => {
+                if state.finished {
+                    let _ = ack.send(Err("Turn already has a terminal event.".to_owned()));
+                    continue;
+                }
+                let result = state.append(name, properties).await;
+                if let Err(error) = &result {
+                    tracing::error!(%error, "failed to persist terminal turn event");
+                    let properties = state.fail_properties(error);
+                    if let Err(append) = state.append("run.session.turn.failed", properties).await {
+                        tracing::error!(error = %append, "failed to persist terminal fallback");
+                    }
+                }
+                let _ = ack.send(result);
+                state.finish().await;
+            }
+            TurnCommand::Interrupt { ack } => {
+                if state.finished {
+                    let _ = ack.send(Err("Turn already has a terminal event.".to_owned()));
+                    continue;
+                }
+                let result = state
+                    .append(
+                        "run.session.turn.interrupted",
+                        json!({"turn_id": state.turn_id, "error": "Interrupted."}),
+                    )
+                    .await;
+                let _ = ack.send(result);
+                state.finish().await;
+            }
+        }
+    }
+    drop(lease);
+    state.finish().await;
 }
 
 pub async fn forward_events(
@@ -328,31 +580,4 @@ async fn send_if_match(
         return true;
     }
     matching_turn && turn_id.is_some() && event.ends_turn()
-}
-
-pub fn event_sink(
-    scope: Scope,
-    run_id: Ulid,
-    session_id: Ulid,
-    store: Arc<dyn SessionStore>,
-) -> super::TurnEventSink {
-    Arc::new(move |event: &'static str, properties: serde_json::Value| {
-        let scope = scope.clone();
-        let run_id = run_id.clone();
-        let session_id = session_id.clone();
-        let store = store.clone();
-        Box::pin(async move {
-            store
-                .append(
-                    &scope,
-                    &run_id,
-                    &session_id,
-                    event,
-                    properties,
-                    jiff::Timestamp::now(),
-                )
-                .await
-                .map_err(|error| error.to_string())
-        })
-    })
 }

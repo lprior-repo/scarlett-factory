@@ -38,20 +38,13 @@ pub(super) async fn drive_controller_turn(
             }
             event = receiver.recv() => {
                 match event {
-                    Ok(event) => {
+                    Some(event) => {
                         if let Err(error) = translator.apply(event, &events).await {
                             abort_controller_turn(&runtime, &storage, &scope, &session_id, &run_id).await;
                             return TurnOutcome::Failed(error);
                         }
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        abort_controller_turn(&runtime, &storage, &scope, &session_id, &run_id).await;
-                        return TurnOutcome::Failed(turn_failure(
-                            "Controller event stream lagged".to_owned(),
-                            translator.output.clone(),
-                        ));
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    None => {
                         failure = Some(turn_failure("Controller event stream closed before its outcome".to_owned(), translator.output.clone()));
                         break;
                     }
@@ -72,9 +65,7 @@ pub(super) async fn drive_controller_turn(
                         break;
                     }
                 }
-                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-                | Err(tokio::sync::broadcast::error::TryRecvError::Closed)
-                | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => break,
+                Err(_) => break,
             }
         }
     }
@@ -100,23 +91,38 @@ pub(super) async fn drive_controller_turn(
     }
 }
 
+const ABORT_ATTEMPTS: usize = 3;
+
 async fn abort_controller_turn(
     runtime: &ControllerTurnRuntime,
     storage: &ProjectReads,
     scope: &Scope,
     session_id: &str,
     run_id: &str,
-) {
-    let _ = abort_fabro_turn(
-        runtime,
-        storage,
-        &scope.org_id,
-        &scope.user_id,
-        &scope.project_id,
-        session_id,
-        run_id,
-    )
-    .await;
+) -> bool {
+    for attempt in 1..=ABORT_ATTEMPTS {
+        match abort_fabro_turn(
+            runtime,
+            storage,
+            &scope.org_id,
+            &scope.user_id,
+            &scope.project_id,
+            session_id,
+            run_id,
+        )
+        .await
+        {
+            Ok(true) => return true,
+            Ok(false) => {
+                tracing::error!(attempt, "controller turn abort reported no active run");
+            }
+            Err(error) => {
+                tracing::error!(attempt, %error, "controller turn abort failed");
+            }
+        }
+    }
+    tracing::error!("controller turn abort failed after {ABORT_ATTEMPTS} attempts");
+    false
 }
 
 pub(super) fn failed_turn(error: String, output: Option<String>) -> TurnOutcome {

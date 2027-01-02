@@ -33,7 +33,9 @@ impl ModelDirectory for StaticModels {
         Ok((self.catalog.clone(), self.eligible.clone()))
     }
 }
-use super::runtime::{ReserveTurnError, TurnRuntimes, event_sink, forward_turn_events, replay};
+use super::runtime::{
+    ReserveTurnError, TurnRuntimes, TurnWriter, forward_turn_events, replay, writer_sink,
+};
 use super::{
     ApiError, RunDirectory, Scope, SessionDetail, SessionEvent, SessionStore, Ulid,
     project_session, project_sessions,
@@ -326,39 +328,40 @@ impl SessionService {
             .await
             .map_err(IntoResponse::into_response)?;
         let turn_id = request.turn_id.unwrap_or_default();
-        let lease = self
-            .runtimes
-            .reserve(&scope, &session_id, turn_id.clone())
+        let claimed = self
+            .store
+            .claim_lease(&scope, &session_id, &turn_id, self.runtimes.owner())
             .await
-            .map_err(|error| match error {
-                ReserveTurnError::Active(active) => {
-                    let mut response = ApiError::with_code(
-                        axum::http::StatusCode::CONFLICT,
-                        "Session already has an active turn.",
-                        "session_active_turn",
-                    )
-                    .into_response();
-                    if let Ok(value) = axum::http::HeaderValue::from_str(active.as_str()) {
-                        response
-                            .headers_mut()
-                            .insert("x-fabro-active-turn-id", value);
-                    }
-                    response
-                }
-                ReserveTurnError::Unavailable => ApiError::new(
-                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                    "Turn runtime is unavailable.",
-                )
-                .into_response(),
-            })?;
-        let live = self.store.subscribe();
-        let (sender, receiver) = mpsc::channel(1024);
-        let sink = event_sink(
+            .map_err(|error| ApiError::store(error).into_response())?;
+        if !claimed {
+            return Err(ApiError::with_code(
+                axum::http::StatusCode::CONFLICT,
+                "Session already has an active turn.",
+                "session_active_turn",
+            )
+            .into_response());
+        }
+        let writer = match TurnWriter::start(
             scope.clone(),
             run_id.clone(),
             session_id.clone(),
+            turn_id.clone(),
             self.store.clone(),
-        );
+            self.runtimes.clone(),
+        )
+        .await
+        {
+            Ok(writer) => Arc::new(writer),
+            Err(error) => {
+                let _ = self
+                    .store
+                    .release_lease(&scope, &session_id, &turn_id, self.runtimes.owner())
+                    .await;
+                return Err(reserve_error(error));
+            }
+        };
+        let live = self.store.subscribe();
+        let (sender, receiver) = mpsc::channel(1024);
         for (name, properties) in [
             (
                 "run.session.turn.started",
@@ -369,15 +372,19 @@ impl SessionService {
                 json!({ "turn_id": turn_id, "text": request.input }),
             ),
         ] {
-            if let Err(error) = sink(name, properties).await {
-                lease.release().await;
+            if let Err(error) = writer.send(name, properties).await {
+                let _ = writer
+                    .terminate(
+                        "run.session.turn.failed",
+                        json!({ "turn_id": turn_id, "error": error, "code": "agent_error", "retryable": false }),
+                    )
+                    .await;
                 return Err(
                     ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, error)
                         .into_response(),
                 );
             }
         }
-        let cancel = lease.cancellation();
         let replay_from = session.last_seq.saturating_add(1);
         let turn = TurnRequest {
             scope: scope.clone(),
@@ -388,29 +395,33 @@ impl SessionService {
             model: session.record.model,
             provider: session.record.provider,
         };
+        let cancel = writer.cancellation();
         let engine = self.engine.clone();
-        let terminal = event_sink(
-            scope.clone(),
-            run_id.clone(),
-            session_id.clone(),
-            self.store.clone(),
-        );
+        let engine_writer = writer.clone();
         let engine_turn_id = turn_id.clone();
         tokio::spawn(async move {
-            let outcome = engine.run(turn, sink, cancel.clone()).await;
-            if let Some(completed) = lease.complete_with(|| async move {
-                let result = match outcome {
-                    super::TurnOutcome::Succeeded { output } => terminal("run.session.turn.succeeded", without_nulls(json!({ "turn_id": engine_turn_id, "output": output }))).await,
-                    super::TurnOutcome::Failed(failure) => terminal("run.session.turn.failed", without_nulls(json!({ "turn_id": engine_turn_id, "error": failure.error, "output": failure.output, "code": failure.code, "retryable": failure.retryable }))).await,
-                    super::TurnOutcome::Interrupted => terminal("run.session.turn.interrupted", json!({ "turn_id": engine_turn_id, "error": "Interrupted." })).await,
-                };
-                match result {
-                    Ok(event) => Ok(event),
-                    Err(error) => terminal("run.session.turn.failed", json!({ "turn_id": engine_turn_id, "error": error, "code": "agent_error", "retryable": false })).await,
-                }
-            }).await
+            let sink = writer_sink(engine_writer.sender());
+            let run = engine.run(turn, sink, cancel);
+            let outcome = match futures_util::future::FutureExt::catch_unwind(
+                std::panic::AssertUnwindSafe(run),
+            )
+            .await
             {
-                let _ = completed;
+                Ok(outcome) => outcome,
+                Err(_) => super::TurnOutcome::Failed(TurnFailure {
+                    error: "Turn engine panicked.".to_owned(),
+                    output: None,
+                    code: "agent_error",
+                    retryable: false,
+                }),
+            };
+            let result = match outcome {
+                super::TurnOutcome::Succeeded { output } => engine_writer.terminate("run.session.turn.succeeded", without_nulls(json!({ "turn_id": engine_turn_id, "output": output }))).await,
+                super::TurnOutcome::Failed(failure) => engine_writer.terminate("run.session.turn.failed", without_nulls(json!({ "turn_id": engine_turn_id, "error": failure.error, "output": failure.output, "code": failure.code, "retryable": failure.retryable }))).await,
+                super::TurnOutcome::Interrupted => engine_writer.terminate("run.session.turn.interrupted", json!({ "turn_id": engine_turn_id, "error": "Interrupted." })).await,
+            };
+            if let Err(error) = result {
+                tracing::error!(%error, "turn terminal event was rejected");
             }
         });
         let store = self.store.clone();
@@ -446,7 +457,7 @@ impl SessionService {
         session_id: &Ulid,
         turn_id: &Ulid,
     ) -> Result<SessionEvent, ApiError> {
-        let (run_id, _) = self.load(scope, session_id).await?;
+        self.load(scope, session_id).await?;
         let pending = self
             .runtimes
             .request_interrupt(scope, session_id, turn_id)
@@ -457,27 +468,34 @@ impl SessionService {
                     "Turn is not active for this session.",
                 )
             })?;
-        let completed = pending
-            .complete_with(|| async {
-                self.store
-                    .append(
-                        scope,
-                        &run_id,
-                        session_id,
-                        "run.session.turn.interrupted",
-                        json!({ "turn_id": turn_id, "error": "Interrupted." }),
-                        jiff::Timestamp::now(),
-                    )
-                    .await
-            })
+        pending
+            .interrupt()
             .await
-            .ok_or_else(|| {
-                ApiError::new(
-                    axum::http::StatusCode::CONFLICT,
-                    "Turn is not active for this session.",
-                )
-            })?;
-        completed.map_err(ApiError::store)
+            .map_err(|error| ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, error))
+    }
+}
+
+fn reserve_error(error: ReserveTurnError) -> Response {
+    match error {
+        ReserveTurnError::Active(active) => {
+            let mut response = ApiError::with_code(
+                axum::http::StatusCode::CONFLICT,
+                "Session already has an active turn.",
+                "session_active_turn",
+            )
+            .into_response();
+            if let Ok(value) = axum::http::HeaderValue::from_str(active.as_str()) {
+                response
+                    .headers_mut()
+                    .insert("x-fabro-active-turn-id", value);
+            }
+            response
+        }
+        ReserveTurnError::Unavailable => ApiError::new(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "Turn runtime is unavailable.",
+        )
+        .into_response(),
     }
 }
 

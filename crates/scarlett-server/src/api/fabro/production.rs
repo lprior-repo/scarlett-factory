@@ -42,8 +42,21 @@ pub(super) fn router(
         catalog: Arc::clone(&catalog),
         credentials: Arc::clone(&credentials),
     });
+    let store = PgSessionStore::new(pool.clone());
+    let recovery_store = store.clone();
+    tokio::spawn(async move {
+        match recovery_store.recover_unfinished().await {
+            Ok(recovered) if recovered > 0 => {
+                tracing::warn!(recovered, "recovered unfinished Scarlett session turns")
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::error!(%error, "could not recover unfinished Scarlett session turns")
+            }
+        }
+    });
     let service = SessionService {
-        store: PgSessionStore::new(pool.clone()),
+        store: store.clone(),
         runs: Arc::new(SqlRuns { pool: pool.clone() }),
         models,
         runtimes: Arc::new(TurnRuntimes::new()),
@@ -308,6 +321,9 @@ async fn run_controller_turn(
         return turn::failed_turn(error.to_string(), None);
     }
     let turn_id = request.turn_id.as_str();
+    if cancel.is_cancelled() {
+        return TurnOutcome::Interrupted;
+    }
     let handle = match dispatch_fabro_turn(
         &runtime,
         &registry,
@@ -315,6 +331,7 @@ async fn run_controller_turn(
         &request.scope.org_id,
         &request.scope.user_id,
         &request.scope.project_id,
+        request.run_id.clone(),
         request.session_id.as_str(),
         turn_id,
         &request.input,
