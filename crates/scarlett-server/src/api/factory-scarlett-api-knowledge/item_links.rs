@@ -4,9 +4,14 @@ struct LinkEnd {
 }
 
 fn end_cmp(left: &LinkEnd, right: &LinkEnd) -> std::cmp::Ordering {
-    left.page_id
-        .cmp(&right.page_id)
-        .then_with(|| compare_positions(left.item_id.as_deref(), right.item_id.as_deref()))
+    left.page_id.cmp(&right.page_id).then_with(|| {
+        match (left.item_id.as_deref(), right.item_id.as_deref()) {
+            (None, None) => std::cmp::Ordering::Equal,
+            (None, Some(_)) => std::cmp::Ordering::Less,
+            (Some(_), None) => std::cmp::Ordering::Greater,
+            (Some(left), Some(right)) => left.cmp(right),
+        }
+    })
 }
 
 fn end_json(end: &LinkEnd) -> Value {

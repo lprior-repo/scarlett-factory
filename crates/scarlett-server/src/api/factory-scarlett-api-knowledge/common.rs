@@ -369,18 +369,43 @@ fn sequence_json(row: &PgRow) -> DbResult<Value> {
 }
 
 fn item_json(row: &PgRow) -> DbResult<Value> {
-    let placement = match optional_json(row, "placement_identity")? {
-        Some(Value::String(value)) => Value::String(value),
-        _ => Value::Null,
+    let deleted = optional_date(row, "deleted_at")?.is_some();
+    let placement = if deleted {
+        Value::Null
+    } else {
+        match optional_json(row, "placement_identity")? {
+            Some(Value::String(value)) => Value::String(value),
+            _ => Value::Null,
+        }
+    };
+    let title = if deleted {
+        Value::Null
+    } else {
+        optional_text(optional_string(row, "title")?)
+    };
+    let body = if deleted {
+        Value::Null
+    } else {
+        optional_text(optional_string(row, "body")?)
+    };
+    let links = if deleted {
+        Value::Array(Vec::new())
+    } else {
+        json_column(row, "links")?
+    };
+    let properties = if deleted {
+        Value::Null
+    } else {
+        optional_json(row, "properties")?.unwrap_or(Value::Null)
     };
     Ok(json!({
         "id":string(row,"id")?,"sequenceId":string(row,"sequence_id")?,
         "externalId":string(row,"external_id")?,"occurredAt":optional_iso(optional_date(row,"occurred_at")?),
         "position":optional_text(optional_string(row,"position")?),"writtenAt":date(required_date(row,"written_at")?),
         "editedAt":optional_iso(optional_date(row,"edited_at")?),"deletedAt":optional_iso(optional_date(row,"deleted_at")?),
-        "type":optional_text(optional_string(row,"type")?),"title":optional_text(optional_string(row,"title")?),
-        "body":optional_text(optional_string(row,"body")?),"links":json_column(row,"links")?,
-        "properties":optional_json(row,"properties")?.unwrap_or(Value::Null),
+        "type":optional_text(optional_string(row,"type")?),"title":title,
+        "body":body,"links":links,
+        "properties":properties,
         "version":row.try_get::<i32,_>("version").map_err(|cause|decode_error("Knowledge row could not be decoded",cause))?,
         "writtenBy":string(row,"written_by")?,"pageId":optional_text(optional_string(row,"page_id")?),
         "placementIdentity":placement,"stampScopeIds":optional_strings(row,"stamp_scope_ids")?
