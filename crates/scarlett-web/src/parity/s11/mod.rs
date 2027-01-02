@@ -1,6 +1,7 @@
 pub mod chart;
 pub mod editor;
 pub mod http;
+pub mod keyboard;
 pub mod metrics;
 pub mod metrics_state;
 pub mod ports;

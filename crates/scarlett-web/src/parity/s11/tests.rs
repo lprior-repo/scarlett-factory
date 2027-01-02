@@ -6,9 +6,8 @@ use dioxus::prelude::*;
 use serde_json::json;
 
 use super::chart::ChartGeometry;
-use super::editor::{
-    EditorDraft, EditorModel, EditorRetry, ResultView, insert_tab, numeric_column,
-};
+use super::editor::{EditorDraft, EditorModel, EditorRetry, ResultView, numeric_column};
+use super::keyboard::{insert_tab, utf16_offset};
 use super::metrics_state::{MetricsUrlState, Period, parse_datetime, rehydrate, storage_value};
 use super::ports::*;
 use super::templates::{InsightsPlaceholder, NewInsight};
@@ -152,12 +151,49 @@ fn editor_retries_the_captured_request_not_the_edited_draft() {
 
     let mut model = EditorModel::new(EditorDraft::default());
     model.query_id = Some("query-a".to_owned());
-    model.failed_delete = Some("query-a".to_owned());
-    model.failed_operation = Some(super::editor::EditorOperation::Delete);
-    model.error = Some(ApiError::transport("connection lost"));
+    model.finish_delete(Err(ApiError::transport("connection lost")));
     assert_eq!(
         model.begin_retry(),
         Ok(EditorRetry::Delete("query-a".to_owned()))
+    );
+    assert!(model.error.is_some());
+    assert!(!model.deleting);
+}
+
+#[test]
+fn editor_delete_retry_waits_for_confirmation_and_preserves_failure() {
+    let mut model = EditorModel::new(EditorDraft::default());
+    model.query_id = Some("query-a".to_owned());
+    let request = model.request_delete().unwrap();
+    assert_eq!(request, "query-a");
+    assert!(model.deleting);
+    assert_eq!(
+        model.request_delete(),
+        Err("Another query operation is already in progress".to_owned())
+    );
+    model.finish_delete(Err(ApiError::transport("connection lost")));
+    assert_eq!(model.begin_retry(), Ok(EditorRetry::Delete(request)));
+    assert!(model.error.is_some());
+    assert!(!model.deleting);
+}
+
+#[test]
+fn editor_rejects_a_new_save_after_an_unknown_create() {
+    let mut model = EditorModel::new(EditorDraft::default());
+    model.begin_save().unwrap();
+    model.finish_save(Err(ApiError::transport("connection lost")));
+    assert!(
+        model
+            .begin_save()
+            .unwrap_err()
+            .contains("outcome is unknown")
+    );
+    assert_eq!(
+        model.retry().and_then(|retry| match retry {
+            EditorRetry::Save(request) => Some(request.id),
+            _ => None,
+        }),
+        Some(None)
     );
 }
 
@@ -176,6 +212,14 @@ fn chart_scales_all_rows_and_signed_values() {
     assert_eq!(geometry.maximum, 10.0);
     assert!(geometry.bar(-10.0).1 > 0.0);
     assert_eq!(geometry.ticks().len(), 5);
+    let nulls = QueryResult {
+        columns: vec!["name".to_owned(), "value".to_owned()],
+        rows: vec![vec![json!("none"), json!(null)]],
+        ..QueryResult::default()
+    };
+    let geometry = ChartGeometry::new(&nulls, 1);
+    assert!(geometry.bar(f64::NAN).1 >= 0.0);
+    assert!(geometry.bar(f64::INFINITY).1 >= 0.0);
 }
 
 #[test]
@@ -189,9 +233,18 @@ fn editor_supports_table_chart_and_tab_insertion() {
         bytes_read: Some(20),
     };
     assert_eq!(numeric_column(&result), Some(1));
+    let late_numeric = QueryResult {
+        columns: vec!["name".to_owned(), "value".to_owned()],
+        rows: vec![
+            vec![json!("empty"), json!(null)],
+            vec![json!("full"), json!(2.0)],
+        ],
+        ..QueryResult::default()
+    };
+    assert_eq!(numeric_column(&late_numeric), Some(1));
     assert_eq!(insert_tab("ab", 1, 1), ("a  b".to_owned(), 3));
-    assert_eq!(super::editor::utf16_offset("a😀b", 3), 3);
-    assert_eq!(super::editor::byte_offset("a😀b", 3), 5);
+    assert_eq!(utf16_offset("a😀b", 3), 3);
+    assert_eq!(utf16_offset("a😀b", 5), 5);
     assert_eq!(ResultView::default(), ResultView::Chart);
 }
 

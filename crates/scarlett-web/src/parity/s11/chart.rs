@@ -37,7 +37,7 @@ pub fn QueryResultView(
                         thead { tr { for (index, column) in result.columns.iter().enumerate() { th { key: "{index}-{column}", "{column.to_uppercase()}" } } } }
                         tbody {
                             for (index, row) in result.rows.iter().enumerate() {
-                                tr { key: "{index}", for value in row { td { "{display_cell(value)}" } } }
+                                tr { key: "{index}", for (column, value) in row.iter().enumerate() { td { key: "{column}", "{display_cell(value)}" } } }
                             }
                         }
                     }

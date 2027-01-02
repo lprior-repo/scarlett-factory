@@ -1,4 +1,5 @@
 use super::chart::QueryResultView;
+use super::keyboard::{insert_tab, restore_caret, selection, utf16_offset};
 use super::ports::{ApiError, HistoryEntry, InsightsPort, QueryResult, SavedQuery};
 use dioxus::prelude::*;
 
@@ -94,6 +95,7 @@ pub struct EditorModel {
     pub view: ResultView,
     pub running: bool,
     pub saving: bool,
+    pub deleting: bool,
     pub error: Option<ApiError>,
     pub outcome_unknown: bool,
     pub failed_operation: Option<EditorOperation>,
@@ -118,6 +120,7 @@ impl EditorModel {
             view: ResultView::Chart,
             running: false,
             saving: false,
+            deleting: false,
             error: None,
             outcome_unknown: false,
             failed_operation: None,
@@ -146,14 +149,15 @@ impl EditorModel {
         self.query_id = Some(query.id);
         self.running = false;
         self.saving = false;
+        self.deleting = false;
         self.error = None;
         self.outcome_unknown = false;
         self.failed_operation = None;
     }
 
     pub fn begin_run(&mut self) -> Result<String, String> {
-        if self.running {
-            return Err("Query is already running".to_owned());
+        if self.running || self.saving || self.deleting {
+            return Err("Another query operation is already in progress".to_owned());
         }
         if self.draft.sql.trim().is_empty() {
             return Err("SQL is required".to_owned());
@@ -186,9 +190,27 @@ impl EditorModel {
         }
     }
 
+    pub fn request_delete(&mut self) -> Result<String, String> {
+        if self.running || self.saving || self.deleting {
+            return Err("Another query operation is already in progress".to_owned());
+        }
+        let id = self
+            .query_id
+            .clone()
+            .ok_or_else(|| "Select a saved query before deleting".to_owned())?;
+        self.deleting = true;
+        self.error = None;
+        self.outcome_unknown = false;
+        self.failed_operation = None;
+        self.failed_run = None;
+        self.failed_save = None;
+        self.failed_delete = Some(id.clone());
+        Ok(id)
+    }
+
     pub fn begin_save(&mut self) -> Result<super::ports::SaveQueryRequest, String> {
-        if self.saving {
-            return Err("Query is already being saved".to_owned());
+        if self.running || self.saving || self.deleting {
+            return Err("Another query operation is already in progress".to_owned());
         }
         if self.outcome_unknown
             && self.failed_operation == Some(EditorOperation::Save)
@@ -239,6 +261,7 @@ impl EditorModel {
     }
 
     pub fn finish_delete(&mut self, result: Result<(), ApiError>) {
+        self.deleting = false;
         match result {
             Ok(()) => {
                 self.query_id = None;
@@ -261,17 +284,20 @@ impl EditorModel {
             .ok_or_else(|| "There is no retryable operation".to_owned())?;
         match &retry {
             EditorRetry::Run(sql) => {
-                if self.running {
-                    return Err("Query is already running".to_owned());
+                if self.running || self.saving || self.deleting {
+                    return Err("Another query operation is already in progress".to_owned());
                 }
                 if sql.trim().is_empty() {
                     return Err("SQL is required".to_owned());
                 }
                 self.running = true;
+                self.error = None;
+                self.outcome_unknown = false;
+                self.failed_operation = None;
             }
             EditorRetry::Save(request) => {
-                if self.saving {
-                    return Err("Query is already being saved".to_owned());
+                if self.running || self.saving || self.deleting {
+                    return Err("Another query operation is already in progress".to_owned());
                 }
                 let draft = EditorDraft {
                     name: request.name.clone(),
@@ -281,12 +307,12 @@ impl EditorModel {
                     return Err(message.to_owned());
                 }
                 self.saving = true;
+                self.error = None;
+                self.outcome_unknown = false;
+                self.failed_operation = None;
             }
-            EditorRetry::Delete(_) => {}
+            EditorRetry::Delete(_) => return Ok(retry),
         }
-        self.error = None;
-        self.outcome_unknown = false;
-        self.failed_operation = None;
         Ok(retry)
     }
 
@@ -302,26 +328,19 @@ impl EditorModel {
     }
 }
 
-pub fn insert_tab(value: &str, start: usize, end: usize) -> (String, usize) {
-    let start = start.min(value.len());
-    let end = end.min(value.len()).max(start);
-    if !value.is_char_boundary(start) || !value.is_char_boundary(end) {
-        return (value.to_owned(), start);
-    }
-    let mut updated = String::with_capacity(value.len() + 2);
-    updated.push_str(&value[..start]);
-    updated.push_str("  ");
-    updated.push_str(&value[end..]);
-    (updated, start + 2)
-}
-
 pub fn numeric_column(result: &QueryResult) -> Option<usize> {
     result
         .columns
         .iter()
         .enumerate()
         .skip(1)
-        .find_map(|(index, _)| result.rows.first()?.get(index)?.as_f64().map(|_| index))
+        .find_map(|(index, _)| {
+            result
+                .rows
+                .iter()
+                .any(|row| row.get(index).is_some_and(serde_json::Value::is_number))
+                .then_some(index)
+        })
 }
 
 #[component]
@@ -414,7 +433,6 @@ pub fn InsightsEditor(
     let mut notice = use_signal(|| None::<String>);
     let mut save_notice = use_signal(|| None::<String>);
     let mut delete_open = use_signal(|| false);
-    let mut deleting = use_signal(|| false);
     let mut name_editing = use_signal(|| false);
     let mut ai_open = use_signal(|| false);
     let mut ai_prompt = use_signal(String::new);
@@ -458,7 +476,6 @@ pub fn InsightsEditor(
             model.write().reset(&project_id, route_draft);
             applied_id.set(None);
             delete_open.set(false);
-            deleting.set(false);
         }
     }));
     use_effect(use_reactive!(|route_key| {
@@ -480,6 +497,7 @@ pub fn InsightsEditor(
         state.query_id = None;
         state.running = false;
         state.saving = false;
+        state.deleting = false;
         state.error = None;
         state.outcome_unknown = false;
         state.failed_operation = None;
@@ -618,13 +636,13 @@ pub fn InsightsEditor(
                 }
                 div { class: "insights-toolbar",
                     button { r#type: "button", onclick: move |_| { ai_prompt.set(String::new()); ai_open.set(true); }, "SQL AI" }
-                    button { r#type: "submit", disabled: !current.draft.can_save(current.saving, current.saved.as_ref()), "Save" }
+                    button { r#type: "submit", disabled: current.running || current.deleting || !current.draft.can_save(current.saving, current.saved.as_ref()), "Save" }
                     if current.query_id.is_some() {
-                        button { r#type: "button", disabled: current.saving || deleting(), onclick: move |_| delete_open.set(true), "Delete" }
+                        button { r#type: "button", disabled: current.running || current.saving || current.deleting, onclick: move |_| delete_open.set(true), "Delete" }
                     }
                     button {
                         r#type: "button",
-                        disabled: !current.draft.can_run(current.running),
+                        disabled: current.saving || current.deleting || !current.draft.can_run(current.running),
                         onclick: move |_| run_query(&click_api, &click_project_id, model, sidebar_revision),
                         if current.running { "Running…" } else { "Run" }
                     }
@@ -645,36 +663,38 @@ pub fn InsightsEditor(
             if delete_open() {
                 DeleteQueryDialog {
                     name: current.draft.name.clone(),
-                    busy: deleting(),
-                    on_cancel: move |_| if !deleting() { delete_open.set(false); },
+                    busy: current.deleting,
+                    on_cancel: move |_| if !model.peek().deleting { delete_open.set(false); },
                     on_confirm: move |_| {
-                        let Some(id) = model.peek().query_id.clone() else {
-                            delete_open.set(false);
-                            return;
-                        };
-                        deleting.set(true);
-                        let api = api.clone();
-                        let project_id = project_id.clone();
-                        model.write().failed_delete = Some(id.clone());
-                        let generation = model.peek().generation;
-                        spawn(async move {
-                            let result = api.delete(&project_id, &id).await;
-                            let mut state = model.write();
-                            if state.project_id != project_id || state.generation != generation {
-                                return;
-                            }
-                            state.finish_delete(result);
-                            let succeeded = state.failed_operation != Some(EditorOperation::Delete);
-                            let retryable = state.error.as_ref().is_some_and(|error| error.retryable);
-                            drop(state);
-                            deleting.set(false);
-                            if succeeded {
-                                delete_open.set(false);
-                                sidebar_revision += 1;
-                            } else if !retryable {
+                        let request = model.write().request_delete();
+                        match request {
+                            Err(message) => {
+                                model.write().error = Some(ApiError::permanent(message));
                                 delete_open.set(false);
                             }
-                        });
+                            Ok(id) => {
+                                let api = api.clone();
+                                let project_id = project_id.clone();
+                                let generation = model.peek().generation;
+                                spawn(async move {
+                                    let result = api.delete(&project_id, &id).await;
+                                    let succeeded = result.is_ok();
+                                    let mut state = model.write();
+                                    if state.project_id != project_id || state.generation != generation {
+                                        return;
+                                    }
+                                    state.finish_delete(result);
+                                    let retryable = state.error.as_ref().is_some_and(|error| error.retryable);
+                                    drop(state);
+                                    if succeeded {
+                                        delete_open.set(false);
+                                        sidebar_revision += 1;
+                                    } else if !retryable {
+                                        delete_open.set(false);
+                                    }
+                                });
+                            }
+                        }
                     },
                 }
             }
@@ -808,81 +828,6 @@ pub fn history_path(project_id: &str, entry: &HistoryEntry) -> String {
         super::encode(&entry.sql)
     )
 }
-
-/// Browser selection offsets are UTF-16 code units; `insert_tab` uses UTF-8 bytes.
-fn byte_offset(value: &str, utf16_offset: usize) -> usize {
-    let mut units = 0;
-    for (index, character) in value.char_indices() {
-        if units >= utf16_offset {
-            return index;
-        }
-        units += character.len_utf16();
-        if units > utf16_offset {
-            return index;
-        }
-    }
-    value.len()
-}
-
-fn utf16_offset(value: &str, byte_offset: usize) -> usize {
-    value.get(..byte_offset.min(value.len())).map_or_else(
-        || value.encode_utf16().count(),
-        |prefix| prefix.encode_utf16().count(),
-    )
-}
-
-#[cfg(target_arch = "wasm32")]
-fn selection(event: &KeyboardEvent, sql: &str) -> (usize, usize) {
-    use dioxus_web::WebEventExt;
-    use wasm_bindgen::JsCast;
-
-    let Some(native) = event.data.try_as_web_event() else {
-        return (0, 0);
-    };
-    let Some(target) = native.target() else {
-        return (0, 0);
-    };
-    let Ok(textarea) = target.dyn_into::<web_sys::HtmlTextAreaElement>() else {
-        return (0, 0);
-    };
-    let start = textarea
-        .selection_start()
-        .ok()
-        .flatten()
-        .map_or(0, |value| value as usize);
-    let end = textarea
-        .selection_end()
-        .ok()
-        .flatten()
-        .map_or(start, |value| value as usize);
-    (byte_offset(sql, start), byte_offset(sql, end))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn selection(_event: &KeyboardEvent, _sql: &str) -> (usize, usize) {
-    (0, 0)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn restore_caret(position: usize) {
-    use wasm_bindgen::JsCast;
-
-    let Some(element) = web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| document.get_element_by_id("insight-sql"))
-    else {
-        return;
-    };
-    let Ok(textarea) = element.dyn_into::<web_sys::HtmlTextAreaElement>() else {
-        return;
-    };
-    let position = position as u32;
-    let _ = textarea.set_selection_range(position, position);
-    let _ = textarea.focus();
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn restore_caret(_position: usize) {}
 
 fn run_query(
     api: &InsightsPort,
