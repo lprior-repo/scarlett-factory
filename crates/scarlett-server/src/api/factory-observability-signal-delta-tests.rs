@@ -1059,7 +1059,7 @@ async fn local_observability_lists_records_and_advertises_feedback_and_query_sup
     assert_eq!(status, StatusCode::OK);
     assert_eq!(caps["observabilityStorageType"], "pg");
     assert_eq!(caps["capabilities"]["logs"], true);
-    assert_eq!(caps["capabilities"]["metrics"], false);
+    assert_eq!(caps["capabilities"]["metrics"], true);
     for flag in [
         "feedback",
         "feedbackReplacement",

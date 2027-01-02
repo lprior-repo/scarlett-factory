@@ -175,8 +175,7 @@ async fn initialize(
     for table in ["factory_deferred_decisions", "factory_pending_starts"] {
         ensure_claim_generation_column(&mut transaction, table).await?;
     }
-    ensure_manual_run_receipt_columns(&mut transaction).await?;
-    ensure_workspace_operation_timeout_numeric(&mut transaction).await?;
+    ensure_column_upgrades(&mut transaction).await?;
     scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::run_start::lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
@@ -205,6 +204,14 @@ async fn initialize(
             .execute(&mut *transaction)
             .await?;
     }
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0140-fabro-pull-requests.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query("SELECT set_config('search_path', 'public', true)")
+        .execute(&mut *transaction)
+        .await?;
 
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
@@ -251,6 +258,7 @@ async fn initialize(
     ))
     .execute(&mut *transaction)
     .await?;
+    crate::units::observability_scope::migrate(&mut *transaction).await?;
     // A table that an older server filled after the recorded upgrade also holds old values.
     let rewritten = if renamed > 0 || !applied.iter().any(|step| step == ledger::STORED_VALUES) {
         stored_values::run(&mut transaction).await?
@@ -404,6 +412,13 @@ async fn ensure_claim_generation_column(
         .await?;
     }
     Ok(())
+}
+
+async fn ensure_column_upgrades(
+    transaction: &mut Transaction<'_, Postgres>,
+) -> Result<(), sqlx::Error> {
+    ensure_manual_run_receipt_columns(transaction).await?;
+    ensure_workspace_operation_timeout_numeric(transaction).await
 }
 
 async fn ensure_manual_run_receipt_columns(

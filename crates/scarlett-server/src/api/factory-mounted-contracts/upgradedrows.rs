@@ -117,13 +117,21 @@ async fn stored_responses_threads_and_messages_stay_readable() -> TestResult {
 #[tokio::test]
 async fn stored_prompts_datasets_and_usage_stay_readable() -> TestResult {
     let old = upgraded().await?;
-    let (status, block) = send(
-        &old.router,
-        Method::GET,
-        "/api/stored/prompt-blocks/house-style",
-        None,
+    let stored = crate::units::factory_scarlett_api_stored_resources::test_support::mount(
+        &old.pool,
+        old.router.clone(),
     )
     .await?;
+    let house_style = "/api/stored/prompt-blocks/house-style";
+    let (status, hidden) = send(&stored, Method::GET, house_style, None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    sqlx::query(
+        r#"UPDATE scarlett_prompt_blocks SET "organizationId"='local',"projectId"=$1 WHERE id='house-style'"#,
+    )
+    .bind(crate::units::factory_scarlett_api_stored_resources::test_support::PROJECT)
+    .execute(&old.pool)
+    .await?;
+    let (status, block) = send(&stored, Method::GET, house_style, None).await?;
     assert_eq!(status, StatusCode::OK, "{block}");
     assert_eq!(block["content"], "Be brief.");
     assert_eq!(block["metadata"]["tag"], "kept");

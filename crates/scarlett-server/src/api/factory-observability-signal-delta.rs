@@ -25,6 +25,7 @@ use super::observability_events::{
     parse_timestamps, response_key, signal_conditions, validation_body,
 };
 use super::observability_range;
+use super::observability_scope::ObservabilityScope;
 
 const DELTA_DEFAULT_LIMIT: i64 = 10;
 const DELTA_MIN_LIMIT: i64 = 1;
@@ -47,8 +48,18 @@ struct DeltaCursor {
     cursor: i64,
 }
 
+#[cfg(test)]
 pub(super) async fn read_delta(
     pool: &PgPool,
+    path: &str,
+    query: &str,
+) -> Result<(StatusCode, Value), String> {
+    read_delta_scoped(pool, &ObservabilityScope::unscoped_for_test(), path, query).await
+}
+
+pub(super) async fn read_delta_scoped(
+    pool: &PgPool,
+    scope: &ObservabilityScope,
     path: &str,
     query: &str,
 ) -> Result<(StatusCode, Value), String> {
@@ -146,7 +157,7 @@ pub(super) async fn read_delta(
             Ok(delta_body(kind, &[], limit, false, format!("{horizon}:0")))
         }
         Some(after) => {
-            let (shared, shared_binds, next) = signal_conditions(&parsed, 4, "e.");
+            let (shared, shared_binds, next) = signal_conditions(scope, &parsed, 4, "e.");
             let projection = if kind == "feedback" {
                 super::observability_events::feedback_projection("e.payload", "e.timestamp")
             } else {

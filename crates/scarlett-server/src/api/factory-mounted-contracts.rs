@@ -13,6 +13,16 @@ use tower::ServiceExt as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+async fn stored_router(fx: &Fixture) -> TestResult<Router> {
+    Ok(
+        crate::units::factory_scarlett_api_stored_resources::test_support::mount(
+            &fx.pool,
+            router_for(fx).await?,
+        )
+        .await?,
+    )
+}
+
 fn catalog_router(fx: &Fixture) -> Router {
     let mut storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
@@ -50,7 +60,16 @@ async fn raw(
     path: &str,
     body: Option<Value>,
 ) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
-    // Activity ingestion also validates the configured public URL.
+    raw_project(router, method, path, None, body).await
+}
+
+async fn raw_project(
+    router: &Router,
+    method: Method,
+    path: &str,
+    project: Option<&str>,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
     let host = if path == "/web/telemetry/activity" {
         "localhost:4111"
     } else {
@@ -61,6 +80,9 @@ async fn raw(
         .uri(path)
         .header(header::HOST, host)
         .header(header::ORIGIN, format!("http://{host}"));
+    if let Some(project) = project {
+        builder = builder.header(super::observability_scope::PROJECT_HEADER, project);
+    }
     let body = match body {
         Some(value) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");
@@ -118,6 +140,8 @@ mod agentstreamformats;
 mod agenttasktools;
 #[path = "factory-mounted-contracts/agentvoice.rs"]
 mod agentvoice;
+#[path = "parity/mastra/voice-tests.rs"]
+mod agentvoiceparity;
 #[path = "factory-mounted-contracts/agentworkflowmanagement.rs"]
 mod agentworkflowmanagement;
 #[path = "factory-mounted-contracts/apidiscovery.rs"]
@@ -322,6 +346,8 @@ mod workspacefiles;
 #[path = "factory-mounted-contracts/retired.rs"]
 mod retired;
 
+#[path = "factory-mounted-contracts/fabromodels.rs"]
+mod fabromodels;
 #[path = "factory-mounted-contracts/fb07.rs"]
 mod fb07;
 #[path = "factory-mounted-contracts/httpsecurity.rs"]

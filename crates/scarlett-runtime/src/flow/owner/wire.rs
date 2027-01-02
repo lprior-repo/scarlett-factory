@@ -82,7 +82,7 @@ pub(super) fn encode(record: &Record) -> Result<Stored, Error> {
     })
 }
 
-pub(super) fn decode(record: &Stored) -> Result<Record, Error> {
+pub(crate) fn decode(record: &Stored) -> Result<Record, Error> {
     match record.origin.as_str() {
         "host" => canonical(&record.body).map(Record::Host),
         "engine" => match canonical(&record.body)? {

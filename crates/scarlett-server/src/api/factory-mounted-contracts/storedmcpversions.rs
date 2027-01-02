@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn mounted_stored_mcp_versions_compare_activate_and_delete() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let base = "/api/stored/mcp-clients/versioned-mcp";
 
     let (status, created) = send(
@@ -199,7 +199,7 @@ async fn mounted_stored_mcp_versions_compare_activate_and_delete() -> TestResult
 #[tokio::test]
 async fn mounted_mcp_create_and_patch_roll_back_parent_and_version_together() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     sqlx::query(
         "ALTER TABLE scarlett_mcp_client_versions ADD CONSTRAINT mounted_reject_mcp_version CHECK (name <> 'Reject version')",
     )
@@ -268,7 +268,7 @@ async fn mounted_mcp_create_and_patch_roll_back_parent_and_version_together() ->
 #[tokio::test]
 async fn mounted_mcp_patch_reads_latest_draft_after_acquiring_parent_lock() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let base = "/api/stored/mcp-clients/serialized-patch-mcp";
     let (status, created) = send(
         &router,
@@ -318,7 +318,7 @@ async fn mounted_mcp_patch_reads_latest_draft_after_acquiring_parent_lock() -> T
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let blocked: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%scarlett_mcp_clients WHERE id%' AND $1=ANY(pg_blocking_pids(pid)))",
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%FROM scarlett_mcp_clients p%FOR UPDATE%' AND $1=ANY(pg_blocking_pids(pid)))",
             )
             .bind(blocker_pid)
             .fetch_one(&fx.pool)
@@ -355,7 +355,7 @@ async fn mounted_mcp_patch_reads_latest_draft_after_acquiring_parent_lock() -> T
 #[tokio::test]
 async fn mounted_stored_mcp_versions_reject_cross_origin_without_writing() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let (status, created) = send(
         &router,
         Method::POST,
@@ -396,7 +396,7 @@ async fn mounted_stored_mcp_versions_reject_cross_origin_without_writing() -> Te
 #[tokio::test]
 async fn mounted_stored_mcp_version_restore_replaces_active_config() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = stored_router(&fx).await?;
     let base = "/api/stored/mcp-clients/restore-mcp";
 
     let (status, created) = send(
@@ -491,7 +491,7 @@ async fn mounted_stored_mcp_version_restore_replaces_active_config() -> TestResu
     assert_eq!(draft["name"], "Restorable config");
     assert_eq!(draft["description"], "Original snapshot");
     assert_eq!(draft["servers"]["local"]["url"], "http://127.0.0.1:43123");
-    assert!(draft.get("resolvedVersionId").is_none());
+    assert!(draft["resolvedVersionId"].is_string());
     let restored_id = retained_versions["versions"]
         .as_array()
         .and_then(|versions| {

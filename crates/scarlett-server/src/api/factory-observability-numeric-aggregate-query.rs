@@ -3,10 +3,11 @@
 //! factory-observability-numeric-aggregate.rs for the pinned contract.
 
 use super::observability_numeric_aggregate::{
-    AggregateError, BASELINE_CONDITION, Bind, COST_SUM_EXPRESSION, COST_UNIT_EXPRESSION,
-    CommonFilters, MEASURE_GATE_FEEDBACK, MEASURE_GATE_VALUE, Request, Signal, TABLE, TimeBound,
-    change_percent, finite_or_null, shift, time_bound,
+    AggregateError, Bind, COST_SUM_EXPRESSION, COST_UNIT_EXPRESSION, CommonFilters,
+    MEASURE_GATE_FEEDBACK, MEASURE_GATE_VALUE, Request, Signal, TABLE, TimeBound, change_percent,
+    finite_or_null, shift, time_bound,
 };
+use super::observability_scope::ObservabilityScope;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, Row};
@@ -94,13 +95,14 @@ fn push_in_column(
 
 pub(super) fn conditions_for(
     signal: Signal,
+    scope: &ObservabilityScope,
     request: &Request,
     window: Option<(i64, i64)>,
     binds: &mut Vec<Bind>,
 ) -> Result<Vec<String>, AggregateError> {
     let mut conditions = vec![
         format!("kind='{}'", signal.kind()),
-        BASELINE_CONDITION.to_owned(),
+        scope.event_predicate(""),
     ];
     match signal {
         Signal::Metric => {
@@ -278,11 +280,12 @@ pub(super) fn value_expression(
 
 fn window_select(
     signal: Signal,
+    scope: &ObservabilityScope,
     request: &Request,
     window: Option<(i64, i64)>,
     binds: &mut Vec<Bind>,
 ) -> Result<String, AggregateError> {
-    let conditions = conditions_for(signal, request, window, binds)?;
+    let conditions = conditions_for(signal, scope, request, window, binds)?;
     let where_clause = if conditions.is_empty() {
         String::new()
     } else {
@@ -304,7 +307,7 @@ pub(super) async fn handle(
     signal: Signal,
     body: Option<Value>,
     raw_query: Option<&str>,
-    local: bool,
+    scope: Option<&ObservabilityScope>,
 ) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, AggregateError> {
     let request = match super::observability_numeric_aggregate::validate(signal, body, raw_query) {
         Ok(request) => request,
@@ -314,12 +317,12 @@ pub(super) async fn handle(
             ));
         }
     };
-    if !local {
+    let Some(scope) = scope else {
         return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             json!({"error": super::observability_numeric_aggregate::DOMAIN_UNAVAILABLE}),
         )));
-    }
+    };
     let admission = match signal {
         Signal::Metric => &super::observability_numeric_aggregate::METRIC_ADMISSION,
         Signal::Feedback => &super::observability_numeric_aggregate::FEEDBACK_ADMISSION,
@@ -335,7 +338,7 @@ pub(super) async fn handle(
             json!({"error": signal.busy()}),
         )));
     };
-    tokio::time::timeout_at(deadline, aggregate(pool, signal, &request))
+    tokio::time::timeout_at(deadline, aggregate(pool, signal, scope, &request))
         .await
         .map_err(|_| signal.deadline())?
         .map(super::observability_analytics::AdmissionReply::Complete)
@@ -344,6 +347,7 @@ pub(super) async fn handle(
 async fn aggregate(
     pool: &PgPool,
     signal: Signal,
+    scope: &ObservabilityScope,
     request: &Request,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let mut connection = pool
@@ -365,7 +369,7 @@ async fn aggregate(
             .execute(&mut *transaction)
             .await
             .map_err(|error| signal.db_error(error))?;
-        fetch(&mut transaction, signal, request).await
+        fetch(&mut transaction, signal, scope, request).await
     }
     .await;
     let finalized = transaction
@@ -394,6 +398,7 @@ async fn aggregate(
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
     signal: Signal,
+    scope: &ObservabilityScope,
     request: &Request,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let previous_window = request
@@ -417,10 +422,10 @@ async fn fetch(
         });
     let comparing = previous_window.is_some();
     let mut binds = Vec::new();
-    let current = window_select(signal, request, None, &mut binds)?;
+    let current = window_select(signal, scope, request, None, &mut binds)?;
     let mut sql = format!("SELECT {current} AS cur");
     if let Some(window) = previous_window {
-        let previous = window_select(signal, request, Some(window), &mut binds)?;
+        let previous = window_select(signal, scope, request, Some(window), &mut binds)?;
         sql.push_str(&format!(", {previous} AS prev"));
     }
     let mut query = sqlx::query(&sql);

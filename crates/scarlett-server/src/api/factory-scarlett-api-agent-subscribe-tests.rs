@@ -152,9 +152,9 @@ async fn cancel_signal_queue_scoped_fifo() {
             &cancel_ids,
         ),
         vec![
-            "message-id",
-            "signal-cancel-1",
             "signal-cancel-2",
+            "signal-cancel-1",
+            "message-id",
             "signal-wake"
         ]
     );
