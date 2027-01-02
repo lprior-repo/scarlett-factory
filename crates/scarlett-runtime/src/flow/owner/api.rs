@@ -2,6 +2,7 @@ mod answer;
 mod calculation;
 mod diagnostic;
 mod fence;
+mod hold;
 mod restart;
 mod suspend;
 
@@ -9,6 +10,9 @@ pub use super::visualization::preview_with_diagnostics;
 pub use answer::answer_execution;
 pub use calculation::PreparedCalculation;
 pub use diagnostic::SourceDiagnostic;
+pub use hold::{
+    Discarded, HoldChange, HoldReason, deny_api, discard, discard_api, hold, holds, release,
+};
 pub use restart::{Restarted, Stop, restart};
 pub use suspend::{
     Listing, Resumed, Suspension, resume, resume_only, suspension_listing, suspensions,

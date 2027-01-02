@@ -23,7 +23,7 @@ fn is_strictly_increasing(values: &[i64]) -> bool {
         .all(|(prev, next)| prev < next)
 }
 
-pub(super) async fn enqueue_locked(
+pub(crate) async fn enqueue_locked(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
     key: &str,
