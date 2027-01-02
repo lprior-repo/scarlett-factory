@@ -198,7 +198,10 @@ mod tests {
             model_limits(Some(&output_only), Some(&context_only)),
             (Some(100_000), Some(20_000))
         );
-        assert_eq!(model_limits(Some(&context_only), None), (Some(100_000), None));
+        assert_eq!(
+            model_limits(Some(&context_only), None),
+            (Some(100_000), None)
+        );
         assert_eq!(model_limits(Some(&output_only), None), (None, Some(20_000)));
         assert_eq!(model_limits(None, None), (None, None));
     }

@@ -13,13 +13,16 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
     for migration in [
         include_str!("../../../../../migrations/0100-api-runs.sql"),
         include_str!("../../../../../migrations/0130-api-blobs.sql"),
+        include_str!("../../../../../migrations/0150-api-sessions.sql"),
         include_str!("../../../../../migrations/0310-api-credentials.sql"),
         include_str!("../../../../../migrations/0330-mcp-tasks.sql"),
         include_str!("../../../../../migrations/0350-stored-mcp-prompt-isolation.sql"),
         include_str!("../../../../../migrations/0430-agent-run-tools.sql"),
         include_str!("../../../../../migrations/0450-fabro-auth-sessions.sql"),
         include_str!("../../../../../migrations/0454-fb11-automations.sql"),
+        include_str!("../../../../../migrations/0461-session-turn-leases.sql"),
         include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
+        include_str!("../../../../../migrations/0484-session-turn-event-outbox.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&mut **transaction).await?;
     }

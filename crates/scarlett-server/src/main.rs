@@ -964,7 +964,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Scarlett request gate: the Fabro handlers own their own authentication and
     // error bodies (matching upstream), instead of the gate's catch-all 401/404.
     // `/health` stays with the existing health router.
-    let fabro_access = units::fabro::router(&projects)?;
+    let fabro_access = units::fabro::access_router(&projects)?;
     let terminals =
         units::fabro::terminal::Terminals::new(stop.subscribe(), launch_environment::var("PATH"));
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
