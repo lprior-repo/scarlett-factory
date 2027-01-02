@@ -1368,10 +1368,10 @@ pub(super) async fn handle(
             ),
         };
     }
-    let segments = path_tail
-        .trim_start_matches('/')
-        .split('/')
-        .collect::<Vec<_>>();
+    let Some(segments) = decode_path_segments(path_tail) else {
+        return error(StatusCode::NOT_FOUND, "Not Found", &headers);
+    };
+    let segments = segments.iter().map(String::as_str).collect::<Vec<_>>();
     let Some(id) = segments.first().copied().filter(|value| !value.is_empty()) else {
         return error(StatusCode::NOT_FOUND, "Not Found", &headers);
     };
@@ -1546,6 +1546,16 @@ pub(super) async fn handle(
         scorer_org.as_deref(),
     )
     .await
+}
+
+fn decode_path_segments(path_tail: &str) -> Option<Vec<String>> {
+    path_tail
+        .trim_start_matches('/')
+        .split('/')
+        .map(|segment| {
+            crate::factory_spa::percent_decode(segment).map(|segment| segment.into_owned())
+        })
+        .collect()
 }
 
 pub(super) fn compare_query_validation(query: Option<&str>) -> Option<Value> {

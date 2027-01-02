@@ -125,6 +125,20 @@ pub fn ScorerEditPage(
     scorer_id: String,
     #[props(default)] version_id: Option<String>,
 ) -> Element {
+    let version_id = version_id.filter(|id| !id.is_empty());
+    let key = edit_form_key(&project_id, &scorer_id, version_id.as_deref());
+    rsx! {
+        ScorerEditContent {
+            key: "{key}",
+            project_id,
+            scorer_id,
+            version_id,
+        }
+    }
+}
+
+#[component]
+fn ScorerEditContent(project_id: String, scorer_id: String, version_id: Option<String>) -> Element {
     let routes = ScorersRoutes::new(project_id);
     let project_id = routes.project_id.clone();
     let mut reload = use_signal(|| 0_u64);
@@ -134,8 +148,6 @@ pub fn ScorerEditPage(
         let _ = package_reload();
         api::system_packages().await
     });
-    let version_id = version_id.filter(|id| !id.is_empty());
-    let form_key = edit_form_key(&scorer_id, version_id.as_deref());
     let data = use_resource({
         let scorer_id = scorer_id.clone();
         let version_id = version_id.clone();
@@ -203,7 +215,6 @@ pub fn ScorerEditPage(
                             version_id: version_id.clone(),
                             snapshot: snapshot.clone(),
                             providers: providers.read().clone(),
-                            form_key: form_key.clone(),
                             reload,
                             provider_reload,
                         }
@@ -222,7 +233,6 @@ fn EditLoaded(
     version_id: Option<String>,
     snapshot: Option<Result<EditData, ClientError>>,
     providers: Option<Result<ProviderList, ClientError>>,
-    form_key: String,
     reload: Signal<u64>,
     provider_reload: Signal<u64>,
 ) -> Element {
@@ -239,7 +249,6 @@ fn EditLoaded(
                         Some(Err(error)) => rsx! { ResourceError { error: error.clone(), resource: "models", onretry: move |_| provider_reload += 1 } },
                         Some(Ok(providers)) => rsx! {
                             EditForm {
-                                key: "{form_key}",
                                 scorer_id: scorer_id.clone(),
                                 selected_version: version_id.clone(),
                                 routes: routes.clone(),
@@ -255,8 +264,13 @@ fn EditLoaded(
     }
 }
 
-fn edit_form_key(scorer_id: &str, version_id: Option<&str>) -> String {
-    format!("{scorer_id}:{}", version_id.unwrap_or(""))
+fn edit_form_key(project_id: &str, scorer_id: &str, version_id: Option<&str>) -> String {
+    format!(
+        "{}:{}:{}",
+        api::encode(project_id),
+        api::encode(scorer_id),
+        api::encode(version_id.unwrap_or(""))
+    )
 }
 
 #[component]
@@ -551,10 +565,28 @@ mod retry_identity_tests {
     use super::edit_form_key;
 
     #[test]
-    fn retry_revision_does_not_change_the_form_key() {
-        assert_eq!(edit_form_key("scorer", None), "scorer:");
-        assert_eq!(edit_form_key("scorer", Some("v2")), "scorer:v2");
-        assert_ne!(edit_form_key("scorer", None), edit_form_key("other", None));
+    fn every_edit_identity_has_a_distinct_component_key() {
+        assert_eq!(edit_form_key("project", "scorer", None), "project:scorer:");
+        assert_ne!(
+            edit_form_key("project:one", "scorer", None),
+            edit_form_key("project", "one:scorer", None)
+        );
+        assert_eq!(
+            edit_form_key("project", "scorer", Some("v2")),
+            "project:scorer:v2"
+        );
+        assert_ne!(
+            edit_form_key("project", "scorer", None),
+            edit_form_key("project", "scorer", Some("v2"))
+        );
+        assert_ne!(
+            edit_form_key("project", "scorer", None),
+            edit_form_key("project", "other", None)
+        );
+        assert_ne!(
+            edit_form_key("project", "scorer", None),
+            edit_form_key("other", "scorer", None)
+        );
     }
 }
 
