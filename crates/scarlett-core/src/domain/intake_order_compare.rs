@@ -133,7 +133,10 @@ pub fn compare(
     boards: &[ArrivalBoard],
     cards: &[Map<String, Value>],
 ) -> Comparison {
-    let sample = &cards[..cards.len().min(SAMPLE_LIMIT)];
+    let sample = match cards.get(..cards.len().min(SAMPLE_LIMIT)) {
+        Some(sample) => sample,
+        None => &[],
+    };
     let order = order_for(routes, order, boards);
     let (differing, not_routed) = sample
         .iter()
@@ -318,7 +321,7 @@ fn route_kinds_taken_whole(route: &ArrivalRule) -> Vec<&'static str> {
     let [RuleMember::Condition(condition)] = group.conditions.as_slice() else {
         return Vec::new();
     };
-    if condition.raw["field"] != "source.kind"
+    if condition.raw.get("field").and_then(Value::as_str) != Some("source.kind")
         || !matches!(condition.operator, RuleOperator::Equals)
     {
         return Vec::new();
@@ -460,7 +463,9 @@ pub fn tests_field(group: Option<&RuleGroup>, field: &str) -> bool {
     group.is_some_and(|group| {
         group.conditions.iter().any(|member| match member {
             RuleMember::Group(group) => tests_field(Some(group), field),
-            RuleMember::Condition(condition) => condition.raw["field"] == field,
+            RuleMember::Condition(condition) => {
+                condition.raw.get("field").and_then(Value::as_str) == Some(field)
+            }
         })
     })
 }
@@ -502,7 +507,7 @@ fn condition_fact<'a>(
     condition: &RuleCondition,
     facts: &'a Map<String, Value>,
 ) -> Option<&'a Value> {
-    let field = condition.raw["field"].as_str()?;
+    let field = condition.raw.get("field").and_then(Value::as_str)?;
     facts.get(if field == "author.trusted" {
         "item.trusted"
     } else {
