@@ -4,10 +4,16 @@ use super::awakeable::{FLOW_AWAKEABLES_DDL, FLOW_PROMISES_DDL};
 
 const SCHEMA_LOCK_KEY: i64 = 7_383_917_204_611;
 const SCHEMA_SQL: &str = include_str!("schema.sql");
+const EFFECT_RECEIPT_SQL: &str = include_str!("../../../../../migrations/0380-effect-receipt.sql");
 
-fn migrations() -> [&'static str; 3] {
-    let migrations = [SCHEMA_SQL, FLOW_AWAKEABLES_DDL, FLOW_PROMISES_DDL];
-    assert!(migrations.len() == 3);
+fn migrations() -> [&'static str; 4] {
+    let migrations = [
+        SCHEMA_SQL,
+        FLOW_AWAKEABLES_DDL,
+        FLOW_PROMISES_DDL,
+        EFFECT_RECEIPT_SQL,
+    ];
+    assert!(migrations.len() == 4);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     migrations
 }
@@ -20,7 +26,7 @@ pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 pub async fn install_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
     let migrations = migrations();
-    assert!(migrations.len() == 3);
+    assert!(migrations.len() == 4);
     assert!(migrations.iter().all(|migration| !migration.is_empty()));
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(SCHEMA_LOCK_KEY)
