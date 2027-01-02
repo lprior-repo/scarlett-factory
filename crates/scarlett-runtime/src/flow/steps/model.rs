@@ -171,16 +171,20 @@ fn response_usage(response: &Value) -> Usage {
     let Some(usage) = response.get("usage") else {
         return Usage::default();
     };
+    let cached_input_tokens = nonnegative(usage, "/prompt_tokens_details/cached_tokens");
+    let reasoning_tokens = nonnegative(usage, "/completion_tokens_details/reasoning_tokens");
     Usage {
         model: response
             .get("model")
             .and_then(Value::as_str)
             .filter(|model| !model.is_empty() && model.len() <= 256)
             .map(str::to_owned),
-        input_tokens: nonnegative(usage, "/prompt_tokens"),
-        output_tokens: nonnegative(usage, "/completion_tokens"),
-        cached_input_tokens: nonnegative(usage, "/prompt_tokens_details/cached_tokens"),
-        reasoning_tokens: nonnegative(usage, "/completion_tokens_details/reasoning_tokens"),
+        input_tokens: nonnegative(usage, "/prompt_tokens")
+            .map(|input| input.saturating_sub(cached_input_tokens.unwrap_or(0))),
+        output_tokens: nonnegative(usage, "/completion_tokens")
+            .map(|output| output.saturating_sub(reasoning_tokens.unwrap_or(0))),
+        cached_input_tokens,
+        reasoning_tokens,
         cost_microusd: nonnegative(usage, "/buyer_cost_micro"),
     }
 }
@@ -691,8 +695,8 @@ mod tests {
             }
         }));
         assert_eq!(usage.model.as_deref(), Some("reported-model"));
-        assert_eq!(usage.input_tokens, Some(11));
-        assert_eq!(usage.output_tokens, Some(7));
+        assert_eq!(usage.input_tokens, Some(8));
+        assert_eq!(usage.output_tokens, Some(5));
         assert_eq!(usage.cached_input_tokens, Some(3));
         assert_eq!(usage.reasoning_tokens, Some(2));
         assert_eq!(usage.cost_microusd, Some(0));

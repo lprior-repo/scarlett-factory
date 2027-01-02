@@ -29,6 +29,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -45,6 +46,44 @@ pub const MAX_PAGE_OFFSET: u32 = 1_000_000;
 pub struct Scope {
     pub org_id: String,
     pub project_id: Uuid,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UsageWindow {
+    pub start: Option<DateTime<Utc>>,
+    pub end: Option<DateTime<Utc>>,
+}
+
+impl UsageWindow {
+    fn from_uri(uri: &axum::http::Uri) -> Result<Self, FabroError> {
+        let mut window = Self::default();
+        for (key, value) in uri.query().map(urlencoded).unwrap_or_default() {
+            let target = match key.as_str() {
+                "startDate" => &mut window.start,
+                "endDate" => &mut window.end,
+                _ => continue,
+            };
+            if target.is_some() {
+                return Err(FabroError::InvalidSql(format!(
+                    "{key} must be supplied exactly once"
+                )));
+            }
+            let parsed = DateTime::parse_from_rfc3339(&value)
+                .map_err(|_| FabroError::InvalidSql(format!("Invalid {key}.")))?
+                .with_timezone(&Utc);
+            *target = Some(parsed);
+        }
+        if window
+            .start
+            .zip(window.end)
+            .is_some_and(|(start, end)| start >= end)
+        {
+            return Err(FabroError::InvalidSql(
+                "startDate must be before endDate.".into(),
+            ));
+        }
+        Ok(window)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -128,6 +167,8 @@ fn percent_decode(input: &str) -> String {
 
 #[derive(Debug)]
 pub enum FabroError {
+    AuthRequired,
+    AccessDenied,
     ScopeRequired,
     ProjectNotFound,
     QueryNotFound,
@@ -146,6 +187,8 @@ pub enum FabroError {
 impl fmt::Display for FabroError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::AuthRequired => write!(f, "Authentication required."),
+            Self::AccessDenied => write!(f, "Access denied."),
             Self::ScopeRequired => write!(f, "Select a project with X-Scarlett-Project."),
             Self::ProjectNotFound => write!(f, "Project not found."),
             Self::QueryNotFound => write!(f, "Saved query not found."),
@@ -174,13 +217,17 @@ impl From<sqlx::Error> for FabroError {
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
 pub trait ProjectProvider: Send + Sync + 'static {
-    fn resolve(&self, project_id: Uuid) -> BoxFuture<Result<Scope, FabroError>>;
+    fn resolve(&self, project_id: Uuid, org_id: String) -> BoxFuture<Result<Scope, FabroError>>;
 }
 
 pub trait RunRecords: Send + Sync + 'static {
     fn run_usage(&self, scope: Scope, run_id: Uuid)
     -> BoxFuture<Result<Option<Value>, FabroError>>;
-    fn aggregate_usage(&self, scope: Scope) -> BoxFuture<Result<Value, FabroError>>;
+    fn aggregate_usage(
+        &self,
+        scope: Scope,
+        window: UsageWindow,
+    ) -> BoxFuture<Result<Value, FabroError>>;
     fn insight_runs(&self, scope: Scope) -> BoxFuture<Result<Vec<Value>, FabroError>>;
 }
 
@@ -306,9 +353,26 @@ pub fn routes(state: InsightsState) -> Router {
         .with_state(state)
 }
 
-async fn authenticate(state: &InsightsState, headers: &HeaderMap) -> Result<Scope, FabroError> {
-    let project_id = project_header(headers)?.ok_or(FabroError::ScopeRequired)?;
-    state.projects.resolve(project_id).await
+async fn authenticate(state: &InsightsState, request: &Request<Body>) -> Result<Scope, FabroError> {
+    let project_id = project_header(request.headers())?.ok_or(FabroError::ScopeRequired)?;
+    if let Some(principal) = request
+        .extensions()
+        .get::<crate::api::parity::principal::ApiPrincipal>()
+    {
+        principal
+            .require_user()
+            .map_err(|_| FabroError::AccessDenied)?;
+        if !principal.allows_project(project_id) {
+            return Err(FabroError::ProjectNotFound);
+        }
+        return state
+            .projects
+            .resolve(project_id, principal.org_id().to_owned())
+            .await;
+    }
+    let auth = crate::api::factory_request_auth::resolve_request_auth(request)
+        .map_err(|_| FabroError::AuthRequired)?;
+    state.projects.resolve(project_id, auth.org_id).await
 }
 
 fn project_header(headers: &HeaderMap) -> Result<Option<Uuid>, FabroError> {
@@ -343,6 +407,8 @@ fn json_response<T: Serialize>(status: StatusCode, value: &T) -> Response {
 impl IntoResponse for FabroError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
+            Self::AuthRequired => (StatusCode::UNAUTHORIZED, "auth_required"),
+            Self::AccessDenied => (StatusCode::FORBIDDEN, "forbidden"),
             Self::ScopeRequired => (StatusCode::BAD_REQUEST, "project_required"),
             Self::ProjectNotFound => (StatusCode::NOT_FOUND, "project_not_found"),
             Self::QueryNotFound | Self::RunNotFound => (StatusCode::NOT_FOUND, "not_found"),
@@ -387,18 +453,18 @@ async fn decode_body<T: for<'de> Deserialize<'de>>(
         .map_err(|_| FabroError::InvalidSql("Invalid request body.".into()))
 }
 
-fn split_request(request: Request<Body>) -> (HeaderMap, axum::http::Uri, Request<Body>) {
+fn split_request(request: Request<Body>) -> (axum::http::Uri, Request<Body>) {
     let (parts, body) = request.into_parts();
-    let remaining = Request::from_parts(parts.clone(), body);
-    (parts.headers, parts.uri, remaining)
+    let uri = parts.uri.clone();
+    (uri, Request::from_parts(parts, body))
 }
 
 async fn list_queries(
     State(state): State<InsightsState>,
     request: Request<Body>,
 ) -> Result<Response, FabroError> {
-    let (headers, uri, _) = split_request(request);
-    let scope = authenticate(&state, &headers).await?;
+    let scope = authenticate(&state, &request).await?;
+    let (uri, _) = split_request(request);
     let result = state
         .store
         .list_queries(&scope, Page::from_uri(&uri))
@@ -410,8 +476,8 @@ async fn create_query(
     State(state): State<InsightsState>,
     request: Request<Body>,
 ) -> Result<Response, FabroError> {
-    let (headers, _, request) = split_request(request);
-    let scope = authenticate(&state, &headers).await?;
+    let scope = authenticate(&state, &request).await?;
+    let (_, request) = split_request(request);
     let input: SaveQueryInput = decode_body(request).await?;
     validate_saved_query(&input)?;
     let result = state.store.save_query(&scope, input).await?;
@@ -421,9 +487,9 @@ async fn create_query(
 async fn get_query(
     State(state): State<InsightsState>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    request: Request<Body>,
 ) -> Result<Response, FabroError> {
-    let scope = authenticate(&state, &headers).await?;
+    let scope = authenticate(&state, &request).await?;
     let result = state
         .store
         .get_query(&scope, &id)
@@ -437,8 +503,8 @@ async fn update_query(
     Path(id): Path<String>,
     request: Request<Body>,
 ) -> Result<Response, FabroError> {
-    let (headers, _, request) = split_request(request);
-    let scope = authenticate(&state, &headers).await?;
+    let scope = authenticate(&state, &request).await?;
+    let (_, request) = split_request(request);
     let input: SaveQueryInput = decode_body(request).await?;
     validate_saved_query(&input)?;
     let result = state
@@ -452,9 +518,9 @@ async fn update_query(
 async fn delete_query(
     State(state): State<InsightsState>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    request: Request<Body>,
 ) -> Result<Response, FabroError> {
-    let scope = authenticate(&state, &headers).await?;
+    let scope = authenticate(&state, &request).await?;
     if !state.store.delete_query(&scope, &id).await? {
         return Err(FabroError::QueryNotFound);
     }
@@ -465,8 +531,8 @@ async fn execute_query(
     State(state): State<InsightsState>,
     request: Request<Body>,
 ) -> Result<Response, FabroError> {
-    let (headers, _, request) = split_request(request);
-    let scope = authenticate(&state, &headers).await?;
+    let scope = authenticate(&state, &request).await?;
+    let (_, request) = split_request(request);
     let input: ExecuteInput = decode_body(request).await?;
     validate_sql(&input.sql)?;
     let result = state.store.execute(&scope, &input.sql).await?;
@@ -481,8 +547,8 @@ async fn list_history(
     State(state): State<InsightsState>,
     request: Request<Body>,
 ) -> Result<Response, FabroError> {
-    let (headers, uri, _) = split_request(request);
-    let scope = authenticate(&state, &headers).await?;
+    let scope = authenticate(&state, &request).await?;
+    let (uri, _) = split_request(request);
     let result = state
         .store
         .list_history(&scope, Page::from_uri(&uri))
@@ -493,10 +559,13 @@ async fn list_history(
 async fn run_usage(
     State(state): State<InsightsState>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    request: Request<Body>,
 ) -> Result<Response, FabroError> {
-    let scope = authenticate(&state, &headers).await?;
-    let id = Uuid::parse_str(&id).map_err(|_| FabroError::InvalidSql("Invalid run id.".into()))?;
+    let scope = authenticate(&state, &request).await?;
+    let id = id
+        .parse::<ulid::Ulid>()
+        .map(scarlett_runtime::api_runs::ulid_to_uuid)
+        .map_err(|_| FabroError::InvalidSql("Invalid run id.".into()))?;
     let result = state
         .runs
         .run_usage(scope, id)
@@ -507,10 +576,12 @@ async fn run_usage(
 
 async fn usage(
     State(state): State<InsightsState>,
-    headers: HeaderMap,
+    request: Request<Body>,
 ) -> Result<Response, FabroError> {
-    let scope = authenticate(&state, &headers).await?;
-    let result = state.runs.aggregate_usage(scope).await?;
+    let scope = authenticate(&state, &request).await?;
+    let (uri, _) = split_request(request);
+    let window = UsageWindow::from_uri(&uri)?;
+    let result = state.runs.aggregate_usage(scope, window).await?;
     Ok(json_response(StatusCode::OK, &result))
 }
 

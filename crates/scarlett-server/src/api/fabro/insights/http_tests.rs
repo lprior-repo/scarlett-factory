@@ -1,6 +1,9 @@
+use crate::api::parity::principal::{ApiPrincipal, PrincipalKind};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
+use axum::middleware::Next;
+use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -33,10 +36,37 @@ async fn mounted() -> (Router, Uuid, Uuid) {
     crate::fresh_schema::ensure_public_schema(&mut pool.acquire().await.unwrap())
         .await
         .unwrap();
+    scarlett_runtime::flow::owner::install(&pool).await.unwrap();
     let first = add_project(&pool, "org-1").await;
     let second = add_project(&pool, "org-2").await;
     let app = routes(InsightsState::postgres(pool))
-        .layer(axum::middleware::from_fn(crate::units::parity::dispatch));
+        .layer(axum::middleware::from_fn(crate::units::parity::dispatch))
+        .layer(axum::middleware::from_fn(
+            move |mut request: Request<Body>, next: Next| async move {
+                let selected = request
+                    .headers()
+                    .get("x-scarlett-project")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| Uuid::parse_str(value).ok());
+                let (org, allowed) = if selected == Some(first) {
+                    ("org-1", vec![first])
+                } else if selected == Some(second) {
+                    ("org-2", vec![second])
+                } else {
+                    ("org-1", Vec::new())
+                };
+                request.extensions_mut().insert(ApiPrincipal::new(
+                    org,
+                    "user",
+                    allowed,
+                    selected,
+                    PrincipalKind::Token {
+                        credential_id: Uuid::new_v4(),
+                    },
+                ));
+                Ok::<Response, std::convert::Infallible>(next.run(request).await)
+            },
+        ));
     (app, first, second)
 }
 
@@ -261,15 +291,19 @@ async fn list_query_history_over_http() {
 }
 
 #[tokio::test]
-async fn usage_operations_answer_not_implemented() {
+async fn usage_operations_answer_from_existing_surface() {
     let (app, first, _) = mounted().await;
-    for uri in [
-        "/api/v1/usage",
+    let project = first.to_string();
+    let (status, answer) = send(&app, "GET", "/api/v1/usage", Some(&project), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["totals"]["runs"], 0);
+    let (status, answer) = send(
+        &app,
+        "GET",
         "/api/v1/runs/01JFB150000000000000000000/usage",
-    ] {
-        let (status, answer) = send(&app, "GET", uri, Some(&first.to_string()), None).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(answer["errors"][0]["code"], "not_implemented");
-        assert_eq!(answer["errors"][0]["meta"]["slice"], "FB15");
-    }
+        Some(&project),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
 }

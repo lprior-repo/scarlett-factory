@@ -47,15 +47,17 @@ impl PostgresInsightsStore {
 pub struct PostgresProjects(pub PgPool);
 
 impl ProjectProvider for PostgresProjects {
-    fn resolve(&self, project_id: Uuid) -> BoxFuture<Result<Scope, FabroError>> {
+    fn resolve(&self, project_id: Uuid, org_id: String) -> BoxFuture<Result<Scope, FabroError>> {
         let pool = self.0.clone();
         Box::pin(async move {
-            let org_id: Option<String> =
-                sqlx::query_scalar("SELECT org_id FROM public.factory_projects WHERE id = $1")
-                    .bind(project_id)
-                    .fetch_optional(&pool)
-                    .await?;
-            org_id
+            let found: Option<String> = sqlx::query_scalar(
+                "SELECT org_id FROM public.factory_projects WHERE id = $1 AND org_id = $2",
+            )
+            .bind(project_id)
+            .bind(&org_id)
+            .fetch_optional(&pool)
+            .await?;
+            found
                 .map(|org_id| Scope { org_id, project_id })
                 .ok_or(FabroError::ProjectNotFound)
         })
