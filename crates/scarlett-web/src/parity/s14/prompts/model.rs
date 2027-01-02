@@ -156,27 +156,39 @@ pub(super) struct Form {
     pub(super) content: String,
     pub(super) rules: Option<Group>,
     pub(super) variables: Option<Vec<Variable>>,
+    original_schema: Option<Value>,
+    original_projection: Option<Value>,
 }
 
 impl Form {
     pub(super) fn from_source(source: &Source) -> Self {
+        let variables = source
+            .request_context_schema
+            .as_ref()
+            .map(schema::variables)
+            .unwrap_or_default();
+        let original_projection = source
+            .request_context_schema
+            .as_ref()
+            .map(|_| schema::editable_schema(&variables));
         Self {
             name: source.name.clone(),
             description: source.description.clone().unwrap_or_default(),
             content: source.content.clone(),
             rules: source.rules.clone(),
-            variables: Some(
-                source
-                    .request_context_schema
-                    .as_ref()
-                    .map(schema::variables)
-                    .unwrap_or_default(),
-            ),
+            variables: Some(variables),
+            original_schema: source.request_context_schema.clone(),
+            original_projection,
         }
     }
 
     pub(super) fn schema(&self) -> Option<Value> {
-        self.variables.as_deref().map(schema::to_schema)
+        self.variables.as_deref().map(|variables| {
+            match (&self.original_schema, &self.original_projection) {
+                (Some(original), Some(before)) => schema::patch_schema(original, before, variables),
+                _ => schema::to_schema(variables),
+            }
+        })
     }
 
     pub(super) fn params(&self) -> Params {
@@ -291,6 +303,9 @@ impl Draft {
         }
         if form.same_variables(saved) && !form.same_variables(&latest) {
             form.variables.clone_from(&latest.variables);
+            form.original_schema.clone_from(&latest.original_schema);
+            form.original_projection
+                .clone_from(&latest.original_projection);
         }
         self.saved = latest;
     }
