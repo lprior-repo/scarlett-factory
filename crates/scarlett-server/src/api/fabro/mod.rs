@@ -13,8 +13,8 @@ pub mod access;
 
 use access::{
     AccessConfig, AccessFuture, AccessIdentity, AccessPrincipal, AccessState, AuthError,
-    AuthMethod, CliSession, CliSessionStore, CredentialResolver, DiagnosticsProvider,
-    DiagnosticsReport, ServerMode, SessionStoreError, SpaRoot, SystemClock,
+    AuthMethod, CredentialResolver, DiagnosticsProvider, DiagnosticsReport, PostgresCliSessions,
+    ServerMode, SpaRoot, SystemClock,
 };
 
 fn env(name: &str) -> Option<String> {
@@ -43,7 +43,10 @@ fn config_from_environment() -> Result<AccessConfig, access::OpenApiError> {
     })
 }
 
-struct ScarlettCredentials;
+struct ScarlettCredentials {
+    sessions: Arc<PostgresCliSessions>,
+    dev_token: Option<String>,
+}
 
 fn local_principal() -> AccessPrincipal {
     AccessPrincipal {
@@ -57,12 +60,68 @@ fn local_principal() -> AccessPrincipal {
     }
 }
 
+fn dev_principal() -> AccessPrincipal {
+    AccessPrincipal {
+        identity: AccessIdentity::new("fabro:dev", "dev"),
+        login: "dev".to_owned(),
+        auth_method: AuthMethod::DevToken,
+        name: "Development User".to_owned(),
+        email: "dev@localhost".to_owned(),
+        avatar_url: "/images/logo.svg".to_owned(),
+        user_url: String::new(),
+    }
+}
+
+fn bearer_token(request: &Request) -> Option<&str> {
+    let value = request.headers().get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
+        return None;
+    }
+    Some(token)
+}
+
+fn cli_user_agent(request: &Request) -> &str {
+    request
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("fabro-cli")
+}
+
 impl CredentialResolver for ScarlettCredentials {
     fn resolve<'a>(
         &'a self,
         request: &'a Request,
     ) -> AccessFuture<'a, Result<AccessPrincipal, AuthError>> {
         Box::pin(async move {
+            if let Some(token) = bearer_token(request) {
+                let Some(expected) = self.dev_token.as_deref() else {
+                    return Err(AuthError::Invalid);
+                };
+                if !access::valid_dev_token_format(token)
+                    || !access::dev_token_matches(token, expected)
+                {
+                    return Err(AuthError::Invalid);
+                }
+                let now = jiff::Timestamp::now();
+                let expires_at = now
+                    .checked_add(jiff::Span::new().seconds(
+                        i64::try_from(access::SESSION_LIFETIME.as_secs()).unwrap_or(i64::MAX),
+                    ))
+                    .map_err(|_| AuthError::Store)?;
+                return self
+                    .sessions
+                    .authenticate_cli(
+                        token,
+                        cli_user_agent(request),
+                        now,
+                        expires_at,
+                        &dev_principal(),
+                    )
+                    .await;
+            }
             if request.headers().contains_key(header::AUTHORIZATION) {
                 return Err(AuthError::Invalid);
             }
@@ -71,27 +130,6 @@ impl CredentialResolver for ScarlettCredentials {
             }
             Err(AuthError::Missing)
         })
-    }
-}
-
-struct MissingCliSessions;
-
-impl CliSessionStore for MissingCliSessions {
-    fn active_sessions<'a>(
-        &'a self,
-        _identity: &'a AccessIdentity,
-        _now: jiff::Timestamp,
-    ) -> AccessFuture<'a, Result<Vec<CliSession>, SessionStoreError>> {
-        Box::pin(async move { Err(SessionStoreError::NotImplemented { slice: "F2" }) })
-    }
-
-    fn revoke<'a>(
-        &'a self,
-        _identity: &'a AccessIdentity,
-        _id: uuid::Uuid,
-        _now: jiff::Timestamp,
-    ) -> AccessFuture<'a, Result<bool, SessionStoreError>> {
-        Box::pin(async move { Err(SessionStoreError::NotImplemented { slice: "F2" }) })
     }
 }
 
@@ -145,10 +183,14 @@ impl SpaRoot for ScarlettSpaRoot {
 
 pub fn router(storage: &ProjectReads) -> Result<Router, access::AccessInitError> {
     let config = config_from_environment()?;
+    let sessions = Arc::new(PostgresCliSessions::new(storage.pool.clone()));
     let state = AccessState::new(
-        config,
-        Arc::new(ScarlettCredentials),
-        Arc::new(MissingCliSessions),
+        config.clone(),
+        Arc::new(ScarlettCredentials {
+            sessions: Arc::clone(&sessions),
+            dev_token: config.dev_token.clone(),
+        }),
+        sessions,
         Arc::new(StorageDiagnostics {
             storage: storage.clone(),
         }),
