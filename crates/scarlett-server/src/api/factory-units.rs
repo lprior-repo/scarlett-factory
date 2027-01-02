@@ -391,12 +391,7 @@ pub(crate) async fn run_workflow_recovery(
 const LEASE_RECOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub(crate) async fn recover_start_leases(pool: &sqlx::PgPool) -> (u64, u64) {
-    let tasks = match scarlett_runtime::pg::mcp_server::recover_expired(
-        pool,
-        crate::server_process::owner_id(),
-    )
-    .await
-    {
+    let tasks = match scarlett_runtime::pg::mcp_server::recover_expired(pool).await {
         Ok(failed) => {
             if failed > 0 {
                 eprintln!(

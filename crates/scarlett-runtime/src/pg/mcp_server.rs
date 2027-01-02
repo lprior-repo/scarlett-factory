@@ -298,20 +298,16 @@ pub async fn record_started(
     Ok(())
 }
 
-pub async fn recover_expired(
-    pool: &PgPool,
-    owner_id: &str,
-) -> Result<u64, sqlx::Error> {
+pub async fn recover_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
     let mut transaction = pool.begin().await?;
     let tasks: Vec<(String, String)> = sqlx::query_as(
         "UPDATE public.scarlett_mcp_tasks task
-         SET start_error = $2, lease_until = NULL
+         SET start_error = $1, lease_until = NULL
          WHERE task.started_at IS NULL AND task.start_error IS NULL
            AND task.cancelled_at IS NULL AND task.lease_until IS NOT NULL
-           AND task.lease_until <= now() AND task.owner_id <> $1
+           AND task.lease_until <= now()
          RETURNING task.workflow_name, task.run_id",
     )
-    .bind(owner_id)
     .bind("The server that accepted this task stopped before the workflow run started; the task was not restarted")
     .fetch_all(&mut *transaction)
     .await?;

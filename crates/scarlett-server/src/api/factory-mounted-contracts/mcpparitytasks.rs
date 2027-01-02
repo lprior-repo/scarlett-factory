@@ -5,7 +5,7 @@ use axum::{
     response::IntoResponse as _,
 };
 use scarlett_runtime::pg::mcp_server::{
-    NewTask, ProjectRef, TaskFilter, insert_task, list_tasks, recover_expired,
+    NewTask, ProjectRef, TaskFilter, TaskStatus, insert_task, list_tasks, recover_expired,
 };
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -96,6 +96,17 @@ fn with_approval_workflow(router: Router, pool: sqlx::PgPool, calls: Calls) -> R
 }
 
 async fn seed(pool: &sqlx::PgPool, project: &str, key: &str, status: &str) -> TestResult {
+    seed_leased(pool, project, key, status, "fixture-server", -1_000).await
+}
+
+async fn seed_leased(
+    pool: &sqlx::PgPool,
+    project: &str,
+    key: &str,
+    status: &str,
+    owner_id: &str,
+    lease_ms: i64,
+) -> TestResult {
     sqlx::query(
         r#"INSERT INTO public.scarlett_workflow_runs
             (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
@@ -123,8 +134,8 @@ async fn seed(pool: &sqlx::PgPool, project: &str, key: &str, status: &str) -> Te
             principal_key: ANONYMOUS,
             client_label: Some("anonymous"),
             ttl_ms: 86_400_000,
-            owner_id: "fixture-server",
-            lease_ms: -1_000,
+            owner_id,
+            lease_ms,
         },
     )
     .await?;
@@ -438,6 +449,15 @@ async fn recovery_fails_only_expired_start_leases_and_never_restarts_them() -> T
     let base = with_approval_workflow(router_for(&fx).await?, fx.pool.clone(), Arc::clone(&calls));
     let router = in_project(&fx, hosted(base, HostOptions::default()), PROJECT).await?;
     seed(&fx.pool, PROJECT, "crashed", "pending").await?;
+    seed_leased(
+        &fx.pool,
+        PROJECT,
+        "own-orphan",
+        "pending",
+        crate::server_process::owner_id(),
+        -1_000,
+    )
+    .await?;
     insert_task(
         &fx.pool,
         ProjectRef {
@@ -453,7 +473,7 @@ async fn recovery_fails_only_expired_start_leases_and_never_restarts_them() -> T
             principal_key: ANONYMOUS,
             client_label: Some("anonymous"),
             ttl_ms: 86_400_000,
-            owner_id: "live-server",
+            owner_id: crate::server_process::owner_id(),
             lease_ms: 60_000,
         },
     )
@@ -474,8 +494,8 @@ async fn recovery_fails_only_expired_start_leases_and_never_restarts_them() -> T
         org_id: "local",
         project_id: PROJECT,
     };
-    let failed = recover_expired(&fx.pool, "second-server").await?;
-    assert_eq!(failed, 1);
+    let failed = recover_expired(&fx.pool).await?;
+    assert_eq!(failed, 2);
 
     let tasks = list_tasks(&fx.pool, project, "scarlett", &TaskFilter {
         limit: 50,
@@ -494,6 +514,11 @@ async fn recovery_fails_only_expired_start_leases_and_never_restarts_them() -> T
             .is_some_and(|message| message.contains("was not restarted")),
         "{crashed:?}"
     );
+    let own_orphan = tasks
+        .iter()
+        .find(|task| task.task_key == "own-orphan")
+        .ok_or("own-orphan task missing")?;
+    assert_eq!(own_orphan.status, TaskStatus::Failed);
     let live = tasks
         .iter()
         .find(|task| task.task_key == "live")
@@ -502,7 +527,8 @@ async fn recovery_fails_only_expired_start_leases_and_never_restarts_them() -> T
 
     let statuses: Vec<(String, String)> = sqlx::query_as(
         "SELECT run_id, status FROM public.scarlett_workflow_runs
-         WHERE workflow_name = 'approval' AND run_id IN ('run-crashed', 'run-live')
+         WHERE workflow_name = 'approval'
+           AND run_id IN ('run-crashed', 'run-live', 'run-own-orphan')
          ORDER BY run_id",
     )
     .fetch_all(&fx.pool)
@@ -511,7 +537,8 @@ async fn recovery_fails_only_expired_start_leases_and_never_restarts_them() -> T
         statuses,
         [
             ("run-crashed".to_owned(), "failed".to_owned()),
-            ("run-live".to_owned(), "pending".to_owned())
+            ("run-live".to_owned(), "pending".to_owned()),
+            ("run-own-orphan".to_owned(), "failed".to_owned())
         ]
     );
     let (_, listed) = send(&router, Method::GET, &format!("{TASKS}?key=crashed"), None).await?;
@@ -523,13 +550,13 @@ async fn recovery_fails_only_expired_start_leases_and_never_restarts_them() -> T
         "{listed}"
     );
 
-    assert_eq!(recover_expired(&fx.pool, "second-server").await?, 0);
+    assert_eq!(recover_expired(&fx.pool).await?, 0);
     assert!(taken(&calls).is_empty());
     let runs: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name = 'approval'",
     )
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(runs, 2);
+    assert_eq!(runs, 3);
     Ok(())
 }
