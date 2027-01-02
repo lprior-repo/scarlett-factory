@@ -1,0 +1,281 @@
+use scarlett_flow::check;
+use scarlett_flow::engine::{
+    Admission, Choice, Command, Event, Out, Outcome, Record, State, Status, apply, start,
+};
+use scarlett_flow::graph::{Edge, EdgeId, Fanout, Graph, Group, Join, Node, NodeId, Permission, Rule, Scope};
+use scarlett_flow::splice::Splice;
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn reader(name: &str) -> Node {
+    let mut node = Node::new(name);
+    node.config = Rc::new(json!({"v": "${{ input }}"}));
+    node
+}
+
+fn next(node: &mut Node, edge: u32) {
+    node.groups.push(Group::first(vec![EdgeId::new(edge)]));
+}
+
+fn link(id: u32, from: u32, to: u32) -> Edge {
+    Edge::new(EdgeId::new(id), NodeId::new(from), NodeId::new(to))
+}
+
+fn fanning(name: &str) -> Node {
+    let mut node = reader(name);
+    node.fanout = Some(Fanout {
+        items: "params.items".to_owned(),
+        max_parallel: 2,
+        ..Fanout::default()
+    });
+    node
+}
+
+fn script(name: &str, attempt: u32) -> (Status, Value, Option<Splice>) {
+    match name {
+        "a" if attempt == 1 => (Status::Success, json!("x"), None),
+        "c" => (Status::Success, json!({"k": [1, 2]}), None),
+        "r" if attempt == 1 => (Status::Failure, json!({"why": "first"}), None),
+        "r" => (Status::Success, json!("second"), None),
+        "plan" => {
+            let addition = Graph {
+                nodes: vec![reader("spliced")],
+                entries: vec![NodeId::new(0)],
+                ..Graph::default()
+            };
+            (
+                Status::Success,
+                Value::Null,
+                Some(Splice {
+                    mode: Permission::Append,
+                    pieces: vec![addition],
+                }),
+            )
+        }
+        _ => (Status::Success, Value::Null, None),
+    }
+}
+
+fn run(name: &str, graph: Graph, context: Value) -> Value {
+    let checked = check(graph).expect("graph");
+    let started: Event = serde_json::from_value(json!({"Started": {
+        "context": context, "entry": null, "execution": 0, "max_executions": 32
+    }}))
+    .expect("started");
+    let mut state = start(checked.clone());
+    let mut log: Vec<Record> = Vec::new();
+    let mut out = Out::default();
+    (state, out) = apply(state, started, out);
+    log.append(&mut out.records);
+    let mut queue: VecDeque<Command> = std::mem::take(&mut out.commands).into();
+    while let Some(command) = queue.pop_front() {
+        let events = match command {
+            Command::Admit { firing, attempt } => vec![Event::Admitted {
+                firing,
+                attempt,
+                decision: Admission::Admit,
+            }],
+            Command::Start {
+                firing,
+                node,
+                attempt,
+                ..
+            } => {
+                let node_name = state.live().graph().nodes[node.as_usize()].name.clone();
+                let (status, output, splice) = script(&node_name, attempt);
+                let mut outcome = Outcome::new(status, output);
+                outcome.splice = splice;
+                vec![
+                    Event::StepStarted { firing, attempt },
+                    Event::Finished {
+                        firing,
+                        attempt,
+                        outcome,
+                    },
+                ]
+            }
+            Command::Retry { firing, attempt, .. } => vec![Event::Elapsed { firing, attempt }],
+            Command::Resolve {
+                firing,
+                attempt,
+                groups,
+                ..
+            } => {
+                let choices = groups
+                    .iter()
+                    .map(|proposal| Choice {
+                        group: proposal.group,
+                        edge: match proposal.rule {
+                            Rule::WeightedRandom => None,
+                            _ => proposal.candidates.first().map(|candidate| candidate.edge),
+                        },
+                        draw: None,
+                        reason: None,
+                        blocked: false,
+                    })
+                    .collect();
+                vec![Event::Routed {
+                    firing,
+                    attempt,
+                    choices,
+                }]
+            }
+            _ => Vec::new(),
+        };
+        for event in events {
+            (state, out) = apply(state, event, out);
+            log.append(&mut out.records);
+            queue.extend(std::mem::take(&mut out.commands));
+        }
+    }
+    assert!(state.finished(), "{name} did not finish");
+    json!({
+        "name": name,
+        "graph": checked.graph(),
+        "log": log,
+        "summary": summary(&state),
+        "snapshot": hex(&state.snapshot().expect("snapshot")),
+    })
+}
+
+fn summary(state: &State) -> Value {
+    let graph = state.live().graph();
+    let results: Vec<Value> = (0..graph.nodes.len())
+        .map(|index| {
+            let id = NodeId::new(u32::try_from(index).expect("index"));
+            let result = state.result(id);
+            json!({
+                "node": graph.nodes[index].name,
+                "status": result.map(|item| format!("{:?}", item.status)),
+                "output": result.map(|item| item.output.as_ref().clone()),
+                "attempts": result.map(|item| item.attempts),
+            })
+        })
+        .collect();
+    json!({
+        "run": format!("{:?}", state.status()),
+        "finished": state.finished(),
+        "errors": state.errors().iter().map(|kind| format!("{kind:?}")).collect::<Vec<_>>(),
+        "records": state.record_count(),
+        "results": results,
+    })
+}
+
+fn serial() -> Graph {
+    let mut a = Node::new("a");
+    next(&mut a, 0);
+    let mut b = reader("b");
+    next(&mut b, 1);
+    let mut c = Node::new("c");
+    next(&mut c, 2);
+    Graph {
+        nodes: vec![a, b, c, reader("finish")],
+        edges: vec![link(0, 0, 1), link(1, 1, 2), link(2, 2, 3)],
+        entries: vec![NodeId::new(0)],
+        finish: Some(NodeId::new(3)),
+        ..Graph::default()
+    }
+}
+
+fn fan() -> Graph {
+    let mut a = Node::new("a");
+    next(&mut a, 0);
+    let mut f = fanning("f");
+    next(&mut f, 1);
+    let mut body = reader("body");
+    next(&mut body, 2);
+    Graph {
+        nodes: vec![a, f, body, Node::new("finish")],
+        edges: vec![link(0, 0, 1), link(1, 1, 2), link(2, 2, 3)],
+        entries: vec![NodeId::new(0)],
+        finish: Some(NodeId::new(3)),
+        ..Graph::default()
+    }
+}
+
+fn splice() -> Graph {
+    let mut plan = Node::new("plan");
+    plan.splice = Permission::Append;
+    next(&mut plan, 0);
+    Graph {
+        nodes: vec![plan, Node::new("finish")],
+        edges: vec![link(0, 0, 1)],
+        entries: vec![NodeId::new(0)],
+        finish: Some(NodeId::new(1)),
+        ..Graph::default()
+    }
+}
+
+fn looping() -> Graph {
+    let mut a = reader("a");
+    a.max_firings = 2;
+    a.join = Join::Any;
+    next(&mut a, 0);
+    let mut b = Node::new("b");
+    next(&mut b, 1);
+    let mut back = link(1, 1, 0);
+    back.back = true;
+    Graph {
+        nodes: vec![a, b],
+        edges: vec![link(0, 0, 1), back],
+        entries: vec![NodeId::new(0)],
+        ..Graph::default()
+    }
+}
+
+fn retrying() -> Graph {
+    let mut node = Node::new("r");
+    node.retry.attempts = 2;
+    node.retry.initial_ms = 10;
+    node.retry.factor = 2;
+    node.retry.max_ms = 20;
+    next(&mut node, 0);
+    Graph {
+        nodes: vec![node, reader("after")],
+        edges: vec![link(0, 0, 1)],
+        scopes: vec![Scope::default()],
+        entries: vec![NodeId::new(0)],
+        finish: Some(NodeId::new(1)),
+        ..Graph::default()
+    }
+}
+
+fn null_chain() -> Graph {
+    let mut a = Node::new("a2");
+    next(&mut a, 0);
+    let mut b = reader("b");
+    next(&mut b, 1);
+    Graph {
+        nodes: vec![a, b, reader("finish")],
+        edges: vec![link(0, 0, 1), link(1, 1, 2)],
+        entries: vec![NodeId::new(0)],
+        finish: Some(NodeId::new(2)),
+        ..Graph::default()
+    }
+}
+
+#[test]
+fn print_old_runs() {
+    let input = json!({"input": "RUNCTX", "params": {"items": [1, 2, 3]}});
+    let cases = [
+        run("serial", serial(), input.clone()),
+        run("fan", fan(), input.clone()),
+        run("splice", splice(), input.clone()),
+        run("loop", looping(), input.clone()),
+        run("retry", retrying(), input.clone()),
+        run("null_chain", null_chain(), input),
+    ];
+    for case in cases {
+        let path = format!(
+            "{}/{}.json",
+            std::env::var("FIXTURE_DIR").expect("FIXTURE_DIR"),
+            case["name"].as_str().expect("name")
+        );
+        std::fs::write(path, serde_json::to_string_pretty(&case).expect("json")).expect("write");
+    }
+}

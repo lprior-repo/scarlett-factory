@@ -1,9 +1,4 @@
 use serde::{Deserialize, Serialize};
-
-/// Recorded outcomes for a factory stage pass.
-///
-/// Shared by the operations UI and server-side metrics aggregation so both
-/// sides use the same wire shape and arithmetic.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutcomeCounts {
@@ -12,17 +7,13 @@ pub struct OutcomeCounts {
     pub reworked: u64,
     pub in_flight: u64,
 }
-
 impl OutcomeCounts {
-    /// Returns the total number of passes when it fits in a `u64`.
     pub fn total(self) -> Option<u64> {
         self.done
             .checked_add(self.canceled)?
             .checked_add(self.reworked)?
             .checked_add(self.in_flight)
     }
-
-    /// Adds each outcome without wrapping a reported metric.
     pub fn checked_add(self, other: Self) -> Option<Self> {
         let combined = Self {
             done: self.done.checked_add(other.done)?,
@@ -34,8 +25,6 @@ impl OutcomeCounts {
         Some(combined)
     }
 }
-
-/// Queue totals and worker capacity from a project's live run-queue snapshot.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueCounts {
@@ -45,14 +34,10 @@ pub struct QueueCounts {
     pub interactive: u64,
     pub slots: Option<QueueSlots>,
 }
-
 impl QueueCounts {
-    /// Whether queued work is waiting while all reported run slots are occupied.
     pub fn capacity_saturated(self) -> bool {
         self.queued > 0 && self.slots.is_some_and(|slots| slots.in_use >= slots.cap)
     }
-
-    /// Whether interactive work is waiting while all reported reply slots are occupied.
     pub fn interactive_capacity_saturated(self) -> bool {
         self.interactive > 0
             && self
@@ -60,8 +45,6 @@ impl QueueCounts {
                 .is_some_and(|slots| slots.interactive.in_use >= slots.interactive.cap)
     }
 }
-
-/// Configured and occupied worker capacity.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueSlots {
@@ -69,19 +52,15 @@ pub struct QueueSlots {
     pub cap: u64,
     pub interactive: LaneSlots,
 }
-
-/// Capacity for interactive runs.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaneSlots {
     pub in_use: u64,
     pub cap: u64,
 }
-
 #[cfg(test)]
 mod tests {
     use super::{LaneSlots, OutcomeCounts, QueueCounts, QueueSlots};
-
     #[test]
     fn outcome_totals_and_combination_are_checked() {
         let first = OutcomeCounts {
@@ -138,7 +117,6 @@ mod tests {
             None
         );
     }
-
     #[test]
     fn queue_saturation_requires_waiting_work_and_reported_full_capacity() {
         let queue = QueueCounts {

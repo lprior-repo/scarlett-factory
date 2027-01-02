@@ -302,7 +302,7 @@ fn region_fanout_map_on_exit_with_empty_input_expands_no_copies() -> Result<(), 
             _ => None,
         })
         .ok_or_else(|| format!("missing expansion: {:?}", expanded.records))?;
-    if !copies.is_empty() || !admitted_ids(&expanded).is_empty() {
+    if !copies.is_empty() || admitted_ids(&expanded) != vec![FiringId::new(1)] {
         return Err(format!("unexpected empty fanout expansion: {expanded:?}"));
     }
     Ok(())

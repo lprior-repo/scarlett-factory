@@ -1,0 +1,76 @@
+design:17.0 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:572 | Outcome is the spec met, machine-proven, within a performance budget, with least code; lines, commits and PRs are only outputs. | - | -
+design:17.1.0 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:587 | A machine checks clause by clause that agent input and output line up. | - | -
+design:17.1.1 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:589 | Lewis writes or approves the spec as short numbered clauses, each one testable behavior or limit. | - | -
+design:17.1.2 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:590 | Each clause becomes a contract before any code. | - | -
+design:17.1.2a | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:591 | Contract types make illegal states unrepresentable. | - | -
+design:17.1.2b | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:592 | At least one example test and one property test per clause, named `spec_NNN_*`. | - | -
+design:17.1.2c | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:593 | A clause with a limit gets a benchmark budget, allocation limit or proof harness. | - | -
+design:17.1.3a | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:594 | Generate a traceability matrix from test names: clause to tests to functions. | - | -
+design:17.1.3b | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:594 | A clause with no passing test is a broken link. | - | -
+design:17.1.3c | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:594 | A test linked to no clause is flagged as a missing clause or extra scope. | - | -
+design:17.1.4 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:595 | Contracts are locked; the cheap tier writes bodies only and never touches clause tests. | - | -
+design:17.1.5 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:596 | Design types so wrong code fails to compile. | - | -
+design:17.1.ex | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:598 | Example contract: newtype, typed error, example test and property test for SPEC-007. | - | -
+design:17.2.0 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:641 | Every Rust product's goals include key results from this set, with targets by domain. | - | -
+design:17.2.1 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:645 | Spec clauses with passing tests: 100%. | - | -
+design:17.2.10 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:654 | No panics in library code: `unwrap_used`, `expect_used`, `panic` lints at zero. | - | -
+design:17.2.11 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:655 | No unplanned public API break (`cargo semver-checks`). | - | -
+design:17.2.12 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:656 | Zero denied dependencies and known vulnerabilities (`cargo deny`, `cargo audit`). | - | -
+design:17.2.13 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:657 | Code per proven clause trends down. | - | -
+design:17.2.2 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:646 | Property tests pass at 100%, at least 1,000 cases per property in CI. | - | -
+design:17.2.3 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:647 | Mutation score on changed code at least 90% (`cargo mutants --in-diff`). | - | -
+design:17.2.4 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:648 | Fuzz 60 s per target per PR and 1 h nightly with no new crash. | - | -
+design:17.2.5 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:649 | Miri clean; every `unsafe` has a `// SAFETY:` note. | - | -
+design:17.2.6 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:650 | Every function marked critical has a Kani harness. | - | -
+design:17.2.7 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:651 | p50 and p99 within budget; regression no worse than 2% against a saved baseline. | - | -
+design:17.2.8 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:652 | Allocations on hot paths within the clause budget. | - | -
+design:17.2.9 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:653 | Clippy with zero warnings, pedantic on core. | - | -
+design:17.3.0 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:661 | Measure code economy only against verified outcomes and with counterweights. | - | -
+design:17.3.1 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:663 | Metric: proven clauses per 1,000 non-test lines, plus lines deleted with checks green. | - | -
+design:17.3.2 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:664 | Credit deletions: a bead that removes code with checks passing is a debt bead with a real outcome. | - | -
+design:17.3.3 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:665 | Counterweights that must not worsen: mutation score, readability verdict, performance budget. | - | -
+design:17.3.4 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:666 | Reviewer rejects extra generality: unused generics, one-implementation traits, unneeded configuration. | - | -
+design:17.3.5 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:667 | Prefer `std`; each new dependency needs a clause or measured win. | - | -
+design:17.4.1 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:673 | Gate 1: `cargo fmt --check`, all domains. | - | -
+design:17.4.10 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:682 | Gate 10: fuzz smoke, 60 s per touched target. | - | -
+design:17.4.11 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:683 | Gate 11: criterion against baseline where a clause has a performance budget. | - | -
+design:17.4.12 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:684 | Gate 12: semver-checks and cargo deny. | - | -
+design:17.4.13 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:685 | Gate 13: full `moon ci` at the merge commit. | - | -
+design:17.4.14 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:687 | Stop on a required failure and return only diagnostics permitted for that worker. | - | -
+design:17.4.15 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:687 | A fast local pass is never a release verdict. | - | -
+design:17.4.2 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:674 | Gate 2: `cargo check`, all domains. | - | -
+design:17.4.3 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:675 | Gate 3: Clippy with warnings denied, pedantic in core and platform. | - | -
+design:17.4.4 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:676 | Gate 4: clause tests first, then the rest, with nextest. | - | -
+design:17.4.5 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:677 | Gate 5: doc tests in core and platform. | - | -
+design:17.4.6 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:678 | Gate 6: property tests, all domains. | - | -
+design:17.4.7 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:679 | Gate 7: `cargo mutants --in-diff`. | - | -
+design:17.4.8 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:680 | Gate 8: Miri when `unsafe` changed. | - | -
+design:17.4.9 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:681 | Gate 9: Kani harnesses for critical functions. | - | -
+design:17.5.1 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:691 | Every Rust bead states clause, flow item, hypothesis, start tier and contract version. | - | -
+design:17.5.2 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:705 | Post-merge check grades every part of the bet; a missed budget is partial, not confirmed. | - | -
+design:17.6.1 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:711 | Feature: a new spec clause proven. | - | -
+design:17.6.2 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:712 | Defect: failing property, fuzz crash, performance regression. | - | -
+design:17.6.3 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:713 | Risk: `unsafe`, library panics, dependency vulnerabilities, unplanned API breaks. | - | -
+design:17.6.4 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:714 | Debt: clones, allocations, `unwrap`, duplication, dependencies, module splits. | - | -
+design:17.6.5 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:715 | Improvement: contract templates, faster gate, lints, stronger generators. | - | -
+design:17.6.6 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:717 | Point cheap agents at debt behind locked tests; keep smart tier on types, contracts and hard design. | - | -
+design:17.7.0 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:721 | Reviewer answers each rubric question yes or no with a one-line reason. | - | -
+design:17.7.1 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:723 | Diff implements exactly the named clause, no less and no more. | - | -
+design:17.7.2 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:724 | Tests weakened, skipped or special-cased: automatic reject. | - | -
+design:17.7.3 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:725 | Smallest correct change, nothing speculative. | - | -
+design:17.7.4 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:726 | Typed errors and no panics on the error path. | - | -
+design:17.7.5 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:727 | No needless clone, Rc, Box or hot-path allocation. | - | -
+design:17.7.6 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:728 | Every `unsafe` block has a `// SAFETY:` note and Miri coverage. | - | -
+design:17.7.7 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:729 | Public items have docs and a doc test where useful. | - | -
+design:17.7.8 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:730 | A strong Rust engineer would approve it unchanged. | - | -
+design:17.8.1 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:736 | Contract station uses `rust-contract`. | - | -
+design:17.8.2 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:737 | Gate design uses `test-reviewer`. | - | -
+design:17.8.3 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:738 | Review uses `test-reviewer` plus `architectural-drift`. | - | -
+design:17.8.4 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:739 | Improvement uses `skill-writer` with GEPA material for the skills that fail most. | - | -
+design:17.9 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:741 | Summary: clauses to types and locked tests to smallest bodies to machine proof to measured outcome. | - | -
+design:17.L1 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:578 | Strategy input: spec as numbered clauses. | - | -
+design:17.L2 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:579 | Budget input: GPU-hours and model calls per product plus a performance budget. | - | -
+design:17.L3 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:580 | Activities: contracts, types, tests, implementations, reviews. | - | -
+design:17.L4 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:581 | Artifacts: Rust diffs, tests, benchmarks, proofs. | - | -
+design:17.L5 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:582 | Outcome: clauses proven, performance in budget, verification strength, code economy. | - | -
+design:17.L6 | pending | section-17 | docs/superpowers/specs/2026-12-24-scarlett-factory-design.md:583 | Feedback: after each merge rerun spec suite, mutation tests and benchmarks; record the change per bead. | - | -

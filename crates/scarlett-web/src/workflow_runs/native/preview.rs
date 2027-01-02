@@ -96,7 +96,10 @@ async fn load_preview(
 /// line breaks. The result is rendered as a text node only, never as
 /// `srcdoc` or inner HTML.
 fn sanitize_api_message(message: Option<&str>) -> Option<String> {
-    let text: String = message?.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let text: String = message?
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;
