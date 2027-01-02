@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use axum::{Extension, extract::Request, http::StatusCode, response::Response};
 use scarlett_runtime::pg::{
     memory_api::{self, MemoryScope},
-    scarlett_memory::{MemoryError, NewMessage, NewThread, Order},
+    scarlett_memory::{MemoryError, NewMessage, Order},
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
