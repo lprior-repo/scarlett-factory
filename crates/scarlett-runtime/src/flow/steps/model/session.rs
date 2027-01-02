@@ -815,16 +815,6 @@ pub async fn finish_turn(
     Ok(result.rows_affected() == 1)
 }
 
-/// Cost reported by a provider response, if any. The router reports it under
-/// `usage`; missing or malformed cost is legitimate absence, not an error.
-pub fn cost_micro(body: &serde_json::Value) -> Option<i64> {
-    let value = body
-        .pointer("/usage/buyer_cost_micro")
-        .or_else(|| body.get("buyer_cost_micro"))?
-        .as_i64()?;
-    (value >= 0).then_some(value)
-}
-
 /// Capabilities requested by a model job config.
 pub fn requested_capabilities(config: &serde_json::Value) -> Result<Vec<Capability>, &'static str> {
     let mut capabilities = Vec::with_capacity(3);
@@ -1046,18 +1036,5 @@ mod tests {
             output: String::new(),
         });
         assert!(replay_messages(None, &broken, "next").is_err());
-    }
-
-    #[test]
-    fn cost_is_optional_and_never_negative() {
-        assert_eq!(
-            cost_micro(&json!({"usage": {"buyer_cost_micro": 7}})),
-            Some(7)
-        );
-        assert_eq!(cost_micro(&json!({"buyer_cost_micro": 3})), Some(3));
-        assert_eq!(cost_micro(&json!({"usage": {"buyer_cost_micro": -1}})), None);
-        assert_eq!(cost_micro(&json!({"usage": {"buyer_cost_micro": 1.5}})), None);
-        assert_eq!(cost_micro(&json!({"choices": []})), None);
-        assert_eq!(TurnEnd::Interrupted.as_str(), "interrupted");
     }
 }

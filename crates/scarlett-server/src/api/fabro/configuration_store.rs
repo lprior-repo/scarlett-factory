@@ -220,6 +220,60 @@ fn cas_error(
     }
 }
 
+pub(crate) async fn seed_default_environment(
+    connection: &mut PgConnection,
+    scope: &Scope,
+    provider: &str,
+) -> Result<(), ConfigurationError> {
+    let kind = ConfigurationKind::Environment;
+    let image = match provider {
+        "docker" => ImageSettings {
+            docker: Some("buildpack-deps:noble".to_owned()),
+            dockerfile: None,
+        },
+        "daytona" => ImageSettings {
+            docker: None,
+            dockerfile: Some(DockerfileSource::Inline {
+                value: "FROM buildpack-deps:noble\n".to_owned(),
+            }),
+        },
+        _ => {
+            return Err(ConfigurationError::Validation(format!(
+                "no built-in default environment exists for sandbox provider `{provider}`"
+            )));
+        }
+    };
+    let settings = EnvironmentSettings {
+        provider: provider.to_owned(),
+        cwd: None,
+        image,
+        resources: ResourceSettings {
+            cpu: Some(2),
+            memory: Some(Size::from_str("4GB").map_err(|_| ConfigurationError::store(kind))?),
+            disk: None,
+        },
+        network: NetworkSettings::default(),
+        lifecycle: LifecycleSettings::default(),
+        labels: HashMap::new(),
+        env: HashMap::new(),
+    };
+    let id = ConfigurationId::new(kind, "default")?;
+    let revision = environment_revision(&settings)?;
+    bind_environment_write(
+        sqlx::query(
+            "INSERT INTO scarlett_api_environments (org_id, project_id, id, revision, provider, cwd, image_docker, image_dockerfile_inline, resources_cpu, resources_memory, resources_disk, network_mode, network_allow_json, lifecycle_preserve, lifecycle_stop_on_terminal, lifecycle_auto_stop, labels_json, env_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) ON CONFLICT (org_id, project_id, id) DO NOTHING",
+        ),
+        scope,
+        &id,
+        &revision,
+        &settings,
+    )?
+    .execute(connection)
+    .await
+    .map_err(|_| ConfigurationError::store(kind))?;
+    Ok(())
+}
+
 fn local_environment() -> Result<Environment, ConfigurationError> {
     let settings = EnvironmentSettings {
         provider: "local".to_owned(),

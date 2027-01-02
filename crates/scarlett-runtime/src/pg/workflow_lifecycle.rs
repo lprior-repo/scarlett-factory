@@ -133,7 +133,6 @@ pub async fn cancel_v2_workflow_run_in_tx(
     if TERMINAL_STATUSES.contains(&status.as_str()) {
         return Ok(CancelV2WorkflowRunOutcome::Preserved);
     }
-    ensure_no_active_owner(tx, workflow_name, run_id).await?;
     if status == "running" && scarlett_engine.as_deref() == Some("scarlett-v1") {
         let digest = scarlett_digest.ok_or_else(|| {
             sqlx::Error::Protocol("scarlett-v1 workflow run is missing scarlettDigest".into())

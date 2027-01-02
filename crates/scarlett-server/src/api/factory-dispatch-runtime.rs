@@ -869,7 +869,12 @@ fn settlement_failure(
 ) -> Result<PendingStartDisposition, StartError> {
     match error {
         kickoff_settlement::Error::OwnershipLost => Err(StartError::Stopped),
+        kickoff_settlement::Error::PublicationConflict => Err(StartError::failed(
+            FailureCode::PublicationConflict,
+            error.to_string(),
+        )),
         kickoff_settlement::Error::Database(_)
+        | kickoff_settlement::Error::PublicationUnreachable
         | kickoff_settlement::Error::ReceiptCommit(_)
         | kickoff_settlement::Error::Runs(_)
         | kickoff_settlement::Error::Audit(scarlett_runtime::events::EventError::Store(_)) => {

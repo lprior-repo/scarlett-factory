@@ -595,7 +595,7 @@ mod registry_tests {
             .clone()
             .oneshot(local_request(Method::GET, "/install/session"))
             .await?;
-        assert_eq!(local.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(local.status(), StatusCode::IM_A_TEAPOT);
         let implemented = app
             .clone()
             .oneshot(local_request(Method::POST, "/auth/login/dev-token"))

@@ -3,16 +3,19 @@ use crate::units::ProjectReads;
 use axum::http::{Extensions, HeaderMap};
 use chrono::Utc;
 use scarlett_core::workflows::engine;
-use serde_json::{Map, Value};
+use scarlett_runtime::pg::workflow_run_checkpoints::lock_workflow_run_checkpoint;
+use serde_json::{Map, Value, json};
 use sqlx::Row;
 use tokio::{
     task::JoinSet,
-    time::{Duration, sleep, timeout},
+    time::{Duration, sleep},
 };
 
 const MAX_WORKERS: usize = 8;
 const SCAN_INTERVAL: Duration = Duration::from_secs(5);
-const EXECUTION_LIMIT: Duration = Duration::from_secs(15);
+const MAX_RECOVERY_FAILURES: i64 = 3;
+const RECOVERY_AT: &str = "scarlettRecoveryAt";
+const RECOVERY_FAILURES: &str = "scarlettRecoveryFailures";
 
 pub(crate) async fn supervise(storage: ProjectReads, mut stop: tokio::sync::watch::Receiver<bool>) {
     let mut workers = JoinSet::new();
@@ -82,18 +85,10 @@ async fn fill_workers(
             let worker_workflow_id = workflow_id.clone();
             let worker_run_id = run_id.clone();
             workers.spawn(async move {
-                match timeout(
-                    EXECUTION_LIMIT,
-                    recover_one(&child_storage, &worker_workflow_id, &worker_run_id),
-                )
-                .await
-                {
-                    Ok(Ok(())) => Ok(()),
-                    Ok(Err(error)) => Err(format!(
+                match recover_one(&child_storage, &worker_workflow_id, &worker_run_id).await {
+                    Ok(()) => Ok(()),
+                    Err(error) => Err(format!(
                         "workflow {worker_workflow_id}/{worker_run_id}: {error}"
-                    )),
-                    Err(_) => Err(format!(
-                        "workflow {worker_workflow_id}/{worker_run_id}: execution timed out"
                     )),
                 }
             });
@@ -126,6 +121,9 @@ async fn scan(
             AND r.project_id IS NOT NULL AND r.project_id <> ''
             AND e.digest = r.header->>'scarlettDigest'
             AND (o.\"runId\" IS NULL OR o.\"leaseExpiresAt\" IS NULL OR o.\"leaseExpiresAt\" <= $1)
+           AND (r.header->>'scarlettRecoveryAt' IS NULL
+             OR r.header->>'scarlettRecoveryAt' !~ '^[0-9]+$'
+             OR (r.header->>'scarlettRecoveryAt')::bigint <= $1)
            AND ($2::text IS NULL OR (r.workflow_name, r.run_id) > ($2, $3))
          ORDER BY r.workflow_name, r.run_id
          LIMIT $4",
@@ -146,6 +144,22 @@ pub(in crate::units) async fn recover_one(
     workflow_id: &str,
     run_id: &str,
 ) -> Result<(), String> {
+    match attempt(storage, workflow_id, run_id).await {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            if let Err(write) = record_failure(storage, workflow_id, run_id, &error).await {
+                tracing::warn!(%write, "workflow recovery failure was not recorded");
+            }
+            Err(error)
+        }
+    }
+}
+
+pub(super) async fn attempt(
+    storage: &ProjectReads,
+    workflow_id: &str,
+    run_id: &str,
+) -> Result<(), String> {
     let now = Utc::now().timestamp_millis();
     let row = sqlx::query(
         "SELECT r.header, r.project_id, e.record, e.digest
@@ -158,7 +172,10 @@ pub(in crate::units) async fn recover_one(
            AND r.header->>'scarlettDigest' IS NOT NULL
            AND r.project_id IS NOT NULL AND r.project_id <> ''
            AND e.digest = r.header->>'scarlettDigest'
-           AND (o.\"runId\" IS NULL OR o.\"leaseExpiresAt\" IS NULL OR o.\"leaseExpiresAt\" <= $3)",
+           AND (o.\"runId\" IS NULL OR o.\"leaseExpiresAt\" IS NULL OR o.\"leaseExpiresAt\" <= $3)
+           AND (r.header->>'scarlettRecoveryAt' IS NULL
+             OR r.header->>'scarlettRecoveryAt' !~ '^[0-9]+$'
+             OR (r.header->>'scarlettRecoveryAt')::bigint <= $3)",
     )
     .bind(workflow_id)
     .bind(run_id)
@@ -234,4 +251,82 @@ pub(in crate::units) async fn recover_one(
         .await
         .map(|_| ())
         .map_err(|_| "workflow recovery execution failed".to_owned())
+}
+
+pub(super) async fn record_failure(
+    storage: &ProjectReads,
+    workflow_id: &str,
+    run_id: &str,
+    message: &str,
+) -> Result<(), sqlx::Error> {
+    let mut tx = storage.pool.begin().await?;
+    lock_workflow_run_checkpoint(&mut tx, workflow_id, run_id, None)
+        .await
+        .map_err(|error| {
+            sqlx::Error::Protocol(format!("workflow recovery failure lock failed: {error}"))
+        })?;
+    let row = sqlx::query(
+        "SELECT header FROM public.scarlett_workflow_runs
+         WHERE workflow_name = $1 AND run_id = $2 AND status = 'running'
+           AND NOT EXISTS (
+               SELECT 1 FROM public.scarlett_workflow_run_owners o
+               WHERE o.\"runId\" = $2
+                 AND o.\"leaseExpiresAt\" IS NOT NULL
+                 AND o.\"leaseExpiresAt\" > (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint
+           )
+         FOR UPDATE",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else {
+        tx.rollback().await?;
+        return Ok(());
+    };
+    let mut header: Value = row.try_get("header")?;
+    let failures = header
+        .get(RECOVERY_FAILURES)
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .saturating_add(1);
+    let object = header
+        .as_object_mut()
+        .ok_or_else(|| sqlx::Error::Protocol("workflow header is not an object".to_owned()))?;
+    object.insert(RECOVERY_FAILURES.to_owned(), json!(failures));
+    object.remove(RECOVERY_AT);
+    let status = if failures >= MAX_RECOVERY_FAILURES {
+        object.insert("status".to_owned(), json!("failed"));
+        object.insert(
+            "error".to_owned(),
+            json!({"message":format!("Workflow recovery failed after {failures} attempts: {message}")}),
+        );
+        "failed"
+    } else {
+        "running"
+    };
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_runs
+         SET status = $3, header = $4, \"updatedAt\" = CURRENT_TIMESTAMP
+         WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .bind(status)
+    .bind(sqlx::types::Json(&header))
+    .execute(&mut *tx)
+    .await?;
+    if status == "failed" {
+        sqlx::query(
+            "UPDATE public.scarlett_workflow_snapshot
+             SET snapshot = jsonb_set(snapshot, '{status}', '\"failed\"'::jsonb, true),
+                 \"updatedAt\" = CURRENT_TIMESTAMP
+             WHERE workflow_name = $1 AND run_id = $2",
+        )
+        .bind(workflow_id)
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
 }

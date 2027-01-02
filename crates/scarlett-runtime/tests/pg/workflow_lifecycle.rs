@@ -308,6 +308,14 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
         CancelV2WorkflowRunOutcome::Canceled
     );
 
+    let scarlett_claim =
+        claim_run_ownership(&pool, &scarlett_run, "sleeping-driver", 60_000, false, None).await?;
+    assert!(scarlett_claim.acquired);
+    let scarlett_generation = scarlett_claim
+        .record
+        .as_ref()
+        .ok_or("scarlett owner missing")?
+        .generation;
     let scarlett_key = journal::RunKey {
         workflow: &workflow,
         run: &scarlett_run,
@@ -345,9 +353,20 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
         replay::inspect(&journal::read(&pool, scarlett_key).await?).unwrap()["status"],
         "canceled"
     );
+    let scarlett_invalidated = sqlx::query_as::<_, (i64, Option<i64>)>(
+        "SELECT generation, \"leaseExpiresAt\" FROM public.scarlett_workflow_run_owners WHERE \"runId\"=$1",
+    )
+    .bind(&scarlett_run)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(scarlett_invalidated, (scarlett_generation + 1, None));
     let claim = claim_run_ownership(&pool, &owned_run, "driver", 60_000, false, None).await?;
     assert!(claim.acquired);
-    assert!(claim.record.is_some());
+    let owned_generation = claim
+        .record
+        .as_ref()
+        .ok_or("owner missing")?
+        .generation;
     let fenced = format!("{owned_run}-fenced");
     seed_run(&pool, &workflow, &fenced, "running", None, false).await?;
     let fence_claim = claim_run_ownership(&pool, &fenced, "old-driver", 0, false, None).await?;
@@ -402,16 +421,23 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
         .await?,
         CancelV2WorkflowRunOutcome::Preserved
     );
-    assert!(matches!(
+    assert_eq!(
         cancel_v2_workflow_run(
             &pool,
             &workflow,
             &owned_run,
             WorkflowRunResourceScope::Unscoped
         )
-        .await,
-        Err(WorkflowLifecycleError::ActiveOwner { .. })
-    ));
+        .await?,
+        CancelV2WorkflowRunOutcome::Canceled
+    );
+    let invalidated = sqlx::query_as::<_, (i64, Option<i64>)>(
+        "SELECT generation, \"leaseExpiresAt\" FROM public.scarlett_workflow_run_owners WHERE \"runId\"=$1",
+    )
+    .bind(&owned_run)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(invalidated, (owned_generation + 1, None));
     let status: String = sqlx::query_scalar(
         "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id='active'",
     )

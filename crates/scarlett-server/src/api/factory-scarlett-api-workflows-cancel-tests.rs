@@ -7,7 +7,9 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::{
     workflow_history_import::{WorkflowHistoryImportPage, import_workflow_history_v1_page},
     workflow_owner_leases::{claim_run_ownership, get_run_ownership, release_run_ownership},
-    workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
+    workflow_run_checkpoints::{
+        RunWriteFence, WorkflowRunCheckpointRequest, write_workflow_run_checkpoint,
+    },
 };
 use serde_json::{Map, Value, json};
 use std::{error::Error, num::NonZeroU32};
@@ -492,30 +494,52 @@ async fn cancel_then_delete_removes_the_run_and_its_journal() -> Result<(), Box<
 }
 
 #[tokio::test]
-async fn cancel_owned_checkpoint_conflicts_without_changing_the_run() -> Result<(), Box<dyn Error>>
-{
+async fn cancel_owned_run_invalidates_the_owner_fence() -> Result<(), Box<dyn Error>> {
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;
     let run = "run-cancel-owned";
     let owner = "mounted-cancel-test";
     seed_run(&pool, WORKFLOW, run, "running").await?;
-    let original = stored_checkpoint(&pool, run).await?;
     let claim = claim_run_ownership(&pool, run, owner, 60_000, false, None).await?;
     assert!(claim.acquired);
     let lease = claim.record.ok_or("missing lease")?;
     assert!(lease.live);
     let path = format!("/api/workflows/{WORKFLOW}/runs/{run}/cancel");
     let (status, body) = request(&router, Method::POST, &path, None).await?;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(
-        body,
-        json!({"error":"Workflow run is currently owned by another executor"})
-    );
-    assert_eq!(stored_checkpoint(&pool, run).await?, original);
-    assert!(release_run_ownership(&pool, run, lease.generation, owner).await?);
-    let (status, body) = request(&router, Method::POST, &path, None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"message":"Workflow run cancelled"}));
+    assert_eq!(
+        stored_status(&pool, WORKFLOW, run).await?.as_deref(),
+        Some("canceled")
+    );
+    let invalidated = get_run_ownership(&pool, run)
+        .await?
+        .ok_or("missing invalidated lease")?;
+    assert_eq!(invalidated.generation, lease.generation + 1);
+    assert_eq!(invalidated.lease_expires_at, None);
+    assert!(!invalidated.live);
+    let stale_write = write_workflow_run_checkpoint(
+        &pool,
+        WorkflowRunCheckpointRequest {
+            workflow_name: WORKFLOW,
+            run_id: run,
+            resource_id: None,
+            thread_id: None,
+            header: &json!({"runId":run,"status":"running","timestamp":1}),
+            steps: &Map::from_iter([("late".into(), json!({"owner":owner}))]),
+            state: None,
+            state_base: None,
+            state_patch: None,
+            expected_status: None,
+            fence: Some(RunWriteFence {
+                run_id: run,
+                generation: lease.generation,
+                owner_id: owner,
+            }),
+        },
+    )
+    .await;
+    assert!(stale_write.is_err());
     assert_eq!(
         stored_status(&pool, WORKFLOW, run).await?.as_deref(),
         Some("canceled")

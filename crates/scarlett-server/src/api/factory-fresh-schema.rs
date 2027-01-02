@@ -31,7 +31,7 @@ const MESSAGE_METADATA_DECODER: &str = r#"
 /// which filters on `kickoff_key` alone and so cannot use the tenant-unique
 /// `(org_id, factory_project_id, kickoff_key)` index. The same key stays legal in different
 /// scopes at the storage layer; run start rejects that reuse itself.
-const ADDITIVE_INDEXES: [(&str, &str); 2] = [
+const ADDITIVE_INDEXES: [(&str, &str); 3] = [
     (
         "idx_scarlett_schedule_triggers_native_agent_outstanding",
         "public.scarlett_schedule_triggers (actual_fire_at, id) \
@@ -40,6 +40,11 @@ const ADDITIVE_INDEXES: [(&str, &str); 2] = [
     (
         "factory_pending_starts_kickoff_key_idx",
         "public.factory_pending_starts (kickoff_key)",
+    ),
+    (
+        "factory_work_item_funding_tickets_cost_read_idx",
+        "public.factory_work_item_funding_tickets \
+         (org_id, factory_project_id, created_at, ticket_id)",
     ),
 ];
 
@@ -222,6 +227,11 @@ async fn initialize(
     scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::api_vault::VaultStore::ensure_schema_in(&mut transaction).await?;
     sqlx::raw_sql(include_str!(
+        "../../../../migrations/0451-cost-controls.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
         "../../../../migrations/gitlab-notification-deliveries.sql"
     ))
     .execute(&mut *transaction)
@@ -237,7 +247,17 @@ async fn initialize(
     .execute(&mut *transaction)
     .await?;
     sqlx::raw_sql(include_str!(
+        "../../../../migrations/factory-publication-receipts.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
         "../../../../migrations/factory-manual-run-consent.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0110-install-session.sql"
     ))
     .execute(&mut *transaction)
     .await?;

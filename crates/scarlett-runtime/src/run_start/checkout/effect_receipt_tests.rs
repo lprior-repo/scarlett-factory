@@ -50,6 +50,7 @@ struct Remote {
     root: PathBuf,
     kill: Kill,
     held: AtomicBool,
+    dropped: AtomicBool,
     release: AtomicBool,
     offline: AtomicBool,
     stop: AtomicBool,
@@ -64,6 +65,7 @@ impl Remote {
             root: root.to_owned(),
             kill,
             held: AtomicBool::new(false),
+            dropped: AtomicBool::new(false),
             release: AtomicBool::new(false),
             offline: AtomicBool::new(false),
             stop: AtomicBool::new(false),
@@ -124,7 +126,10 @@ impl Remote {
             return Ok(());
         }
         let push = method == "POST" && path.ends_with("/git-receive-pack");
-        if push && self.kill == Kill::BeforeCommit {
+        if push
+            && self.kill == Kill::BeforeCommit
+            && !self.dropped.swap(true, Ordering::SeqCst)
+        {
             self.hold();
             return Ok(());
         }
@@ -584,16 +589,16 @@ async fn published_once(kill: Kill) -> TestResult {
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
-async fn killed_before_the_external_commit_stays_uncertain_without_a_publish() -> TestResult {
+async fn killed_before_the_external_commit_finishes_the_sealed_push() -> TestResult {
     for route in [Route::Restart, Route::Sweep] {
         let (fixture, verdict) = killed(Kill::BeforeCommit, route).await?;
         let report = fixture.report().await?;
-        assert_eq!(report["status"], "failed", "{report}");
-        assert_eq!(report["outcomes"][0]["class"], "uncertain");
-        assert_eq!(fixture.published()?, None);
-        assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 0);
+        assert_eq!(report["status"], "success", "{report}");
+        let commit = fixture.published()?.ok_or("nothing was published")?;
+        assert_eq!(report["outcomes"][0]["output"]["commit"], json!(commit));
+        assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 1);
         if route == Route::Restart {
-            assert!(verdict.starts_with("Interrupted"), "{verdict}");
+            assert!(verdict.starts_with("Recovered"), "{verdict}");
         }
     }
     Ok(())
@@ -626,14 +631,20 @@ impl Fixture {
         Ok(claim.key)
     }
 
-    fn effect(&self, revision: &str) -> Effect {
-        Effect {
-            org_id: "org".into(),
-            project_id: "project".into(),
-            repository_id: Some("repo".into()),
-            remote: self.remote.url(),
-            target: TARGET.into(),
-            revision: revision.into(),
+    fn effect(&self, revision: &str) -> SealedPublication {
+        SealedPublication {
+            effect: Effect {
+                org_id: "org".into(),
+                project_id: "project".into(),
+                repository_id: Some("repo".into()),
+                remote: self.remote.url(),
+                target: TARGET.into(),
+                revision: revision.into(),
+            },
+            tree: "b".repeat(40),
+            parent: "c".repeat(40),
+            protected_effect_id: None,
+            objects: vec![0; 8],
         }
     }
 
@@ -770,8 +781,88 @@ async fn a_moved_branch_does_not_prove_the_publish() -> TestResult {
     git.local(&["update-ref", TARGET, "refs/heads/main"])?;
     fixture.child("serve").await?;
     let report = fixture.report().await?;
-    assert_eq!(report["outcomes"][0]["class"], "uncertain", "{report}");
+    assert_eq!(report["outcomes"][0]["class"], "target_occupied", "{report}");
     assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+fn advance_remote(fixture: &Fixture, descendant: bool) -> TestResult {
+    let published = fixture.published()?.ok_or("nothing was published")?;
+    let bare = fixture.root.path().join("remote.git");
+    let work = fixture.root.path().join("moved");
+    let git = Git::new(fixture.root.path(), &work)?;
+    git.local(&["clone", "-q", bare.to_str().ok_or("remote path")?, work.to_str().ok_or("work")])?;
+    let git = Git::new(fixture.root.path(), &work)?;
+    git.local(&["config", "user.name", "Fixture"])?;
+    git.local(&["config", "user.email", "fixture@example.invalid"])?;
+    git.local(&["checkout", "-q", &published])?;
+    if !descendant {
+        git.local(&["reset", "--hard", "-q", "HEAD^"])?;
+    }
+    fs::write(work.join("moved.txt"), if descendant { b"descendant\n" } else { b"divergent\n" })?;
+    git.local(&["add", "--all"])?;
+    git.local(&["commit", "-qm", "moved"])?;
+    git.local(&["push", "-q", "--force", "origin", &format!("HEAD:{TARGET}")])?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn a_remote_descendant_proves_the_sealed_publish_without_another_push() -> TestResult {
+    let fixture = Fixture::new(Kill::AfterCommit).await?;
+    fixture.publish_and_kill().await?;
+    let published = fixture.published()?.ok_or("nothing was published")?;
+    advance_remote(&fixture, true)?;
+    fixture.child("serve").await?;
+    let report = fixture.report().await?;
+    assert_eq!(report["status"], "success", "{report}");
+    assert_eq!(report["outcomes"][0]["output"]["commit"], json!(published));
+    assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn a_divergent_remote_finishes_as_an_occupied_target_without_another_push() -> TestResult {
+    let fixture = Fixture::new(Kill::AfterCommit).await?;
+    fixture.publish_and_kill().await?;
+    let published = fixture.published()?.ok_or("nothing was published")?;
+    advance_remote(&fixture, false)?;
+    fixture.child("serve").await?;
+    let report = fixture.report().await?;
+    assert_eq!(report["status"], "failed", "{report}");
+    assert_eq!(report["outcomes"][0]["class"], "target_occupied");
+    assert_eq!(fixture.remote.pushes.load(Ordering::SeqCst), 1);
+    assert_ne!(fixture.published()?, Some(published));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn a_legacy_receipt_can_be_sealed_with_its_missing_provenance() -> TestResult {
+    let fixture = Fixture::new(Kill::AfterInbox).await?;
+    let key = fixture.claim("worker").await?;
+    let worker = claimed(key, 1, "worker");
+    let effect = fixture.effect(&"a".repeat(40));
+    assert!(effect_receipt::seal(&fixture.pool, worker, &effect).await?);
+    sqlx::query("UPDATE flow.effect_receipt SET parent=NULL, objects=NULL WHERE run_id=$1")
+        .bind(fixture.run)
+        .execute(&fixture.pool)
+        .await?;
+    assert!(effect_receipt::seal(&fixture.pool, worker, &effect).await?);
+    assert!(!effect_receipt::seal(&fixture.pool, worker, &effect).await?);
+    let stored: (String, Vec<u8>) = sqlx::query_as(
+        "SELECT parent, objects FROM flow.effect_receipt WHERE run_id=$1",
+    )
+    .bind(fixture.run)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(stored.0, effect.parent);
+    assert_eq!(stored.1, effect.objects);
+    let mut moved = effect.clone();
+    moved.parent = "d".repeat(40);
+    assert!(!effect_receipt::seal(&fixture.pool, worker, &moved).await?);
+    assert!(!effect_receipt::seal(&fixture.pool, worker, &effect).await?);
     Ok(())
 }
 
