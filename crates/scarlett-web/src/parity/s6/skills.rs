@@ -40,7 +40,7 @@ pub struct RegistrySkills {
 pub struct SkillSource {
     pub owner: String,
     pub repo: String,
-    pub path: String,
+    pub skill_name: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -78,30 +78,42 @@ pub fn parse_skill_source(top_source: &str, skill_name: Option<&str>) -> Option<
         .or_else(|| top_source.trim().strip_prefix("http://"))
         .unwrap_or(top_source.trim());
     let clean = clean.strip_prefix("github.com/").unwrap_or(clean);
-    let parts = clean
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>();
-    let (Some(owner), Some(repo)) = (parts.first(), parts.get(1)) else {
+    let clean = clean.strip_suffix('/').unwrap_or(clean);
+    let parts = clean.split('/').collect::<Vec<_>>();
+    if !(2..=3).contains(&parts.len()) || parts.iter().any(|part| !valid_source_part(part)) {
         return None;
-    };
-    let path = if parts.len() > 2 {
-        parts[2..].join("/")
-    } else {
-        skill_name?.trim().trim_matches('/').to_owned()
-    };
-    if path.is_empty() {
+    }
+    let name = parts.get(2).copied().or(skill_name)?.trim();
+    if name.is_empty() || !valid_source_part(name) {
         return None;
     }
     Some(SkillSource {
-        owner: (*owner).to_owned(),
-        repo: (*repo).to_owned(),
-        path,
+        owner: parts[0].to_owned(),
+        repo: parts[1].to_owned(),
+        skill_name: name.to_owned(),
     })
+}
+
+fn valid_source_part(part: &str) -> bool {
+    !part.is_empty()
+        && part != ".."
+        && part.trim() == part
+        && !part
+            .chars()
+            .any(|character| character == '\\' || character.is_control())
 }
 
 pub fn skill_repository(skill: &RegistrySkill) -> Option<SkillSource> {
     parse_skill_source(&skill.top_source, Some(&skill.name))
+}
+
+pub fn registry_source_error(top_source: &str, skill_name: Option<&str>) -> Option<&'static str> {
+    if parse_skill_source(top_source, skill_name).is_some() {
+        return None;
+    }
+    Some(
+        "Invalid skills.sh source. Use owner/repo or owner/repo/skill with no empty parts, '..', backslashes, or control characters.",
+    )
 }
 
 pub fn skill_key(skill: &RegistrySkill) -> String {
@@ -195,26 +207,47 @@ mod tests {
             Some(SkillSource {
                 owner: "vercel-labs".into(),
                 repo: "agent-skills".into(),
-                path: "web-design".into(),
+                skill_name: "web-design".into(),
             })
         );
     }
 
     #[test]
-    fn source_with_url_prefix_and_path_keeps_the_path() {
+    fn source_with_url_prefix_uses_the_registry_slug() {
         let source = parse_skill_source(
             "https://github.com/anthropics/skills/frontend-design/",
             Some("ignored"),
         );
         assert_eq!(
-            source.map(|source| source.path),
+            source.map(|source| source.skill_name),
             Some("frontend-design".into())
         );
         assert_eq!(
-            parse_skill_source("github.com/anthropics/skills", None).map(|source| source.path),
+            parse_skill_source("github.com/anthropics/skills", None),
             None
         );
         assert_eq!(parse_skill_source("anthropics", Some("x")), None);
+    }
+
+    #[test]
+    fn registry_sources_allow_dots_but_reject_malformed_identifiers() {
+        assert_eq!(
+            parse_skill_source("acme/skills.v2/pdf.tools", Some("ignored"))
+                .map(|source| source.skill_name),
+            Some("pdf.tools".into())
+        );
+        for source in [
+            "acme/skills/pdf/extra",
+            "acme//pdf",
+            "/acme/skills",
+            "acme/skills/..",
+            "acme/skills//",
+            "acme/skills/pdf\\other",
+            "acme/skills/pdf\n",
+        ] {
+            assert_eq!(parse_skill_source(source, Some("pdf")), None, "{source:?}");
+            assert!(registry_source_error(source, Some("pdf")).is_some());
+        }
     }
 
     #[test]
