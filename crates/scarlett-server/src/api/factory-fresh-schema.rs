@@ -207,6 +207,11 @@ async fn initialize(
     .execute(&mut *transaction)
     .await?;
     sqlx::raw_sql(include_str!(
+        "../../../../migrations/factory-publication-receipts.sql"
+    ))
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!(
         "../../../../migrations/factory-manual-run-consent.sql"
     ))
     .execute(&mut *transaction)

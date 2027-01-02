@@ -31,6 +31,7 @@ pub enum FailureCode {
     RepositoryCommitFailed,
     RepositoryCliMissing,
     RepositoryPrFailed,
+    PublicationConflict,
     RunConfigurationInvalid,
     RunCredentialsUnavailable,
     RunUserUnauthenticated,
@@ -73,6 +74,7 @@ impl FailureCode {
         Self::RepositoryCommitFailed,
         Self::RepositoryCliMissing,
         Self::RepositoryPrFailed,
+        Self::PublicationConflict,
         Self::RunConfigurationInvalid,
         Self::RunCredentialsUnavailable,
         Self::RunUserUnauthenticated,
@@ -108,6 +110,7 @@ impl FailureCode {
             Self::RepositoryCommitFailed => "repository_commit_failed",
             Self::RepositoryCliMissing => "repository_cli_missing",
             Self::RepositoryPrFailed => "repository_pr_failed",
+            Self::PublicationConflict => "publication_conflict",
             Self::RunConfigurationInvalid => "run_configuration_invalid",
             Self::RunCredentialsUnavailable => "run_credentials_unavailable",
             Self::RunUserUnauthenticated => "run_user_unauthenticated",
@@ -159,6 +162,11 @@ impl FailureCode {
             RepositoryCommitFailed => (true, None, "Repository commit failed"),
             RepositoryCliMissing => (false, None, "GitHub CLI is unavailable in the workspace"),
             RepositoryPrFailed => (true, None, "Pull request creation failed"),
+            PublicationConflict => (
+                false,
+                None,
+                "Publication target moved to a different commit; refusing to overwrite",
+            ),
             RunConfigurationInvalid => (false, None, "Run configuration rejected by provider"),
             RunCredentialsUnavailable => (true, None, "Model credentials unavailable for the run"),
             RunUserUnauthenticated => (false, None, "Run started without an authenticated user"),
@@ -322,7 +330,7 @@ mod tests {
         assert_eq!(org_key.auto_retry, Some(false));
         assert!(org_key.can_retry);
         assert!(!FailureCode::RunOverdue.metadata().can_retry);
-        assert_eq!(FailureCode::ALL.len(), 30);
+        assert_eq!(FailureCode::ALL.len(), 31);
         for code in FailureCode::ALL {
             assert_eq!(FailureCode::parse(code.as_str()), Some(code));
         }

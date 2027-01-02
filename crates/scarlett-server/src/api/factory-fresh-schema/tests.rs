@@ -141,6 +141,7 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_run_log_records".to_owned(),
         "scarlett_run_platform_records".to_owned(),
         "scarlett_run_record_blobs".to_owned(),
+        "factory_publication_receipts".to_owned(),
     ]);
     base.sort_unstable();
     base

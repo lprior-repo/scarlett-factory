@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use super::factory_attention_cursor::{DATE_LIMIT_MS, iso_millis};
+use scarlett_core::contracts::factory_dispatch_errors::FailureCode;
 
 pub type Text = Vec<u16>;
 
@@ -319,6 +320,10 @@ pub(super) fn failure_metadata(code: &str) -> Option<(&'static str, bool)> {
         "repository_commit_failed" => ("Repository commit failed", true),
         "repository_cli_missing" => ("GitHub CLI is unavailable in the workspace", false),
         "repository_pr_failed" => ("Pull request creation failed", true),
+        "publication_conflict" => {
+            let metadata = FailureCode::PublicationConflict.metadata();
+            (metadata.label, metadata.can_retry)
+        }
         "run_configuration_invalid" => ("Run configuration rejected by provider", false),
         "run_credentials_unavailable" => ("Model credentials unavailable for the run", true),
         "run_user_unauthenticated" => ("Run started without an authenticated user", false),

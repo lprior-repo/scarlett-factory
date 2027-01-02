@@ -299,6 +299,7 @@ pub enum PublishError {
     MovedParentAtDelivery { observed_parent: String },
     Interrupted,
     RemoteProbeFailed,
+    SealStorage,
 }
 
 impl From<String> for PublishError {
@@ -342,6 +343,7 @@ impl PublishError {
             Self::MovedParentAtDelivery { .. } => "The repository parent moved during publication; the current attempt must be retired and reverified against the new parent".to_owned(),
             Self::Interrupted => "Git push interrupted, verify the remote branch before retrying".to_owned(),
             Self::RemoteProbeFailed => "Git push failed and the target branch could not be inspected".to_owned(),
+            Self::SealStorage => "Publication storage failed while sealing; retry the publication".to_owned(),
         }
     }
 }
@@ -434,6 +436,171 @@ impl Drop for ProcessGroupGuard {
     }
 }
 
+const MAX_SEALED_OBJECTS: usize = 64 * 1024 * 1024;
+const PACK_LIMIT: Duration = Duration::from_secs(120);
+
+pub(super) async fn sealed_objects<F, Fut>(
+    command: Command,
+    commit: &str,
+    parent: &str,
+    active: &mut F,
+) -> Result<Vec<u8>, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !active().await {
+        return Err(PublishError::InactiveBinding);
+    }
+    super::validate_revision(commit).map_err(PublishError::InvalidRequest)?;
+    super::validate_revision(parent).map_err(PublishError::InvalidRequest)?;
+    let mut command = AsyncCommand::from(command);
+    command
+        .args(["pack-objects", "--stdout", "--revs"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let input = format!("{commit}\n^{parent}\n");
+    let objects = pack(command, input.as_bytes(), MAX_SEALED_OBJECTS, active).await?;
+    if objects.is_empty() {
+        return Err(PublishError::PushFailed);
+    }
+    Ok(objects)
+}
+
+pub(super) async fn import_objects<F, Fut>(
+    command: Command,
+    objects: &[u8],
+    active: &mut F,
+) -> Result<(), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !active().await {
+        return Err(PublishError::InactiveBinding);
+    }
+    if objects.is_empty() || objects.len() > MAX_SEALED_OBJECTS {
+        return Err(PublishError::OutputLimitExceeded);
+    }
+    let mut command = AsyncCommand::from(command);
+    command
+        .args(["index-pack", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    pack(command, objects, 0, active).await?;
+    Ok(())
+}
+
+async fn pack<F, Fut>(
+    mut command: AsyncCommand,
+    input: &[u8],
+    limit: usize,
+    active: &mut F,
+) -> Result<Vec<u8>, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    command.process_group(0);
+    let mut child = command
+        .spawn()
+        .map_err(|error| PublishError::GitStart(error.to_string()))?;
+    let mut group = ProcessGroupGuard::new(&child);
+    let deadline = tokio::time::sleep(PACK_LIMIT);
+    tokio::pin!(deadline);
+    macro_rules! stop {
+        ($error:expr) => {{
+            group.stop();
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err($error);
+        }};
+    }
+    {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| PublishError::GitStart("stdin".into()))?;
+        let mut write = Box::pin(stdin.write_all(input));
+        loop {
+            tokio::select! {
+                result = &mut write => {
+                    result.map_err(|_| PublishError::PushFailed)?;
+                    break;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                    if !active().await {
+                        stop!(PublishError::Interrupted);
+                    }
+                }
+                _ = &mut deadline => {
+                    stop!(PublishError::Interrupted);
+                }
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    if limit > 0 {
+        let stdout = child.stdout.take().ok_or(PublishError::PushFailed)?;
+        let mut limited = stdout.take((limit + 1) as u64);
+        let mut read = Box::pin(limited.read_to_end(&mut bytes));
+        loop {
+            tokio::select! {
+                result = &mut read => {
+                    result.map_err(|_| PublishError::PushFailed)?;
+                    break;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                    if !active().await {
+                        stop!(PublishError::Interrupted);
+                    }
+                }
+                _ = &mut deadline => {
+                    stop!(PublishError::Interrupted);
+                }
+            }
+        }
+        if bytes.len() > limit {
+            stop!(PublishError::OutputLimitExceeded);
+        }
+    }
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                group.disarm();
+                break;
+            }
+            Ok(Some(_)) => {
+                group.stop();
+                return Err(PublishError::PushFailed);
+            }
+            Ok(None) => {}
+            Err(_) => {
+                group.stop();
+                return Err(PublishError::PushFailed);
+            }
+        }
+        if !active().await {
+            stop!(PublishError::Interrupted);
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            _ = &mut deadline => {
+                stop!(PublishError::Interrupted);
+            }
+        }
+    }
+    if !active().await {
+        return Err(PublishError::Interrupted);
+    }
+    Ok(bytes)
+}
+
 pub(super) async fn run_bounded<F, Fut>(
     command: Command,
     args: &[&str],
@@ -448,10 +615,41 @@ where
     run_async_bounded(&mut command, active).await
 }
 
+pub(super) async fn run_bounded_status<F, Fut>(
+    command: Command,
+    args: &[&str],
+    active: &mut F,
+) -> Result<(std::process::ExitStatus, String), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let mut command = AsyncCommand::from(command);
+    command.args(args);
+    run_async_bounded_status(&mut command, active, true).await
+}
+
 async fn run_async_bounded<F, Fut>(
     command: &mut AsyncCommand,
     active: &mut F,
 ) -> Result<String, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let (status, output) = run_async_bounded_status(command, active, false).await?;
+    if status.success() {
+        Ok(output)
+    } else {
+        Err(PublishError::PushFailed)
+    }
+}
+
+async fn run_async_bounded_status<F, Fut>(
+    command: &mut AsyncCommand,
+    active: &mut F,
+    allow_failure: bool,
+) -> Result<(std::process::ExitStatus, String), PublishError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
@@ -503,14 +701,15 @@ where
         let _ = child.wait().await;
         return Err(PublishError::OutputLimitExceeded);
     }
-    loop {
+    let status = loop {
         tokio::select! {
             status = child.wait() => {
-                if !status.map_err(|_| PublishError::PushFailed)?.success() {
+                let status = status.map_err(|_| PublishError::PushFailed)?;
+                if !allow_failure && !status.success() {
                     return Err(PublishError::PushFailed);
                 }
                 process_group.disarm();
-                break;
+                break status;
             }
             _ = tokio::time::sleep(Duration::from_millis(100)) => {
                 if !active().await {
@@ -528,7 +727,8 @@ where
             }
         }
     }
-    String::from_utf8(bytes).map_err(|_| PublishError::PushFailed)
+    let output = String::from_utf8(bytes).map_err(|_| PublishError::PushFailed)?;
+    Ok((status, output))
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -712,7 +912,7 @@ pub(super) fn check_protected_parent(
     expected_parent: &str,
 ) -> Result<(), PublishError> {
     let mut target_oid = None;
-    for line in refs.lines() {
+    for line in refs.lines().filter(|line| !line.is_empty()) {
         let Some((oid, name)) = line.split_once('\t') else {
             return Err(PublishError::RemoteProbeFailed);
         };
