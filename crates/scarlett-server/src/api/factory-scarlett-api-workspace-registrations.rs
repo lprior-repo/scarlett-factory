@@ -154,7 +154,7 @@ pub(super) fn info(id: &str, detail: bool, bm25: bool, skills: bool, read_only: 
             "readOnly": read_only
         });
     } else {
-        info["source"] = json!("legacy");
+        info["source"] = json!("mastra");
     }
     info
 }
