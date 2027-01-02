@@ -10,6 +10,7 @@ use scarlett_flow::graph::{Graph, ScopeId};
 use sqlx::{Error, PgPool};
 use uuid::Uuid;
 
+use crate::api_runs::capture;
 use crate::flow::owner::ENGINE_VERSION;
 use crate::flow::store::{
     machines,
@@ -155,6 +156,7 @@ impl Workspaces {
         if result.is_err() {
             return self.yield_claim(&claim).await;
         }
+        capture::capture_base(&self.pool, claim.run_id, &path).await?;
         workspaces::complete(&self.pool, &claim, path.to_str()).await
     }
 
@@ -177,6 +179,9 @@ impl Workspaces {
             return Err(Error::Protocol(
                 "workspace release identity mismatch".into(),
             ));
+        }
+        if !capture::capture_final(&self.pool, claim.run_id, path).await? {
+            return Ok(false);
         }
         if !remove(path)? {
             return self.yield_claim(claim).await;

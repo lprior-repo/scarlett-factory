@@ -53,6 +53,9 @@ impl Fixture {
             .expect("create database");
         let options = options.database(&database);
         let pool = Self::connect(&options).await;
+        crate::flow::store::schema::install(&pool)
+            .await
+            .expect("install flow schema");
         for migration in [RUNS, BLOBS, CHANGES] {
             sqlx::raw_sql(migration)
                 .execute(&pool)
@@ -80,6 +83,26 @@ impl Fixture {
     }
 
     async fn register_in(&self, project: &str, run: Uuid) {
+        sqlx::query("INSERT INTO flow.graph (digest, source, body) VALUES ($1, '', $1) ON CONFLICT DO NOTHING")
+            .bind([0_u8; 32].as_slice())
+            .execute(&self.pool)
+            .await
+            .expect("register graph");
+        sqlx::query("INSERT INTO flow.shard (shard, slot, engine_version) VALUES (0, 0, 1) ON CONFLICT DO NOTHING")
+            .execute(&self.pool)
+            .await
+            .expect("register shard");
+        sqlx::query(
+            "INSERT INTO flow.run (run_id, shard, project_id, start_key, graph_digest, engine_version)
+             VALUES ($1, 0, $2, $3, $4, 1)",
+        )
+        .bind(run)
+        .bind(project)
+        .bind(run.to_string())
+        .bind([0_u8; 32].as_slice())
+        .execute(&self.pool)
+        .await
+        .expect("register flow run");
         sqlx::query(
             "INSERT INTO public.scarlett_api_runs
                  (org, project_id, run_id, request_digest, title)

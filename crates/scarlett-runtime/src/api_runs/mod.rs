@@ -1,5 +1,6 @@
 mod alias;
 pub mod blobs;
+pub mod capture;
 mod legacy;
 mod manage;
 pub mod run_changes;

@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS public.scarlett_api_run_changes (
     CHECK (final_diff_hash IS NULL OR final_diff_hash ~ '^[0-9a-f]{64}$'),
     CHECK (base_state <> 'captured' OR base_commit IS NOT NULL),
     CHECK (base_state <> 'unavailable' OR base_detail IS NOT NULL),
-    CHECK (final_state <> 'captured' OR concluded_at IS NOT NULL),
+    CHECK (final_state <> 'captured'
+        OR (final_sha IS NOT NULL AND final_diff_hash IS NOT NULL AND concluded_at IS NOT NULL)),
     CHECK (final_state <> 'unavailable' OR final_detail IS NOT NULL),
     CHECK (final_diff_hash IS NULL OR final_state = 'captured')
 );

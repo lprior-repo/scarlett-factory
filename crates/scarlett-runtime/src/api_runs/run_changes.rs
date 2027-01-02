@@ -52,8 +52,8 @@ pub enum BaseCapture {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FinalCapture {
     Captured {
-        sha: Option<String>,
-        diff: Option<BlobHash>,
+        sha: String,
+        diff: BlobHash,
         concluded_at: DateTime<Utc>,
     },
     Unavailable(String),
@@ -177,12 +177,10 @@ pub async fn record_final(
             diff,
             concluded_at,
         } => {
-            if let Some(sha) = sha {
-                valid_sha(sha)?;
-            }
+            valid_sha(sha)?;
             (
-                sha.as_deref(),
-                diff.as_ref().map(BlobHash::as_str),
+                Some(sha.as_str()),
+                Some(diff.as_str()),
                 ChangeState::Captured,
                 None,
                 Some(*concluded_at),
