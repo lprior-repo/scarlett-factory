@@ -21,6 +21,7 @@ pub async fn install(transaction: &mut Transaction<'_, Postgres>) -> Result<(), 
         include_str!("../../../../../migrations/0450-fabro-auth-sessions.sql"),
         include_str!("../../../../../migrations/0451-cost-controls.sql"),
         include_str!("../../../../../migrations/0454-fb11-automations.sql"),
+        include_str!("../../../../../migrations/0466-fb17-petri.sql"),
         include_str!("../../../../../migrations/0478-wf-lifecycle.sql"),
         include_str!("../../../../../migrations/0482-agent-thread-leases.sql"),
     ] {

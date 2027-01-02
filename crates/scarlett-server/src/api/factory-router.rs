@@ -1060,6 +1060,7 @@ pub(super) fn router_with_provider_registry(
         .merge(super::fabro::fb16::router(&projects).with_state(()))
         .merge(super::fabro::fb08::production_router(projects.pool.clone()))
         .merge(super::fabro::fb11::router(projects.pool.clone()))
+        .merge(super::fabro::fb17::router(projects.pool.clone()))
         .merge(vault.with_state(()))
         .merge(Router::new().nest(
             "/api/v1",
@@ -1068,8 +1069,7 @@ pub(super) fn router_with_provider_registry(
                 store: Arc::new(super::fabro::runs::store::PgRunStore::new(
                     projects.pool.clone(),
                 )),
-            })
-            .with_state(()),
+            }),
         ))
         .fallback(factory_route_registry::fallback)
         .layer(from_fn(super::parity::dispatch))
