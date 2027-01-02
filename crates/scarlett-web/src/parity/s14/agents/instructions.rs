@@ -66,7 +66,6 @@ pub(super) fn InstructionsSection() -> Element {
             state.agent.as_deref(),
             open,
             dragging,
-            session,
         )
     });
     rsx! {
@@ -148,7 +147,6 @@ fn instruction_row(
     own: Option<&str>,
     open: Signal<Open>,
     dragging: Signal<Option<u64>>,
-    mut session: Signal<super::session::Session>,
 ) -> Element {
     let key = block.key;
     let number = index + 1;

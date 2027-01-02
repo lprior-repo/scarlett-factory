@@ -35,7 +35,7 @@ struct PromptSignals {
     edit: Signal<u64>,
 }
 
-fn flush(editor: Editor, id: &str, pending: Signal<Option<String>>) {
+fn flush(editor: Editor, id: &str, mut pending: Signal<Option<String>>) {
     if let Some(content) = pending.write_unchecked().take() {
         let net = editor.net();
         let call = Call::send(Verb::Patch, prompt_url(id), json!({"content": content}));
@@ -92,7 +92,7 @@ fn prompt_flags(details: &Value, edited: bool) -> (Option<&str>, bool) {
     (active, ahead)
 }
 
-async fn save_edit(editor: Editor, id: String, signals: PromptSignals, turn: u64) {
+async fn save_edit(editor: Editor, id: String, mut signals: PromptSignals, turn: u64) {
     pause(500).await;
     if signals.edit() != turn {
         return;
@@ -111,7 +111,7 @@ async fn save_edit(editor: Editor, id: String, signals: PromptSignals, turn: u64
     }
 }
 
-fn change_content(editor: Editor, target: String, content: String, signals: PromptSignals) {
+fn change_content(editor: Editor, target: String, content: String, mut signals: PromptSignals) {
     signals.shown.set(Some(content.clone()));
     signals.pending.set(Some(content));
     signals.edit += 1;
@@ -205,7 +205,7 @@ pub(super) fn SharedPrompt(
     let flushed = id.clone();
     use_drop(move || flush(editor, &flushed, signals.pending));
     let loaded = listing.read();
-    let details = match prompt_details(&loaded, &id, number, listing, session, block) {
+    let details = match prompt_details(loaded.as_ref(), &id, number, listing, session, block) {
         Ok(details) => details,
         Err(element) => return element,
     };
