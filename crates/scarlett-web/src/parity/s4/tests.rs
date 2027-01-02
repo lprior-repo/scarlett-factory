@@ -27,7 +27,10 @@ impl Transport for Recorder {
 
 fn api_recording() -> (Api, Rc<RefCell<Vec<RequestSpec>>>) {
     let recorded = Rc::new(RefCell::new(Vec::new()));
-    (Api::new_mounted_for_tests(Rc::new(Recorder(recorded.clone()))), recorded)
+    (
+        Api::new_mounted_for_tests(Rc::new(Recorder(recorded.clone()))),
+        recorded,
+    )
 }
 
 #[derive(Clone)]
@@ -220,10 +223,26 @@ async fn stages_and_events_follow_bounded_cursor_pagination() {
     assert_eq!(events.data.len(), 2);
     assert!(!events.meta.has_more);
     let requests = recorded.borrow();
-    assert!(requests.iter().any(|request| request.url.contains("page[offset]=1")));
-    assert!(requests.iter().any(|request| request.url.contains("limit=2&after=0")));
-    assert!(requests.iter().any(|request| request.url.contains("limit=1&after=1")));
-    assert!(requests.iter().all(|request| request.header("x-scarlett-project") == Some("proj")));
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.url.contains("page[offset]=1"))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.url.contains("limit=2&after=0"))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.url.contains("limit=1&after=1"))
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.header("x-scarlett-project") == Some("proj"))
+    );
 }
 
 #[derive(Clone)]
@@ -237,7 +256,11 @@ impl Transport for GraphTransport {
         Box::pin(async move {
             self.0.borrow_mut().push(request.clone());
             if request.url.ends_with("/graph/source") {
-                Ok(ResponseSpec::text(200, "text/vnd.graphviz", "digraph run {}"))
+                Ok(ResponseSpec::text(
+                    200,
+                    "text/vnd.graphviz",
+                    "digraph run {}",
+                ))
             } else {
                 Ok(ResponseSpec::text(200, "image/svg+xml", "<svg></svg>"))
             }
@@ -262,9 +285,11 @@ async fn graph_requests_use_documented_direction_and_content_types() {
     assert_eq!(requests[0].header("accept"), Some("image/svg+xml"));
     assert!(requests[1].url.ends_with("/graph/source"));
     assert_eq!(requests[1].header("accept"), Some("text/vnd.graphviz"));
-    assert!(requests
-        .iter()
-        .all(|request| request.header("x-scarlett-project") == Some("proj")));
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.header("x-scarlett-project") == Some("proj"))
+    );
 }
 
 #[test]
@@ -319,9 +344,7 @@ async fn load_log_walks_all_pages_until_eof_and_flags_truncation() {
 
 #[test]
 fn usage_empty_states_and_model_sort() {
-    use super::model::{
-        ModelRef, ModelUsage, RunUsage, StageRef, Timing, UsageStage, UsageTotals,
-    };
+    use super::model::{ModelRef, ModelUsage, RunUsage, StageRef, Timing, UsageStage, UsageTotals};
     let usage = RunUsage::default();
     assert_eq!(
         super::model::usage_empty(&usage).unwrap().0,
@@ -392,7 +415,8 @@ fn answer_validation_rejects_mismatched_choices() {
     let question: Question = serde_json::from_value(json!({
         "id": "q1", "text": "Go?", "stage": "gate@1", "question_type": "multi_select",
         "options": [{"key": "a", "label": "A"}], "allow_freeform": false
-    })).unwrap();
+    }))
+    .unwrap();
     assert!(super::questions::validate_answer(&question, &Answer::Yes).is_err());
     assert!(
         super::questions::validate_answer(
@@ -422,8 +446,7 @@ fn answer_validation_rejects_mismatched_choices() {
         .is_err()
     );
     assert!(
-        super::questions::validate_answer(&question, &Answer::Text { text: "hi".into() })
-            .is_err()
+        super::questions::validate_answer(&question, &Answer::Text { text: "hi".into() }).is_err()
     );
 }
 

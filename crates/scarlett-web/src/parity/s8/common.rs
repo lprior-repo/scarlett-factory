@@ -22,7 +22,12 @@ impl QueryParams {
     }
 
     pub fn from_location(location: &str) -> Self {
-        Self::parse(location.split_once('?').map(|(_, query)| query).unwrap_or(""))
+        Self::parse(
+            location
+                .split_once('?')
+                .map(|(_, query)| query)
+                .unwrap_or(""),
+        )
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -53,11 +58,17 @@ impl QueryParams {
 }
 
 fn decode(value: &str) -> String {
-    percent_decode_str(&value.replace('+', " ")).decode_utf8_lossy().into_owned()
+    percent_decode_str(&value.replace('+', " "))
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 pub fn with_query(path: &str, query: &str) -> String {
-    if query.is_empty() { path.to_owned() } else { format!("{path}?{query}") }
+    if query.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{query}")
+    }
 }
 
 pub fn format_timestamp(milliseconds: i64) -> String {
@@ -81,22 +92,38 @@ pub fn format_duration(milliseconds: Option<i64>) -> String {
     }
     let seconds = milliseconds as f64 / 1_000.0;
     if seconds < 60.0 {
-        return format!("{:.3}", seconds).trim_end_matches('0').trim_end_matches('.').to_owned() + "s";
+        return format!("{:.3}", seconds)
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+            + "s";
     }
     let whole_seconds = milliseconds / 1_000;
     let minutes = whole_seconds / 60;
     if minutes < 60 {
         let remainder = whole_seconds % 60;
-        return if remainder == 0 { format!("{minutes}m") } else { format!("{minutes}m {remainder}s") };
+        return if remainder == 0 {
+            format!("{minutes}m")
+        } else {
+            format!("{minutes}m {remainder}s")
+        };
     }
     let hours = minutes / 60;
     if hours < 24 {
         let remainder = minutes % 60;
-        return if remainder == 0 { format!("{hours}h") } else { format!("{hours}h {remainder}m") };
+        return if remainder == 0 {
+            format!("{hours}h")
+        } else {
+            format!("{hours}h {remainder}m")
+        };
     }
     let days = hours / 24;
     let remainder = hours % 24;
-    if remainder == 0 { format!("{days}d") } else { format!("{days}d {remainder}h") }
+    if remainder == 0 {
+        format!("{days}d")
+    } else {
+        format!("{days}d {remainder}h")
+    }
 }
 
 pub fn signed_duration(milliseconds: i64) -> String {
@@ -104,7 +131,10 @@ pub fn signed_duration(milliseconds: i64) -> String {
         return format_duration(Some(0));
     }
     let sign = if milliseconds > 0 { "+" } else { "-" };
-    format!("{sign}{}", format_duration(milliseconds.unsigned_abs().try_into().ok()))
+    format!(
+        "{sign}{}",
+        format_duration(milliseconds.unsigned_abs().try_into().ok())
+    )
 }
 
 #[cfg(test)]
@@ -117,7 +147,10 @@ mod tests {
         assert_eq!(params.value("search"), "Fix Build");
         assert_eq!(params.value("repo"), "acme/orders");
         let query = params.update(&[("page", None), ("status", Some("running".into()))]);
-        assert_eq!(query, "repo=acme%2Forders&search=Fix%20Build&status=running");
+        assert_eq!(
+            query,
+            "repo=acme%2Forders&search=Fix%20Build&status=running"
+        );
     }
 
     #[test]

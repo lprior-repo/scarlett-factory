@@ -314,11 +314,14 @@ mod tests {
                 false,
             )
         }
-        let mut dom = VirtualDom::new_with_props(fixture, ClientError::new(404, "Server returned HTTP 404"));
+        let mut dom =
+            VirtualDom::new_with_props(fixture, ClientError::new(404, "Server returned HTTP 404"));
         dom.rebuild_in_place();
         let mut text = String::new();
         for id in 0..1024 {
-            let Some(scope) = dom.get_scope(ScopeId(id)) else { break };
+            let Some(scope) = dom.get_scope(ScopeId(id)) else {
+                break;
+            };
             text.push_str(&collect_text(scope.root_node()));
         }
         assert!(text.contains("no route mounted"));
@@ -328,7 +331,9 @@ mod tests {
         dom.rebuild_in_place();
         let mut text = String::new();
         for id in 0..1024 {
-            let Some(scope) = dom.get_scope(ScopeId(id)) else { break };
+            let Some(scope) = dom.get_scope(ScopeId(id)) else {
+                break;
+            };
             text.push_str(&collect_text(scope.root_node()));
         }
         assert!(!text.contains("no route mounted"));

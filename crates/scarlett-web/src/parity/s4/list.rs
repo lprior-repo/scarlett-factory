@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use dioxus::prelude::*;
 
 use super::client::Api;
-use super::common::{Empty, Failure, Loading, Notice, action_message, copy_text, run_path, runs_path};
+use super::common::{
+    Empty, Failure, Loading, Notice, action_message, copy_text, run_path, runs_path,
+};
 use super::model::{ActionResult, ListQuery, Page, Phase, Run, filter_runs};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -268,7 +270,13 @@ pub fn RunListView(props: RunListViewProps) -> Element {
 }
 
 #[component]
-fn RunCards(project: String, api: Api, runs: Vec<Run>, on_notice: EventHandler<ActionResult>, on_refresh: EventHandler<()>) -> Element {
+fn RunCards(
+    project: String,
+    api: Api,
+    runs: Vec<Run>,
+    on_notice: EventHandler<ActionResult>,
+    on_refresh: EventHandler<()>,
+) -> Element {
     rsx! {
         ul { class: "s4-run-cards",
             for run in runs {
@@ -404,13 +412,33 @@ fn ListActionButton(
     }
 }
 
-async fn perform_list_action(api: &Api, project: &str, id: &str, action: &str) -> Result<String, super::client::ApiError> {
+async fn perform_list_action(
+    api: &Api,
+    project: &str,
+    id: &str,
+    action: &str,
+) -> Result<String, super::client::ApiError> {
     match action {
-        "retry" => api.retry(project, id).await.map(|_| "Run retried.".to_owned()),
-        "archive" => api.archive(project, id).await.map(|_| "Run archived.".to_owned()),
-        "unarchive" => api.unarchive(project, id).await.map(|_| "Run restored.".to_owned()),
-        "approve" => api.approve(project, id).await.map(|_| "Run approved.".to_owned()),
-        "cancel" => api.cancel(project, id).await.map(|_| "Cancellation requested.".to_owned()),
+        "retry" => api
+            .retry(project, id)
+            .await
+            .map(|_| "Run retried.".to_owned()),
+        "archive" => api
+            .archive(project, id)
+            .await
+            .map(|_| "Run archived.".to_owned()),
+        "unarchive" => api
+            .unarchive(project, id)
+            .await
+            .map(|_| "Run restored.".to_owned()),
+        "approve" => api
+            .approve(project, id)
+            .await
+            .map(|_| "Run approved.".to_owned()),
+        "cancel" => api
+            .cancel(project, id)
+            .await
+            .map(|_| "Cancellation requested.".to_owned()),
         _ => Err(super::client::ApiError::transport("Unknown run action.")),
     }
 }
@@ -445,7 +473,8 @@ fn initial_view(context: &BTreeMap<String, Vec<String>>, mode: ListMode) -> Init
         |value| value == "true",
     );
     let mut query = ListQuery::default();
-    query.include_archived = mode == ListMode::Preview || first("archived").is_some_and(|value| value == "true");
+    query.include_archived =
+        mode == ListMode::Preview || first("archived").is_some_and(|value| value == "true");
     query.limit = first("limit")
         .and_then(|value| value.parse().ok())
         .unwrap_or(25)
