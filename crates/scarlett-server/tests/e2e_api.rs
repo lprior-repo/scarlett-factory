@@ -1,6 +1,7 @@
 mod cases;
 #[allow(dead_code)]
 mod e2e_support;
+mod isolation;
 mod journeys;
 
 use std::collections::{BTreeMap, BTreeSet};
