@@ -24,7 +24,7 @@ pub(super) fn router(integration_readiness: Arc<IntegrationReadiness>) -> Router
         .route("/web/workspace/files", any(factory_workspace_fs::handle))
         .route("/web/workspace/file", any(factory_workspace_fs::handle))
         .route("/web/codebase/resolve", any(factory_workspace_fs::handle))
-        .route("/web/config/versions", any(factory_status_voice::handle))
+        .route("/web/config/versions", any(factory_status::handle))
         .route(
             "/web/config/session-model",
             any(factory_model_preferences::handle),
@@ -35,7 +35,7 @@ pub(super) fn router(integration_readiness: Arc<IntegrationReadiness>) -> Router
         )
         .route(
             "/web/github/status",
-            integration_readiness.guard("github", any(factory_status_voice::handle)),
+            integration_readiness.guard("github", any(factory_status::handle)),
         )
         .route(
             "/web/github/repos",
@@ -60,6 +60,5 @@ pub(super) fn router(integration_readiness: Arc<IntegrationReadiness>) -> Router
             "/web/github/projects/{id}/prs/{number}",
             integration_readiness.guard("github", get(github_project_reads::handle)),
         )
-        .route("/web/status", any(factory_status_voice::handle))
-        .route("/web/voice/settings", any(factory_status_voice::handle))
+        .route("/web/status", any(factory_status::handle))
 }

@@ -114,8 +114,6 @@ mod agentobjective;
 mod agentstreamformats;
 #[path = "factory-mounted-contracts/agenttasktools.rs"]
 mod agenttasktools;
-#[path = "factory-mounted-contracts/agentvoice.rs"]
-mod agentvoice;
 #[path = "factory-mounted-contracts/agentworkflowmanagement.rs"]
 mod agentworkflowmanagement;
 #[path = "factory-mounted-contracts/apidiscovery.rs"]
@@ -295,8 +293,6 @@ mod sourcesessions;
 mod storedschedule;
 #[path = "factory-mounted-contracts/upgradedrows.rs"]
 mod upgradedrows;
-#[path = "factory-mounted-contracts/voiceroutes.rs"]
-mod voiceroutes;
 #[path = "factory-mounted-contracts/workflowcontrol.rs"]
 mod workflowcontrol;
 #[path = "factory-mounted-contracts/workflowevents.rs"]

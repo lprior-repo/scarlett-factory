@@ -68,20 +68,20 @@ async fn github_status_startup_migration_is_idempotent_and_preserves_installatio
     sqlx::query("DROP TABLE IF EXISTS public.source_control_installations")
         .execute(&fx.pool)
         .await?;
-    crate::units::factory_status_voice::ensure_schema(&fx.pool).await?;
-    crate::units::factory_status_voice::ensure_schema(&fx.pool).await?;
+    crate::units::factory_status::ensure_schema(&fx.pool).await?;
+    crate::units::factory_status::ensure_schema(&fx.pool).await?;
     sqlx::query("DROP TABLE IF EXISTS public.source_control_installations")
         .execute(&fx.pool)
         .await?;
     sqlx::query("CREATE TABLE source_control_installations (id uuid PRIMARY KEY, integration_id text NOT NULL, org_id text NOT NULL, connected_by_user_id text NOT NULL, external_id text NOT NULL, account_name text NULL, account_type text NULL, provider_metadata jsonb NOT NULL, created_at timestamptz NOT NULL)")
         .execute(&fx.pool)
         .await?;
-    crate::units::factory_status_voice::ensure_schema(&fx.pool).await?;
+    crate::units::factory_status::ensure_schema(&fx.pool).await?;
     sqlx::query("INSERT INTO source_control_installations (id, integration_id, org_id, connected_by_user_id, external_id, account_name, account_type, provider_metadata, created_at) VALUES (gen_random_uuid(), 'github', 'local', 'local', '987654', 'fixture-org', 'Organization', '{}'::jsonb, now())")
         .execute(&fx.pool)
         .await?;
 
-    crate::units::factory_status_voice::ensure_schema(&fx.pool).await?;
+    crate::units::factory_status::ensure_schema(&fx.pool).await?;
     let stored: (String, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT external_id, account_name, account_type FROM source_control_installations WHERE integration_id = 'github' AND org_id = 'local'",
     )
