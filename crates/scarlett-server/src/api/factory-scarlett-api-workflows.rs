@@ -33,6 +33,7 @@ async fn run_status(
     .await
 }
 
+use super::parity::mastra::stored_scope::StoredScope;
 use super::{
     Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
 };
@@ -743,7 +744,11 @@ pub(super) async fn handle(
         return execution::events::receive(&storage.pool, &workflows, request, headers).await;
     }
     if request.method() == Method::GET {
-        let result = catalog::resolve_read(&storage.pool, workflows, &segments).await;
+        let scope = match StoredScope::resolve_for(&request, &storage.pool).await {
+            Ok(scope) => scope,
+            Err(response) => return response,
+        };
+        let result = catalog::resolve_read(&storage.pool, &scope, workflows, &segments).await;
         workflows = match result {
             Ok(workflows) => workflows,
             Err(cause) => {
@@ -869,24 +874,23 @@ pub(super) async fn handle(
             let workflow = if let Some(registered) = workflows.get(workflow_id) {
                 registered
             } else {
-                definition = match dynamic::lookup(&storage, workflow_id, headers).await {
+                let scope = match StoredScope::resolve_for(&request, &storage.pool).await {
+                    Ok(scope) => scope,
+                    Err(response) => return response,
+                };
+                definition = match dynamic::lookup(&storage, &scope, workflow_id, headers).await {
                     Ok(saved) => saved,
                     Err(response) => return response,
                 };
                 match (request.method(), segments.as_slice()) {
                     (&Method::POST, [_, route @ ("start" | "stream")]) => {
-                        let project = match project_scope::resolve(&storage.pool, headers).await {
-                            Ok(project) => project,
-                            Err(response) => return response,
-                        };
-                        let project_id = project.project_id.to_string();
                         return dynamic::handle(
                             &storage,
+                            &scope,
                             workflow_id,
                             &definition,
                             params.run_id.as_deref(),
                             route,
-                            &project_id,
                             request,
                             headers,
                         )
