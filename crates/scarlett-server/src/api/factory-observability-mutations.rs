@@ -11,7 +11,7 @@ use super::super::{
     factory_request_auth::resolve_request_auth,
     factory_scarlett_api_gate::DEFAULT_BODY_LIMIT,
     factory_stored_judge_runtime::StoredJudgeConfig,
-    hono_decode_component, native_json,
+    hono_decode_component, native_json, observability_scope,
     observability_signal_delete::{self, Kind},
     observability_signal_write, observability_trace_delete, observability_trace_score,
 };
@@ -47,6 +47,10 @@ impl<'a> Mutation<'a> {
         let auth = matches!(self, Self::ScoreTraces)
             .then(|| resolve_request_auth(&request).ok())
             .flatten();
+        let scope = match observability_scope::resolve(pool, &request).await {
+            Ok(scope) => local.then_some(scope),
+            Err((status, error)) => return native_json(status, error, request.headers()),
+        };
         let limit = match self {
             Self::DeleteTraces => QUERY_BODY_LIMIT,
             Self::ScoreTraces => observability_trace_score::BODY_LIMIT,
@@ -67,11 +71,11 @@ impl<'a> Mutation<'a> {
         };
         let (result, failure) = match self {
             Self::Delete(kind) => (
-                observability_signal_delete::handle(pool, parsed, local, kind).await,
+                observability_signal_delete::handle(pool, parsed, scope.as_ref(), kind).await,
                 "Error deleting signals",
             ),
             Self::Create(kind) => (
-                observability_signal_write::handle(pool, parsed, local, kind, None).await,
+                observability_signal_write::handle(pool, parsed, scope.as_ref(), kind, None).await,
                 "Error saving signal",
             ),
             Self::ReplaceFeedback(raw) => {
@@ -80,7 +84,7 @@ impl<'a> Mutation<'a> {
                     observability_signal_write::handle(
                         pool,
                         parsed,
-                        local,
+                        scope.as_ref(),
                         Kind::Feedback,
                         Some(&id),
                     )
@@ -98,9 +102,18 @@ impl<'a> Mutation<'a> {
                     .get::<StoredJudgeConfig>()
                     .cloned()
                     .unwrap_or_default();
+                let project =
+                    crate::units::factory_scarlett_api_stored_resources::requested_project(headers);
                 (
-                    observability_trace_score::handle(pool, parsed, local, auth.as_ref(), &config)
-                        .await,
+                    observability_trace_score::handle(
+                        pool,
+                        parsed,
+                        local,
+                        auth.as_ref(),
+                        project.as_deref(),
+                        &config,
+                    )
+                    .await,
                     "Error scoring traces",
                 )
             }

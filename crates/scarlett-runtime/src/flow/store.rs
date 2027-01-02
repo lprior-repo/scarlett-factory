@@ -30,6 +30,7 @@ pub mod schema;
 pub mod shard;
 pub mod snapshots;
 pub mod steps;
+pub mod stream;
 pub mod takeover;
 pub mod timers;
 pub mod turn;

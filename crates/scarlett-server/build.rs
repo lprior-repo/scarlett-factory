@@ -34,6 +34,7 @@ fn main() {
             "factory-scarlett-builder-graphs.json",
         ),
         ("assets/factory-openapi.yaml", "factory-openapi.json"),
+        ("assets/fabro-api.yaml", "fabro-api.json"),
         (
             "assets/provider-registry-test-fixture.yaml",
             "provider-registry-test-fixture.json",

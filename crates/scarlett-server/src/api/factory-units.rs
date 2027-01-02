@@ -228,7 +228,7 @@ pub(crate) mod browser;
 #[path = "factory-agent-lifecycle-routes.rs"]
 mod factory_agent_lifecycle_routes;
 #[path = "factory-agent-lifecycle-runtime.rs"]
-mod factory_agent_lifecycle_runtime;
+pub(crate) mod factory_agent_lifecycle_runtime;
 #[path = "factory-agent-queue-input.rs"]
 mod factory_agent_queue_input;
 #[cfg(test)]
@@ -243,11 +243,9 @@ pub(crate) mod factory_manual_run_start;
 #[path = "factory-scarlett-api-agent-controller.rs"]
 mod factory_scarlett_api_agent_controller;
 #[path = "factory-scarlett-api-agent-generate.rs"]
-mod factory_scarlett_api_agent_generate;
+pub(crate) mod factory_scarlett_api_agent_generate;
 #[path = "factory-scarlett-api-agent-subscribe.rs"]
 mod factory_scarlett_api_agent_subscribe;
-#[path = "factory-scarlett-api-agent-voice.rs"]
-mod factory_scarlett_api_agent_voice;
 #[path = "factory-scarlett-api-agents.rs"]
 mod factory_scarlett_api_agents;
 #[path = "factory-scarlett-api-background-tasks.rs"]
@@ -323,8 +321,13 @@ mod observability_metric_timeseries_tests;
 mod observability_numeric_aggregate;
 #[path = "factory-observability-numeric-aggregate-query.rs"]
 mod observability_numeric_aggregate_query;
+#[cfg(test)]
+#[path = "factory-observability-project-tests.rs"]
+mod observability_project_tests;
 #[path = "factory-observability-range.rs"]
 mod observability_range;
+#[path = "factory-observability-scope.rs"]
+pub(crate) mod observability_scope;
 #[path = "factory-observability-score-aggregate.rs"]
 mod observability_score_aggregate;
 #[cfg(test)]

@@ -18,9 +18,14 @@ pub fn add_cors(origin: &HeaderMap, response: &mut HeaderMap) {
 }
 
 pub fn get(request: &HeaderMap) -> Response {
+    get_with_mode(request, "normal")
+}
+
+pub fn get_with_mode(request: &HeaderMap, mode: &str) -> Response {
+    let body = serde_json::json!({"success":true,"status":"ok","mode":mode}).to_string();
     let mut response = (
         [(header::CONTENT_TYPE, "application/json")],
-        r#"{"success":true}"#,
+        body,
     )
         .into_response();
     add_cors(request, response.headers_mut());
@@ -49,10 +54,17 @@ pub fn options(request: &HeaderMap) -> Response {
     response
 }
 
-/// The dedicated health-only listener's routes, separate from the app router.
 pub fn probe_router() -> axum::Router {
+    probe_router_with_mode("normal")
+}
+
+pub fn install_probe_router() -> axum::Router {
+    probe_router_with_mode("install")
+}
+
+fn probe_router_with_mode(mode: &'static str) -> axum::Router {
     axum::Router::new().route(
         "/health",
-        axum::routing::get(|| async { get(&HeaderMap::new()) }),
+        axum::routing::get(move || async move { get_with_mode(&HeaderMap::new(), mode) }),
     )
 }
