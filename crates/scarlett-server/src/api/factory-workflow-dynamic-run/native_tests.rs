@@ -7,6 +7,8 @@ use scarlett_runtime::{
 };
 use serde_json::{Value, json};
 
+pub(super) const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+
 pub(super) fn workflow(id: &str, metadata: Value, graph: Value) -> Value {
     json!({
         "id": id,
@@ -55,7 +57,7 @@ pub(super) async fn fixture(
             workflow_id: id,
             workflow: &definition,
             run_id: run,
-            project_id: None,
+            project_id: Some(PROJECT),
         },
         None,
     )
@@ -87,7 +89,7 @@ async fn native_start_writes_output_path_storage_and_replay() {
         workflow_id: id,
         workflow: &definition,
         run_id,
-        project_id: None,
+        project_id: Some(PROJECT),
     };
     let headers = HeaderMap::new();
     let extensions = axum::http::Extensions::new();
@@ -114,6 +116,15 @@ async fn native_start_writes_output_path_storage_and_replay() {
     .await
     .expect("stored run");
     assert_eq!(stored["result"], json!({"value":"done"}));
+    let stored_project: Option<String> = sqlx::query_scalar(
+        "SELECT project_id FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(id)
+    .bind(run_id)
+    .fetch_one(&storage.pool)
+    .await
+    .expect("stored project");
+    assert_eq!(stored_project.as_deref(), Some(PROJECT));
     let digest = scarlett_core::workflows::engine::fingerprint(&definition).expect("fingerprint");
     let records = journal::read(
         &storage.pool,
@@ -134,6 +145,48 @@ async fn native_start_writes_output_path_storage_and_replay() {
 
 #[tokio::test]
 #[ignore]
+async fn native_start_rejects_a_missing_project_scope() {
+    let id = "native-missing-project";
+    let run_id = "native-missing-project-run";
+    let graph = json!([{ "id":"result", "type":"mapping", "mapConfig":"{\"value\":{\"value\":\"done\"}}" }]);
+    let (db, storage, definition) = fixture_definition(
+        id,
+        workflow(id, json!({"scarlettEngine":"scarlett-v1"}), graph),
+    )
+    .await;
+    let run = MountedRun {
+        pool: &storage.pool,
+        workflow_id: id,
+        workflow: &definition,
+        run_id,
+        project_id: None,
+    };
+    let headers = HeaderMap::new();
+    let extensions = axum::http::Extensions::new();
+    let services = Services {
+        storage: &storage,
+        extensions: &extensions,
+        headers: &headers,
+    };
+    assert!(
+        start(&services, run, &json!({"inputData":{}}), false)
+            .await
+            .is_err()
+    );
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(id)
+    .bind(run_id)
+    .fetch_one(&storage.pool)
+    .await
+    .expect("run count");
+    assert_eq!(count, 0);
+    drop(db);
+}
+
+#[tokio::test]
+#[ignore]
 async fn unmarked_workflow_requires_a_pinned_run_and_journals_the_result() {
     let id = "unmarked-dynamic-integration";
     let run_id = "pinned-run";
@@ -144,7 +197,7 @@ async fn unmarked_workflow_requires_a_pinned_run_and_journals_the_result() {
         workflow_id: id,
         workflow: &definition,
         run_id,
-        project_id: None,
+        project_id: Some(PROJECT),
     };
     let headers = HeaderMap::new();
     let extensions = axum::http::Extensions::new();
@@ -223,7 +276,7 @@ async fn malformed_engine_is_rejected_before_run() {
         workflow_id: "malformed-engine",
         workflow: &definition,
         run_id: "malformed-run",
-        project_id: None,
+        project_id: Some(PROJECT),
     };
     let headers = HeaderMap::new();
     let extensions = axum::http::Extensions::new();
@@ -287,7 +340,7 @@ async fn pinned_definition_change_keeps_pending_run() {
         workflow_id: id,
         workflow: &changed,
         run_id,
-        project_id: None,
+        project_id: Some(PROJECT),
     };
     let headers = HeaderMap::new();
     let extensions = axum::http::Extensions::new();
@@ -332,7 +385,7 @@ async fn output_schema_mismatch_persists_failed_result_and_journal() {
         workflow_id: id,
         workflow: &definition,
         run_id,
-        project_id: None,
+        project_id: Some(PROJECT),
     };
     let headers = HeaderMap::new();
     let extensions = axum::http::Extensions::new();

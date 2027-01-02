@@ -105,11 +105,12 @@ async fn process(
     let row: Option<(String, bool, bool)> = sqlx::query_as(
         r#"SELECT status, COALESCE(header->($3::text) = 'true'::jsonb, false),
             ("resourceId" IS NULL OR "resourceId" = 'local') FROM public.scarlett_workflow_runs
-            WHERE workflow_name = $1 AND run_id = $2 FOR NO KEY UPDATE"#,
+            WHERE workflow_name = $1 AND run_id = $2 AND project_id = $4 FOR NO KEY UPDATE"#,
     )
     .bind(run.workflow_id)
     .bind(run.run_id)
     .bind(super::NATIVE_ORIGIN)
+    .bind(run.project_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(StartError::from)?;

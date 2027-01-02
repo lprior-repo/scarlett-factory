@@ -28,12 +28,33 @@ async fn seed_run(
     shared: bool,
     status: &str,
 ) -> Result<(), sqlx::Error> {
+    seed_run_in_project(
+        pool,
+        workflow_name,
+        run_id,
+        last_seq,
+        shared,
+        status,
+        Some("project-a"),
+    )
+    .await
+}
+
+async fn seed_run_in_project(
+    pool: &PgPool,
+    workflow_name: &str,
+    run_id: &str,
+    last_seq: i32,
+    shared: bool,
+    status: &str,
+    project_id: Option<&str>,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO public.scarlett_workflow_runs
-          (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
+          (workflow_name, run_id, "resourceId", "threadId", project_id, status, header, "lastSeq",
            "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
            "stateBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-          VALUES ($1, $2, 'resource-old', 'thread-old', $3, $4, $5, 1, $6, 1, 0, 0,
+          VALUES ($1, $2, 'resource-old', 'thread-old', $7, $3, $4, $5, 1, $6, 1, 0, 0,
             4, 'stable-token', NOW(), NOW(), NOW(), NOW())"#,
     )
     .bind(workflow_name)
@@ -42,6 +63,7 @@ async fn seed_run(
     .bind(json!({"status": status, "marker": "original"}))
     .bind(last_seq)
     .bind(shared)
+    .bind(project_id)
     .execute(pool)
     .await?;
     Ok(())
@@ -103,7 +125,7 @@ fn request<'a>(
         workflow_name,
         run_id,
         resource_id: None,
-                project_id: None,
+        project_id: Some("project-a"),
         thread_id: None,
         header,
         steps,
@@ -113,6 +135,82 @@ fn request<'a>(
         expected_status: None,
         fence: None,
     }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn checkpoint_requires_project_and_never_adopts_legacy_or_foreign_runs()
+-> Result<(), Box<dyn std::error::Error>> {
+    support::with_scratch_database("", |pool| async move {
+        scarlett_runtime::pg::workflow_schema::initialize_public_workflow_schema(&pool).await?;
+        let header = json!({"status":"running","marker":"incoming"});
+        let steps = Map::new();
+        for project_id in [None, Some("")] {
+            let id = run_id("missing-project");
+            let mut write = request("checkpoint-scope", &id, &header, &steps);
+            write.project_id = project_id;
+            assert!(matches!(
+                write_workflow_run_checkpoint(&pool, write).await,
+                Err(WorkflowRunCheckpointError::InvalidProject)
+            ));
+        }
+
+        for (label, stored_project) in [("legacy", None), ("foreign", Some("project-b"))] {
+            let id = run_id(label);
+            seed_run_in_project(
+                &pool,
+                "checkpoint-scope",
+                &id,
+                3,
+                false,
+                "running",
+                stored_project,
+            )
+            .await?;
+            let mut write = request("checkpoint-scope", &id, &header, &steps);
+            write.project_id = Some("project-a");
+            assert_eq!(write_workflow_run_checkpoint(&pool, write).await?, None);
+            let stored: (Option<String>, Value, i32) = sqlx::query_as(
+                "SELECT project_id, header, \"lastSeq\" FROM public.scarlett_workflow_runs \
+                 WHERE workflow_name = 'checkpoint-scope' AND run_id = $1",
+            )
+            .bind(&id)
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(stored.0.as_deref(), stored_project);
+            assert_eq!(stored.1["marker"], "original");
+            assert_eq!(stored.2, 3);
+        }
+
+        let legacy_id = run_id("legacy-incoming");
+        seed_run_in_project(
+            &pool,
+            "checkpoint-scope",
+            &legacy_id,
+            3,
+            false,
+            "running",
+            None,
+        )
+        .await?;
+        let mut legacy_write = request("checkpoint-scope", &legacy_id, &header, &steps);
+        legacy_write.project_id = None;
+        assert!(matches!(
+            write_workflow_run_checkpoint(&pool, legacy_write).await,
+            Err(WorkflowRunCheckpointError::InvalidProject)
+        ));
+        let unchanged: (Option<String>, Value) = sqlx::query_as(
+            "SELECT project_id, header FROM public.scarlett_workflow_runs \
+             WHERE workflow_name = 'checkpoint-scope' AND run_id = $1",
+        )
+        .bind(&legacy_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(unchanged.0, None);
+        assert_eq!(unchanged.1["marker"], "original");
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

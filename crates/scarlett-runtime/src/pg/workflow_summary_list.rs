@@ -22,6 +22,7 @@ pub struct WorkflowRunSummaryFilter<'a> {
     pub to_date: Option<&'a str>,
     pub per_page: Option<PerPage>,
     pub page: Option<i64>,
+    pub project_id: Option<&'a str>,
     pub resource_id: Option<&'a str>,
     pub thread_id: Option<&'a str>,
     pub status: Option<&'a str>,
@@ -252,11 +253,18 @@ pub async fn list_v2_workflow_run_summaries(
             "schema must be a non-empty SQL identifier",
         ));
     }
+    let project_id = filter
+        .project_id
+        .filter(|project_id| !project_id.is_empty())
+        .ok_or(WorkflowRunSummaryError::InvalidArgument(
+            "project_id must be a non-empty project scope",
+        ))?;
     let pagination = summary_pagination(&filter)?;
     let plan = V2ListPlan::new(
         filter.schema,
         RunScope {
             workflow_name: filter.workflow_name,
+            project_id: Some(project_id),
             resource_id: filter.resource_id,
             thread_id: filter.thread_id,
             status: filter.status,

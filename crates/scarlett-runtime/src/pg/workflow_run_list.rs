@@ -217,6 +217,7 @@ pub async fn list_public_v2_workflow_runs_with_header_owner<'a>(
     header_owner: Option<(&'a str, &'a str)>,
 ) -> Result<WorkflowRunListPage, WorkflowRunListError> {
     if filter.workflow_name.is_empty()
+        || filter.project_id.is_empty()
         || filter.pagination.is_some_and(|(limit, offset)| {
             limit <= 0 || offset < 0 || offset.checked_add(MAX_ROWS).is_none()
         })

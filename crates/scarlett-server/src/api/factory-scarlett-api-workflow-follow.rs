@@ -10,7 +10,8 @@ use axum::{
 };
 use futures_util::stream;
 use scarlett_runtime::pg::workflow_snapshot_compat::{
-    MAX_WORKFLOW_RUN_DETAIL_BYTES, WorkflowRunDetailError, read_v2_workflow_run_detail_in_tx,
+    MAX_WORKFLOW_RUN_DETAIL_BYTES, WorkflowRunDetailError,
+    read_v2_workflow_run_detail_project_in_tx,
 };
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -91,6 +92,7 @@ async fn read(
     pool: &PgPool,
     workflow_id: &str,
     run_id: &str,
+    project_id: &str,
     previous: Option<&Revision>,
 ) -> Result<Read, FollowError> {
     let mut tx = pool
@@ -105,17 +107,21 @@ async fn read(
         r#"SELECT "runToken" AS run_token, xmin::text AS transaction_id, "lastSeq" AS last_seq,
                   status = 'running' AS active,
                   status IN ('success', 'failed', 'canceled', 'tripwire', 'bailed', 'skipped') AS terminal
-           FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2"#,
+           FROM public.scarlett_workflow_runs
+           WHERE workflow_name = $1 AND run_id = $2 AND project_id = $3"#,
     )
     .bind(workflow_id)
     .bind(run_id)
+    .bind(project_id)
     .fetch_optional(&mut *tx)
     .await?;
     let outcome = match revision {
         None => Read::End,
         Some(revision) if previous == Some(&revision) => Read::Unchanged,
         Some(revision) if previous.is_some_and(|p| p.run_token != revision.run_token) => Read::End,
-        Some(revision) => read_snapshot(&mut tx, workflow_id, run_id, revision).await?,
+        Some(revision) => {
+            read_snapshot(&mut tx, workflow_id, run_id, project_id, revision).await?
+        }
     };
     tx.commit().await?;
     Ok(outcome)
@@ -125,9 +131,12 @@ async fn read_snapshot(
     tx: &mut Transaction<'_, Postgres>,
     workflow_id: &str,
     run_id: &str,
+    project_id: &str,
     revision: Revision,
 ) -> Result<Read, FollowError> {
-    let Some(detail) = read_v2_workflow_run_detail_in_tx(tx, workflow_id, run_id).await? else {
+    let Some(detail) =
+        read_v2_workflow_run_detail_project_in_tx(tx, workflow_id, run_id, project_id, None).await?
+    else {
         return Ok(Read::End);
     };
     let steps = sqlx::query_as::<_, StepVersion>(
@@ -167,6 +176,7 @@ struct Follow {
     pool: PgPool,
     workflow_id: String,
     run_id: String,
+    project_id: String,
     deadline: Instant,
     revision: Revision,
     older_data: bool,
@@ -189,6 +199,7 @@ impl Follow {
             pool: run.pool.clone(),
             workflow_id: run.workflow_id.to_owned(),
             run_id: run.run_id.to_owned(),
+            project_id: run.project_id.unwrap_or_default().to_owned(),
             deadline,
             revision: snapshot.revision,
             older_data,
@@ -355,6 +366,7 @@ impl Follow {
                 &self.pool,
                 &self.workflow_id,
                 &self.run_id,
+                &self.project_id,
                 Some(&self.revision),
             ),
         )
@@ -404,9 +416,12 @@ async fn observe(
     if run.run_id.is_empty() {
         return error(StatusCode::NOT_FOUND, "Workflow run not found", headers);
     }
+    let Some(project_id) = run.project_id else {
+        return error(StatusCode::NOT_FOUND, "Workflow run not found", headers);
+    };
     match tokio::time::timeout(
         READ_BUDGET,
-        read(run.pool, run.workflow_id, run.run_id, None),
+        read(run.pool, run.workflow_id, run.run_id, project_id, None),
     )
     .await
     {
@@ -508,6 +523,7 @@ mod tests {
     }
 
     const WORKFLOW: &str = "code-agent-input-processor";
+    const PROJECT: &str = "11111111-1111-1111-1111-111111111111";
     const TEST_TIMEOUT: Duration = Duration::from_secs(3);
     type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -527,7 +543,7 @@ mod tests {
             workflow_id: WORKFLOW,
             workflow: &Value::Null,
             run_id,
-            project_id: None,
+            project_id: Some(PROJECT),
         }
     }
 
@@ -553,7 +569,7 @@ mod tests {
                 workflow_name: WORKFLOW,
                 run_id,
                 resource_id: None,
-                project_id: None,
+                project_id: Some(PROJECT),
                 thread_id: None,
                 header: &header,
                 steps: &steps,
@@ -910,7 +926,9 @@ mod tests {
             checkpoint(&mut tx, run_id, "running", Some("running")).await?;
             tx.commit().await?;
             let mut body = if run_id == "deadline" {
-                let Read::Changed(initial) = read(&pool, WORKFLOW, run_id, None).await? else {
+                let Read::Changed(initial) =
+                    read(&pool, WORKFLOW, run_id, PROJECT, None).await?
+                else {
                     return Err("missing initial snapshot".into());
                 };
                 response(

@@ -242,8 +242,9 @@ async fn delete_run_in_tx(
     }
     let state_shared: bool = row.try_get("stateShared").map_err(map_database_error)?;
     let has_children = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_run_entries \
-         WHERE kind = 'state-base' AND payload ->> 'workflowName' = $1 AND payload ->> 'runId' = $2)",
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_run_entries e \
+         WHERE e.kind = 'state-base' AND e.payload ->> 'workflowName' = $1 \
+           AND e.payload ->> 'runId' = $2)",
     )
     .bind(workflow_name)
     .bind(run_id)
@@ -260,10 +261,18 @@ async fn delete_run_in_tx(
         invalidate_owner_fence(tx, run_id).await?;
     }
     sqlx::query(
-        "DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
+        "DELETE FROM public.scarlett_workflow_run_entries e \
+         USING public.scarlett_workflow_runs r \
+         WHERE (e.workflow_name, e.run_id) = (r.workflow_name, r.run_id) \
+           AND r.workflow_name = $1 AND r.run_id = $2 \
+           AND ($3::boolean OR r.\"resourceId\" IS NOT DISTINCT FROM $4::text) \
+           AND ($5::text IS NULL OR r.project_id = $5::text)",
     )
     .bind(workflow_name)
     .bind(run_id)
+    .bind(unscoped)
+    .bind(resource_id)
+    .bind(project_id)
     .execute(&mut **tx)
     .await
     .map_err(map_database_error)?;

@@ -33,6 +33,7 @@ const PUBLIC_FIXTURE: &str = r#"
         ('flow', 'date-decoy', 'res-a', 'thread-a', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00.000400', NULL),
         ('flow', 'old-decoy', 'res-a', 'thread-a', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running"}', 0, '2024-01-01T23:59:59.999600', NULL),
         ('flow', 'project-decoy', 'res-a', 'thread-a', '22222222-2222-2222-2222-222222222222', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL),
+        ('flow', 'legacy-null', 'res-a', 'thread-a', NULL, 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL),
         ('foreign', 'a', 'res-a', 'thread-a', '11111111-1111-1111-1111-111111111111', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL)
     ) AS fixtures(workflow, run_id, resource, thread, project, status, header, seq, stamp, display);
 
@@ -95,6 +96,61 @@ async fn set_session_timezone(pool: &PgPool, timezone: &str) -> TestResult {
             .await?;
     }
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn summary_scope_rejects_missing_project_and_hides_legacy_and_foreign_rows() -> TestResult {
+    support::with_scratch_database("SELECT 1", |pool| async move {
+        public_fixture(&pool).await?;
+        for project_id in [None, Some("")] {
+            let result = list_v2_workflow_run_summaries(
+                &pool,
+                WorkflowRunSummaryFilter {
+                    project_id,
+                    ..background_filter("public")
+                },
+            )
+            .await;
+            assert!(matches!(
+                result,
+                Err(WorkflowRunSummaryError::InvalidArgument(_))
+            ));
+        }
+        let public = list_public_v2_workflow_runs(
+            &pool,
+            PublicWorkflowRunFilter {
+                project_id: "",
+                ..public_filter()
+            },
+        )
+        .await;
+        assert!(matches!(
+            public,
+            Err(WorkflowRunListError::InvalidArgument(_))
+        ));
+
+        let background = list_v2_workflow_run_summaries(
+            &pool,
+            WorkflowRunSummaryFilter {
+                resource_id: None,
+                status: None,
+                from_date: None,
+                to_date: None,
+                ..background_filter("public")
+            },
+        )
+        .await?;
+        assert!(!background_ids(&background).contains(&"legacy-null"));
+        assert!(!background_ids(&background).contains(&"project-decoy"));
+        assert!(background_ids(&background).contains(&"a"));
+        let public = list_public_v2_workflow_runs(&pool, public_filter()).await?;
+        assert!(!public_ids(&public).contains(&"legacy-null"));
+        assert!(!public_ids(&public).contains(&"project-decoy"));
+        assert!(public_ids(&public).contains(&"a"));
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

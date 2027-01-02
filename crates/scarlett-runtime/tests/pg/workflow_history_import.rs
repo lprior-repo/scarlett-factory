@@ -28,6 +28,7 @@ CREATE TABLE legacy.scarlett_workflow_snapshot (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     "resourceId" text,
+    project_id text,
     snapshot jsonb NOT NULL,
     "createdAt" timestamp NOT NULL,
     "updatedAt" timestamp NOT NULL,
@@ -38,6 +39,13 @@ CREATE TABLE legacy.scarlett_workflow_snapshot (
 async fn setup(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     initialize_public_workflow_schema(pool).await?;
     sqlx::raw_sql(OLDER_SCHEMA).execute(pool).await?;
+    sqlx::raw_sql(
+        "ALTER TABLE public.scarlett_workflow_runs ALTER COLUMN project_id SET DEFAULT 'project-a'; \
+         ALTER TABLE public.scarlett_workflow_snapshot ALTER COLUMN project_id SET DEFAULT 'project-a'; \
+         ALTER TABLE legacy.scarlett_workflow_snapshot ALTER COLUMN project_id SET DEFAULT 'project-a'",
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -50,8 +58,8 @@ async fn insert_older(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO legacy.scarlett_workflow_snapshot
-           (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
-           VALUES ($1, $2, 'resource-v1', $3, $4::timestamp, $4::timestamp)"#,
+           (workflow_name, run_id, "resourceId", project_id, snapshot, "createdAt", "updatedAt")
+           VALUES ($1, $2, 'resource-v1', 'project-a', $3, $4::timestamp, $4::timestamp)"#,
     )
     .bind(workflow)
     .bind(run)
@@ -71,8 +79,8 @@ async fn insert_public_older(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO public.scarlett_workflow_snapshot
-           (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
-           VALUES ($1, $2, 'resource-v1', $3, $4::timestamp, $4::timestamp)"#,
+           (workflow_name, run_id, "resourceId", project_id, snapshot, "createdAt", "updatedAt")
+           VALUES ($1, $2, 'resource-v1', 'project-a', $3, $4::timestamp, $4::timestamp)"#,
     )
     .bind(workflow)
     .bind(run)
@@ -170,7 +178,7 @@ async fn run_expired_owner_lock_order_case(
                         workflow_name: workflow,
                         run_id,
                         resource_id: None,
-                project_id: None,
+                        project_id: Some("project-a"),
                         thread_id: None,
                         header: &json!({"status":"writer"}),
                         steps: &steps,
@@ -221,6 +229,92 @@ async fn run_expired_owner_lock_order_case(
     );
     assert!(writer.await?);
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn replace_native_requires_matching_non_null_source_and_destination_projects()
+-> Result<(), Box<dyn Error>> {
+    support::with_scratch_database("", |pool| async move {
+        setup(&pool).await?;
+        for (label, source_project, native_project) in [
+            ("both-null", None, None),
+            ("null-source", None, Some("project-a")),
+            ("null-native", Some("project-a"), None),
+            ("foreign", Some("project-b"), Some("project-a")),
+        ] {
+            let workflow = format!("replace-{label}");
+            sqlx::query(
+                "INSERT INTO legacy.scarlett_workflow_snapshot \
+                 (workflow_name, run_id, \"resourceId\", project_id, snapshot, \"createdAt\", \"updatedAt\") \
+                 VALUES ($1, 'run', 'resource-v1', $2, '{\"status\":\"legacy\"}', \
+                         '2024-01-01', '2024-01-01')",
+            )
+            .bind(&workflow)
+            .bind(source_project)
+            .execute(&pool)
+            .await?;
+            sqlx::query(
+                "INSERT INTO public.scarlett_workflow_runs \
+                 (workflow_name, run_id, project_id, status, header, \"lastSeq\", \"startStateSeq\", \
+                  \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
+                  \"runToken\", \"createdAt\", \"updatedAt\") \
+                 VALUES ($1, 'run', $2, 'native', '{\"marker\":\"original\"}', 1, 0, false, 0, 0, 0, \
+                         'native-token', '2023-01-01', '2023-01-01')",
+            )
+            .bind(&workflow)
+            .bind(native_project)
+            .execute(&pool)
+            .await?;
+            assert!(matches!(
+                import_workflow_history_v1(&pool, "legacy", &workflow, "run").await,
+                Err(WorkflowHistoryImportError::Database(sqlx::Error::RowNotFound))
+            ));
+            let unchanged: (Option<String>, Value, String) = sqlx::query_as(
+                "SELECT project_id, header, \"runToken\" FROM public.scarlett_workflow_runs \
+                 WHERE workflow_name = $1 AND run_id = 'run'",
+            )
+            .bind(&workflow)
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(unchanged.0.as_deref(), native_project);
+            assert_eq!(unchanged.1, json!({"marker":"original"}));
+            assert_eq!(unchanged.2, "native-token");
+        }
+
+        insert_older(
+            &pool,
+            "replace-matching",
+            "run",
+            json!({"status":"legacy"}),
+            "2024-01-01 00:00:00",
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_workflow_runs \
+             (workflow_name, run_id, project_id, status, header, \"lastSeq\", \"startStateSeq\", \
+              \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
+              \"runToken\", \"createdAt\", \"updatedAt\") \
+             VALUES ('replace-matching', 'run', 'project-a', 'native', '{\"marker\":\"original\"}', \
+                     1, 0, false, 0, 0, 0, 'native-token', '2023-01-01', '2023-01-01')",
+        )
+        .execute(&pool)
+        .await?;
+        assert_eq!(
+            import_workflow_history_v1(&pool, "legacy", "replace-matching", "run").await?,
+            WorkflowHistoryImportOutcome::Imported { entries: 0 }
+        );
+        let replaced: (Option<String>, Value) = sqlx::query_as(
+            "SELECT project_id, header FROM public.scarlett_workflow_runs \
+             WHERE workflow_name = 'replace-matching' AND run_id = 'run'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(replaced.0.as_deref(), Some("project-a"));
+        assert_eq!(replaced.1["status"], "legacy");
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

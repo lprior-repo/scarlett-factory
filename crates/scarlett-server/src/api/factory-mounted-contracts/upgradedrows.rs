@@ -29,6 +29,18 @@ async fn upgraded() -> TestResult<Upgraded> {
     }
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::observability_store::install(&pool).await?;
+    // The shared contract client sends this project header; upgraded legacy runs are
+    // backfilled to it the same way a deployment backfill migration would.
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name) VALUES ('11111111-1111-1111-1111-111111111111'::uuid, 'org', 'test', 'test') ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_runs SET project_id = '11111111-1111-1111-1111-111111111111' WHERE project_id IS NULL",
+    )
+    .execute(&pool)
+    .await?;
     let (shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown_rx);
     runtime.live_runs.register_run("thread-2", "live-run", true);

@@ -70,6 +70,7 @@ async fn create_snapshot(
         "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"resourceId\" TEXT, \
          ADD COLUMN IF NOT EXISTS \"createdAtZ\" TIMESTAMPTZ, \
          ADD COLUMN IF NOT EXISTS \"updatedAtZ\" TIMESTAMPTZ, \
+         ADD COLUMN IF NOT EXISTS project_id TEXT, \
          ALTER COLUMN \"createdAtZ\" SET DEFAULT NOW(), ALTER COLUMN \"updatedAtZ\" SET DEFAULT NOW()",
     ))
         .execute(&mut **tx)
@@ -229,6 +230,11 @@ async fn create_default_indexes(
             "workflow_name, status, \"createdAt\" DESC",
         ),
         ("scarlett_workflow_runs_threadid_idx", runs, "\"threadId\""),
+        (
+            "scarlett_workflow_runs_project_idx",
+            runs,
+            "workflow_name, project_id, run_id",
+        ),
         (
             "scarlett_workflow_run_entries_step_idx",
             entries,

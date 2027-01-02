@@ -338,10 +338,10 @@ pub(super) async fn persist_prepared_run(
         checkpoint_execution(
             &mut tx,
             run.workflow_id,
-        fence,
-        resource_id,
-        run.project_id,
-        &pending,
+            fence,
+            resource_id,
+            run.project_id,
+            &pending,
             &header,
             None,
         )
@@ -633,9 +633,10 @@ pub(super) async fn bulk_restart_sweep(
     let mut restarted = 0_usize;
     let mut skipped = 0_usize;
     loop {
-        let mut run_ids = sqlx::query_scalar::<_, String>(
-            "SELECT run_id FROM public.scarlett_workflow_runs
+        let mut run_ids = sqlx::query_as::<_, (String, String)>(
+            "SELECT run_id, project_id FROM public.scarlett_workflow_runs
              WHERE workflow_name = $1 AND status IN ('running','waiting')
+               AND project_id IS NOT NULL AND project_id <> ''
                AND ($2::text IS NULL OR run_id > $2) AND run_id <= $3
              ORDER BY run_id LIMIT $4",
         )
@@ -645,16 +646,16 @@ pub(super) async fn bulk_restart_sweep(
         .bind(BULK_RESTART_PAGE_SIZE)
         .fetch_all(pool)
         .await?;
-        let Some(end) = run_ids.last() else {
+        let Some(end) = run_ids.last().map(|(run_id, _)| run_id.clone()) else {
             break;
         };
-        for run_id in &run_ids {
+        for (run_id, project_id) in &run_ids {
             let run = MountedRun {
                 pool,
                 workflow_id,
                 workflow,
                 run_id,
-                project_id: None,
+                project_id: Some(project_id),
             };
             match replay_execution(run, "restart", None, &headers).await {
                 Ok(response) if response.status().is_success() => restarted += 1,
@@ -665,10 +666,10 @@ pub(super) async fn bulk_restart_sweep(
                 }
             }
         }
-        if end == &last {
+        if end == last {
             break;
         }
-        after = run_ids.pop();
+        after = run_ids.pop().map(|(run_id, _)| run_id);
     }
     tracing::info!(
         workflow_id,

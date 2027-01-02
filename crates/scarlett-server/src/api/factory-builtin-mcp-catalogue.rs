@@ -189,6 +189,7 @@ pub(super) struct Catalogue<'a> {
     server: &'a Server,
     groups: Vec<&'static str>,
     read_only: bool,
+    project: Option<String>,
 }
 
 impl<'a> Catalogue<'a> {
@@ -212,10 +213,16 @@ impl<'a> Catalogue<'a> {
                 narrow(key, value.to_str().unwrap_or_default());
             }
         }
+        let project = request
+            .headers()
+            .get("x-scarlett-project")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
         Self {
             server,
             groups,
             read_only,
+            project,
         }
     }
 
@@ -409,7 +416,12 @@ impl<'a> Catalogue<'a> {
             .header(header::HOST, "localhost")
             .header("origin", "http://localhost")
             .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json")
+            .header(header::ACCEPT, "application/json");
+        let request = match &self.project {
+            Some(project) => request.header("x-scarlett-project", project),
+            None => request,
+        };
+        let request = request
             .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
             .map_err(|_| invalid())?;
         let response = self

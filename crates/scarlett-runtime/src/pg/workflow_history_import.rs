@@ -1010,14 +1010,15 @@ async fn persist_import(
     let run_sql = if replace_native {
         format!(
             "UPDATE {RUNS} SET \"resourceId\" = COALESCE($3, \"resourceId\"), \
-             \"threadId\" = COALESCE($4, \"threadId\"), project_id = COALESCE($16, project_id), \
+             \"threadId\" = COALESCE($4, \"threadId\"), \
              status = $5, header = $6::jsonb, \
              \"lastSeq\" = $7, \"startStateSeq\" = 0, \"stateShared\" = false, \
              \"stateSeq\" = $8, \"statePatchCount\" = $9, \"statePatchBytes\" = $10, \
              \"stateBytes\" = $11, \"runToken\" = gen_random_uuid()::text, \
              \"createdAt\" = $12::timestamp, \"updatedAt\" = $13::timestamp, \
              \"createdAtZ\" = $14::timestamptz, \"updatedAtZ\" = $15::timestamptz \
-             WHERE workflow_name = $1 AND run_id = $2 AND NOT \"stateShared\" RETURNING run_id"
+             WHERE workflow_name = $1 AND run_id = $2 AND NOT \"stateShared\" \
+               AND project_id IS NOT NULL AND project_id = $16 RETURNING run_id"
         )
     } else {
         format!(
@@ -1044,7 +1045,7 @@ async fn persist_import(
         .bind(patch_bytes)
         .bind(state_bytes)
         .bind(&older_data.created_at)
-        .bind(older_data.updated_at)
+        .bind(&older_data.updated_at)
         .bind(older_data.created_at_z.as_deref())
         .bind(older_data.updated_at_z.as_deref())
         .bind(older_data.project_id.as_deref())

@@ -118,25 +118,40 @@ fn invalid_body(field: &str, message: &str, headers: &HeaderMap) -> Response {
     )
 }
 
-fn create_run_body(bytes: &[u8]) -> Result<Option<String>, ()> {
-    let body = serde_json::from_slice::<Value>(bytes).map_err(|_| ())?;
-    let object = body.as_object().ok_or(())?;
-    if object
-        .keys()
-        .any(|key| !matches!(key.as_str(), "resourceId" | "disableScorers"))
-    {
-        return Err(());
+fn create_run_body(bytes: &[u8], headers: &HeaderMap) -> Result<Option<String>, Response> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
     }
+    let body = serde_json::from_slice::<Value>(bytes)
+        .map_err(|_| invalid_body("body", "Invalid JSON", headers))?;
+    let object = body
+        .as_object()
+        .ok_or_else(|| invalid_body("root", "Invalid input: expected object", headers))?;
     let resource_id = match object.get("resourceId") {
         None => None,
         Some(Value::String(value)) => Some(value.clone()),
-        Some(_) => return Err(()),
+        Some(value) => {
+            return Err(invalid_body(
+                "resourceId",
+                &format!(
+                    "Invalid input: expected string, received {}",
+                    super::factory_scarlett_api_builder::received_type(Some(value))
+                ),
+                headers,
+            ));
+        }
     };
-    if object
-        .get("disableScorers")
-        .is_some_and(|value| !value.is_boolean())
+    if let Some(value) = object.get("disableScorers")
+        && !value.is_boolean()
     {
-        return Err(());
+        return Err(invalid_body(
+            "disableScorers",
+            &format!(
+                "Invalid input: expected boolean, received {}",
+                super::factory_scarlett_api_builder::received_type(Some(value))
+            ),
+            headers,
+        ));
     }
     Ok(resource_id)
 }
@@ -332,16 +347,17 @@ async fn bulk_restart(
     workflow_id: &str,
     workflow: &Value,
     background: bool,
+    project_id: &str,
     headers: &HeaderMap,
 ) -> Response {
-    if background && spawn_bulk_restart_sweep(storage, workflow_id, workflow).await {
+    if background && spawn_bulk_restart_sweep(storage, workflow_id, workflow, project_id).await {
         return native_json(
             StatusCode::OK,
             json!({"message": BULK_RESTART_MESSAGE}),
             headers,
         );
     }
-    if let Err(cause) = bulk_restart_sweep(storage, workflow_id, workflow).await {
+    if let Err(cause) = bulk_restart_sweep(storage, workflow_id, workflow, project_id).await {
         tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
         return error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -360,6 +376,7 @@ async fn bulk_restart_sweep(
     storage: &ProjectReads,
     workflow_id: &str,
     workflow: &Value,
+    project_id: &str,
 ) -> Result<(), String> {
     if is_processor_workflow(workflow_id) {
         return execution::bulk_restart_sweep(&storage.pool, workflow_id, workflow)
@@ -368,10 +385,11 @@ async fn bulk_restart_sweep(
     }
     let last = sqlx::query_scalar::<_, Option<String>>(
         "SELECT max(run_id) FROM public.scarlett_workflow_runs
-         WHERE workflow_name = $1 AND status IN ('running','waiting')
+         WHERE workflow_name = $1 AND status IN ('running','waiting') AND project_id = $2
            AND header ->> 'scarlettEngine' = 'scarlett-v1'",
     )
     .bind(workflow_id)
+    .bind(project_id)
     .fetch_one(&storage.pool)
     .await
     .map_err(|cause| cause.to_string())?;
@@ -382,7 +400,7 @@ async fn bulk_restart_sweep(
     loop {
         let run_ids = sqlx::query_scalar::<_, String>(
             "SELECT run_id FROM public.scarlett_workflow_runs
-             WHERE workflow_name = $1 AND status IN ('running','waiting')
+             WHERE workflow_name = $1 AND status IN ('running','waiting') AND project_id = $4
                AND header ->> 'scarlettEngine' = 'scarlett-v1'
                AND ($2::text IS NULL OR run_id > $2) AND run_id <= $3
              ORDER BY run_id LIMIT 256",
@@ -390,6 +408,7 @@ async fn bulk_restart_sweep(
         .bind(workflow_id)
         .bind(after.as_deref())
         .bind(&last)
+        .bind(project_id)
         .fetch_all(&storage.pool)
         .await
         .map_err(|cause| cause.to_string())?;
@@ -428,6 +447,7 @@ async fn spawn_bulk_restart_sweep(
     storage: &ProjectReads,
     workflow_id: &str,
     workflow: &Value,
+    project_id: &str,
 ) -> bool {
     let Ok(permit) = BULK_RESTART_SWEEPS.permits.clone().try_acquire_owned() else {
         return false;
@@ -440,9 +460,12 @@ async fn spawn_bulk_restart_sweep(
     let storage = storage.clone();
     let workflow_id = workflow_id.to_owned();
     let workflow = workflow.clone();
+    let project_id = project_id.to_owned();
     tasks.spawn(async move {
         let _permit = permit;
-        if let Err(cause) = bulk_restart_sweep(&storage, &workflow_id, &workflow).await {
+        if let Err(cause) =
+            bulk_restart_sweep(&storage, &workflow_id, &workflow, &project_id).await
+        {
             tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
         }
     });
@@ -784,7 +807,7 @@ pub(super) async fn handle(
             .execute(&mut *tx)
             .await?;
             let counts = sqlx::query_as::<_, (String, i64, i64)>(
-                "SELECT workflow_name, COUNT(*) FILTER (WHERE status = 'running'),
+                "SELECT workflow_name, COUNT(*) FILTER (WHERE status IN ('running','waiting')),
                         COUNT(*) FILTER (WHERE status = 'suspended')
                  FROM public.scarlett_workflow_runs WHERE workflow_name = ANY($1) AND project_id = $2
                  GROUP BY workflow_name",
@@ -883,10 +906,15 @@ pub(super) async fn handle(
             if request.method() == Method::POST
                 && let [_, "runs", run_id, "steps", "execute"] = segments.as_slice()
             {
+                let project = match project_scope::resolve(&storage.pool, headers).await {
+                    Ok(project) => project,
+                    Err(response) => return response,
+                };
                 return dynamic::remote::handle(
                     &storage,
                     workflow_id,
                     &run_detail::decode_segment(run_id),
+                    &project.project_id.to_string(),
                     request,
                     headers,
                 )
@@ -919,11 +947,16 @@ pub(super) async fn handle(
                         | Some(&"restart-all-active-workflow-runs-async")
                 )
             {
+                let project = match project_scope::resolve(&storage.pool, headers).await {
+                    Ok(project) => project,
+                    Err(response) => return response,
+                };
                 return bulk_restart(
                     &storage,
                     workflow_id,
                     workflow,
                     segments.get(1) == Some(&"restart-all-active-workflow-runs"),
+                    &project.project_id.to_string(),
                     headers,
                 )
                 .await;
@@ -942,11 +975,9 @@ pub(super) async fn handle(
                     Ok(project) => project,
                     Err(response) => return response,
                 };
-                let resource_id = match create_run_body(&bytes) {
+                let resource_id = match create_run_body(&bytes, headers) {
                     Ok(resource_id) => resource_id,
-                    Err(()) => {
-                        return error(StatusCode::BAD_REQUEST, "Invalid body", headers);
-                    }
+                    Err(response) => return response,
                 };
                 return create_run(
                     &storage.pool,

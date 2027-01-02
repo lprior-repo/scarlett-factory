@@ -271,7 +271,7 @@ fn query_value(query: &str, name: &str) -> Option<Value> {
     }
 }
 
-fn received_type(value: Option<&Value>) -> &'static str {
+pub(super) fn received_type(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
         Some(Value::Null) => "null",

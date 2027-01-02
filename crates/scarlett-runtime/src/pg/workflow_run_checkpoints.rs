@@ -46,6 +46,8 @@ pub enum WorkflowRunCheckpointError {
     Fence(#[from] WorkflowWriteFenceError),
     #[error("workflow checkpoint base version is malformed")]
     InvalidBase,
+    #[error("workflow checkpoint requires a non-empty project scope")]
+    InvalidProject,
     #[error("engine-pinned workflow runs require a valid fence and cannot be canceled")]
     PinnedRunRequiresFence,
     #[error("workflow checkpoint base version {seq} is not stored in {workflow_name}/{run_id}")]
@@ -181,7 +183,6 @@ async fn upsert_run(
          statement_timestamp(), statement_timestamp(), statement_timestamp(), statement_timestamp()) \
         ON CONFLICT (workflow_name, run_id) DO UPDATE SET \
          \"resourceId\" = COALESCE(EXCLUDED.\"resourceId\", r.\"resourceId\"), \
-         project_id = COALESCE(EXCLUDED.project_id, r.project_id), \
          \"threadId\" = EXCLUDED.\"threadId\", status = EXCLUDED.status, header = EXCLUDED.header, \
          \"lastSeq\" = r.\"lastSeq\" + EXCLUDED.\"lastSeq\", \
          \"startStateSeq\" = r.\"lastSeq\" + EXCLUDED.\"lastSeq\", \
@@ -190,7 +191,8 @@ async fn upsert_run(
          \"statePatchBytes\" = CASE WHEN $9::boolean THEN 0 ELSE r.\"statePatchBytes\" END + $12, \
          \"stateBytes\" = CASE WHEN $9::boolean THEN $10 ELSE r.\"stateBytes\" END, \
          \"updatedAt\" = EXCLUDED.\"updatedAt\", \"updatedAtZ\" = EXCLUDED.\"updatedAtZ\" \
-        WHERE ($13::text[] IS NULL OR r.status = ANY($13)) \
+        WHERE r.project_id IS NOT NULL AND r.project_id = EXCLUDED.project_id \
+          AND ($13::text[] IS NULL OR r.status = ANY($13)) \
           AND (r.header ->> 'scarlettEngine' IS DISTINCT FROM 'scarlett-v1' \
                OR ($14::boolean AND r.status <> 'canceled')) \
          RETURNING \"lastSeq\", \"stateShared\", \"runToken\"",
@@ -323,6 +325,12 @@ async fn write_checkpoint(
     tx: &mut Transaction<'_, Postgres>,
     request: WorkflowRunCheckpointRequest<'_>,
 ) -> Result<Option<WorkflowRunCheckpointResult>, WorkflowRunCheckpointError> {
+    if request
+        .project_id
+        .is_none_or(|project_id| project_id.is_empty())
+    {
+        return Err(WorkflowRunCheckpointError::InvalidProject);
+    }
     let no_step_patches = Map::new();
     let entries = journal_entries(
         request.steps,

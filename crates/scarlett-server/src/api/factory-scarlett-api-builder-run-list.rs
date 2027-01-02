@@ -213,7 +213,9 @@ fn parse_field(
         }
         "perPage" | "limit" => {
             let limit = pagination_number(text, issue);
-            if field == "perPage" || params.limit.is_none() {
+            if field == "perPage" && limit.is_some_and(|limit| limit > 100) {
+                issue("Too big: expected number to be <=100");
+            } else if field == "perPage" || params.limit.is_none() {
                 params.limit = limit;
             }
         }

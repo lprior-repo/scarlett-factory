@@ -144,6 +144,7 @@ async fn checkpoint(
         run.workflow_id,
         fence,
         body["resourceId"].as_str(),
+        run.project_id,
         result,
         &header,
         body.get("initialState"),
