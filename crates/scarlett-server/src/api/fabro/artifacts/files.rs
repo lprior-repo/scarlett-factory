@@ -558,22 +558,89 @@ fn patch_backed(
 
 #[cfg(test)]
 mod capture_budget_tests {
-    use super::cut_at_budget;
+    use super::{Origin, patch_backed};
+    use crate::api::fabro::artifacts::patch::{parse_section, split_sections};
+    use crate::api::fabro::artifacts::ports::{Scope, Source};
 
-    #[test]
-    fn a_patch_cut_exactly_at_a_newline_is_still_cut() {
-        assert!(cut_at_budget(true, 64, 64));
+    const COMPLETE: &str = "diff --git a/f.txt b/f.txt\nnew file mode 100644\n--- /dev/null\n+++ b/f.txt\n@@ -0,0 +1 @@\n+hello\n";
+    const NEWLINE_CUT: &str = "diff --git a/f.txt b/f.txt\nnew file mode 100644\nxxxxxxxxxxxxxxx\n";
+    const MID_LINE_CUT: &str = "diff --git a/f.txt b/f.txt\nnew file mode 100644\nyyyyyyyyyyyyyyyy";
+
+    fn origin(truncated: bool) -> Origin {
+        Origin {
+            source: Source::FinalPatch,
+            scope: Scope::Committed,
+            to_sha: None,
+            to_sha_committed_at: None,
+            degraded_reason: None,
+            patch_truncated: truncated,
+        }
+    }
+
+    fn parse(patch: &str, truncated: bool, incomplete_last: bool) -> super::RunFileList {
+        let entries = split_sections(patch)
+            .into_iter()
+            .map(parse_section)
+            .collect();
+        patch_backed(entries, origin(truncated), incomplete_last)
     }
 
     #[test]
-    fn a_patch_cut_mid_line_is_cut() {
-        assert!(cut_at_budget(true, 63, 64));
+    fn an_exact_budget_cut_at_a_newline_marks_the_last_file() {
+        assert_eq!(NEWLINE_CUT.len(), 64);
+        let list = parse(NEWLINE_CUT, true, true);
+        let file = list.data.last().expect("one parsed file");
+        assert_eq!(file.truncated, Some(true));
+        assert_eq!(
+            file.truncation_reason,
+            Some(super::TruncationReason::BudgetExhausted)
+        );
+        assert!(file.unified_patch.is_none());
+        assert!(list.meta.truncated);
     }
 
     #[test]
-    fn a_complete_patch_below_the_capture_budget_is_not_cut() {
-        assert!(!cut_at_budget(true, 63, 64));
-        assert!(!cut_at_budget(false, 64, 64));
+    fn an_exact_budget_cut_mid_line_marks_the_last_file() {
+        assert_eq!(MID_LINE_CUT.len(), 64);
+        assert!(!MID_LINE_CUT.ends_with('\n'));
+        let list = parse(MID_LINE_CUT, true, true);
+        let file = list.data.last().expect("one parsed file");
+        assert_eq!(file.truncated, Some(true));
+        assert_eq!(
+            file.truncation_reason,
+            Some(super::TruncationReason::BudgetExhausted)
+        );
+        assert!(file.unified_patch.is_none());
+        assert!(list.meta.truncated);
+    }
+
+    #[test]
+    fn a_complete_patch_at_the_same_budget_is_not_cut() {
+        let patch = "diff --git a/aa b/aa\n--- a/aa\n+++ b/aa\n@@ -1 +1 @@\n-a\n+bbbbbbbb\n";
+        assert_eq!(patch.len(), 64);
+        let list = parse(patch, false, false);
+        let file = list.data.last().expect("one parsed file");
+        assert_eq!(file.truncated, None);
+        assert!(file.unified_patch.is_some());
+        assert!(!list.meta.truncated);
+    }
+
+    #[test]
+    fn a_complete_patch_below_the_budget_is_not_cut() {
+        let list = parse(COMPLETE, false, false);
+        let file = list.data.last().expect("one parsed file");
+        assert_eq!(file.truncated, None);
+        assert_eq!(file.unified_patch.as_deref(), Some(COMPLETE));
+        assert!(!list.meta.truncated);
+    }
+
+    #[test]
+    fn unrelated_truncation_does_not_mark_a_complete_file() {
+        let list = parse(COMPLETE, true, false);
+        let file = list.data.last().expect("one parsed file");
+        assert_eq!(file.truncated, None);
+        assert_eq!(file.unified_patch.as_deref(), Some(COMPLETE));
+        assert!(list.meta.truncated);
     }
 }
 
