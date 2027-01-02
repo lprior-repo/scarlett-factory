@@ -9,16 +9,23 @@ pub const MAX_INTERACTIVE_IN_FLIGHT: usize = 2;
 pub const BOOKKEEPING_MAX_IN_FLIGHT: usize = 4;
 pub const POSTPONE_MS: i64 = 10_000;
 
+fn saturated_usize(value: f64) -> usize {
+    match usize::try_from(value) {
+        Ok(value) => value,
+        Err(_) => usize::MAX,
+    }
+}
+
 pub fn max_in_flight(requested: Option<f64>) -> usize {
     match requested {
-        Some(value) if value.is_finite() && value > 0.0 => value.floor() as usize,
+        Some(value) if value.is_finite() && value > 0.0 => saturated_usize(value.floor()),
         _ => DEFAULT_MAX_IN_FLIGHT,
     }
 }
 
 pub fn max_interactive_in_flight(requested: Option<f64>) -> usize {
     match requested {
-        Some(value) if value.is_finite() && value >= 0.0 => value.floor() as usize,
+        Some(value) if value.is_finite() && value >= 0.0 => saturated_usize(value.floor()),
         _ => MAX_INTERACTIVE_IN_FLIGHT,
     }
 }
