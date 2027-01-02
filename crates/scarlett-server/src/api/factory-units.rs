@@ -148,6 +148,9 @@ mod factory_gitlab_identity_store;
 #[path = "factory-health.rs"]
 mod factory_health;
 
+#[path = "fabro/mod.rs"]
+pub(crate) mod fabro;
+
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
 

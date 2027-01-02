@@ -940,7 +940,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let background_task_reads = units::BackgroundTaskReads::from_setting(
         launch_environment::var("SCARLETT_BACKGROUND_TASK_READS").as_deref(),
     );
+    // Mount the Fabro access routes after units::router so they sit outside the
+    // Scarlett request gate: the Fabro handlers own their own authentication and
+    // error bodies (matching upstream), instead of the gate's catch-all 401/404.
+    // `/` and `/health` stay with the SPA fallback and health router.
+    let fabro_access = units::fabro::router(&projects);
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
+        .merge(fabro_access)
         .layer(axum::Extension(route_again_wake))
         .layer(axum::Extension(schedule_wake))
         .layer(axum::Extension(background_task_reads))

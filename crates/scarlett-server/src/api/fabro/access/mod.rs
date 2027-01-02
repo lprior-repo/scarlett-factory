@@ -212,6 +212,7 @@ pub struct AccessState {
     pub diagnostics: Arc<dyn DiagnosticsProvider>,
     pub clock: Arc<dyn Clock>,
     cookie_key: Option<Key>,
+    session_secret_configured: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,12 +250,24 @@ impl AccessState {
         diagnostics: Arc<dyn DiagnosticsProvider>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, SessionKeyError> {
+        let session_secret_configured = config.session_secret.as_deref().is_some_and(|secret| {
+            !secret.is_empty() && secret.len() >= MIN_SESSION_SECRET_BYTES
+        });
         let cookie_key = config
             .session_secret
             .as_deref()
+            .filter(|_| session_secret_configured)
             .map(derive_cookie_key)
             .transpose()?;
-        Ok(Self { config, credentials, cli_sessions, diagnostics, clock, cookie_key })
+        Ok(Self {
+            config,
+            credentials,
+            cli_sessions,
+            diagnostics,
+            clock,
+            cookie_key,
+            session_secret_configured,
+        })
     }
 
     fn now(&self) -> DateTime<Utc> {
@@ -284,10 +297,8 @@ pub fn derive_cookie_key(master: &[u8]) -> Result<Key, SessionKeyError> {
     Ok(Key::from(&output))
 }
 
-pub fn router(state: Arc<AccessState>) -> Router {
+fn api_routes(state: Arc<AccessState>) -> Router {
     Router::new()
-        .route("/", get(root))
-        .route("/health", get(health))
         .route("/api/v1/health", get(api_health))
         .route("/api/v1/health/diagnostics", post(run_diagnostics))
         .route("/api/v1/openapi.json", get(openapi_spec))
@@ -299,6 +310,23 @@ pub fn router(state: Arc<AccessState>) -> Router {
         .route("/auth/login/dev-token", post(login_dev_token))
         .layer(middleware::from_fn(request_id_layer))
         .with_state(state)
+}
+
+/// The Fabro access routes that Scarlett does not already own.
+///
+/// `/` and `/health` are served by Scarlett's SPA fallback and health router
+/// respectively; mounting them here would conflict on duplicate routes. Only
+/// the `/api/v1/*` discovery/auth routes and the dev-token login are mounted
+/// into the real application router through this function.
+pub fn api_router(state: Arc<AccessState>) -> Router {
+    api_routes(state)
+}
+
+pub fn router(state: Arc<AccessState>) -> Router {
+    Router::new()
+        .route("/", get(root))
+        .route("/health", get(health))
+        .merge(api_routes(state))
 }
 
 async fn request_id_layer(request: Request, next: middleware::Next) -> Response {
@@ -366,11 +394,18 @@ fn api_error(status: StatusCode, detail: &str, code: Option<&str>) -> Response {
     (status, Json(json!({ "errors": [entry] }))).into_response()
 }
 
+fn session_cookie_present(headers: &HeaderMap) -> bool {
+    parse_cookies(headers).get(SESSION_COOKIE_NAME).is_some()
+}
+
 async fn authenticate(state: &AccessState, headers: &HeaderMap) -> Result<AccessPrincipal, Response> {
-    if let Some(key) = &state.cookie_key
-        && let Some(session) = sessions::read_private_session(headers, key, state.now())
-    {
-        return Ok(session.principal());
+    if session_cookie_present(headers) {
+        let session = state.cookie_key.as_ref().and_then(|key| {
+            sessions::read_private_session(headers, key, state.now())
+        });
+        return session.map(|session| session.principal()).ok_or_else(|| {
+            AuthError::Expired.into_response()
+        });
     }
     state.credentials.resolve(headers).await.map_err(|error| error.into_response())
 }
@@ -446,15 +481,22 @@ async fn run_diagnostics(State(state): State<Arc<AccessState>>, request: Request
 }
 
 async fn list_auth_sessions(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    let principal = match authenticate(&state, request.headers()).await {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
     let now = state.now();
+    let browser_session = state.cookie_key.as_ref().and_then(|key| {
+        sessions::read_private_session(request.headers(), key, now)
+    });
+    if session_cookie_present(request.headers()) && browser_session.is_none() {
+        return AuthError::Expired.into_response();
+    }
+    let principal = match browser_session.as_ref() {
+        Some(session) => session.principal(),
+        None => match state.credentials.resolve(request.headers()).await {
+            Ok(principal) => principal,
+            Err(error) => return error.into_response(),
+        },
+    };
     let mut sessions = Vec::new();
-    if let Some(key) = &state.cookie_key
-        && let Some(session) = sessions::read_private_session(request.headers(), key, now)
-    {
+    if let Some(session) = browser_session {
         match session.browser_entry() {
             Ok(entry) => sessions.push(entry),
             Err(response) => return response,
@@ -520,6 +562,9 @@ struct DevTokenLoginRequest {
 }
 
 async fn login_dev_token(State(state): State<Arc<AccessState>>, request: Request) -> Response {
+    if !state.session_secret_configured {
+        return (StatusCode::CONFLICT, Json(json!({ "error": "SESSION_SECRET is not configured" }))).into_response();
+    }
     let payload = match login_payload(request).await {
         Ok(payload) => payload,
         Err(response) => return response,

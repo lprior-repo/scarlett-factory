@@ -323,6 +323,46 @@ async fn expired_and_tampered_cookies_do_not_authenticate() {
 }
 
 #[tokio::test]
+async fn expired_cookie_is_not_rescued_by_a_bearer_token() {
+    let mut expired = github_session();
+    expired.exp = now().timestamp() - 1;
+    let (status, _, body) = send(app_with(
+        Arc::new(FakeCredentials(Ok(principal()))),
+        Arc::new(FakeCliSessions::default()),
+        Arc::new(FakeDiagnostics { pending: false }),
+        Some(SECRET.to_owned()),
+    ), request(Method::GET, "/api/v1/auth/me")
+        .header(header::COOKIE, session_cookie(&expired))
+        .header(header::AUTHORIZATION, "Bearer valid-cli-token")
+        .body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["errors"][0]["code"], "access_token_expired");
+}
+
+#[tokio::test]
+async fn short_session_secret_returns_conflict_instead_of_preventing_startup() {
+    let (status, _, body) = send(app_with(
+        Arc::new(FakeCredentials(Err(AuthError::Missing))),
+        Arc::new(FakeCliSessions::default()),
+        Arc::new(FakeDiagnostics { pending: false }),
+        Some("short".to_owned()),
+    ), request(Method::POST, "/auth/login/dev-token")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"token": TOKEN}).to_string())).unwrap()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"], "SESSION_SECRET is not configured");
+}
+
+#[tokio::test]
+async fn bearer_only_session_listing_has_no_browser_entry() {
+    let (status, _, body) = send(app(), request(Method::GET, "/api/v1/auth/sessions")
+        .header(header::AUTHORIZATION, "Bearer valid-cli-token")
+        .body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"sessions": []}));
+}
+
+#[tokio::test]
 async fn auth_me_and_user_return_the_authenticated_identity() {
     let cookie = session_cookie(&github_session());
     let (status, _, body) = send(app_with(
