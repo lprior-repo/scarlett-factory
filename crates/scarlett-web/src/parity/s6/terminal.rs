@@ -706,7 +706,10 @@ pub fn TerminalScreen(
         });
     }));
     let terminal_path = workflow_id.as_deref().map(|workflow| {
-        super::routes::terminal_full_path(workflow, &run_id, selected_project.as_deref())
+        format!(
+            "/dioxus{}",
+            super::routes::terminal_full_path(workflow, &run_id, selected_project.as_deref())
+        )
     });
     let connected_resize = send_resize.clone();
     use_effect(move || {
