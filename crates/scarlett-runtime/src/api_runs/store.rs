@@ -169,7 +169,7 @@ fn canonical(value: &Value, out: &mut String) {
     }
 }
 
-fn request_digest(start: &Start, kind: &str, identity: &str) -> [u8; 32] {
+pub(crate) fn request_digest(start: &Start, kind: &str, identity: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();
     let mut field = |text: &str| {
         hasher.update(text.len().to_string());

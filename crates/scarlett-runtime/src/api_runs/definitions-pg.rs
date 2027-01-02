@@ -6,7 +6,7 @@ use sqlx::{PgPool, Row};
 
 use super::definitions::{
     CreatedRun, DefinitionError, PreparedDefinition, Principal, RunDefinitions, RunIntent,
-    StoredDefinition, Ulid, decode_definition, store_definition,
+    StoredDefinition, Ulid, decode_definition, get, store_definition,
 };
 use super::versions::ProjectScope;
 use super::{ApiRunError, Identity, Parent, Scope, Start};
@@ -52,6 +52,7 @@ fn context_of(definition: &PreparedDefinition, intent: &RunIntent) -> Value {
         "target": definition.target,
         "environment_id": definition.environment_id,
         "args": intent.args,
+        "manifest_settings": intent.manifest_settings,
     })
 }
 
@@ -67,7 +68,7 @@ fn settings_of(definition: &PreparedDefinition) -> Value {
     })
 }
 
-fn start_of(definition: &PreparedDefinition, intent: &RunIntent) -> Start {
+pub(crate) fn start_of(definition: &PreparedDefinition, intent: &RunIntent) -> Start {
     Start {
         identity: Identity::Ulid(definition.run_id.0),
         source: definition.source.clone(),
@@ -78,6 +79,14 @@ fn start_of(definition: &PreparedDefinition, intent: &RunIntent) -> Start {
         settings: settings_of(definition),
         alias: None,
     }
+}
+
+pub(crate) fn digest_of(definition: &PreparedDefinition, intent: &RunIntent) -> [u8; 32] {
+    super::store::request_digest(
+        &start_of(definition, intent),
+        "ulid",
+        &definition.run_id.to_string(),
+    )
 }
 
 fn run_error(error: ApiRunError, definition: &PreparedDefinition) -> DefinitionError {
@@ -93,8 +102,9 @@ fn run_error(error: ApiRunError, definition: &PreparedDefinition) -> DefinitionE
         ApiRunError::NotFound => {
             DefinitionError::ParentNotFound(definition.parent_id.unwrap_or(definition.run_id))
         }
-        ApiRunError::Conflict | ApiRunError::Cycle => {
-            DefinitionError::AlreadyExists(definition.run_id)
+        ApiRunError::Conflict => DefinitionError::AlreadyExists(definition.run_id),
+        ApiRunError::Cycle => {
+            DefinitionError::InvalidParent("Parent link would create a cycle.".to_owned())
         }
         ApiRunError::Database(reason) => DefinitionError::Database(sqlx::Error::Protocol(reason)),
         ApiRunError::Unavailable(reason) => {
@@ -104,26 +114,233 @@ fn run_error(error: ApiRunError, definition: &PreparedDefinition) -> DefinitionE
     }
 }
 
+struct NativeRow {
+    digest: Vec<u8>,
+}
+
+struct PendingRow {
+    digest: Option<Vec<u8>>,
+    started: bool,
+}
+
+async fn native_row(
+    pool: &PgPool,
+    scope: &ProjectScope,
+    run_id: Ulid,
+) -> Result<Option<NativeRow>, DefinitionError> {
+    let row = sqlx::query(
+        "SELECT request_digest FROM public.scarlett_api_runs
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(scope.org())
+    .bind(scope.project().to_string())
+    .bind(super::ulid_to_uuid(run_id.0))
+    .fetch_optional(pool)
+    .await?;
+    row.map(|row| {
+        Ok(NativeRow {
+            digest: row.try_get("request_digest")?,
+        })
+    })
+    .transpose()
+}
+
+async fn pending_row(
+    pool: &PgPool,
+    scope: &ProjectScope,
+    run_id: Ulid,
+) -> Result<Option<PendingRow>, DefinitionError> {
+    let row = sqlx::query(
+        "SELECT request_digest, started_at IS NOT NULL AS started
+         FROM public.scarlett_api_run_definitions
+         WHERE org = $1 AND project_id = $2 AND run_id = $3",
+    )
+    .bind(scope.org())
+    .bind(scope.project())
+    .bind(run_id.to_string())
+    .fetch_optional(pool)
+    .await?;
+    row.map(|row| {
+        Ok(PendingRow {
+            digest: row.try_get("request_digest")?,
+            started: row.try_get("started")?,
+        })
+    })
+    .transpose()
+}
+
+async fn mark_started(
+    pool: &PgPool,
+    scope: &ProjectScope,
+    run_id: Ulid,
+    digest: &[u8; 32],
+) -> Result<bool, DefinitionError> {
+    let result = sqlx::query(
+        "UPDATE public.scarlett_api_run_definitions d
+         SET native_run_id = n.run_id, started_at = n.created_at
+         FROM public.scarlett_api_runs n
+         WHERE d.org = $1 AND d.project_id = $2 AND d.run_id = $3
+           AND n.org = d.org AND n.project_id = d.project_id::text AND n.run_id = $4
+           AND n.request_digest = $5 AND d.request_digest = $5
+           AND d.started_at IS NULL",
+    )
+    .bind(scope.org())
+    .bind(scope.project())
+    .bind(run_id.to_string())
+    .bind(super::ulid_to_uuid(run_id.0))
+    .bind(digest.as_slice())
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+async fn recover_native(
+    pool: &PgPool,
+    scope: &ProjectScope,
+    run_id: Ulid,
+    digest: &[u8; 32],
+    native: NativeRow,
+) -> Result<StoredDefinition, DefinitionError> {
+    if native.digest.as_slice() != digest.as_slice() {
+        return Err(DefinitionError::AlreadyExists(run_id));
+    }
+    let pending = pending_row(pool, scope, run_id)
+        .await?
+        .ok_or(DefinitionError::AlreadyExists(run_id))?;
+    if pending.started || pending.digest.as_deref() != Some(digest.as_slice()) {
+        return Err(DefinitionError::AlreadyExists(run_id));
+    }
+    if mark_started(pool, scope, run_id, digest).await? {
+        return get(pool, scope, run_id).await;
+    }
+    match get(pool, scope, run_id).await {
+        Err(DefinitionError::NotFound(_)) => Err(DefinitionError::AlreadyExists(run_id)),
+        result => result,
+    }
+}
+
+async fn delete_pending(
+    pool: &PgPool,
+    scope: &ProjectScope,
+    run_id: Ulid,
+    digest: &[u8; 32],
+) -> Result<u64, DefinitionError> {
+    let result = sqlx::query(
+        "DELETE FROM public.scarlett_api_run_definitions d
+         WHERE d.org = $1 AND d.project_id = $2 AND d.run_id = $3
+           AND d.request_digest = $4 AND d.started_at IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM public.scarlett_api_runs n
+               WHERE n.org = d.org AND n.project_id = d.project_id::text AND n.run_id = $5
+           )",
+    )
+    .bind(scope.org())
+    .bind(scope.project())
+    .bind(run_id.to_string())
+    .bind(digest.as_slice())
+    .bind(super::ulid_to_uuid(run_id.0))
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+struct RunLock {
+    transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+}
+
+impl RunLock {
+    async fn unlock(self) -> Result<(), DefinitionError> {
+        self.transaction.rollback().await?;
+        Ok(())
+    }
+}
+
+async fn lock_run(
+    pool: &PgPool,
+    scope: &ProjectScope,
+    run_id: Ulid,
+) -> Result<RunLock, DefinitionError> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{}:{}:{run_id}", scope.org(), scope.project()))
+        .execute(&mut *transaction)
+        .await?;
+    Ok(RunLock { transaction })
+}
+
+fn is_refusal(error: &ApiRunError) -> bool {
+    matches!(
+        error,
+        ApiRunError::Invalid(_)
+            | ApiRunError::TooLarge(_)
+            | ApiRunError::NotFound
+            | ApiRunError::Conflict
+            | ApiRunError::Cycle
+    )
+}
+
 pub(crate) async fn start_native_run(
     pool: &PgPool,
     scope: &ProjectScope,
     definition: &PreparedDefinition,
     intent: &RunIntent,
     principal: &Principal,
-) -> Result<i64, DefinitionError> {
-    match get(pool, scope, definition.run_id).await {
-        Ok(_) => return Err(DefinitionError::AlreadyExists(definition.run_id)),
-        Err(DefinitionError::NotFound(_)) => {}
-        Err(error) => return Err(error),
+) -> Result<StoredDefinition, DefinitionError> {
+    let lock = lock_run(pool, scope, definition.run_id).await?;
+    let result = start_native_run_locked(pool, scope, definition, intent, principal).await;
+    let unlocked = lock.unlock().await;
+    match (result, unlocked) {
+        (Ok(stored), Ok(())) => Ok(stored),
+        (Ok(_), Err(error)) | (Err(error), _) => Err(error),
     }
+}
+
+async fn start_native_run_locked(
+    pool: &PgPool,
+    scope: &ProjectScope,
+    definition: &PreparedDefinition,
+    intent: &RunIntent,
+    principal: &Principal,
+) -> Result<StoredDefinition, DefinitionError> {
+    let digest = digest_of(definition, intent);
     let run_scope = Scope::new(scope.org(), scope.project().to_string())
         .map_err(|error| DefinitionError::RunPort(error.to_string()))?;
-    let run = super::start(pool, &run_scope, start_of(definition, intent))
-        .await
-        .map_err(|error| run_error(error, definition))?;
+    if let Some(native) = native_row(pool, scope, definition.run_id).await? {
+        let pending = pending_row(pool, scope, definition.run_id).await?;
+        if pending
+            .is_some_and(|row| !row.started && row.digest.as_deref() == Some(digest.as_slice()))
+        {
+            return recover_native(pool, scope, definition.run_id, &digest, native).await;
+        }
+        return Err(DefinitionError::AlreadyExists(definition.run_id));
+    }
     let mut connection = pool.acquire().await?;
-    store_definition(&mut connection, scope, definition, principal).await?;
-    Ok(run.created_at.timestamp())
+    store_definition(&mut connection, scope, definition, principal, &digest).await?;
+    drop(connection);
+    match super::start(pool, &run_scope, start_of(definition, intent)).await {
+        Ok(_) => {
+            if mark_started(pool, scope, definition.run_id, &digest).await? {
+                return get(pool, scope, definition.run_id).await;
+            }
+            if let Some(native) = native_row(pool, scope, definition.run_id).await? {
+                return recover_native(pool, scope, definition.run_id, &digest, native).await;
+            }
+            Err(DefinitionError::AlreadyExists(definition.run_id))
+        }
+        Err(error) => {
+            if let Some(native) = native_row(pool, scope, definition.run_id).await? {
+                return recover_native(pool, scope, definition.run_id, &digest, native).await;
+            }
+            if is_refusal(&error)
+                && delete_pending(pool, scope, definition.run_id, &digest).await? == 0
+            {
+                if let Some(native) = native_row(pool, scope, definition.run_id).await? {
+                    return recover_native(pool, scope, definition.run_id, &digest, native).await;
+                }
+            }
+            Err(run_error(error, definition))
+        }
+    }
 }
 
 impl RunDefinitions for PgRunDefinitions {
@@ -135,9 +352,9 @@ impl RunDefinitions for PgRunDefinitions {
         principal: Principal,
     ) -> Pin<Box<dyn Future<Output = Result<CreatedRun, DefinitionError>> + Send + 'a>> {
         Box::pin(async move {
-            let created_at =
+            let stored =
                 start_native_run(&self.pool, &scope, &definition, &intent, &principal).await?;
-            Ok(CreatedRun::submitted(&definition, principal, created_at))
+            Ok(stored.created_run())
         })
     }
 
@@ -158,9 +375,18 @@ impl RunDefinitions for PgRunDefinitions {
                         d.created_by, EXTRACT(EPOCH FROM d.created_at)::BIGINT AS created_at,
                         (SELECT count(*) FROM public.scarlett_api_run_definitions c
                          WHERE c.org = d.org AND c.project_id = d.project_id
-                           AND c.parent_id = d.run_id) AS children_count
+                           AND c.parent_id = d.run_id AND c.started_at IS NOT NULL
+                           AND EXISTS (SELECT 1 FROM public.scarlett_api_runs cn
+                                       WHERE cn.org = c.org AND cn.project_id = c.project_id::text
+                                         AND cn.run_id = c.native_run_id
+                                         AND cn.request_digest = c.request_digest)) AS children_count
                  FROM public.scarlett_api_run_definitions d
                  WHERE d.org = $1 AND d.project_id = $2 AND d.workflow_slug = $3
+                   AND d.started_at IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM public.scarlett_api_runs n
+                               WHERE n.org = d.org AND n.project_id = d.project_id::text
+                                 AND n.run_id = d.native_run_id
+                                 AND n.request_digest = d.request_digest)
                  ORDER BY d.created_at DESC, d.run_id DESC
                  LIMIT $4 OFFSET $5",
             )

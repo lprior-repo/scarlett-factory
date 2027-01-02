@@ -41,12 +41,14 @@ impl Authority for FakeAuthority {
 
 struct FakeRuns {
     created: std::sync::Mutex<Vec<CreatedRun>>,
+    intents: std::sync::Mutex<Vec<RunIntent>>,
 }
 
 impl FakeRuns {
     fn new() -> Self {
         Self {
             created: std::sync::Mutex::new(Vec::new()),
+            intents: std::sync::Mutex::new(Vec::new()),
         }
     }
 }
@@ -56,12 +58,13 @@ impl RunDefinitions for FakeRuns {
         &'a self,
         scope: ProjectScope,
         definition: PreparedDefinition,
-        _intent: RunIntent,
+        intent: RunIntent,
         principal: Principal,
     ) -> Pin<Box<dyn Future<Output = Result<CreatedRun, DefinitionError>> + Send + 'a>> {
         Box::pin(async move {
             let _ = scope;
             let run = CreatedRun::submitted(&definition, principal, 1_700_000_000);
+            self.intents.lock().unwrap().push(intent);
             self.created.lock().unwrap().push(run.clone());
             Ok(run)
         })
@@ -95,8 +98,19 @@ async fn db_pool() -> PgPool {
         .connect(&url)
         .await
         .unwrap();
+    scarlett_runtime::flow::owner::install(&pool).await.unwrap();
+    sqlx::raw_sql(include_str!("../../../../../migrations/0100-api-runs.sql"))
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::raw_sql(include_str!(
         "../../../../../migrations/0120-api-workflow-versions.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../../../../migrations/0170-fb12-catalog.sql"
     ))
     .execute(&pool)
     .await
@@ -104,12 +118,80 @@ async fn db_pool() -> PgPool {
     pool
 }
 
-fn app(pool: PgPool) -> Router {
+fn app_with_runs(pool: PgPool, runs: Arc<FakeRuns>) -> Router {
     router(AppState {
+        configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
         pool,
-        runs: Arc::new(FakeRuns::new()),
+        runs,
         authority: Arc::new(FakeAuthority),
     })
+}
+
+fn app(pool: PgPool) -> Router {
+    app_with_runs(pool, Arc::new(FakeRuns::new()))
+}
+
+fn configuration_scope(scope: &ProjectScope) -> Scope {
+    Scope::new(scope.org().to_owned(), scope.project())
+}
+
+fn environment_settings(marker: &str) -> super::configuration::EnvironmentSettings {
+    super::configuration::EnvironmentSettings {
+        provider: "docker".to_owned(),
+        cwd: None,
+        image: super::configuration::ImageSettings {
+            docker: Some("alpine:3.20".to_owned()),
+            dockerfile: None,
+        },
+        resources: super::configuration::ResourceSettings::default(),
+        network: super::configuration::NetworkSettings::default(),
+        lifecycle: super::configuration::LifecycleSettings::default(),
+        labels: std::collections::HashMap::new(),
+        env: std::collections::HashMap::from([("MARKER".to_owned(), marker.to_owned())]),
+    }
+}
+
+async fn seed_environment(pool: &PgPool, scope: &ProjectScope, id: &str, marker: &str) {
+    PgConfigurationStore::new(pool.clone(), false)
+        .create(
+            configuration_scope(scope),
+            super::configuration::ConfigurationId::new(
+                super::configuration::ConfigurationKind::Environment,
+                id,
+            )
+            .unwrap(),
+            environment_settings(marker),
+        )
+        .await
+        .unwrap();
+}
+
+fn run_intent(version: WorkflowVersionId, environment_id: Option<&str>) -> RunIntent {
+    RunIntent {
+        workflow_version_id: version,
+        target: scarlett_runtime::api_runs::definitions::RunTarget::None {},
+        args: Default::default(),
+        environment_id: environment_id.map(str::to_owned),
+        manifest_settings: None,
+        parent_id: None,
+        title: Some("  Deploy service  ".to_owned()),
+        goal: None,
+    }
+}
+
+async fn create_version(pool: &PgPool) -> versions::StoredVersion {
+    let scope = test_authority().scope();
+    versions::create(
+        pool,
+        &scope,
+        &WorkflowVersion {
+            entrypoint: "workflow.yaml".to_owned(),
+            files: BTreeMap::from([("workflow.yaml".to_owned(), valid_yaml().to_owned())]),
+            workflow_dependencies: BTreeMap::new(),
+        },
+    )
+    .await
+    .unwrap()
 }
 
 async fn send(
@@ -324,33 +406,114 @@ async fn run_response_serializes_fabro_shape() {
 }
 
 #[tokio::test]
-async fn db_create_run_returns_created_with_submitted_status() {
+async fn db_create_run_persists_resolved_snapshot_before_environment_changes() {
     let pool = db_pool().await;
-    let authority = test_authority();
-    let scope = authority.scope();
-    let version = WorkflowVersion {
-        entrypoint: "workflow.yaml".to_owned(),
-        files: BTreeMap::from([("workflow.yaml".to_owned(), valid_yaml().to_owned())]),
-        workflow_dependencies: BTreeMap::new(),
+    let scope = test_authority().scope();
+    seed_environment(&pool, &scope, "default", "before").await;
+    let stored = create_version(&pool).await;
+    let state = AppState {
+        configuration: Arc::new(PgConfigurationStore::new(pool.clone(), false)),
+        pool: pool.clone(),
+        runs: Arc::new(PgRunDefinitions::new(pool.clone())),
+        authority: Arc::new(FakeAuthority),
     };
-    let stored = versions::create(&pool, &scope, &version).await.unwrap();
-    let intent = RunIntent {
-        workflow_version_id: stored.id,
-        target: scarlett_runtime::api_runs::definitions::RunTarget::None {},
-        args: Default::default(),
-        environment_id: None,
-        parent_id: None,
-        title: Some("  Deploy service  ".to_owned()),
-        goal: None,
-    };
-    let body = serde_json::to_value(&intent).unwrap();
-    let (status, _, bytes) = send(app(pool), "POST", "/api/v1/runs", Some(body)).await;
+    let body = serde_json::to_value(run_intent(stored.id, None)).unwrap();
+    let (status, _, bytes) = send(router(state), "POST", "/api/v1/runs", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED);
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(body["title"], "Deploy service");
     assert_eq!(body["lifecycle"]["status"]["kind"], "submitted");
     assert_eq!(body["created_by"]["kind"], "user");
     assert_eq!(body["workflow"]["slug"], "example");
+    let run_id = Ulid::from_string(body["id"].as_str().unwrap()).unwrap();
+    let native_scope =
+        scarlett_runtime::api_runs::Scope::new(scope.org(), scope.project().to_owned()).unwrap();
+    let native = scarlett_runtime::api_runs::get(
+        &pool,
+        &native_scope,
+        scarlett_runtime::api_runs::ulid_to_uuid(run_id.0),
+    )
+    .await
+    .unwrap();
+    let snapshot = &native.context.unwrap()["manifest_settings"];
+    assert_eq!(snapshot["environment"]["id"], "default");
+    assert_eq!(snapshot["environment"]["env"]["MARKER"], "before");
+
+    let environment = PgConfigurationStore::new(pool.clone(), false)
+        .get(
+            configuration_scope(&scope),
+            super::configuration::ConfigurationId::new(
+                super::configuration::ConfigurationKind::Environment,
+                "default",
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    PgConfigurationStore::new(pool.clone(), false)
+        .replace(
+            configuration_scope(&scope),
+            environment.id,
+            environment.revision,
+            environment_settings("after"),
+        )
+        .await
+        .unwrap();
+    let native = scarlett_runtime::api_runs::get(
+        &pool,
+        &native_scope,
+        scarlett_runtime::api_runs::ulid_to_uuid(run_id.0),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        native.context.unwrap()["manifest_settings"]["environment"]["env"]["MARKER"],
+        "before"
+    );
+}
+
+#[tokio::test]
+async fn db_missing_and_foreign_environments_are_indistinguishable() {
+    let pool = db_pool().await;
+    let scope = test_authority().scope();
+    seed_environment(&pool, &scope, "default", "local").await;
+    let foreign = ProjectScope::new(scope.org().to_owned(), Uuid::new_v4());
+    seed_environment(&pool, &foreign, "foreign", "secret").await;
+    let stored = create_version(&pool).await;
+
+    let mut responses = Vec::new();
+    for id in ["missing", "foreign"] {
+        let runs = Arc::new(FakeRuns::new());
+        let (status, _, bytes) = send(
+            app_with_runs(pool.clone(), runs.clone()),
+            "POST",
+            "/api/v1/runs",
+            Some(serde_json::to_value(run_intent(stored.id, Some(id))).unwrap()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(runs.created.lock().unwrap().is_empty());
+        let pending: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM scarlett_api_run_definitions WHERE org = $1 AND project_id = $2",
+        )
+        .bind(scope.org())
+        .bind(scope.project())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(pending, 0);
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["errors"][0]["code"], "run_compile_invalid");
+        assert_eq!(
+            body["errors"][0]["detail"],
+            "run intent could not be compiled: failed to resolve manifest settings"
+        );
+        responses.push((
+            body["errors"][0]["code"].clone(),
+            body["errors"][0]["detail"].clone(),
+        ));
+    }
+    assert_eq!(responses[0], responses[1]);
 }
 
 #[tokio::test]
@@ -361,6 +524,7 @@ async fn db_unknown_version_is_not_found() {
         target: scarlett_runtime::api_runs::definitions::RunTarget::None {},
         args: Default::default(),
         environment_id: None,
+        manifest_settings: None,
         parent_id: None,
         title: None,
         goal: None,

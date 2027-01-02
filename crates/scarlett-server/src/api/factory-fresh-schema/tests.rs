@@ -132,6 +132,8 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_api_run_pull_requests".to_owned(),
         "scarlett_mcp_tasks".to_owned(),
         "scarlett_api_credentials".to_owned(),
+        "scarlett_api_environments".to_owned(),
+        "scarlett_api_mcp_servers".to_owned(),
         "scarlett_api_secrets".to_owned(),
         "scarlett_api_variables".to_owned(),
     ]);
