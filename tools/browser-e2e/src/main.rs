@@ -2096,7 +2096,7 @@ fn verify_work_repair(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
         return Err("invalid fixture project".into());
     }
     load_fixture(&format!(
-        r#"UPDATE factory_board_phases SET next_phases='["missing"]'::jsonb
+        r#"UPDATE board_phases SET next_phases='["missing"]'::jsonb
         WHERE org_id='local' AND factory_project_id='{project}' AND board_key='work' AND phase_key='intake'"#
     ))?;
     let home = format!("{base}/factories/{project}");

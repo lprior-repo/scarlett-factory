@@ -488,31 +488,31 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
                 Some(Section::Preferences) => rsx! { PreferenceSettings {} },
                 Some(Section::Repositories) => rsx! { RepositorySettings { key: "{project_id}", project_id: project_id.clone() } },
                 Some(Section::Environments) => rsx! {
-                    crate::parity::s10::EnvironmentsScreen {
+                    crate::screens::configuration::EnvironmentsScreen {
                         key: "{project_id}/environments",
                         project_id: project_id.clone(),
-                        client: crate::parity::s10::Client::http(project_id.clone()),
+                        client: crate::screens::configuration::Client::http(project_id.clone()),
                     }
                 },
                 Some(Section::Mcps) => rsx! {
-                    crate::parity::s10::McpsScreen {
+                    crate::screens::configuration::McpsScreen {
                         key: "{project_id}/mcps",
                         project_id: project_id.clone(),
-                        client: crate::parity::s10::Client::http(project_id.clone()),
+                        client: crate::screens::configuration::Client::http(project_id.clone()),
                     }
                 },
                 Some(Section::Variables) => rsx! {
-                    crate::parity::s10::VariablesScreen {
+                    crate::screens::configuration::VariablesScreen {
                         key: "{project_id}/variables",
                         project_id: project_id.clone(),
-                        client: crate::parity::s10::Client::http(project_id.clone()),
+                        client: crate::screens::configuration::Client::http(project_id.clone()),
                     }
                 },
                 Some(Section::Secrets) => rsx! {
-                    crate::parity::s10::SecretsScreen {
+                    crate::screens::configuration::SecretsScreen {
                         key: "{project_id}/secrets",
                         project_id: project_id.clone(),
-                        client: crate::parity::s10::Client::http(project_id.clone()),
+                        client: crate::screens::configuration::Client::http(project_id.clone()),
                     }
                 },
                 Some(Section::Models) => rsx! { crate::models::ModelSettings { project_id: project_id.clone() } },

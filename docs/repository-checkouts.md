@@ -44,7 +44,7 @@ Use a canonical HTTPS URL with no credentials, query or fragment. HTTP is accept
 
 Omit `publish_branch` for read-only access. Local Work runs with a destination can request one unified patch to edit tracked regular files or add new regular files, including new directories. Deletions, renames, mode changes, symlinks and submodules are refused. Approve each tool call separately.
 
-Review the full diff and run an unfiltered `run_cargo_test` for the package. A check alone, a filtered test or a run with zero tests is insufficient for [publication](../crates/scarlett-server/src/api/factory-turn-repository.rs). If the pinned base contains `.scarlett-verification-policy.json`, the required tests for that package must also pass. Compare the tree hash from `factory_apply_patch` with the `factory_publish` request. A new patch invalidates earlier evidence.
+Review the full diff and run an unfiltered `run_cargo_test` for the package. A check alone, a filtered test or a run with zero tests is insufficient for [publication](../crates/scarlett-server/src/api/sessions/turn-repository.rs). If the pinned base contains `.scarlett-verification-policy.json`, the required tests for that package must also pass. Compare the tree hash from `factory_apply_patch` with the `factory_publish` request. A new patch invalidates earlier evidence.
 
 For this new-branch workflow, use a fresh branch name for each publication. Publication creates the branch with the pinned parent. It does not open or merge a pull request.
 

@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS mastra_vault_grants (
+CREATE TABLE IF NOT EXISTS scarlett_vault_grants (
     id text PRIMARY KEY,
     "keyId" text NOT NULL,
     mac text NOT NULL,
@@ -17,5 +17,5 @@ CREATE TABLE IF NOT EXISTS mastra_vault_grants (
 );
 
 CREATE INDEX IF NOT EXISTS idx_vault_grants_owner
-    ON mastra_vault_grants ("orgId", "ownerKind", "ownerId")
+    ON scarlett_vault_grants ("orgId", "ownerKind", "ownerId")
     WHERE "revokedAt" IS NULL;

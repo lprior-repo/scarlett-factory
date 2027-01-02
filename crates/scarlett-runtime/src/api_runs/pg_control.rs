@@ -127,12 +127,7 @@ fn question_key(id: &QuestionId) -> Result<(i32, i64, i32), ControlError> {
     Ok(parsed)
 }
 
-fn project(
-    metadata: super::store::ControlRun,
-    snapshot: owner::ControlSnapshot,
-    channel: LiveChannel,
-    id: &RunId,
-) -> Result<Run, ControlError> {
+fn projected_status(snapshot: &owner::ControlSnapshot) -> Result<Status, ControlError> {
     let status = match snapshot.status.as_str() {
         "success" => Status::Succeeded,
         "failed" => {
@@ -156,41 +151,38 @@ fn project(
         "halted" => Status::Failed {
             reason: Some("terminated".to_owned()),
         },
-        "running"
-            if snapshot
-                .holds
-                .iter()
-                .any(|reason| *reason == HoldReason::Paused) =>
-        {
-            Status::Paused {
-                prior: Box::new(if snapshot.questions.is_empty() {
-                    Status::Running
-                } else {
-                    Status::Blocked
-                }),
-            }
+        "running" | "waiting-budget" if snapshot.holds.contains(&HoldReason::Paused) => {
+            let prior = if snapshot.status == "waiting-budget" {
+                Status::WaitingBudget
+            } else if snapshot.questions.is_empty() {
+                Status::Running
+            } else {
+                Status::Blocked
+            };
+            Status::Paused { prior: Box::new(prior) }
         }
-        "running"
-            if snapshot
-                .holds
-                .iter()
-                .any(|reason| *reason == HoldReason::Approval) =>
-        {
+        "running" | "waiting-budget" if snapshot.holds.contains(&HoldReason::Approval) => {
             Status::PendingApproval
         }
-        "running"
-            if snapshot
-                .holds
-                .iter()
-                .any(|reason| *reason == HoldReason::Submitted) =>
-        {
+        "running" | "waiting-budget" if snapshot.holds.contains(&HoldReason::Submitted) => {
             Status::Submitted
         }
+        "waiting-budget" => Status::WaitingBudget,
         "running" if !snapshot.questions.is_empty() => Status::Blocked,
         "running" if snapshot.execution == 0 && snapshot.next_seq == 0 => Status::Runnable,
         "running" => Status::Running,
         other => return Err(store_error(format!("unknown flow status {other}"))),
     };
+    Ok(status)
+}
+
+fn project(
+    metadata: super::store::ControlRun,
+    snapshot: owner::ControlSnapshot,
+    channel: LiveChannel,
+    id: &RunId,
+) -> Result<Run, ControlError> {
+    let status = projected_status(&snapshot)?;
     let failure_reason = match &status {
         Status::Failed { reason } if reason.as_deref() == Some("approval_denied") => snapshot
             .result
@@ -245,7 +237,7 @@ fn project(
 }
 
 fn pending_control(snapshot: &owner::ControlSnapshot) -> Option<ControlKind> {
-    if snapshot.status != "running" {
+    if !matches!(snapshot.status.as_str(), "running" | "waiting-budget") {
         return None;
     }
     if snapshot.cancel_pending {
@@ -255,6 +247,38 @@ fn pending_control(snapshot: &owner::ControlSnapshot) -> Option<ControlKind> {
         Some("pause") => Some(ControlKind::Pause),
         Some("unpause") => Some(ControlKind::Unpause),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_wait_preserves_holds_and_pending_cancellation() {
+        let mut snapshot = owner::ControlSnapshot {
+            status: "waiting-budget".to_owned(),
+            execution: 0,
+            next_seq: 0,
+            result: None,
+            holds: Vec::new(),
+            questions: Vec::new(),
+            cancel_pending: true,
+            control_pending: None,
+        };
+        let status = projected_status(&snapshot).unwrap();
+        assert_eq!(status.kind(), "waiting-budget");
+        assert!(!status.is_terminal());
+        assert_eq!(pending_control(&snapshot), Some(ControlKind::Cancel));
+        snapshot.holds.push(HoldReason::Paused);
+        assert_eq!(
+            projected_status(&snapshot).unwrap(),
+            Status::Paused { prior: Box::new(Status::WaitingBudget) }
+        );
+        snapshot.holds = vec![HoldReason::Approval];
+        assert_eq!(projected_status(&snapshot).unwrap(), Status::PendingApproval);
+        snapshot.holds = vec![HoldReason::Submitted];
+        assert_eq!(projected_status(&snapshot).unwrap(), Status::Submitted);
     }
 }
 

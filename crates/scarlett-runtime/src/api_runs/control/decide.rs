@@ -22,7 +22,7 @@ fn coded_conflict(detail: impl Into<String>, code: &'static str) -> ControlError
 fn archived(run: &Run) -> Result<(), ControlError> {
     if run.archived {
         Err(conflict(format!(
-            "run {} is archived; run `fabro unarchive {}` to restore it and try again",
+            "run {} is archived; run `run_api unarchive {}` to restore it and try again",
             run.id, run.id
         )))
     } else {

@@ -1,0 +1,4 @@
+agent-api-reference:https://docs.example.com/reference/deployer | pending | deployer | docs/src/content/en/reference/sidebars.js:272 | Deployer | - | -
+agent-api-reference:https://docs.example.com/reference/deployer/cloudflare | pending | deployer | docs/src/content/en/reference/sidebars.js:271 | Cloudflare | - | -
+agent-api-reference:https://docs.example.com/reference/deployer/netlify | pending | deployer | docs/src/content/en/reference/sidebars.js:273 | Netlify | - | -
+agent-api-reference:https://docs.example.com/reference/deployer/vercel | pending | deployer | docs/src/content/en/reference/sidebars.js:274 | Vercel | - | -

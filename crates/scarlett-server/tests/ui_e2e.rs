@@ -5,33 +5,61 @@ mod e2e_support;
 #[allow(dead_code)]
 mod ui_support;
 
+#[path = "ui_e2e/actions.rs"]
 mod actions;
+#[path = "ui_e2e/automation_flow.rs"]
 mod automation_flow;
+#[path = "ui_e2e/boards_cards.rs"]
 mod boards_cards;
+#[path = "ui_e2e/cms_agents.rs"]
 mod cms_agents;
+#[path = "ui_e2e/data_checks.rs"]
 mod data_checks;
+#[path = "ui_e2e/data_eval.rs"]
 mod data_eval;
+#[path = "ui_e2e/failures.rs"]
 mod failures;
+#[path = "ui_e2e/forms.rs"]
 mod forms;
+#[path = "ui_e2e/install.rs"]
 mod install;
+#[path = "ui_e2e/journeys.rs"]
 mod journeys;
+#[path = "ui_e2e/kit.rs"]
 mod kit;
+#[path = "ui_e2e/knowledge.rs"]
 mod knowledge;
+#[path = "ui_e2e/menu.rs"]
 mod menu;
+#[path = "ui_e2e/native_runs.rs"]
 mod native_runs;
+#[path = "ui_e2e/prompts.rs"]
 mod prompts;
+#[path = "ui_e2e/regressions.rs"]
 mod regressions;
+#[path = "ui_e2e/route_table.rs"]
 mod route_table;
+#[path = "ui_e2e/routes.rs"]
 mod routes;
+#[path = "ui_e2e/run_actions.rs"]
 mod run_actions;
+#[path = "ui_e2e/run_content.rs"]
 mod run_content;
+#[path = "ui_e2e/run_screens.rs"]
 mod run_screens;
+#[path = "ui_e2e/seed.rs"]
 mod seed;
+#[path = "ui_e2e/sessions.rs"]
 mod sessions;
+#[path = "ui_e2e/settings_skills.rs"]
 mod settings_skills;
+#[path = "ui_e2e/skills_actions.rs"]
 mod skills_actions;
+#[path = "ui_e2e/stored_agents.rs"]
 mod stored_agents;
+#[path = "ui_e2e/studio_settings.rs"]
 mod studio_settings;
+#[path = "ui_e2e/verification.rs"]
 mod verification;
 
 use kit::World;
@@ -114,7 +142,7 @@ async fn prompt_blocks_create_edit_and_delete() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs SCARLETT_DIOXUS_UI_DIST, SCARLETT_E2E_SHOTS, SCARLETT_TEST_DISPOSABLE_DB=yes, SCARLETT_PG_TEST_URL and chromedriver"]
-async fn variables_create_edit_and_delete() -> anyhow::Result<()> {
+async fn variable_double_click_sends_one_request() -> anyhow::Result<()> {
     let world = seeded().await?;
     let result = actions::variables(&world).await;
     finish(&world, result).await

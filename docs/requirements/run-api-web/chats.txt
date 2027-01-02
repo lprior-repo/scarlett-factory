@@ -1,0 +1,3 @@
+run-api-web:chats | pending | chats | apps/run-api-web/app/router.tsx:112 | ChatsLayout | - | -
+run-api-web:chats/:chatId | pending | chats | apps/run-api-web/app/router.tsx:115 | ChatsDetail | - | -
+run-api-web:chats/new | pending | chats | apps/run-api-web/app/router.tsx:114 | ChatsNew | - | -

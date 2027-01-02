@@ -154,13 +154,13 @@ pub(crate) static NAV: &[NavEntry] = &[
     ),
     entry(
         Group::Work,
-        "Ask Fabro",
+        "Ask Scarlett",
         Some(Icon::Agent),
-        |project_id| Route::AskFabro {
+        |project_id| Route::AskRunApi {
             project_id,
             run_id: None,
         },
-        |route| matches!(route, Route::AskFabro { .. } | Route::RunAskFabro { .. }),
+        |route| matches!(route, Route::AskRunApi { .. } | Route::RunAskRunApi { .. }),
     ),
     palette(
         gated(
@@ -213,16 +213,16 @@ pub(crate) static NAV: &[NavEntry] = &[
                     | Route::WorkflowDefinition { .. }
                     | Route::WorkflowRuns { .. }
                     | Route::WorkflowRun { .. }
-                    | Route::FabroWorkflowDefinition { .. }
-                    | Route::MastraWorkflowDefinition { .. }
+                    | Route::RunApiWorkflowDefinition { .. }
+                    | Route::AgentApiWorkflowDefinition { .. }
                     | Route::ObservabilityTraces { .. }
                     | Route::ObservabilityTrace { .. }
                     | Route::FactoryWorkflows { .. }
                     | Route::FactoryWorkflowDefinition { .. }
                     | Route::FactoryWorkflowRuns { .. }
                     | Route::FactoryWorkflowRun { .. }
-                    | Route::FactoryFabroWorkflowDefinition { .. }
-                    | Route::FactoryMastraWorkflowDefinition { .. }
+                    | Route::FactoryRunApiWorkflowDefinition { .. }
+                    | Route::FactoryAgentApiWorkflowDefinition { .. }
                     | Route::FactoryObservabilityTraces { .. }
                     | Route::FactoryObservabilityTrace { .. }
             )

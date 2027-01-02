@@ -1,7 +1,7 @@
 use crate::kit::{button, World};
 
 pub async fn runs_list_empty_and_server_error_offer_retry(world: &World) -> anyhow::Result<()> {
-    let list = format!("/factories/{}/fabro/runs", world.empty);
+    let list = format!("/factories/{}/flow/runs", world.empty);
     world.goto(&list).await?;
     world.settled().await?;
     world.wait_text("Your runs will appear here.").await?;
@@ -18,7 +18,7 @@ pub async fn runs_list_empty_and_server_error_offer_retry(world: &World) -> anyh
 }
 
 pub async fn runs_list_lost_connection_offers_retry(world: &World) -> anyhow::Result<()> {
-    let list = format!("/factories/{}/fabro/runs", world.empty);
+    let list = format!("/factories/{}/flow/runs", world.empty);
     world.goto(&list).await?;
     world.settled().await?;
     world.block("*/api/v1/runs*").await?;

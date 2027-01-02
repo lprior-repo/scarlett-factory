@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn dotenv_supplies_named_vector_store_and_limits() {
-        use crate::units::factory_scarlett_api_vector_pg::VectorPgConfig;
+        use crate::units::vector_pg::VectorPgConfig;
 
         let mut values = HashMap::new();
         parse_into(

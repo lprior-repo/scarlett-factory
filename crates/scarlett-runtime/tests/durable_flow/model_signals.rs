@@ -25,7 +25,7 @@ fn job_body() -> String {
 }
 
 async fn model_step(pool: &PgPool, firing: i64) -> Result<StepKey, sqlx::Error> {
-    session::install(pool).await?;
+    owner::install(pool).await?;
     let project = format!("{PROJECT}-{firing}");
     let run_id = crate::seed_run(pool, &project, &format!("run-{firing}"), "{\"nodes\":[]}", 1, "{}", None).await?;
     sqlx::query(

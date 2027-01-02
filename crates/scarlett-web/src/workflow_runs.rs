@@ -6,7 +6,7 @@ mod reads;
 use dioxus::prelude::*;
 
 use crate::{
-    parity::SelectedProject,
+    screens::SelectedProject,
     routes::Route,
     ui::{DataTable, Pager, PagerNav, Skeleton, Wording, resource_view, resource_view_state},
 };
@@ -80,11 +80,11 @@ pub(crate) fn Workflows(source: Option<String>, workflow_id: Option<WorkflowSegm
     let source = source.as_deref().unwrap_or("scarlett");
     let child = match (source, workflow_id) {
         ("scarlett", None) => rsx! { NativeWorkflows {} },
-        ("fabro", None) => rsx! { crate::parity::s7::FabroWorkflows {} },
-        ("fabro", workflow_id) => {
-            rsx! { crate::parity::s7::FabroStart { workflow_id: workflow_id.map(|id| id.as_str().to_owned()) } }
+        ("run_api", None) => rsx! { crate::screens::workflows::RunApiWorkflows {} },
+        ("run_api", workflow_id) => {
+            rsx! { crate::screens::workflows::RunApiStart { workflow_id: workflow_id.map(|id| id.as_str().to_owned()) } }
         }
-        ("mastra", None) => rsx! { crate::parity::s7::MastraWorkflows {} },
+        ("agent_api", None) => rsx! { crate::screens::workflows::AgentApiWorkflows {} },
         _ => return rsx! { main { p { role: "alert", "Unknown workflow source." } } },
     };
     rsx! {
@@ -93,8 +93,8 @@ pub(crate) fn Workflows(source: Option<String>, workflow_id: Option<WorkflowSegm
             h1 { "Workflows" }
             nav { aria_label: "Workflow source",
                 Link { to: scoped(Route::Workflows { source: None, workflow_id: None }), "Scarlett" }
-                Link { to: scoped(Route::Workflows { source: Some("fabro".into()), workflow_id: None }), "Fabro" }
-                Link { to: scoped(Route::Workflows { source: Some("mastra".into()), workflow_id: None }), "Mastra" }
+                Link { to: scoped(Route::Workflows { source: Some("run_api".into()), workflow_id: None }), "Scarlett" }
+                Link { to: scoped(Route::Workflows { source: Some("agent_api".into()), workflow_id: None }), "Scarlett" }
             }
             {child}
         }

@@ -1,0 +1,2 @@
+agent-api-reference:https://docs.example.com/reference/cli/create-agent-api | pending | cli | docs/src/content/en/reference/sidebars.js:155 | create-agent-api | - | -
+agent-api-reference:https://docs.example.com/reference/cli/agent_api | pending | cli | docs/src/content/en/reference/sidebars.js:156 | agent_api | - | -

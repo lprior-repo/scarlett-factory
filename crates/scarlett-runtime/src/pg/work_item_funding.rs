@@ -890,7 +890,8 @@ pub(crate) async fn settle_call_in_inner(
              SET remaining_microusd = remaining_microusd + $4, updated_at = clock_timestamp() \
              WHERE pending_start_id = $1::uuid AND work_item_generation = $2 \
              AND attempt_ordinal = $3 AND status = 'reserved' \
-             AND granted_microusd - remaining_microusd >= $4",
+             AND granted_microusd - remaining_microusd >= $4 \
+             AND lease_owner = $5 AND claim_generation = $6",
         )
         .bind(&ticket.identity.pending_start_id)
         .bind(ticket.identity.work_item_generation)

@@ -45,7 +45,7 @@ API_PUBLIC = {
     ("POST", "/api/auth/logout"), ("POST", "/api/auth/refresh"),
     ("POST", "/api/auth/credentials/sign-in"), ("POST", "/api/auth/credentials/sign-up"),
 }
-# auth_mode() in crates/scarlett-server/src/api/factory-request-gate.rs returns None
+# auth_mode() in crates/scarlett-server/src/api/identity/request-gate.rs returns None
 # (public: no local-caller gate) only for the unconditional paths below and for the
 # method-restricted paths in NATIVE_PUBLIC_METHODS. Every other native path, and every
 # method not listed for a restricted path, gets Some(_) and must pass the local gate.

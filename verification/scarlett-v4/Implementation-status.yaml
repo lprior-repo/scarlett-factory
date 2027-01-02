@@ -166,7 +166,7 @@ milestones:
       - {kind: commit, ref: 7dfddbeca, note: "Introduced crates/scarlett-runtime/src/pg/fleet/ledger.rs: durable PostgreSQL reservations with generations and lease-fenced promotion, renewal, release and recovery."}
       - {kind: commit, ref: 628826b87, note: "Added the bounded host selector in crates/scarlett-core/src/contracts/factory_dispatch_policy/placement.rs; locality test locality_is_used_only_when_saved_time_exceeds_added_queue_delay checks the saved-time versus extra-queue threshold, and rejects_each_host_that_fails_eligibility_capability_privacy_or_capacity checks constraints."}
       - {kind: commit, ref: 939cb2b73, note: "Added crates/scarlett-server/src/bin/worker-gateway.rs and worker_gateway/access.rs: bounded mutual-TLS gateway, certificate-bound grants and scoped artifact access. Integration test worker_gateway_requires_verified_identity_and_live_fenced_reservation covers certificate identity and live reservation fencing."}
-      - {kind: commit, ref: d6421b093, note: "Added reservation-to-preparation ordering coverage in crates/scarlett-server/src/api/factory-fleet-turn-tests.rs, test preparation_runs_after_reservation_and_before_provider_with_terminal_cleanup."}
+      - {kind: commit, ref: d6421b093, note: "Added reservation-to-preparation ordering coverage in crates/scarlett-server/src/api/fleet/fleet-turn-tests.rs, test preparation_runs_after_reservation_and_before_provider_with_terminal_cleanup."}
       - {kind: commit, ref: a09e70d32, note: "Added worker-stage client in crates/scarlett-server/src/bin/worker-stage.rs and worker_stage/transport.rs. It authenticates over mutual TLS, checks the live grant, reservation identity, lease and BLAKE3 digest, then stages authorized input without clobbering an existing output; this is input staging only, not worker execution."}
       - {kind: code, ref: crates/scarlett-core/examples/local_worker_trial.rs, note: "Baseline rehearsal is explicitly single-host and does not measure durable dispatch."}
     remaining:
@@ -259,9 +259,9 @@ contract_rules:
 
 effect_kinds:
   - {effect: Automated checkout, status: done, ref: crates/scarlett-runtime/src/run_start/checkout/publication.rs}
-  - {effect: Manual commit, status: done, ref: crates/scarlett-server/src/api/factory-github-project-git.rs}
-  - {effect: Manual push, status: done, ref: crates/scarlett-server/src/api/factory-github-project-git.rs}
-  - {effect: PR creation, status: done, ref: crates/scarlett-server/src/api/factory-mounted-contracts/githubpublish.rs}
+  - {effect: Manual commit, status: done, ref: crates/scarlett-server/src/api/github/github-project-git.rs}
+  - {effect: Manual push, status: done, ref: crates/scarlett-server/src/api/github/github-project-git.rs}
+  - {effect: PR creation, status: done, ref: crates/scarlett-server/src/api/http/mounted-contracts/githubpublish.rs}
   - {effect: Protected integration, status: not_started, ref: none}
 
 acceptance_cases:
@@ -269,7 +269,7 @@ acceptance_cases:
     coverage: covered
     runs_under: [cargo_test, acceptance_example]
     tests:
-      - {file: crates/scarlett-server/src/api/factory-scarlett-api-datasets-idempotency-tests.rs, name: single_replay_payload_mismatch_is_conflict_without_bump}
+      - {file: crates/scarlett-server/src/api/evaluations/datasets-idempotency-tests.rs, name: single_replay_payload_mismatch_is_conflict_without_bump}
     gap: "The automation-run conflict over HTTP is asserted only in the acceptance example. Historical 42db5275 only (removed from current citations): replay_replay_matches_request in crates/scarlett-core/tests/decisions/automation_replay.rs is absent at the integrated HEAD."
   A02:
     coverage: partial
@@ -308,10 +308,10 @@ acceptance_cases:
     coverage: covered
     runs_under: [cargo_test]
     tests:
-      - {file: crates/scarlett-server/src/api/factory-verification.rs, name: malformed_output_never_yields_a_verdict}
-      - {file: crates/scarlett-server/src/api/factory-verification.rs, name: handles_disabled_busy_and_failed_runs}
+      - {file: crates/scarlett-server/src/api/source_control/verification.rs, name: malformed_output_never_yields_a_verdict}
+      - {file: crates/scarlett-server/src/api/source_control/verification.rs, name: handles_disabled_busy_and_failed_runs}
       - {file: crates/scarlett-web/src/settings/verification.rs, name: approval_requires_unanimous_complete_clean_certificate}
-    gap: "One shared rule at the integrated HEAD: crates/scarlett-core/src/contracts/verification_certificate.rs (validate_bytes / Certificate) is used by both crates/scarlett-server/src/api/factory-verification.rs and crates/scarlett-web/src/settings/verification.rs; the former separate-copies gap is closed by that shared module."
+    gap: "One shared rule at the integrated HEAD: crates/scarlett-core/src/contracts/verification_certificate.rs (validate_bytes / Certificate) is used by both crates/scarlett-server/src/api/source_control/verification.rs and crates/scarlett-web/src/settings/verification.rs; the former separate-copies gap is closed by that shared module."
   A08:
     coverage: covered
     runs_under: [cargo_test]
@@ -369,21 +369,21 @@ acceptance_cases:
     coverage: covered
     runs_under: [cargo_test]
     tests:
-      - {file: crates/scarlett-server/src/api/factory-mounted-contracts/githubpublish.rs, name: lost_pr_response_then_failed_audit_reconciles_without_reposting}
-      - {file: crates/scarlett-server/src/api/factory-mounted-contracts/githubpublish.rs, name: authentic_recorded_github_reply_reconciles_without_duplicate_post}
+      - {file: crates/scarlett-server/src/api/http/mounted-contracts/githubpublish.rs, name: lost_pr_response_then_failed_audit_reconciles_without_reposting}
+      - {file: crates/scarlett-server/src/api/http/mounted-contracts/githubpublish.rs, name: authentic_recorded_github_reply_reconciles_without_duplicate_post}
     gap: Provider is a loopback stub. The authentic recorded-reply test was reported passed during the 2026-12-27 integration.
   A17:
     coverage: covered
     runs_under: [cargo_test]
     tests:
-      - {file: crates/scarlett-server/src/api/factory-mounted-contracts/workspacesession.rs, name: missing_comparison_base_is_not_a_clean_branch}
-      - {file: crates/scarlett-server/src/api/factory-mounted-contracts/workspacesession.rs, name: failed_git_diff_listing_is_explicit_not_clean}
+      - {file: crates/scarlett-server/src/api/http/mounted-contracts/workspacesession.rs, name: missing_comparison_base_is_not_a_clean_branch}
+      - {file: crates/scarlett-server/src/api/http/mounted-contracts/workspacesession.rs, name: failed_git_diff_listing_is_explicit_not_clean}
     gap: The scope=uncommitted fallback is untested.
   A18:
     coverage: partial
     runs_under: []
     tests: []
-    gap: "No credential or model-client scope change before a run effect. Historical 42db5275 only (removed from current citations): mounted_workspace_revalidates_persisted_scope is absent from factory-scarlett-api-workspace-tests.rs at the integrated HEAD."
+    gap: "No credential or model-client scope change before a run effect. Historical 42db5275 only (removed from current citations): mounted_workspace_revalidates_persisted_scope is absent from workspaces/workspace-tests.rs at the integrated HEAD."
   A19:
     coverage: partial
     runs_under: []
@@ -487,7 +487,7 @@ implementation_obligations:
     relates_to: [M1, rollout]
     finding: >-
       Over 2026-12-18 and 2026-12-19, 150 commits landed. The route registry files were edited
-      repeatedly (factory-mounted-contracts.rs 29 times, factory-router.rs 22, factory-units.rs 17)
+      repeatedly (http/mounted-contracts.rs 29 times, http/router.rs 22, http/units.rs 17)
       and nine reaper commits rescued work from abandoned worktrees.
     evidence:
       - {kind: commit, ref: 3180bb44, note: "Reaper rescue of staged changes."}
@@ -511,7 +511,7 @@ implementation_obligations:
       (auth_mode returns None), so they skip the loopback Host and Origin check that protects every other
       mutating route. A page in the user's browser can target them across origins.
     evidence:
-      - {kind: code, ref: "crates/scarlett-server/src/api/factory-request-gate.rs:205-232"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/identity/request-gate.rs:205-232"}
       - {kind: code, ref: verification/scarlett-v4/ScarlettHTTP.tla, note: "Actual model: ScarlettHTTP.tla at module_revision 853479c267b1ecbb9cbddb13f65cb37f8de38d50, declaring HMutationsGated. The gate facts above were inspected in source. The 177 HMutationsGated passes are separate scoped runs, not the Requirements.yaml historical contract/as-built family counts; no claim about other invariants."}
     exit: Each route passes the local-caller gate, and HMutationsGated holds in as-built mode.
   IMP-012:
@@ -528,9 +528,9 @@ implementation_obligations:
       latency and hides a missing migration until first use. The list is in Endpoint-contract.yaml
       (as_built_schema_ddl) and checks/http/ddl-operations.yaml.
     evidence:
-      - {kind: code, ref: "crates/scarlett-server/src/api/factory-status-voice.rs:132-133"}
-      - {kind: code, ref: "crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91"}
-      - {kind: code, ref: "crates/scarlett-server/src/api/factory-scarlett-api-datasets.rs:33"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/board/status-voice.rs:132-133"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/models/model-credential-readiness.rs:91"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/evaluations/datasets.rs:33"}
       - {kind: code, ref: verification/scarlett-v4/ScarlettHTTP.tla, note: "Actual model: ScarlettHTTP.tla at module_revision 853479c267b1ecbb9cbddb13f65cb37f8de38d50, declaring HReadsPure. The DDL facts above were inspected in source. The 177 HReadsPure passes are separate scoped runs, not the Requirements.yaml historical contract/as-built family counts; no claim about other invariants."}
     exit: >-
       All schema comes from startup migrations, no handler issues DDL, and HReadsPure holds in as-built mode for
@@ -543,7 +543,7 @@ implementation_obligations:
       delete_oauth removes the stored credential but leaves the provider's pending OAuth sessions, so a device
       flow already in progress can complete later and write the credential back.
     evidence:
-      - {kind: code, ref: "crates/scarlett-server/src/api/factory-oauth-routes.rs:613-649"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/identity/oauth-routes.rs:613-649"}
     exit: Deleting a provider's credential cancels its pending sessions, and HNoOrphans holds in as-built mode.
   IMP-014:
     title: Keep the listener loopback-only
@@ -554,7 +554,7 @@ implementation_obligations:
       because the application listener binds 127.0.0.1. A reverse proxy that forwards remote traffic with a
       loopback Host would bypass the gate.
     evidence:
-      - {kind: code, ref: "crates/scarlett-server/src/api/factory-request-gate.rs:252-269"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/identity/request-gate.rs:252-269"}
       - {kind: code, ref: "crates/scarlett-server/src/main.rs:509"}
       - {kind: code, ref: "deploy/README.native-package.md:12", note: "Deployment doc present at the integrated HEAD: 'Never forward remote requests with a loopback Host.' Startup non-loopback-bind refusal is not yet evidenced."}
     exit: A startup check refuses a non-loopback bind, and deployment docs forbid forwarding with a loopback Host.
@@ -568,8 +568,8 @@ implementation_obligations:
       late client retry repeats the effect. The GitLab webhook deduplicates intake events by delivery ID, but its
       notification path coalesces only while the notification is pending, so a redelivery adds a second one.
     evidence:
-      - {kind: code, ref: "crates/scarlett-server/src/api/factory-manual-run-start.rs:557-608"}
-      - {kind: code, ref: "crates/scarlett-server/src/api/factory-gitlab-delivery.rs:86-166"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/dispatch/manual-run-start.rs:557-608"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/gitlab/gitlab-delivery.rs:86-166"}
     exit: >-
       A repeated key returns the stored result for as long as the key is retained, and HRequestIdOnce holds in
       as-built mode.

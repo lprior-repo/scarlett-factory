@@ -6,14 +6,14 @@ use sha2::{Digest, Sha256};
 
 pub(super) const REFERENCE_REVISION: &str = "5c6b1af9b96fabd2db832d86e4e85de58eb8f84f";
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
-const WORKFLOW_DIR: &str = ".fabro/workflows/verified-slice";
+const WORKFLOW_DIR: &str = ".run_api/workflows/verified-slice";
 const WORKFLOW_FILES: [(&str, &str); 2] = [
     (
         "workflow.toml",
         "7203339e965de7dd2adbff798794f8cef48c637e11793376cd10268c7b7fd539",
     ),
     (
-        "workflow.fabro",
+        "workflow.run_api",
         "0548e56969ded36dc169515a14e2a731a74b761a61abb660b21d09b716cb03bc",
     ),
 ];
@@ -56,7 +56,7 @@ pub(super) fn verify(root: &Path) -> Result<(), String> {
     let workflow_dir = root.join(WORKFLOW_DIR);
     let prompts_dir = workflow_dir.join("prompts");
     verify_components(root, Path::new(WORKFLOW_DIR))?;
-    verify_components(root, Path::new(".fabro/workflows/verified-slice/prompts"))?;
+    verify_components(root, Path::new(".run_api/workflows/verified-slice/prompts"))?;
     let metadata = symlink_metadata(&prompts_dir)?;
     if !metadata.is_dir() {
         return Err(path_error(&prompts_dir, "is not a directory"));
@@ -71,7 +71,7 @@ pub(super) fn verify(root: &Path) -> Result<(), String> {
         let path = prompts_dir.join(name);
         verify_components(
             root,
-            Path::new(".fabro/workflows/verified-slice/prompts")
+            Path::new(".run_api/workflows/verified-slice/prompts")
                 .join(name)
                 .as_path(),
         )?;
@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn missing_workflow_reports_failing_path() {
         let root = test_root("missing");
-        fs::create_dir_all(root.join(".fabro/workflows/verified-slice/prompts"))
+        fs::create_dir_all(root.join(".run_api/workflows/verified-slice/prompts"))
             .expect("create test tree");
         let error = verify(&root).expect_err("bundle must be incomplete");
         assert!(error.contains("workflow.toml"));
@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn changed_workflow_reports_digest_path() {
         let root = test_root("changed");
-        let workflow_dir = root.join(".fabro/workflows/verified-slice");
+        let workflow_dir = root.join(".run_api/workflows/verified-slice");
         fs::create_dir_all(workflow_dir.join("prompts")).expect("create test tree");
         fs::write(workflow_dir.join("workflow.toml"), b"changed").expect("write test input");
         let error = verify(&root).expect_err("changed bundle must fail");
@@ -169,16 +169,16 @@ mod tests {
     #[test]
     fn symlinked_prompt_parent_reports_directory_path() {
         let root = test_root("prompt-parent");
-        fs::create_dir_all(root.join(".fabro/workflows")).expect("create test tree");
+        fs::create_dir_all(root.join(".run_api/workflows")).expect("create test tree");
         let target = test_root("prompt-target");
         fs::create_dir_all(&target).expect("create symlink target");
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&target, root.join(".fabro/workflows/verified-slice"))
+        std::os::unix::fs::symlink(&target, root.join(".run_api/workflows/verified-slice"))
             .expect("create symlink parent");
         #[cfg(not(unix))]
         panic!("symlink test requires unix");
         let error = verify(&root).expect_err("symlinked parent must fail");
-        assert!(error.contains(".fabro/workflows/verified-slice"));
+        assert!(error.contains(".run_api/workflows/verified-slice"));
         assert!(error.contains("symlink is not allowed"));
         fs::remove_dir_all(root).expect("remove test tree");
         fs::remove_dir_all(target).expect("remove symlink target");

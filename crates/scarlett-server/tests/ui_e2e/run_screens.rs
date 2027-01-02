@@ -18,12 +18,12 @@ pub async fn run_screens_show_the_created_run(world: &World) -> anyhow::Result<(
     open(world, &run).await?;
     world.wait_text(&run).await?;
     let base = format!("/factories/{project}/runs/{run}");
-    let fabro = format!("/factories/{project}/fabro/runs");
-    show(world, &fabro, &["Runs", &run]).await?;
-    show(world, &format!("{fabro}/{run}"), &[&run, "Overview"]).await?;
-    show(world, &format!("{fabro}/{run}/stages"), &["Stages", "slow"]).await?;
-    show(world, &format!("{fabro}/{run}/children"), &["Children"]).await?;
-    show(world, &format!("{fabro}/{run}/usage"), &["Usage"]).await?;
+    let run_api = format!("/factories/{project}/flow/runs");
+    show(world, &run_api, &["Runs", &run]).await?;
+    show(world, &format!("{run_api}/{run}"), &[&run, "Overview"]).await?;
+    show(world, &format!("{run_api}/{run}/stages"), &["Stages", "slow"]).await?;
+    show(world, &format!("{run_api}/{run}/children"), &["Children"]).await?;
+    show(world, &format!("{run_api}/{run}/usage"), &["Usage"]).await?;
     show(world, &format!("{base}/files"), &["Files Changed"]).await?;
     show(world, &format!("{base}/artifacts"), &["Artifacts"]).await?;
     show(world, &format!("{base}/logs"), &["Run Logs"]).await?;

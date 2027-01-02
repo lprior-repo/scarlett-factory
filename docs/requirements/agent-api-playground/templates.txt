@@ -1,0 +1,2 @@
+agent-api-playground:/templates | approved-exclusion | templates | packages/playground/src/App.tsx:296 | - | - | U-3
+agent-api-playground:/templates/:templateSlug | approved-exclusion | templates | packages/playground/src/App.tsx:300 | - | - | U-3

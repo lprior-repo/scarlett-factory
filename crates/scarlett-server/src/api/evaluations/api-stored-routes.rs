@@ -1,0 +1,63 @@
+use axum::{Router, routing::any};
+
+use super::*;
+
+pub(super) fn router() -> Router<Original> {
+    Router::new()
+        .route(
+            "/api/stored/agents",
+            any(stored_agents::handle),
+        )
+        .route(
+            "/api/stored/agents/{*path}",
+            any(stored_agents::handle),
+        )
+        .route(
+            "/api/stored/mcp-clients",
+            any(stored_resources::handle),
+        )
+        .route(
+            "/api/stored/mcp-clients/{*path}",
+            any(stored_resources::handle),
+        )
+        .route(
+            "/api/stored/prompt-blocks",
+            any(stored_resources::handle),
+        )
+        .route(
+            "/api/stored/prompt-blocks/{*path}",
+            any(stored_resources::handle),
+        )
+        .route(
+            "/api/stored/scorers",
+            any(stored_resources::handle),
+        )
+        .route(
+            "/api/stored/scorers/{*path}",
+            any(stored_resources::handle),
+        )
+        .route(
+            "/api/stored/skills",
+            any(stored_extra::handle),
+        )
+        .route(
+            "/api/stored/skills/{*path}",
+            any(stored_extra::handle),
+        )
+        .route(
+            "/api/stored/workflows",
+            any(stored_extra::handle),
+        )
+        .route(
+            "/api/stored/workflows/{*path}",
+            any(stored_extra::handle),
+        )
+        .route(
+            "/api/stored/workspaces",
+            any(stored_extra::handle),
+        )
+        .route(
+            "/api/stored/workspaces/{*path}",
+            any(stored_extra::handle),
+        )
+}

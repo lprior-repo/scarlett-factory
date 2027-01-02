@@ -1,0 +1,6 @@
+agent-api-reference:https://docs.example.com/reference/connect/channels | pending | connect | docs/src/content/en/reference/sidebars.js:211 | channels() | - | -
+agent-api-reference:https://docs.example.com/reference/connect/credential | pending | connect | docs/src/content/en/reference/sidebars.js:212 | credential() | - | -
+agent-api-reference:https://docs.example.com/reference/connect/event-fields | pending | connect | docs/src/content/en/reference/sidebars.js:213 | Event fields | - | -
+agent-api-reference:https://docs.example.com/reference/connect/providers | pending | connect | docs/src/content/en/reference/sidebars.js:214 | Provider toolsets | - | -
+agent-api-reference:https://docs.example.com/reference/connect/slack-channel-tools | pending | connect | docs/src/content/en/reference/sidebars.js:215 | slackChannelTools() | - | -
+agent-api-reference:https://docs.example.com/reference/connect/tools | pending | connect | docs/src/content/en/reference/sidebars.js:216 | tools() | - | -

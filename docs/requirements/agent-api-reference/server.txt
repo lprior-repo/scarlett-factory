@@ -1,0 +1,15 @@
+agent-api-reference:https://docs.example.com/reference/server/builtin-mcp-tools | pending | server | docs/src/content/en/reference/sidebars.js:725 | Built-in MCP tools | - | -
+agent-api-reference:https://docs.example.com/reference/server/create-route | pending | server | docs/src/content/en/reference/sidebars.js:726 | createRoute() | - | -
+agent-api-reference:https://docs.example.com/reference/server/dispatch-route | pending | server | docs/src/content/en/reference/sidebars.js:727 | dispatchRoute() | - | -
+agent-api-reference:https://docs.example.com/reference/server/elysia-adapter | pending | server | docs/src/content/en/reference/sidebars.js:728 | Elysia Adapter | - | -
+agent-api-reference:https://docs.example.com/reference/server/express-adapter | pending | server | docs/src/content/en/reference/sidebars.js:729 | Express Adapter | - | -
+agent-api-reference:https://docs.example.com/reference/server/fastify-adapter | pending | server | docs/src/content/en/reference/sidebars.js:730 | Fastify Adapter | - | -
+agent-api-reference:https://docs.example.com/reference/server/hono-adapter | pending | server | docs/src/content/en/reference/sidebars.js:731 | Hono Adapter | - | -
+agent-api-reference:https://docs.example.com/reference/server/invoke-route | pending | server | docs/src/content/en/reference/sidebars.js:732 | invokeRoute() | - | -
+agent-api-reference:https://docs.example.com/reference/server/koa-adapter | pending | server | docs/src/content/en/reference/sidebars.js:733 | Koa Adapter | - | -
+agent-api-reference:https://docs.example.com/reference/server/agent-api-server | pending | server | docs/src/content/en/reference/sidebars.js:734 | AgentApiServer | - | -
+agent-api-reference:https://docs.example.com/reference/server/nestjs-adapter | pending | server | docs/src/content/en/reference/sidebars.js:735 | NestJS Adapter | - | -
+agent-api-reference:https://docs.example.com/reference/server/next-adapter | pending | server | docs/src/content/en/reference/sidebars.js:736 | Next.js Adapter | - | -
+agent-api-reference:https://docs.example.com/reference/server/register-api-route | pending | server | docs/src/content/en/reference/sidebars.js:737 | registerApiRoute() | - | -
+agent-api-reference:https://docs.example.com/reference/server/routes | pending | server | docs/src/content/en/reference/sidebars.js:738 | Server Routes | - | -
+agent-api-reference:https://docs.example.com/reference/server/tanstack-start-adapter | pending | server | docs/src/content/en/reference/sidebars.js:739 | TanStack Start Adapter | - | -

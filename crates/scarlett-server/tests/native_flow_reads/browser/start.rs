@@ -13,7 +13,7 @@ enum Delivery {
 async fn project(pool: &PgPool) -> anyhow::Result<Uuid> {
     owner::install(pool).await?;
     let project = Uuid::new_v4();
-    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'UI admission fixture', now(), now())")
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'UI admission fixture', now(), now())")
         .bind(project).execute(pool).await?;
     Ok(project)
 }

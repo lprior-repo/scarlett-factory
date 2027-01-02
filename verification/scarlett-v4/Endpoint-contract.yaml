@@ -29,7 +29,7 @@ contract:
   - MCP protection is configured on this server
   postconditions:
   - Protection metadata is returned without changing state
-  handler: crates/scarlett-server/src/api/factory-builtin-mcp.rs:179
+  handler: crates/scarlett-server/src/api/mcp/builtin-mcp.rs:179
   classification_confidence: high
   notes: Returns 404 unless protection is configured. The router still applies the local-caller gate to this path.
   model_properties:
@@ -64,7 +64,7 @@ contract:
   - MCP protection is configured on this server
   postconditions:
   - Protection metadata for /api/mcp is returned without changing state
-  handler: crates/scarlett-server/src/api/factory-builtin-mcp.rs:179
+  handler: crates/scarlett-server/src/api/mcp/builtin-mcp.rs:179
   classification_confidence: high
   notes: Same handler as the root discovery route.
   model_properties:
@@ -100,7 +100,7 @@ contract:
   - Host header is present and single
   postconditions:
   - HTML landing page is rendered with the request origin
-  handler: crates/scarlett-server/src/api/factory-api-root.rs:6
+  handler: crates/scarlett-server/src/api/http/api-root.rs:6
   classification_confidence: high
   notes: ''
   model_properties:
@@ -886,7 +886,7 @@ contract:
   - session exists and the caller reaches its resource
   postconditions:
   - no state change; returns mode, model, thread and durable tasks
-  handler: crates/scarlett-server/src/api/factory-controller-om-read-glm.rs:134
+  handler: crates/scarlett-server/src/api/agents/controller-om-read.rs:134
   classification_confidence: high
   notes: ''
   model_properties:
@@ -928,7 +928,7 @@ contract:
   postconditions:
   - no state change at HEAD
   - returns ok true
-  handler: crates/scarlett-server/src/api/factory-controller-abort-glm.rs:21
+  handler: crates/scarlett-server/src/api/agents/controller-abort.rs:21
   classification_confidence: high
   notes: At HEAD the handler only checks resumability and returns ok; it does not cancel the in-flight run.
   model_properties:
@@ -945,7 +945,7 @@ contract:
     verdict: agree
     issues: []
     note: The handler does not abort anything. It only checks resumability in the in-memory registry and then the database
-      (factory-controller-abort-glm.rs:59-70) and returns ok true (factory-controller-abort-glm.rs:41-42). The name suggests
+      (agents/controller-abort.rs:59-70) and returns ok true (agents/controller-abort.rs:41-42). The name suggests
       an abort that is never performed, so mutates false and effects none are correct.
 - id: post_api_agent_controller_controllerId_sessions_sessionId_follow_up
   method: POST
@@ -1022,7 +1022,7 @@ contract:
   postconditions:
   - goal state row is removed from the thread
   - repeating the call still returns ok true
-  handler: crates/scarlett-server/src/api/factory-controller-goal-view-glm-mutations.rs:36
+  handler: crates/scarlett-server/src/api/agents/controller-goal-view-mutations.rs:36
   classification_confidence: high
   notes: ''
   model_properties:
@@ -1061,7 +1061,7 @@ contract:
   - session exists and has a thread
   postconditions:
   - no state change; returns the goal or an empty body
-  handler: crates/scarlett-server/src/api/factory-controller-goal-view-glm.rs:29
+  handler: crates/scarlett-server/src/api/agents/controller-goal-view.rs:29
   classification_confidence: high
   notes: ''
   model_properties:
@@ -1076,7 +1076,7 @@ contract:
     verdict: agree
     issues: []
     note: Handler resolves the thread and runs one SELECT for the goal state, returning an empty body when none is stored
-      (crates/scarlett-server/src/api/factory-controller-goal-view-glm.rs:29-47 and 89-100).
+      (crates/scarlett-server/src/api/agents/controller-goal-view.rs:29-47 and 89-100).
 - id: post_api_agent_controller_controllerId_sessions_sessionId_goal
   method: POST
   path: /api/agent-controller/{controllerId}/sessions/{sessionId}/goal
@@ -1105,7 +1105,7 @@ contract:
   postconditions:
   - a new active goal with a fresh id replaces any goal on the thread
   - returns the stored goal
-  handler: crates/scarlett-server/src/api/factory-controller-goal-view-glm-mutations.rs:36
+  handler: crates/scarlett-server/src/api/agents/controller-goal-view-mutations.rs:36
   classification_confidence: high
   notes: Upserts the goal row, so each call gets a new goal id and replaces the previous goal.
   model_properties:
@@ -1145,7 +1145,7 @@ contract:
   postconditions:
   - judge model, max runs or status is updated
   - updatedAt is refreshed
-  handler: crates/scarlett-server/src/api/factory-controller-goal-view-glm-mutations.rs:36
+  handler: crates/scarlett-server/src/api/agents/controller-goal-view-mutations.rs:36
   classification_confidence: high
   notes: Returns 200 with an empty body when no goal is set.
   model_properties:
@@ -1160,7 +1160,7 @@ contract:
     verdict: agree
     issues: []
     note: If no valid goal exists, update_goal returns None and the handler replies 200 with an empty object without an error
-      (factory-controller-goal-view-glm-mutations.rs:269-272 and :102). The precondition therefore describes a silent no-op,
+      (agents/controller-goal-view-mutations.rs:269-272 and :102). The precondition therefore describes a silent no-op,
       not a rejection.
 - id: post_api_agent_controller_controllerId_sessions_sessionId_messages
   method: POST
@@ -1194,7 +1194,7 @@ contract:
   postconditions:
   - a new run is started with a fresh run id
   - the reply is published on the session event stream
-  handler: crates/scarlett-server/src/api/factory-controller-turn.rs:902
+  handler: crates/scarlett-server/src/api/agents/controller-turn.rs:902
   classification_confidence: high
   notes: Dispatches only for controller code; otherwise falls through to a 404.
   model_properties:
@@ -1209,7 +1209,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The handler returns a JSON body with ok set to true as soon as the turn task is spawned (factory-controller-turn.rs:981-990),
+    note: The handler returns a JSON body with ok set to true as soon as the turn task is spawned (agents/controller-turn.rs:981-990),
       so the reply is published asynchronously after the response.
 - id: post_api_agent_controller_controllerId_sessions_sessionId_mode
   method: POST
@@ -1239,7 +1239,7 @@ contract:
   postconditions:
   - the thread records the new mode
   - a mode-change event is published to the stream
-  handler: crates/scarlett-server/src/api/factory-controller-mode-glm.rs:18
+  handler: crates/scarlett-server/src/api/agents/controller-mode.rs:18
   classification_confidence: high
   notes: An unknown modeId returns 500 rather than 400 at HEAD.
   model_properties:
@@ -1324,7 +1324,7 @@ contract:
   postconditions:
   - a notification receipt is stored on the thread
   - returns accepted with a notificationId
-  handler: crates/scarlett-server/src/api/factory-controller-notifications.rs:41
+  handler: crates/scarlett-server/src/api/agents/controller-notifications.rs:41
   classification_confidence: medium
   notes: Dedupe is keyed on dedupeKey or coalesceKey inside the external scarlett_runtime notifications::receive, which was
     not read.
@@ -1379,7 +1379,7 @@ contract:
   - session exists and the caller reaches its resource
   postconditions:
   - no state change; returns the observational memory record
-  handler: crates/scarlett-server/src/api/factory-controller-om-read-glm.rs:54
+  handler: crates/scarlett-server/src/api/agents/controller-om-read.rs:54
   classification_confidence: high
   notes: ''
   model_properties:
@@ -1397,7 +1397,7 @@ contract:
     verdict: agree
     issues: []
     note: The chain (session resource lookup, authority check, and a SELECT on the thread:<thread> lookup key) performs reads
-      only (factory-controller-om-read-glm.rs:392-414 and :423-432; check_authority in factory-session-model-policy.rs:132-151
+      only (agents/controller-om-read.rs:392-414 and :423-432; check_authority in sessions/session-model-policy.rs:132-151
       has no write statements).
 - id: get_api_agent_controller_controllerId_sessions_sessionId_permissions
   method: GET
@@ -1425,7 +1425,7 @@ contract:
   - session exists and the caller reaches its resource
   postconditions:
   - no state change; returns the category and tool rules
-  handler: crates/scarlett-server/src/api/factory-controller-permissions-read-glm.rs:28
+  handler: crates/scarlett-server/src/api/agents/controller-permissions-read.rs:28
   classification_confidence: high
   notes: ''
   model_properties:
@@ -1467,7 +1467,7 @@ contract:
   postconditions:
   - category policy is stored in thread metadata
   - per-tool overrides are unchanged
-  handler: crates/scarlett-server/src/api/factory-controller-permissions-write-5090.rs:49
+  handler: crates/scarlett-server/src/api/agents/controller-permissions-write.rs:49
   classification_confidence: high
   notes: No loopback gate is applied before this route at HEAD, so 401 is not returned.
   model_properties:
@@ -1508,7 +1508,7 @@ contract:
   - session exists and the caller reaches its resource
   postconditions:
   - the per-tool policy is stored and overrides category policy
-  handler: crates/scarlett-server/src/api/factory-controller-permissions-write-5090.rs:49
+  handler: crates/scarlett-server/src/api/agents/controller-permissions-write.rs:49
   classification_confidence: high
   notes: No loopback gate is applied before this route at HEAD, so 401 is not returned.
   model_properties:
@@ -1551,7 +1551,7 @@ contract:
   postconditions:
   - the live session resource is replaced in memory
   - the live thread binding is cleared
-  handler: crates/scarlett-server/src/api/factory-controller-resource-write-glm.rs:53
+  handler: crates/scarlett-server/src/api/agents/controller-resource-write.rs:53
   classification_confidence: high
   notes: Changes only the in-memory registry; no durable write at HEAD.
   model_properties:
@@ -1591,7 +1591,7 @@ contract:
   - session exists and the caller reaches its resource
   postconditions:
   - no state change; returns the resource ids known to the session
-  handler: crates/scarlett-server/src/api/factory-controller-resource-view-glm.rs:26
+  handler: crates/scarlett-server/src/api/agents/controller-resource-view.rs:26
   classification_confidence: high
   notes: ''
   model_properties:
@@ -1631,7 +1631,7 @@ contract:
   postconditions:
   - the given keys are merged into the stored state
   - keys not in the payload are kept
-  handler: crates/scarlett-server/src/api/factory-controller-state-write-glm.rs:23
+  handler: crates/scarlett-server/src/api/agents/controller-state-write.rs:23
   classification_confidence: high
   notes: Publishes the state change to the session event stream after the write.
   model_properties:
@@ -1764,7 +1764,7 @@ contract:
   postconditions:
   - the live session thread binding is replaced in memory
   - a thread_changed event is published
-  handler: crates/scarlett-server/src/api/factory-controller-thread-switch-glm.rs:19
+  handler: crates/scarlett-server/src/api/agents/controller-thread-switch.rs:19
   classification_confidence: high
   notes: Changes only the in-memory registry; no durable write at HEAD.
   model_properties:
@@ -1851,7 +1851,7 @@ contract:
   postconditions:
   - A thread row is inserted for the session resource
   - Response returns the new thread body fields
-  handler: crates/scarlett-server/src/api/factory-controller-thread-create-glm.rs:19
+  handler: crates/scarlett-server/src/api/agents/controller-thread-create.rs:19
   classification_confidence: high
   notes: ''
   model_properties:
@@ -1892,7 +1892,7 @@ contract:
   postconditions:
   - Thread row and copied messages are inserted in one transaction
   - Clone is returned as a new thread
-  handler: crates/scarlett-server/src/api/factory-controller-thread-clone-glm.rs:52
+  handler: crates/scarlett-server/src/api/agents/controller-thread-clone.rs:52
   classification_confidence: high
   notes: 'Resource changed from session to thread: the operation inserts a thread and its messages.'
   model_properties:
@@ -1933,7 +1933,7 @@ contract:
   postconditions:
   - Thread row is removed
   - Its messages and tagged vector rows are removed
-  handler: crates/scarlett-server/src/api/factory-controller-thread-delete-glm.rs:29
+  handler: crates/scarlett-server/src/api/agents/controller-thread-delete.rs:29
   classification_confidence: high
   notes: ''
   model_properties:
@@ -1974,7 +1974,7 @@ contract:
   postconditions:
   - Thread title is replaced
   - Response returns ok true
-  handler: crates/scarlett-server/src/api/factory-controller-thread-rename-glm.rs:26
+  handler: crates/scarlett-server/src/api/agents/controller-thread-rename.rs:26
   classification_confidence: high
   notes: ''
   model_properties:
@@ -2053,7 +2053,7 @@ contract:
   postconditions:
   - Thread owner is transferred to the caller
   - Session active thread is unchanged
-  handler: crates/scarlett-server/src/api/factory-controller-thread-owner-glm.rs:26
+  handler: crates/scarlett-server/src/api/agents/controller-thread-owner.rs:26
   classification_confidence: high
   notes: Success body reports ownerId local.
   model_properties:
@@ -2195,7 +2195,7 @@ contract:
     not yet exist
   - The sandbox directory and session checkouts are not created
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-controller-workspace.rs:58
+  handler: crates/scarlett-server/src/api/agents/controller-workspace.rs:58
   classification_confidence: high
   notes: This is controller workspace binding readiness, not session checkout readiness. An invalid or obstructed sandbox
     path is not ready; unexpected inspection errors return 500.
@@ -2386,7 +2386,7 @@ contract:
   postconditions:
   - Browser session for the scope is closed
   - Owned browser child process is killed
-  handler: crates/scarlett-server/src/api/factory-browser/routes.rs:82
+  handler: crates/scarlett-server/src/api/browser/browser/routes.rs:82
   classification_confidence: high
   notes: Resource changed from browser_close to browser_session; closing an absent session also succeeds.
   model_properties:
@@ -2430,7 +2430,7 @@ contract:
   postconditions:
   - Response reports whether a live session exists
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-browser/routes.rs:50
+  handler: crates/scarlett-server/src/api/browser/browser/routes.rs:50
   classification_confidence: high
   notes: 'Kind changed from list to read: returns one session. Only code-agent with an active runtime reports a session.'
   model_properties:
@@ -2478,7 +2478,7 @@ contract:
   postconditions:
   - A single-use ticket is stored for the requester, agent and thread
   - Ticket expires after expiresIn seconds
-  handler: crates/scarlett-server/src/api/factory-browser/routes.rs:68
+  handler: crates/scarlett-server/src/api/browser/browser/routes.rs:68
   classification_confidence: high
   notes: Ticket lives in the in-memory browser runtime, not the database.
   model_properties:
@@ -2522,7 +2522,7 @@ contract:
   postconditions:
   - A new stored agent is created from the source configuration
   - Source agent is unchanged
-  handler: crates/scarlett-server/src/api/factory-agent-clone.rs:13
+  handler: crates/scarlett-server/src/api/agents/agent-clone.rs:13
   classification_confidence: high
   notes: Loopback gate only, no identity check.
   model_properties:
@@ -2603,8 +2603,8 @@ contract:
     note: null
     corrected:
       idempotency: none
-    why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231 - a duplicate
-      runId is rejected only while that run is the active run or is queued, and complete() clears the active run (factory-agent-thread-handoff.rs:334).'
+    why: 'Verified duplicate handling: crates/scarlett-server/src/api/agents/agent-thread-handoff.rs:225-231 - a duplicate
+      runId is rejected only while that run is the active run or is queued, and complete() clears the active run (agents/agent-thread-handoff.rs:334).'
 - id: post_api_agents_agentId_instructions_enhance
   method: POST
   path: /api/agents/{agentId}/instructions/enhance
@@ -2686,7 +2686,7 @@ contract:
   postconditions:
   - Selected model for the agent is set
   - Repeating the same selection leaves the same state
-  handler: crates/scarlett-server/src/api/factory-agent-model-selection.rs:143
+  handler: crates/scarlett-server/src/api/agents/agent-model-selection.rs:143
   classification_confidence: high
   notes: Selection is held in process memory; the handler does not write the database on this path.
   model_properties:
@@ -2709,10 +2709,10 @@ contract:
     - field: effects
       finding: In-memory write to the process-wide Selections map (an RwLock over a HashMap). Nothing is written to the database
         or a file, so the selection is lost on restart.
-      evidence: crates/scarlett-server/src/api/factory-agent-model-selection.rs:202-206 calls selections.change, and lines
+      evidence: crates/scarlett-server/src/api/agents/agent-model-selection.rs:202-206 calls selections.change, and lines
         119-133 write only self.0 with no persist call.
     note: mutates true is right because the registry outlives the request, and idempotent holds because repeating the same
-      selection leaves the same entry (factory-agent-model-selection.rs:119-133).
+      selection leaves the same entry (agents/agent-model-selection.rs:119-133).
 - id: post_api_agents_agentId_model_reset
   method: POST
   path: /api/agents/{agentId}/model/reset
@@ -2740,7 +2740,7 @@ contract:
   postconditions:
   - In-memory model selection for the agent is cleared
   - Agent reverts to its configured model
-  handler: crates/scarlett-server/src/api/factory-agent-model-selection.rs:143
+  handler: crates/scarlett-server/src/api/agents/agent-model-selection.rs:143
   classification_confidence: high
   notes: Clears the selection overlay only.
   model_properties:
@@ -2788,7 +2788,7 @@ contract:
   postconditions:
   - Model list follows the requested order
   - Repeating the same order leaves the same state
-  handler: crates/scarlett-server/src/api/factory-agent-model-selection.rs:143
+  handler: crates/scarlett-server/src/api/agents/agent-model-selection.rs:143
   classification_confidence: high
   notes: 'Resource changed from agent to model: the operation reorders the agent''s model list. Dynamic lists return 409.'
   model_properties:
@@ -2811,7 +2811,7 @@ contract:
     - field: effects
       finding: For code-defined agents the reorder only writes the in-memory selections map; the durable store write goes
         through mutations::edit_model_list (patch_locked) for the other agents.
-      evidence: crates/scarlett-server/src/api/factory-agent-model-selection.rs:222-244 and :246-258
+      evidence: crates/scarlett-server/src/api/agents/agent-model-selection.rs:222-244 and :246-258
     note: The non-empty list precondition (line 227) and the reorderedModelIds array checks (lines 281-299) match the claim,
       and a repeated order yields the same list, but whether the durable patch creates a new version on each repeat was not
       traced.
@@ -2845,7 +2845,7 @@ contract:
   postconditions:
   - Model configuration reflects the submitted enabled, maxRetries or model values
   - Repeating the same update leaves the same state
-  handler: crates/scarlett-server/src/api/factory-agent-model-selection.rs:143
+  handler: crates/scarlett-server/src/api/agents/agent-model-selection.rs:143
   classification_confidence: high
   notes: Dynamic model lists return 409.
   model_properties:
@@ -2912,12 +2912,12 @@ contract:
     verdict: unsure
     issues: []
     note: 'Unsure: the handler delegates to run(), and this read did not confirm that the network path reaches the DuplicateRunId
-      check in reserve_thread_work (crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:231), so request_id versus
+      check in reserve_thread_work (crates/scarlett-server/src/api/agents/agent-thread-handoff.rs:231), so request_id versus
       natural_key is unresolved; effects inside run() were not traced.'
     corrected:
       idempotency: none
     why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate/network.rs:179 takes
-      runId from the body and then starts a new run with it, and factory-agent-thread-handoff.rs:139 rejects a repeat only
+      runId from the body and then starts a new run with it, and agents/agent-thread-handoff.rs:139 rejects a repeat only
       while that run is still active.'
 - id: post_api_agents_agentId_observe
   method: POST
@@ -2948,7 +2948,7 @@ contract:
   postconditions:
   - Stream replays run-log frames from offset
   - No run state is changed
-  handler: crates/scarlett-server/src/api/factory-agent-lifecycle-routes.rs:12
+  handler: crates/scarlett-server/src/api/agents/agent-lifecycle-routes.rs:12
   classification_confidence: high
   notes: Resource changed from agent to run; frames carry an index that offset resumes after.
   model_properties:
@@ -3044,7 +3044,7 @@ contract:
   postconditions:
   - No run state is changed
   - Registered agents and existing runs are refused with 400
-  handler: crates/scarlett-server/src/api/factory-agent-lifecycle-routes.rs:12
+  handler: crates/scarlett-server/src/api/agents/agent-lifecycle-routes.rs:12
   classification_confidence: high
   notes: At HEAD recover always refuses with a not-durable 400, so no orphaned run is re-driven.
   model_properties:
@@ -3120,7 +3120,7 @@ contract:
     corrected:
       idempotency: none
     why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate/queue.rs:301-319 passes
-      signal.id into reserve_thread_work, and factory-agent-thread-handoff.rs:225-232 compares only run ids.'
+      signal.id into reserve_thread_work, and agents/agent-thread-handoff.rs:225-232 compares only run ids.'
 - id: get_api_agents_agentId_skills_skillName
   method: GET
   path: /api/agents/{agentId}/skills/{skillName}
@@ -3149,7 +3149,7 @@ contract:
   postconditions:
   - Skill details are returned
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-agent-skill-read.rs:11
+  handler: crates/scarlett-server/src/api/agents/agent-skill-read.rs:11
   classification_confidence: high
   notes: ''
   model_properties:
@@ -3166,12 +3166,12 @@ contract:
     - field: effects
       finding: On the stored-agent branch with skills, the handler calls store::ensure_tables, which runs CREATE TABLE IF
         NOT EXISTS DDL for several tables (including legacy_favorites and legacy_skill_blobs) on the first call per process.
-      evidence: crates/scarlett-server/src/api/factory-agent-skill-read.rs:53-59 and crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17-37
+      evidence: crates/scarlett-server/src/api/agents/agent-skill-read.rs:53-59 and crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17-37
     - field: mutates
       finding: 'true in the DDL sense: the first call can create tables. Row data is not changed, and later calls are no-ops
         because the DDL is guarded by a OnceCell readiness check.'
       evidence: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17-32
-    note: The workspace registration read at factory-agent-skill-read.rs:81-84 was not traced.
+    note: The workspace registration read at agents/agent-skill-read.rs:81-84 was not traced.
 - id: post_api_agents_agentId_stream
   method: POST
   path: /api/agents/{agentId}/stream
@@ -3231,16 +3231,16 @@ contract:
     issues:
     - field: idempotency
       finding: none. runId is used as given or replaced by a new UUID (factory-legacy-api-agent-generate.rs:168-177). begin_thread_run
-        rejects a run only while another run is active on the same thread (factory-agent-thread-handoff.rs:139-143). No dedupe
+        rejects a run only while another run is active on the same thread (agents/agent-thread-handoff.rs:139-143). No dedupe
         by runId after completion was found, so a repeat with the same runId runs the model again.
-      evidence: crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:139-143 (AlreadyActive only while a run is
+      evidence: crates/scarlett-server/src/api/agents/agent-thread-handoff.rs:139-143 (AlreadyActive only while a run is
         active)
     note: Effects (model_inference, store_create, stream_open) match the code; the run id only prevents concurrent runs, not
       repeats.
     corrected:
       idempotency: none
     why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:345 derives runId,
-      and factory-legacy-api-agent-generate.rs:618 starts a run that is guarded only while active by factory-agent-thread-handoff.rs:139.'
+      and factory-legacy-api-agent-generate.rs:618 starts a run that is guarded only while active by agents/agent-thread-handoff.rs:139.'
 - id: post_api_agents_agentId_stream_ui
   method: POST
   path: /api/agents/{agentId}/stream/ui
@@ -3315,7 +3315,7 @@ contract:
   postconditions:
   - Persisted suspended runs matching the filters are listed
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-agent-reads.rs:76
+  handler: crates/scarlett-server/src/api/agents/agent-reads.rs:76
   classification_confidence: medium
   notes: Reads persisted suspended runs from storage, so it works after a restart.
   model_properties:
@@ -3329,7 +3329,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: read_suspended issues only a SELECT-style WITH query (factory-agent-reads.rs:257-268), and the handler performs
+    note: read_suspended issues only a SELECT-style WITH query (agents/agent-reads.rs:257-268), and the handler performs
       no writes.
 - id: delete_api_agents_agentId_threads_threadId_objective
   method: DELETE
@@ -3359,7 +3359,7 @@ contract:
   postconditions:
   - Thread goal state is removed
   - Response is an empty object
-  handler: crates/scarlett-server/src/api/factory-agent-objective.rs:11
+  handler: crates/scarlett-server/src/api/agents/agent-objective.rs:11
   classification_confidence: high
   notes: Clearing a thread with no goal still returns 200 with an empty object.
   model_properties:
@@ -3400,7 +3400,7 @@ contract:
   - Thread exists
   postconditions:
   - Goal object is returned, or an empty object when no goal is set
-  handler: crates/scarlett-server/src/api/factory-agent-reads.rs:18
+  handler: crates/scarlett-server/src/api/agents/agent-reads.rs:18
   classification_confidence: high
   notes: 'Changed from list to read: the handler returns one goal object for one thread.'
   model_properties:
@@ -3442,7 +3442,7 @@ contract:
   postconditions:
   - Judge model, run budget or status of the goal is updated
   - Response returns the goal, or an empty object when no goal is set
-  handler: crates/scarlett-server/src/api/factory-agent-objective.rs:11
+  handler: crates/scarlett-server/src/api/agents/agent-objective.rs:11
   classification_confidence: high
   notes: No-op when no goal is set; returns 200 with an empty object.
   model_properties:
@@ -3459,8 +3459,8 @@ contract:
     - field: mutates
       finding: Writes only when a valid goal row already exists. With no goal, update_goal commits an empty transaction and
         returns None, so a successful call changes nothing and the response is an empty object.
-      evidence: crates/scarlett-server/src/api/factory-controller-goal-view-glm-mutations.rs:269-271 returns early after commit
-        when no valid goal is stored; crates/scarlett-server/src/api/factory-agent-reads.rs:60-62 returns {} for no goal.
+      evidence: crates/scarlett-server/src/api/agents/controller-goal-view-mutations.rs:269-271 returns early after commit
+        when no valid goal is stored; crates/scarlett-server/src/api/agents/agent-reads.rs:60-62 returns {} for no goal.
     note: The UPDATE and store_update effect apply only when a goal exists; the claim should be conditional.
 - id: put_api_agents_agentId_threads_threadId_objective
   method: PUT
@@ -3492,7 +3492,7 @@ contract:
   postconditions:
   - Thread goal is set to the new objective as active
   - Response returns the goal
-  handler: crates/scarlett-server/src/api/factory-agent-objective.rs:11
+  handler: crates/scarlett-server/src/api/agents/agent-objective.rs:11
   classification_confidence: high
   notes: Each PUT replaces any existing goal with a new goal id, so repeats keep the same goal shape but not the same id.
   model_properties:
@@ -3509,12 +3509,12 @@ contract:
     - field: idempotency
       finding: Each PUT builds a new goal with a fresh uuid id, runsUsed 0 and a new startedAt, then upserts it over the existing
         row. A repeated PUT therefore does not leave the same state.
-      evidence: crates/scarlett-server/src/api/factory-controller-goal-view-glm-mutations.rs:214-226 builds the goal with
+      evidence: crates/scarlett-server/src/api/agents/controller-goal-view-mutations.rs:214-226 builds the goal with
         a new uuid, runsUsed 0 and startedAt set to now.
     - field: effects
       finding: The write is INSERT ... ON CONFLICT DO UPDATE on legacy_thread_state, so it also inserts a row when no goal
         exists yet.
-      evidence: crates/scarlett-server/src/api/factory-controller-goal-view-glm-mutations.rs:20-23 is the upsert SQL used
+      evidence: crates/scarlett-server/src/api/agents/controller-goal-view-mutations.rs:20-23 is the upsert SQL used
         by set_goal.
     note: Set goal writes are an upsert, not a pure update; the goal id and run count reset on every call.
     corrected:
@@ -3764,7 +3764,7 @@ contract:
     - field: kind
       finding: The handler is a POST that calls the OpenAI speech provider and returns audio, so the kind should be action;
         external_effect is not one of the allowed kinds.
-      evidence: crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:45-59 and crates/scarlett-server/src/api/factory-web-voice-agent.rs:35-39
+      evidence: crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:45-59 and crates/scarlett-server/src/api/voice/web-voice-agent.rs:35-39
     note: No durable Scarlett write is visible here, and the text-required check is at factory-legacy-api-agent-voice.rs:97;
       the rate_limited call before the provider call and the api_keys lookup were not opened to confirm what they record.
     corrected:
@@ -6062,7 +6062,7 @@ contract:
   postconditions:
   - A draft stored skill with files and skills.sh origin metadata is created
   - Returns storedSkillId, name and filesWritten
-  handler: crates/scarlett-server/src/api/factory-editor-skill-import.rs:5
+  handler: crates/scarlett-server/src/api/skills/editor-skill-import.rs:5
   classification_confidence: high
   notes: Resource changed from registry to stored_skill because the handler inserts a legacy_skills row; a duplicate id returns
     409.
@@ -6678,7 +6678,7 @@ contract:
   postconditions:
   - Returns 204 with CORS headers
   - No server state changes
-  handler: crates/scarlett-server/src/api/factory-builtin-mcp.rs:179
+  handler: crates/scarlett-server/src/api/mcp/builtin-mcp.rs:179
   classification_confidence: high
   notes: CORS preflight answered before any authorization check.
   model_properties:
@@ -6724,7 +6724,7 @@ contract:
   postconditions:
   - Returns a JSON-RPC reply, or 202 when only notifications were sent
   - Any invoked agent, workflow or tool effect is applied
-  handler: crates/scarlett-server/src/api/factory-builtin-mcp.rs:179
+  handler: crates/scarlett-server/src/api/mcp/builtin-mcp.rs:179
   classification_confidence: high
   notes: JSON-RPC dispatch; effects depend on the call (call_agent, start_workflow, call_tool).
   model_properties:
@@ -6743,7 +6743,7 @@ contract:
       finding: 'Depends on the JSON-RPC method and tool: initialize, tools/list and the list_* and get_* operations are reads,
         while call_agent, start_workflow, resume_workflow_run, cancel_workflow_run and call_tool write. In read-only mode,
         write operations are filtered out of the offered set.'
-      evidence: crates/scarlett-server/src/api/factory-builtin-mcp-catalogue.rs:217 filters op.write when read_only is set,
+      evidence: crates/scarlett-server/src/api/mcp/builtin-mcp-catalogue.rs:217 filters op.write when read_only is set,
         and lines 283-284 show list_agents and list_tools as GET reads.
     note: The effects list is the union over all tools; a flat mutates true overstates a tools/list or get call, and the idempotency
       value none is right for the write tools.
@@ -7595,10 +7595,10 @@ contract:
     - field: mutates
       finding: 'Depends on the toolId: the execute path dispatches to the catalogue, where read operations (list_agents, list_tools,
         get_agent and similar) do not write and call_tool does.'
-      evidence: crates/scarlett-server/src/api/factory-mcp-registry.rs:104-112 routes tools/{name}/execute to catalogue.execute,
-        and factory-builtin-mcp-catalogue.rs:283-284 shows GET-only reads.
+      evidence: crates/scarlett-server/src/api/mcp/mcp-registry.rs:104-112 routes tools/{name}/execute to catalogue.execute,
+        and mcp/builtin-mcp-catalogue.rs:283-284 shows GET-only reads.
     note: The cited handler at factory-legacy-api-mcp.rs:608 is a generic dispatcher; the execute route is actually handled
-      in factory-mcp-registry.rs:104, so the line citation should point there.
+      in mcp/mcp-registry.rs:104, so the line citation should point there.
 - id: get_api_memory_config
   method: GET
   path: /api/memory/config
@@ -7717,7 +7717,7 @@ contract:
   postconditions:
   - Response holds the latest record and an optional history page
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-memory-observations.rs:115
+  handler: crates/scarlett-server/src/api/memory/memory-observations.rs:115
   classification_confidence: high
   notes: Only code-agent has observational memory; other registered agents get 400.
   model_properties:
@@ -7760,7 +7760,7 @@ contract:
   postconditions:
   - Response holds the record once no buffering flag is set
   - Returns 504 after 30 seconds of buffering
-  handler: crates/scarlett-server/src/api/factory-memory-observations.rs:146
+  handler: crates/scarlett-server/src/api/memory/memory-observations.rs:146
   classification_confidence: high
   notes: POST is used for a read-only poll that writes nothing.
   model_properties:
@@ -7847,7 +7847,7 @@ contract:
   postconditions:
   - Response holds matches with before and after context
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-memory-observations.rs:208
+  handler: crates/scarlett-server/src/api/memory/memory-observations.rs:208
   classification_confidence: high
   notes: Text match is a case-insensitive substring test with a 4 second statement timeout.
   model_properties:
@@ -7977,7 +7977,7 @@ contract:
   postconditions:
   - Thread row exists with the given or generated id
   - An existing thread with the same id and resourceId is updated
-  handler: crates/scarlett-server/src/api/factory-memory-threads.rs:2
+  handler: crates/scarlett-server/src/api/memory/memory-threads.rs:2
   classification_confidence: high
   notes: Same handler as the network create; an id owned by another resource returns 403.
   model_properties:
@@ -8022,7 +8022,7 @@ contract:
   postconditions:
   - Thread row and its messages are removed
   - Repeat calls return 404 with no further change
-  handler: crates/scarlett-server/src/api/factory-memory-threads.rs:111
+  handler: crates/scarlett-server/src/api/memory/memory-threads.rs:111
   classification_confidence: high
   notes: Thread-scoped working memory sits in thread metadata and goes with the row; resource-scoped memory stays.
   model_properties:
@@ -8108,7 +8108,7 @@ contract:
   postconditions:
   - Given title or metadata replaces the stored value
   - updatedAt is set to now
-  handler: crates/scarlett-server/src/api/factory-memory-threads.rs:49
+  handler: crates/scarlett-server/src/api/memory/memory-threads.rs:49
   classification_confidence: high
   notes: Same handler as the network update; a resourceId that differs from the owner returns 403.
   model_properties:
@@ -8150,7 +8150,7 @@ contract:
   postconditions:
   - New thread copies the source messages under new ids
   - Response carries thread and messageIdMap
-  handler: crates/scarlett-server/src/api/factory-memory-threads.rs:186
+  handler: crates/scarlett-server/src/api/memory/memory-threads.rs:186
   classification_confidence: high
   notes: Reusing newThreadId collides with the existing thread and fails as a storage error.
   model_properties:
@@ -8246,7 +8246,7 @@ contract:
   postconditions:
   - Thread and its messages carry the new resourceId
   - Response returns the updated thread
-  handler: crates/scarlett-server/src/api/factory-memory-threads.rs:147
+  handler: crates/scarlett-server/src/api/memory/memory-threads.rs:147
   classification_confidence: high
   notes: A missing agentId returns 404 rather than 400 on this route.
   model_properties:
@@ -8260,7 +8260,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: A single transaction updates legacy_threads.resourceId and then legacy_messages for the thread (crates/scarlett-server/src/api/factory-memory-threads.rs:156-175);
+    note: A single transaction updates legacy_threads.resourceId and then legacy_messages for the thread (crates/scarlett-server/src/api/memory/memory-threads.rs:156-175);
       the agentId query check was not traced.
 - id: get_api_memory_threads_threadId_working_memory
   method: GET
@@ -8293,7 +8293,7 @@ contract:
   postconditions:
   - Response holds the stored working memory and its template
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-memory-working.rs:82
+  handler: crates/scarlett-server/src/api/memory/memory-working.rs:82
   classification_confidence: high
   notes: Resource-scoped memory is read from legacy_resources, thread-scoped from thread metadata.
   model_properties:
@@ -8341,7 +8341,7 @@ contract:
   postconditions:
   - Thread metadata or resource working memory holds the new content
   - Response is success true
-  handler: crates/scarlett-server/src/api/factory-memory-working.rs:157
+  handler: crates/scarlett-server/src/api/memory/memory-working.rs:157
   classification_confidence: high
   notes: Merge mode accepts only schema-based resource-scoped JSON; replace mode overwrites the stored value.
   model_properties:
@@ -8355,7 +8355,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The handler opens a transaction and locks the thread row with SELECT FOR UPDATE, then writes working memory (crates/scarlett-server/src/api/factory-memory-working.rs:157-200,
+    note: The handler opens a transaction and locks the thread row with SELECT FOR UPDATE, then writes working memory (crates/scarlett-server/src/api/memory/memory-working.rs:157-200,
       271-275). The agent_gate body was not opened, so the agentId precondition was checked only in the signature.
 - id: get_api_memory_working_memory
   method: GET
@@ -8423,7 +8423,7 @@ contract:
   - Query parameters pass pagination and filter validation
   postconditions:
   - Returns one page of branch anchor spans scoped to the local org and user
-  handler: crates/scarlett-server/src/api/factory-observability-traces.rs:228
+  handler: crates/scarlett-server/src/api/observability/observability-traces.rs:228
   classification_confidence: high
   notes: mode=delta is refused with 501 because the local store has no branch delta reader.
   model_properties:
@@ -8496,7 +8496,7 @@ contract:
   - Query parameters pass pagination and entityType validation
   postconditions:
   - Returns distinct entity names from local span data, capped at 1000
-  handler: crates/scarlett-server/src/api/factory-observability-discovery.rs:371
+  handler: crates/scarlett-server/src/api/observability/observability-discovery.rs:371
   classification_confidence: high
   notes: ''
   model_properties:
@@ -8535,7 +8535,7 @@ contract:
   - Query parameters pass pagination and filter validation
   postconditions:
   - Returns distinct entity types from local span data, capped at 1000
-  handler: crates/scarlett-server/src/api/factory-observability-discovery.rs:371
+  handler: crates/scarlett-server/src/api/observability/observability-discovery.rs:371
   classification_confidence: high
   notes: ''
   model_properties:
@@ -8574,7 +8574,7 @@ contract:
   - Query parameters pass pagination and filter validation
   postconditions:
   - Returns distinct environments from local span data, capped at 1000
-  handler: crates/scarlett-server/src/api/factory-observability-discovery.rs:371
+  handler: crates/scarlett-server/src/api/observability/observability-discovery.rs:371
   classification_confidence: high
   notes: ''
   model_properties:
@@ -8614,7 +8614,7 @@ contract:
   - metricName query parameter is present
   postconditions:
   - Returns distinct label keys for the metric over the last 30 days
-  handler: crates/scarlett-server/src/api/factory-observability-discovery.rs:75
+  handler: crates/scarlett-server/src/api/observability/observability-discovery.rs:75
   classification_confidence: high
   notes: Returns 503 when the metric discovery admission limit or query budget is exceeded.
   model_properties:
@@ -8654,7 +8654,7 @@ contract:
   - metricName and labelKey query parameters are present
   postconditions:
   - Returns distinct label values for the metric and key over the last 30 days
-  handler: crates/scarlett-server/src/api/factory-observability-discovery.rs:75
+  handler: crates/scarlett-server/src/api/observability/observability-discovery.rs:75
   classification_confidence: high
   notes: Returns 503 when the metric discovery admission limit or query budget is exceeded.
   model_properties:
@@ -8694,7 +8694,7 @@ contract:
   - Query parameters pass pagination and limit validation
   postconditions:
   - Returns distinct metric names from the last 30 days, optionally prefix-filtered
-  handler: crates/scarlett-server/src/api/factory-observability-discovery.rs:75
+  handler: crates/scarlett-server/src/api/observability/observability-discovery.rs:75
   classification_confidence: high
   notes: Returns 503 when the metric discovery admission limit or query budget is exceeded.
   model_properties:
@@ -8733,7 +8733,7 @@ contract:
   - Query parameters pass pagination and filter validation
   postconditions:
   - Returns distinct service names from local span data, capped at 1000
-  handler: crates/scarlett-server/src/api/factory-observability-discovery.rs:371
+  handler: crates/scarlett-server/src/api/observability/observability-discovery.rs:371
   classification_confidence: high
   notes: ''
   model_properties:
@@ -8772,7 +8772,7 @@ contract:
   - Query parameters pass pagination and entityType validation
   postconditions:
   - Returns distinct tags from local span data, capped at 1000
-  handler: crates/scarlett-server/src/api/factory-observability-discovery.rs:371
+  handler: crates/scarlett-server/src/api/observability/observability-discovery.rs:371
   classification_confidence: high
   notes: ''
   model_properties:
@@ -8814,7 +8814,7 @@ contract:
   postconditions:
   - Local feedback rows whose ids match are deleted
   - Response is success true
-  handler: crates/scarlett-server/src/api/factory-observability-signal-delete.rs:160
+  handler: crates/scarlett-server/src/api/observability/observability-signal-delete.rs:160
   classification_confidence: high
   notes: An empty feedbackIds array returns success without a store call.
   model_properties:
@@ -8854,7 +8854,7 @@ contract:
   - Query parameters pass pagination, filter and timestamp validation
   postconditions:
   - Returns one page of local feedback records with pagination metadata
-  handler: crates/scarlett-server/src/api/factory-observability-events.rs:119
+  handler: crates/scarlett-server/src/api/observability/observability-events.rs:119
   classification_confidence: high
   notes: With mode=delta the signal delta reader serves the request instead.
   model_properties:
@@ -8899,7 +8899,7 @@ contract:
   postconditions:
   - A local feedback record is stored under feedbackId
   - Response carries feedbackId, traceId and timestamp
-  handler: crates/scarlett-server/src/api/factory-observability-signal-write.rs:192
+  handler: crates/scarlett-server/src/api/observability/observability-signal-write.rs:192
   classification_confidence: high
   notes: Posting an existing feedbackId for the same trace returns the stored record without a second write.
   model_properties:
@@ -8919,7 +8919,7 @@ contract:
     - field: effects
       finding: The only write on this path is a single INSERT into scarlett_observability_events with ON CONFLICT DO NOTHING;
         no enqueue call appears in the observability files.
-      evidence: crates/scarlett-server/src/api/factory-observability-signal-write.rs:577-592 and :466-471
+      evidence: crates/scarlett-server/src/api/observability/observability-signal-write.rs:577-592 and :466-471
     note: The natural_key idempotency holds only when the client supplies feedbackId, since line 271 generates a UUID otherwise;
       a repeat with the same trace returns the stored record (lines 510-527) and a different trace gets 409; the contextMode
       resolve precondition (context::resolve) was not opened.
@@ -8951,7 +8951,7 @@ contract:
   - Body passes aggregation and feedbackType validation
   postconditions:
   - Returns one aggregated numeric feedback value, with optional comparison period
-  handler: crates/scarlett-server/src/api/factory-observability-numeric-aggregate-query.rs:302
+  handler: crates/scarlett-server/src/api/observability/observability-numeric-aggregate-query.rs:302
   classification_confidence: medium
   notes: POST query with no state change, so classed list rather than action.
   model_properties:
@@ -8966,7 +8966,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The query runs in BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-numeric-aggregate-query.rs:352-355);
+    note: The query runs in BEGIN READ ONLY (crates/scarlett-server/src/api/observability/observability-numeric-aggregate-query.rs:352-355);
       the SCARLETT_LOCAL_OBSERVABILITY gate was not traced into the local flag.
 - id: post_api_observability_feedback_breakdown
   method: POST
@@ -8996,7 +8996,7 @@ contract:
   - Body includes aggregation, feedbackType and groupBy
   postconditions:
   - Returns feedback values grouped by the requested dimensions
-  handler: crates/scarlett-server/src/api/factory-observability-feedback-breakdown.rs:36
+  handler: crates/scarlett-server/src/api/observability/observability-feedback-breakdown.rs:36
   classification_confidence: medium
   notes: POST query with no state change, so classed list rather than action.
   model_properties:
@@ -9011,7 +9011,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The query runs in BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-feedback-breakdown.rs:227).
+    note: The query runs in BEGIN READ ONLY (crates/scarlett-server/src/api/observability/observability-feedback-breakdown.rs:227).
 - id: post_api_observability_feedback_percentiles
   method: POST
   path: /api/observability/feedback/percentiles
@@ -9040,7 +9040,7 @@ contract:
   - Body includes feedbackType, interval and percentiles
   postconditions:
   - Returns percentile values per time bucket
-  handler: crates/scarlett-server/src/api/factory-observability-feedback-percentiles.rs:31
+  handler: crates/scarlett-server/src/api/observability/observability-feedback-percentiles.rs:31
   classification_confidence: medium
   notes: POST query with no state change, so classed list rather than action.
   model_properties:
@@ -9055,7 +9055,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Percentile query runs inside BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-feedback-percentiles.rs:410)
+    note: Percentile query runs inside BEGIN READ ONLY (crates/scarlett-server/src/api/observability/observability-feedback-percentiles.rs:410)
       with an in-memory admission permit only.
 - id: post_api_observability_feedback_timeseries
   method: POST
@@ -9085,7 +9085,7 @@ contract:
   - Body includes aggregation, feedbackType and interval
   postconditions:
   - Returns feedback values bucketed by time interval, with optional grouping
-  handler: crates/scarlett-server/src/api/factory-observability-feedback-timeseries.rs:71
+  handler: crates/scarlett-server/src/api/observability/observability-feedback-timeseries.rs:71
   classification_confidence: medium
   notes: POST query with no state change, so classed list rather than action.
   model_properties:
@@ -9100,7 +9100,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Timeseries runs through the shared limits helper, which opens BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-feedback-timeseries.rs:87-89;
+    note: Timeseries runs through the shared limits helper, which opens BEGIN READ ONLY (crates/scarlett-server/src/api/observability/observability-feedback-timeseries.rs:87-89;
       crates/scarlett-server/src/api/factory-observability-analytics/mod.rs:595).
 - id: get_api_observability_feedback_feedbackId
   method: GET
@@ -9128,7 +9128,7 @@ contract:
   - feedbackId path segment is present
   postconditions:
   - Returns the local feedback record for the id
-  handler: crates/scarlett-server/src/api/factory-observability-events.rs:119
+  handler: crates/scarlett-server/src/api/observability/observability-events.rs:119
   classification_confidence: high
   notes: An unknown feedbackId returns 200 with a null feedback, not 404.
   model_properties:
@@ -9177,7 +9177,7 @@ contract:
   postconditions:
   - Stored feedback payload is replaced by the body
   - Response carries the feedbackId
-  handler: crates/scarlett-server/src/api/factory-observability-signal-write.rs:192
+  handler: crates/scarlett-server/src/api/observability/observability-signal-write.rs:192
   classification_confidence: high
   notes: Creates the record when none exists; returns 409 when traceId or timestamp differs.
   model_properties:
@@ -9220,7 +9220,7 @@ contract:
   postconditions:
   - Stored feedback reviewStatus equals the requested value
   - Response returns the updated feedback record
-  handler: crates/scarlett-server/src/api/factory-observability-feedback-review.rs:38
+  handler: crates/scarlett-server/src/api/observability/observability-feedback-review.rs:38
   classification_confidence: high
   notes: ''
   model_properties:
@@ -9259,7 +9259,7 @@ contract:
   - Query parameters pass pagination, filter and timestamp validation
   postconditions:
   - Returns one page of local log records with pagination metadata
-  handler: crates/scarlett-server/src/api/factory-observability-events.rs:119
+  handler: crates/scarlett-server/src/api/observability/observability-events.rs:119
   classification_confidence: high
   notes: With mode=delta the signal delta reader serves the request instead.
   model_properties:
@@ -9275,7 +9275,7 @@ contract:
     verdict: agree
     issues: []
     note: The read path only parses parameters and calls read_page; the file contains no INSERT, UPDATE, DELETE or CREATE
-      statements (crates/scarlett-server/src/api/factory-observability-events.rs:119-162).
+      statements (crates/scarlett-server/src/api/observability/observability-events.rs:119-162).
 - id: get_api_observability_metrics
   method: GET
   path: /api/observability/metrics
@@ -9302,7 +9302,7 @@ contract:
   - Query parameters pass pagination, filter and timestamp validation
   postconditions:
   - Returns one page of local metric records with pagination metadata
-  handler: crates/scarlett-server/src/api/factory-observability-events.rs:119
+  handler: crates/scarlett-server/src/api/observability/observability-events.rs:119
   classification_confidence: high
   notes: With mode=delta the signal delta reader serves the request instead.
   model_properties:
@@ -9343,7 +9343,7 @@ contract:
   - Body includes aggregation and name
   postconditions:
   - Returns one aggregated metric value, with optional comparison period
-  handler: crates/scarlett-server/src/api/factory-observability-numeric-aggregate-query.rs:302
+  handler: crates/scarlett-server/src/api/observability/observability-numeric-aggregate-query.rs:302
   classification_confidence: medium
   notes: POST query with no state change, so classed list rather than action.
   model_properties:
@@ -9388,7 +9388,7 @@ contract:
   - Body includes aggregation, groupBy and name
   postconditions:
   - Returns metric values grouped by the requested dimensions, limited by the body limit
-  handler: crates/scarlett-server/src/api/factory-observability-metric-breakdown.rs:61
+  handler: crates/scarlett-server/src/api/observability/observability-metric-breakdown.rs:61
   classification_confidence: medium
   notes: POST query with no state change, so classed list rather than action.
   model_properties:
@@ -9403,9 +9403,9 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The breakdown reads inside BEGIN READ ONLY (factory-observability-metric-breakdown.rs:476-501). The local flag comes
+    note: The breakdown reads inside BEGIN READ ONLY (observability/observability-metric-breakdown.rs:476-501). The local flag comes
       from observability_store::enabled() (factory-legacy-api-observability.rs:537), which reads SCARLETT_LOCAL_OBSERVABILITY
-      as 1 or true (factory-observability-store.rs:31-36).
+      as 1 or true (observability/observability-store.rs:31-36).
 - id: post_api_observability_metrics_percentiles
   method: POST
   path: /api/observability/metrics/percentiles
@@ -9434,7 +9434,7 @@ contract:
   - Body includes interval, name and percentiles
   postconditions:
   - Returns percentile values for the metric per time bucket
-  handler: crates/scarlett-server/src/api/factory-observability-metric-percentiles.rs:38
+  handler: crates/scarlett-server/src/api/observability/observability-metric-percentiles.rs:38
   classification_confidence: medium
   notes: POST query with no state change, so classed list rather than action.
   model_properties:
@@ -9478,7 +9478,7 @@ contract:
   - Body includes aggregation, interval and name
   postconditions:
   - Returns metric values bucketed by time interval, with optional grouping
-  handler: crates/scarlett-server/src/api/factory-observability-metric-timeseries.rs:93
+  handler: crates/scarlett-server/src/api/observability/observability-metric-timeseries.rs:93
   classification_confidence: medium
   notes: POST query with no state change, so classed list rather than action.
   model_properties:
@@ -9523,7 +9523,7 @@ contract:
   postconditions:
   - matching local score events are removed
   - empty scoreIds returns success with no change
-  handler: crates/scarlett-server/src/api/factory-observability-signal-delete.rs:160
+  handler: crates/scarlett-server/src/api/observability/observability-signal-delete.rs:160
   classification_confidence: high
   notes: Dispatched through the mutation router; delete is fenced to local organization and user.
   model_properties:
@@ -9539,8 +9539,8 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: DELETE_SQL removes matching rows from scarlett_observability_events inside a transaction (crates/scarlett-server/src/api/factory-observability-signal-delete.rs:31,
-      146-158), and an empty id list returns early with no change (factory-observability-signal-delete.rs:176-177).
+    note: DELETE_SQL removes matching rows from scarlett_observability_events inside a transaction (crates/scarlett-server/src/api/observability/observability-signal-delete.rs:31,
+      146-158), and an empty id list returns early with no change (observability/observability-signal-delete.rs:176-177).
 - id: get_api_observability_scores
   method: GET
   path: /api/observability/scores
@@ -9568,7 +9568,7 @@ contract:
   postconditions:
   - returns one page of local score records with pagination
   - delta mode returns only newly listed scores
-  handler: crates/scarlett-server/src/api/factory-observability-events.rs:119
+  handler: crates/scarlett-server/src/api/observability/observability-events.rs:119
   classification_confidence: high
   notes: Reads go through the events reader for scores.
   model_properties:
@@ -9612,7 +9612,7 @@ contract:
   postconditions:
   - score row exists under its id
   - an existing score with the same id and timestamp is replaced
-  handler: crates/scarlett-server/src/api/factory-observability-signal-write.rs:192
+  handler: crates/scarlett-server/src/api/observability/observability-signal-write.rs:192
   classification_confidence: high
   notes: A different timestamp for an existing id returns 409; a foreign-scope record returns 404.
   model_properties:
@@ -9656,7 +9656,7 @@ contract:
   postconditions:
   - returns an aggregated score value
   - comparison period is included when requested
-  handler: crates/scarlett-server/src/api/factory-observability-score-aggregate.rs:74
+  handler: crates/scarlett-server/src/api/observability/observability-score-aggregate.rs:74
   classification_confidence: medium
   notes: Changed from action to list because it is a read-only aggregation; body handler read via status grep only.
   model_properties:
@@ -9671,7 +9671,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The aggregate runs inside a BEGIN READ ONLY transaction that is rolled back (crates/scarlett-server/src/api/factory-observability-score-aggregate.rs:217-245),
+    note: The aggregate runs inside a BEGIN READ ONLY transaction that is rolled back (crates/scarlett-server/src/api/observability/observability-score-aggregate.rs:217-245),
       and the file has no write statements. The ADMISSION semaphore is in-memory concurrency control, not state.
 - id: post_api_observability_scores_breakdown
   method: POST
@@ -9701,7 +9701,7 @@ contract:
   - local observability store is enabled
   postconditions:
   - returns score values grouped by the requested dimensions
-  handler: crates/scarlett-server/src/api/factory-observability-score-breakdown.rs:42
+  handler: crates/scarlett-server/src/api/observability/observability-score-breakdown.rs:42
   classification_confidence: medium
   notes: Changed from action to list because it is a read-only aggregation; body handler read via status grep only.
   model_properties:
@@ -9716,7 +9716,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The query runs in BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-score-breakdown.rs:236).
+    note: The query runs in BEGIN READ ONLY (crates/scarlett-server/src/api/observability/observability-score-breakdown.rs:236).
 - id: post_api_observability_scores_percentiles
   method: POST
   path: /api/observability/scores/percentiles
@@ -9745,7 +9745,7 @@ contract:
   - local observability store is enabled
   postconditions:
   - returns percentile values bucketed by the interval
-  handler: crates/scarlett-server/src/api/factory-observability-score-percentiles.rs:71
+  handler: crates/scarlett-server/src/api/observability/observability-score-percentiles.rs:71
   classification_confidence: medium
   notes: Changed from action to list because it is a read-only aggregation; body handler read via status grep only.
   model_properties:
@@ -9760,7 +9760,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Only a SELECT percentile_cont query runs (factory-observability-score-percentiles.rs:315). The ADMISSION semaphore
+    note: Only a SELECT percentile_cont query runs (observability/observability-score-percentiles.rs:315). The ADMISSION semaphore
       is in-memory and not durable.
 - id: post_api_observability_scores_timeseries
   method: POST
@@ -9789,7 +9789,7 @@ contract:
   - readiness of the score store holds
   postconditions:
   - returns score values bucketed by the interval
-  handler: crates/scarlett-server/src/api/factory-observability-score-timeseries.rs:72
+  handler: crates/scarlett-server/src/api/observability/observability-score-timeseries.rs:72
   classification_confidence: medium
   notes: Resource corrected from scores_timesery; changed from action to list; body handler read via status grep only.
   model_properties:
@@ -9830,7 +9830,7 @@ contract:
   - local observability store is enabled
   postconditions:
   - returns the score with that id, or null when none matches
-  handler: crates/scarlett-server/src/api/factory-observability-events.rs:119
+  handler: crates/scarlett-server/src/api/observability/observability-events.rs:119
   classification_confidence: high
   notes: An unknown id returns 200 with a null score, not 404.
   model_properties:
@@ -9845,7 +9845,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The detail read runs inside a transaction and returns the score or null through fetch_optional (factory-observability-events.rs:119-140
+    note: The detail read runs inside a transaction and returns the score or null through fetch_optional (observability/observability-events.rs:119-140
       and 222-240); the local-store enablement precondition is in the gate, which I did not trace.
 - id: post_api_observability_spans_aggregate
   method: POST
@@ -9877,7 +9877,7 @@ contract:
   - local observability store is enabled
   postconditions:
   - returns grouped and optionally bucketed span measures
-  handler: crates/scarlett-server/src/api/factory-observability-span-aggregate.rs:21
+  handler: crates/scarlett-server/src/api/observability/observability-span-aggregate.rs:21
   classification_confidence: medium
   notes: Changed from action to list because it is a read-only aggregation; query engine read via status grep only.
   model_properties:
@@ -9971,7 +9971,7 @@ contract:
   - local observability store is enabled
   postconditions:
   - returns thread rows with activity timestamps, traces and previews
-  handler: crates/scarlett-server/src/api/factory-observability-thread-query.rs:94
+  handler: crates/scarlett-server/src/api/observability/observability-thread-query.rs:94
   classification_confidence: medium
   notes: Changed from action to list because it is a read-only search; query engine read via status grep only.
   model_properties:
@@ -9986,7 +9986,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Read-only query inside BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-thread-query.rs:569);
+    note: Read-only query inside BEGIN READ ONLY (crates/scarlett-server/src/api/observability/observability-thread-query.rs:569);
       the local-store gate is the local flag checked at line 100, not an environment variable read in this handler.
 - id: get_api_observability_traces
   method: GET
@@ -10015,7 +10015,7 @@ contract:
   postconditions:
   - returns one page of traces with pagination
   - delta mode returns only newly listed traces
-  handler: crates/scarlett-server/src/api/factory-observability-traces.rs:53
+  handler: crates/scarlett-server/src/api/observability/observability-traces.rs:53
   classification_confidence: high
   notes: Non-delta and delta listing share this reader.
   model_properties:
@@ -10060,7 +10060,7 @@ contract:
   - local observability store is enabled
   postconditions:
   - returns grouped and optionally bucketed trace measures
-  handler: crates/scarlett-server/src/api/factory-observability-trace-aggregate.rs:24
+  handler: crates/scarlett-server/src/api/observability/observability-trace-aggregate.rs:24
   classification_confidence: medium
   notes: Changed from action to list because it is a read-only aggregation; query engine read via status grep only.
   model_properties:
@@ -10075,7 +10075,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Aggregate runs inside BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-trace-aggregate.rs:71).
+    note: Aggregate runs inside BEGIN READ ONLY (crates/scarlett-server/src/api/observability/observability-trace-aggregate.rs:71).
 - id: post_api_observability_traces_delete
   method: POST
   path: /api/observability/traces/delete
@@ -10105,7 +10105,7 @@ contract:
   postconditions:
   - spans of the listed traces are removed in one transaction
   - signal events referencing those traces are removed
-  handler: crates/scarlett-server/src/api/factory-observability-trace-delete.rs:138
+  handler: crates/scarlett-server/src/api/observability/observability-trace-delete.rs:138
   classification_confidence: high
   notes: Resource changed from traces_delete to trace; kind changed from action to delete because it removes rows and cascades.
   model_properties:
@@ -10145,7 +10145,7 @@ contract:
   - pagination and filter query values are valid
   postconditions:
   - returns one page of lightweight traces
-  handler: crates/scarlett-server/src/api/factory-observability-traces.rs:53
+  handler: crates/scarlett-server/src/api/observability/observability-traces.rs:53
   classification_confidence: high
   notes: Shares the traces reader with the full listing.
   model_properties:
@@ -10190,7 +10190,7 @@ contract:
   - timeRange is supplied and the query predicate is valid
   postconditions:
   - returns completed logical traces or thread groups matching the query
-  handler: crates/scarlett-server/src/api/factory-observability-trace-query.rs:310
+  handler: crates/scarlett-server/src/api/observability/observability-trace-query.rs:310
   classification_confidence: medium
   notes: Changed from action to list because it is a read-only search; query engine read via status grep only.
   model_properties:
@@ -10205,7 +10205,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Query runs inside BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-trace-query/read.rs:48-50)
+    note: Query runs inside BEGIN READ ONLY (crates/scarlett-server/src/api/observability/observability-trace-query/read.rs:48-50)
       and nothing else in the path writes.
 - id: post_api_observability_traces_query_fields
   method: POST
@@ -10237,7 +10237,7 @@ contract:
   - local observability store is enabled
   postconditions:
   - returns bounded discovery results for the query
-  handler: crates/scarlett-server/src/api/factory-observability-trace-field-discovery.rs:827
+  handler: crates/scarlett-server/src/api/observability/observability-trace-field-discovery.rs:827
   classification_confidence: medium
   notes: Changed from create to list because discovery is read-only; handler read via status grep only.
   model_properties:
@@ -10252,7 +10252,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: For non-trace scopes run_fields returns canonical fields without running any query (factory-observability-trace-field-discovery.rs:734-737),
+    note: For non-trace scopes run_fields returns canonical fields without running any query (observability/observability-trace-field-discovery.rs:734-737),
       and trace scope runs inside a BEGIN READ ONLY transaction (line 793).
 - id: post_api_observability_traces_query_values
   method: POST
@@ -10284,7 +10284,7 @@ contract:
   - local observability store is enabled
   postconditions:
   - returns bounded discovery results for the query
-  handler: crates/scarlett-server/src/api/factory-observability-trace-field-discovery.rs:827
+  handler: crates/scarlett-server/src/api/observability/observability-trace-field-discovery.rs:827
   classification_confidence: medium
   notes: Changed from create to list because discovery is read-only; handler read via status grep only.
   model_properties:
@@ -10333,7 +10333,7 @@ contract:
   postconditions:
   - responds 200 with the trace count before scoring runs
   - scores are written asynchronously
-  handler: crates/scarlett-server/src/api/factory-observability-trace-score.rs:52
+  handler: crates/scarlett-server/src/api/observability/observability-trace-score.rs:52
   classification_confidence: high
   notes: 'Fire-and-forget: each call starts a new scoring run; judge write path read in the stored judge runtime.'
   model_properties:
@@ -10348,9 +10348,9 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The handler returns 200 with the trace count before scoring (factory-observability-trace-score.rs:101-112), then
-      spawns scoring. Scoring calls the model (factory-stored-judge-runtime.rs:437) and persists each score under a new UUID
-      (factory-stored-judge-runtime.rs:447-452), so a repeat creates new rows and idempotency none is correct.
+    note: The handler returns 200 with the trace count before scoring (observability/observability-trace-score.rs:101-112), then
+      spawns scoring. Scoring calls the model (evaluations/stored-judge-runtime.rs:437) and persists each score under a new UUID
+      (evaluations/stored-judge-runtime.rs:447-452), so a repeat creates new rows and idempotency none is correct.
 - id: get_api_observability_traces_traceId
   method: GET
   path: /api/observability/traces/{traceId}
@@ -10377,7 +10377,7 @@ contract:
   - the trace has at least one span
   postconditions:
   - returns the trace with all spans
-  handler: crates/scarlett-server/src/api/factory-observability-traces.rs:88
+  handler: crates/scarlett-server/src/api/observability/observability-traces.rs:88
   classification_confidence: high
   notes: Returns 404 when the trace has no spans in the local scope.
   model_properties:
@@ -10395,7 +10395,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Trace lookup is a single SELECT over legacy_ai_spans returning all spans, and an empty result gives 404 (crates/scarlett-server/src/api/factory-observability-traces.rs:88-98).
+    note: Trace lookup is a single SELECT over legacy_ai_spans returning all spans, and an empty result gives 404 (crates/scarlett-server/src/api/observability/observability-traces.rs:88-98).
 - id: get_api_observability_traces_traceId_branches_spanId
   method: GET
   path: /api/observability/traces/{traceId}/branches/{spanId}
@@ -10423,7 +10423,7 @@ contract:
   - depth, when given, is a valid non-negative integer
   postconditions:
   - returns the anchor span and descendants bounded by depth
-  handler: crates/scarlett-server/src/api/factory-observability-traces.rs:142
+  handler: crates/scarlett-server/src/api/observability/observability-traces.rs:142
   classification_confidence: high
   notes: Resource corrected from branche.
   model_properties:
@@ -10438,7 +10438,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: get_branch issues only SELECTs and returns 404 when the anchor span is not in the trace (factory-observability-traces.rs:142).
+    note: get_branch issues only SELECTs and returns 404 when the anchor span is not in the trace (observability/observability-traces.rs:142).
 - id: get_api_observability_traces_traceId_light
   method: GET
   path: /api/observability/traces/{traceId}/light
@@ -10465,7 +10465,7 @@ contract:
   - the trace has at least one span
   postconditions:
   - returns the trace with timeline-only span fields
-  handler: crates/scarlett-server/src/api/factory-observability-traces.rs:88
+  handler: crates/scarlett-server/src/api/observability/observability-traces.rs:88
   classification_confidence: high
   notes: Kind changed from list to read because it returns one trace.
   model_properties:
@@ -10507,7 +10507,7 @@ contract:
   - the span belongs to the trace
   postconditions:
   - returns the complete span record
-  handler: crates/scarlett-server/src/api/factory-observability-traces.rs:100
+  handler: crates/scarlett-server/src/api/observability/observability-traces.rs:100
   classification_confidence: high
   notes: Returns 404 with a span-not-found body when absent.
   model_properties:
@@ -10522,7 +10522,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: get_span is a single SELECT that returns the full span or 404 'Span not found' (factory-observability-traces.rs:100-106).
+    note: get_span is a single SELECT that returns the full span or 404 'Span not found' (observability/observability-traces.rs:100-106).
 - id: get_api_observability_traces_traceId_trajectory
   method: GET
   path: /api/observability/traces/{traceId}/trajectory
@@ -10549,7 +10549,7 @@ contract:
   - the trace exists
   postconditions:
   - returns ordered trajectory steps derived from the spans
-  handler: crates/scarlett-server/src/api/factory-observability-traces.rs:209
+  handler: crates/scarlett-server/src/api/observability/observability-traces.rs:209
   classification_confidence: high
   notes: Passes the trace lookup status through, so a missing trace returns 404.
   model_properties:
@@ -10626,9 +10626,9 @@ contract:
   - none
   postconditions:
   - returns the embedded OpenAPI document for this build
-  handler: crates/scarlett-server/src/api/factory-route-registry.rs:116
+  handler: crates/scarlett-server/src/api/http/route-registry-api.rs:116
   classification_confidence: high
-  notes: Resource corrected from openapi.json, which is not snake_case; the route is matched in the fallback at factory-route-registry.rs:61.
+  notes: Resource corrected from openapi.json, which is not snake_case; the route is matched in the fallback at http/route-registry-api.rs:61.
   model_properties:
   - HRefusalHasNoEffect
   - HEveryOperationServes
@@ -13109,7 +13109,7 @@ contract:
     issues: []
     note: delete_resource checks existence first and returns 404 (factory-legacy-api-stored-resources.rs:799-820). The parent
       row and its versions are deleted in one transaction (factory-legacy-api-stored-resources.rs:830-868). The local-request
-      gate is applied to every method (factory-legacy-api-stored-resources.rs:908; factory-units.rs:777-780).
+      gate is applied to every method (factory-legacy-api-stored-resources.rs:908; http/units.rs:777-780).
 - id: get_api_stored_prompt_blocks_storedPromptBlockId
   method: GET
   path: /api/stored/prompt-blocks/{storedPromptBlockId}
@@ -13723,7 +13723,7 @@ contract:
   postconditions:
   - Returns skills matching the filters with favorite state
   - Stored data is unchanged
-  handler: crates/scarlett-server/src/api/factory-stored-skills.rs:83
+  handler: crates/scarlett-server/src/api/stored_resources/stored-skills.rs:83
   classification_confidence: high
   notes: Same table as skill; proposed resource name kept.
   model_properties:
@@ -13764,7 +13764,7 @@ contract:
   postconditions:
   - Skill row and its first version are stored
   - Returns the resolved skill
-  handler: crates/scarlett-server/src/api/factory-stored-skills.rs:151
+  handler: crates/scarlett-server/src/api/stored_resources/stored-skills.rs:151
   classification_confidence: high
   notes: A duplicate id returns 409 instead of updating; same table as skill, proposed resource name kept.
   model_properties:
@@ -13806,7 +13806,7 @@ contract:
   postconditions:
   - Skill row is removed
   - Its versions and favorite rows are removed
-  handler: crates/scarlett-server/src/api/factory-stored-skills.rs:357
+  handler: crates/scarlett-server/src/api/stored_resources/stored-skills.rs:357
   classification_confidence: high
   notes: A repeat call after success returns 404.
   model_properties:
@@ -13846,7 +13846,7 @@ contract:
   postconditions:
   - Returns the skill with its active version fields
   - Stored data is unchanged
-  handler: crates/scarlett-server/src/api/factory-stored-skills.rs:820
+  handler: crates/scarlett-server/src/api/stored_resources/stored-skills.rs:820
   classification_confidence: high
   notes: Visibility is author equal to local, no author, or public.
   model_properties:
@@ -13887,7 +13887,7 @@ contract:
   postconditions:
   - Changed skill fields are saved as a new version
   - Unchanged fields record no new version
-  handler: crates/scarlett-server/src/api/factory-stored-skills.rs:253
+  handler: crates/scarlett-server/src/api/stored_resources/stored-skills.rs:253
   classification_confidence: high
   notes: Metadata patches are merged into the current metadata.
   model_properties:
@@ -13927,7 +13927,7 @@ contract:
   postconditions:
   - The caller's favorite row for the skill is removed
   - Skill favoriteCount is recomputed
-  handler: crates/scarlett-server/src/api/factory-stored-skills.rs:820
+  handler: crates/scarlett-server/src/api/stored_resources/stored-skills.rs:820
   classification_confidence: high
   notes: The caller is always the local user.
   model_properties:
@@ -13968,7 +13968,7 @@ contract:
   postconditions:
   - The caller's favorite row for the skill exists
   - Skill favoriteCount is recomputed
-  handler: crates/scarlett-server/src/api/factory-stored-skills.rs:820
+  handler: crates/scarlett-server/src/api/stored_resources/stored-skills.rs:820
   classification_confidence: high
   notes: Insert uses ON CONFLICT DO NOTHING, so repeats are no-ops.
   model_properties:
@@ -14010,7 +14010,7 @@ contract:
   postconditions:
   - Directory snapshot is stored as content-addressed blobs
   - Skill is marked published with its latest version
-  handler: crates/scarlett-server/src/api/factory-stored-skills.rs:566
+  handler: crates/scarlett-server/src/api/stored_resources/stored-skills.rs:566
   classification_confidence: high
   notes: Reads the skill directory from the server filesystem; a new version is kept only when content changed.
   model_properties:
@@ -14093,7 +14093,7 @@ contract:
   postconditions:
   - Definition and its dependencies are saved in one transaction
   - Same id updates the stored definition in place
-  handler: crates/scarlett-server/src/api/factory-stored-workflow-write.rs:15
+  handler: crates/scarlett-server/src/api/stored_resources/stored-workflow-write.rs:15
   classification_confidence: high
   notes: Persists only; the description's live registration does not appear in this handler, and an empty graph returns 500.
   model_properties:
@@ -14211,7 +14211,7 @@ contract:
   postconditions:
   - Returns workspace configurations matching the filters
   - Stored data is unchanged
-  handler: crates/scarlett-server/src/api/factory-stored-workspaces.rs:82
+  handler: crates/scarlett-server/src/api/stored_resources/stored-workspaces.rs:82
   classification_confidence: high
   notes: Same table as workspace; proposed resource name kept.
   model_properties:
@@ -14256,7 +14256,7 @@ contract:
   postconditions:
   - Workspace row and its first version are stored
   - Returns the resolved workspace
-  handler: crates/scarlett-server/src/api/factory-stored-workspaces.rs:164
+  handler: crates/scarlett-server/src/api/stored_resources/stored-workspaces.rs:164
   classification_confidence: high
   notes: A duplicate id returns 409 instead of updating; same table as workspace, proposed resource name kept.
   model_properties:
@@ -14298,7 +14298,7 @@ contract:
   postconditions:
   - Workspace row is removed
   - Its version rows are removed
-  handler: crates/scarlett-server/src/api/factory-stored-workspaces.rs:353
+  handler: crates/scarlett-server/src/api/stored_resources/stored-workspaces.rs:353
   classification_confidence: high
   notes: A repeat call after success returns 404.
   model_properties:
@@ -14314,7 +14314,7 @@ contract:
     verdict: agree
     issues: []
     note: The handler checks existence, then runs two DELETE statements (versions first, then the workspace) on the pool without
-      a transaction (crates/scarlett-server/src/api/factory-stored-workspaces.rs:353-400). cascade_delete describes application-level
+      a transaction (crates/scarlett-server/src/api/stored_resources/stored-workspaces.rs:353-400). cascade_delete describes application-level
       deletes, not a database cascade. A failure between the two statements would leave the workspace row with its versions
       gone.
 - id: get_api_stored_workspaces_storedWorkspaceId
@@ -14344,7 +14344,7 @@ contract:
   postconditions:
   - Returns the workspace resolved with its active version config
   - Stored data is unchanged
-  handler: crates/scarlett-server/src/api/factory-stored-workspaces.rs:402
+  handler: crates/scarlett-server/src/api/stored_resources/stored-workspaces.rs:402
   classification_confidence: high
   notes: Read path is inline in the workspaces dispatcher.
   model_properties:
@@ -14385,7 +14385,7 @@ contract:
   postconditions:
   - Changed config fields are saved as a new version
   - Metadata is updated on the workspace row
-  handler: crates/scarlett-server/src/api/factory-stored-workspaces.rs:252
+  handler: crates/scarlett-server/src/api/stored_resources/stored-workspaces.rs:252
   classification_confidence: high
   notes: A version is recorded only when a field changed.
   model_properties:
@@ -14402,7 +14402,7 @@ contract:
     - field: effects
       finding: A changed config also inserts a new legacy_workspace_versions row, which is a store_create, in addition to
         the workspace row UPDATE that runs on every call.
-      evidence: crates/scarlett-server/src/api/factory-stored-workspaces.rs:53 is the INSERT INTO legacy_workspace_versions
+      evidence: crates/scarlett-server/src/api/stored_resources/stored-workspaces.rs:53 is the INSERT INTO legacy_workspace_versions
         inside create_workspace_version, called when any tracked field changed.
     note: The workspace row UPDATE at line 337 also runs unconditionally, so updatedAt changes even on a no-op patch; idempotent
       is still defensible for the config.
@@ -15183,7 +15183,7 @@ contract:
       finding: 'Also includes DDL: the list-available-workflows path calls ensure_tables, which runs CREATE TABLE IF NOT EXISTS
         for several tables, and the notification-inbox path can run an UPDATE setting status to seen on legacy_notifications.'
       evidence: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17-22 holds the CREATE TABLE IF NOT EXISTS
-        statements; crates/scarlett-server/src/api/factory-agent-direct-inbox.rs:362 holds the UPDATE on legacy_notifications.
+        statements; crates/scarlett-server/src/api/agents/agent-direct-inbox.rs:362 holds the UPDATE on legacy_notifications.
     - field: idempotency
       finding: 'Not uniform across the endpoint: listing and 501 paths have no side effects, so repeats are safe there, and
         the none label applies only to the tools that write.'
@@ -16331,7 +16331,7 @@ contract:
   postconditions:
   - Requested step executes and its result is recorded
   - Response returns the step result
-  handler: crates/scarlett-server/src/api/factory-workflow-dynamic-run/remote.rs:193
+  handler: crates/scarlett-server/src/api/workflows/workflow-dynamic-run/remote.rs:193
   classification_confidence: high
   notes: Internal endpoint used by standalone OrchestrationWorker instances; steps can invoke agents.
   model_properties:
@@ -16705,7 +16705,7 @@ contract:
   postconditions:
   - SKILL.md and bundle files are written under .agents/skills
   - Metadata records owner, repo and branch
-  handler: crates/scarlett-server/src/api/factory-workspace-skill-install.rs:48
+  handler: crates/scarlett-server/src/api/workspaces/workspace-skill-install.rs:48
   classification_confidence: high
   notes: Downloads the bundle from the skills registry before writing.
   model_properties:
@@ -16856,7 +16856,7 @@ contract:
   postconditions:
   - Skill directory and its reference files are removed
   - Response reports skillName and removedPath
-  handler: crates/scarlett-server/src/api/factory-workspace-skill-install.rs:48
+  handler: crates/scarlett-server/src/api/workspaces/workspace-skill-install.rs:48
   classification_confidence: high
   notes: Deletes .agents/skills/<name> recursively; no registry call.
   model_properties:
@@ -16948,7 +16948,7 @@ contract:
   postconditions:
   - Named or all installed skills are re-fetched and rewritten
   - Response lists per-skill success or error
-  handler: crates/scarlett-server/src/api/factory-workspace-skill-install.rs:48
+  handler: crates/scarlett-server/src/api/workspaces/workspace-skill-install.rs:48
   classification_confidence: high
   notes: Per-skill failures are reported inside a 200 body; updates must keep the same owner, repo and name.
   model_properties:
@@ -17194,7 +17194,7 @@ contract:
     confirm an installation write or store the user access token
   - Replaying consumed state returns the error redirect without another code exchange or installation write; start a new connection
     flow instead
-  handler: crates/scarlett-server/src/api/factory-scarlett-api-auth.rs:428
+  handler: crates/scarlett-server/src/api/identity/auth.rs:428
   classification_confidence: high
   notes: The one-time state prevents duplicate effects but does not replay a successful response. The model tracks the local
     gate and abstract update and external effects, not OAuth query or state transitions.
@@ -17321,7 +17321,7 @@ contract:
   postconditions:
   - WebSocket streams status, URL, viewport and JPEG frames
   - Browser session is launched for the scope when absent
-  handler: crates/scarlett-server/src/api/factory-browser/routes.rs:106
+  handler: crates/scarlett-server/src/api/browser/browser/routes.rs:106
   classification_confidence: high
   notes: Mouse and keyboard input is capped at 4096 bytes per message.
   model_properties:
@@ -17357,7 +17357,7 @@ contract:
   postconditions:
   - Responds with success true
   - Does not probe dispatcher, database or providers
-  handler: crates/scarlett-server/src/api/factory-health.rs:19
+  handler: crates/scarlett-server/src/api/http/health.rs:19
   classification_confidence: high
   notes: Proposed kind list changed to read because it returns one liveness value.
   model_properties:
@@ -17394,7 +17394,7 @@ contract:
   postconditions:
   - Returns 200 with status ready when the probe succeeds
   - Returns 503 with status unavailable when the dispatcher or database probe fails
-  handler: crates/scarlett-server/src/api/factory-router.rs:160
+  handler: crates/scarlett-server/src/api/http/router.rs:160
   classification_confidence: high
   notes: The 503 is driven by the dispatch_enabled setting or a database failure; the probe only runs SELECT ... LIMIT 0.
   model_properties:
@@ -17432,7 +17432,7 @@ contract:
   postconditions:
   - Returns the bundled Swagger UI HTML with status 200
   - Explicit text/html requests receive 501 native_route_unavailable
-  handler: crates/scarlett-server/src/api/factory-route-registry.rs:56
+  handler: crates/scarlett-server/src/api/http/route-registry-api.rs:56
   classification_confidence: high
   notes: Explicit text/html requests hit the registered-route branch and get 501, not the frontend fallback the description
     mentions.
@@ -17479,7 +17479,7 @@ contract:
   postconditions:
   - Skill content is wrapped in a skill message and a controller turn starts asynchronously
   - Returns 200 with ok true, the skill name and the wrapped message
-  handler: crates/scarlett-server/src/api/factory-agent-skills.rs:43
+  handler: crates/scarlett-server/src/api/agents/agent-skills.rs:43
   classification_confidence: medium
   notes: The handler calls submit_message, which starts a turn and returns 200 before completion; the store_create effect
     is inferred from runtime start and was not traced.
@@ -17496,7 +17496,7 @@ contract:
     verdict: agree
     issues: []
     note: The runtime is a required Extension in invoke, so a successful call always submits the wrapped skill message as
-      a controller turn (factory-agent-skills.rs:47-51 and 224-226); the review-skill binding check matches the precondition.
+      a controller turn (agents/agent-skills.rs:47-51 and 224-226); the review-skill binding check matches the precondition.
 - id: post_web_agent_controller_controllerId_skills_prepare
   method: POST
   path: /web/agent-controller/{controllerId}/skills/prepare
@@ -17528,7 +17528,7 @@ contract:
   postconditions:
   - Returns 200 with ok true and the rebuilt skill message
   - No controller turn is dispatched
-  handler: crates/scarlett-server/src/api/factory-agent-skills.rs:33
+  handler: crates/scarlett-server/src/api/agents/agent-skills.rs:33
   classification_confidence: high
   notes: Shares handle() with invoke; it returns before submit_message, so nothing is dispatched.
   model_properties:
@@ -17568,7 +17568,7 @@ contract:
   postconditions:
   - Returns the entries of the .artifacts directory in path order, skipping symlinks
   - An absent or unresolvable .artifacts directory yields an empty list
-  handler: crates/scarlett-server/src/api/factory-workspace-fs.rs:443
+  handler: crates/scarlett-server/src/api/workspaces/workspace-fs-api.rs:443
   classification_confidence: high
   notes: Recursion and symlink skipping are in rendered_entries; scope owner reflects the local-only gate.
   model_properties:
@@ -17603,7 +17603,7 @@ contract:
   postconditions:
   - Returns the unregistered integration body with status 200
   - No channel account is created or changed
-  handler: crates/scarlett-server/src/api/factory-router.rs:886
+  handler: crates/scarlett-server/src/api/http/router.rs:886
   classification_confidence: high
   notes: Always returns the unregistered response even when platform credentials exist; the route is in the no-auth list of
     the request gate.
@@ -17618,7 +17618,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: 'The handler returns a static body, {accounts: [], canConnect: false, reason: not_registered}, for GET only (factory-router.rs:886-901;
+    note: 'The handler returns a static body, {accounts: [], canConnect: false, reason: not_registered}, for GET only (http/router.rs:886-901;
       scarlett-core/src/domain/disabled_integrations.rs:8-10). The handler documents no exposure different from public, so
       the public gate is correct.'
 - id: get_web_codebase_resolve
@@ -17649,7 +17649,7 @@ contract:
   postconditions:
   - Returns resourceId chosen from environment, repository config, home config, or a derived slug and hash
   - Repeated reads reflect configuration changes
-  handler: crates/scarlett-server/src/api/factory-workspace-fs.rs:443
+  handler: crates/scarlett-server/src/api/workspaces/workspace-fs-api.rs:443
   classification_confidence: high
   notes: Spawns read-only git commands; effects is none because mutates false permits only none, stream_open or model_inference.
   model_properties:
@@ -17688,7 +17688,7 @@ contract:
   postconditions:
   - Returns providers from user and org scopes
   - API keys and secret header values are not returned
-  handler: crates/scarlett-server/src/api/factory-catalog-routes.rs:224
+  handler: crates/scarlett-server/src/api/models/catalog-routes.rs:224
   classification_confidence: high
   notes: First-call readiness setup is excluded from effects.
   model_properties:
@@ -17736,7 +17736,7 @@ contract:
   postconditions:
   - Provider is saved in the chosen scope
   - Connection is verified first when check is true
-  handler: crates/scarlett-server/src/api/factory-custom-providers.rs:166
+  handler: crates/scarlett-server/src/api/models/custom-providers.rs:166
   classification_confidence: high
   notes: A repeated create with the same name conflicts with 409 instead of changing state.
   model_properties:
@@ -17786,7 +17786,7 @@ contract:
   postconditions:
   - Returns the nested model check result, which can report failure with HTTP 200
   - lastCheck is recorded when only a stored provider is checked
-  handler: crates/scarlett-server/src/api/factory-custom-provider-check-route.rs:74
+  handler: crates/scarlett-server/src/api/models/custom-provider-check-route.rs:74
   classification_confidence: high
   notes: Each request repeats discovery and optional model inference.
   model_properties:
@@ -17828,7 +17828,7 @@ contract:
   - Provider exists in the selected scope
   postconditions:
   - Provider row is removed from the selected scope
-  handler: crates/scarlett-server/src/api/factory-custom-providers.rs:253
+  handler: crates/scarlett-server/src/api/models/custom-providers.rs:253
   classification_confidence: high
   notes: Replaying a successful delete returns 404.
   model_properties:
@@ -17869,7 +17869,7 @@ contract:
   postconditions:
   - Returns the stored default model or null fields
   - A legacy single model is shown as a default pack
-  handler: crates/scarlett-server/src/api/factory-model-preferences.rs:352
+  handler: crates/scarlett-server/src/api/models/model-preferences.rs:352
   classification_confidence: high
   notes: ''
   model_properties:
@@ -17911,7 +17911,7 @@ contract:
   postconditions:
   - Personal default model is set to the normalized modelId
   - Default pack selection is updated
-  handler: crates/scarlett-server/src/api/factory-model-preferences.rs:360
+  handler: crates/scarlett-server/src/api/models/model-preferences.rs:360
   classification_confidence: high
   notes: Repeating applies the same model.
   model_properties:
@@ -17947,7 +17947,7 @@ contract:
   - Plain loopback request
   postconditions:
   - Returns knowledge and mcp flags taken from MCP configuration
-  handler: crates/scarlett-server/src/api/factory-router.rs:872
+  handler: crates/scarlett-server/src/api/http/router.rs:872
   classification_confidence: high
   notes: Feature flags come from configuration only.
   model_properties:
@@ -17961,7 +17961,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Handler only reads MCP configuration flags and checks a plain loopback request (crates/scarlett-server/src/api/factory-router.rs:872-883),
+    note: Handler only reads MCP configuration flags and checks a plain loopback request (crates/scarlett-server/src/api/http/router.rs:872-883),
       so the public gate is the one the handler itself documents.
 - id: put_web_config_model_packs
   method: PUT
@@ -17994,7 +17994,7 @@ contract:
   postconditions:
   - Stored pack set equals the request
   - An empty list deletes the stored defaults row
-  handler: crates/scarlett-server/src/api/factory-model-preferences.rs:409
+  handler: crates/scarlett-server/src/api/models/model-preferences.rs:409
   classification_confidence: high
   notes: Replay replaces the full set again.
   model_properties:
@@ -18037,7 +18037,7 @@ contract:
   - Nonlocal reads use the cold catalog
   postconditions:
   - Returns the model list for the resolved credential scope
-  handler: crates/scarlett-server/src/api/factory-models-route.rs:34
+  handler: crates/scarlett-server/src/api/models/models-route.rs:34
   classification_confidence: high
   notes: Session policy overrides scope, which overrides factoryId.
   model_properties:
@@ -18079,7 +18079,7 @@ contract:
   postconditions:
   - Returns effective observer and reflector settings
   - Provider availability is resolved at request time
-  handler: crates/scarlett-server/src/api/factory-om-observe-attachments.rs:128
+  handler: crates/scarlett-server/src/api/memory/om-observe-attachments.rs:128
   classification_confidence: high
   notes: ''
   model_properties:
@@ -18122,7 +18122,7 @@ contract:
   postconditions:
   - Attachment observation is set in the resolved scope
   - auto restores automatic selection
-  handler: crates/scarlett-server/src/api/factory-om-observe-attachments.rs:163
+  handler: crates/scarlett-server/src/api/memory/om-observe-attachments.rs:163
   classification_confidence: high
   notes: ''
   model_properties:
@@ -18165,7 +18165,7 @@ contract:
   postconditions:
   - Token thresholds are stored after rounding
   - Omitted thresholds keep their values
-  handler: crates/scarlett-server/src/api/factory-om-observe-attachments.rs:179
+  handler: crates/scarlett-server/src/api/memory/om-observe-attachments.rs:179
   classification_confidence: high
   notes: ''
   model_properties:
@@ -18208,7 +18208,7 @@ contract:
   postconditions:
   - Role override is set to modelId
   - auto clears the role override
-  handler: crates/scarlett-server/src/api/factory-om-observe-attachments.rs:195
+  handler: crates/scarlett-server/src/api/memory/om-observe-attachments.rs:195
   classification_confidence: high
   notes: ''
   model_properties:
@@ -18246,7 +18246,7 @@ contract:
   postconditions:
   - Lists provider availability
   - Local callers also get orgKeyAdmin and tenant projection
-  handler: crates/scarlett-server/src/api/factory-provider-listing.rs:24
+  handler: crates/scarlett-server/src/api/models/provider-listing.rs:24
   classification_confidence: high
   notes: Nonlocal reads omit tenant data.
   model_properties:
@@ -18266,19 +18266,19 @@ contract:
       finding: The local path calls model_catalog_data, which calls ensure_model_catalog_ready and ensure_ready_soft on every
         call. That runs schema DDL inside a transaction, so a local call can change schema state. It is idempotent after the
         first run, but it is not read-only.
-      evidence: crates/scarlett-server/src/api/factory-catalog-routes.rs:125-132 (ensure_model_catalog_ready calls ensure_ready_soft)
-        and crates/scarlett-server/src/api/factory-model-credential-readiness.rs:71-76 (ensure_ready opens a transaction and
+      evidence: crates/scarlett-server/src/api/models/catalog-routes.rs:125-132 (ensure_model_catalog_ready calls ensure_ready_soft)
+        and crates/scarlett-server/src/api/models/model-credential-readiness.rs:71-76 (ensure_ready opens a transaction and
         runs ensure_schemas)
     - field: effects
       finding: 'DDL: CREATE TABLE IF NOT EXISTS for model_provider_credentials, custom_providers and user_custom_providers,
         plus advisory locks and collection initialization, all on the local path.'
-      evidence: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:95 and crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:84-93
+      evidence: crates/scarlett-server/src/api/models/model-credential-readiness.rs:95 and crates/scarlett-server/src/api/models/custom-provider-readiness.rs:84-93
     - field: idempotency
       finding: idempotent. The DDL uses IF NOT EXISTS, so repeated calls leave the same schema, but the call is not side-effect
         free.
-      evidence: crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:84-86
-    note: Non-local callers get an empty credential catalog and no readiness call (factory-provider-listing.rs:43-45), so
-      the DDL effect applies only to local callers. The orgKeyAdmin postcondition for local callers matches (factory-provider-listing.rs:51-53).
+      evidence: crates/scarlett-server/src/api/models/custom-provider-readiness.rs:84-86
+    note: Non-local callers get an empty credential catalog and no readiness call (models/provider-listing.rs:43-45), so
+      the DDL effect applies only to local callers. The orgKeyAdmin postcondition for local callers matches (models/provider-listing.rs:51-53).
 - id: delete_web_config_providers_provider_key
   method: DELETE
   path: /web/config/providers/{provider}/key
@@ -18305,7 +18305,7 @@ contract:
   - Provider path segment is valid
   postconditions:
   - Credential row in the selected scope is removed
-  handler: crates/scarlett-server/src/api/factory-web-provider-key.rs:28
+  handler: crates/scarlett-server/src/api/models/web-provider-key.rs:28
   classification_confidence: high
   notes: Listing after the delete can fail with 500.
   model_properties:
@@ -18349,7 +18349,7 @@ contract:
   postconditions:
   - Key is encrypted and stored in the selected scope
   - An existing scoped credential is replaced
-  handler: crates/scarlett-server/src/api/factory-web-provider-key.rs:28
+  handler: crates/scarlett-server/src/api/models/web-provider-key.rs:28
   classification_confidence: high
   notes: Only scope org selects shared storage.
   model_properties:
@@ -18367,7 +18367,7 @@ contract:
     - field: idempotency
       finding: 'natural_key: store() runs an UPDATE keyed by (org, provider, user scope) and falls back to an INSERT when
         no row matched, so the endpoint is an upsert keyed by provider and scope.'
-      evidence: crates/scarlett-server/src/api/factory-web-provider-key.rs:221-236
+      evidence: crates/scarlett-server/src/api/models/web-provider-key.rs:221-236
     note: The UPDATE and INSERT run as separate statements with no transaction in this file, so two concurrent first PUTs
       could both insert; I did not check the table schema for a unique index.
     corrected:
@@ -18400,7 +18400,7 @@ contract:
   postconditions:
   - Mapped provider credential is removed in the selected scope
   - No remote revocation is attempted
-  handler: crates/scarlett-server/src/api/factory-oauth-routes.rs:614
+  handler: crates/scarlett-server/src/api/identity/oauth-routes.rs:614
   classification_confidence: high
   notes: Missing rows are harmless.
   model_properties:
@@ -18419,7 +18419,7 @@ contract:
     verdict: agree
     issues: []
     note: delete_oauth issues one DELETE on model_provider_credentials scoped by org and user, and no revocation call is made
-      (factory-model-credential-write.rs:75-88); the handler returns ok true even when no row matched.
+      (models/model-credential-write.rs:75-88); the handler returns ok true even when no row matched.
 - id: post_web_config_providers_provider_oauth_complete
   method: POST
   path: /web/config/providers/{provider}/oauth/complete
@@ -18452,7 +18452,7 @@ contract:
   postconditions:
   - Credentials are stored at the session's original scope
   - Session is deleted on success
-  handler: crates/scarlett-server/src/api/factory-oauth-routes.rs:310
+  handler: crates/scarlett-server/src/api/identity/oauth-routes.rs:310
   classification_confidence: high
   notes: A replay after success returns 404.
   model_properties:
@@ -18504,7 +18504,7 @@ contract:
   postconditions:
   - Pending state and next poll time are stored
   - Completed or failed sessions are deleted
-  handler: crates/scarlett-server/src/api/factory-oauth-routes.rs:460
+  handler: crates/scarlett-server/src/api/identity/oauth-routes.rs:460
   classification_confidence: high
   notes: Both terminal states delete the session.
   model_properties:
@@ -18546,7 +18546,7 @@ contract:
   postconditions:
   - No owned pending session for this provider remains
   - Unowned or missing sessions are left unchanged
-  handler: crates/scarlett-server/src/api/factory-oauth-routes.rs:277
+  handler: crates/scarlett-server/src/api/identity/oauth-routes.rs:277
   classification_confidence: high
   notes: A mismatch or replay is a successful no-op.
   model_properties:
@@ -18592,7 +18592,7 @@ contract:
   postconditions:
   - A pending login session is stored
   - Response carries sessionId and expiresAt in epoch milliseconds
-  handler: crates/scarlett-server/src/api/factory-oauth-routes.rs:171
+  handler: crates/scarlett-server/src/api/identity/oauth-routes.rs:171
   classification_confidence: high
   notes: Replays create new sessions.
   model_properties:
@@ -18640,7 +18640,7 @@ contract:
   postconditions:
   - Running session uses the selected model
   - Selection is persisted on the session
-  handler: crates/scarlett-server/src/api/factory-model-preferences.rs:162
+  handler: crates/scarlett-server/src/api/models/model-preferences.rs:162
   classification_confidence: high
   notes: A replay resolves policy and session state again.
   model_properties:
@@ -18675,7 +18675,7 @@ contract:
   - Build includes an embedded version snapshot
   postconditions:
   - Returns the same version snapshot for this build
-  handler: crates/scarlett-server/src/api/factory-status-voice.rs:21
+  handler: crates/scarlett-server/src/api/board/status-voice.rs:21
   classification_confidence: high
   notes: Only a 200 response is returned.
   model_properties:
@@ -18712,7 +18712,7 @@ contract:
   postconditions:
   - Projects are returned by descending update time then ID
   - Enabled integration links are attached
-  handler: crates/scarlett-server/src/api/factory-router.rs:79
+  handler: crates/scarlett-server/src/api/http/router.rs:79
   classification_confidence: high
   notes: ''
   model_properties:
@@ -18771,7 +18771,7 @@ contract:
   postconditions:
   - Project and its intake order lock are stored in one transaction
   - Board seeding runs after create and returns 201 even if seeding fails
-  handler: crates/scarlett-server/src/api/factory-project-create.rs:15
+  handler: crates/scarlett-server/src/api/projects/project-create.rs:15
   classification_confidence: high
   notes: Repeating the request creates another project.
   model_properties:
@@ -18832,7 +18832,7 @@ contract:
   postconditions:
   - Linked sessions are retired and connections removed
   - Project row is deleted
-  handler: crates/scarlett-server/src/api/factory-project-delete.rs:36
+  handler: crates/scarlett-server/src/api/projects/project-delete.rs:36
   classification_confidence: high
   notes: A failure can leave partial cleanup; a completed deletion returns 404 on repeat.
   model_properties:
@@ -18891,7 +18891,7 @@ contract:
   postconditions:
   - Project detail projection is returned
   - Repository links are omitted
-  handler: crates/scarlett-server/src/api/factory-router.rs:92
+  handler: crates/scarlett-server/src/api/http/router.rs:92
   classification_confidence: high
   notes: ''
   model_properties:
@@ -18952,7 +18952,7 @@ contract:
   postconditions:
   - Supplied project settings are stored
   - Updated project is returned
-  handler: crates/scarlett-server/src/api/factory-router.rs:376
+  handler: crates/scarlett-server/src/api/http/router.rs:376
   classification_confidence: high
   notes: Repeating the request applies the fields again.
   model_properties:
@@ -19011,7 +19011,7 @@ contract:
   postconditions:
   - Attention items are returned one page at a time
   - Limit is clamped to 1 to 50
-  handler: crates/scarlett-server/src/api/factory-attention-list.rs:55
+  handler: crates/scarlett-server/src/api/attention/attention-list.rs:55
   classification_confidence: medium
   notes: Inferred from the handler's status mapping; body not read line by line.
   model_properties:
@@ -19025,7 +19025,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: 'The list path is read-only SQL. The 1-to-50 limit clamp was not located: bounded_limit is called at crates/scarlett-server/src/api/factory-attention-query.rs:62,
+    note: 'The list path is read-only SQL. The 1-to-50 limit clamp was not located: bounded_limit is called at crates/scarlett-server/src/api/attention/attention-query.rs:62,
       but its definition was not found in this read.'
 - id: post_web_factory_projects_id_attention_read_all
   method: POST
@@ -19055,7 +19055,7 @@ contract:
   postconditions:
   - Current automation occurrences in the scanned range are marked read
   - Next cursor and hasMore are returned
-  handler: crates/scarlett-server/src/api/factory-attention-bulk.rs:54
+  handler: crates/scarlett-server/src/api/attention/attention-bulk.rs:54
   classification_confidence: medium
   notes: Resource changed from project to attention because the action marks attention items read.
   model_properties:
@@ -19091,10 +19091,10 @@ contract:
     issues:
     - field: postconditions
       finding: Receipts already in 'archived' state stay archived; only non-archived receipts are set to 'read'.
-      evidence: crates/scarlett-server/src/api/factory-attention-bulk.rs:49-50 the ON CONFLICT update sets state to 'archived'
+      evidence: crates/scarlett-server/src/api/attention/attention-bulk.rs:49-50 the ON CONFLICT update sets state to 'archived'
         when the existing state is archived and to 'read' otherwise.
     note: The INSERT/upsert keyed by the natural key and its idempotency (store_create and store_update, idempotent) match
-      the code (factory-attention-bulk.rs:45).
+      the code (attention/attention-bulk.rs:45).
 - id: post_web_factory_projects_id_attention_kind_sourceId_occurrence_archive
   method: POST
   path: /web/factory/projects/{id}/attention/{kind}/{sourceId}/{occurrence}/archive
@@ -19124,7 +19124,7 @@ contract:
   postconditions:
   - Receipt state is archived
   - archivedAt is refreshed
-  handler: crates/scarlett-server/src/api/factory-attention-receipts.rs:53
+  handler: crates/scarlett-server/src/api/attention/attention-receipts.rs:53
   classification_confidence: high
   notes: Agent waiting returns 409 locally.
   model_properties:
@@ -19165,7 +19165,7 @@ contract:
   postconditions:
   - Receipt state is read
   - Existing archive is preserved
-  handler: crates/scarlett-server/src/api/factory-attention-receipts.rs:53
+  handler: crates/scarlett-server/src/api/attention/attention-receipts.rs:53
   classification_confidence: high
   notes: Agent waiting returns 409 locally.
   model_properties:
@@ -19206,7 +19206,7 @@ contract:
   postconditions:
   - Receipt state is read
   - archivedAt is cleared
-  handler: crates/scarlett-server/src/api/factory-attention-receipts.rs:53
+  handler: crates/scarlett-server/src/api/attention/attention-receipts.rs:53
   classification_confidence: high
   notes: Agent waiting returns 409 locally.
   model_properties:
@@ -19245,7 +19245,7 @@ contract:
   postconditions:
   - Audit events are returned one page at a time
   - Limit is clamped to 1 to 200
-  handler: crates/scarlett-server/src/api/factory-router.rs:479
+  handler: crates/scarlett-server/src/api/http/router.rs:479
   classification_confidence: medium
   notes: Inferred from the handler's status mapping; body not read line by line.
   model_properties:
@@ -19262,9 +19262,9 @@ contract:
     - field: preconditions
       finding: A namespace or action filter that resolves to nothing is rejected with 400 (unknown_namespaces or unknown_actions)
         rather than ignored.
-      evidence: crates/scarlett-server/src/api/factory-audit-read.rs:112-113 returns BAD_REQUEST on a filter error, and lines
+      evidence: crates/scarlett-server/src/api/audit/audit-read.rs:112-113 returns BAD_REQUEST on a filter error, and lines
         240-261 return Err("unknown_namespaces") and Err("unknown_actions").
-    note: The limit clamp to 1 to 200 is confirmed at factory-audit-read.rs:189-209, and the mutates false and read kinds
+    note: The limit clamp to 1 to 200 is confirmed at audit/audit-read.rs:189-209, and the mutates false and read kinds
       are right.
 - id: get_web_factory_projects_id_boards
   method: GET
@@ -19293,7 +19293,7 @@ contract:
   postconditions:
   - Compiled board catalog is returned
   - Invalid stored definitions appear as project problems
-  handler: crates/scarlett-server/src/api/factory-board-routes.rs:187
+  handler: crates/scarlett-server/src/api/board/board-routes.rs:187
   classification_confidence: high
   notes: ''
   model_properties:
@@ -19338,7 +19338,7 @@ contract:
   postconditions:
   - Board and its phases are stored
   - Board creation is audited
-  handler: crates/scarlett-server/src/api/factory-board-create.rs:30
+  handler: crates/scarlett-server/src/api/board/board-create.rs:30
   classification_confidence: medium
   notes: Reusing a key returns 409.
   model_properties:
@@ -19355,10 +19355,10 @@ contract:
     verdict: disagree
     issues:
     - field: effects
-      finding: 'store_create plus store_update: insert_custom_board calls bump_definition_version (factory-intake-registry.rs:396);
-        the review-key path also runs release_review_rows and replace_locked_board (factory-board-create.rs:308-314). audit_write
+      finding: 'store_create plus store_update: insert_custom_board calls bump_definition_version (intake/intake-registry.rs:396);
+        the review-key path also runs release_review_rows and replace_locked_board (board/board-create.rs:308-314). audit_write
         is best-effort, and a failed record is only logged.'
-      evidence: crates/scarlett-server/src/api/factory-board-create.rs:203-205
+      evidence: crates/scarlett-server/src/api/board/board-create.rs:203-205
     note: The postcondition 'Board creation is audited' holds only when the audit write succeeds.
 - id: delete_web_factory_projects_id_boards_boardKey
   method: DELETE
@@ -19392,7 +19392,7 @@ contract:
   postconditions:
   - Board row is removed
   - Phases and associated intake routes are removed
-  handler: crates/scarlett-server/src/api/factory-board-delete.rs:48
+  handler: crates/scarlett-server/src/api/board/board-delete.rs:48
   classification_confidence: high
   notes: Intake order is updated on success; a repeat returns 404.
   model_properties:
@@ -19410,10 +19410,10 @@ contract:
     - field: preconditions
       finding: Only canonical factory_board_items rows block the delete; the census counts those rows, and legacy work_items
         cards do not block it.
-      evidence: crates/scarlett-server/src/api/factory-board-delete.rs:143-158 and the test legacy_only_cards_do_not_block_delete
+      evidence: crates/scarlett-server/src/api/board/board-delete.rs:143-158 and the test legacy_only_cards_do_not_block_delete
         at :430-458
     note: Effects match the code (board and phase deletes, intake route delete and lock update, definition version bump, two
-      audit events); factory_intake_bootstrap::ensure at line 184 runs before the transaction and may write, which the effects
+      audit events); intake_bootstrap::ensure at line 184 runs before the transaction and may write, which the effects
       list does not mention, but I did not open it.
 - id: get_web_factory_projects_id_boards_boardKey
   method: GET
@@ -19442,7 +19442,7 @@ contract:
   postconditions:
   - Editable board is returned with its current revision
   - Stored validation problems are included
-  handler: crates/scarlett-server/src/api/factory-board-routes.rs:187
+  handler: crates/scarlett-server/src/api/board/board-routes.rs:187
   classification_confidence: high
   notes: ''
   model_properties:
@@ -19487,7 +19487,7 @@ contract:
   postconditions:
   - Board definition is replaced at a new revision
   - Identical valid definition at the current revision leaves the board unchanged
-  handler: crates/scarlett-server/src/api/factory-board-replace.rs:36
+  handler: crates/scarlett-server/src/api/board/board-replace.rs:36
   classification_confidence: high
   notes: Stale replays must reload the board.
   model_properties:
@@ -19527,7 +19527,7 @@ contract:
   postconditions:
   - Phase windows are returned with cards up to the per-phase limit
   - A matching If-None-Match yields 304
-  handler: crates/scarlett-server/src/api/factory-board-routes.rs:245
+  handler: crates/scarlett-server/src/api/board/board-routes.rs:245
   classification_confidence: medium
   notes: Resource corrected from proposed 'phas' to 'phase'; 304 is not an error. Cursor pagination is ignored.
   model_properties:
@@ -19541,8 +19541,8 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The handler reads board and card data through factory_board_phases::get, which only reads (crates/scarlett-server/src/api/factory-board-phases.rs:109-162)
-      and is reached after the plain loopback check (factory-board-routes.rs:256).
+    note: The handler reads board and card data through board_phases::get, which only reads (crates/scarlett-server/src/api/board/board-phases.rs:109-162)
+      and is reached after the plain loopback check (board/board-routes.rs:256).
 - id: post_web_factory_projects_id_boards_boardKey_reset
   method: POST
   path: /web/factory/projects/{id}/boards/{boardKey}/reset
@@ -19576,7 +19576,7 @@ contract:
   postconditions:
   - Default board definition is restored at a new revision
   - Reset is audited as factory.board.reset
-  handler: crates/scarlett-server/src/api/factory-board-replace.rs:36
+  handler: crates/scarlett-server/src/api/board/board-replace.rs:36
   classification_confidence: high
   notes: Reload the board before retrying after conflicts.
   model_properties:
@@ -19615,7 +19615,7 @@ contract:
   postconditions:
   - Decisions matching the requested statuses are returned
   - nextCursor is returned when more rows exist
-  handler: crates/scarlett-server/src/api/factory-router.rs:690
+  handler: crates/scarlett-server/src/api/http/router.rs:690
   classification_confidence: high
   notes: Unknown status names are ignored.
   model_properties:
@@ -19661,7 +19661,7 @@ contract:
   postconditions:
   - Decision moves to pending with attempts reset
   - Proposal attention receipt is cleared in the same transaction
-  handler: crates/scarlett-server/src/api/factory-decision-actions.rs:75
+  handler: crates/scarlett-server/src/api/decisions/decision-actions.rs:75
   classification_confidence: high
   notes: Consent audit event factory.run.approved is attempted after commit; repeats after settlement return 409.
   model_properties:
@@ -19703,7 +19703,7 @@ contract:
   postconditions:
   - Decision is completed as dismissed
   - Proposal attention receipt is cleared in the same transaction
-  handler: crates/scarlett-server/src/api/factory-decision-actions.rs:75
+  handler: crates/scarlett-server/src/api/decisions/decision-actions.rs:75
   classification_confidence: high
   notes: Consent audit event factory.run.dismissed is attempted after commit.
   model_properties:
@@ -19744,7 +19744,7 @@ contract:
   postconditions:
   - Delivery generation advances and attempts reset
   - Lease, failure and completion fields are cleared
-  handler: crates/scarlett-server/src/api/factory-decision-actions.rs:75
+  handler: crates/scarlett-server/src/api/decisions/decision-actions.rs:75
   classification_confidence: high
   notes: Removes attention receipts for that failure occurrence; no consent audit is written.
   model_properties:
@@ -19782,7 +19782,7 @@ contract:
   - Project exists
   postconditions:
   - Provider capabilities, settings and ordered repository setup are returned
-  handler: crates/scarlett-server/src/api/factory-router.rs:412
+  handler: crates/scarlett-server/src/api/http/router.rs:412
   classification_confidence: high
   notes: Local builds and templates are disabled.
   model_properties:
@@ -19844,7 +19844,7 @@ contract:
   postconditions:
   - Supplied sandbox settings are stored
   - Repository positions are reordered when supplied
-  handler: crates/scarlett-server/src/api/factory-environment-patch-route.rs:10
+  handler: crates/scarlett-server/src/api/environments/environment-patch-route.rs:10
   classification_confidence: high
   notes: buildTriggers is rejected; repeating applies the fields again.
   model_properties:
@@ -19903,7 +19903,7 @@ contract:
   postconditions:
   - No build is enqueued
   - Request body and build identifiers are ignored
-  handler: crates/scarlett-server/src/api/factory-router.rs:455
+  handler: crates/scarlett-server/src/api/http/router.rs:455
   classification_confidence: high
   notes: Resource changed from project to environment_build; the local provider always returns 404.
   model_properties:
@@ -19961,7 +19961,7 @@ contract:
   postconditions:
   - No builds are listed
   - The local provider answers 404 after lookup
-  handler: crates/scarlett-server/src/api/factory-router.rs:455
+  handler: crates/scarlett-server/src/api/http/router.rs:455
   classification_confidence: high
   notes: Local provider always returns 404 after lookup.
   model_properties:
@@ -19975,7 +19975,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The handler is a loopback-gated lookup that always returns 404 with body no_builds for an existing project (factory-build-history.rs:12-35),
+    note: The handler is a loopback-gated lookup that always returns 404 with body no_builds for an existing project (source_control/build-history.rs:12-35),
       so no build rows are read or written.
 - id: get_web_factory_projects_id_environment_builds_buildId
   method: GET
@@ -20004,7 +20004,7 @@ contract:
   postconditions:
   - Local provider answers not found
   - No build is enqueued
-  handler: crates/scarlett-server/src/api/factory-router.rs:455
+  handler: crates/scarlett-server/src/api/http/router.rs:455
   classification_confidence: high
   notes: The local provider always returns 404 after the lookup.
   model_properties:
@@ -20042,7 +20042,7 @@ contract:
   postconditions:
   - Event stream stays open with keepalive comments
   - Reconnect starts without replay
-  handler: crates/scarlett-server/src/api/factory-feed-events.rs:157
+  handler: crates/scarlett-server/src/api/board/feed-events.rs:157
   classification_confidence: high
   notes: A lagged subscriber receives an empty feed event to prompt a refresh.
   model_properties:
@@ -20101,7 +20101,7 @@ contract:
   postconditions:
   - Thresholds are returned in seconds
   - Defaults apply when stored settings are unusable
-  handler: crates/scarlett-server/src/api/factory-router.rs:667
+  handler: crates/scarlett-server/src/api/http/router.rs:667
   classification_confidence: medium
   notes: Falls back to 14400, 86400 and 259200 seconds.
   model_properties:
@@ -20164,7 +20164,7 @@ contract:
   postconditions:
   - Board order, evaluator and comparison are returned
   - Default intake routes are seeded on first read
-  handler: crates/scarlett-server/src/api/factory-intake-order-routes.rs:51
+  handler: crates/scarlett-server/src/api/intake/intake-order-routes.rs:51
   classification_confidence: high
   notes: The read calls the bootstrap that seeds default routes, so it is an action rather than a read.
   model_properties:
@@ -20228,7 +20228,7 @@ contract:
   postconditions:
   - Stored board order or evaluator is replaced
   - Audit entry is written for the update
-  handler: crates/scarlett-server/src/api/factory-intake-order-routes.rs:178
+  handler: crates/scarlett-server/src/api/intake/intake-order-routes.rs:178
   classification_confidence: high
   notes: Repeats can write new audit entries.
   model_properties:
@@ -20289,7 +20289,7 @@ contract:
   postconditions:
   - Routes are returned for the project or board
   - Default routes are seeded on first read
-  handler: crates/scarlett-server/src/api/factory-router.rs:817
+  handler: crates/scarlett-server/src/api/http/router.rs:817
   classification_confidence: high
   notes: The list seeds default routes on first use, so it is classified as an action.
   model_properties:
@@ -20353,7 +20353,7 @@ contract:
   postconditions:
   - New intake route is stored
   - Route creation is audited
-  handler: crates/scarlett-server/src/api/factory-intake-route-edit.rs:75
+  handler: crates/scarlett-server/src/api/intake/intake-route-edit.rs:75
   classification_confidence: high
   notes: Each call can create another rule.
   model_properties:
@@ -20398,7 +20398,7 @@ contract:
   postconditions:
   - Route positions match the supplied order
   - Derived intake order is cleared
-  handler: crates/scarlett-server/src/api/factory-intake-route-reorder.rs:113
+  handler: crates/scarlett-server/src/api/intake/intake-route-reorder.rs:113
   classification_confidence: high
   notes: Replaying the same order may repeat the audit entry.
   model_properties:
@@ -20435,15 +20435,15 @@ contract:
     - field: effects
       finding: UPDATEs of factory_intake_routes positions and an UPDATE clearing intake_order in factory_intake_route_locks,
         plus an audit record; no INSERT on this path.
-      evidence: crates/scarlett-server/src/api/factory-intake-route-reorder.rs:286-306 (persist UPDATEs) and 222-236; factory-intake-order-store.rs:413-415.
+      evidence: crates/scarlett-server/src/api/intake/intake-route-reorder.rs:286-306 (persist UPDATEs) and 222-236; intake/intake-order-store.rs:413-415.
     - field: idempotency
       finding: Route positions converge on repeat, but each successful call appends a new audit record, so durable state changes
         on every call.
-      evidence: crates/scarlett-server/src/api/factory-intake-route-reorder.rs:236 (factory_audit_write::record on every successful
+      evidence: crates/scarlett-server/src/api/intake/intake-route-reorder.rs:236 (audit_write::record on every successful
         call).
     - field: postconditions
       finding: forget_derived_order clears intake_order only where intake_order_origin IS NULL.
-      evidence: crates/scarlett-server/src/api/factory-intake-order-store.rs:413-415.
+      evidence: crates/scarlett-server/src/api/intake/intake-order-store.rs:413-415.
     note: Route positions are updated inside a transaction at lines 207-224 of the reorder handler.
 - id: get_web_factory_projects_id_intake_routes_reroute
   method: GET
@@ -20471,7 +20471,7 @@ contract:
   postconditions:
   - Possible moves are grouped by source and destination
   - No card is moved
-  handler: crates/scarlett-server/src/api/factory-intake-order-routes.rs:83
+  handler: crates/scarlett-server/src/api/intake/intake-order-routes.rs:83
   classification_confidence: high
   notes: The preview seeds default routes on first use, so it is classified as an action.
   model_properties:
@@ -20531,7 +20531,7 @@ contract:
   postconditions:
   - Eligible cards move to their planned routes
   - Reroute audit entry is written
-  handler: crates/scarlett-server/src/api/factory-intake-order-routes.rs:127
+  handler: crates/scarlett-server/src/api/intake/intake-order-routes.rs:127
   classification_confidence: high
   notes: The plan is recomputed at execution, so a repeat against moved cards can return zero moves.
   model_properties:
@@ -20593,7 +20593,7 @@ contract:
   postconditions:
   - Intake route is removed
   - Derived intake order is cleared
-  handler: crates/scarlett-server/src/api/factory-intake-route-edit.rs:350
+  handler: crates/scarlett-server/src/api/intake/intake-route-edit.rs:350
   classification_confidence: high
   notes: A replay after deletion returns 404.
   model_properties:
@@ -20632,7 +20632,7 @@ contract:
   postconditions:
   - Saved rule and target problems are returned
   - Stored rules are unchanged
-  handler: crates/scarlett-server/src/api/factory-intake-route-edit.rs:31
+  handler: crates/scarlett-server/src/api/intake/intake-route-edit.rs:31
   classification_confidence: high
   notes: Shared registry lookup may write the board version marker on first use.
   model_properties:
@@ -20649,18 +20649,18 @@ contract:
     - field: mutates
       finding: 'True when the board registry version marker is incomplete: the GET path calls registry(), which runs prepare()
         and seeds boards and applies migrations.'
-      evidence: crates/scarlett-server/src/api/factory-intake-registry.rs:227-243 registry_snapshot calls prepare() when the
+      evidence: crates/scarlett-server/src/api/intake/intake-registry.rs:227-243 registry_snapshot calls prepare() when the
         marker is not complete, and lines 560-578 run seed_work and apply_migrations.
     - field: effects
       finding: store_create and store_update (a version row INSERT and board seeding/migration writes) on the first read or
         when the marker is incomplete.
-      evidence: crates/scarlett-server/src/api/factory-intake-registry.rs:580-589 ensure_version_row runs an INSERT ... ON
+      evidence: crates/scarlett-server/src/api/intake/intake-registry.rs:580-589 ensure_version_row runs an INSERT ... ON
         CONFLICT DO NOTHING on factory_board_definition_versions.
     - field: idempotency
       finding: 'idempotent: the seeding and migrations run only until the marker is complete, after which reads have no effect.'
-      evidence: crates/scarlett-server/src/api/factory-intake-registry.rs:565-576 runs prepare steps only when the version
+      evidence: crates/scarlett-server/src/api/intake/intake-registry.rs:565-576 runs prepare steps only when the version
         marker is missing or incomplete.
-    note: The route rule read itself (factory-intake-rules.rs:330-340 get_route) is a plain SELECT, so the write comes only
+    note: The route rule read itself (intake/intake-rules.rs:330-340 get_route) is a plain SELECT, so the write comes only
       from the board registry preparation.
 - id: patch_web_factory_projects_id_intake_routes_routeId
   method: PATCH
@@ -20694,7 +20694,7 @@ contract:
   postconditions:
   - Revision increments on save
   - Route update is audited
-  handler: crates/scarlett-server/src/api/factory-intake-route-edit.rs:31
+  handler: crates/scarlett-server/src/api/intake/intake-route-edit.rs:31
   classification_confidence: high
   notes: A replay after success returns 409 revision_mismatch.
   model_properties:
@@ -20735,7 +20735,7 @@ contract:
   postconditions:
   - Draft placement counts are returned
   - Draft routing is not persisted
-  handler: crates/scarlett-server/src/api/factory-intake-dry-run.rs:28
+  handler: crates/scarlett-server/src/api/intake/intake-dry-run.rs:28
   classification_confidence: high
   notes: The first call seeds default routes; the draft itself is never stored.
   model_properties:
@@ -20794,7 +20794,7 @@ contract:
   postconditions:
   - A page of unrouted decisions is returned
   - Stored decisions are unchanged
-  handler: crates/scarlett-server/src/api/factory-intake-history-routes.rs:16
+  handler: crates/scarlett-server/src/api/intake/intake-history-routes.rs:16
   classification_confidence: high
   notes: Pass nextCursor from the previous page.
   model_properties:
@@ -20808,7 +20808,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The route checks project existence and then calls history::not_routed (factory-intake-history-routes.rs:73), which
+    note: The route checks project existence and then calls history::not_routed (intake/intake-history-routes.rs:73), which
       only runs a SELECT with outcome not_routed (scarlett-runtime/src/adapters/intake_history.rs:40-60).
 - id: post_web_factory_projects_id_intake_not_routed_decisionId_route_again
   method: POST
@@ -20840,7 +20840,7 @@ contract:
   postconditions:
   - Decision is queued for routing
   - Routed-again audit entry is written
-  handler: crates/scarlett-server/src/api/factory-intake-route-again.rs:48
+  handler: crates/scarlett-server/src/api/intake/intake-route-again.rs:48
   classification_confidence: high
   notes: Each call queues another attempt; acceptance does not confirm completion.
   model_properties:
@@ -20877,7 +20877,7 @@ contract:
   postconditions:
   - Skipped arrivals are grouped by route
   - Latest decision per group is returned
-  handler: crates/scarlett-server/src/api/factory-intake-history-routes.rs:16
+  handler: crates/scarlett-server/src/api/intake/intake-history-routes.rs:16
   classification_confidence: high
   notes: ''
   model_properties:
@@ -20918,7 +20918,7 @@ contract:
   postconditions:
   - Routing trace is returned
   - The card itself is not changed
-  handler: crates/scarlett-server/src/api/factory-intake-test.rs:28
+  handler: crates/scarlett-server/src/api/intake/intake-test.rs:28
   classification_confidence: high
   notes: The first call seeds default routes; the trace writes nothing else.
   model_properties:
@@ -20975,7 +20975,7 @@ contract:
   postconditions:
   - Metrics overview for the window is returned
   - Window is capped at today and 366 days
-  handler: crates/scarlett-server/src/api/factory-router.rs:785
+  handler: crates/scarlett-server/src/api/http/router.rs:785
   classification_confidence: medium
   notes: Invalid bounds fall back to a 30-day window ending today.
   model_properties:
@@ -21042,7 +21042,7 @@ contract:
   postconditions:
   - Repository link is removed
   - Its sessions are deleted and their checkouts retired
-  handler: crates/scarlett-server/src/api/factory-project-source-control.rs:741
+  handler: crates/scarlett-server/src/api/projects/project-source-control.rs:741
   classification_confidence: high
   notes: Returns 501 when native features are disabled; a repeat returns 404.
   model_properties:
@@ -21087,7 +21087,7 @@ contract:
   postconditions:
   - Supplied fields are updated
   - Omitted fields keep their values
-  handler: crates/scarlett-server/src/api/factory-project-source-control.rs:690
+  handler: crates/scarlett-server/src/api/projects/project-source-control.rs:690
   classification_confidence: high
   notes: A null or blank value clears the field.
   model_properties:
@@ -21128,7 +21128,7 @@ contract:
   postconditions:
   - Claimed and queued work is grouped by lane
   - Slot usage is null when unavailable
-  handler: crates/scarlett-server/src/api/factory-router.rs:739
+  handler: crates/scarlett-server/src/api/http/router.rs:739
   classification_confidence: medium
   notes: Returns 501 when migrations are missing, not because of a setting.
   model_properties:
@@ -21142,7 +21142,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: factory-run-queue.rs:263-275 opens a READ ONLY transaction, slots are null when dispatch is disabled (factory-router.rs:739-755),
+    note: dispatch/run-queue.rs:263-275 opens a READ ONLY transaction, slots are null when dispatch is disabled (http/router.rs:739-755),
       and no write statements are reached on the read path.
 - id: post_web_factory_projects_id_runs_start
   method: POST
@@ -21176,7 +21176,7 @@ contract:
   postconditions:
   - Run binding is prepared
   - Acceptance does not mean the run finished
-  handler: crates/scarlett-server/src/api/factory-manual-run-preflight.rs:93
+  handler: crates/scarlett-server/src/api/dispatch/manual-run-preflight.rs:93
   classification_confidence: high
   notes: Retries must reuse the same kickoffKey, sessionId and work item identity.
   model_properties:
@@ -21213,13 +21213,13 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Preflight seeds factory_boards and definition-version rows when the work definition is not ready (crates/scarlett-server/src/api/factory-manual-run-preflight.rs:172-178;
-      crates/scarlett-server/src/api/factory-intake-registry.rs:371), and kickoffKey dedupe is at crates/scarlett-server/src/api/factory-manual-run-start.rs:567;
+    note: Preflight seeds factory_boards and definition-version rows when the work definition is not ready (crates/scarlett-server/src/api/dispatch/manual-run-preflight.rs:172-178;
+      crates/scarlett-server/src/api/intake/intake-registry.rs:371), and kickoffKey dedupe is at crates/scarlett-server/src/api/dispatch/manual-run-start.rs:567;
       the store_create, store_update and store_delete categories cover these writes.
     corrected:
       built_idempotency: none
     why: 'Contract keeps request_id; as built: Dedupe holds only while the earlier run is active (the activity check is at
-      factory-manual-run-start.rs:565-598); after that run ends, the same kickoffKey starts a second run, which is the active-only
+      dispatch/manual-run-start.rs:565-598); after that run ends, the same kickoffKey starts a second run, which is the active-only
       case the brief excludes from request_id.'
 - id: get_web_factory_projects_id_sandbox_envs
   method: GET
@@ -21246,7 +21246,7 @@ contract:
   postconditions:
   - Variable metadata is returned sorted by name
   - No secret values are returned
-  handler: crates/scarlett-server/src/api/factory-sandbox-env-routes.rs:18
+  handler: crates/scarlett-server/src/api/environments/sandbox-env-routes.rs:18
   classification_confidence: high
   notes: ''
   model_properties:
@@ -21287,7 +21287,7 @@ contract:
   postconditions:
   - Variable is removed
   - Environment revision advances
-  handler: crates/scarlett-server/src/api/factory-sandbox-env-routes.rs:33
+  handler: crates/scarlett-server/src/api/environments/sandbox-env-routes.rs:33
   classification_confidence: high
   notes: A repeat returns 404.
   model_properties:
@@ -21335,7 +21335,7 @@ contract:
   postconditions:
   - Variable scope is updated
   - Stored secret is kept
-  handler: crates/scarlett-server/src/api/factory-sandbox-env-routes.rs:33
+  handler: crates/scarlett-server/src/api/environments/sandbox-env-routes.rs:33
   classification_confidence: high
   notes: Only appliesTo is consumed on PATCH.
   model_properties:
@@ -21380,7 +21380,7 @@ contract:
   - Encrypted value stored under the name
   - Revision counter advanced when build settings change
   - Set is audited
-  handler: crates/scarlett-server/src/api/factory-sandbox-env-routes.rs:33
+  handler: crates/scarlett-server/src/api/environments/sandbox-env-routes.rs:33
   classification_confidence: high
   notes: Repeating the same write keeps the value but can advance revisions.
   model_properties:
@@ -21420,7 +21420,7 @@ contract:
   postconditions:
   - Activity snapshot returned with a validator
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-router.rs:610
+  handler: crates/scarlett-server/src/api/http/router.rs:610
   classification_confidence: high
   notes: Shares the session_rows_or_original handler with session-rows.
   model_properties:
@@ -21461,7 +21461,7 @@ contract:
   postconditions:
   - Grouped session rows returned with a validator
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-router.rs:610
+  handler: crates/scarlett-server/src/api/http/router.rs:610
   classification_confidence: high
   notes: ''
   model_properties:
@@ -21499,7 +21499,7 @@ contract:
   postconditions:
   - Visible sessions from enabled integrations and followed work items returned
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-session-reads-project.rs:267
+  handler: crates/scarlett-server/src/api/sessions/session-reads-project.rs:267
   classification_confidence: high
   notes: A malformed UUID returns 500 rather than 400 or 404.
   model_properties:
@@ -21542,7 +21542,7 @@ contract:
   postconditions:
   - Project skill row stored
   - Creation is audited
-  handler: crates/scarlett-server/src/api/factory-skill-write-routes.rs:89
+  handler: crates/scarlett-server/src/api/skills/skill-write-routes.rs:89
   classification_confidence: high
   notes: A name that matches an original skill also returns 409.
   model_properties:
@@ -21584,7 +21584,7 @@ contract:
   - Project copy or override removed
   - Original skill restored when one exists
   - Removal is audited
-  handler: crates/scarlett-server/src/api/factory-skill-write-routes.rs:71
+  handler: crates/scarlett-server/src/api/skills/skill-write-routes.rs:71
   classification_confidence: high
   notes: A repeat on a project-created skill returns 404; a repeat on an override returns the original.
   model_properties:
@@ -21628,7 +21628,7 @@ contract:
   - Project copy or override replaces the stored content
   - Edit stamp refreshed
   - Update is audited
-  handler: crates/scarlett-server/src/api/factory-skill-write-routes.rs:71
+  handler: crates/scarlett-server/src/api/skills/skill-write-routes.rs:71
   classification_confidence: high
   notes: Repeated saves can refresh the edit stamp.
   model_properties:
@@ -21668,7 +21668,7 @@ contract:
   - Enabled installations and repository links listed
   - Token flags included only when configured
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-router.rs:208
+  handler: crates/scarlett-server/src/api/http/router.rs:208
   classification_confidence: high
   notes: A non-loopback caller gets 403 here, not 401.
   model_properties:
@@ -21707,7 +21707,7 @@ contract:
   postconditions:
   - Connections grouped by installation and limited to enabled integrations
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-router.rs:270
+  handler: crates/scarlett-server/src/api/http/router.rs:270
   classification_confidence: high
   notes: ''
   model_properties:
@@ -21746,7 +21746,7 @@ contract:
   postconditions:
   - Connection row exists for the project, integration and installation
   - A repeated triple returns the existing connection
-  handler: crates/scarlett-server/src/api/factory-source-control-connection-create.rs:24
+  handler: crates/scarlett-server/src/api/source_control/source-control-connection-create.rs:24
   classification_confidence: high
   notes: A repeated triple returns the existing connection with 201; no audit event is written.
   model_properties:
@@ -21790,7 +21790,7 @@ contract:
   postconditions:
   - Sessions for linked repositories retired
   - Repository links and the connection removed
-  handler: crates/scarlett-server/src/api/factory-project-source-control.rs:269
+  handler: crates/scarlett-server/src/api/projects/project-source-control.rs:269
   classification_confidence: high
   notes: A repeat returns 404; retiring sessions can drain workspace checkouts on disk.
   model_properties:
@@ -21837,7 +21837,7 @@ contract:
   postconditions:
   - Repository link row exists for the connection
   - GitHub intake source added when selected
-  handler: crates/scarlett-server/src/api/factory-project-source-control.rs:362
+  handler: crates/scarlett-server/src/api/projects/project-source-control.rs:362
   classification_confidence: high
   notes: An existing pair returns 201 without replacing link settings; slug resolution calls GitHub.
   model_properties:
@@ -21883,7 +21883,7 @@ contract:
   postconditions:
   - Matching work items or a delta returned with a validator
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-router.rs:510
+  handler: crates/scarlett-server/src/api/http/router.rs:510
   classification_confidence: high
   notes: Unsupported cursors or review boards can return full snapshots instead of deltas.
   model_properties:
@@ -21929,7 +21929,7 @@ contract:
   postconditions:
   - Work item created at the initial phase, or an existing card updated
   - Creation or update is audited
-  handler: crates/scarlett-server/src/api/factory-work-item-create-route.rs:32
+  handler: crates/scarlett-server/src/api/work_items/work-item-create-route.rs:32
   classification_confidence: high
   notes: Returns 200 rather than 201; a matching issue identity reuses and updates the card, while ordinary filings have no
     replay key.
@@ -21973,7 +21973,7 @@ contract:
   postconditions:
   - Creation and completion timestamps since the instant returned
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-router.rs:525
+  handler: crates/scarlett-server/src/api/http/router.rs:525
   classification_confidence: high
   notes: ''
   model_properties:
@@ -22013,7 +22013,7 @@ contract:
   postconditions:
   - Labels, people and actor IDs derived from project cards
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-router.rs:528
+  handler: crates/scarlett-server/src/api/http/router.rs:528
   classification_confidence: high
   notes: ''
   model_properties:
@@ -22052,7 +22052,7 @@ contract:
   postconditions:
   - Current work board counts returned
   - A missing work board yields zero counts
-  handler: crates/scarlett-server/src/api/factory-router.rs:578
+  handler: crates/scarlett-server/src/api/http/router.rs:578
   classification_confidence: high
   notes: Corrupt board-card to work-item links return 500.
   model_properties:
@@ -22096,7 +22096,7 @@ contract:
   postconditions:
   - Skill invocation queued for the card, or the prior outcome replayed
   - Queued or rejected outcome audited
-  handler: crates/scarlett-server/src/api/factory-automation-runs.rs:150
+  handler: crates/scarlett-server/src/api/automations/automation-runs.rs:150
   classification_confidence: high
   notes: First admission returns 202, a replay returns 200; the key is external-orchestrator plus the trimmed requestId.
   model_properties:
@@ -22136,7 +22136,7 @@ contract:
   postconditions:
   - Repository resolved, or an unlinked hint returned
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-session-repository.rs:131
+  handler: crates/scarlett-server/src/api/sessions/session-repository.rs:131
   classification_confidence: high
   notes: Single resolution, so kind is read rather than the proposed list; mixed providers return 500 and a missing registration
     returns 503.
@@ -22185,7 +22185,7 @@ contract:
   postconditions:
   - Card moves to the requested stage or a rejection envelope is recorded
   - Replay of the same requestId returns the recorded outcome
-  handler: crates/scarlett-server/src/api/factory-work-item-transition.rs:59
+  handler: crates/scarlett-server/src/api/work_items/work-item-transition.rs:59
   classification_confidence: high
   notes: Stale revisions return 409; rejected moves return 422 with a result envelope.
   model_properties:
@@ -22230,7 +22230,7 @@ contract:
   postconditions:
   - Working pull request recorded on the work item metadata
   - Update is audited
-  handler: crates/scarlett-server/src/api/factory-work-item-working-pr.rs:63
+  handler: crates/scarlett-server/src/api/work_items/work-item-working-pr.rs:63
   classification_confidence: high
   notes: A stale expectedRevision returns 409; refresh the item before retrying.
   model_properties:
@@ -22268,7 +22268,7 @@ contract:
   postconditions:
   - Original skills returned, merged with overrides and canEdit when projectId is given
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-skill-catalog.rs:29
+  handler: crates/scarlett-server/src/api/skills/skill-catalog.rs:29
   classification_confidence: high
   notes: The handler performs no identity check; without projectId only originals are returned.
   model_properties:
@@ -22309,7 +22309,7 @@ contract:
   - Work item and its sources and subscriptions removed
   - Child cards detached rather than deleted
   - Deletion is audited
-  handler: crates/scarlett-server/src/api/factory-work-item-delete.rs:17
+  handler: crates/scarlett-server/src/api/work_items/work-item-delete.rs:17
   classification_confidence: high
   notes: A repeat after removal returns 404.
   model_properties:
@@ -22352,7 +22352,7 @@ contract:
   postconditions:
   - Work item fields updated
   - Update is audited
-  handler: crates/scarlett-server/src/api/factory-work-item-patch-route.rs:21
+  handler: crates/scarlett-server/src/api/work_items/work-item-patch-route.rs:21
   classification_confidence: high
   notes: Unconditional retries can overwrite newer edits; governed stage moves return 409.
   model_properties:
@@ -22366,8 +22366,8 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Writes happen in one transaction that updates board and work rows only when a field changed (crates/scarlett-server/src/api/factory-work-item-patch-store.rs:230-300);
-      audit is written on every successful call even when nothing changed (crates/scarlett-server/src/api/factory-work-item-patch-route.rs:80,
+    note: Writes happen in one transaction that updates board and work rows only when a field changed (crates/scarlett-server/src/api/work_items/work-item-patch-store.rs:230-300);
+      audit is written on every successful call even when nothing changed (crates/scarlett-server/src/api/work_items/work-item-patch-route.rs:80,
       111-129), so 'none' for idempotency holds.
 - id: get_web_fs_list
   method: GET
@@ -22395,7 +22395,7 @@ contract:
   postconditions:
   - Visible subdirectories listed in name order
   - No state changed
-  handler: crates/scarlett-server/src/api/factory-workspace-fs.rs:443
+  handler: crates/scarlett-server/src/api/workspaces/workspace-fs-api.rs:443
   classification_confidence: high
   notes: Missing or inaccessible targets fall back to the home root; the scope is admin because it browses the local filesystem.
   model_properties:
@@ -22435,7 +22435,7 @@ contract:
   postconditions:
   - Selected organization token field is removed from stored settings if it was set
   - Response reports default and reviewer configured flags
-  handler: crates/scarlett-server/src/api/factory-github-pat.rs:51
+  handler: crates/scarlett-server/src/api/github/github-pat.rs:51
   classification_confidence: high
   notes: Removing an absent token writes nothing and returns the same flags.
   model_properties:
@@ -22473,7 +22473,7 @@ contract:
   postconditions:
   - No state change
   - Response reports default and reviewer configured flags
-  handler: crates/scarlett-server/src/api/factory-github-pat.rs:51
+  handler: crates/scarlett-server/src/api/github/github-pat.rs:51
   classification_confidence: high
   notes: A failed settings read or pool acquire falls back to both flags false with 200.
   model_properties:
@@ -22487,7 +22487,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The GET branch only calls load, which runs a single SELECT on integration_settings (crates/scarlett-server/src/api/factory-github-pat.rs:68-75,
+    note: The GET branch only calls load, which runs a single SELECT on integration_settings (crates/scarlett-server/src/api/github/github-pat.rs:68-75,
       148-170); the INSERT is only on the POST path at line 195.
 - id: post_web_github_pat
   method: POST
@@ -22519,7 +22519,7 @@ contract:
   postconditions:
   - Selected organization token is stored encrypted, replacing any previous value
   - Response reports default and reviewer configured flags
-  handler: crates/scarlett-server/src/api/factory-github-pat.rs:51
+  handler: crates/scarlett-server/src/api/github/github-pat.rs:51
   classification_confidence: high
   notes: Upserts one row per organization under an advisory lock; a JSON null body returns 500.
   model_properties:
@@ -22568,7 +22568,7 @@ contract:
   - Session changes are staged with git add and committed locally when the index diff is non-empty
   - Response reports committed true or false
   - Commit audit record is written when a commit is created
-  handler: crates/scarlett-server/src/api/factory-github-project-git.rs:89
+  handler: crates/scarlett-server/src/api/github/github-project-git.rs:89
   classification_confidence: high
   notes: Commit is local only; an audit write failure after a commit returns 502 audit-pending.
   model_properties:
@@ -22612,7 +22612,7 @@ contract:
   postconditions:
   - No state change
   - Response carries the GitHub issue detail
-  handler: crates/scarlett-server/src/api/factory-github-project-reads.rs:39
+  handler: crates/scarlett-server/src/api/github/github-project-reads.rs:39
   classification_confidence: high
   notes: Returns 503 github_not_configured when no GitHub app or token is set; a pull request number returns 404.
   model_properties:
@@ -22662,7 +22662,7 @@ contract:
   - GitHub pull request exists from the branch into the base at the session HEAD
   - PR receipt keyed by org, user, link, session, slug, branch, base and HEAD is completed
   - Subscription for the pull request is recorded
-  handler: crates/scarlett-server/src/api/factory-github-project-git.rs:89
+  handler: crates/scarlett-server/src/api/github/github-project-git.rs:89
   classification_confidence: high
   notes: Retries reconcile through the stored receipt or an existing-PR lookup instead of opening a second PR.
   model_properties:
@@ -22708,7 +22708,7 @@ contract:
   postconditions:
   - No state change
   - Response carries the GitHub pull request detail with reviewer and assignee logins
-  handler: crates/scarlett-server/src/api/factory-github-project-reads.rs:39
+  handler: crates/scarlett-server/src/api/github/github-project-reads.rs:39
   classification_confidence: high
   notes: Same handler as the issue read; the route segment selects the pulls endpoint.
   model_properties:
@@ -22755,7 +22755,7 @@ contract:
   postconditions:
   - Session commit is pushed to the bound branch on GitHub
   - Push audit record is written
-  handler: crates/scarlett-server/src/api/factory-github-project-git.rs:89
+  handler: crates/scarlett-server/src/api/github/github-project-git.rs:89
   classification_confidence: high
   notes: No durable replay receipt; an audit failure after a successful push returns 502 audit-pending.
   model_properties:
@@ -22773,7 +22773,7 @@ contract:
     verdict: agree
     issues: []
     note: After a successful push, an audit-write failure returns 'audit-pending' instead of success, so the 'Push audit record
-      is written' postcondition is not guaranteed on that path (factory-github-project-git.rs:252).
+      is written' postcondition is not guaranteed on that path (github/github-project-git.rs:252).
 - id: get_web_github_repos
   method: GET
   path: /web/github/repos
@@ -22799,7 +22799,7 @@ contract:
   postconditions:
   - Response lists accessible repositories matching q, deduplicated by repository id and capped by limit
   - Installations GitHub reports as not found are removed from storage
-  handler: crates/scarlett-server/src/api/factory-github-repos.rs:11
+  handler: crates/scarlett-server/src/api/github/github-repos.rs:11
   classification_confidence: high
   notes: A GET that deletes an installation row on a GitHub 404, so it is classed as an action rather than a list.
   model_properties:
@@ -22841,7 +22841,7 @@ contract:
   postconditions:
   - Source control installation table and index exist
   - Response lists local installations with sandbox diagnostics
-  handler: crates/scarlett-server/src/api/factory-status-voice.rs:21
+  handler: crates/scarlett-server/src/api/board/status-voice.rs:21
   classification_confidence: high
   notes: Each call runs CREATE TABLE and CREATE INDEX IF NOT EXISTS; resource corrected from github_statu.
   model_properties:
@@ -22858,10 +22858,10 @@ contract:
     - field: effects
       finding: 'Schema DDL on every configured status read: CREATE TABLE IF NOT EXISTS source_control_installations and CREATE
         UNIQUE INDEX IF NOT EXISTS on it. This handler creates no rows; the following SELECT is read-only.'
-      evidence: crates/scarlett-server/src/api/factory-status-voice.rs:132-140 defines the DDL and line 84 calls it, and lines
+      evidence: crates/scarlett-server/src/api/board/status-voice.rs:132-140 defines the DDL and line 84 calls it, and lines
         87-91 run the read-only SELECT.
     note: mutates true and idempotent are right, since the DDL is idempotent. The public gate is consistent with the handler's
-      own documented unauthenticated disabled response (factory-status-voice.rs:30-33).
+      own documented unauthenticated disabled response (board/status-voice.rs:30-33).
     corrected:
       kind: read
       mutates: false
@@ -22896,7 +22896,7 @@ contract:
   postconditions:
   - No state change
   - Response lists GitHub subscriptions for the thread, scoped to the organization
-  handler: crates/scarlett-server/src/api/factory-github-subscriptions-read.rs:38
+  handler: crates/scarlett-server/src/api/github/github-subscriptions-read.rs:38
   classification_confidence: high
   notes: A nonempty sessionId takes precedence; a resource lookup falls back to session matching when empty.
   model_properties:
@@ -22941,7 +22941,7 @@ contract:
   postconditions:
   - Supported deliveries are classified and recorded as work item, deferred decision or feed updates
   - Unsupported or ignored events are acknowledged with 202
-  handler: crates/scarlett-server/src/api/factory-webhooks.rs:120
+  handler: crates/scarlett-server/src/api/intake/webhooks.rs:120
   classification_confidence: medium
   notes: Delivery id is the dedup key; returns 501 when the event must be handed to a route that is not native.
   model_properties:
@@ -22960,10 +22960,10 @@ contract:
     - field: idempotency
       finding: The GitHub delivery ID appears as a dedupe key only in the dispatch draft path, while the ingress record_linked
         transaction writes evaluations without a delivery-ID check.
-      evidence: crates/scarlett-runtime/src/github/dispatch.rs:272-275 and crates/scarlett-server/src/api/factory-webhooks.rs:427-449
+      evidence: crates/scarlett-runtime/src/github/dispatch.rs:272-275 and crates/scarlett-server/src/api/intake/webhooks.rs:427-449
     - field: effects
       finding: The Proxy branch forwards the full request to another service, which is not in the listed effects.
-      evidence: crates/scarlett-server/src/api/factory-webhooks.rs:649-650 (route_to_ingress)
+      evidence: crates/scarlett-server/src/api/intake/webhooks.rs:649-650 (route_to_ingress)
     note: The 10 MiB body limit and the HMAC-verified path are present, but 'push' events are acknowledged with 202 without
       recording, which the postconditions do not reflect.
 - id: get_web_gitlab_issues_issueId
@@ -22998,7 +22998,7 @@ contract:
   postconditions:
   - No state change
   - Response carries the issue with non-system notes
-  handler: crates/scarlett-server/src/api/factory-gitlab-issue-read.rs:25
+  handler: crates/scarlett-server/src/api/gitlab/gitlab-issue-read.rs:25
   classification_confidence: high
   notes: Returns a plain 404 instead of an HTML fallback when the caller asks for application/json.
   model_properties:
@@ -23042,7 +23042,7 @@ contract:
   postconditions:
   - Response lists projects keyed by canonical source id with default branch main
   - Legacy source bindings are migrated with an audit record when needed
-  handler: crates/scarlett-server/src/api/factory-gitlab-projects.rs:22
+  handler: crates/scarlett-server/src/api/gitlab/gitlab-projects.rs:22
   classification_confidence: high
   notes: A GET that migrates bindings and can return 409 with conflict pairs, so it is an action rather than a list.
   model_properties:
@@ -23060,9 +23060,9 @@ contract:
     note: null
     corrected:
       idempotency: safe
-    why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-gitlab-project-identity-store.rs:91 - reconcile
+    why: 'Verified duplicate handling: crates/scarlett-server/src/api/gitlab/gitlab-project-identity-store.rs:91 - reconcile
       rolls back and writes nothing when no legacy migrations are pending, so a repeat GET leaves the same state. Read that
-      runs a one-time legacy binding migration (factory-gitlab-projects.rs:42).'
+      runs a one-time legacy binding migration (gitlab/gitlab-projects.rs:42).'
 - id: post_web_gitlab_projects_registration
   method: POST
   path: /web/gitlab/projects/registration
@@ -23096,7 +23096,7 @@ contract:
   postconditions:
   - Host installation for the GitLab endpoint exists, created or reused
   - Response returns the project with installationStorageId
-  handler: crates/scarlett-server/src/api/factory-gitlab-registration.rs:16
+  handler: crates/scarlett-server/src/api/gitlab/gitlab-registration.rs:16
   classification_confidence: high
   notes: Membership is refetched from GitLab on every call before the installation is registered or reused.
   model_properties:
@@ -23144,7 +23144,7 @@ contract:
   postconditions:
   - No state change
   - Response carries the GitLab merge request detail
-  handler: crates/scarlett-server/src/api/factory-gitlab-mr-read.rs:46
+  handler: crates/scarlett-server/src/api/gitlab/gitlab-mr-read.rs:46
   classification_confidence: high
   notes: Invalid connection metadata or a mismatched host returns 502.
   model_properties:
@@ -23186,7 +23186,7 @@ contract:
   postconditions:
   - No state change
   - Response reports direct mode, configured host and reauth state
-  handler: crates/scarlett-server/src/api/factory-gitlab.rs:645
+  handler: crates/scarlett-server/src/api/gitlab/gitlab.rs:645
   classification_confidence: high
   notes: Probes the GitLab current-user endpoint on each call; resource corrected from gitlab_statu.
   model_properties:
@@ -23228,7 +23228,7 @@ contract:
   postconditions:
   - No state change
   - Response lists GitLab subscriptions for the thread, scoped to the organization
-  handler: crates/scarlett-server/src/api/factory-gitlab-subscriptions-read.rs:40
+  handler: crates/scarlett-server/src/api/gitlab/gitlab-subscriptions-read.rs:40
   classification_confidence: high
   notes: A nonempty sessionId takes precedence; 404 or the HTML fallback applies when direct GitLab is disabled.
   model_properties:
@@ -23243,7 +23243,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: list_subscriptions calls fetch_subscriptions, which runs query_as SELECTs scoped to the organization (crates/scarlett-server/src/api/factory-gitlab-subscriptions-read.rs:40-94,
+    note: list_subscriptions calls fetch_subscriptions, which runs query_as SELECTs scoped to the organization (crates/scarlett-server/src/api/gitlab/gitlab-subscriptions-read.rs:40-94,
       120-150).
 - id: post_web_gitlab_webhook
   method: POST
@@ -23276,7 +23276,7 @@ contract:
   postconditions:
   - Supported events are dispatched into intake and subscription records
   - Unsupported events are acknowledged with 202 and ignored true
-  handler: crates/scarlett-server/src/api/factory-webhooks.rs:587
+  handler: crates/scarlett-server/src/api/intake/webhooks.rs:587
   classification_confidence: medium
   notes: Delivery identity is the first nonblank Webhook-Id, Idempotency-Key or event UUID header, then a digest; 501 when
     routing to a non-native handler.
@@ -23299,10 +23299,10 @@ contract:
       finding: Events whose project is bound to intake are not dispatched natively. gitlab_requires_original returning true
         is forwarded through route_to_ingress, which answers 501 native_route_unavailable. Only the subscription and thread
         delivery path (delivery::dispatch) runs natively.
-      evidence: crates/scarlett-server/src/api/factory-webhooks.rs:616 and factory-webhooks.rs:641-650 (route_to_ingress to
+      evidence: crates/scarlett-server/src/api/intake/webhooks.rs:616 and intake/webhooks.rs:641-650 (route_to_ingress to
         proxy_or_unavailable returns NOT_IMPLEMENTED)
     note: Effects (store writes, message append, wake) and the request_id dedupe via identity and idempotencyKey are plausible,
-      and the 10 MiB limit (factory-webhooks.rs:46) and the 202 ignored response (factory-webhooks.rs:628-632) match.
+      and the 10 MiB limit (intake/webhooks.rs:46) and the 202 ignored response (intake/webhooks.rs:628-632) match.
     corrected:
       built_idempotency: none
     why: 'Contract keeps request_id; as built: Intake-routed events are deduped by identity, but subscription notifications
@@ -23339,7 +23339,7 @@ contract:
   - Matching intake source subscription is removed
   - Audit event factory.intake.binding_updated is recorded
   - Response returns the remaining bindings
-  handler: crates/scarlett-server/src/api/factory-intake-mutation-route.rs:309
+  handler: crates/scarlett-server/src/api/intake/intake-mutation-route.rs:309
   classification_confidence: high
   notes: A repeat call returns 404 binding_not_found; the fields come from the query string, not a body.
   model_properties:
@@ -23379,7 +23379,7 @@ contract:
   postconditions:
   - Returns initialized source bindings for the local organization
   - No binding is changed
-  handler: crates/scarlett-server/src/api/factory-intake-catalog.rs:8
+  handler: crates/scarlett-server/src/api/intake/intake-catalog.rs:8
   classification_confidence: high
   notes: First use may run the one-time idempotent intake schema bootstrap via ensure_intake_ready.
   model_properties:
@@ -23425,7 +23425,7 @@ contract:
   - Source is bound to the given project, or its subscriptions are cleared when factoryProjectId is null
   - Audit event factory.intake.binding_updated is recorded
   - Response returns the bindings list
-  handler: crates/scarlett-server/src/api/factory-intake-mutation-route.rs:222
+  handler: crates/scarlett-server/src/api/intake/intake-mutation-route.rs:222
   classification_confidence: high
   notes: Deletes the source's existing subscription, then upserts the new one, and audits the change.
   model_properties:
@@ -23468,7 +23468,7 @@ contract:
   postconditions:
   - Returns the intake config with disabled defaults for uncontrolled integrations
   - No config is changed
-  handler: crates/scarlett-server/src/api/factory-intake-catalog.rs:8
+  handler: crates/scarlett-server/src/api/intake/intake-catalog.rs:8
   classification_confidence: high
   notes: Kind changed from list to read because the response is one config object; first use may run the one-time bootstrap.
   model_properties:
@@ -23485,17 +23485,17 @@ contract:
     - field: mutates
       finding: The first call in a process runs ensure_intake_ready, which creates or alters tables and migrates legacy rows,
         so a successful GET can change durable state.
-      evidence: crates/scarlett-server/src/api/factory-intake-catalog.rs:38-41 calls ensure_intake_ready; factory-intake-init.rs:229-236
+      evidence: crates/scarlett-server/src/api/intake/intake-catalog.rs:38-41 calls ensure_intake_ready; intake/intake-init.rs:229-236
         runs init.
     - field: effects
       finding: CREATE TABLE IF NOT EXISTS, ALTER TABLE ADD COLUMN, DROP NOT NULL, unique index creation, and an INSERT into
         intake_org_settings from the legacy fold.
-      evidence: crates/scarlett-server/src/api/factory-intake-init.rs:261-268 (ensure_collection DDL) and 403-417 (fold_legacy_selections
+      evidence: crates/scarlett-server/src/api/intake/intake-init.rs:261-268 (ensure_collection DDL) and 403-417 (fold_legacy_selections
         INSERT).
     - field: idempotency
       finding: Only the first call does the init work, since it is memoised per database key, but that first call is not free
         of side effects.
-      evidence: crates/scarlett-server/src/api/factory-intake-init.rs:196-215 (initialize_once with OnceCell).
+      evidence: crates/scarlett-server/src/api/intake/intake-init.rs:196-215 (initialize_once with OnceCell).
     note: The config read in get_config was not opened, so the disagreement rests on the init step that runs before it.
 - id: put_web_intake_config
   method: PUT
@@ -23530,7 +23530,7 @@ contract:
   - Selections are merged into the local organization's intake config
   - Audit event factory.intake.config_updated is recorded
   - Response returns the merged config
-  handler: crates/scarlett-server/src/api/factory-intake-mutation-route.rs:72
+  handler: crates/scarlett-server/src/api/intake/intake-mutation-route.rs:72
   classification_confidence: high
   notes: Merges the patch into the stored config by upsert on org and audits the registered integrations.
   model_properties:
@@ -23571,7 +23571,7 @@ contract:
   - Returns enabled-selection items with source IDs and a nextCursor
   - Provider failures come back alongside partial results
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-intake-reads.rs:120
+  handler: crates/scarlett-server/src/api/intake/intake-reads.rs:120
   classification_confidence: high
   notes: Provider reads run under a 15 second budget; a failed provider is reported in the body with status 200.
   model_properties:
@@ -23585,8 +23585,8 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: Items come from a config read that is SELECT-only (crates/scarlett-server/src/api/factory-intake-config.rs:23-38)
-      and the handler returns sources and failures without writing (crates/scarlett-server/src/api/factory-intake-reads.rs:120-130).
+    note: Items come from a config read that is SELECT-only (crates/scarlett-server/src/api/intake/intake-config.rs:23-38)
+      and the handler returns sources and failures without writing (crates/scarlett-server/src/api/intake/intake-reads.rs:120-130).
 - id: get_web_intake_label_routes
   method: GET
   path: /web/intake/label-routes
@@ -23613,7 +23613,7 @@ contract:
   postconditions:
   - Returns 410 label_routes_removed with a pointer to project intake routes
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-intake-catalog.rs:78
+  handler: crates/scarlett-server/src/api/intake/intake-catalog.rs:78
   classification_confidence: high
   notes: 'Retired behaviour: always 410; availability stays always because the route is mounted at HEAD.'
   model_properties:
@@ -23651,7 +23651,7 @@ contract:
   postconditions:
   - Returns 410 label_routes_removed
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-intake-catalog.rs:78
+  handler: crates/scarlett-server/src/api/intake/intake-catalog.rs:78
   classification_confidence: high
   notes: 'Retired like the GET: nothing is written; kind kept as the proposed update.'
   model_properties:
@@ -23689,7 +23689,7 @@ contract:
   postconditions:
   - Returns sources from registered integrations with a failures array
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-intake-reads.rs:80
+  handler: crates/scarlett-server/src/api/intake/intake-reads.rs:80
   classification_confidence: high
   notes: Per-integration provider failures are listed in the body with status 200.
   model_properties:
@@ -23763,7 +23763,7 @@ contract:
   postconditions:
   - Without platform credentials returns 200 with disabled diagnostics
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-router.rs:886
+  handler: crates/scarlett-server/src/api/http/router.rs:886
   classification_confidence: high
   notes: With credentials it returns 501 native_route_unavailable. Resource renamed from linear_statu.
   model_properties:
@@ -23778,7 +23778,7 @@ contract:
   audit:
     verdict: agree
     issues: []
-    note: The handler returns the static disabled body only when platform keys are unset or the path is channel-accounts (factory-router.rs:890-901);
+    note: The handler returns the static disabled body only when platform keys are unset or the path is channel-accounts (http/router.rs:890-901);
       otherwise it returns native_route_unavailable. The body is in crates/scarlett-core/src/domain/disabled_integrations.rs:5-7.
       The public gate is taken as given.
 - id: get_web_source_control_projects_id_sessions
@@ -23808,7 +23808,7 @@ contract:
   postconditions:
   - Returns source-control sessions for the repository
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-source-control-sessions.rs:217
+  handler: crates/scarlett-server/src/api/source_control/source-control-sessions.rs:217
   classification_confidence: medium
   notes: Malformed UUIDs return 500; the session query helper was not opened.
   model_properties:
@@ -23855,7 +23855,7 @@ contract:
   - Session row is created with the repository, branch and title
   - Conversation is registered for the session
   - A supplied sessionId reopens the matching session
-  handler: crates/scarlett-server/src/api/factory-source-control-sessions.rs:253
+  handler: crates/scarlett-server/src/api/source_control/source-control-sessions.rs:253
   classification_confidence: high
   notes: A supplied sessionId reopens or conflicts (409); omitted IDs create a new session on each call.
   model_properties:
@@ -23874,8 +23874,8 @@ contract:
     note: null
     corrected:
       idempotency: natural_key
-    why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-source-control-sessions.rs:317-329 - When sessionId
-      is supplied, the handler returns the existing session for that ID or a conflict, and factory-source-control-sessions.rs:340-342
+    why: 'Verified duplicate handling: crates/scarlett-server/src/api/source_control/source-control-sessions.rs:317-329 - When sessionId
+      is supplied, the handler returns the existing session for that ID or a conflict, and source_control/source-control-sessions.rs:340-342
       maps a unique violation to the same lookup.'
 - id: get_web_source_control_projects_id_settings
   method: GET
@@ -23905,9 +23905,9 @@ contract:
   postconditions:
   - Returns the repository setup and teardown commands
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-router.rs:315
+  handler: crates/scarlett-server/src/api/http/router.rs:315
   classification_confidence: medium
-  notes: Wrapper read; the settings query in factory_source_control_reads was not opened.
+  notes: Wrapper read; the settings query in source_control_reads was not opened.
   model_properties:
   - HRefusalHasNoEffect
   - HEveryOperationServes
@@ -23951,9 +23951,9 @@ contract:
   postconditions:
   - Setup and teardown commands are saved, blank values cleared, missing fields kept
   - Repository updated timestamp is refreshed
-  handler: crates/scarlett-server/src/api/factory-router.rs:353
+  handler: crates/scarlett-server/src/api/http/router.rs:353
   classification_confidence: high
-  notes: Kind changed from action to update, resource from project to setting; the write is in factory-source-control-settings-write-route.rs.
+  notes: Kind changed from action to update, resource from project to setting; the write is in source_control/source-control-settings-write-route.rs.
   model_properties:
   - HRefusalHasNoEffect
   - HEveryOperationServes
@@ -23986,7 +23986,7 @@ contract:
   postconditions:
   - Returns an empty problems array
   - No state is changed
-  handler: crates/scarlett-server/src/api/factory-status-voice.rs:43
+  handler: crates/scarlett-server/src/api/board/status-voice.rs:43
   classification_confidence: high
   notes: Always reports no problems at this revision; no auth check in the handler.
   model_properties:
@@ -24028,7 +24028,7 @@ contract:
   postconditions:
   - Returns 204 No Content
   - Nothing is persisted
-  handler: crates/scarlett-server/src/api/factory-telemetry-activity.rs:25
+  handler: crates/scarlett-server/src/api/observability/telemetry-activity.rs:25
   classification_confidence: high
   notes: Validates the event only; kind changed from create because nothing is stored.
   model_properties:
@@ -24068,7 +24068,7 @@ contract:
   postconditions:
   - Session row and its repository links are removed
   - Board references to the session are removed
-  handler: crates/scarlett-server/src/api/factory-session-mutations.rs:409
+  handler: crates/scarlett-server/src/api/sessions/session-mutations.rs:409
   classification_confidence: high
   notes: Linux also retires the persisted checkout; a repeat call returns 404.
   model_properties:
@@ -24084,7 +24084,7 @@ contract:
     verdict: agree
     issues: []
     note: The effects are present. retire_session updates board items, deletes repository links and deletes the session row
-      (factory-session-mutations.rs:320-342). The workspace checkout is then removed from disk (scarlett-runtime/src/session_runtime/workspace_registration.rs:609,
+      (sessions/session-mutations.rs:320-342). The workspace checkout is then removed from disk (scarlett-runtime/src/session_runtime/workspace_registration.rs:609,
       snapshot.remove), which is file removal, so file_write is the closest listed label. A repeat DELETE returns 404 after
       the first success, which is the same state but not the same response.
 - id: get_web_user_sessions_sessionId
@@ -24113,7 +24113,7 @@ contract:
   postconditions:
   - Session view with capabilities and thread resource is returned
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-session-reads-project.rs:238
+  handler: crates/scarlett-server/src/api/sessions/session-reads-project.rs:238
   classification_confidence: high
   notes: Private sessions of other users return 404.
   model_properties:
@@ -24156,7 +24156,7 @@ contract:
   postconditions:
   - Session owner becomes the local user
   - Ownership transfer is written to the audit log
-  handler: crates/scarlett-server/src/api/factory-session-mutations.rs:417
+  handler: crates/scarlett-server/src/api/sessions/session-mutations.rs:417
   classification_confidence: high
   notes: An already local owner returns 200 on replay even with a stale expected owner.
   model_properties:
@@ -24197,7 +24197,7 @@ contract:
   postconditions:
   - The parked call is answered once
   - The decision is recorded in the audit log
-  handler: crates/scarlett-server/src/api/factory-parked-approval.rs:39
+  handler: crates/scarlett-server/src/api/board/parked-approval.rs:39
   classification_confidence: high
   notes: Resumes the in-memory run; later effects of the resumed run are not listed here.
   model_properties:
@@ -24236,7 +24236,7 @@ contract:
   postconditions:
   - No sandbox is created
   - Caller receives a 503 refusal
-  handler: crates/scarlett-server/src/api/factory-session-mutations.rs:903
+  handler: crates/scarlett-server/src/api/sessions/session-mutations.rs:903
   classification_confidence: high
   notes: Always refuses recreation with 503 on this server.
   model_properties:
@@ -24279,7 +24279,7 @@ contract:
   postconditions:
   - A conversation exists for the session
   - A sandbox start has been requested
-  handler: crates/scarlett-server/src/api/factory-session-sandbox-start.rs:78
+  handler: crates/scarlett-server/src/api/sessions/session-sandbox-start.rs:78
   classification_confidence: high
   notes: Retries can repeat startup; a mapped Linux checkout is materialized after start.
   model_properties:
@@ -24321,7 +24321,7 @@ contract:
   postconditions:
   - Thread and session carry the pinned title
   - Title is whitespace-normalized and capped at 80 characters
-  handler: crates/scarlett-server/src/api/factory-session-title.rs:271
+  handler: crates/scarlett-server/src/api/sessions/session-title.rs:271
   classification_confidence: high
   notes: Kind changed from the proposed action because it only sets a field.
   model_properties:
@@ -24336,8 +24336,8 @@ contract:
     verdict: agree
     issues: []
     note: 'For PUT the title is read and normalized by read_title, so no model call happens and the thread and session rows
-      get the normalized title (factory-session-title.rs:265-269, 230-252). The shared POST branch on the same handler is
-      different: it generates a title through a model call (factory-session-title.rs:220) and is not covered by this PUT entry.'
+      get the normalized title (sessions/session-title.rs:265-269, 230-252). The shared POST branch on the same handler is
+      different: it generates a title through a model call (sessions/session-title.rs:220) and is not covered by this PUT entry.'
 - id: put_web_user_sessions_sessionId_visibility
   method: PUT
   path: /web/user-sessions/{sessionId}/visibility
@@ -24367,7 +24367,7 @@ contract:
   postconditions:
   - Session visibility is set to the requested value
   - Conversation threads move to the matching resource
-  handler: crates/scarlett-server/src/api/factory-session-mutations.rs:828
+  handler: crates/scarlett-server/src/api/sessions/session-mutations.rs:828
   classification_confidence: high
   notes: Kind changed from the proposed action because it only sets a field.
   model_properties:
@@ -24403,7 +24403,7 @@ contract:
   postconditions:
   - Current in-memory review snapshot is returned
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-verification.rs:290
+  handler: crates/scarlett-server/src/api/source_control/verification.rs:290
   classification_confidence: high
   notes: The 401 comes from the local request gate on the route, not from the status body.
   model_properties:
@@ -24445,7 +24445,7 @@ contract:
   postconditions:
   - A review certificate or error is stored in memory
   - A successful review is recorded as telemetry when enabled
-  handler: crates/scarlett-server/src/api/factory-verification.rs:294
+  handler: crates/scarlett-server/src/api/source_control/verification.rs:294
   classification_confidence: high
   notes: Runs the review CLI with a 30 second deadline; the store write is best effort.
   model_properties:
@@ -24488,7 +24488,7 @@ contract:
   postconditions:
   - A short-lived realtime token is returned, or batch mode is returned
   - Successful live mints consume quota
-  handler: crates/scarlett-server/src/api/factory-web-voice.rs:689
+  handler: crates/scarlett-server/src/api/voice/web-voice.rs:689
   classification_confidence: high
   notes: Factory scope applies only when the project uses factory model scope.
   model_properties:
@@ -24529,7 +24529,7 @@ contract:
   - Factory id, when given, exists
   postconditions:
   - Current voice selection and effective model are returned
-  handler: crates/scarlett-server/src/api/factory-web-voice.rs:450
+  handler: crates/scarlett-server/src/api/voice/web-voice.rs:450
   classification_confidence: high
   notes: Runs an idempotent CREATE TABLE IF NOT EXISTS bootstrap on each call; it is not business state.
   model_properties:
@@ -24546,11 +24546,11 @@ contract:
     - field: mutates
       finding: The GET path runs ensure_schema, which issues CREATE TABLE IF NOT EXISTS voice_settings and CREATE UNIQUE INDEX
         IF NOT EXISTS on every call; the first call on a database without the table changes schema.
-      evidence: crates/scarlett-server/src/api/factory-web-voice.rs:481 calls ensure_schema before the method check, and lines
+      evidence: crates/scarlett-server/src/api/voice/web-voice.rs:481 calls ensure_schema before the method check, and lines
         343-349 hold the CREATE statements.
     - field: effects
       finding: ddl (CREATE TABLE IF NOT EXISTS and CREATE UNIQUE INDEX IF NOT EXISTS) runs on a read request.
-      evidence: crates/scarlett-server/src/api/factory-web-voice.rs:344 and :347 contain the DDL executed from the GET path.
+      evidence: crates/scarlett-server/src/api/voice/web-voice.rs:344 and :347 contain the DDL executed from the GET path.
     note: The read itself (SELECT provider, model FROM voice_settings) is correct; only the schema setup is missing from the
       claim, and it is a no-op after the first call.
 - id: put_web_voice_settings
@@ -24582,7 +24582,7 @@ contract:
   postconditions:
   - Saved speech selection is upserted or deleted
   - Timestamp is refreshed on upsert
-  handler: crates/scarlett-server/src/api/factory-web-voice.rs:450
+  handler: crates/scarlett-server/src/api/voice/web-voice.rs:450
   classification_confidence: high
   notes: A null provider clears the saved selection; a repeated clear is a no-op.
   model_properties:
@@ -24629,7 +24629,7 @@ contract:
   postconditions:
   - Transcribed text, provider and model are returned
   - Shared quota is consumed for the attempt
-  handler: crates/scarlett-server/src/api/factory-web-voice.rs:623
+  handler: crates/scarlett-server/src/api/voice/web-voice.rs:623
   classification_confidence: high
   notes: Retrying can repeat provider work and cost.
   model_properties:
@@ -24649,11 +24649,11 @@ contract:
     - field: kind
       finding: 'action: a POST that calls the speech provider and returns text; the value external_effect is not one of the
         brief''s kinds (read, list, create, update, delete, action, stream).'
-      evidence: crates/scarlett-server/src/api/factory-web-voice.rs:647 charges the rate limit and the provider call follows
+      evidence: crates/scarlett-server/src/api/voice/web-voice.rs:647 charges the rate limit and the provider call follows
         the body read.
     - field: postconditions
       finding: The quota is a process-local static map (rate_limit), so it is per process and not shared across instances.
-      evidence: crates/scarlett-server/src/api/factory-web-voice.rs:580-581 defines the static HITS map, consumed at line
+      evidence: crates/scarlett-server/src/api/voice/web-voice.rs:580-581 defines the static HITS map, consumed at line
         647.
     note: No database write is made; mutates true is defensible only because the in-process rate bucket is updated.
     corrected:
@@ -24690,7 +24690,7 @@ contract:
   postconditions:
   - Advisory change summary is returned
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-workspace-fs.rs:444
+  handler: crates/scarlett-server/src/api/workspaces/workspace-fs-api.rs:444
   classification_confidence: high
   notes: Git runs as read-only subprocesses; unregistered or non-session paths return available=false.
   model_properties:
@@ -24733,7 +24733,7 @@ contract:
   postconditions:
   - Advisory patches for the chosen scope are returned
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-workspace-fs.rs:444
+  handler: crates/scarlett-server/src/api/workspaces/workspace-fs-api.rs:444
   classification_confidence: high
   notes: Resource corrected from proposed changes_patche, which looks like a typo for the patches of a workspace change.
   model_properties:
@@ -24778,7 +24778,7 @@ contract:
   postconditions:
   - File content up to the read limit is returned
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-workspace-fs.rs:443
+  handler: crates/scarlett-server/src/api/workspaces/workspace-fs-api.rs:443
   classification_confidence: high
   notes: Session reads exclude .git and .legacy-sandbox; local reads are confined to .artifacts.
   model_properties:
@@ -24822,7 +24822,7 @@ contract:
   postconditions:
   - Sorted unique permitted file paths are returned
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-workspace-fs.rs:443
+  handler: crates/scarlett-server/src/api/workspaces/workspace-fs-api.rs:443
   classification_confidence: high
   notes: Output is limited to 4 MiB; local paths return 403.
   model_properties:
@@ -24867,7 +24867,7 @@ contract:
   postconditions:
   - Relative entries below .artifacts are returned
   - A missing artifact directory yields an empty list
-  handler: crates/scarlett-server/src/api/factory-workspace-fs.rs:443
+  handler: crates/scarlett-server/src/api/workspaces/workspace-fs-api.rs:443
   classification_confidence: high
   notes: Read-only listing; no state changes.
   model_properties:
@@ -24911,7 +24911,7 @@ contract:
   postconditions:
   - One directory level is returned, directories first
   - No state changes
-  handler: crates/scarlett-server/src/api/factory-workspace-fs.rs:443
+  handler: crates/scarlett-server/src/api/workspaces/workspace-fs-api.rs:443
   classification_confidence: high
   notes: Restricted and ignored entries are omitted.
   model_properties:

@@ -2,7 +2,7 @@
 -- public.scarlett_observability_events (metric/log/score/feedback rows).
 -- Versioned, idempotent migration. Execute inside one transaction that already
 -- holds ACCESS EXCLUSIVE on public.scarlett_observability_events (see
--- factory-observability-signal-changes.rs install). Seeds current signals once;
+-- observability/observability-signal-changes.rs install). Seeds current signals once;
 -- reruns never re-seed because the version marker gates the backfill.
 
 CREATE TABLE IF NOT EXISTS public.scarlett_signal_changes_schema (

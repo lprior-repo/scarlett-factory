@@ -98,7 +98,7 @@ pub fn steps() -> Vec<Step> {
             "/api/v1/runs/archive",
             json!({"run_ids": []}),
         )
-        .status(&[400]),
+        .status(&[400]).has("/errors/0/detail", json!("run_ids must contain at least one run ID.")),
         post(
             "POST /api/v1/runs/unarchive",
             "/api/v1/runs/unarchive",
@@ -132,12 +132,12 @@ pub fn steps() -> Vec<Step> {
             "/api/v1/providers/nope/credentials/test",
             json!({"api_key": ""}),
         )
-        .status(&[400]),
+        .status(&[400]).has("/errors/0/detail", json!("api_key is required")),
         post(
             "POST /api/v1/providers/{provider}/credentials/test",
             "/api/v1/providers/nope/credentials/test",
             json!({"api_key": "flow-test-key"}),
         )
-        .status(&[404]),
+        .status(&[404]).has("/errors/0/detail", json!("Provider not found: nope")),
     ]
 }

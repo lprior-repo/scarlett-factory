@@ -64,7 +64,7 @@ async fn vector_store_list_describe_and_delete_are_project_scoped() -> anyhow::R
         .await?;
     expect(&upserted, 200, "upsert vectors")?;
     anyhow::ensure!(
-        upserted.json.as_array().is_some_and(|ids| ids == &json!(["surface-a","surface-b"])),
+        upserted.json == json!(["surface-a","surface-b"]),
         "upsert did not return ids: {}",
         upserted.text
     );

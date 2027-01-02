@@ -1,5 +1,0 @@
-fabro-api:GET /api/v1/models | pending | models | docs/public/api-reference/fabro-api.yaml:5880 | FB14 listModels | - | -
-fabro-api:GET /api/v1/providers | pending | models | docs/public/api-reference/fabro-api.yaml:5947 | FB14 listProviders | - | -
-fabro-api:POST /api/v1/models/{id}/test | pending | models | docs/public/api-reference/fabro-api.yaml:5910 | FB14 testModel | - | -
-fabro-api:POST /api/v1/providers/test | pending | models | docs/public/api-reference/fabro-api.yaml:6015 | FB14 testProviders | - | -
-fabro-api:POST /api/v1/providers/{provider}/credentials/test | pending | models | docs/public/api-reference/fabro-api.yaml:5961 | FB14 testProviderCredentials | - | -

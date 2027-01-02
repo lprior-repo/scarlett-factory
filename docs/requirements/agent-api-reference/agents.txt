@@ -1,0 +1,25 @@
+agent-api-reference:https://docs.example.com/reference/agents/agent | pending | agents | docs/src/content/en/reference/sidebars.js:42 | Agent Class | - | -
+agent-api-reference:https://docs.example.com/reference/agents/channels | pending | agents | docs/src/content/en/reference/sidebars.js:43 | Channels | - | -
+agent-api-reference:https://docs.example.com/reference/agents/createSkill | pending | agents | docs/src/content/en/reference/sidebars.js:45 | createSkill() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/durable-agent | pending | agents | docs/src/content/en/reference/sidebars.js:46 | DurableAgent | - | -
+agent-api-reference:https://docs.example.com/reference/agents/generate | pending | agents | docs/src/content/en/reference/sidebars.js:47 | .generate() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/generateLegacy | pending | agents | docs/src/content/en/reference/sidebars.js:48 | .generateLegacy() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/getDefaultGenerateOptions | pending | agents | docs/src/content/en/reference/sidebars.js:50 | .getDefaultGenerateOptionsLegacy() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/getDefaultOptions | pending | agents | docs/src/content/en/reference/sidebars.js:54 | .getDefaultOptions() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/getDefaultStreamOptions | pending | agents | docs/src/content/en/reference/sidebars.js:56 | .getDefaultStreamOptionsLegacy() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/getDescription | covered | agents | docs/src/content/en/reference/sidebars.js:60 | .getDescription() | scarlett-server::dev$units::agents::listing::tests::light_list_uses_exact_fields_latest_versions_and_visible_rows | mounted agent listing exposes configured description
+agent-api-reference:https://docs.example.com/reference/agents/getInstructions | pending | agents | docs/src/content/en/reference/sidebars.js:61 | .getInstructions() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/getLLM | pending | agents | docs/src/content/en/reference/sidebars.js:62 | .getLLM() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/getMemory | pending | agents | docs/src/content/en/reference/sidebars.js:63 | .getMemory() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/getMetadata | covered | agents | docs/src/content/en/reference/sidebars.js:64 | .getMetadata() | scarlett-server::dev$units::agents::listing::tests::light_list_uses_exact_fields_latest_versions_and_visible_rows | mounted agent listing exposes configured metadata
+agent-api-reference:https://docs.example.com/reference/agents/getModel | pending | agents | docs/src/content/en/reference/sidebars.js:65 | .getModel() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/getSkill | pending | agents | docs/src/content/en/reference/sidebars.js:66 | .getSkill() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/getVoice | pending | agents | docs/src/content/en/reference/sidebars.js:67 | .getVoice() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/inngest-agent | pending | agents | docs/src/content/en/reference/sidebars.js:44 | createInngestAgent() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/listAgents | pending | agents | docs/src/content/en/reference/sidebars.js:68 | .listAgents() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/listScorers | pending | agents | docs/src/content/en/reference/sidebars.js:69 | .listScorers() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/listSkills | pending | agents | docs/src/content/en/reference/sidebars.js:70 | .listSkills() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/listSuspendedRuns | pending | agents | docs/src/content/en/reference/sidebars.js:71 | .listSuspendedRuns() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/listTools | pending | agents | docs/src/content/en/reference/sidebars.js:72 | .listTools() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/listWorkflows | pending | agents | docs/src/content/en/reference/sidebars.js:73 | .listWorkflows() | - | -
+agent-api-reference:https://docs.example.com/reference/agents/network | pending | agents | docs/src/content/en/reference/sidebars.js:74 | .network() | - | -

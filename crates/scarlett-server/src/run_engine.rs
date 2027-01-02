@@ -15,9 +15,9 @@ use sqlx::PgPool;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::units::fabro::configuration::{PgConfigurationStore, SettingsHostProcessPolicy};
-use crate::units::fabro::run_environment::RunEnvironmentResolver;
-use crate::units::fabro_sandboxes_launch::RunSandboxLauncher;
+use crate::units::run_api::configuration::{PgConfigurationStore, SettingsHostProcessPolicy};
+use crate::units::run_api::run_environment::RunEnvironmentResolver;
+use crate::units::run_api_sandboxes_launch::RunSandboxLauncher;
 use crate::{launch_environment, run_identity::RunIdentity};
 
 const HEARTBEAT: Duration = Duration::from_secs(5);
@@ -228,19 +228,31 @@ impl Policy for ServerPolicy {
 
 pub(crate) struct Engine {
     stop: CancellationToken,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: Option<std::thread::JoinHandle<Result<(), String>>>,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
 }
 
 impl Engine {
+    pub(crate) fn termination(&self) -> CancellationToken {
+        self.stop.clone()
+    }
+
     async fn drain(mut self) -> Result<(), std::io::Error> {
         self.stop.cancel();
         let Some(thread) = self.thread.take() else {
             return Ok(());
         };
-        tokio::task::spawn_blocking(move || thread.join())
-            .await
-            .map_err(std::io::Error::other)?
-            .map_err(|_| std::io::Error::other("run engine thread panicked"))
+        while !thread.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        thread.join()
+            .map_err(|_| std::io::Error::other("run engine thread panicked"))?
+            .map_err(std::io::Error::other)
     }
 }
 
@@ -269,7 +281,7 @@ fn supervise(settings: Settings, pool: PgPool, stop: CancellationToken) -> Resul
                 .await;
             if stop.is_cancelled() {
                 set_shared(Status::Stopped, None);
-                return Ok(());
+                return result;
             }
             let healthy = status() == Status::Running && started.elapsed() >= STABLE;
             let error = match result {
@@ -378,18 +390,16 @@ async fn run_children(
     children: &mut JoinSet<Result<(), String>>,
     stop: &CancellationToken,
 ) -> Result<(), String> {
-    loop {
-        tokio::select! {
-            () = stop.cancelled() => return Ok(()),
-            child = children.join_next() => {
-                return match child {
-                    Some(Ok(Ok(()))) => Err("run engine child stopped".into()),
-                    Some(Ok(Err(error))) => Err(error),
-                    Some(Err(error)) => Err(format!("run engine child: {error}")),
-                    None => Err("run engine has no active children".into()),
-                };
-            }
-        }
+    tokio::select! {
+        biased;
+        () = stop.cancelled() => Ok(()),
+        child = children.join_next() => match child {
+            Some(Ok(Ok(()))) if stop.is_cancelled() => Ok(()),
+            Some(Ok(Ok(()))) => Err("run engine child stopped".into()),
+            Some(Ok(Err(error))) => Err(error),
+            Some(Err(error)) => Err(format!("run engine child: {error}")),
+            None => Err("run engine has no active children".into()),
+        },
     }
 }
 
@@ -482,11 +492,13 @@ pub(crate) async fn start(
     let thread = std::thread::Builder::new()
         .name("scarlett-run-engine".into())
         .spawn(move || {
-            if let Err(error) = supervise(settings, thread_pool, child.clone()) {
+            let _finished = child.clone().drop_guard();
+            let result = supervise(settings, thread_pool, child);
+            if let Err(error) = &result {
                 set_shared(Status::Failed, Some(error.clone()));
                 eprintln!("run engine failed: {error}");
             }
-            child.cancel();
+            result
         })
         .map_err(std::io::Error::other)?;
     eprintln!("durable run engine started for {machine}");

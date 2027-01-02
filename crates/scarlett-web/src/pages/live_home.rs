@@ -1,12 +1,12 @@
 use dioxus::prelude::*;
 
 use crate::{
-    parity::s4::{
+    screens::runs::{
         client::Api as RunsApi,
         common::{Empty, Failure, Loading},
         model::{ListQuery, Run},
     },
-    parity::s9::{self, PlatformClient},
+    screens::administration::{self, PlatformClient},
     routes::{Route, board_route},
     shell::FactoryShellData,
 };
@@ -47,7 +47,7 @@ pub(crate) fn Home(project_id: String) -> Element {
             h1 { "{project.name}" }
             nav { class: "factory-home-actions", aria_label: "Factory actions",
                 Link { to: Route::Start { project_id: project_id.clone(), workflow_id: None }, "Start a run" }
-                Link { to: Route::AskFabro { project_id: project_id.clone(), run_id: None }, "Ask Fabro" }
+                Link { to: Route::AskRunApi { project_id: project_id.clone(), run_id: None }, "Ask Scarlett" }
                 Link { to: Route::ChatsNew { project_id: project_id.clone() }, "New chat" }
                 Link { to: Route::Attention { project_id: project_id.clone() }, "Attention" }
             }
@@ -205,7 +205,7 @@ fn SystemPanel(project_id: String) -> Element {
     let mut revision = use_signal(|| 0_u64);
     let info = use_resource(move || {
         let _ = revision();
-        let client = s9::HttpPlatformClient;
+        let client = administration::HttpPlatformClient;
         let project_id = project_id.clone();
         async move { client.system_info(&project_id).await }
     });
@@ -221,7 +221,7 @@ fn SystemPanel(project_id: String) -> Element {
                 },
                 Some(Ok(info)) => rsx! {
                     dl {
-                        dt { "Fabro version" }
+                        dt { "Scarlett version" }
                         dd { "{info.version.as_deref().unwrap_or(\"Unknown\")}" }
                         dt { "Operating system" }
                         dd { "{info.os.as_deref().unwrap_or(\"unknown\")}" }
@@ -230,7 +230,7 @@ fn SystemPanel(project_id: String) -> Element {
                         dt { "Uptime" }
                         dd {
                             if let Some(seconds) = info.uptime_secs {
-                                "{s9::format::format_duration_secs(seconds as f64)}"
+                                "{administration::format::format_duration_secs(seconds as f64)}"
                             } else {
                                 "Unknown"
                             }

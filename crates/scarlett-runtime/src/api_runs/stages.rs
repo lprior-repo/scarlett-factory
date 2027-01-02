@@ -116,14 +116,6 @@ pub async fn load(
     {
         return Err(invalid("invalid run projection bounds"));
     }
-    let graph = serde_json::from_slice::<scarlett_flow::graph::Graph>(&compiled)
-        .map_err(|error| invalid(error.to_string()))?;
-    let checked =
-        scarlett_flow::check(graph.clone()).map_err(|issues| invalid(format!("{issues:?}")))?;
-    if serde_json::to_vec(checked.graph()).map_err(|error| invalid(error.to_string()))? != compiled
-    {
-        return Err(invalid("run graph digest mismatch"));
-    }
     let rows = sqlx::query(
         "SELECT first_seq, count, body, recorded_at FROM flow.record
          WHERE run_id = $1 AND execution = $2 ORDER BY first_seq",
@@ -162,14 +154,31 @@ pub async fn load(
     if expected != next_seq || bytes != log_bytes || stored.len() > 100_000 {
         return Err(invalid("run log bounds mismatch"));
     }
-    let projection = rebuild(checked, &graph, &stored, &times)?;
     tx.commit().await?;
-    Ok(Some(Loaded {
+    assemble(graph_source, &compiled, &stored, &times).map(Some)
+}
+
+fn assemble(
+    graph_source: String,
+    compiled: &[u8],
+    stored: &[types::Record],
+    times: &[DateTime<Utc>],
+) -> Result<Loaded, ApiRunError> {
+    let graph = serde_json::from_slice::<scarlett_flow::graph::Graph>(compiled)
+        .map_err(|error| invalid(error.to_string()))?;
+    let checked =
+        scarlett_flow::check(graph.clone()).map_err(|issues| invalid(format!("{issues:?}")))?;
+    if serde_json::to_vec(checked.graph()).map_err(|error| invalid(error.to_string()))? != compiled
+    {
+        return Err(invalid("run graph digest mismatch"));
+    }
+    let projection = rebuild(checked, &graph, stored, times)?;
+    Ok(Loaded {
         graph_source,
-        graph_digest: crate::api_runs::blobs::BlobHash::of(&compiled).to_string(),
+        graph_digest: crate::api_runs::blobs::BlobHash::of(compiled).to_string(),
         graph,
         projection,
-    }))
+    })
 }
 
 fn rebuild(

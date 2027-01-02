@@ -1,4 +1,0 @@
-fabro-web:automations | pending | automations | apps/fabro-web/app/router.tsx:119 | Automations | - | -
-fabro-web:automations/:id | pending | automations | apps/fabro-web/app/router.tsx:122 | AutomationDetail | - | -
-fabro-web:automations/:id/edit | pending | automations | apps/fabro-web/app/router.tsx:121 | AutomationsEdit | - | -
-fabro-web:automations/new | pending | automations | apps/fabro-web/app/router.tsx:120 | AutomationsNew | - | -

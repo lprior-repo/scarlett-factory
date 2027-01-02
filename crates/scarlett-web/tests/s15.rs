@@ -1,2 +1,2 @@
-#[path = "../src/parity/s15/mod.rs"]
-mod s15;
+#[path = "../src/screens/scorers/mod.rs"]
+mod scorers;

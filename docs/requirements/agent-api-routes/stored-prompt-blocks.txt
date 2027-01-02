@@ -1,0 +1,5 @@
+agent-api-routes:DELETE /stored/prompt-blocks/:storedPromptBlockId | pending | stored-prompt-blocks | packages/server/src/server/handlers/stored-prompt-blocks.ts:328 | MA15 DELETE_STORED_PROMPT_BLOCK_ROUTE | - | -
+agent-api-routes:GET /stored/prompt-blocks | pending | stored-prompt-blocks | packages/server/src/server/handlers/stored-prompt-blocks.ts:44 | MA15 LIST_STORED_PROMPT_BLOCKS_ROUTE | - | -
+agent-api-routes:GET /stored/prompt-blocks/:storedPromptBlockId | pending | stored-prompt-blocks | packages/server/src/server/handlers/stored-prompt-blocks.ts:97 | MA15 GET_STORED_PROMPT_BLOCK_ROUTE | - | -
+agent-api-routes:PATCH /stored/prompt-blocks/:storedPromptBlockId | pending | stored-prompt-blocks | packages/server/src/server/handlers/stored-prompt-blocks.ts:226 | MA15 UPDATE_STORED_PROMPT_BLOCK_ROUTE | - | -
+agent-api-routes:POST /stored/prompt-blocks | pending | stored-prompt-blocks | packages/server/src/server/handlers/stored-prompt-blocks.ts:141 | MA15 CREATE_STORED_PROMPT_BLOCK_ROUTE | - | -

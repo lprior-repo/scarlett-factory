@@ -1,1 +1,0 @@
-fabro-api:GET /api/v1/repos/github/{owner}/{name} | pending | repos | docs/public/api-reference/fabro-api.yaml:5854 | FB09 getGithubRepo | - | -

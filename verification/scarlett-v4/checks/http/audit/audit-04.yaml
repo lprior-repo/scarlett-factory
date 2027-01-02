@@ -14,7 +14,7 @@
   - field: idempotency
     claimed: "idempotent"
     actual: "natural_key: store() runs an UPDATE keyed by (org, provider, user scope) and falls back to an INSERT when no row matched, so the endpoint is an upsert keyed by provider and scope."
-    evidence: "crates/scarlett-server/src/api/factory-web-provider-key.rs:221-236"
+    evidence: "crates/scarlett-server/src/api/models/web-provider-key.rs:221-236"
   note: "The UPDATE and INSERT run as separate statements with no transaction in this file, so two concurrent first PUTs could both insert; I did not check the table schema for a unique index."
 
 - id: post_web_factory_projects_id_boards
@@ -22,8 +22,8 @@
   field_issues:
   - field: effects
     claimed: "[store_create, audit_write]"
-    actual: "store_create plus store_update: insert_custom_board calls bump_definition_version (factory-intake-registry.rs:396); the review-key path also runs release_review_rows and replace_locked_board (factory-board-create.rs:308-314). audit_write is best-effort, and a failed record is only logged."
-    evidence: "crates/scarlett-server/src/api/factory-board-create.rs:203-205"
+    actual: "store_create plus store_update: insert_custom_board calls bump_definition_version (intake/intake-registry.rs:396); the review-key path also runs release_review_rows and replace_locked_board (board/board-create.rs:308-314). audit_write is best-effort, and a failed record is only logged."
+    evidence: "crates/scarlett-server/src/api/board/board-create.rs:203-205"
   note: "The postcondition 'Board creation is audited' holds only when the audit write succeeds."
 
 - id: patch_api_stored_prompt_blocks_storedPromptBlockId
@@ -42,7 +42,7 @@
 - id: get_web_linear_status
   verdict: agree
   field_issues: []
-  note: "The handler returns the static disabled body only when platform keys are unset or the path is channel-accounts (factory-router.rs:890-901); otherwise it returns native_route_unavailable. The body is in crates/scarlett-core/src/domain/disabled_integrations.rs:5-7. The public gate is taken as given."
+  note: "The handler returns the static disabled body only when platform keys are unset or the path is channel-accounts (http/router.rs:890-901); otherwise it returns native_route_unavailable. The body is in crates/scarlett-core/src/domain/disabled_integrations.rs:5-7. The public gate is taken as given."
 
 - id: delete_api_datasets_datasetId_items_itemId
   verdict: disagree
@@ -84,7 +84,7 @@
 - id: get_web_factory_projects_id_boards_boardKey_phases
   verdict: agree
   field_issues: []
-  note: "The handler reads board and card data through factory_board_phases::get, which only reads (crates/scarlett-server/src/api/factory-board-phases.rs:109-162) and is reached after the plain loopback check (factory-board-routes.rs:256)."
+  note: "The handler reads board and card data through board_phases::get, which only reads (crates/scarlett-server/src/api/board/board-phases.rs:109-162) and is reached after the plain loopback check (board/board-routes.rs:256)."
 
 - id: post_api_workflows_workflowId_start_async
   verdict: disagree
@@ -102,7 +102,7 @@
 - id: put_api_agent_controller_controllerId_sessions_sessionId_goal
   verdict: agree
   field_issues: []
-  note: "If no valid goal exists, update_goal returns None and the handler replies 200 with an empty object without an error (factory-controller-goal-view-glm-mutations.rs:269-272 and :102). The precondition therefore describes a silent no-op, not a rejection."
+  note: "If no valid goal exists, update_goal returns None and the handler replies 200 with an empty object without an error (agents/controller-goal-view-mutations.rs:269-272 and :102). The precondition therefore describes a silent no-op, not a rejection."
 
 - id: post_api_agents_agentId_send_message
   verdict: agree
@@ -117,7 +117,7 @@
 - id: get_api_agents_agentId_suspended_runs
   verdict: agree
   field_issues: []
-  note: "read_suspended issues only a SELECT-style WITH query (factory-agent-reads.rs:257-268), and the handler performs no writes."
+  note: "read_suspended issues only a SELECT-style WITH query (agents/agent-reads.rs:257-268), and the handler performs no writes."
 
 - id: get_api_agents_agentId_skills_skillName
   verdict: disagree
@@ -125,17 +125,17 @@
   - field: effects
     claimed: "none"
     actual: "On the stored-agent branch with skills, the handler calls store::ensure_tables, which runs CREATE TABLE IF NOT EXISTS DDL for several tables (including legacy_favorites and legacy_skill_blobs) on the first call per process."
-    evidence: "crates/scarlett-server/src/api/factory-agent-skill-read.rs:53-59 and crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17-37"
+    evidence: "crates/scarlett-server/src/api/agents/agent-skill-read.rs:53-59 and crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17-37"
   - field: mutates
     claimed: "false"
     actual: "true in the DDL sense: the first call can create tables. Row data is not changed, and later calls are no-ops because the DDL is guarded by a OnceCell readiness check."
     evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17-32"
-  note: "The workspace registration read at factory-agent-skill-read.rs:81-84 was not traced."
+  note: "The workspace registration read at agents/agent-skill-read.rs:81-84 was not traced."
 
 - id: get_api_agent_controller_controllerId_sessions_sessionId_om
   verdict: agree
   field_issues: []
-  note: "The chain (session resource lookup, authority check, and a SELECT on the thread:<thread> lookup key) performs reads only (factory-controller-om-read-glm.rs:392-414 and :423-432; check_authority in factory-session-model-policy.rs:132-151 has no write statements)."
+  note: "The chain (session resource lookup, authority check, and a SELECT on the thread:<thread> lookup key) performs reads only (agents/controller-om-read.rs:392-414 and :423-432; check_authority in sessions/session-model-policy.rs:132-151 has no write statements)."
 
 - id: patch_api_datasets_datasetId_experiments_experimentId
   verdict: agree

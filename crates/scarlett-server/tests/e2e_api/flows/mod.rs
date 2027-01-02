@@ -1,7 +1,8 @@
 mod agents;
 mod boards;
 mod controller;
-mod fabro_config;
+#[path = "run_api_config.rs"]
+mod run_api_config;
 mod observability;
 mod runs;
 mod webfactory;
@@ -113,7 +114,7 @@ pub fn get(path: &str) -> Step {
 
 fn all_steps() -> Vec<Step> {
     let mut all = boards::steps();
-    all.extend(fabro_config::steps());
+    all.extend(run_api_config::steps());
     all.extend(agents::steps());
     all.extend(controller::steps());
     all.extend(observability::steps());
@@ -121,6 +122,13 @@ fn all_steps() -> Vec<Step> {
     all.extend(webfactory::steps());
     all.extend(workflows::steps());
     all
+}
+
+pub(super) fn created_body(method: &str, path: &str) -> Option<Value> {
+    run_api_config::steps().into_iter().find_map(|step| {
+        (step.method() == method && step.path == path && step.status == [201])
+            .then_some(step.body).flatten()
+    })
 }
 
 pub fn body(method: &str, path: &str) -> Option<Value> {
@@ -211,11 +219,15 @@ pub async fn run(
                 continue;
             }
         };
-        if !step.status.contains(&call.status) {
+        if step.status.as_slice() != [call.status] || matches!(call.status, 401 | 403 | 405) {
             failures.push(format!(
                 "{label}: expected {:?}, got {} {}",
                 step.status, call.status, call.text
             ));
+            continue;
+        }
+        if call.status >= 400 && step.has.is_empty() && step.text.is_empty() {
+            failures.push(format!("{label}: negative step has no payload expectation"));
             continue;
         }
         let mut valid = true;
@@ -275,7 +287,7 @@ pub async fn run(
             };
             match stack.get(who, &read_path).await {
                 Ok(read)
-                    if (200..300).contains(&read.status)
+                    if read.status == 200
                         && read.json.pointer(pointer) == Some(&want) =>
                 {
                     read.confirm()
@@ -294,7 +306,7 @@ pub async fn run(
                 }
             }
         }
-        if valid {
+        if valid && (200..300).contains(&call.status) {
             call.confirm();
         }
     }
@@ -343,16 +355,15 @@ fn every_flow_step_pins_one_exact_status() {
     let hiding: Vec<String> = all_steps()
         .iter()
         .filter(|step| {
-            step.status == [404]
+            step.status.iter().any(|status| *status >= 400)
                 && step.has.is_empty()
                 && step.text.is_empty()
-                && !step.path.contains("00000000-0000")
         })
         .map(|step| format!("{} {}", step.method(), step.path))
         .collect();
     assert!(
         hiding.is_empty(),
-        "{} flow steps expect 404 without an error response assertion:\n{}",
+        "{} negative flow steps lack an error response assertion:\n{}",
         hiding.len(),
         hiding.join("\n")
     );

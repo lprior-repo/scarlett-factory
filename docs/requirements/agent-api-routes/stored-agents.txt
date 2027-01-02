@@ -1,0 +1,9 @@
+agent-api-routes:DELETE /stored/agents/:storedAgentId | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:1091 | MA14 DELETE_STORED_AGENT_ROUTE | - | -
+agent-api-routes:GET /stored/agents | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:269 | MA14 LIST_STORED_AGENTS_ROUTE | - | -
+agent-api-routes:GET /stored/agents/:storedAgentId | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:537 | MA14 GET_STORED_AGENT_ROUTE | - | -
+agent-api-routes:GET /stored/agents/:storedAgentId/dependents | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:1188 | MA14 GET_STORED_AGENT_DEPENDENTS_ROUTE | - | -
+agent-api-routes:PATCH /stored/agents/:storedAgentId | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:823 | MA14 UPDATE_STORED_AGENT_ROUTE | - | -
+agent-api-routes:POST /stored/agents | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:598 | MA14 CREATE_STORED_AGENT_ROUTE | - | -
+agent-api-routes:POST /stored/agents/:storedAgentId/change-request | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:475 | MA14 OPEN_STORED_AGENT_CHANGE_REQUEST_ROUTE | - | -
+agent-api-routes:POST /stored/agents/:storedAgentId/export | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:455 | MA14 EXPORT_STORED_AGENT_ROUTE | - | -
+agent-api-routes:POST /stored/agents/preview-instructions | pending | stored-agents | packages/server/src/server/handlers/stored-agents.ts:1284 | MA14 PREVIEW_INSTRUCTIONS_ROUTE | - | -

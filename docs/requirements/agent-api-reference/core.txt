@@ -1,0 +1,40 @@
+agent-api-reference:https://docs.example.com/reference/core/addDynamicWorkflow | pending | core | docs/src/content/en/reference/sidebars.js:226 | .addDynamicWorkflow() | - | -
+agent-api-reference:https://docs.example.com/reference/core/addDynamicWorkflows | pending | core | docs/src/content/en/reference/sidebars.js:227 | .addDynamicWorkflows() | - | -
+agent-api-reference:https://docs.example.com/reference/core/addGateway | pending | core | docs/src/content/en/reference/sidebars.js:228 | .addGateway() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getAgent | pending | core | docs/src/content/en/reference/sidebars.js:229 | .getAgent() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getAgentById | covered | core | docs/src/content/en/reference/sidebars.js:230 | .getAgentById() | scarlett-server::dev$units::agents::listing::tests::light_list_uses_exact_fields_latest_versions_and_visible_rows | mounted detail resolves visible agents by ID and rejects hidden IDs
+agent-api-reference:https://docs.example.com/reference/core/getClassifier | pending | core | docs/src/content/en/reference/sidebars.js:231 | .getClassifier() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getClassifierById | pending | core | docs/src/content/en/reference/sidebars.js:232 | .getClassifierById() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getDeployer | pending | core | docs/src/content/en/reference/sidebars.js:233 | .getDeployer() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getEditor | pending | core | docs/src/content/en/reference/sidebars.js:234 | .getEditor() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getGateway | pending | core | docs/src/content/en/reference/sidebars.js:235 | .getGateway() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getGatewayById | pending | core | docs/src/content/en/reference/sidebars.js:236 | .getGatewayById() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getLogger | pending | core | docs/src/content/en/reference/sidebars.js:237 | .getLogger() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getMCPServer | pending | core | docs/src/content/en/reference/sidebars.js:238 | .getMCPServer() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getMCPServerById | pending | core | docs/src/content/en/reference/sidebars.js:239 | .getMCPServerById() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getMemory | pending | core | docs/src/content/en/reference/sidebars.js:240 | .getMemory() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getScorer | pending | core | docs/src/content/en/reference/sidebars.js:241 | .getScorer() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getScorerById | pending | core | docs/src/content/en/reference/sidebars.js:242 | .getScorerById() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getServer | pending | core | docs/src/content/en/reference/sidebars.js:243 | .getServer() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getStorage | pending | core | docs/src/content/en/reference/sidebars.js:244 | .getStorage() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getTool | pending | core | docs/src/content/en/reference/sidebars.js:245 | .getTool() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getToolById | pending | core | docs/src/content/en/reference/sidebars.js:246 | .getToolById() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getVector | pending | core | docs/src/content/en/reference/sidebars.js:247 | .getVector() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getWorkflow | pending | core | docs/src/content/en/reference/sidebars.js:248 | .getWorkflow() | - | -
+agent-api-reference:https://docs.example.com/reference/core/getWorkspaceById | pending | core | docs/src/content/en/reference/sidebars.js:249 | .getWorkspaceById() | - | -
+agent-api-reference:https://docs.example.com/reference/core/listAgents | covered | core | docs/src/content/en/reference/sidebars.js:250 | .listAgents() | scarlett-server::dev$units::agents::listing::tests::light_list_uses_exact_fields_latest_versions_and_visible_rows | mounted registry listing returns visible agents and latest versions
+agent-api-reference:https://docs.example.com/reference/core/listClassifiers | pending | core | docs/src/content/en/reference/sidebars.js:251 | .listClassifiers() | - | -
+agent-api-reference:https://docs.example.com/reference/core/listGateways | pending | core | docs/src/content/en/reference/sidebars.js:252 | .listGateways() | - | -
+agent-api-reference:https://docs.example.com/reference/core/listLogs | pending | core | docs/src/content/en/reference/sidebars.js:253 | .listLogs() | - | -
+agent-api-reference:https://docs.example.com/reference/core/listLogsByRunId | pending | core | docs/src/content/en/reference/sidebars.js:254 | .listLogsByRunId() | - | -
+agent-api-reference:https://docs.example.com/reference/core/listMCPServers | pending | core | docs/src/content/en/reference/sidebars.js:255 | .listMCPServers() | - | -
+agent-api-reference:https://docs.example.com/reference/core/listMemory | pending | core | docs/src/content/en/reference/sidebars.js:256 | .listMemory() | - | -
+agent-api-reference:https://docs.example.com/reference/core/listScorers | pending | core | docs/src/content/en/reference/sidebars.js:257 | .listScorers() | - | -
+agent-api-reference:https://docs.example.com/reference/core/listTools | pending | core | docs/src/content/en/reference/sidebars.js:258 | .listTools() | - | -
+agent-api-reference:https://docs.example.com/reference/core/listVectors | pending | core | docs/src/content/en/reference/sidebars.js:259 | .listVectors() | - | -
+agent-api-reference:https://docs.example.com/reference/core/listWorkflows | pending | core | docs/src/content/en/reference/sidebars.js:260 | .listWorkflows() | - | -
+agent-api-reference:https://docs.example.com/reference/core/agent-api-class | pending | core | docs/src/content/en/reference/sidebars.js:224 | AgentApi Class | - | -
+agent-api-reference:https://docs.example.com/reference/core/agent-api-model-gateway | pending | core | docs/src/content/en/reference/sidebars.js:225 | AgentApiModelGateway | - | -
+agent-api-reference:https://docs.example.com/reference/core/removeWorkspace | pending | core | docs/src/content/en/reference/sidebars.js:261 | .removeWorkspace() | - | -
+agent-api-reference:https://docs.example.com/reference/core/setLogger | pending | core | docs/src/content/en/reference/sidebars.js:262 | .setLogger() | - | -
+agent-api-reference:https://docs.example.com/reference/core/setStorage | pending | core | docs/src/content/en/reference/sidebars.js:263 | .setStorage() | - | -

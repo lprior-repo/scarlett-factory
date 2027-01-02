@@ -166,7 +166,7 @@ pub(super) fn approval_dto(row: ApprovalRow, at: Timestamp) -> Result<CostApprov
 }
 
 pub(super) async fn lock_project(tx: &mut Transaction<'_, Postgres>, org: &str, project: Uuid) -> Result<String, CostError> {
-    let owner: Option<String> = sqlx::query_scalar("SELECT created_by FROM factory_projects WHERE org_id=$1 AND id=$2")
+    let owner: Option<String> = sqlx::query_scalar("SELECT created_by FROM projects WHERE org_id=$1 AND id=$2")
         .bind(org).bind(project).fetch_optional(&mut **tx).await?;
     let owner = owner.ok_or(CostError::NotFound)?;
     sqlx::query("INSERT INTO factory_cost_project_state (org_id,project_id) VALUES ($1,$2) ON CONFLICT DO NOTHING")

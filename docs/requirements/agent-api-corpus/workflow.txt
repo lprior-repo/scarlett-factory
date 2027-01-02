@@ -1,0 +1,352 @@
+agent-api-corpus:abort.ts:336 | pending | workflow | docs/workflow-corpus-agent-api.md:abort.ts:336 | should provide abort signal to step execute function | - | -
+agent-api-corpus:abort.ts:346 | pending | workflow | docs/workflow-corpus-agent-api.md:abort.ts:346 | should provide abort function to step execute function | - | -
+agent-api-corpus:abort.ts:357 | pending | workflow | docs/workflow-corpus-agent-api.md:abort.ts:357 | should abort workflow when abort function is called | - | -
+agent-api-corpus:abort.ts:371 | pending | workflow | docs/workflow-corpus-agent-api.md:abort.ts:371 | should prepare workflow for immediate abort | - | -
+agent-api-corpus:abort.ts:385 | pending | workflow | docs/workflow-corpus-agent-api.md:abort.ts:385 | should provide abort signal that can be listened to during step execution | - | -
+agent-api-corpus:abort.ts:407 | pending | workflow | docs/workflow-corpus-agent-api.md:abort.ts:407 | should have nested workflow setup for abort propagation testing | - | -
+agent-api-corpus:abort.ts:426 | pending | workflow | docs/workflow-corpus-agent-api.md:abort.ts:426 | should suspend workflow that can be canceled | - | -
+agent-api-corpus:agent-step.ts:453 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:453 | should execute workflow with step that simulates agent behavior | - | -
+agent-api-corpus:agent-step.ts:465 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:465 | should chain steps before and after agent-like step | - | -
+agent-api-corpus:agent-step.ts:485 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:485 | should handle agent step errors gracefully | - | -
+agent-api-corpus:agent-step.ts:501 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:501 | should execute agent-like steps in parallel | - | -
+agent-api-corpus:agent-step.ts:526 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:526 | should execute agent-like nested workflow as a step | - | -
+agent-api-corpus:agent-step.ts:546 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:546 | should handle agent-like step in deeply nested workflow | - | -
+agent-api-corpus:agent-step.ts:567 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:567 | should pass options through to agent-like step | - | -
+agent-api-corpus:agent-step.ts:590 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:590 | should be able to use an agent as a step via agent_api instance | - | -
+agent-api-corpus:agent-step.ts:738 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:738 | should be able to use an agent as a step in nested workflow via agent_api instance | - | -
+agent-api-corpus:agent-step.ts:884 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:884 | should execute an agent via the .agent() builder | - | -
+agent-api-corpus:agent-step.ts:897 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:897 | should run the same agent twice under distinct step ids | - | -
+agent-api-corpus:agent-step.ts:913 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:913 | should execute an agent via .then(createStep(agent)) | - | -
+agent-api-corpus:agent-step.ts:925 | pending | workflow | docs/workflow-corpus-agent-api.md:agent-step.ts:925 | should resolve a string-id agent from the AgentApi registry at execution | - | -
+agent-api-corpus:basic-execution.ts:441 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:441 | should execute a single step workflow successfully | - | -
+agent-api-corpus:basic-execution.ts:454 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:454 | should start workflow and complete successfully | - | -
+agent-api-corpus:basic-execution.ts:466 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:466 | should execute multiple runs of a workflow | - | -
+agent-api-corpus:basic-execution.ts:488 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:488 | should execute a single step workflow successfully with state | - | -
+agent-api-corpus:basic-execution.ts:500 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:500 | should merge updateState calls that pass only the keys they change | - | -
+agent-api-corpus:basic-execution.ts:508 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:508 | should keep updateState keys from each parallel branch | - | -
+agent-api-corpus:basic-execution.ts:516 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:516 | should fail a step whose updateState breaks the state schema | - | -
+agent-api-corpus:basic-execution.ts:527 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:527 | should execute multiple steps in sequence | - | -
+agent-api-corpus:basic-execution.ts:544 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:544 | should execute multiple steps in parallel | - | -
+agent-api-corpus:basic-execution.ts:561 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:561 | should be able to bail workflow execution | - | -
+agent-api-corpus:basic-execution.ts:584 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:584 | should have runId in the step execute function | - | -
+agent-api-corpus:basic-execution.ts:593 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:593 | should execute multiple steps in parallel with state | - | -
+agent-api-corpus:basic-execution.ts:608 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:608 | should have access to typed workflow results | - | -
+agent-api-corpus:basic-execution.ts:616 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:616 | should pass input data through to steps | - | -
+agent-api-corpus:basic-execution.ts:624 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:624 | should throw error when execution flow not defined | - | -
+agent-api-corpus:basic-execution.ts:645 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:645 | should throw error when execution graph is not committed | - | -
+agent-api-corpus:basic-execution.ts:673 | pending | workflow | docs/workflow-corpus-agent-api.md:basic-execution.ts:673 | should handle missing suspendData gracefully | - | -
+agent-api-corpus:branching.ts:615 | pending | workflow | docs/workflow-corpus-agent-api.md:branching.ts:615 | should run the if-then branch | - | -
+agent-api-corpus:branching.ts:628 | pending | workflow | docs/workflow-corpus-agent-api.md:branching.ts:628 | should run the else branch | - | -
+agent-api-corpus:branching.ts:641 | pending | workflow | docs/workflow-corpus-agent-api.md:branching.ts:641 | should handle three-way branching - low path | - | -
+agent-api-corpus:branching.ts:653 | pending | workflow | docs/workflow-corpus-agent-api.md:branching.ts:653 | should handle three-way branching - medium path | - | -
+agent-api-corpus:branching.ts:665 | pending | workflow | docs/workflow-corpus-agent-api.md:branching.ts:665 | should handle three-way branching - high path | - | -
+agent-api-corpus:branching.ts:677 | pending | workflow | docs/workflow-corpus-agent-api.md:branching.ts:677 | should pass correct data to selected branch - true path | - | -
+agent-api-corpus:branching.ts:690 | pending | workflow | docs/workflow-corpus-agent-api.md:branching.ts:690 | should execute nested else and if-branch | - | -
+agent-api-corpus:branching.ts:722 | pending | workflow | docs/workflow-corpus-agent-api.md:branching.ts:722 | should pass correct data to selected branch - false path | - | -
+agent-api-corpus:callbacks.ts:1118 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1118 | should call onFinish callback when workflow succeeds | - | -
+agent-api-corpus:callbacks.ts:1127 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1127 | should call onError callback when workflow fails | - | -
+agent-api-corpus:callbacks.ts:1136 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1136 | should pass workflow result to onFinish callback | - | -
+agent-api-corpus:callbacks.ts:1146 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1146 | should not call onError callback when workflow succeeds | - | -
+agent-api-corpus:callbacks.ts:1158 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1158 | should call both onFinish and onError when workflow fails | - | -
+agent-api-corpus:callbacks.ts:1171 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1171 | should support async onFinish callback | - | -
+agent-api-corpus:callbacks.ts:1180 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1180 | should support async onError callback | - | -
+agent-api-corpus:callbacks.ts:1189 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1189 | should provide runId in onFinish callback | - | -
+agent-api-corpus:callbacks.ts:1200 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1200 | should provide workflowId in onFinish callback | - | -
+agent-api-corpus:callbacks.ts:1210 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1210 | should provide state in onFinish callback | - | -
+agent-api-corpus:callbacks.ts:1221 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1221 | should provide resourceId in onFinish callback when provided | - | -
+agent-api-corpus:callbacks.ts:1235 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1235 | should provide runId in onError callback | - | -
+agent-api-corpus:callbacks.ts:1246 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1246 | should provide workflowId in onError callback | - | -
+agent-api-corpus:callbacks.ts:1256 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1256 | should call onFinish with suspended status when workflow suspends | - | -
+agent-api-corpus:callbacks.ts:1269 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1269 | should provide getInitData function in onFinish callback | - | -
+agent-api-corpus:callbacks.ts:1279 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1279 | should provide getInitData function in onError callback | - | -
+agent-api-corpus:callbacks.ts:1289 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1289 | should provide logger in onFinish callback | - | -
+agent-api-corpus:callbacks.ts:1301 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1301 | should provide logger in onError callback | - | -
+agent-api-corpus:callbacks.ts:1313 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1313 | should provide requestContext in onFinish callback | - | -
+agent-api-corpus:callbacks.ts:1326 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1326 | should provide requestContext in onError callback | - | -
+agent-api-corpus:callbacks.ts:1339 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1339 | should provide agent_api instance in onFinish callback | - | -
+agent-api-corpus:callbacks.ts:1350 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1350 | should provide agent_api instance in onError callback | - | -
+agent-api-corpus:callbacks.ts:1360 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1360 | should provide resourceId in onError callback when provided | - | -
+agent-api-corpus:callbacks.ts:1373 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:1373 | should provide state in onError callback | - | -
+agent-api-corpus:callbacks.ts:16 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:16 | should invoke onFinish callback when streaming completes | - | -
+agent-api-corpus:callbacks.ts:34 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:34 | should invoke onError callback when error occurs | - | -
+agent-api-corpus:callbacks.ts:52 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:52 | should invoke onStepFinish callback after each step | - | -
+agent-api-corpus:callbacks.ts:77 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:77 | should handle model throwing error during streaming | - | -
+agent-api-corpus:callbacks.ts:99 | pending | workflow | docs/workflow-corpus-agent-api.md:callbacks.ts:99 | should allow cleanup after error | - | -
+agent-api-corpus:clone.ts:239 | pending | workflow | docs/workflow-corpus-agent-api.md:clone.ts:239 | should be able to clone workflows as steps | - | -
+agent-api-corpus:clone.ts:276 | pending | workflow | docs/workflow-corpus-agent-api.md:clone.ts:276 | should be able to spec out workflow result via variables | - | -
+agent-api-corpus:complex-conditions.ts:111 | pending | workflow | docs/workflow-corpus-agent-api.md:complex-conditions.ts:111 | should handle nested AND/OR conditions | - | -
+agent-api-corpus:dependency-injection.ts:325 | pending | workflow | docs/workflow-corpus-agent-api.md:dependency-injection.ts:325 | should provide requestContext to step execute function | - | -
+agent-api-corpus:dependency-injection.ts:336 | pending | workflow | docs/workflow-corpus-agent-api.md:dependency-injection.ts:336 | should propagate requestContext values through workflow steps | - | -
+agent-api-corpus:dependency-injection.ts:352 | pending | workflow | docs/workflow-corpus-agent-api.md:dependency-injection.ts:352 | should not show removed requestContext values in subsequent steps | - | -
+agent-api-corpus:dependency-injection.ts:370 | pending | workflow | docs/workflow-corpus-agent-api.md:dependency-injection.ts:370 | should work with custom requestContext - bug #4442 | - | -
+agent-api-corpus:dependency-injection.ts:389 | pending | workflow | docs/workflow-corpus-agent-api.md:dependency-injection.ts:389 | should inject requestContext into steps during resume | - | -
+agent-api-corpus:dependency-injection.ts:409 | pending | workflow | docs/workflow-corpus-agent-api.md:dependency-injection.ts:409 | should preserve requestContext values set before suspension through resume | - | -
+agent-api-corpus:error-handling.ts:508 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:508 | should handle step execution errors | - | -
+agent-api-corpus:error-handling.ts:531 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:531 | should handle variable resolution errors | - | -
+agent-api-corpus:error-handling.ts:554 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:554 | should handle step execution errors within parallel branches | - | -
+agent-api-corpus:error-handling.ts:577 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:577 | should preserve custom error properties when step throws error with extra fields | - | -
+agent-api-corpus:error-handling.ts:599 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:599 | should propagate step error to workflow-level error | - | -
+agent-api-corpus:error-handling.ts:613 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:613 | should handle step execution errors within nested workflows | - | -
+agent-api-corpus:error-handling.ts:633 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:633 | should preserve error.cause chain in result.error | - | -
+agent-api-corpus:error-handling.ts:659 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:659 | should load serialized error from storage via getWorkflowRunById | - | -
+agent-api-corpus:error-handling.ts:703 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:703 | should persist error message without stack trace in snapshot | - | -
+agent-api-corpus:error-handling.ts:749 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:749 | should persist AgentApiError message without stack trace in snapshot | - | -
+agent-api-corpus:error-handling.ts:797 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:797 | should log step execution errors via the AgentApi logger | - | -
+agent-api-corpus:error-handling.ts:851 | pending | workflow | docs/workflow-corpus-agent-api.md:error-handling.ts:851 | should return empty result when agent_api is not initialized | - | -
+agent-api-corpus:foreach.ts:1001 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:1001 | should emit progress event with failed iterationStatus when a foreach iteration fails | - | -
+agent-api-corpus:foreach.ts:1086 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:1086 | fails the run with the error of the failing iteration | - | -
+agent-api-corpus:foreach.ts:1101 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:1101 | keeps the first failure when another iteration fails after it | - | -
+agent-api-corpus:foreach.ts:1129 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:1129 | fails a time-travel replay when a previously failed iteration fails again | - | -
+agent-api-corpus:foreach.ts:1170 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:1170 | should fail the run when the concurrency function throws | - | -
+agent-api-corpus:foreach.ts:1186 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:1186 | should stream a failed run when the concurrency function throws | - | -
+agent-api-corpus:foreach.ts:734 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:734 | should run a single item concurrency (default) for loop | - | -
+agent-api-corpus:foreach.ts:766 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:766 | should run a concurrent for loop | - | -
+agent-api-corpus:foreach.ts:789 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:789 | should run a partial concurrency for loop | - | -
+agent-api-corpus:foreach.ts:810 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:810 | should handle empty array in foreach | - | -
+agent-api-corpus:foreach.ts:827 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:827 | should chain steps before foreach and aggregate results after | - | -
+agent-api-corpus:foreach.ts:851 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:851 | should update state after each concurrent batch in foreach step | - | -
+agent-api-corpus:foreach.ts:865 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:865 | should bail foreach execution when called in a concurrent batch | - | -
+agent-api-corpus:foreach.ts:879 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:879 | should aggregate results correctly from foreach iterations | - | -
+agent-api-corpus:foreach.ts:908 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:908 | should emit per-iteration progress events during foreach streaming | - | -
+agent-api-corpus:foreach.ts:970 | pending | workflow | docs/workflow-corpus-agent-api.md:foreach.ts:970 | should emit per-iteration progress events with concurrency during foreach streaming | - | -
+agent-api-corpus:interoperability.ts:144 | pending | workflow | docs/workflow-corpus-agent-api.md:interoperability.ts:144 | should be able to use all action types in a workflow | - | -
+agent-api-corpus:interoperability.ts:167 | pending | workflow | docs/workflow-corpus-agent-api.md:interoperability.ts:167 | should execute a tool via the .tool() builder | - | -
+agent-api-corpus:interoperability.ts:180 | pending | workflow | docs/workflow-corpus-agent-api.md:interoperability.ts:180 | should chain .map() before .tool() | - | -
+agent-api-corpus:interoperability.ts:192 | pending | workflow | docs/workflow-corpus-agent-api.md:interoperability.ts:192 | should execute a tool via .then(createStep(tool)) | - | -
+agent-api-corpus:interoperability.ts:204 | pending | workflow | docs/workflow-corpus-agent-api.md:interoperability.ts:204 | should run tool and agent steps in parallel | - | -
+agent-api-corpus:interoperability.ts:220 | pending | workflow | docs/workflow-corpus-agent-api.md:interoperability.ts:220 | should resolve a string-id tool from the AgentApi registry at execution | - | -
+agent-api-corpus:loops.ts:487 | pending | workflow | docs/workflow-corpus-agent-api.md:loops.ts:487 | should run an until loop | - | -
+agent-api-corpus:loops.ts:502 | pending | workflow | docs/workflow-corpus-agent-api.md:loops.ts:502 | should run a nested until loop | - | -
+agent-api-corpus:loops.ts:517 | pending | workflow | docs/workflow-corpus-agent-api.md:loops.ts:517 | should run a while loop | - | -
+agent-api-corpus:loops.ts:532 | pending | workflow | docs/workflow-corpus-agent-api.md:loops.ts:532 | should run a nested while loop | - | -
+agent-api-corpus:loops.ts:547 | pending | workflow | docs/workflow-corpus-agent-api.md:loops.ts:547 | should exit loop immediately when condition is already met | - | -
+agent-api-corpus:loops.ts:563 | pending | workflow | docs/workflow-corpus-agent-api.md:loops.ts:563 | should accumulate data across loop iterations | - | -
+agent-api-corpus:loops.ts:578 | pending | workflow | docs/workflow-corpus-agent-api.md:loops.ts:578 | should fail the run when the loop condition throws | - | -
+agent-api-corpus:loops.ts:595 | pending | workflow | docs/workflow-corpus-agent-api.md:loops.ts:595 | should stream the failed loop step when the loop condition throws | - | -
+agent-api-corpus:multiple-chains.ts:99 | pending | workflow | docs/workflow-corpus-agent-api.md:multiple-chains.ts:99 | should run multiple chains in parallel | - | -
+agent-api-corpus:nested-workflows.ts:456 | pending | workflow | docs/workflow-corpus-agent-api.md:nested-workflows.ts:456 | continues the parent after resuming a nested child directly | - | -
+agent-api-corpus:nested-workflows.ts:482 | pending | workflow | docs/workflow-corpus-agent-api.md:nested-workflows.ts:482 | should execute nested workflow as a step | - | -
+agent-api-corpus:nested-workflows.ts:501 | pending | workflow | docs/workflow-corpus-agent-api.md:nested-workflows.ts:501 | should handle failing steps in nested workflows | - | -
+agent-api-corpus:nested-workflows.ts:516 | pending | workflow | docs/workflow-corpus-agent-api.md:nested-workflows.ts:516 | should pass data between parent and nested workflow | - | -
+agent-api-corpus:nested-workflows.ts:531 | pending | workflow | docs/workflow-corpus-agent-api.md:nested-workflows.ts:531 | should execute nested workflow with conditions | - | -
+agent-api-corpus:nested-workflows.ts:545 | pending | workflow | docs/workflow-corpus-agent-api.md:nested-workflows.ts:545 | should handle multiple levels of nesting | - | -
+agent-api-corpus:nested-workflows.ts:561 | pending | workflow | docs/workflow-corpus-agent-api.md:nested-workflows.ts:561 | should execute nested workflow with state | - | -
+agent-api-corpus:nested-workflows.ts:573 | pending | workflow | docs/workflow-corpus-agent-api.md:nested-workflows.ts:573 | should execute nested workflow with state being set by the nested workflow | - | -
+agent-api-corpus:nested-workflows.ts:588 | pending | workflow | docs/workflow-corpus-agent-api.md:nested-workflows.ts:588 | should keep state set by a nested workflow that runs as a loop body | - | -
+agent-api-corpus:per-step.ts:554 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:554 | should execute only first step when perStep is true | - | -
+agent-api-corpus:per-step.ts:572 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:572 | should execute only one step in parallel workflow when perStep is true | - | -
+agent-api-corpus:per-step.ts:597 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:597 | should execute only check step in conditional when perStep is true | - | -
+agent-api-corpus:per-step.ts:620 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:620 | should execute only outer step in nested workflow when perStep is true | - | -
+agent-api-corpus:per-step.ts:643 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:643 | should continue execution step by step with multiple perStep calls | - | -
+agent-api-corpus:per-step.ts:660 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:660 | should pause after a step that succeeded on its retry | - | -
+agent-api-corpus:per-step.ts:672 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:672 | should pause after a loop once all its iterations ran | - | -
+agent-api-corpus:per-step.ts:684 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:684 | should pause a per-step run over a conditional with no matching branch | - | -
+agent-api-corpus:per-step.ts:702 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:702 | should pause after a nested workflow whose step bails | - | -
+agent-api-corpus:per-step.ts:728 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:728 | should end canceled when a step aborts the run | - | -
+agent-api-corpus:per-step.ts:751 | pending | workflow | docs/workflow-corpus-agent-api.md:per-step.ts:751 | Table-driven: one row per table entry (titles at per-step.ts:743 and 746) | - | -
+agent-api-corpus:restart.ts:448 | pending | workflow | docs/workflow-corpus-agent-api.md:restart.ts:448 | should throw error when restarting workflow that was never started | - | -
+agent-api-corpus:restart.ts:461 | pending | workflow | docs/workflow-corpus-agent-api.md:restart.ts:461 | should restart a completed workflow execution | - | -
+agent-api-corpus:restart.ts:513 | pending | workflow | docs/workflow-corpus-agent-api.md:restart.ts:513 | should restart workflow with multiple steps | - | -
+agent-api-corpus:restart.ts:573 | pending | workflow | docs/workflow-corpus-agent-api.md:restart.ts:573 | should restart a failed workflow and succeed on retry | - | -
+agent-api-corpus:restart.ts:626 | pending | workflow | docs/workflow-corpus-agent-api.md:restart.ts:626 | should restart a workflow execution that was previously active and has nested workflows | - | -
+agent-api-corpus:restart.ts:754 | pending | workflow | docs/workflow-corpus-agent-api.md:restart.ts:754 | should successfully suspend and resume a restarted workflow execution | - | -
+agent-api-corpus:restart.ts:883 | pending | workflow | docs/workflow-corpus-agent-api.md:restart.ts:883 | should restart workflow with parallel steps | - | -
+agent-api-corpus:retry.ts:213 | pending | workflow | docs/workflow-corpus-agent-api.md:retry.ts:213 | should retry a step default 0 times | - | -
+agent-api-corpus:retry.ts:230 | pending | workflow | docs/workflow-corpus-agent-api.md:retry.ts:230 | should retry a step with a custom retry config | - | -
+agent-api-corpus:retry.ts:247 | pending | workflow | docs/workflow-corpus-agent-api.md:retry.ts:247 | should retry a step with step retries option, overriding the workflow retry config | - | -
+agent-api-corpus:retry.ts:264 | pending | workflow | docs/workflow-corpus-agent-api.md:retry.ts:264 | should finish a resumed step whose first resumed attempt fails, using the same resume data | - | -
+agent-api-corpus:run-count.ts:137 | pending | workflow | docs/workflow-corpus-agent-api.md:run-count.ts:137 | retryCount should exist and equal zero for the first run | - | -
+agent-api-corpus:run-count.ts:150 | pending | workflow | docs/workflow-corpus-agent-api.md:run-count.ts:150 | multiple steps should have different run counts in loops | - | -
+agent-api-corpus:run-count.ts:162 | pending | workflow | docs/workflow-corpus-agent-api.md:run-count.ts:162 | a loop body that fails once in a later iteration still gets its retry | - | -
+agent-api-corpus:schema-validation.ts:438 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:438 | should throw error if trigger data is invalid | - | -
+agent-api-corpus:schema-validation.ts:454 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:454 | should use default value from inputSchema | - | -
+agent-api-corpus:schema-validation.ts:469 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:469 | should throw error if inputData is invalid | - | -
+agent-api-corpus:schema-validation.ts:484 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:484 | should use default value from inputSchema for step input | - | -
+agent-api-corpus:schema-validation.ts:495 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:495 | should allow a steps input schema to be a subset of the previous step output schema | - | -
+agent-api-corpus:schema-validation.ts:507 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:507 | should properly validate input schema when .map is used after .foreach - bug #11313 | - | -
+agent-api-corpus:schema-validation.ts:530 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:530 | should throw error if inputData is invalid in workflow with .map() | - | -
+agent-api-corpus:schema-validation.ts:544 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:544 | should throw error if inputData is invalid in nested workflows | - | -
+agent-api-corpus:schema-validation.ts:557 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:557 | should preserve ZodError as cause when input validation fails | - | -
+agent-api-corpus:schema-validation.ts:574 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:574 | should throw error if waitForEvent is used | - | -
+agent-api-corpus:schema-validation.ts:609 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:609 | applies a top-level object default when inputData is omitted | - | -
+agent-api-corpus:schema-validation.ts:634 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:634 | uses an explicit value over the inputSchema default | - | -
+agent-api-corpus:schema-validation.ts:645 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:645 | applies a scalar inputSchema default when inputData is omitted | - | -
+agent-api-corpus:schema-validation.ts:656 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:656 | accepts explicit null for a nullable inputSchema | - | -
+agent-api-corpus:schema-validation.ts:667 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:667 | passes omitted inputData to the first step as undefined when validateInputs is off | - | -
+agent-api-corpus:schema-validation.ts:679 | pending | workflow | docs/workflow-corpus-agent-api.md:schema-validation.ts:679 | still rejects omitted inputData when the inputSchema has no default | - | -
+agent-api-corpus:simple-conditions.ts:341 | pending | workflow | docs/workflow-corpus-agent-api.md:simple-conditions.ts:341 | should follow conditional chains | - | -
+agent-api-corpus:simple-conditions.ts:356 | pending | workflow | docs/workflow-corpus-agent-api.md:simple-conditions.ts:356 | should follow conditional chains with state | - | -
+agent-api-corpus:simple-conditions.ts:371 | pending | workflow | docs/workflow-corpus-agent-api.md:simple-conditions.ts:371 | should handle failing dependencies | - | -
+agent-api-corpus:simple-conditions.ts:396 | pending | workflow | docs/workflow-corpus-agent-api.md:simple-conditions.ts:396 | should support simple string conditions | - | -
+agent-api-corpus:simple-conditions.ts:420 | pending | workflow | docs/workflow-corpus-agent-api.md:simple-conditions.ts:420 | should support custom condition functions | - | -
+agent-api-corpus:storage.ts:340 | pending | workflow | docs/workflow-corpus-agent-api.md:storage.ts:340 | should get workflow runs from storage | - | -
+agent-api-corpus:storage.ts:367 | pending | workflow | docs/workflow-corpus-agent-api.md:storage.ts:367 | should get and delete workflow run by id from storage | - | -
+agent-api-corpus:storage.ts:391 | pending | workflow | docs/workflow-corpus-agent-api.md:storage.ts:391 | should return the same parallel result from execute and from storage | - | -
+agent-api-corpus:storage.ts:407 | pending | workflow | docs/workflow-corpus-agent-api.md:storage.ts:407 | should persist resourceId when creating workflow runs | - | -
+agent-api-corpus:storage.ts:428 | pending | workflow | docs/workflow-corpus-agent-api.md:storage.ts:428 | should preserve resourceId when resuming a suspended workflow | - | -
+agent-api-corpus:storage.ts:462 | pending | workflow | docs/workflow-corpus-agent-api.md:storage.ts:462 | should pass resourceId in every run write during loop execution | - | -
+agent-api-corpus:storage.ts:494 | pending | workflow | docs/workflow-corpus-agent-api.md:storage.ts:494 | should return only requested fields when fields option is specified | - | -
+agent-api-corpus:storage.ts:528 | pending | workflow | docs/workflow-corpus-agent-api.md:storage.ts:528 | should exclude nested workflow steps when withNestedWorkflows is false | - | -
+agent-api-corpus:storage.ts:556 | pending | workflow | docs/workflow-corpus-agent-api.md:storage.ts:556 | should use shouldPersistSnapshot option | - | -
+agent-api-corpus:streaming.ts:1017 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1017 | should handle custom event emission using writer | - | -
+agent-api-corpus:streaming.ts:1054 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1054 | should preserve error details in streaming workflow | - | -
+agent-api-corpus:streaming.ts:1083 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1083 | should be able to use an agent as a step with detailed events (streamLegacy) | - | -
+agent-api-corpus:streaming.ts:1103 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1103 | should be able to use an agent as a step with detailed events (streamLegacy) | - | -
+agent-api-corpus:streaming.ts:1440 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1440 | should be able to use an agent as a step (stream) | - | -
+agent-api-corpus:streaming.ts:1486 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1486 | should pass agentOptions when wrapping agent with createStep | - | -
+agent-api-corpus:streaming.ts:1515 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1515 | should pass agentOptions with callbacks when wrapping agent with createStep | - | -
+agent-api-corpus:streaming.ts:1598 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1598 | should be able to use an agent as a step with detailed events (stream vNext) | - | -
+agent-api-corpus:streaming.ts:1735 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1735 | should be able to use an agent as a step (non-streaming) | - | -
+agent-api-corpus:streaming.ts:1866 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1866 | should be able to use an agent as a step via agent_api instance | - | -
+agent-api-corpus:streaming.ts:1993 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:1993 | should bubble up tripwire from agent input processor to workflow result | - | -
+agent-api-corpus:streaming.ts:2080 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:2080 | should return tripwire status when streaming agent in workflow | - | -
+agent-api-corpus:streaming.ts:2177 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:2177 | should handle tripwire from output stream processor in agent within workflow | - | -
+agent-api-corpus:streaming.ts:2263 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:2263 | should pass structured output from agent step to next step with correct types | - | -
+agent-api-corpus:streaming.ts:670 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:670 | should execute workflow that could be streamed | - | -
+agent-api-corpus:streaming.ts:686 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:686 | should track step execution order in workflow result | - | -
+agent-api-corpus:streaming.ts:700 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:700 | should execute workflow with state that could be streamed | - | -
+agent-api-corpus:streaming.ts:718 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:718 | should execute workflow with parallel steps that could be streamed | - | -
+agent-api-corpus:streaming.ts:739 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:739 | should execute workflow that suspends (streamable without closing) | - | -
+agent-api-corpus:streaming.ts:760 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:760 | should produce correct streamLegacy events | - | -
+agent-api-corpus:streaming.ts:793 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:793 | should generate stream with detailed event structure (streamLegacy) | - | -
+agent-api-corpus:streaming.ts:884 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:884 | should produce correct stream() events | - | -
+agent-api-corpus:streaming.ts:909 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:909 | should handle streaming suspend and resume flow | - | -
+agent-api-corpus:streaming.ts:962 | pending | workflow | docs/workflow-corpus-agent-api.md:streaming.ts:962 | should handle basic suspend and resume flow (streamLegacy) | - | -
+agent-api-corpus:suspend-resume.ts:3001 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3001 | should return the correct runId | - | -
+agent-api-corpus:suspend-resume.ts:3010 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3010 | should suspend workflow when suspend is called | - | -
+agent-api-corpus:suspend-resume.ts:3028 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3028 | should handle suspend with empty payload | - | -
+agent-api-corpus:suspend-resume.ts:3039 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3039 | should suspend with typed payload and suspendSchema | - | -
+agent-api-corpus:suspend-resume.ts:3056 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3056 | should not execute steps after suspended step | - | -
+agent-api-corpus:suspend-resume.ts:3079 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3079 | should handle suspend in conditional branch | - | -
+agent-api-corpus:suspend-resume.ts:3101 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3101 | should suspend workflow with state modifications | - | -
+agent-api-corpus:suspend-resume.ts:3122 | covered | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3122 | should remain suspended when one of parallel steps suspends | scarlett-runtime::durable_flow$agent_api_parity::parallel_sibling_completes_while_one_branch_stays_suspended | audited in docs/design-notes/agent-api-durable.md
+agent-api-corpus:suspend-resume.ts:3145 | covered | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3145 | should complete parallel workflow when no steps suspend | scarlett-runtime::durable_flow$agent_api_parity::parallel_branches_without_suspension_complete_with_both_outputs | audited in docs/design-notes/agent-api-durable.md
+agent-api-corpus:suspend-resume.ts:3166 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3166 | should propagate suspend from nested workflow | - | -
+agent-api-corpus:suspend-resume.ts:3189 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3189 | should handle basic suspend and resume flow | - | -
+agent-api-corpus:suspend-resume.ts:3221 | covered | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3221 | should keep a run resumable when it suspends again and release it after completion | scarlett-runtime::durable_flow$agent_api_parity::run_suspends_again_after_resume_and_releases_after_completion | audited in docs/design-notes/agent-api-durable.md
+agent-api-corpus:suspend-resume.ts:3254 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3254 | should handle suspend and resume using resumeLabel | - | -
+agent-api-corpus:suspend-resume.ts:3287 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3287 | should preserve state across suspend and resume cycles | - | -
+agent-api-corpus:suspend-resume.ts:3335 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3335 | should handle multiple suspend/resume cycles in parallel workflow | - | -
+agent-api-corpus:suspend-resume.ts:3372 | covered | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3372 | should throw error when multiple steps are suspended and no step specified | scarlett-runtime::durable_flow$agent_api_suspend::parallel_suspensions_resume_one_at_a_time | audited in docs/design-notes/agent-api-durable.md
+agent-api-corpus:suspend-resume.ts:3413 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3413 | should support both explicit step resume and auto-resume | - | -
+agent-api-corpus:suspend-resume.ts:3459 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3459 | should maintain correct step status after resuming in branching workflows | - | -
+agent-api-corpus:suspend-resume.ts:3517 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3517 | should handle basic suspend and resume in a dountil workflow | - | -
+agent-api-corpus:suspend-resume.ts:3561 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3561 | should have access to the correct input value when resuming in a loop | - | -
+agent-api-corpus:suspend-resume.ts:3599 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3599 | should have access to the correct inputValue when resuming a step preceded by a .map step | - | -
+agent-api-corpus:suspend-resume.ts:3657 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3657 | should suspend and resume in foreach loop | - | -
+agent-api-corpus:suspend-resume.ts:3699 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3699 | should suspend and resume when running concurrent foreach | - | -
+agent-api-corpus:suspend-resume.ts:3730 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3730 | should suspend and resume with forEachIndex | - | -
+agent-api-corpus:suspend-resume.ts:3778 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3778 | should suspend and resume provided label when running all items concurrency for loop | - | -
+agent-api-corpus:suspend-resume.ts:3826 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3826 | should suspend and resume when running a partial item concurrency for loop | - | -
+agent-api-corpus:suspend-resume.ts:3866 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3866 | should suspend and resume provided index when running a partial item concurrency for loop | - | -
+agent-api-corpus:suspend-resume.ts:3932 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3932 | should give each foreach item its own suspend data when the items are resumed one by one | - | -
+agent-api-corpus:suspend-resume.ts:3958 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3958 | should give each foreach item its own suspend data when all items are resumed at once | - | -
+agent-api-corpus:suspend-resume.ts:3978 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3978 | should give each suspended foreach item its own suspend data when all items are resumed before every item ran | - | -
+agent-api-corpus:suspend-resume.ts:3999 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:3999 | should give a foreach item started after a resume no suspend data | - | -
+agent-api-corpus:suspend-resume.ts:4019 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4019 | should be able to resume suspended nested workflow step | - | -
+agent-api-corpus:suspend-resume.ts:4063 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4063 | should be able to resume suspended nested workflow step with label | - | -
+agent-api-corpus:suspend-resume.ts:4108 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4108 | should handle consecutive nested workflows with suspend/resume | - | -
+agent-api-corpus:suspend-resume.ts:4166 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4166 | should remain suspended when only one of multiple parallel suspended steps is resumed - #6418 | - | -
+agent-api-corpus:suspend-resume.ts:4210 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4210 | should work with requestContext - bug #4442 | - | -
+agent-api-corpus:suspend-resume.ts:4235 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4235 | should maintain correct step status after resuming in branching workflows - #6419 | - | -
+agent-api-corpus:suspend-resume.ts:4291 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4291 | should have access to the correct input value when resuming in a loop - bug #6669 | - | -
+agent-api-corpus:suspend-resume.ts:4331 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4331 | should handle basic suspend and resume in nested dountil workflow - bug #5650 | - | -
+agent-api-corpus:suspend-resume.ts:4362 | covered | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4362 | should auto-resume without specifying step parameter when only one step is suspended | scarlett-runtime::durable_flow$agent_api_suspend::parallel_suspensions_resume_one_at_a_time | audited in docs/design-notes/agent-api-durable.md
+agent-api-corpus:suspend-resume.ts:4387 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4387 | should use resumeSchema defaults when resuming with empty data | - | -
+agent-api-corpus:suspend-resume.ts:4414 | covered | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4414 | should handle consecutive parallel chains with merged outputs | scarlett-runtime::durable_flow$agent_api_parity::consecutive_parallel_groups_pass_merged_outputs_forward | audited in docs/design-notes/agent-api-durable.md
+agent-api-corpus:suspend-resume.ts:4434 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4434 | should throw error when resuming a non-suspended workflow | - | -
+agent-api-corpus:suspend-resume.ts:4462 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4462 | should throw error when resuming with invalid data then succeed with valid data | - | -
+agent-api-corpus:suspend-resume.ts:4503 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4503 | should throw error when you try to resume a workflow step that is not suspended | - | -
+agent-api-corpus:suspend-resume.ts:4544 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4544 | should be able to suspend nested workflow step | - | -
+agent-api-corpus:suspend-resume.ts:4584 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4584 | should be able to resume suspended nested workflow step with only nested workflow step provided | - | -
+agent-api-corpus:suspend-resume.ts:4623 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4623 | should preserve request context in nested workflows after suspend/resume | - | -
+agent-api-corpus:suspend-resume.ts:4650 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4650 | should be able to suspend nested workflow step in a nested workflow step | - | -
+agent-api-corpus:suspend-resume.ts:4699 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4699 | should not execute incorrect branches after resuming from suspended nested workflow | - | -
+agent-api-corpus:suspend-resume.ts:4762 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4762 | should pass correct inputData to branch condition when resuming after map | - | -
+agent-api-corpus:suspend-resume.ts:4799 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4799 | should provide access to suspendData in workflow step on resume | - | -
+agent-api-corpus:suspend-resume.ts:4826 | pending | workflow | docs/workflow-corpus-agent-api.md:suspend-resume.ts:4826 | should not duplicate step IDs in stepExecutionPath after suspend/resume | - | -
+agent-api-corpus:time-travel.ts:1555 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1555 | should execute a sleep step | - | -
+agent-api-corpus:time-travel.ts:1577 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1577 | should execute a sleep step with fn parameter | - | -
+agent-api-corpus:time-travel.ts:1594 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1594 | should handle sleep in conditional branch | - | -
+agent-api-corpus:time-travel.ts:1614 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1614 | should preserve step results across sleep | - | -
+agent-api-corpus:time-travel.ts:1634 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1634 | should execute a sleepUntil step | - | -
+agent-api-corpus:time-travel.ts:1656 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1656 | should execute a sleepUntil step with fn parameter | - | -
+agent-api-corpus:time-travel.ts:1674 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1674 | should timeTravel a workflow execution | - | -
+agent-api-corpus:time-travel.ts:1702 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1702 | should timeTravel workflow execution for workflow with parallel steps | - | -
+agent-api-corpus:time-travel.ts:1740 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1740 | should timeTravel a workflow execution and run only one step when perStep is true | - | -
+agent-api-corpus:time-travel.ts:1777 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1777 | should timeTravel a workflow execution that was previously ran | - | -
+agent-api-corpus:time-travel.ts:1816 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1816 | should timeTravel a workflow execution that has nested workflows | - | -
+agent-api-corpus:time-travel.ts:1848 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1848 | should successfully suspend and resume a timeTravelled workflow execution | - | -
+agent-api-corpus:time-travel.ts:1876 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1876 | should timeTravel to step in conditional chains | - | -
+agent-api-corpus:time-travel.ts:1908 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1908 | should timeTravel workflow execution for a do-until workflow | - | -
+agent-api-corpus:time-travel.ts:1938 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1938 | should continue a %s loop (%s) iterationCount when time travelling to a failed iteration | - | -
+agent-api-corpus:time-travel.ts:1962 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1962 | should continue a %s loop (%s) iterationCount when time travelling to a suspended iteration with resumeData | - | -
+agent-api-corpus:time-travel.ts:1986 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:1986 | should continue a %s loop iterationCount when time travelling into a failed nested workflow iteration | - | -
+agent-api-corpus:time-travel.ts:2008 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2008 | should feed a %s loop the caller-supplied previous step output when time travelling to a failed iteration | - | -
+agent-api-corpus:time-travel.ts:2039 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2039 | should replay a whole %s loop when time travelling to the body of a completed loop | - | -
+agent-api-corpus:time-travel.ts:2060 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2060 | should replay a whole %s loop when time travelling to a step before a suspended loop | - | -
+agent-api-corpus:time-travel.ts:2080 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2080 | should reject a caller-supplied loop iterationCount of %s | - | -
+agent-api-corpus:time-travel.ts:2109 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2109 | should timeTravel previously ran workflow with perStep | - | -
+agent-api-corpus:time-travel.ts:2147 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2147 | should timeTravel parallel steps with perStep | - | -
+agent-api-corpus:time-travel.ts:2185 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2185 | should timeTravel conditional chains with perStep | - | -
+agent-api-corpus:time-travel.ts:2219 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2219 | should throw error if trying to timetravel to a non-existent step | - | -
+agent-api-corpus:time-travel.ts:2246 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2246 | should throw error if trying to timetravel a workflow execution that is still running | - | -
+agent-api-corpus:time-travel.ts:2310 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2310 | should throw error if validateInputs is true and trying to timetravel with invalid inputData | - | -
+agent-api-corpus:time-travel.ts:2330 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2330 | should timetravel a suspended workflow execution | - | -
+agent-api-corpus:time-travel.ts:2370 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2370 | replays explicit null input under a nullable inputSchema | - | -
+agent-api-corpus:time-travel.ts:2385 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2385 | replays omitted input under an optional inputSchema | - | -
+agent-api-corpus:time-travel.ts:2399 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2399 | uses new inputData passed to time travel over the stored null input | - | -
+agent-api-corpus:time-travel.ts:2414 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2414 | uses an explicit null inputData passed to time travel over a stored value | - | -
+agent-api-corpus:time-travel.ts:2429 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2429 | keeps the parent input when inputData \$override targets a nested first step | - | -
+agent-api-corpus:time-travel.ts:2451 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2451 | replays a failed step with the state the earlier steps set when the retry \$retry (#30022) | - | -
+agent-api-corpus:time-travel.ts:2476 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2476 | replays a failed step with the state the earlier steps set when the retry \$retry (#30022) | - | -
+agent-api-corpus:time-travel.ts:2519 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2519 | replays a failed step with an explicit initialState when one is passed (#30022) | - | -
+agent-api-corpus:time-travel.ts:2547 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2547 | replays a failed nested step with the state the parent steps set (#30022) | - | -
+agent-api-corpus:time-travel.ts:2600 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2600 | should deliver \${label} to the suspended step when time traveling from \${step} | - | -
+agent-api-corpus:time-travel.ts:2615 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2615 | should leave the step suspended when time travel omits resumeData | - | -
+agent-api-corpus:time-travel.ts:2627 | pending | workflow | docs/workflow-corpus-agent-api.md:time-travel.ts:2627 | should not deliver a falsy value that fails the resumeSchema | - | -
+agent-api-corpus:tracing.ts:132 | pending | workflow | docs/workflow-corpus-agent-api.md:tracing.ts:132 | should provide tracingContext to step execution | - | -
+agent-api-corpus:tracing.ts:145 | pending | workflow | docs/workflow-corpus-agent-api.md:tracing.ts:145 | should provide full TypeScript support for tracingContext | - | -
+agent-api-corpus:tracing.ts:163 | pending | workflow | docs/workflow-corpus-agent-api.md:tracing.ts:163 | should provide tracingContext to all steps in workflow | - | -
+agent-api-corpus:variable-resolution.ts:1149 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1149 | should resolve trigger data | - | -
+agent-api-corpus:variable-resolution.ts:1200 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1200 | should provide access to step results via getStepResult helper | - | -
+agent-api-corpus:variable-resolution.ts:1282 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1282 | resolves to the same values as getStepResult in a step execute | - | -
+agent-api-corpus:variable-resolution.ts:1306 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1306 | is available in branch conditions | - | -
+agent-api-corpus:variable-resolution.ts:1316 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1316 | sees the latest iteration in dowhile and dountil conditions | - | -
+agent-api-corpus:variable-resolution.ts:1326 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1326 | is available in sleep and sleepUntil fns | - | -
+agent-api-corpus:variable-resolution.ts:1336 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1336 | is available in a .map(fn) mapping | - | -
+agent-api-corpus:variable-resolution.ts:1347 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1347 | resolves to the state or only the named keys, with the step's own setState changes | - | -
+agent-api-corpus:variable-resolution.ts:1368 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1368 | is available in loop predicates, sleep fns, .map fns and branch conditions | - | -
+agent-api-corpus:variable-resolution.ts:1387 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1387 | matches the sync state field | - | -
+agent-api-corpus:variable-resolution.ts:1400 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1400 | should resolve trigger data from context | - | -
+agent-api-corpus:variable-resolution.ts:1442 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1442 | should resolve trigger data from getInitData | - | -
+agent-api-corpus:variable-resolution.ts:1505 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1505 | should resolve variables from previous steps via .map() | - | -
+agent-api-corpus:variable-resolution.ts:1568 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1568 | should resolve inputs from previous steps that are not objects | - | -
+agent-api-corpus:variable-resolution.ts:1621 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1621 | should resolve inputs from previous steps that are arrays | - | -
+agent-api-corpus:variable-resolution.ts:1674 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1674 | should resolve constant values via .map() | - | -
+agent-api-corpus:variable-resolution.ts:1739 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1739 | should resolve fully dynamic input via .map() | - | -
+agent-api-corpus:variable-resolution.ts:1800 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1800 | should resolve trigger data and DI requestContext values via .map() | - | -
+agent-api-corpus:variable-resolution.ts:1824 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1824 | should resolve dynamic mappings via .map() | - | -
+agent-api-corpus:variable-resolution.ts:1851 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1851 | should resolve dynamic mappings via .map() with custom step id | - | -
+agent-api-corpus:variable-resolution.ts:1890 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1890 | interpolates \${inputData.<path>} | - | -
+agent-api-corpus:variable-resolution.ts:1902 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1902 | interpolates \${initData.<path>}, \${inputData.<path>}, \${state.<path>}, \${requestContext.<key>} | - | -
+agent-api-corpus:variable-resolution.ts:1915 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1915 | interpolates \${stepResults.<stepId>.<path>} for a non-adjacent step | - | -
+agent-api-corpus:variable-resolution.ts:1927 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1927 | renders null/undefined placeholder values as empty string | - | -
+agent-api-corpus:variable-resolution.ts:1943 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1943 | JSON-stringifies a placeholder value that resolves to an object/array | - | -
+agent-api-corpus:variable-resolution.ts:1955 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1955 | throws when stepResults references a non-existent step | - | -
+agent-api-corpus:variable-resolution.ts:1969 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1969 | resolves an empty template to an empty string | - | -
+agent-api-corpus:variable-resolution.ts:1978 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1978 | passes through templates with no placeholders verbatim | - | -
+agent-api-corpus:variable-resolution.ts:1986 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:1986 | handles adjacent placeholders, placeholder-at-start, and placeholder-at-end | - | -
+agent-api-corpus:variable-resolution.ts:2001 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:2001 | leaves a stray `\$` in the literal portion alone | - | -
+agent-api-corpus:variable-resolution.ts:2009 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:2009 | supports numeric path segments (array indexing via JS coercion) | - | -
+agent-api-corpus:variable-resolution.ts:2017 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:2017 | preserves newlines in multiline templates | - | -
+agent-api-corpus:variable-resolution.ts:2028 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:2028 | resolves templates longer than the 1000-char serialization cap | - | -
+agent-api-corpus:variable-resolution.ts:2043 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:2043 | throws at workflow-definition time when a placeholder has whitespace inside | - | -
+agent-api-corpus:variable-resolution.ts:2061 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:2061 | throws at workflow-definition time when a placeholder is empty | - | -
+agent-api-corpus:variable-resolution.ts:2079 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:2079 | throws at workflow-definition time on an unknown namespace | - | -
+agent-api-corpus:variable-resolution.ts:2097 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:2097 | accepts a bare \${stepResults.<stepId>} placeholder at workflow-definition time (scalar path) | - | -
+agent-api-corpus:variable-resolution.ts:2115 | pending | workflow | docs/workflow-corpus-agent-api.md:variable-resolution.ts:2115 | throws at workflow-definition time when stepResults placeholder has no step id | - | -
+agent-api-corpus:workflow-runs.ts:185 | pending | workflow | docs/workflow-corpus-agent-api.md:workflow-runs.ts:185 | should track workflow run status | - | -
+agent-api-corpus:workflow-runs.ts:194 | pending | workflow | docs/workflow-corpus-agent-api.md:workflow-runs.ts:194 | should track workflow run with multiple steps | - | -
+agent-api-corpus:workflow-runs.ts:209 | pending | workflow | docs/workflow-corpus-agent-api.md:workflow-runs.ts:209 | should execute multiple runs of a workflow | - | -
+agent-api-corpus:workflow-runs.ts:228 | pending | workflow | docs/workflow-corpus-agent-api.md:workflow-runs.ts:228 | should use provided runId | - | -

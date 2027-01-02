@@ -6,7 +6,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
-use crate::units::fabro::fb02;
+use crate::units::run_api::installation;
 
 static INSTALL_ALLOWED: AtomicBool = AtomicBool::new(true);
 static FINISHED: AtomicBool = AtomicBool::new(true);
@@ -46,7 +46,7 @@ pub(crate) enum InstallRuntimeError {
     #[error("install runtime state is invalid")]
     InvalidState,
     #[error("install runtime store failed")]
-    Store(#[from] fb02::store::StoreError),
+    Store(#[from] installation::store::StoreError),
 }
 
 fn apply_mode(decision: ModeDecision) {
@@ -107,7 +107,7 @@ pub(crate) async fn load(
     .fetch_optional(pool)
     .await?;
     let Some((state, finished)) = row else {
-        let existing = fb02::store::existing_deployment(pool).await? || configured_credentials();
+        let existing = installation::store::existing_deployment(pool).await? || configured_credentials();
         apply_mode(mode_decision(None, existing));
         return Ok(HashMap::new());
     };
@@ -118,7 +118,7 @@ pub(crate) async fn load(
     let vault = VaultStore::from_config_key(pool.clone(), raw_key)?;
     let scope = VaultScope::new("local", "local")?;
     let mut values = HashMap::new();
-    for &(name, stored) in fb02::runtime_secret_names() {
+    for &(name, stored) in installation::runtime_secret_names() {
         if let Some(value) = vault.secret_value(&scope, stored).await? {
             values.insert(name.to_owned(), value);
         }
@@ -238,7 +238,7 @@ fn configured_credentials() -> bool {
 }
 
 fn configured_credentials_with(lookup: impl Fn(&str) -> Option<String>) -> bool {
-    fb02::runtime_secret_names().iter().any(|(name, stored)| {
+    installation::runtime_secret_names().iter().any(|(name, stored)| {
         [name, stored]
             .into_iter()
             .filter_map(|key| lookup(key))
@@ -340,7 +340,7 @@ mod tests {
         let state = serde_json::json!({
             "object_store": {
                 "provider": "s3",
-                "bucket": "fabro-artifacts",
+                "bucket": "run-api-artifacts",
                 "region": "us-east-1",
                 "credential_mode": "access_key",
             }
@@ -351,7 +351,7 @@ mod tests {
             values
                 .get("SCARLETT_ARTIFACT_S3_BUCKET")
                 .map(String::as_str),
-            Some("fabro-artifacts")
+            Some("run-api-artifacts")
         );
         assert_eq!(
             values

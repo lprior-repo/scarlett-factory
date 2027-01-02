@@ -1,7 +1,0 @@
-fabro-api:GET /api/v1/attach | pending | system | docs/public/api-reference/fabro-api.yaml:5468 | FB06 attachEvents | - | -
-fabro-api:GET /api/v1/system/df | pending | system | docs/public/api-reference/fabro-api.yaml:5534 | FB16 getSystemDiskUsage | - | -
-fabro-api:GET /api/v1/system/info | pending | system | docs/public/api-reference/fabro-api.yaml:5492 | FB16 getSystemInfo | - | -
-fabro-api:GET /api/v1/system/integrations | pending | system | docs/public/api-reference/fabro-api.yaml:5520 | FB16 getSystemIntegrations | - | -
-fabro-api:GET /api/v1/system/repair/runs | pending | system | docs/public/api-reference/fabro-api.yaml:5556 | FB16 getSystemRepairRuns | - | -
-fabro-api:GET /api/v1/system/resources | pending | system | docs/public/api-reference/fabro-api.yaml:5506 | FB16 getSystemResources | - | -
-fabro-api:POST /api/v1/system/prune/runs | pending | system | docs/public/api-reference/fabro-api.yaml:5570 | FB16 pruneRuns | - | -

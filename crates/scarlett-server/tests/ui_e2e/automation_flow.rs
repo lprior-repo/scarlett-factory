@@ -227,12 +227,14 @@ pub async fn workflow_catalog_and_run_navigation(world: &World) -> anyhow::Resul
     world.wait_text(&run).await?;
     let mark = world.mark().await?;
     world.click(&button("Refresh run")).await?;
+    let run_path = format!("/api/workflows/{workflow}/runs/{run}");
+    let run_path = run_path.as_str();
     until("the run detail refresh", || async move {
         Ok((world
             .sent(
                 mark,
                 "GET",
-                &format!("/api/workflows/{workflow}/runs/{run}"),
+                run_path,
             )
             .await?
             >= 1)

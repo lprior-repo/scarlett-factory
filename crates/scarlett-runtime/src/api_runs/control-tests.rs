@@ -18,6 +18,17 @@ struct FakeStore {
     archive_error: Arc<Mutex<Option<String>>>,
 }
 
+#[tokio::test]
+async fn budget_wait_accepts_cancel_but_rejects_retry() {
+    let store = FakeStore::default();
+    store.seed(&scope(), run(RUN_A, Status::WaitingBudget));
+    let retry = Command::Retry { new_id: id(RUN_B) };
+    let error = apply(&store, &id(RUN_A), retry).await.unwrap_err();
+    assert!(detail(&error).contains("must be terminal"));
+    let cancelled = apply(&store, &id(RUN_A), Command::Cancel).await.unwrap();
+    assert_eq!(cancelled.result, ResultKind::Accepted);
+    assert_eq!(cancelled.run.pending_control, Some(ControlKind::Cancel));
+}
 impl FakeStore {
     fn seed(&self, scope: &Scope, run: Run) {
         let key = (

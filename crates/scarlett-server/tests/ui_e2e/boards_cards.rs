@@ -678,6 +678,7 @@ pub async fn intake_board_order_persists(world: &World) -> anyhow::Result<()> {
     .await?;
     world.reload().await?;
     world.settled().await?;
+    let first = first.as_str();
     until("the first board to change", || async move {
         Ok((world.text_of(&format!("({rows})[1]")).await? != first).then_some(()))
     })

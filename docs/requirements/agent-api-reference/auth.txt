@@ -1,0 +1,11 @@
+agent-api-reference:https://docs.example.com/reference/auth/auth0 | pending | auth | docs/src/content/en/reference/sidebars.js:107 | Auth0 | - | -
+agent-api-reference:https://docs.example.com/reference/auth/better-auth | pending | auth | docs/src/content/en/reference/sidebars.js:108 | Better Auth | - | -
+agent-api-reference:https://docs.example.com/reference/auth/clerk | pending | auth | docs/src/content/en/reference/sidebars.js:109 | Clerk | - | -
+agent-api-reference:https://docs.example.com/reference/auth/fga | pending | auth | docs/src/content/en/reference/sidebars.js:110 | Fine-Grained Authorization | - | -
+agent-api-reference:https://docs.example.com/reference/auth/firebase | pending | auth | docs/src/content/en/reference/sidebars.js:111 | Firebase | - | -
+agent-api-reference:https://docs.example.com/reference/auth/google | pending | auth | docs/src/content/en/reference/sidebars.js:112 | Google | - | -
+agent-api-reference:https://docs.example.com/reference/auth/jwt | pending | auth | docs/src/content/en/reference/sidebars.js:113 | JSON Web Token | - | -
+agent-api-reference:https://docs.example.com/reference/auth/neon | pending | auth | docs/src/content/en/reference/sidebars.js:114 | Neon | - | -
+agent-api-reference:https://docs.example.com/reference/auth/okta | pending | auth | docs/src/content/en/reference/sidebars.js:115 | Okta | - | -
+agent-api-reference:https://docs.example.com/reference/auth/supabase | pending | auth | docs/src/content/en/reference/sidebars.js:116 | Supabase | - | -
+agent-api-reference:https://docs.example.com/reference/auth/workos | pending | auth | docs/src/content/en/reference/sidebars.js:117 | WorkOS | - | -

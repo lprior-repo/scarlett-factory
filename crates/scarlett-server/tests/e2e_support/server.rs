@@ -65,7 +65,9 @@ pub struct Call {
 
 impl Call {
     pub fn confirm(&self) {
-        self.recorder.confirm(&self.method, &self.path);
+        if !matches!(self.status, 401 | 403 | 405) {
+            self.recorder.confirm(&self.method, &self.path);
+        }
     }
 }
 
@@ -267,7 +269,7 @@ impl Stack {
     pub async fn project(&self, name: &str) -> anyhow::Result<Uuid> {
         let id = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+            "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) \
              VALUES ($1, 'local', 'local', $2, now(), now())",
         )
         .bind(id)
@@ -381,6 +383,49 @@ impl Stack {
         Ok((response.status().as_u16(), response.headers().clone()))
     }
 
+    pub async fn stream_response(
+        &self,
+        caller: &Caller,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> anyhow::Result<reqwest::Response> {
+        let bytes = body.map(serde_json::to_vec).transpose()?;
+        let request = self.build_request(caller, method, path, bytes, "application/json", &[])?;
+        Ok(request.send().await?)
+    }
+
+    pub async fn bounded_response(
+        &self,
+        method: &str,
+        path: &str,
+        mut response: reqwest::Response,
+        sse: bool,
+    ) -> anyhow::Result<Call> {
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let mut bytes = Vec::new();
+        for _ in 0..128 {
+            let Some(chunk) = response.chunk().await? else {
+                anyhow::ensure!(!sse, "stream ended without an event");
+                return Ok(self.received(method, path, status, headers, bytes));
+            };
+            anyhow::ensure!(chunk.len() <= 262144 - bytes.len(), "response exceeds 256 KiB");
+            let start = bytes.len().saturating_sub(3);
+            bytes.extend_from_slice(&chunk);
+            if sse {
+                for end in start..bytes.len() {
+                    let prefix = &bytes[..=end];
+                    if prefix.ends_with(b"\n\n") || prefix.ends_with(b"\r\n\r\n") {
+                        bytes.truncate(end + 1);
+                        return Ok(self.received(method, path, status, headers, bytes));
+                    }
+                }
+            }
+        }
+        anyhow::bail!("response exceeded 128 chunks")
+    }
+
     pub async fn send(
         &self,
         caller: &Caller,
@@ -390,25 +435,43 @@ impl Stack {
         content_type: &str,
         extra: &[(&str, &str)],
     ) -> anyhow::Result<Call> {
-        let method_name = method.to_owned();
-        let path_owned = path.to_owned();
         let request = self.build_request(caller, method, path, body, content_type, extra)?;
         let response = request.send().await?;
+        self.complete_response(method, path, response).await
+    }
+
+    pub async fn complete_response(
+        &self,
+        method: &str,
+        path: &str,
+        response: reqwest::Response,
+    ) -> anyhow::Result<Call> {
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         let bytes = response.bytes().await?.to_vec();
+        Ok(self.received(method, path, status, headers, bytes))
+    }
+
+    fn received(
+        &self,
+        method: &str,
+        path: &str,
+        status: u16,
+        headers: reqwest::header::HeaderMap,
+        bytes: Vec<u8>,
+    ) -> Call {
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let json = serde_json::from_str(&text).unwrap_or(Value::Null);
-        Ok(Call {
+        Call {
             status,
             headers,
             bytes,
             text,
             json,
-            method: method_name,
-            path: path_owned,
+            method: method.to_owned(),
+            path: path.to_owned(),
             recorder: self.recorder.clone(),
-        })
+        }
     }
 
     pub async fn get(&self, caller: &Caller, path: &str) -> anyhow::Result<Call> {

@@ -1,3 +1,0 @@
-mastra-routes:GET /processors | pending | processors | packages/server/src/server/handlers/processors.ts:144 | MA16 LIST_PROCESSORS_ROUTE | - | -
-mastra-routes:GET /processors/:processorId | pending | processors | packages/server/src/server/handlers/processors.ts:205 | MA16 GET_PROCESSOR_BY_ID_ROUTE | - | -
-mastra-routes:POST /processors/:processorId/execute | pending | processors | packages/server/src/server/handlers/processors.ts:263 | MA16 EXECUTE_PROCESSOR_ROUTE | - | -

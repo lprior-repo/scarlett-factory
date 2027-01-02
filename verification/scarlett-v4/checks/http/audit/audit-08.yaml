@@ -57,11 +57,11 @@
   - field: idempotency
     claimed: request_id
     actual: "The GitHub delivery ID appears as a dedupe key only in the dispatch draft path, while the ingress record_linked transaction writes evaluations without a delivery-ID check."
-    evidence: "crates/scarlett-runtime/src/github/dispatch.rs:272-275 and crates/scarlett-server/src/api/factory-webhooks.rs:427-449"
+    evidence: "crates/scarlett-runtime/src/github/dispatch.rs:272-275 and crates/scarlett-server/src/api/intake/webhooks.rs:427-449"
   - field: effects
     claimed: "store_create, store_update, enqueue"
     actual: "The Proxy branch forwards the full request to another service, which is not in the listed effects."
-    evidence: "crates/scarlett-server/src/api/factory-webhooks.rs:649-650 (route_to_ingress)"
+    evidence: "crates/scarlett-server/src/api/intake/webhooks.rs:649-650 (route_to_ingress)"
   note: "The 10 MiB body limit and the HMAC-verified path are present, but 'push' events are acknowledged with 202 without recording, which the postconditions do not reflect."
 
 - id: get_api_observability_traces_traceId_spanId_scores
@@ -85,7 +85,7 @@
   - field: mutates
     claimed: false
     actual: "A successful listen consumes a rate-limit token from in-process memory that outlives the request, so it changes in-memory state even though no stored state changes."
-    evidence: "crates/scarlett-server/src/api/factory-web-voice.rs:609-610 (rate_limited with take) and crates/scarlett-server/src/api/factory-web-voice-agent.rs:51-70"
+    evidence: "crates/scarlett-server/src/api/voice/web-voice.rs:609-610 (rate_limited with take) and crates/scarlett-server/src/api/voice/web-voice-agent.rs:51-70"
   note: "Durable state is unchanged, and the model call and transcription effect are present as listed."
 
 - id: post_api_auth_refresh

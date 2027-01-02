@@ -3,9 +3,9 @@ use std::str::FromStr;
 
 use crate::new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
 use crate::pages::*;
-use crate::parity::s14::agents::{CreateAgent, EditAgent};
-use crate::parity::s14::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWithoutProject};
-use crate::parity::{
+use crate::screens::agent_editor::agents::{CreateAgent, EditAgent};
+use crate::screens::agent_editor::prompts::{CreatePrompt, EditPrompt, Prompts, PromptsWithoutProject};
+use crate::screens::{
     ProjectRunSandbox, ProjectRunTerminal, RunSandbox, RunTerminal, RunTerminalFull, RunWorkspace,
     RunWorkspaces,
 };
@@ -18,8 +18,8 @@ impl Route {
     pub(crate) fn project_id(&self) -> Option<&str> {
         match self {
             Self::FactoryWorkflows { project_id, .. }
-            | Self::FactoryFabroWorkflowDefinition { project_id, .. }
-            | Self::FactoryMastraWorkflowDefinition { project_id, .. }
+            | Self::FactoryRunApiWorkflowDefinition { project_id, .. }
+            | Self::FactoryAgentApiWorkflowDefinition { project_id, .. }
             | Self::FactoryObservabilityTraces { project_id, .. }
             | Self::FactoryObservabilityTrace { project_id, .. }
             | Self::FactoryWorkflowDefinition { project_id, .. }
@@ -43,11 +43,11 @@ impl Route {
                 source,
                 workflow_id,
             },
-            Self::FabroWorkflowDefinition { name } => {
-                Self::FactoryFabroWorkflowDefinition { project_id, name }
+            Self::RunApiWorkflowDefinition { name } => {
+                Self::FactoryRunApiWorkflowDefinition { project_id, name }
             }
-            Self::MastraWorkflowDefinition { id, tab, run_id } => {
-                Self::FactoryMastraWorkflowDefinition {
+            Self::AgentApiWorkflowDefinition { id, tab, run_id } => {
+                Self::FactoryAgentApiWorkflowDefinition {
                     project_id,
                     id,
                     tab,
@@ -125,19 +125,19 @@ fn FactoryWorkflowsScreen(
 }
 
 #[component]
-fn FactoryFabroDefinitionScreen(project_id: String, name: WorkflowSegment) -> Element {
+fn FactoryRunApiDefinitionScreen(project_id: String, name: WorkflowSegment) -> Element {
     let workflow_id = name.as_str().to_owned();
     let key = format!("{project_id}/{name}");
     let child = rsx! { ProjectScope { project: project_id.clone(),
         for (key, workflow_id) in [(key, workflow_id)] {
-            crate::parity::s7::FabroWorkflowDetail { key: "{key}", workflow_id }
+            crate::screens::workflows::RunApiWorkflowDetail { key: "{key}", workflow_id }
         }
     } };
     rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
 }
 
 #[component]
-fn FactoryMastraDefinitionScreen(
+fn FactoryAgentApiDefinitionScreen(
     project_id: String,
     id: WorkflowSegment,
     tab: Option<String>,
@@ -148,7 +148,7 @@ fn FactoryMastraDefinitionScreen(
     let run_id = run_id.map(|id| id.as_str().to_owned());
     let child = rsx! { ProjectScope { project: project_id.clone(),
         for (key, workflow_id, run_id, tab) in [(key, workflow_id, run_id, tab)] {
-            crate::parity::s7::MastraWorkflow { key: "{key}", workflow_id, run_id, active_tab: tab }
+            crate::screens::workflows::AgentApiWorkflow { key: "{key}", workflow_id, run_id, active_tab: tab }
         }
     } };
     rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
@@ -157,9 +157,9 @@ fn FactoryMastraDefinitionScreen(
 #[component]
 fn FactoryObservabilityScreen(
     project_id: String,
-    filters: crate::parity::s7::ObservabilityFilters,
+    filters: crate::screens::workflows::ObservabilityFilters,
 ) -> Element {
-    let child = rsx! { ProjectScope { project: project_id.clone(), crate::parity::s7::ObservabilityTraces { filters } } };
+    let child = rsx! { ProjectScope { project: project_id.clone(), crate::screens::workflows::ObservabilityTraces { filters } } };
     rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
 }
 
@@ -167,9 +167,9 @@ fn FactoryObservabilityScreen(
 fn FactoryTraceScreen(
     project_id: String,
     trace_id: WorkflowSegment,
-    filters: crate::parity::s7::ObservabilityFilters,
+    filters: crate::screens::workflows::ObservabilityFilters,
 ) -> Element {
-    let child = rsx! { ProjectScope { project: project_id.clone(), crate::parity::s7::ObservabilityTrace { trace_id: trace_id.as_str().to_owned(), filters } } };
+    let child = rsx! { ProjectScope { project: project_id.clone(), crate::screens::workflows::ObservabilityTrace { trace_id: trace_id.as_str().to_owned(), filters } } };
     rsx! { FactoryShell { project_id, active: "workflows".to_string(), board_context: false, child } }
 }
 
@@ -330,8 +330,8 @@ pub(crate) enum Route {
     ChatsNew { project_id: String },
     #[route("/factories/:project_id/chats/:chat_id")]
     ChatsDetail { project_id: String, chat_id: String },
-    #[route("/factories/:project_id/ask-fabro?:run_id")]
-    AskFabro {
+    #[route("/factories/:project_id/ask-scarlett?:run_id")]
+    AskRunApi {
         project_id: String,
         run_id: Option<String>,
     },
@@ -342,7 +342,7 @@ pub(crate) enum Route {
         query: String,
     },
     #[route("/factories/:project_id/runs/:run_id/ask?:..query")]
-    RunAskFabro {
+    RunAskRunApi {
         project_id: String,
         run_id: String,
         query: String,
@@ -532,56 +532,56 @@ pub(crate) enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
-    #[route("/factories/:project_id/fabro/runs?:..query")]
+    #[route("/factories/:project_id/flow/runs?:..query")]
     ParityRuns { project_id: String, query: String },
-    #[route("/factories/:project_id/fabro/runs/:run_id?:..query")]
+    #[route("/factories/:project_id/flow/runs/:run_id?:..query")]
     ParityRun {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/stages?:..query")]
+    #[route("/factories/:project_id/flow/runs/:run_id/stages?:..query")]
     ParityRunStages {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/stages/:stage_id?:..query")]
+    #[route("/factories/:project_id/flow/runs/:run_id/stages/:stage_id?:..query")]
     ParityRunStage {
         project_id: String,
         run_id: String,
         stage_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/children?:..query")]
+    #[route("/factories/:project_id/flow/runs/:run_id/children?:..query")]
     ParityRunChildren {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/runs/:run_id/usage?:..query")]
+    #[route("/factories/:project_id/flow/runs/:run_id/usage?:..query")]
     ParityRunUsage {
         project_id: String,
         run_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/preview/runs?:..query")]
+    #[route("/factories/:project_id/flow/preview/runs?:..query")]
     ParityPreviewRuns { project_id: String, query: String },
-    #[route("/factories/:project_id/fabro/preview/runs/:run_id/:tab?:..query")]
+    #[route("/factories/:project_id/flow/preview/runs/:run_id/:tab?:..query")]
     ParityPreviewRun {
         project_id: String,
         run_id: String,
         tab: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/preview/runs/:run_id/steps/:step_id?:..query")]
+    #[route("/factories/:project_id/flow/preview/runs/:run_id/steps/:step_id?:..query")]
     ParityPreviewStep {
         project_id: String,
         run_id: String,
         step_id: String,
         query: String,
     },
-    #[route("/factories/:project_id/fabro/preview/runs/:run_id/pair?:..query")]
+    #[route("/factories/:project_id/flow/preview/runs/:run_id/pair?:..query")]
     ParityRunPair {
         project_id: String,
         run_id: String,
@@ -868,27 +868,27 @@ pub(crate) enum Route {
         source: Option<String>,
         workflow_id: Option<WorkflowSegment>,
     },
-    #[route("/workflows/fabro/:name")]
-    FabroWorkflowDefinition { name: WorkflowSegment },
+    #[route("/workflows/flow/:name")]
+    RunApiWorkflowDefinition { name: WorkflowSegment },
     #[route(
-        "/factories/:project_id/workflows/fabro/:name",
-        FactoryFabroDefinitionScreen
+        "/factories/:project_id/workflows/flow/:name",
+        FactoryRunApiDefinitionScreen
     )]
-    FactoryFabroWorkflowDefinition {
+    FactoryRunApiWorkflowDefinition {
         project_id: String,
         name: WorkflowSegment,
     },
-    #[route("/workflows/mastra/:id?:tab&:run_id")]
-    MastraWorkflowDefinition {
+    #[route("/workflows/agent/:id?:tab&:run_id")]
+    AgentApiWorkflowDefinition {
         id: WorkflowSegment,
         tab: Option<String>,
         run_id: Option<WorkflowSegment>,
     },
     #[route(
-        "/factories/:project_id/workflows/mastra/:id?:tab&:run_id",
-        FactoryMastraDefinitionScreen
+        "/factories/:project_id/workflows/agent/:id?:tab&:run_id",
+        FactoryAgentApiDefinitionScreen
     )]
-    FactoryMastraWorkflowDefinition {
+    FactoryAgentApiWorkflowDefinition {
         project_id: String,
         id: WorkflowSegment,
         tab: Option<String>,
@@ -896,7 +896,7 @@ pub(crate) enum Route {
     },
     #[route("/observability/traces?:..filters")]
     ObservabilityTraces {
-        filters: crate::parity::s7::ObservabilityFilters,
+        filters: crate::screens::workflows::ObservabilityFilters,
     },
     #[route(
         "/factories/:project_id/observability/traces?:..filters",
@@ -904,12 +904,12 @@ pub(crate) enum Route {
     )]
     FactoryObservabilityTraces {
         project_id: String,
-        filters: crate::parity::s7::ObservabilityFilters,
+        filters: crate::screens::workflows::ObservabilityFilters,
     },
     #[route("/observability/traces/:trace_id?:..filters")]
     ObservabilityTrace {
         trace_id: WorkflowSegment,
-        filters: crate::parity::s7::ObservabilityFilters,
+        filters: crate::screens::workflows::ObservabilityFilters,
     },
     #[route(
         "/factories/:project_id/observability/traces/:trace_id?:..filters",
@@ -918,7 +918,7 @@ pub(crate) enum Route {
     FactoryObservabilityTrace {
         project_id: String,
         trace_id: WorkflowSegment,
-        filters: crate::parity::s7::ObservabilityFilters,
+        filters: crate::screens::workflows::ObservabilityFilters,
     },
     #[route("/workflows/:workflow_id", crate::pages::WorkflowDefinition)]
     WorkflowDefinition { workflow_id: WorkflowSegment },
@@ -1147,11 +1147,11 @@ mod tests {
     use std::str::FromStr;
 
     use super::{Route, config_route, raw_query, return_to_route, switch_path, with_project};
-    use crate::parity;
+    use crate::screens;
 
     #[test]
     fn review_trace_links_reach_the_project_observability_page() {
-        let href = crate::parity::s16::views_review::trace_href("project one", "trace/a&b");
+        let href = crate::screens::evaluations::views_review::trace_href("project one", "trace/a&b");
         assert!(matches!(
             Route::from_str(&href),
             Ok(Route::FactoryObservabilityTrace { project_id, trace_id, .. })
@@ -1261,14 +1261,14 @@ mod tests {
             Route::SettingsBoard { board: Some(board), .. } if board == "ops"
         ));
         for (section, kind) in [
-            ("server", parity::s9::ScreenKind::Server),
-            ("models", parity::s9::ScreenKind::Models),
-            ("integrations", parity::s9::ScreenKind::Integrations),
-            ("sandboxes", parity::s9::ScreenKind::Sandboxes),
-            ("security", parity::s9::ScreenKind::Security),
-            ("storage", parity::s9::ScreenKind::Storage),
-            ("monitoring", parity::s9::ScreenKind::Monitoring),
-            ("live-events", parity::s9::ScreenKind::LiveEvents),
+            ("server", screens::administration::ScreenKind::Server),
+            ("models", screens::administration::ScreenKind::Models),
+            ("integrations", screens::administration::ScreenKind::Integrations),
+            ("sandboxes", screens::administration::ScreenKind::Sandboxes),
+            ("security", screens::administration::ScreenKind::Security),
+            ("storage", screens::administration::ScreenKind::Storage),
+            ("monitoring", screens::administration::ScreenKind::Monitoring),
+            ("live-events", screens::administration::ScreenKind::LiveEvents),
         ] {
             let path = format!("/factories/f1/settings/platform/{section}");
             assert_eq!(
@@ -1282,7 +1282,7 @@ mod tests {
         }
         for section in ["environments", "mcps", "variables", "secrets"] {
             assert!(crate::pages::platform_screen(section).is_none());
-            assert!(crate::parity::s9::platform::is_project_settings(section));
+            assert!(crate::screens::administration::platform::is_project_settings(section));
             assert_eq!(
                 route(&format!("/factories/f1/settings/{section}")),
                 Route::Settings {
@@ -1476,37 +1476,37 @@ mod tests {
     #[test]
     fn s4_routes_are_registered_before_not_found() {
         for path in [
-            "/factories/f1/fabro/runs",
-            "/factories/f1/fabro/runs/run1",
-            "/factories/f1/fabro/runs/run1/stages",
-            "/factories/f1/fabro/runs/run1/stages/build%401",
-            "/factories/f1/fabro/runs/run1/children",
-            "/factories/f1/fabro/runs/run1/usage",
-            "/factories/f1/fabro/preview/runs",
-            "/factories/f1/fabro/preview/runs/run1/graph",
-            "/factories/f1/fabro/preview/runs/run1/steps/build%401",
-            "/factories/f1/fabro/preview/runs/run1/pair",
+            "/factories/f1/flow/runs",
+            "/factories/f1/flow/runs/run1",
+            "/factories/f1/flow/runs/run1/stages",
+            "/factories/f1/flow/runs/run1/stages/build%401",
+            "/factories/f1/flow/runs/run1/children",
+            "/factories/f1/flow/runs/run1/usage",
+            "/factories/f1/flow/preview/runs",
+            "/factories/f1/flow/preview/runs/run1/graph",
+            "/factories/f1/flow/preview/runs/run1/steps/build%401",
+            "/factories/f1/flow/preview/runs/run1/pair",
         ] {
             assert!(!matches!(route(path), Route::NotFound { .. }), "{path}");
         }
     }
 
     #[test]
-    fn fabro_and_existing_run_pages_round_trip_to_different_urls() {
+    fn run_api_and_existing_run_pages_round_trip_to_different_urls() {
         let existing = Route::RunDetail {
             project_id: "f1".to_owned(),
             run_id: "run1".to_owned(),
             query: String::new(),
         };
-        let fabro = Route::ParityRun {
+        let run_api = Route::ParityRun {
             project_id: "f1".to_owned(),
             run_id: "run1".to_owned(),
             query: String::new(),
         };
         assert_eq!(existing.to_string(), "/factories/f1/runs/run1?");
-        assert_eq!(fabro.to_string(), "/factories/f1/fabro/runs/run1?");
+        assert_eq!(run_api.to_string(), "/factories/f1/flow/runs/run1?");
         assert_eq!(route(&existing.to_string()), existing);
-        assert_eq!(route(&fabro.to_string()), fabro);
+        assert_eq!(route(&run_api.to_string()), run_api);
     }
 
     #[test]
@@ -1587,9 +1587,9 @@ mod tests {
         let raw = "search=a%2Fb+c&contender=one&contender=two%26three";
         let path = format!("/factories/f1/experiments/compare?{raw}");
         let query = raw_query(&path);
-        let pairs = crate::parity::s16::query_pairs(query);
-        assert_eq!(crate::parity::s16::first(&pairs, "search"), Some("a/b c"));
-        assert_eq!(crate::parity::s16::first(&pairs, "contender"), Some("one"));
+        let pairs = crate::screens::evaluations::query_pairs(query);
+        assert_eq!(crate::screens::evaluations::first(&pairs, "search"), Some("a/b c"));
+        assert_eq!(crate::screens::evaluations::first(&pairs, "contender"), Some("one"));
         assert_eq!(pairs["contender"][1], "two&three");
     }
 
@@ -1642,8 +1642,8 @@ mod tests {
             }
         );
         assert_eq!(
-            route("/factories/f1/ask-fabro?run_id=run1"),
-            Route::AskFabro {
+            route("/factories/f1/ask-scarlett?run_id=run1"),
+            Route::AskRunApi {
                 project_id: "f1".into(),
                 run_id: Some("run1".into())
             }
@@ -1658,7 +1658,7 @@ mod tests {
         );
         assert_eq!(
             route("/factories/f1/runs/run1/ask"),
-            Route::RunAskFabro {
+            Route::RunAskRunApi {
                 project_id: "f1".into(),
                 run_id: "run1".into(),
                 query: String::new(),
@@ -1674,13 +1674,13 @@ mod tests {
         );
         assert_eq!(
             route("/factories/f1/runs/run1/ask?name=a%2541b"),
-            Route::RunAskFabro {
+            Route::RunAskRunApi {
                 project_id: "f1".into(),
                 run_id: "run1".into(),
                 query: "name=a%41b".into(),
             }
         );
-        let spaced = Route::RunAskFabro {
+        let spaced = Route::RunAskRunApi {
             project_id: "project one".into(),
             run_id: "run 2".into(),
             query: "view=events&tag=a b".into(),
@@ -1714,12 +1714,12 @@ mod tests {
 
     #[test]
     fn workflow_source_routes_preserve_native_ids() {
-        for path in ["/workflows/fabro", "/workflows/mastra"] {
+        for path in ["/workflows/flow", "/workflows/agent"] {
             let parsed = route(path);
             assert!(matches!(parsed, Route::WorkflowDefinition { .. }));
             assert_eq!(parsed.to_string(), path);
         }
-        for path in ["/workflows/fabro/build", "/workflows/mastra/build"] {
+        for path in ["/workflows/flow/build", "/workflows/agent/build"] {
             let parsed = route(path);
             assert_eq!(parsed.to_string(), path);
             assert!(!matches!(
@@ -1728,34 +1728,34 @@ mod tests {
             ));
         }
         let native = Route::WorkflowDefinition {
-            workflow_id: "fabro".parse().unwrap(),
+            workflow_id: "run_api".parse().unwrap(),
         };
-        assert_eq!(native.to_string(), "/workflows/fabro");
-        assert_eq!(route("/workflows/fabro"), native);
+        assert_eq!(native.to_string(), "/workflows/flow");
+        assert_eq!(route("/workflows/flow"), native);
         for path in [
             "/workflows",
             "/workflows?source=scarlett",
-            "/workflows?source=fabro",
-            "/workflows?source=fabro&workflow_id=build%252Frelease",
-            "/workflows?source=mastra",
+            "/workflows?source=flow",
+            "/workflows?source=flow&workflow_id=build%252Frelease",
+            "/workflows?source=agent",
         ] {
             let parsed = route(path);
             assert_eq!(route(&parsed.to_string()), parsed);
         }
         assert!(matches!(
-            route("/workflows?source=fabro&workflow_id=build%252Frelease"),
+            route("/workflows?source=flow&workflow_id=build%252Frelease"),
             Route::Workflows {
                 source: Some(source),
                 workflow_id: Some(workflow_id),
-            } if source == "fabro" && workflow_id.as_str() == "build/release"
+            } if source == "run_api" && workflow_id.as_str() == "build/release"
         ));
         assert!(matches!(
-            route("/workflows/fabro/build"),
-            Route::FabroWorkflowDefinition { name } if name.as_str() == "build"
+            route("/workflows/flow/build"),
+            Route::RunApiWorkflowDefinition { name } if name.as_str() == "build"
         ));
         assert!(matches!(
-            route("/workflows/mastra/build"),
-            Route::MastraWorkflowDefinition { id, .. } if id.as_str() == "build"
+            route("/workflows/agent/build"),
+            Route::AgentApiWorkflowDefinition { id, .. } if id.as_str() == "build"
         ));
     }
 
@@ -1769,12 +1769,12 @@ mod tests {
         assert_eq!(definition.to_string(), format!("/workflows/{encoded}"));
         assert_eq!(route(&definition.to_string()), definition);
         let workflows = Route::Workflows {
-            source: Some("fabro".into()),
+            source: Some("run_api".into()),
             workflow_id: Some(id.clone()),
         };
         assert!(workflows.to_string().contains("workflow_id="));
         assert_eq!(route(&workflows.to_string()), workflows);
-        let run = Route::MastraWorkflowDefinition {
+        let run = Route::AgentApiWorkflowDefinition {
             id: id.clone(),
             tab: Some("graph".into()),
             run_id: Some(id),
@@ -1826,7 +1826,7 @@ mod tests {
 
     #[test]
     fn observability_routes_round_trip_filters_and_project() {
-        let filters = crate::parity::s7::ObservabilityFilters {
+        let filters = crate::screens::workflows::ObservabilityFilters {
             entity_id: Some("a/b&c=d%e f".into()),
             span_name: Some("step/one".into()),
             page: 2,
@@ -1878,7 +1878,7 @@ mod tests {
         assert_eq!(return_to_route(Some("/\\evil.example")), None);
         assert_eq!(return_to_route(Some("/nowhere/at/all")), None);
         assert!(matches!(
-            return_to_route(Some("/dioxus/factories/f1/fabro/runs/r1")),
+            return_to_route(Some("/dioxus/factories/f1/flow/runs/r1")),
             Some(Route::ParityRun { project_id, run_id, .. })
                 if project_id == "f1" && run_id == "r1"
         ));

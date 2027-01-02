@@ -1,5 +1,0 @@
-mastra-routes:DELETE /stored/scorers/:storedScorerId | pending | stored-scorers | packages/server/src/server/handlers/stored-scorers.ts:326 | MA15 DELETE_STORED_SCORER_ROUTE | - | -
-mastra-routes:GET /stored/scorers | pending | stored-scorers | packages/server/src/server/handlers/stored-scorers.ts:39 | MA15 LIST_STORED_SCORERS_ROUTE | - | -
-mastra-routes:GET /stored/scorers/:storedScorerId | pending | stored-scorers | packages/server/src/server/handlers/stored-scorers.ts:82 | MA15 GET_STORED_SCORER_ROUTE | - | -
-mastra-routes:PATCH /stored/scorers/:storedScorerId | pending | stored-scorers | packages/server/src/server/handlers/stored-scorers.ts:209 | MA15 UPDATE_STORED_SCORER_ROUTE | - | -
-mastra-routes:POST /stored/scorers | pending | stored-scorers | packages/server/src/server/handlers/stored-scorers.ts:124 | MA15 CREATE_STORED_SCORER_ROUTE | - | -

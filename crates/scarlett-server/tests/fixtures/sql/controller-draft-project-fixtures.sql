@@ -1,4 +1,4 @@
-INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at)
 VALUES
     ('5c000000-0000-4000-8000-0000000000c1', 'local', 'local', 'First project', now(), now()),
     ('5c000000-0000-4000-8000-0000000000c2', 'local', 'local', 'Bare project', now(), now()),

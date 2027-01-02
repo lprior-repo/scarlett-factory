@@ -1,0 +1,6 @@
+agent-api-routes:DELETE /stored/skills/:storedSkillId | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:496 | MA14 DELETE_STORED_SKILL_ROUTE | - | -
+agent-api-routes:GET /stored/skills | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:111 | MA14 LIST_STORED_SKILLS_ROUTE | - | -
+agent-api-routes:GET /stored/skills/:storedSkillId | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:244 | MA14 GET_STORED_SKILL_ROUTE | - | -
+agent-api-routes:PATCH /stored/skills/:storedSkillId | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:385 | MA14 UPDATE_STORED_SKILL_ROUTE | - | -
+agent-api-routes:POST /stored/skills | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:286 | MA14 CREATE_STORED_SKILL_ROUTE | - | -
+agent-api-routes:POST /stored/skills/:storedSkillId/publish | pending | stored-skills | packages/server/src/server/handlers/stored-skills.ts:563 | MA14 PUBLISH_STORED_SKILL_ROUTE | - | -

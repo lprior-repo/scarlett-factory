@@ -1,0 +1,2 @@
+run-api-web:install#index | covered | install | apps/run-api-web/app/install-router.tsx:13 | InstallApp | scarlett-web::scarlett-web$parity::s2::screens::tests::welcome_screen_renders_all_six_steps_and_start_link | Welcome renders all six setup steps and links to server setup.
+run-api-web:install:* | covered | install | apps/run-api-web/app/install-router.tsx:17 | InstallApp | scarlett-server::ui_e2e$install_wizard_runs_to_completion | Saves server settings once, reloads review and finishes installation.

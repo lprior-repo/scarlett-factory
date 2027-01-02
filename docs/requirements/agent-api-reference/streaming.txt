@@ -1,0 +1,10 @@
+agent-api-reference:https://docs.example.com/reference/streaming/ChunkType | pending | streaming | docs/src/content/en/reference/sidebars.js:778 | ChunkType | - | -
+agent-api-reference:https://docs.example.com/reference/streaming/agents/AgentApiModelOutput | pending | streaming | docs/src/content/en/reference/sidebars.js:784 | AgentApiModelOutput | - | -
+agent-api-reference:https://docs.example.com/reference/streaming/agents/stream | covered | streaming | docs/src/content/en/reference/sidebars.js:785 | .stream() | scarlett-server::e2e_api$agent_streams::a_stream_delivers_the_scripted_words_in_order_with_usage_and_one_final_event | Checks ordered streamed text, final usage, and the completion marker.
+agent-api-reference:https://docs.example.com/reference/streaming/agents/streamLegacy | pending | streaming | docs/src/content/en/reference/sidebars.js:786 | .streamLegacy() | - | -
+agent-api-reference:https://docs.example.com/reference/streaming/agents/streamUntilIdle | pending | streaming | docs/src/content/en/reference/sidebars.js:787 | .streamUntilIdle() | - | -
+agent-api-reference:https://docs.example.com/reference/streaming/smoothStream | pending | streaming | docs/src/content/en/reference/sidebars.js:779 | smoothStream() | - | -
+agent-api-reference:https://docs.example.com/reference/streaming/workflows/observeStream | pending | streaming | docs/src/content/en/reference/sidebars.js:794 | .observeStream() | - | -
+agent-api-reference:https://docs.example.com/reference/streaming/workflows/resumeStream | pending | streaming | docs/src/content/en/reference/sidebars.js:795 | .resumeStream() | - | -
+agent-api-reference:https://docs.example.com/reference/streaming/workflows/stream | pending | streaming | docs/src/content/en/reference/sidebars.js:796 | .stream() | - | -
+agent-api-reference:https://docs.example.com/reference/streaming/workflows/timeTravelStream | pending | streaming | docs/src/content/en/reference/sidebars.js:798 | .timeTravelStream() | - | -

@@ -1,3 +1,0 @@
-mastra-routes:ALL /mcp | pending | mcp-builtin | packages/server/src/server/mcp/route.ts:98 | MA13 BUILTIN_MCP_HTTP_ROUTE | - | -
-mastra-routes:ALL /mcp/server-card | pending | mcp-builtin | packages/server/src/server/mcp/route.ts:164 | MA13 BUILTIN_MCP_SERVER_CARD_ROUTE | - | -
-mastra-routes:GET /mcp/builtin | pending | mcp-builtin | packages/server/src/server/mcp/descriptor.ts:108 | MA13 BUILTIN_MCP_DESCRIPTOR_ROUTE | - | -

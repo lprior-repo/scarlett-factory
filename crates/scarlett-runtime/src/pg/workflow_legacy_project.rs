@@ -1,4 +1,4 @@
-use sqlx::PgConnection;
+use sqlx::{Executor, PgConnection};
 
 const INSTALL: &str = r#"
 DROP FUNCTION IF EXISTS public.scarlett_legacy_project_id(text, text);
@@ -22,7 +22,7 @@ DECLARE
     wanted text := NULLIF(stored_project, '');
 BEGIN
     IF to_regclass('public.factory_run_bindings') IS NOT NULL
-       AND to_regclass('public.factory_projects') IS NOT NULL
+       AND to_regclass('public.projects') IS NOT NULL
        AND (NULLIF(legacy_thread, '') IS NOT NULL OR NULLIF(legacy_resource, '') IS NOT NULL) THEN
         EXECUTE $query$
             WITH matching AS (
@@ -45,7 +45,7 @@ BEGIN
         IF matched_count > 0 THEN
             IF full_count > 0 AND project_count = 1 THEN
                 EXECUTE $query$
-                    SELECT p.id::text FROM public.factory_projects p
+                    SELECT p.id::text FROM public.projects p
                     WHERE p.org_id = $1 AND p.id::text = $2
                 $query$
                 INTO resolved_project
@@ -57,9 +57,9 @@ BEGIN
             RETURN resolved_project;
         END IF;
     END IF;
-    IF to_regclass('public.factory_projects') IS NOT NULL THEN
+    IF to_regclass('public.projects') IS NOT NULL THEN
         EXECUTE $query$
-            SELECT min(id::text) FROM public.factory_projects HAVING count(*) = 1
+            SELECT min(id::text) FROM public.projects HAVING count(*) = 1
         $query$
         INTO resolved_project;
         IF wanted IS NOT NULL THEN
@@ -80,7 +80,7 @@ AS $function$
     WITH stream AS (
         SELECT payload.stream_state -> 'messageList' -> 'memoryInfo' AS memory_info
         FROM jsonb_each(COALESCE(snapshot -> 'context', '{}'::jsonb)) AS step
-        CROSS LATERAL (
+        CROSS JOIN LATERAL (
             SELECT step.value -> 'suspendPayload' -> '__streamState' AS stream_state
         ) AS payload
         WHERE step.value ->> 'status' = 'suspended'
@@ -99,7 +99,7 @@ $function$;
 "#;
 
 pub async fn install_in(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(INSTALL).execute(connection).await?;
+    connection.execute(sqlx::raw_sql(INSTALL)).await?;
     Ok(())
 }
 

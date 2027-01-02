@@ -1,1 +1,0 @@
-fabro-web:automation/:id | pending | automation | apps/fabro-web/app/router.tsx:124 | AutomationDetail | - | -

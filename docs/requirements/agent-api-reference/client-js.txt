@@ -1,0 +1,13 @@
+agent-api-reference:https://docs.example.com/reference/client-js/agent-controller | pending | client-js | docs/src/content/en/reference/sidebars.js:164 | Agent Controller API | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/agents | pending | client-js | docs/src/content/en/reference/sidebars.js:165 | Agents API | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/conversations | pending | client-js | docs/src/content/en/reference/sidebars.js:166 | Conversations API | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/datasets | pending | client-js | docs/src/content/en/reference/sidebars.js:167 | Datasets API | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/error-handling | pending | client-js | docs/src/content/en/reference/sidebars.js:168 | Error Handling | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/logs | pending | client-js | docs/src/content/en/reference/sidebars.js:169 | Logs API | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/agent-api-client | pending | client-js | docs/src/content/en/reference/sidebars.js:170 | AgentApi Client SDK | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/memory | pending | client-js | docs/src/content/en/reference/sidebars.js:171 | Memory API | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/observability | pending | client-js | docs/src/content/en/reference/sidebars.js:172 | Observability API | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/responses | pending | client-js | docs/src/content/en/reference/sidebars.js:173 | Responses API | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/tools | pending | client-js | docs/src/content/en/reference/sidebars.js:174 | Tools API | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/vectors | pending | client-js | docs/src/content/en/reference/sidebars.js:175 | Vectors API | - | -
+agent-api-reference:https://docs.example.com/reference/client-js/workflows | pending | client-js | docs/src/content/en/reference/sidebars.js:176 | Workflows API | - | -

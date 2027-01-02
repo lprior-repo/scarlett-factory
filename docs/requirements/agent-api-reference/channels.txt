@@ -1,0 +1,5 @@
+agent-api-reference:https://docs.example.com/reference/channels/channel-provider | pending | channels | docs/src/content/en/reference/sidebars.js:137 | ChannelProvider | - | -
+agent-api-reference:https://docs.example.com/reference/channels/slack-provider | pending | channels | docs/src/content/en/reference/sidebars.js:138 | SlackProvider | - | -
+agent-api-reference:https://docs.example.com/reference/channels/teams-provider | pending | channels | docs/src/content/en/reference/sidebars.js:139 | TeamsProvider | - | -
+agent-api-reference:https://docs.example.com/reference/channels/telegram-provider | pending | channels | docs/src/content/en/reference/sidebars.js:140 | TelegramProvider | - | -
+agent-api-reference:https://docs.example.com/reference/channels/thread-link | pending | channels | docs/src/content/en/reference/sidebars.js:141 | threadLink | - | -

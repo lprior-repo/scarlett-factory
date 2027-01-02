@@ -100,7 +100,7 @@ async fn global_tools_list_detail_execute_and_reject_malformed_input() -> anyhow
     anyhow::ensure!(detail.status == 200, "{}", detail.text);
     anyhow::ensure!(detail.json["id"] == "view", "{}", detail.text);
     let schema: Value = serde_json::from_str(
-        detail.json["inputSchema"].as_str().ok_or("missing inputSchema")?,
+        detail.json["inputSchema"].as_str().ok_or_else(|| anyhow::anyhow!("missing inputSchema"))?,
     )?;
     anyhow::ensure!(schema["json"]["properties"]["path"]["type"] == "string", "{schema}");
 

@@ -33,7 +33,7 @@ async fn insert_legacy_task(
 
 fn scoped_id(project: Uuid, id: &str) -> String {
     format!(
-        "ma18:{}:{}:{id}",
+        "schedules:{}:{}:{id}",
         "local"
             .as_bytes()
             .iter()
@@ -244,7 +244,7 @@ async fn background_task_legacy_list_get_filters_and_stream() -> anyhow::Result<
     );
     let stalled = response.bytes().await;
     anyhow::ensure!(
-        stalled.is_err_and(|error| error.is_timeout()),
+        stalled.as_ref().is_err_and(|error| error.is_timeout()),
         "legacy stream must stay open: {stalled:?}"
     );
     Ok(())

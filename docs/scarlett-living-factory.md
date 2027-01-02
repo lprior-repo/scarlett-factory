@@ -320,8 +320,8 @@ Start by checking the actual revision under development. These are existing plac
 |---|---|
 | [Work board](../crates/scarlett-runtime/src/boards/work_seed.rs) | Planning gates, bounded build goals, review and replan outcomes |
 | [Durable workflow owner](../crates/scarlett-runtime/src/flow/owner/api.rs) | Existing execution controls, answers, rechecks and cancellation |
-| [Attention list](../crates/scarlett-server/src/api/factory-attention-list.rs) | Pending questions, proposed decisions and failed automation |
-| [Controller notifications](../crates/scarlett-server/src/api/factory-controller-notifications.rs) | Priorities, deduplication and coalescing |
+| [Attention list](../crates/scarlett-server/src/api/attention/attention-list.rs) | Pending questions, proposed decisions and failed automation |
+| [Controller notifications](../crates/scarlett-server/src/api/agents/controller-notifications.rs) | Priorities, deduplication and coalescing |
 | [Goal reporting](../crates/scarlett-runtime/src/goals.rs) | Unaided publication measurement and human audit events |
 | [Daily reporting](../crates/scarlett-runtime/src/daily.rs) | Consolidated progress, cost and failure reporting |
 | [Durable acceptance tests at `18a661ec5`](https://github.com/lprior-repo/scarlett-factory/blob/18a661ec5a2cb32a86aa0ddd25288526e4fce5c3/crates/scarlett-runtime/tests/durable_flow/native_acceptance.rs) | Lost acknowledgements, receipts, takeover and settlement |

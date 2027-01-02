@@ -14,7 +14,7 @@ pub async fn install_wizard_runs_to_completion(world: &World) -> anyhow::Result<
 }
 
 pub async fn install_on_an_empty_database_creates_default(world: &World) -> anyhow::Result<()> {
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_projects")
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM projects")
         .fetch_one(&world.pool)
         .await?;
     anyhow::ensure!(

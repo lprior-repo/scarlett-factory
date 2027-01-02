@@ -1,6 +1,0 @@
-mastra-reference:https://mastra.ai/reference/connect/channels | pending | connect | docs/src/content/en/reference/sidebars.js:211 | channels() | - | -
-mastra-reference:https://mastra.ai/reference/connect/credential | pending | connect | docs/src/content/en/reference/sidebars.js:212 | credential() | - | -
-mastra-reference:https://mastra.ai/reference/connect/event-fields | pending | connect | docs/src/content/en/reference/sidebars.js:213 | Event fields | - | -
-mastra-reference:https://mastra.ai/reference/connect/providers | pending | connect | docs/src/content/en/reference/sidebars.js:214 | Provider toolsets | - | -
-mastra-reference:https://mastra.ai/reference/connect/slack-channel-tools | pending | connect | docs/src/content/en/reference/sidebars.js:215 | slackChannelTools() | - | -
-mastra-reference:https://mastra.ai/reference/connect/tools | pending | connect | docs/src/content/en/reference/sidebars.js:216 | tools() | - | -

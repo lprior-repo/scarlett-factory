@@ -246,21 +246,21 @@ pub fn steps() -> Vec<Step> {
             json!({"decision":"approve","toolCallId":"ctl-flow-call"}),
         )
         .local()
-        .status(&[409]),
+        .status(&[409]).has("/error", json!("Nothing is waiting on that tool call any more: the run that asked has ended or it was already answered. Message the session with factory_signal_session if it should try again.")),
         post(
             "POST /web/user-sessions/:sessionId/sandbox/recreate",
             "/web/user-sessions/ctl-s1/sandbox/recreate",
             json!({"reason":"flow"}),
         )
         .local()
-        .status(&[409]),
+        .status(&[409]).has("/error", json!("Recreating sandboxes is not available on this server.")),
         post(
             "POST /web/user-sessions/:sessionId/sandbox/start",
             "/web/user-sessions/ctl-s1/sandbox/start",
             json!({"reason":"flow"}),
         )
         .local()
-        .status(&[409]),
+        .status(&[409]).has("/error", json!("This session has no sandbox to start.")),
         post(
             "PUT /web/user-sessions/:sessionId/title",
             "/web/user-sessions/ctl-s1/title",

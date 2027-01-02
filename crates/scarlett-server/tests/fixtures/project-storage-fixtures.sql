@@ -2,7 +2,7 @@ BEGIN;
 
 DO $$
 BEGIN
-  IF to_regclass('factory_projects') IS NULL
+  IF to_regclass('projects') IS NULL
      OR to_regclass('source_control_installations') IS NULL
      OR to_regclass('source_control_repositories') IS NULL
      OR to_regclass('factory_project_source_control_connections') IS NULL
@@ -51,13 +51,13 @@ DELETE FROM source_control_installations WHERE id IN (
   'b1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000002',
   'b1000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000004',
   'b1000000-0000-4000-8000-000000000005');
-DELETE FROM factory_projects WHERE id IN (
+DELETE FROM projects WHERE id IN (
   'a1000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000002',
   'a1000000-0000-4000-8000-000000000003', 'a1000000-0000-4000-8000-000000000004',
   'a1000000-0000-4000-8000-000000000005', 'a1000000-0000-4000-8000-000000000006',
   'a1000000-0000-4000-8000-000000000007');
 
-INSERT INTO factory_projects (
+INSERT INTO projects (
   id, org_id, created_by, name, description, default_model_id, model_scope, default_thinking_level,
   model_packs, default_model_pack_id, sandbox_working_directory, sandbox_settings,
   workspace_setup_command, active_template_id, active_template_heads, last_build_id,

@@ -1,0 +1,29 @@
+agent-api-reference:https://docs.example.com/reference/evals/answer-relevancy | pending | evals | docs/src/content/en/reference/sidebars.js:327 | Answer Relevancy Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/answer-similarity | pending | evals | docs/src/content/en/reference/sidebars.js:328 | Answer Similarity Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/bias | pending | evals | docs/src/content/en/reference/sidebars.js:329 | Bias | - | -
+agent-api-reference:https://docs.example.com/reference/evals/checks | pending | evals | docs/src/content/en/reference/sidebars.js:320 | Quick Checks | - | -
+agent-api-reference:https://docs.example.com/reference/evals/completeness | pending | evals | docs/src/content/en/reference/sidebars.js:330 | Completeness | - | -
+agent-api-reference:https://docs.example.com/reference/evals/content-similarity | pending | evals | docs/src/content/en/reference/sidebars.js:331 | Content Similarity Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/context-precision | pending | evals | docs/src/content/en/reference/sidebars.js:332 | Context Precision Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/context-recall | pending | evals | docs/src/content/en/reference/sidebars.js:333 | Context Recall Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/context-relevance | pending | evals | docs/src/content/en/reference/sidebars.js:334 | Context Relevance Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/create-classifier-scorer | pending | evals | docs/src/content/en/reference/sidebars.js:315 | createClassifierScorer() | - | -
+agent-api-reference:https://docs.example.com/reference/evals/create-scorer | pending | evals | docs/src/content/en/reference/sidebars.js:316 | createScorer() | - | -
+agent-api-reference:https://docs.example.com/reference/evals/faithfulness | pending | evals | docs/src/content/en/reference/sidebars.js:335 | Faithfulness | - | -
+agent-api-reference:https://docs.example.com/reference/evals/filter-run | pending | evals | docs/src/content/en/reference/sidebars.js:317 | filterRun() | - | -
+agent-api-reference:https://docs.example.com/reference/evals/hallucination | pending | evals | docs/src/content/en/reference/sidebars.js:336 | Hallucination | - | -
+agent-api-reference:https://docs.example.com/reference/evals/keyword-coverage | pending | evals | docs/src/content/en/reference/sidebars.js:337 | Keyword Coverage Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/agent-api-scorer | pending | evals | docs/src/content/en/reference/sidebars.js:318 | AgentApiScorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/multi-turn-judge | pending | evals | docs/src/content/en/reference/sidebars.js:338 | Multi-turn Judge Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/noise-sensitivity | pending | evals | docs/src/content/en/reference/sidebars.js:339 | Noise Sensitivity Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/not-scorable | pending | evals | docs/src/content/en/reference/sidebars.js:319 | notScorable() | - | -
+agent-api-reference:https://docs.example.com/reference/evals/prompt-alignment | pending | evals | docs/src/content/en/reference/sidebars.js:340 | Prompt Alignment Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/rubric | pending | evals | docs/src/content/en/reference/sidebars.js:341 | Rubric Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/run-evals | pending | evals | docs/src/content/en/reference/sidebars.js:321 | runEvals() | - | -
+agent-api-reference:https://docs.example.com/reference/evals/scorer-utils | pending | evals | docs/src/content/en/reference/sidebars.js:322 | Scorer Utils | - | -
+agent-api-reference:https://docs.example.com/reference/evals/summarization | pending | evals | docs/src/content/en/reference/sidebars.js:342 | Summarization Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/textual-difference | pending | evals | docs/src/content/en/reference/sidebars.js:343 | Textual Difference Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/tone-consistency | pending | evals | docs/src/content/en/reference/sidebars.js:344 | Tone Consistency Scorer | - | -
+agent-api-reference:https://docs.example.com/reference/evals/tool-call-accuracy | pending | evals | docs/src/content/en/reference/sidebars.js:345 | Tool Call Accuracy Scorers | - | -
+agent-api-reference:https://docs.example.com/reference/evals/toxicity | pending | evals | docs/src/content/en/reference/sidebars.js:346 | Toxicity | - | -
+agent-api-reference:https://docs.example.com/reference/evals/trajectory-accuracy | pending | evals | docs/src/content/en/reference/sidebars.js:347 | Trajectory Accuracy Scorers | - | -

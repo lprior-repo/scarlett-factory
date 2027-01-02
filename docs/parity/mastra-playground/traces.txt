@@ -1,2 +1,0 @@
-mastra-playground:/traces | pending | traces | packages/playground/src/App.tsx:327 | - | - | -
-mastra-playground:/traces/:traceId | pending | traces | packages/playground/src/App.tsx:333 | - | - | -

@@ -376,7 +376,7 @@ fn move_targets(board_id: &str, board: &api::Board, stages: &[String]) -> Vec<ap
     let Some(from) = board.phases.iter().find(|phase| phase.key == *stage) else {
         return Vec::new();
     };
-    // Mirrors `allowed` in the server's factory-work-item-transition.rs: declared edges are
+    // Mirrors `allowed` in the server's work_items/work-item-transition.rs: declared edges are
     // offered, and a working phase with no resting or terminal exit opens those exits too.
     let parks = |phase: &api::Phase| phase.kind != api::PhaseKind::Working;
     let declared: Vec<_> = board

@@ -97,7 +97,7 @@ async fn completed_run_with_source(
 ) -> anyhow::Result<(Uuid, Uuid)> {
     owner::install(pool).await?;
     let project = Uuid::new_v4();
-    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'Structured browser fixture', now(), now())")
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'Structured browser fixture', now(), now())")
         .bind(project).execute(pool).await?;
     let run = owner::start_yaml(pool, &project.to_string(), key, source, json!({})).await?;
     let shard: i16 = sqlx::query_scalar("SELECT shard FROM flow.run WHERE run_id = $1")

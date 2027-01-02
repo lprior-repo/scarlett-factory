@@ -49,43 +49,58 @@ BEGIN
             WHERE s.project_id IS NULL
               AND sc."projectId" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
         END IF;
-        WITH proven AS (
-            SELECT trace_id, span_id, organization_id, MIN(project_id) AS project_id
-            FROM scarlett_observability_project_links
-            GROUP BY trace_id, span_id, organization_id
-            HAVING COUNT(DISTINCT project_id) = 1
-        )
-        UPDATE public.scarlett_ai_spans s
-        SET project_id = proven.project_id
-        FROM proven
-        WHERE proven.trace_id = s."traceId"
-          AND proven.span_id = s."spanId"
-          AND proven.organization_id = COALESCE(s."organizationId", 'local')
-          AND s.project_id IS NULL;
-        IF to_regclass('public.factory_projects') IS NOT NULL THEN
-            UPDATE public.scarlett_ai_spans s
-            SET project_id = proven.project_id
-            FROM (
-                SELECT s2."traceId" AS trace_id,
-                       COALESCE(s2."organizationId", 'local') AS organization_id,
-                       MIN(s2.project_id) AS project_id
-                FROM public.scarlett_ai_spans s2
-                WHERE s2.project_id IS NOT NULL
-                GROUP BY s2."traceId", COALESCE(s2."organizationId", 'local')
-                HAVING COUNT(DISTINCT s2.project_id) = 1
-            ) proven
-            WHERE proven.trace_id = s."traceId"
-              AND proven.organization_id = COALESCE(s."organizationId", 'local')
-              AND s.project_id IS NULL;
-            UPDATE public.scarlett_ai_spans s
-            SET project_id = (
-                SELECT p.id FROM public.factory_projects p
-                WHERE p.org_id = COALESCE(s."organizationId", 'local')
+        FOR pass IN 1..2 LOOP
+            IF pass = 2 THEN
+                IF to_regclass('public.projects') IS NULL THEN
+                    EXIT;
+                END IF;
+                EXIT WHEN NOT EXISTS (SELECT FROM public.scarlett_ai_spans WHERE project_id IS NULL);
+                WITH traces AS (
+                    SELECT "traceId", COALESCE("organizationId", 'local') AS org,
+                           MIN(project_id::text)::uuid AS project_id
+                    FROM public.scarlett_ai_spans
+                    WHERE project_id IS NOT NULL
+                    GROUP BY "traceId", COALESCE("organizationId", 'local')
+                    HAVING COUNT(DISTINCT project_id) = 1
+                ), projects AS (
+                    SELECT org_id, MIN(id::text)::uuid AS project_id
+                    FROM public.projects GROUP BY org_id HAVING COUNT(*) = 1
+                ), proven AS (
+                    SELECT trace_id, span_id, organization_id FROM scarlett_observability_project_links
+                    GROUP BY trace_id, span_id, organization_id HAVING COUNT(DISTINCT project_id) = 1
+                )
+                INSERT INTO scarlett_observability_project_links
+                SELECT s."traceId", s."spanId", COALESCE(s."organizationId", 'local'),
+                       COALESCE(t.project_id, p.project_id)
+                FROM public.scarlett_ai_spans s
+                LEFT JOIN traces t ON t."traceId" = s."traceId" AND t.org = COALESCE(s."organizationId", 'local')
+                LEFT JOIN projects p ON p.org_id = COALESCE(s."organizationId", 'local')
+                WHERE s.project_id IS NULL AND COALESCE(t.project_id, p.project_id) IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM proven a WHERE a.trace_id = s."traceId"
+                      AND a.span_id = s."spanId" AND a.organization_id = COALESCE(s."organizationId", 'local'));
+            END IF;
+            WITH proven AS (
+                SELECT trace_id, span_id, organization_id, MIN(project_id::text)::uuid AS project_id
+                FROM scarlett_observability_project_links
+                GROUP BY trace_id, span_id, organization_id
+                HAVING COUNT(DISTINCT project_id) = 1
+            ), winners AS (
+                SELECT DISTINCT ON (p.organization_id, p.project_id, p.trace_id, p.span_id)
+                       s.ctid AS row_id, p.project_id
+                FROM proven p
+                JOIN public.scarlett_ai_spans s ON s."traceId" = p.trace_id AND s."spanId" = p.span_id
+                  AND COALESCE(s."organizationId", 'local') = p.organization_id
+                WHERE s.project_id IS NULL AND NOT EXISTS (
+                    SELECT 1 FROM public.scarlett_ai_spans taken
+                    WHERE COALESCE(taken."organizationId", 'local') = p.organization_id
+                      AND taken.project_id = p.project_id AND taken."traceId" = p.trace_id
+                      AND taken."spanId" = p.span_id
+                )
+                ORDER BY p.organization_id, p.project_id, p.trace_id, p.span_id, s.ctid
             )
-            WHERE s.project_id IS NULL
-              AND (SELECT COUNT(*) FROM public.factory_projects p
-                   WHERE p.org_id = COALESCE(s."organizationId", 'local')) = 1;
-        END IF;
+            UPDATE public.scarlett_ai_spans s SET project_id = w.project_id
+            FROM winners w WHERE s.ctid = w.row_id;
+        END LOOP;
         ALTER TABLE public.scarlett_ai_spans ENABLE TRIGGER USER;
     END IF;
     IF to_regclass('public.scarlett_observability_events') IS NOT NULL THEN
@@ -107,38 +122,52 @@ BEGIN
              AND COALESCE(s."organizationId", 'local') = COALESCE(e.payload->>'organizationId', 'local')
             WHERE e.project_id IS NULL AND s.project_id IS NOT NULL;
         END IF;
+        IF to_regclass('public.projects') IS NOT NULL
+           AND EXISTS (SELECT FROM public.scarlett_observability_events WHERE project_id IS NULL) THEN
+            WITH traces AS (
+                SELECT "traceId", COALESCE("organizationId", 'local') AS org,
+                       MIN(project_id::text)::uuid AS project_id
+                FROM public.scarlett_ai_spans WHERE project_id IS NOT NULL
+                GROUP BY "traceId", COALESCE("organizationId", 'local')
+                HAVING COUNT(DISTINCT project_id) = 1
+            ), projects AS (
+                SELECT org_id, MIN(id::text)::uuid AS project_id
+                FROM public.projects GROUP BY org_id HAVING COUNT(*) = 1
+            ), proven AS (
+                SELECT kind, id, organization_id FROM scarlett_observability_event_links
+                GROUP BY kind, id, organization_id HAVING COUNT(DISTINCT project_id) = 1
+            )
+            INSERT INTO scarlett_observability_event_links
+            SELECT e.kind, e.id, COALESCE(e.payload->>'organizationId', 'local'),
+                   COALESCE(t.project_id, p.project_id)
+            FROM public.scarlett_observability_events e
+            LEFT JOIN traces t ON t."traceId" = e.payload->>'traceId'
+              AND t.org = COALESCE(e.payload->>'organizationId', 'local')
+            LEFT JOIN projects p ON p.org_id = COALESCE(e.payload->>'organizationId', 'local')
+            WHERE e.project_id IS NULL AND COALESCE(t.project_id, p.project_id) IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM proven a WHERE a.kind = e.kind AND a.id = e.id
+                  AND a.organization_id = COALESCE(e.payload->>'organizationId', 'local'));
+        END IF;
         WITH proven AS (
-            SELECT kind, id, organization_id, MIN(project_id) AS project_id
+            SELECT kind, id, organization_id, MIN(project_id::text)::uuid AS project_id
             FROM scarlett_observability_event_links
             GROUP BY kind, id, organization_id
             HAVING COUNT(DISTINCT project_id) = 1
+        ), winners AS (
+            SELECT DISTINCT ON (p.organization_id, p.project_id, p.kind, p.id)
+                   e.ctid AS row_id, p.project_id
+            FROM proven p
+            JOIN public.scarlett_observability_events e ON e.kind = p.kind AND e.id = p.id
+              AND COALESCE(e.payload->>'organizationId', 'local') = p.organization_id
+            WHERE e.project_id IS NULL AND NOT EXISTS (
+                SELECT 1 FROM public.scarlett_observability_events taken
+                WHERE COALESCE(taken.payload->>'organizationId', 'local') = p.organization_id
+                  AND taken.project_id = p.project_id AND taken.kind = p.kind AND taken.id = p.id
+            )
+            ORDER BY p.organization_id, p.project_id, p.kind, p.id, e.ctid
         )
-        UPDATE public.scarlett_observability_events e
-        SET project_id = proven.project_id
-        FROM proven
-        WHERE proven.kind = e.kind AND proven.id = e.id
-          AND proven.organization_id = COALESCE(e.payload->>'organizationId', 'local')
-          AND e.project_id IS NULL;
-        IF to_regclass('public.factory_projects') IS NOT NULL THEN
-            UPDATE public.scarlett_observability_events e
-            SET project_id = (
-                SELECT MIN(s.project_id) FROM public.scarlett_ai_spans s
-                WHERE s."traceId" = e.payload->>'traceId' AND s.project_id IS NOT NULL
-                  AND COALESCE(s."organizationId", 'local') = COALESCE(e.payload->>'organizationId', 'local')
-            )
-            WHERE e.project_id IS NULL
-              AND (SELECT COUNT(DISTINCT s.project_id) FROM public.scarlett_ai_spans s
-                   WHERE s."traceId" = e.payload->>'traceId' AND s.project_id IS NOT NULL
-                     AND COALESCE(s."organizationId", 'local') = COALESCE(e.payload->>'organizationId', 'local')) = 1;
-            UPDATE public.scarlett_observability_events e
-            SET project_id = (
-                SELECT p.id FROM public.factory_projects p
-                WHERE p.org_id = COALESCE(e.payload->>'organizationId', 'local')
-            )
-            WHERE e.project_id IS NULL
-              AND (SELECT COUNT(*) FROM public.factory_projects p
-                   WHERE p.org_id = COALESCE(e.payload->>'organizationId', 'local')) = 1;
-        END IF;
+        UPDATE public.scarlett_observability_events e SET project_id = w.project_id
+        FROM winners w WHERE e.ctid = w.row_id;
         ALTER TABLE public.scarlett_observability_events ENABLE TRIGGER USER;
     END IF;
 END

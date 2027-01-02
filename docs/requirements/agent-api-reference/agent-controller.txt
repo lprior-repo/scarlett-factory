@@ -1,0 +1,2 @@
+agent-api-reference:https://docs.example.com/reference/agent-controller/agent-controller-class | pending | agent-controller | docs/src/content/en/reference/sidebars.js:30 | AgentController Class | - | -
+agent-api-reference:https://docs.example.com/reference/agent-controller/session | pending | agent-controller | docs/src/content/en/reference/sidebars.js:34 | Session Class | - | -

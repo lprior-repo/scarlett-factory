@@ -1,0 +1,7 @@
+agent-api-reference:https://docs.example.com/reference/knowledge/define-knowledge-config | pending | knowledge | docs/src/content/en/reference/sidebars.js:423 | defineKnowledgeConfig() | - | -
+agent-api-reference:https://docs.example.com/reference/knowledge/knowledge-class | pending | knowledge | docs/src/content/en/reference/sidebars.js:424 | Knowledge Class | - | -
+agent-api-reference:https://docs.example.com/reference/knowledge/knowledge-memory-scopes | pending | knowledge | docs/src/content/en/reference/sidebars.js:426 | knowledgeMemoryScopes() | - | -
+agent-api-reference:https://docs.example.com/reference/knowledge/knowledge-tools | pending | knowledge | docs/src/content/en/reference/sidebars.js:425 | Knowledge Tools | - | -
+agent-api-reference:https://docs.example.com/reference/knowledge/limits | pending | knowledge | docs/src/content/en/reference/sidebars.js:427 | Limits | - | -
+agent-api-reference:https://docs.example.com/reference/knowledge/scope-declarations | pending | knowledge | docs/src/content/en/reference/sidebars.js:428 | Scope declarations | - | -
+agent-api-reference:https://docs.example.com/reference/knowledge/tool-instructions | pending | knowledge | docs/src/content/en/reference/sidebars.js:429 | Tool instructions | - | -

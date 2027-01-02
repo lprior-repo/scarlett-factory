@@ -7,7 +7,7 @@ DELETE FROM factory_project_repositories WHERE id::text LIKE '5c000000-%';
 DELETE FROM factory_project_source_control_connections WHERE id::text LIKE '5c000000-%';
 DELETE FROM source_control_repositories WHERE id::text LIKE '5c000000-%';
 DELETE FROM source_control_installations WHERE id::text LIKE '5c000000-%';
-DELETE FROM factory_projects WHERE id::text LIKE '5c000000-%';
+DELETE FROM projects WHERE id::text LIKE '5c000000-%';
 
 INSERT INTO source_control_installations (
   id, integration_id, org_id, connected_by_user_id, external_id, account_name, account_type, provider_metadata, created_at
@@ -31,7 +31,7 @@ INSERT INTO source_control_repositories (
   ('5c000000-0000-4000-8000-0000000000b4', '5c000000-0000-4000-8000-0000000000a3', '7009', 'other/foreign', 'main',
    '{}', '2026-02-01 00:00:04+00', '2026-02-01 00:00:04+00');
 
-INSERT INTO factory_projects (
+INSERT INTO projects (
   id, org_id, created_by, name, description, default_model_id, model_scope, default_thinking_level,
   model_packs, default_model_pack_id, sandbox_working_directory, sandbox_settings,
   workspace_setup_command, active_template_id, active_template_heads, last_build_id,

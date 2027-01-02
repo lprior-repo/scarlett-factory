@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS work_items (
     updated_at timestamp with time zone NOT NULL
 );
 
-INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at)
 VALUES ('a1000000-0000-4000-8000-000000000001', 'local', 'factory', 'Reroute Fixture', now(), now())
 ON CONFLICT (id) DO NOTHING;
 
@@ -50,7 +50,7 @@ SET name = EXCLUDED.name,
     revision = EXCLUDED.revision,
     updated_at = now();
 
-INSERT INTO factory_board_phases
+INSERT INTO board_phases
     (id, org_id, factory_project_id, board_key, phase_key, position, name, kind)
 VALUES (gen_random_uuid(), 'local', 'a1000000-0000-4000-8000-000000000001', 'work', 'intake', 0, 'Intake', 'resting'),
        (gen_random_uuid(), 'local', 'a1000000-0000-4000-8000-000000000001', 'review', 'intake', 0, 'Intake', 'resting')

@@ -1,2 +1,0 @@
-fabro-web-v2:hash:/^#\/start\/([^/?]+)/ | pending | start | apps/fabro-web-v2/src/app.tsx:67 | - | - | -
-fabro-web-v2:page:start | pending | start | apps/fabro-web-v2/src/shell/pages.ts:17 | start | - | -

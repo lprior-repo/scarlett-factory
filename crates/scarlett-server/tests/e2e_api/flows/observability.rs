@@ -144,7 +144,7 @@ pub fn steps() -> Vec<Step> {
             "/api/observability/spans/aggregate",
             json!({"timeRange": window(), "interval": "1m", "groupBy": ["environment"], "measures": ["count"], "limit": 10}),
         )
-        .local()
+        .local(),
         post(
             "POST /api/observability/spans/query",
             "/api/observability/spans/query",
@@ -187,7 +187,7 @@ pub fn steps() -> Vec<Step> {
             json!({"scorerName": "e2e-obs-missing-scorer", "targets": [{"traceId": TRACE}]}),
         )
         .local()
-        .status(&[404]),
+        .status(&[404]).has("/error", json!("Scorer 'e2e-obs-missing-scorer' not found")),
         post(
             "POST /api/observability/traces/delete",
             "/api/observability/traces/delete",

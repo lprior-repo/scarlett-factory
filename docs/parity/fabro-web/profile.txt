@@ -1,3 +1,0 @@
-fabro-web:profile | pending | profile | apps/fabro-web/app/router.tsx:172 | Profile | - | -
-fabro-web:profile#index | pending | profile | apps/fabro-web/app/router.tsx:174 | ProfileOverview | - | -
-fabro-web:profile/sessions | pending | profile | apps/fabro-web/app/router.tsx:175 | ProfileSessions | - | -

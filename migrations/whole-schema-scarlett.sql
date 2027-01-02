@@ -117,7 +117,7 @@ CREATE INDEX IF NOT EXISTS factory_intake_decisions_project
     ON factory_intake_decisions (org_id, factory_project_id, outcome, decided_at);
 CREATE INDEX IF NOT EXISTS factory_intake_decisions_source
     ON factory_intake_decisions (org_id, factory_project_id, source_key);
-CREATE TABLE IF NOT EXISTS public.factory_attention_receipts (
+CREATE TABLE IF NOT EXISTS public.attention_receipts (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -135,15 +135,15 @@ DO $$ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint WHERE conname = 'factory_attention_receipts_pkey'
     ) THEN
-        ALTER TABLE ONLY public.factory_attention_receipts ADD CONSTRAINT factory_attention_receipts_pkey PRIMARY KEY (id);
+        ALTER TABLE ONLY public.attention_receipts ADD CONSTRAINT factory_attention_receipts_pkey PRIMARY KEY (id);
     END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS factory_attention_receipts_source_idx
-    ON public.factory_attention_receipts USING btree (org_id, factory_project_id, kind, source_id, occurrence);
+    ON public.attention_receipts USING btree (org_id, factory_project_id, kind, source_id, occurrence);
 CREATE UNIQUE INDEX IF NOT EXISTS factory_attention_receipts_user_source_unique
-    ON public.factory_attention_receipts USING btree (org_id, factory_project_id, user_id, kind, source_id, occurrence);
+    ON public.attention_receipts USING btree (org_id, factory_project_id, user_id, kind, source_id, occurrence);
 CREATE INDEX IF NOT EXISTS factory_attention_receipts_user_state_idx
-    ON public.factory_attention_receipts USING btree (org_id, factory_project_id, user_id, state);
+    ON public.attention_receipts USING btree (org_id, factory_project_id, user_id, state);
 CREATE TABLE IF NOT EXISTS public.factory_deferred_decisions (
     id uuid NOT NULL,
     org_id text NOT NULL,

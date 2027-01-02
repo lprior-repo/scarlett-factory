@@ -1,0 +1,93 @@
+use super::*;
+use scarlett_runtime::run_api::github::{PullRequestDetails, RepositoryDetails};
+use scarlett_runtime::run_api::pull_requests::GithubRepoResponse;
+use serde_json::Value;
+
+pub(super) fn valid_slug(owner: &str, name: &str) -> bool {
+    [(owner, 39), (name, 100)].into_iter().all(|(part, max)| {
+        !matches!(part, "" | "." | "..") && part.len() <= max && part.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+        })
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Failure { Missing, Disabled, Upstream, Storage }
+
+async fn fetch(projects: &ProjectReads, scope: &ProjectScope, owner: &str, name: &str, number: Option<u64>) -> Result<Value, Failure> {
+    if !valid_slug(owner, name) { return Err(Failure::Missing); }
+    if projects.github_token.is_none() && projects.github_app.is_none() { return Err(Failure::Disabled); }
+    let slug = format!("{owner}/{name}");
+    let external = sqlx::query_scalar::<_, String>(
+        "SELECT i.external_id FROM projects p
+         JOIN factory_project_source_control_connections c ON c.factory_project_id=p.id::text AND c.integration_id='github'
+         JOIN source_control_installations i ON i.id::text=c.installation_id AND i.org_id=p.org_id AND i.integration_id='github'
+         JOIN factory_project_repositories pr ON pr.connection_id=c.id::text
+         JOIN source_control_repositories r ON r.id::text=pr.repository_id AND r.installation_id=i.id::text
+         WHERE p.org_id=$1 AND p.id=$2 AND lower(r.slug)=lower($3) AND octet_length(i.external_id)<=16
+         ORDER BY i.id LIMIT 1",
+    ).bind(scope.org_id()).bind(scope.project_id()).bind(&slug)
+        .fetch_optional(&projects.pool).await.map_err(|_| Failure::Storage)?.ok_or(Failure::Missing)?;
+    let installation = external.parse::<u64>().ok().filter(|n| (1..=9_007_199_254_740_991).contains(n)).ok_or(Failure::Storage)?;
+    let path = match number {
+        Some(number) => format!("/repos/{slug}/pulls/{number}"),
+        None => format!("/repos/{slug}"),
+    };
+    let mut response = projects.github_get(installation as f64, &path).await.ok_or(Failure::Upstream)?;
+    match response.status() {
+        StatusCode::NOT_FOUND | StatusCode::FORBIDDEN => return Err(Failure::Missing),
+        StatusCode::UNAUTHORIZED => return Err(Failure::Disabled),
+        StatusCode::OK => (),
+        _ => return Err(Failure::Upstream),
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| Failure::Upstream)? {
+        if chunk.len() > 1_048_576 - bytes.len() { return Err(Failure::Upstream); }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| Failure::Upstream)
+}
+
+pub(super) async fn details(projects: &ProjectReads, scope: &ProjectScope, link: &PullRequestLink) -> Result<PullRequestDetails, &'static str> {
+    let mut wire = fetch(projects, scope, &link.owner, &link.repo, Some(link.number)).await.map_err(|failure| match failure {
+        Failure::Disabled => "integration_unavailable",
+        Failure::Missing => "not_found",
+        _ => "fetch_failed",
+    })?;
+    let object = wire.as_object_mut().ok_or("fetch_failed")?;
+    let user = object.remove("user").ok_or("fetch_failed")?;
+    object.insert("author".into(), user);
+    for (key, field) in [("head", "head_branch"), ("base", "base_branch")] {
+        let mut branch = object.remove(key).ok_or("fetch_failed")?;
+        object.insert(field.into(), branch.get_mut("ref").ok_or("fetch_failed")?.take());
+    }
+    let created = object.remove("created_at").ok_or("fetch_failed")?;
+    let updated = object.remove("updated_at").ok_or("fetch_failed")?;
+    object.insert("timestamps".into(), serde_json::json!({"created_at":created,"updated_at":updated}));
+    serde_json::from_value(wire).map_err(|_| "fetch_failed")
+}
+
+pub(super) async fn repository(
+    Extension(projects): Extension<ProjectReads>, Extension(scope): Extension<ProjectScope>,
+    Extension(request): Extension<RequestId>, Path((owner, name)): Path<(String, String)>,
+) -> Response {
+    finish(request, async {
+        if !valid_slug(&owner, &name) { return Err(ApiError::bad_request("Invalid GitHub repository.")); }
+        let result = fetch(&projects, &scope, &owner, &name, None).await
+            .and_then(|value| serde_json::from_value::<RepositoryDetails>(value).map_err(|_| Failure::Upstream));
+        let mut repo = GithubRepoResponse { owner, name, accessible: false, default_branch: None, private: None, permissions: None, install_url: None };
+        match result {
+            Ok(details) => {
+                repo.accessible = true;
+                repo.default_branch = Some(details.default_branch);
+                repo.private = Some(details.private);
+                repo.permissions = details.permissions;
+            }
+            Err(Failure::Missing) => (),
+            Err(Failure::Disabled) => return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "GitHub integration unavailable.")),
+            Err(Failure::Upstream) => return Err(ApiError::new(StatusCode::BAD_GATEWAY, "GitHub repository lookup failed.")),
+            Err(Failure::Storage) => return Err(internal("repository")),
+        }
+        Ok(Json(repo))
+    }.await)
+}

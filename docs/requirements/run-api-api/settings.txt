@@ -1,0 +1,1 @@
+run-api-api:GET /api/v1/settings | covered | settings | docs/public/api-reference/run-api-api.yaml:6070 | FB16 retrieveServerSettings | scarlett-server::dev$units::run_api::system::tests::settings_route_returns_all_namespaces_and_redacts_plugin_env | Checks settings namespaces and plugin value redaction.

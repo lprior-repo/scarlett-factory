@@ -118,7 +118,7 @@ pub fn steps() -> Vec<Step> {
             json!({"name":"Unknown destination","target":{"boardKey":"missing"},"on":["work_item.opened"]}),
         )
         .local()
-        .status(&[422]),
+        .status(&[422]).has("/error", json!("unknown_board")),
         post(
             "PATCH /web/factory/projects/:id/intake-routes/:routeId",
             "/web/factory/projects/{p}/intake-routes/{wf_route}",
@@ -138,7 +138,7 @@ pub fn steps() -> Vec<Step> {
             json!({"name":"Stale rename","expectedRevision":1}),
         )
         .local()
-        .status(&[409]),
+        .status(&[409]).has("/error", json!("revision_mismatch")),
         post(
             "POST /web/factory/projects/:id/intake-routes/reorder",
             "/web/factory/projects/{p}/intake-routes/reorder",
@@ -211,7 +211,7 @@ pub fn steps() -> Vec<Step> {
             json!({"integrationId":"github","installationId":"00000000-0000-4000-8000-0000000000c2"}),
         )
         .local()
-        .status(&[404]),
+        .status(&[404]).has("/error", json!("Source-control installation not found")),
         post(
             "POST /web/factory/projects/:id/source-control-connections/:connectionId/repositories",
             "/web/factory/projects/{p}/source-control-connections/00000000-0000-4000-8000-0000000000e1/repositories",
@@ -240,6 +240,6 @@ pub fn steps() -> Vec<Step> {
             json!({"pullRequest":42,"expectedRevision":1}),
         )
         .local()
-        .status(&[404]),
+        .status(&[404]).has("/error", json!("Work item not found")),
     ]
 }

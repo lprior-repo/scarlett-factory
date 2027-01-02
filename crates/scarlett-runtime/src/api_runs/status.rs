@@ -17,7 +17,7 @@ pub enum RunStatus {
 
 impl RunStatus {
     pub fn is_terminal(self) -> bool {
-        !matches!(self, Self::Running)
+        matches!(self, Self::Succeeded | Self::Failed(_))
     }
 }
 

@@ -2,44 +2,44 @@
 post_api_agents_agentId_network:
   idempotency: none
   why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate/network.rs:179
-    takes runId from the body and then starts a new run with it, and factory-agent-thread-handoff.rs:139
+    takes runId from the body and then starts a new run with it, and agents/agent-thread-handoff.rs:139
     rejects a repeat only while that run is still active.'
 post_api_agents_agentId_queue_signal:
   idempotency: none
   why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:345
-    reads runId from the request, and factory-agent-thread-handoff.rs:225-232 rejects
+    reads runId from the request, and agents/agent-thread-handoff.rs:225-232 rejects
     a duplicate runId only against the active run or the deferred queue, never against
     signal.id.'
 post_api_agents_agentId_send_message:
   idempotency: none
   why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate/queue.rs:301-319
-    passes signal.id into reserve_thread_work, and factory-agent-thread-handoff.rs:225-232
+    passes signal.id into reserve_thread_work, and agents/agent-thread-handoff.rs:225-232
     only compares run ids, so the signal id does not dedupe.'
 post_api_agents_agentId_signals:
   idempotency: none
   why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate/queue.rs:301-319
-    passes signal.id into reserve_thread_work, and factory-agent-thread-handoff.rs:225-232
+    passes signal.id into reserve_thread_work, and agents/agent-thread-handoff.rs:225-232
     compares only run ids.'
 post_api_agents_agentId_stream:
   idempotency: none
   why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:345
     derives runId, and factory-legacy-api-agent-generate.rs:618 starts a run that
-    is guarded only while active by factory-agent-thread-handoff.rs:139.'
+    is guarded only while active by agents/agent-thread-handoff.rs:139.'
 post_api_agents_agentId_stream_legacy:
   idempotency: none
   why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:345
     derives runId, and factory-legacy-api-agent-generate.rs:618 starts the run guarded
-    only while active by factory-agent-thread-handoff.rs:139.'
+    only while active by agents/agent-thread-handoff.rs:139.'
 post_api_agents_agentId_stream_until_idle:
   idempotency: none
   why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:372-373
     hands until-idle requests to idle::handle with the same job that carries run_id,
-    and factory-agent-thread-handoff.rs:139 guards that runId only while active.'
+    and agents/agent-thread-handoff.rs:139 guards that runId only while active.'
 post_api_agents_agentId_stream_vnext:
   idempotency: none
   why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:345
     derives runId, and factory-legacy-api-agent-generate.rs:618 starts the run guarded
-    only while active by factory-agent-thread-handoff.rs:139.'
+    only while active by agents/agent-thread-handoff.rs:139.'
 post_api_editor_workflow_builder_stream:
   idempotency: natural_key
   why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:170-171
@@ -81,39 +81,39 @@ post_api_agent_builder_actionId_stream_legacy:
     runId is rejected instead of creating a second run.'
 post_api_agents_agentId_generate:
   idempotency: none
-  why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231
+  why: 'Verified duplicate handling: crates/scarlett-server/src/api/agents/agent-thread-handoff.rs:225-231
     - a duplicate runId is rejected only while that run is the active run or is queued,
-    and complete() clears the active run (factory-agent-thread-handoff.rs:334).'
+    and complete() clears the active run (agents/agent-thread-handoff.rs:334).'
 post_api_agents_agentId_generate_legacy:
   idempotency: none
-  why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231
+  why: 'Verified duplicate handling: crates/scarlett-server/src/api/agents/agent-thread-handoff.rs:225-231
     - a duplicate runId is rejected only while that run is the active run or is queued,
-    and complete() clears the active run (factory-agent-thread-handoff.rs:334).'
+    and complete() clears the active run (agents/agent-thread-handoff.rs:334).'
 post_api_agents_agentId_generate_vnext:
   idempotency: none
-  why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231
+  why: 'Verified duplicate handling: crates/scarlett-server/src/api/agents/agent-thread-handoff.rs:225-231
     - a duplicate runId is rejected only while that run is the active run or is queued,
-    and complete() clears the active run (factory-agent-thread-handoff.rs:334).'
+    and complete() clears the active run (agents/agent-thread-handoff.rs:334).'
 post_web_config_providers_provider_oauth_complete:
   idempotency: idempotent
   why: A repeat after success finds no pending session and changes nothing.
 post_web_factory_projects_id_runs_start:
   built_idempotency: none
   why: 'Contract keeps request_id; as built: Dedupe holds only while the earlier run
-    is active (the activity check is at factory-manual-run-start.rs:565-598); after
+    is active (the activity check is at dispatch/manual-run-start.rs:565-598); after
     that run ends, the same kickoffKey starts a second run, which is the active-only
     case the brief excludes from request_id.'
 post_web_github_projects_id_sessions:
   idempotency: natural_key
-  why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-source-control-sessions.rs:317-329
+  why: 'Verified duplicate handling: crates/scarlett-server/src/api/source_control/source-control-sessions.rs:317-329
     - When sessionId is supplied, the handler looks up that session and returns it,
     or returns a conflict if the repository or branch differs.'
 get_web_gitlab_projects:
   idempotency: safe
-  why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-gitlab-project-identity-store.rs:91
+  why: 'Verified duplicate handling: crates/scarlett-server/src/api/gitlab/gitlab-project-identity-store.rs:91
     - reconcile rolls back and writes nothing when no legacy migrations are pending,
     so a repeat GET leaves the same state. Read that runs a one-time legacy binding
-    migration (factory-gitlab-projects.rs:42).'
+    migration (gitlab/gitlab-projects.rs:42).'
 post_web_gitlab_webhook:
   built_idempotency: none
   why: 'Contract keeps request_id; as built: Intake-routed events are deduped by identity,
@@ -121,9 +121,9 @@ post_web_gitlab_webhook:
     for the whole handler.'
 post_web_source_control_projects_id_sessions:
   idempotency: natural_key
-  why: 'Verified duplicate handling: crates/scarlett-server/src/api/factory-source-control-sessions.rs:317-329
+  why: 'Verified duplicate handling: crates/scarlett-server/src/api/source_control/source-control-sessions.rs:317-329
     - When sessionId is supplied, the handler returns the existing session for that
-    ID or a conflict, and factory-source-control-sessions.rs:340-342 maps a unique
+    ID or a conflict, and source_control/source-control-sessions.rs:340-342 maps a unique
     violation to the same lookup.'
 get_web_github_status:
   kind: read

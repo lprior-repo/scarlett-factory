@@ -232,7 +232,7 @@ mod tests {
     fn simultaneous_first_starts_admit_one_holder_and_refuse_the_other() {
         let root = tempfile::tempdir().unwrap();
         let barrier = Arc::new(Barrier::new(2));
-        let threads: Vec<_> = (0..2)
+        let mut threads: Vec<_> = (0..2)
             .map(|_| {
                 let root = root.path().to_path_buf();
                 let barrier = Arc::clone(&barrier);

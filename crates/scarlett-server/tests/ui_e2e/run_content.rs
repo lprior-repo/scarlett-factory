@@ -102,7 +102,7 @@ pub async fn run_screens_show_the_runs_own_content(world: &World) -> anyhow::Res
     })
     .await?;
 
-    let fabro = format!("/factories/{project}/fabro/runs/{run}");
+    let run_api = format!("/factories/{project}/flow/runs/{run}");
     let base = format!("/factories/{project}/runs/{run}");
 
     let stages = items(&get(world, &format!("/api/v1/runs/{run}/stages")).await?)?;
@@ -118,7 +118,7 @@ pub async fn run_screens_show_the_runs_own_content(world: &World) -> anyhow::Res
         anyhow::ensure!(status == "succeeded", "stage {name} ended as {status}");
         expected.push(name.to_owned());
     }
-    show(world, &format!("{fabro}/stages"), &expected).await?;
+    show(world, &format!("{run_api}/stages"), &expected).await?;
     let text = world.body_text().await?.to_lowercase();
     anyhow::ensure!(
         text.contains("succeeded"),
@@ -137,7 +137,7 @@ pub async fn run_screens_show_the_runs_own_content(world: &World) -> anyhow::Res
     );
     show(
         world,
-        &format!("{fabro}/usage"),
+        &format!("{run_api}/usage"),
         &["11 / 7".to_owned(), cost],
     )
     .await?;
@@ -181,7 +181,7 @@ pub async fn run_screens_show_the_runs_own_content(world: &World) -> anyhow::Res
     )
     .await?;
 
-    let preview = format!("/factories/{project}/fabro/preview/runs/{run}");
+    let preview = format!("/factories/{project}/flow/preview/runs/{run}");
     for tab in ["graph", "steps", "changes", "timeline"] {
         world.goto(&format!("{preview}/{tab}")).await?;
         world.settled().await?;

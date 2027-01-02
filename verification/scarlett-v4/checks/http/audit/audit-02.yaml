@@ -63,7 +63,7 @@
   - field: effects
     claimed: "[store_update]"
     actual: "No database statement runs on this path; the abort sends a cancel signal to the in-memory active run and, when clearPendingSignals is true, drains the in-memory deferred queue with ReservationCanceled."
-    evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:445-480 abort_thread takes the in-memory hub lock, drains channel.deferred at line 472, and then calls cancel via abort_active."
+    evidence: "crates/scarlett-server/src/api/agents/agent-thread-handoff.rs:445-480 abort_thread takes the in-memory hub lock, drains channel.deferred at line 472, and then calls cancel via abort_active."
   note: "Any DB write would come only from the cancelled run's own shutdown path, which I did not trace."
 
 - id: get_api_background_tasks_backgroundTaskId
@@ -100,7 +100,7 @@
   - field: effects
     claimed: "[store_update]"
     actual: "A changed config also inserts a new legacy_workspace_versions row, which is a store_create, in addition to the workspace row UPDATE that runs on every call."
-    evidence: "crates/scarlett-server/src/api/factory-stored-workspaces.rs:53 is the INSERT INTO legacy_workspace_versions inside create_workspace_version, called when any tracked field changed."
+    evidence: "crates/scarlett-server/src/api/stored_resources/stored-workspaces.rs:53 is the INSERT INTO legacy_workspace_versions inside create_workspace_version, called when any tracked field changed."
   note: "The workspace row UPDATE at line 337 also runs unconditionally, so updatedAt changes even on a no-op patch; idempotent is still defensible for the config."
 
 - id: post_api_stored_agents

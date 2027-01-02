@@ -482,7 +482,7 @@ fn validates_titles_and_targets() {
         ));
     }
     let target = RunTarget::Git {
-        repo: "fabro-sh/fabro".to_owned(),
+        repo: "example-org/engine".to_owned(),
         branch: "heads/main".to_owned(),
         tag: None,
         sha: None,

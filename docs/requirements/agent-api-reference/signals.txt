@@ -1,0 +1,8 @@
+agent-api-reference:https://docs.example.com/reference/signals/create-notification-inbox-tool | pending | signals | docs/src/content/en/reference/sidebars.js:748 | createNotificationInboxTool() | - | -
+agent-api-reference:https://docs.example.com/reference/signals/notifications | pending | signals | docs/src/content/en/reference/sidebars.js:752 | Notifications | - | -
+agent-api-reference:https://docs.example.com/reference/signals/ring-signals | pending | signals | docs/src/content/en/reference/sidebars.js:753 | RingSignals | - | -
+agent-api-reference:https://docs.example.com/reference/signals/signal-provider | pending | signals | docs/src/content/en/reference/sidebars.js:754 | SignalProvider | - | -
+agent-api-reference:https://docs.example.com/reference/signals/task-signal-provider | pending | signals | docs/src/content/en/reference/sidebars.js:755 | TaskSignalProvider | - | -
+agent-api-reference:https://docs.example.com/reference/signals/thread-events | pending | signals | docs/src/content/en/reference/sidebars.js:756 | Thread events | - | -
+agent-api-reference:https://docs.example.com/reference/signals/time-signal-provider | pending | signals | docs/src/content/en/reference/sidebars.js:757 | TimeSignalProvider | - | -
+agent-api-reference:https://docs.example.com/reference/signals/webhook-signal-provider | pending | signals | docs/src/content/en/reference/sidebars.js:758 | WebhookSignalProvider | - | -

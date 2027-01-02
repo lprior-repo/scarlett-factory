@@ -252,7 +252,7 @@ pub(crate) fn StartWork(
 #[component]
 fn StopRun(project_id: String, session_id: String, thread_id: String, refresh: u64) -> Element {
     let mut state = use_signal(|| StopState::Ready);
-    let mut running = use_resource(use_reactive!(|(thread_id, refresh)| async move {
+    let mut running = use_resource(use_reactive!(|(project_id, thread_id, refresh)| async move {
         let _ = refresh;
         api::active_threads(&project_id)
             .await

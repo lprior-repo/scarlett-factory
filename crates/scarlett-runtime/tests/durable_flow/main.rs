@@ -33,8 +33,10 @@ mod controls;
 mod crash_every_record;
 mod cutover;
 mod deep_output;
-mod fabro_child;
-mod fabro_gate;
+#[path = "run_api_child.rs"]
+mod run_api_child;
+#[path = "run_api_gate.rs"]
+mod run_api_gate;
 mod fencing;
 mod grace_queue;
 mod group;
@@ -51,18 +53,29 @@ mod machine_arbitration;
 mod machines;
 mod metrics;
 mod model_signals;
-mod mastra_support;
-mod mastra_abort;
-mod mastra_restart;
-mod mastra_restart_shapes;
+#[path = "agent_api_support.rs"]
+mod agent_api_support;
+#[path = "agent_api_abort.rs"]
+mod agent_api_abort;
+#[path = "agent_api_restart.rs"]
+mod agent_api_restart;
+#[path = "agent_api_restart_shapes.rs"]
+mod agent_api_restart_shapes;
 mod owner_api_errors;
-mod mastra_fenced;
-mod mastra_fenced_restart;
-mod mastra_fenced_resume;
-mod mastra_rejections;
-mod mastra_parity;
-mod mastra_suspend;
-mod mastra_suspend_scale;
+#[path = "agent_api_fenced.rs"]
+mod agent_api_fenced;
+#[path = "agent_api_fenced_restart.rs"]
+mod agent_api_fenced_restart;
+#[path = "agent_api_fenced_resume.rs"]
+mod agent_api_fenced_resume;
+#[path = "agent_api_rejections.rs"]
+mod agent_api_rejections;
+#[path = "agent_api_parity.rs"]
+mod agent_api_parity;
+#[path = "agent_api_suspend.rs"]
+mod agent_api_suspend;
+#[path = "agent_api_suspend_scale.rs"]
+mod agent_api_suspend_scale;
 mod native_acceptance;
 mod mixed_budget;
 mod mixed_queues;

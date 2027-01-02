@@ -1,7 +1,0 @@
-mastra-routes:DELETE /stored/agents/:agentId/versions/:versionId | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:456 | MA14 DELETE_AGENT_VERSION_ROUTE | - | -
-mastra-routes:GET /stored/agents/:agentId/versions | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:84 | MA14 LIST_AGENT_VERSIONS_ROUTE | - | -
-mastra-routes:GET /stored/agents/:agentId/versions/:versionId | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:236 | MA14 GET_AGENT_VERSION_ROUTE | - | -
-mastra-routes:GET /stored/agents/:agentId/versions/compare | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:533 | MA14 COMPARE_AGENT_VERSIONS_ROUTE | - | -
-mastra-routes:POST /stored/agents/:agentId/versions | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:141 | MA14 CREATE_AGENT_VERSION_ROUTE | - | -
-mastra-routes:POST /stored/agents/:agentId/versions/:versionId/activate | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:283 | MA14 ACTIVATE_AGENT_VERSION_ROUTE | - | -
-mastra-routes:POST /stored/agents/:agentId/versions/:versionId/restore | pending | agent-versions | packages/server/src/server/handlers/agent-versions.ts:353 | MA14 RESTORE_AGENT_VERSION_ROUTE | - | -

@@ -108,8 +108,8 @@ pub async fn dot_workflow_is_refused(world: &World) -> anyhow::Result<()> {
     let body = json!({
         "version": 1,
         "cwd": "/work",
-        "target": {"path": "e2e.fabro"},
-        "workflows": {"e2e.fabro": {"source": DOT, "files": {}}}
+        "target": {"path": "e2e.run_api"},
+        "workflows": {"e2e.run_api": {"source": DOT, "files": {}}}
     });
     let (status, reply) = world
         .api("POST", Some(world.project), "/api/v1/runs", Some(&body))

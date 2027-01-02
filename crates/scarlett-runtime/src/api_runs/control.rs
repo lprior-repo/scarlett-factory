@@ -160,6 +160,7 @@ pub enum Status {
     Runnable,
     Starting,
     Running,
+    WaitingBudget,
     Blocked,
     Paused { prior: Box<Status> },
     Removing,
@@ -176,6 +177,7 @@ impl Status {
             Self::Runnable => "runnable",
             Self::Starting => "starting",
             Self::Running => "running",
+            Self::WaitingBudget => "waiting-budget",
             Self::Blocked => "blocked",
             Self::Paused { .. } => "paused",
             Self::Removing => "removing",
@@ -196,6 +198,7 @@ impl Status {
                 | Self::Runnable
                 | Self::Starting
                 | Self::Running
+                | Self::WaitingBudget
                 | Self::Blocked
                 | Self::Paused { .. }
         )

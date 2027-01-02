@@ -315,7 +315,7 @@ async fn lock_project(
     project_id: Uuid,
 ) -> Result<i64, CostError> {
     let owner: Option<String> = sqlx::query_scalar(
-        "SELECT created_by FROM factory_projects WHERE id=$1 AND org_id=$2",
+        "SELECT created_by FROM projects WHERE id=$1 AND org_id=$2",
     )
     .bind(project_id)
     .bind(org_id)
@@ -481,7 +481,7 @@ pub async fn create_budget(
     validate_budget(input)?;
     lock_project(tx, org_id, project_id).await?;
     let owner: String = sqlx::query_scalar(
-        "SELECT created_by FROM factory_projects WHERE id=$1 AND org_id=$2",
+        "SELECT created_by FROM projects WHERE id=$1 AND org_id=$2",
     )
     .bind(project_id)
     .bind(org_id)
@@ -550,7 +550,7 @@ pub async fn read_budget_window(
         return Err(CostError::InvalidInput);
     }
     let project: Option<String> = sqlx::query_scalar(
-        "SELECT created_by FROM factory_projects WHERE org_id=$1 AND id=$2",
+        "SELECT created_by FROM projects WHERE org_id=$1 AND id=$2",
     )
     .bind(org_id)
     .bind(project_id)

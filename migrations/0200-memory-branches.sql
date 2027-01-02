@@ -1,5 +1,5 @@
 -- Memory branch lineage lives in columns, not only in metadata JSON keys.
--- Applied idempotently at every server startup by factory-fresh-schema.rs.
+-- Applied idempotently at every server startup by schema/fresh-schema.rs.
 -- New databases get the columns here; databases that already ran the earlier
 -- version of this file converge through 0201-memory-branch-columns.sql.
 ALTER TABLE public.scarlett_threads

@@ -1,0 +1,9 @@
+agent-api-reference:https://docs.example.com/reference/workspace/factory-sandbox | pending | workspace | docs/src/content/en/reference/sidebars.js:918 | FactorySandbox | - | -
+agent-api-reference:https://docs.example.com/reference/workspace/filesystem | pending | workspace | docs/src/content/en/reference/sidebars.js:925 | WorkspaceFilesystem | - | -
+agent-api-reference:https://docs.example.com/reference/workspace/local-filesystem | covered | workspace | docs/src/content/en/reference/sidebars.js:919 | LocalFilesystem | scarlett-server::scarlett-server$units::workspaces::mounted_tests::start_tests::workspacewrites::workspace_filesystem_supports_editable_checkout_operations | Checks local checkout mkdir, binary write and read, stat, recursive list and deletion.
+agent-api-reference:https://docs.example.com/reference/workspace/local-sandbox | pending | workspace | docs/src/content/en/reference/sidebars.js:920 | LocalSandbox | - | -
+agent-api-reference:https://docs.example.com/reference/workspace/platform-filesystem | pending | workspace | docs/src/content/en/reference/sidebars.js:921 | PlatformFilesystem | - | -
+agent-api-reference:https://docs.example.com/reference/workspace/platform-sandbox | pending | workspace | docs/src/content/en/reference/sidebars.js:922 | PlatformSandbox | - | -
+agent-api-reference:https://docs.example.com/reference/workspace/process-manager | pending | workspace | docs/src/content/en/reference/sidebars.js:923 | SandboxProcessManager | - | -
+agent-api-reference:https://docs.example.com/reference/workspace/sandbox | pending | workspace | docs/src/content/en/reference/sidebars.js:926 | WorkspaceSandbox | - | -
+agent-api-reference:https://docs.example.com/reference/workspace/workspace-class | pending | workspace | docs/src/content/en/reference/sidebars.js:924 | Workspace Class | - | -

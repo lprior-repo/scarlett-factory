@@ -61,7 +61,7 @@ pub enum StoreError {
     InvalidUrl,
 }
 
-const PHASES_SQL: &str = "SELECT board_key, phase_key, kind FROM factory_board_phases \
+const PHASES_SQL: &str = "SELECT board_key, phase_key, kind FROM board_phases \
 WHERE org_id = $1 AND factory_project_id = $2 \
 ORDER BY board_key, \"position\"";
 

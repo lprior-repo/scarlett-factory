@@ -1,0 +1,16 @@
+agent-api-reference:https://docs.example.com/reference/file-based-agents/config | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:400 | config.ts | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/instructions | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:401 | Instructions | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/logger | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:402 | Logger | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/memory | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:403 | Memory | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/observability | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:404 | Observability | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/processors | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:405 | Processors | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/schedules | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:406 | Schedules | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/scorers | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:407 | Scorers | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/server | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:408 | Server | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/skills | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:409 | Skills | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/storage | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:410 | Storage | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/studio | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:411 | Studio | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/subagents | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:412 | Subagents | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/tools | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:413 | Tools | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/workflows | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:414 | Workflows | - | -
+agent-api-reference:https://docs.example.com/reference/file-based-agents/workspace | pending | file-based-agents | docs/src/content/en/reference/sidebars.js:415 | Workspace | - | -

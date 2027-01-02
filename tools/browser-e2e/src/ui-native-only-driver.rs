@@ -248,7 +248,7 @@ fn clear_fixture_board(project: &str) -> Res<()> {
         .spawn()?;
     let mut stdin = psql.stdin.take().ok_or("missing fixture SQL input")?;
     stdin.write_all(
-        b"DELETE FROM factory_board_phases \
+        b"DELETE FROM board_phases \
           WHERE org_id = 'local' AND factory_project_id = :'project' AND board_key = 'work';\n\
           DELETE FROM factory_boards \
           WHERE org_id = 'local' AND factory_project_id = :'project' AND board_key = 'work' \

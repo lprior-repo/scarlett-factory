@@ -1,0 +1,3 @@
+agent-api-playground:/workspaces | pending | workspaces | packages/playground/src/App.tsx:426 | - | - | -
+agent-api-playground:/workspaces/:workspaceId | pending | workspaces | packages/playground/src/App.tsx:427 | - | - | -
+agent-api-playground:/workspaces/:workspaceId/skills/:skillName | pending | workspaces | packages/playground/src/App.tsx:429 | - | - | -

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::kit::{World, testid, until};
+use crate::kit::{World, button, testid, until};
 
 fn by_id(id: &str) -> String {
     format!("//*[@id='{id}']")
@@ -87,8 +87,7 @@ pub async fn list_searches_and_opens(world: &World) -> anyhow::Result<()> {
             .ui
             .evaluate("document.activeElement && document.activeElement.id")
             .await?
-            .as_deref()
-            == Some("prompt-search"),
+            == json!("prompt-search"),
         "the search icon must focus the search field"
     );
     world
@@ -99,7 +98,7 @@ pub async fn list_searches_and_opens(world: &World) -> anyhow::Result<()> {
     world.find(&prompt_row("Prompt Alpha")).await?;
 
     world
-        .click(&prompt_row("Prompt Alpha").to_owned() + "//a")
+        .click(&format!("{}//a", prompt_row("Prompt Alpha")))
         .await?;
     world.wait_path("/cms/prompts/").await?;
     world.wait_path("/edit").await?;

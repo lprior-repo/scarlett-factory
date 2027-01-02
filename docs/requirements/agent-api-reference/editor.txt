@@ -1,0 +1,12 @@
+agent-api-reference:https://docs.example.com/reference/editor/blob-store-provider | pending | editor | docs/src/content/en/reference/sidebars.js:282 | BlobStoreProvider | - | -
+agent-api-reference:https://docs.example.com/reference/editor/browser-provider | pending | editor | docs/src/content/en/reference/sidebars.js:294 | BrowserProvider | - | -
+agent-api-reference:https://docs.example.com/reference/editor/filesystem-provider | pending | editor | docs/src/content/en/reference/sidebars.js:303 | FilesystemProvider | - | -
+agent-api-reference:https://docs.example.com/reference/editor/agent-api-editor | pending | editor | docs/src/content/en/reference/sidebars.js:283 | AgentApiEditor Class | - | -
+agent-api-reference:https://docs.example.com/reference/editor/processor-provider | pending | editor | docs/src/content/en/reference/sidebars.js:284 | ProcessorProvider | - | -
+agent-api-reference:https://docs.example.com/reference/editor/prompt-blocks | pending | editor | docs/src/content/en/reference/sidebars.js:285 | Prompt blocks | - | -
+agent-api-reference:https://docs.example.com/reference/editor/sandbox-provider | pending | editor | docs/src/content/en/reference/sidebars.js:304 | SandboxProvider | - | -
+agent-api-reference:https://docs.example.com/reference/editor/storage-browser-ref | pending | editor | docs/src/content/en/reference/sidebars.js:295 | StorageBrowserRef | - | -
+agent-api-reference:https://docs.example.com/reference/editor/storage-workspace-ref | pending | editor | docs/src/content/en/reference/sidebars.js:305 | StorageWorkspaceRef | - | -
+agent-api-reference:https://docs.example.com/reference/editor/tool-provider | pending | editor | docs/src/content/en/reference/sidebars.js:287 | ToolProvider | - | -
+agent-api-reference:https://docs.example.com/reference/editor/tools | pending | editor | docs/src/content/en/reference/sidebars.js:286 | Tool configuration | - | -
+agent-api-reference:https://docs.example.com/reference/editor/versioning | pending | editor | docs/src/content/en/reference/sidebars.js:288 | Versioning | - | -

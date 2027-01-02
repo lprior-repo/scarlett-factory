@@ -1,0 +1,14 @@
+agent-api-reference:https://docs.example.com/reference/ai-sdk/chat-route | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:83 | chatRoute() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/handle-chat-stream | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:84 | handleChatStream() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/handle-network-stream | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:85 | handleNetworkStream() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/handle-workflow-stream | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:86 | handleWorkflowStream() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/network-route | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:87 | networkRoute() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/overview | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:82 | Overview | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/to-ai-sdk-messages | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:88 | toAISdkMessages() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/to-ai-sdk-stream | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:89 | toAISdkStream() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/to-ai-sdk-v4-messages | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:90 | toAISdkV4Messages() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/to-ai-sdk-v5-messages | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:91 | toAISdkV5Messages() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/with-agent-api | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:92 | withAgentApi() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/with-sse-heartbeat | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:93 | withSseHeartbeat() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/workflow-route | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:94 | workflowRoute() | - | -
+agent-api-reference:https://docs.example.com/reference/ai-sdk/workflow-snapshot-to-stream | pending | ai-sdk | docs/src/content/en/reference/sidebars.js:96 | workflowSnapshotToStream() | - | -

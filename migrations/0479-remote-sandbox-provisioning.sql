@@ -55,7 +55,6 @@ WHERE s.id = active.id
   AND s.deleted_at IS NULL
   AND s.delete_requested_at IS NULL;
 
-ALTER TABLE public.scarlett_remote_sandboxes ALTER COLUMN native_id DROP NOT NULL;
 ALTER TABLE public.scarlett_remote_sandboxes ALTER COLUMN working_directory DROP NOT NULL;
 ALTER TABLE public.scarlett_remote_sandboxes ALTER COLUMN id SET DEFAULT gen_random_uuid();
 ALTER TABLE public.scarlett_remote_sandboxes ALTER COLUMN id SET NOT NULL;
@@ -98,6 +97,8 @@ BEGIN
     END IF;
 END
 $migration$;
+
+ALTER TABLE public.scarlett_remote_sandboxes ALTER COLUMN native_id DROP NOT NULL;
 
 DO $migration$
 BEGIN

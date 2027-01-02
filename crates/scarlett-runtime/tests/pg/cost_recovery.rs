@@ -288,7 +288,7 @@ fn cost_id(n: u64) -> Uuid {
 async fn cost_schema(pool: &PgPool) -> TestResult {
     work_item_funding::schema_setup(pool).await?;
     sqlx::raw_sql(
-        "CREATE TABLE factory_projects (\
+        "CREATE TABLE projects (\
          id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL, \
          name text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)",
     )
@@ -306,7 +306,7 @@ async fn cost_schema(pool: &PgPool) -> TestResult {
 async fn counted_start(pool: &PgPool, budget_limit: i64) -> Result<(AttemptIdentity, Uuid), Box<dyn Error>> {
     let project = cost_id(2001);
     sqlx::query(
-        "INSERT INTO factory_projects (id,org_id,created_by,name,created_at,updated_at) \
+        "INSERT INTO projects (id,org_id,created_by,name,created_at,updated_at) \
          VALUES ($1,$2,'owner','counted fixture',now(),now())",
     )
     .bind(project)

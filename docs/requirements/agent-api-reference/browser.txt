@@ -1,0 +1,5 @@
+agent-api-reference:https://docs.example.com/reference/browser/agent-browser | pending | browser | docs/src/content/en/reference/sidebars.js:125 | AgentBrowser | - | -
+agent-api-reference:https://docs.example.com/reference/browser/browser-viewer | pending | browser | docs/src/content/en/reference/sidebars.js:126 | BrowserViewer | - | -
+agent-api-reference:https://docs.example.com/reference/browser/firecrawl-browser | pending | browser | docs/src/content/en/reference/sidebars.js:127 | FirecrawlBrowser | - | -
+agent-api-reference:https://docs.example.com/reference/browser/agent-api-browser | pending | browser | docs/src/content/en/reference/sidebars.js:128 | AgentApiBrowser Class | - | -
+agent-api-reference:https://docs.example.com/reference/browser/stagehand-browser | pending | browser | docs/src/content/en/reference/sidebars.js:129 | StagehandBrowser | - | -

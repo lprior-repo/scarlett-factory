@@ -1,4 +1,0 @@
-mastra-routes:DELETE /stored/workflows/:dynamicWorkflowId | pending | dynamic-workflows | packages/server/src/server/handlers/dynamic-workflows.ts:159 | MA04 DELETE_DYNAMIC_WORKFLOW_ROUTE | - | -
-mastra-routes:GET /stored/workflows | pending | dynamic-workflows | packages/server/src/server/handlers/dynamic-workflows.ts:23 | MA04 LIST_DYNAMIC_WORKFLOWS_ROUTE | - | -
-mastra-routes:GET /stored/workflows/:dynamicWorkflowId | pending | dynamic-workflows | packages/server/src/server/handlers/dynamic-workflows.ts:53 | MA04 GET_DYNAMIC_WORKFLOW_ROUTE | - | -
-mastra-routes:POST /stored/workflows | pending | dynamic-workflows | packages/server/src/server/handlers/dynamic-workflows.ts:90 | MA04 UPSERT_DYNAMIC_WORKFLOW_ROUTE | - | -

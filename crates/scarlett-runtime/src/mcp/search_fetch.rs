@@ -3,8 +3,8 @@ use std::{error::Error, fmt, future::Future};
 use serde::{Serialize, ser::Error as _, ser::SerializeMap, ser::SerializeSeq, ser::Serializer};
 use serde_json::{Map, Number, Value, value::RawValue};
 
-#[path = "../../../scarlett-server/src/api/factory-card-search.rs"]
-mod factory_card_search;
+#[path = "../../../scarlett-server/src/api/board/card-search.rs"]
+mod card_search;
 
 mod factory_js_text {
     pub(super) use crate::mcp::config::is_js_whitespace as is_whitespace;
@@ -63,7 +63,7 @@ where
     ListShared: FnOnce(McpProjectScope<'scope>) -> ListFuture,
     ListFuture: Future<Output = Result<Vec<Value>, ListError>>,
 {
-    let matcher = factory_card_search::CardSearch::new(query);
+    let matcher = card_search::CardSearch::new(query);
     let items = list_shared(scope).await?;
     let results = items
         .into_iter()

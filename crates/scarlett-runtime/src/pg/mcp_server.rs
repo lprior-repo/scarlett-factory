@@ -78,7 +78,7 @@ pub async fn project_repository_ids(
 ) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT repository.id::text
-         FROM factory_projects project
+         FROM projects project
          JOIN factory_project_source_control_connections connection
            ON connection.factory_project_id = project.id::text
          JOIN factory_project_repositories repository

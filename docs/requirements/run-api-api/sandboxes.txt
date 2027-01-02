@@ -1,0 +1,2 @@
+run-api-api:GET /api/v1/sandboxes | covered | sandboxes | docs/public/api-reference/run-api-api.yaml:4070 | FB08 listSandboxes | scarlett-server::dev$units::run_api_sandboxes_tests::list_sandboxes_returns_inventory | Checks inventory count and returned entry.
+run-api-api:GET /api/v1/sandboxes/{id} | covered | sandboxes | docs/public/api-reference/run-api-api.yaml:4084 | FB08 retrieveSandbox | scarlett-server::dev$units::run_api_sandboxes_tests::retrieve_sandbox_returns_provider_info | Checks provider, ID and running state.

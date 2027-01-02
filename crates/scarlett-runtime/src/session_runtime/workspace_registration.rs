@@ -18,7 +18,7 @@ const MAX_REGISTRATIONS: usize = 256;
 const READS_PER_CHECKOUT: u32 = 2;
 const MAX_POOL_LEASES: u32 = 32;
 const SCOPED: &str = "SELECT true FROM source_control_sessions s \
-    JOIN factory_projects p ON p.id::text = s.factory_project_id AND p.org_id = s.org_id \
+    JOIN projects p ON p.id::text = s.factory_project_id AND p.org_id = s.org_id \
     JOIN factory_project_repositories l ON l.id::text = s.project_repository_id \
     JOIN factory_project_source_control_connections c ON c.id::text = l.connection_id \
         AND c.factory_project_id = s.factory_project_id \
@@ -32,7 +32,7 @@ const SCOPED: &str = "SELECT true FROM source_control_sessions s \
         AND c.integration_id = ANY($10) \
     FOR SHARE OF s, l, c, i, r";
 
-const SNAPSHOT_SUPPORTED: &str = "SELECT true FROM factory_projects p \
+const SNAPSHOT_SUPPORTED: &str = "SELECT true FROM projects p \
     JOIN factory_project_repositories l ON l.id = $2::uuid \
     WHERE p.id = $1::uuid \
         AND NULLIF(btrim(p.workspace_setup_command), '') IS NULL \
@@ -881,7 +881,7 @@ async fn check_scope(
         .execute(&mut **lease)
         .await?;
     if sqlx::query_scalar::<_, bool>(
-        "SELECT true FROM factory_projects WHERE id = $1::uuid AND org_id = $2 FOR SHARE",
+        "SELECT true FROM projects WHERE id = $1::uuid AND org_id = $2 FOR SHARE",
     )
     .bind(scope.project_id().to_string())
     .bind(scope.org_id())

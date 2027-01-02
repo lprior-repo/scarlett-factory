@@ -4,11 +4,11 @@ use serde_json::{Value, json};
 
 use super::super::routes::Route;
 use crate::api;
-use crate::parity::s4::client::{
+use crate::screens::runs::client::{
     Api as RunsApi, ApiError, RequestMethod, RequestSpec, ResponseSpec,
 };
-use crate::parity::s4::common::{Empty, Failure, Loading};
-use crate::parity::s4::model::Run;
+use crate::screens::runs::common::{Empty, Failure, Loading};
+use crate::screens::runs::model::Run;
 
 const PAGE_SIZE: usize = 50;
 const MAX_WORKFLOWS: usize = 200;

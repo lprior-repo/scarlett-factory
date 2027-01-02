@@ -31,7 +31,7 @@ fn draft_conditions(
                     select { name: "condition-{index}-operator", aria_label: "Condition {index} operator", disabled: busy(), value: "{row.operator}",
                         oninput: {
                             let row_operator = row.operator.clone();
-                            move |event| {
+                            move |event: FormEvent| {
                             let operator = event.value();
                             let was_list = matches!(row_operator.as_str(), "in" | "not_in");
                             let is_list = matches!(operator.as_str(), "in" | "not_in");
@@ -41,8 +41,8 @@ fn draft_conditions(
                                     rows[index].value = rows[index].value.trim_end_matches('\n').to_owned();
                                 }
                             });
+                            }
                         },
-                        }
                         for operator in CONDITION_OPERATORS {
                             option { value: "{operator}", selected: row.operator == *operator, "{operator}" }
                         }

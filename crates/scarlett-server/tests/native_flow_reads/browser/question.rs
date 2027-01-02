@@ -158,7 +158,7 @@ async fn native_question_ui_answer_and_reconnect() -> anyhow::Result<()> {
     let pool = PgPool::connect(&db_url).await?;
     owner::install(&pool).await?;
     let project = Uuid::new_v4();
-    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'Question browser fixture', now(), now())")
+    sqlx::query("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'Question browser fixture', now(), now())")
         .bind(project).execute(&pool).await?;
     let run = owner::start_yaml(
         &pool,

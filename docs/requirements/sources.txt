@@ -1,0 +1,12 @@
+pin run_api a5cf0f89c61b81b16d0ccb812c5a8d982ca1e3c8
+pin agent_api fa6d89490e8eb6451d329397271e4d48269b37a0
+design-sha256 c39b7f954762c8c63c5218c5984d0abd7431770e2abf8213154bbe5ab04a8df8
+count design 803
+count run-api-api 165
+count agent-api-routes 465
+count agent-api-reference 466
+count run-api-web 57
+count run-api-web-v2 10
+count agent-api-playground 101
+count agent-api-corpus 625
+count run-api-corpus 285

@@ -20,7 +20,8 @@ pub mod daily;
 pub mod dispatcher;
 pub mod embed;
 pub mod events;
-pub mod fabro;
+#[path = "run_api/mod.rs"]
+pub mod run_api;
 pub mod feed;
 pub mod fleet_config;
 pub mod fleet_identity;

@@ -34,7 +34,7 @@ CREATE TABLE public.factory_open_runs (
     closed_at bigint
 );
 
-CREATE TABLE IF NOT EXISTS public.factory_board_phases (
+CREATE TABLE IF NOT EXISTS public.board_phases (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,

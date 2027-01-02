@@ -1,0 +1,273 @@
+agent-api-corpus:advanced-durable-only.ts:105 | pending | agent | docs/workflow-corpus-agent-api.md:advanced-durable-only.ts:105 | should provide access to wrapped agent | - | -
+agent-api-corpus:advanced-durable-only.ts:123 | pending | agent | docs/workflow-corpus-agent-api.md:advanced-durable-only.ts:123 | should handle multiple concurrent prepare calls | - | -
+agent-api-corpus:advanced-durable-only.ts:143 | pending | agent | docs/workflow-corpus-agent-api.md:advanced-durable-only.ts:143 | should handle MessageList serialization and deserialization | - | -
+agent-api-corpus:advanced-durable-only.ts:24 | pending | agent | docs/workflow-corpus-agent-api.md:advanced-durable-only.ts:24 | should store model in registry for runtime access | - | -
+agent-api-corpus:advanced-durable-only.ts:44 | pending | agent | docs/workflow-corpus-agent-api.md:advanced-durable-only.ts:44 | should handle multiple concurrent prepare calls | - | -
+agent-api-corpus:advanced-durable-only.ts:68 | pending | agent | docs/workflow-corpus-agent-api.md:advanced-durable-only.ts:68 | should isolate registry entries between runs | - | -
+agent-api-corpus:advanced.ts:104 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:104 | should handle string context | - | -
+agent-api-corpus:advanced.ts:123 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:123 | should handle string message input | - | -
+agent-api-corpus:advanced.ts:139 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:139 | should handle array of strings | - | -
+agent-api-corpus:advanced.ts:154 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:154 | should handle message objects with role and content | - | -
+agent-api-corpus:advanced.ts:173 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:173 | should handle array message format | - | -
+agent-api-corpus:advanced.ts:188 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:188 | should handle empty content messages | - | -
+agent-api-corpus:advanced.ts:203 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:203 | should handle multi-part content messages | - | -
+agent-api-corpus:advanced.ts:226 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:226 | should create fully JSON-serializable workflow input | - | -
+agent-api-corpus:advanced.ts:24 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:24 | should include agent instructions in workflow input | - | -
+agent-api-corpus:advanced.ts:267 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:267 | should serialize model configuration correctly | - | -
+agent-api-corpus:advanced.ts:288 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:288 | should serialize state with memory info correctly | - | -
+agent-api-corpus:advanced.ts:312 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:312 | should serialize options correctly | - | -
+agent-api-corpus:advanced.ts:340 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:340 | should handle complex tool metadata serialization | - | -
+agent-api-corpus:advanced.ts:381 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:381 | should extract model provider and modelId | - | -
+agent-api-corpus:advanced.ts:399 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:399 | should use explicit name when provided | - | -
+agent-api-corpus:advanced.ts:40 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:40 | should handle array instructions | - | -
+agent-api-corpus:advanced.ts:418 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:418 | should use ID as name when name not provided | - | -
+agent-api-corpus:advanced.ts:432 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:432 | should handle special characters in ID | - | -
+agent-api-corpus:advanced.ts:450 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:450 | should generate unique runIds for each prepare call | - | -
+agent-api-corpus:advanced.ts:474 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:474 | should generate unique messageIds for each prepare call | - | -
+agent-api-corpus:advanced.ts:496 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:496 | should allow custom runId via options | - | -
+agent-api-corpus:advanced.ts:54 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:54 | should handle empty instructions | - | -
+agent-api-corpus:advanced.ts:68 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:68 | should handle instructions override in stream options | - | -
+agent-api-corpus:advanced.ts:87 | pending | agent | docs/workflow-corpus-agent-api.md:advanced.ts:87 | should include context messages in workflow input | - | -
+agent-api-corpus:agent-id-context.ts:28 | pending | agent | docs/workflow-corpus-agent-api.md:agent-id-context.ts:28 | should populate context.agent.agentId with the agent id when agent calls a tool | - | -
+agent-api-corpus:background-tasks.ts:20 | pending | agent | docs/workflow-corpus-agent-api.md:background-tasks.ts:20 | should serialize skipBgTaskWait flag in workflow input options | - | -
+agent-api-corpus:background-tasks.ts:40 | pending | agent | docs/workflow-corpus-agent-api.md:background-tasks.ts:40 | should not set skipBgTaskWait when not provided | - | -
+agent-api-corpus:background-tasks.ts:58 | pending | agent | docs/workflow-corpus-agent-api.md:background-tasks.ts:58 | should stash backgroundTaskManager in registry entry when agent_api has bg tasks enabled | - | -
+agent-api-corpus:background-tasks.ts:87 | pending | agent | docs/workflow-corpus-agent-api.md:background-tasks.ts:87 | should include backgroundTaskPending in iteration state schema | - | -
+agent-api-corpus:constructor.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:constructor.ts:16 | should create agent with id and name | - | -
+agent-api-corpus:constructor.ts:31 | pending | agent | docs/workflow-corpus-agent-api.md:constructor.ts:31 | should use agent id as name when name is not provided | - | -
+agent-api-corpus:dynamic-memory.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:dynamic-memory.ts:16 | should propagate memory config via prepare | - | -
+agent-api-corpus:dynamic-memory.ts:39 | pending | agent | docs/workflow-corpus-agent-api.md:dynamic-memory.ts:39 | should handle thread as object with id | - | -
+agent-api-corpus:dynamic-memory.ts:59 | pending | agent | docs/workflow-corpus-agent-api.md:dynamic-memory.ts:59 | should handle string thread format | - | -
+agent-api-corpus:dynamic-memory.ts:77 | pending | agent | docs/workflow-corpus-agent-api.md:dynamic-memory.ts:77 | should return threadId and resourceId from stream | - | -
+agent-api-corpus:dynamic-memory.ts:99 | pending | agent | docs/workflow-corpus-agent-api.md:dynamic-memory.ts:99 | should serialize readOnly flag in memory config | - | -
+agent-api-corpus:fga.ts:124 | pending | agent | docs/workflow-corpus-agent-api.md:fga.ts:124 | a resumed segment executes with the resume-call actor, not the initial one | - | -
+agent-api-corpus:fga.ts:193 | pending | agent | docs/workflow-corpus-agent-api.md:fga.ts:193 | stream() rejects before the model runs when agents:execute is denied | - | -
+agent-api-corpus:fga.ts:213 | pending | agent | docs/workflow-corpus-agent-api.md:fga.ts:213 | fails closed when FGA is configured and no identity is available | - | -
+agent-api-corpus:fga.ts:230 | pending | agent | docs/workflow-corpus-agent-api.md:fga.ts:230 | a trusted system actor bypasses user-membership resolution | - | -
+agent-api-corpus:fga.ts:57 | pending | agent | docs/workflow-corpus-agent-api.md:fga.ts:57 | forwards the stream() actor into the tool execution context | - | -
+agent-api-corpus:fga.ts:91 | pending | agent | docs/workflow-corpus-agent-api.md:fga.ts:91 | tools see no actor when stream() is called without one | - | -
+agent-api-corpus:images.ts:117 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:117 | should handle multiple images in different formats | - | -
+agent-api-corpus:images.ts:142 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:142 | should handle text and image interleaved | - | -
+agent-api-corpus:images.ts:170 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:170 | should serialize image content in workflow input | - | -
+agent-api-corpus:images.ts:197 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:197 | should handle large base64 images | - | -
+agent-api-corpus:images.ts:20 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:20 | should accept raw base64 image in message content | - | -
+agent-api-corpus:images.ts:226 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:226 | should handle images with memory configuration | - | -
+agent-api-corpus:images.ts:261 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:261 | should handle empty image content gracefully | - | -
+agent-api-corpus:images.ts:284 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:284 | should handle message with only image (no text) | - | -
+agent-api-corpus:images.ts:304 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:304 | should handle special characters in image URLs | - | -
+agent-api-corpus:images.ts:44 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:44 | should handle data URI format images | - | -
+agent-api-corpus:images.ts:69 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:69 | should accept HTTP URL images in message content | - | -
+agent-api-corpus:images.ts:92 | pending | agent | docs/workflow-corpus-agent-api.md:images.ts:92 | should handle HTTPS URL images | - | -
+agent-api-corpus:input-processors.ts:18 | pending | agent | docs/workflow-corpus-agent-api.md:input-processors.ts:18 | should prepare without error when inputProcessors configured | - | -
+agent-api-corpus:input-processors.ts:45 | pending | agent | docs/workflow-corpus-agent-api.md:input-processors.ts:45 | should stream with input processors | - | -
+agent-api-corpus:input-processors.ts:73 | pending | agent | docs/workflow-corpus-agent-api.md:input-processors.ts:73 | should handle empty processors array | - | -
+agent-api-corpus:memory-metadata.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:memory-metadata.ts:16 | should handle thread with metadata in prepare | - | -
+agent-api-corpus:memory-metadata.ts:36 | pending | agent | docs/workflow-corpus-agent-api.md:memory-metadata.ts:36 | should extract threadId from object format | - | -
+agent-api-corpus:memory-metadata.ts:55 | pending | agent | docs/workflow-corpus-agent-api.md:memory-metadata.ts:55 | should return correct threadId from stream with metadata | - | -
+agent-api-corpus:memory-persistence.ts:18 | pending | agent | docs/workflow-corpus-agent-api.md:memory-persistence.ts:18 | should serialize savePerStep flag in workflow input state | - | -
+agent-api-corpus:memory-persistence.ts:38 | pending | agent | docs/workflow-corpus-agent-api.md:memory-persistence.ts:38 | should serialize observationalMemory flag in workflow input state | - | -
+agent-api-corpus:memory-persistence.ts:62 | pending | agent | docs/workflow-corpus-agent-api.md:memory-persistence.ts:62 | should default persistence flags to undefined when not set | - | -
+agent-api-corpus:memory-readonly.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:memory-readonly.ts:16 | should serialize readOnly: true in workflow input | - | -
+agent-api-corpus:memory-readonly.ts:37 | pending | agent | docs/workflow-corpus-agent-api.md:memory-readonly.ts:37 | should serialize readOnly: false in workflow input | - | -
+agent-api-corpus:memory-readonly.ts:58 | pending | agent | docs/workflow-corpus-agent-api.md:memory-readonly.ts:58 | should handle absent readOnly option | - | -
+agent-api-corpus:memory-readonly.ts:78 | pending | agent | docs/workflow-corpus-agent-api.md:memory-readonly.ts:78 | should complete stream with readOnly option | - | -
+agent-api-corpus:memory-requestcontext-inheritance.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:memory-requestcontext-inheritance.ts:16 | should produce independent workflowInputs for different memory configs | - | -
+agent-api-corpus:memory-requestcontext-inheritance.ts:48 | pending | agent | docs/workflow-corpus-agent-api.md:memory-requestcontext-inheritance.ts:48 | should serialize different readOnly values for sequential agents | - | -
+agent-api-corpus:memory.ts:11 | pending | agent | docs/workflow-corpus-agent-api.md:memory.ts:11 | should track threadId and resourceId in stream result | - | -
+agent-api-corpus:memory.ts:34 | pending | agent | docs/workflow-corpus-agent-api.md:memory.ts:34 | should handle streaming without memory options | - | -
+agent-api-corpus:memory.ts:52 | pending | agent | docs/workflow-corpus-agent-api.md:memory.ts:52 | should handle thread object with id | - | -
+agent-api-corpus:model-fallback-runtime.ts:115 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback-runtime.ts:115 | should fall back after exhausting retries on first model | - | -
+agent-api-corpus:model-fallback-runtime.ts:148 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback-runtime.ts:148 | should invoke onError when all models are exhausted | - | -
+agent-api-corpus:model-fallback-runtime.ts:17 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback-runtime.ts:17 | should fall back to second model when primary fails | - | -
+agent-api-corpus:model-fallback-runtime.ts:46 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback-runtime.ts:46 | should retry model before falling back | - | -
+agent-api-corpus:model-fallback-runtime.ts:77 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback-runtime.ts:77 | should skip disabled models in execution | - | -
+agent-api-corpus:model-fallback.ts:101 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback.ts:101 | should preserve maxRetries configuration | - | -
+agent-api-corpus:model-fallback.ts:123 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback.ts:123 | should use primary model config for modelConfig (first in list) | - | -
+agent-api-corpus:model-fallback.ts:17 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback.ts:17 | should accept model list configuration | - | -
+agent-api-corpus:model-fallback.ts:35 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback.ts:35 | should serialize model list config in workflow input | - | -
+agent-api-corpus:model-fallback.ts:61 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback.ts:61 | should filter disabled models from workflow input | - | -
+agent-api-corpus:model-fallback.ts:83 | pending | agent | docs/workflow-corpus-agent-api.md:model-fallback.ts:83 | should generate unique IDs for models without explicit ID | - | -
+agent-api-corpus:network.ts:130 | pending | agent | docs/workflow-corpus-agent-api.md:network.ts:130 | feeds the sub-agent's result into the supervisor's next model turn | - | -
+agent-api-corpus:network.ts:154 | pending | agent | docs/workflow-corpus-agent-api.md:network.ts:154 | invokes onDelegationStart with the delegation prompt | - | -
+agent-api-corpus:network.ts:183 | pending | agent | docs/workflow-corpus-agent-api.md:network.ts:183 | invokes onDelegationComplete with the sub-agent result | - | -
+agent-api-corpus:network.ts:212 | pending | agent | docs/workflow-corpus-agent-api.md:network.ts:212 | derives sub-agent memory identity from the caller (issue #23903) | - | -
+agent-api-corpus:network.ts:244 | pending | agent | docs/workflow-corpus-agent-api.md:network.ts:244 | applies onDelegationStart request-context mutations to the delegated run | - | -
+agent-api-corpus:network.ts:281 | pending | agent | docs/workflow-corpus-agent-api.md:network.ts:281 | bail() from onDelegationComplete stops the loop in the same iteration | - | -
+agent-api-corpus:network.ts:323 | pending | agent | docs/workflow-corpus-agent-api.md:network.ts:323 | surfaces a sub-agent failure to the supervisor without killing the run | - | -
+agent-api-corpus:network.ts:91 | pending | agent | docs/workflow-corpus-agent-api.md:network.ts:91 | routes a delegation tool-call to the named sub-agent and not its siblings | - | -
+agent-api-corpus:observe.ts:100 | pending | agent | docs/workflow-corpus-agent-api.md:observe.ts:100 | should support onFinish callback | - | -
+agent-api-corpus:observe.ts:124 | pending | agent | docs/workflow-corpus-agent-api.md:observe.ts:124 | should support onError callback | - | -
+agent-api-corpus:observe.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:observe.ts:16 | should have observe method available | - | -
+agent-api-corpus:observe.ts:29 | pending | agent | docs/workflow-corpus-agent-api.md:observe.ts:29 | should return stream result from observe | - | -
+agent-api-corpus:observe.ts:52 | pending | agent | docs/workflow-corpus-agent-api.md:observe.ts:52 | should support offset for efficient resume | - | -
+agent-api-corpus:observe.ts:74 | pending | agent | docs/workflow-corpus-agent-api.md:observe.ts:74 | should support onChunk callback | - | -
+agent-api-corpus:prepare.ts:117 | pending | agent | docs/workflow-corpus-agent-api.md:prepare.ts:117 | should handle memory options | - | -
+agent-api-corpus:prepare.ts:140 | pending | agent | docs/workflow-corpus-agent-api.md:prepare.ts:140 | should handle multiple tools | - | -
+agent-api-corpus:prepare.ts:15 | pending | agent | docs/workflow-corpus-agent-api.md:prepare.ts:15 | should prepare workflow input without starting execution | - | -
+agent-api-corpus:prepare.ts:38 | pending | agent | docs/workflow-corpus-agent-api.md:prepare.ts:38 | should accept string messages | - | -
+agent-api-corpus:prepare.ts:53 | pending | agent | docs/workflow-corpus-agent-api.md:prepare.ts:53 | should accept array of string messages | - | -
+agent-api-corpus:prepare.ts:68 | pending | agent | docs/workflow-corpus-agent-api.md:prepare.ts:68 | should accept message objects | - | -
+agent-api-corpus:prepare.ts:87 | pending | agent | docs/workflow-corpus-agent-api.md:prepare.ts:87 | should serialize tool metadata correctly | - | -
+agent-api-corpus:processor-pipeline.ts:107 | pending | agent | docs/workflow-corpus-agent-api.md:processor-pipeline.ts:107 | should set hasErrorProcessors flag in workflow input | - | -
+agent-api-corpus:processor-pipeline.ts:133 | pending | agent | docs/workflow-corpus-agent-api.md:processor-pipeline.ts:133 | should handle both input and output processors | - | -
+agent-api-corpus:processor-pipeline.ts:19 | pending | agent | docs/workflow-corpus-agent-api.md:processor-pipeline.ts:19 | should run processInput during preparation | - | -
+agent-api-corpus:processor-pipeline.ts:47 | pending | agent | docs/workflow-corpus-agent-api.md:processor-pipeline.ts:47 | should carry output processors in the registry entry when configured | - | -
+agent-api-corpus:processor-pipeline.ts:75 | pending | agent | docs/workflow-corpus-agent-api.md:processor-pipeline.ts:75 | should carry error processors in the registry entry | - | -
+agent-api-corpus:pubsub.ts:111 | pending | agent | docs/workflow-corpus-agent-api.md:pubsub.ts:111 | should isolate events between different runs | - | -
+agent-api-corpus:pubsub.ts:14 | pending | agent | docs/workflow-corpus-agent-api.md:pubsub.ts:14 | should emit events to the correct topic | - | -
+agent-api-corpus:pubsub.ts:151 | pending | agent | docs/workflow-corpus-agent-api.md:pubsub.ts:151 | emitChunkEvent should publish chunk events | - | -
+agent-api-corpus:pubsub.ts:168 | pending | agent | docs/workflow-corpus-agent-api.md:pubsub.ts:168 | emitErrorEvent should publish error events | - | -
+agent-api-corpus:pubsub.ts:190 | pending | agent | docs/workflow-corpus-agent-api.md:pubsub.ts:190 | emitSuspendedEvent should publish suspended events | - | -
+agent-api-corpus:pubsub.ts:38 | pending | agent | docs/workflow-corpus-agent-api.md:pubsub.ts:38 | should handle multiple event types | - | -
+agent-api-corpus:pubsub.ts:76 | pending | agent | docs/workflow-corpus-agent-api.md:pubsub.ts:76 | should emit events to the correct topic based on runId | - | -
+agent-api-corpus:reasoning-memory.ts:17 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning-memory.ts:17 | should complete stream with reasoning-capable model | - | -
+agent-api-corpus:reasoning-memory.ts:33 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning-memory.ts:33 | should serialize memory config with reasoning model | - | -
+agent-api-corpus:reasoning-memory.ts:56 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning-memory.ts:56 | should handle reasoning model without memory | - | -
+agent-api-corpus:reasoning.ts:108 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:108 | should preserve model configuration through preparation | - | -
+agent-api-corpus:reasoning.ts:129 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:129 | should handle reasoning models with memory configuration | - | -
+agent-api-corpus:reasoning.ts:155 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:155 | should handle empty reasoning response | - | -
+agent-api-corpus:reasoning.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:16 | should accept model that supports reasoning | - | -
+agent-api-corpus:reasoning.ts:170 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:170 | should handle very long reasoning content | - | -
+agent-api-corpus:reasoning.ts:189 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:189 | should handle reasoning model with prepare | - | -
+agent-api-corpus:reasoning.ts:207 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:207 | should stream with V3-style model | - | -
+agent-api-corpus:reasoning.ts:32 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:32 | should work with model that returns reasoning tokens in usage | - | -
+agent-api-corpus:reasoning.ts:49 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:49 | should stream reasoning-capable responses | - | -
+agent-api-corpus:reasoning.ts:65 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:65 | should handle interleaved text chunks | - | -
+agent-api-corpus:reasoning.ts:88 | pending | agent | docs/workflow-corpus-agent-api.md:reasoning.ts:88 | should serialize workflow input for reasoning models | - | -
+agent-api-corpus:recovery.ts:184 | pending | agent | docs/workflow-corpus-agent-api.md:recovery.ts:184 | discovers a run orphaned by a crashed host and re-drives it to a terminal state | - | -
+agent-api-corpus:recovery.ts:242 | pending | agent | docs/workflow-corpus-agent-api.md:recovery.ts:242 | recover(runId) resumes the in-flight LLM step and streams the completion | - | -
+agent-api-corpus:recovery.ts:297 | pending | agent | docs/workflow-corpus-agent-api.md:recovery.ts:297 | processor data chunks persisted before the crash survive recovery (#19375) | - | -
+agent-api-corpus:request-context-schema.ts:31 | pending | agent | docs/workflow-corpus-agent-api.md:request-context-schema.ts:31 | should pass validation when requestContext matches schema | - | -
+agent-api-corpus:request-context-schema.ts:54 | pending | agent | docs/workflow-corpus-agent-api.md:request-context-schema.ts:54 | should throw validation error when requestContext is missing required fields | - | -
+agent-api-corpus:request-context-schema.ts:72 | pending | agent | docs/workflow-corpus-agent-api.md:request-context-schema.ts:72 | should throw validation error when requestContext has invalid field types | - | -
+agent-api-corpus:request-context-schema.ts:90 | pending | agent | docs/workflow-corpus-agent-api.md:request-context-schema.ts:90 | should include agent ID in error message | - | -
+agent-api-corpus:request-context.ts:117 | pending | agent | docs/workflow-corpus-agent-api.md:request-context.ts:117 | should pass requestContext to tool execute | - | -
+agent-api-corpus:request-context.ts:151 | pending | agent | docs/workflow-corpus-agent-api.md:request-context.ts:151 | should snapshot caller entries but never the framework-managed auth token | - | -
+agent-api-corpus:request-context.ts:186 | pending | agent | docs/workflow-corpus-agent-api.md:request-context.ts:186 | should handle empty RequestContext | - | -
+agent-api-corpus:request-context.ts:205 | pending | agent | docs/workflow-corpus-agent-api.md:request-context.ts:205 | should handle RequestContext with complex values | - | -
+agent-api-corpus:request-context.ts:232 | pending | agent | docs/workflow-corpus-agent-api.md:request-context.ts:232 | should handle undefined requestContext | - | -
+agent-api-corpus:request-context.ts:247 | pending | agent | docs/workflow-corpus-agent-api.md:request-context.ts:247 | should handle RequestContext with special characters in keys | - | -
+agent-api-corpus:request-context.ts:25 | pending | agent | docs/workflow-corpus-agent-api.md:request-context.ts:25 | should accept requestContext option in prepare | - | -
+agent-api-corpus:request-context.ts:45 | pending | agent | docs/workflow-corpus-agent-api.md:request-context.ts:45 | should accept requestContext option in stream | - | -
+agent-api-corpus:request-context.ts:68 | pending | agent | docs/workflow-corpus-agent-api.md:request-context.ts:68 | should use scarlett__resourceId and scarlett__threadId from RequestContext | - | -
+agent-api-corpus:request-context.ts:89 | pending | agent | docs/workflow-corpus-agent-api.md:request-context.ts:89 | should handle RequestContext with memory options | - | -
+agent-api-corpus:save-and-errors.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:save-and-errors.ts:16 | should complete stream with normal model | - | -
+agent-api-corpus:save-and-errors.ts:32 | pending | agent | docs/workflow-corpus-agent-api.md:save-and-errors.ts:32 | should prepare successfully even with error model | - | -
+agent-api-corpus:save-and-errors.ts:48 | pending | agent | docs/workflow-corpus-agent-api.md:save-and-errors.ts:48 | should handle error model via stream without crashing | - | -
+agent-api-corpus:scorers.ts:18 | pending | agent | docs/workflow-corpus-agent-api.md:scorers.ts:18 | should serialize scorer config in workflow input | - | -
+agent-api-corpus:scorers.ts:47 | pending | agent | docs/workflow-corpus-agent-api.md:scorers.ts:47 | should handle returnScorerData option | - | -
+agent-api-corpus:scorers.ts:69 | pending | agent | docs/workflow-corpus-agent-api.md:scorers.ts:69 | should produce undefined scorers when none configured | - | -
+agent-api-corpus:scorers.ts:90 | pending | agent | docs/workflow-corpus-agent-api.md:scorers.ts:90 | should allow override scorers in stream options | - | -
+agent-api-corpus:skills-with-custom-processors.ts:18 | pending | agent | docs/workflow-corpus-agent-api.md:skills-with-custom-processors.ts:18 | should preserve workspace in registry with skills configured | - | -
+agent-api-corpus:skills-with-custom-processors.ts:46 | pending | agent | docs/workflow-corpus-agent-api.md:skills-with-custom-processors.ts:46 | should preserve workspace alongside input processors | - | -
+agent-api-corpus:stopwhen.ts:101 | pending | agent | docs/workflow-corpus-agent-api.md:stopwhen.ts:101 | should combine stopWhen with maxSteps option | - | -
+agent-api-corpus:stopwhen.ts:122 | pending | agent | docs/workflow-corpus-agent-api.md:stopwhen.ts:122 | should handle stopWhen returning true immediately | - | -
+agent-api-corpus:stopwhen.ts:144 | pending | agent | docs/workflow-corpus-agent-api.md:stopwhen.ts:144 | should handle workflow input without stopWhen (non-serializable) | - | -
+agent-api-corpus:stopwhen.ts:168 | pending | agent | docs/workflow-corpus-agent-api.md:stopwhen.ts:168 | should handle stopWhen with empty steps array | - | -
+agent-api-corpus:stopwhen.ts:17 | pending | agent | docs/workflow-corpus-agent-api.md:stopwhen.ts:17 | should accept stopWhen callback in stream options | - | -
+agent-api-corpus:stopwhen.ts:193 | pending | agent | docs/workflow-corpus-agent-api.md:stopwhen.ts:193 | should accept stopWhen callback in stream options | - | -
+agent-api-corpus:stopwhen.ts:213 | pending | agent | docs/workflow-corpus-agent-api.md:stopwhen.ts:213 | should handle async stopWhen callback | - | -
+agent-api-corpus:stopwhen.ts:48 | pending | agent | docs/workflow-corpus-agent-api.md:stopwhen.ts:48 | should handle prepare options with maxSteps | - | -
+agent-api-corpus:stopwhen.ts:68 | pending | agent | docs/workflow-corpus-agent-api.md:stopwhen.ts:68 | should handle stopWhen with tool execution | - | -
+agent-api-corpus:stream-id.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:stream-id.ts:16 | should return a runId from stream | - | -
+agent-api-corpus:stream-id.ts:34 | pending | agent | docs/workflow-corpus-agent-api.md:stream-id.ts:34 | should generate messageId in workflow input | - | -
+agent-api-corpus:stream-id.ts:50 | pending | agent | docs/workflow-corpus-agent-api.md:stream-id.ts:50 | should generate unique runIds across agents | - | -
+agent-api-corpus:stream-until-idle.ts:39 | pending | agent | docs/workflow-corpus-agent-api.md:stream-until-idle.ts:39 | falls through to a plain stream when no bg manager or memory is configured | - | -
+agent-api-corpus:stream-until-idle.ts:58 | pending | agent | docs/workflow-corpus-agent-api.md:stream-until-idle.ts:58 | closes after the initial turn when no background tasks were dispatched | - | -
+agent-api-corpus:stream-until-idle.ts:81 | pending | agent | docs/workflow-corpus-agent-api.md:stream-until-idle.ts:81 | returns a AgentApiModelOutput-shaped result (text, consumeStream, fullStream) | - | -
+agent-api-corpus:stream.ts:111 | pending | agent | docs/workflow-corpus-agent-api.md:stream.ts:111 | should serialize execution options | - | -
+agent-api-corpus:stream.ts:14 | pending | agent | docs/workflow-corpus-agent-api.md:stream.ts:14 | should stream text response and invoke onChunk callback | - | -
+agent-api-corpus:stream.ts:41 | pending | agent | docs/workflow-corpus-agent-api.md:stream.ts:41 | should stream multiple text chunks | - | -
+agent-api-corpus:stream.ts:63 | pending | agent | docs/workflow-corpus-agent-api.md:stream.ts:63 | should return runId and allow cleanup | - | -
+agent-api-corpus:stream.ts:86 | pending | agent | docs/workflow-corpus-agent-api.md:stream.ts:86 | should create fully serializable workflow input | - | -
+agent-api-corpus:structured-output.ts:130 | pending | agent | docs/workflow-corpus-agent-api.md:structured-output.ts:130 | should stream structured output correctly in chunks | - | -
+agent-api-corpus:structured-output.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:structured-output.ts:16 | should support ZodSchema structured output type | - | -
+agent-api-corpus:structured-output.ts:160 | pending | agent | docs/workflow-corpus-agent-api.md:structured-output.ts:160 | should handle complex nested object schemas in stream | - | -
+agent-api-corpus:structured-output.ts:212 | pending | agent | docs/workflow-corpus-agent-api.md:structured-output.ts:212 | should handle empty object schemas | - | -
+agent-api-corpus:structured-output.ts:231 | pending | agent | docs/workflow-corpus-agent-api.md:structured-output.ts:231 | should handle schemas with optional fields | - | -
+agent-api-corpus:structured-output.ts:254 | pending | agent | docs/workflow-corpus-agent-api.md:structured-output.ts:254 | should handle schemas with union types | - | -
+agent-api-corpus:structured-output.ts:285 | pending | agent | docs/workflow-corpus-agent-api.md:structured-output.ts:285 | should include structuredOutput schema info in workflow input serialization | - | -
+agent-api-corpus:structured-output.ts:315 | pending | agent | docs/workflow-corpus-agent-api.md:structured-output.ts:315 | should properly serialize complex schemas with descriptions | - | -
+agent-api-corpus:structured-output.ts:51 | pending | agent | docs/workflow-corpus-agent-api.md:structured-output.ts:51 | should handle array schemas wrapped in elements | - | -
+agent-api-corpus:structured-output.ts:85 | pending | agent | docs/workflow-corpus-agent-api.md:structured-output.ts:85 | should support JSONSchema7 structured output type | - | -
+agent-api-corpus:title-generation.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:title-generation.ts:16 | should complete stream with agent that could trigger title generation | - | -
+agent-api-corpus:title-generation.ts:37 | pending | agent | docs/workflow-corpus-agent-api.md:title-generation.ts:37 | should serialize thread metadata in prepare | - | -
+agent-api-corpus:title-generation.ts:56 | pending | agent | docs/workflow-corpus-agent-api.md:title-generation.ts:56 | should prepare without memory options | - | -
+agent-api-corpus:tool-approval.ts:133 | pending | agent | docs/workflow-corpus-agent-api.md:tool-approval.ts:133 | should serialize tool approval state in workflow input | - | -
+agent-api-corpus:tool-approval.ts:163 | pending | agent | docs/workflow-corpus-agent-api.md:tool-approval.ts:163 | should handle tool approval with autoResumeSuspendedTools option | - | -
+agent-api-corpus:tool-approval.ts:17 | pending | agent | docs/workflow-corpus-agent-api.md:tool-approval.ts:17 | should include requireToolApproval in workflow options when set globally | - | -
+agent-api-corpus:tool-approval.ts:193 | pending | agent | docs/workflow-corpus-agent-api.md:tool-approval.ts:193 | should stream with requireToolApproval option | - | -
+agent-api-corpus:tool-approval.ts:221 | pending | agent | docs/workflow-corpus-agent-api.md:tool-approval.ts:221 | should include onSuspended callback option in stream | - | -
+agent-api-corpus:tool-approval.ts:253 | pending | agent | docs/workflow-corpus-agent-api.md:tool-approval.ts:253 | should preserve tool metadata through workflow input | - | -
+agent-api-corpus:tool-approval.ts:288 | pending | agent | docs/workflow-corpus-agent-api.md:tool-approval.ts:288 | should propagate defaultOptions.requireToolApproval | - | -
+agent-api-corpus:tool-approval.ts:43 | pending | agent | docs/workflow-corpus-agent-api.md:tool-approval.ts:43 | should set requireToolApproval to false by default | - | -
+agent-api-corpus:tool-approval.ts:68 | pending | agent | docs/workflow-corpus-agent-api.md:tool-approval.ts:68 | should register tool with requireApproval flag | - | -
+agent-api-corpus:tool-approval.ts:94 | pending | agent | docs/workflow-corpus-agent-api.md:tool-approval.ts:94 | should handle multiple tools with mixed approval requirements | - | -
+agent-api-corpus:tool-concurrency.ts:113 | pending | agent | docs/workflow-corpus-agent-api.md:tool-concurrency.ts:113 | should force sequential execution when requireToolApproval is true | - | -
+agent-api-corpus:tool-concurrency.ts:150 | pending | agent | docs/workflow-corpus-agent-api.md:tool-concurrency.ts:150 | should handle tool-level requireApproval affecting concurrency | - | -
+agent-api-corpus:tool-concurrency.ts:18 | pending | agent | docs/workflow-corpus-agent-api.md:tool-concurrency.ts:18 | should include toolCallConcurrency in workflow options | - | -
+agent-api-corpus:tool-concurrency.ts:188 | pending | agent | docs/workflow-corpus-agent-api.md:tool-concurrency.ts:188 | should handle suspendSchema affecting concurrency | - | -
+agent-api-corpus:tool-concurrency.ts:227 | pending | agent | docs/workflow-corpus-agent-api.md:tool-concurrency.ts:227 | should handle negative toolCallConcurrency gracefully | - | -
+agent-api-corpus:tool-concurrency.ts:244 | pending | agent | docs/workflow-corpus-agent-api.md:tool-concurrency.ts:244 | should handle zero toolCallConcurrency | - | -
+agent-api-corpus:tool-concurrency.ts:261 | pending | agent | docs/workflow-corpus-agent-api.md:tool-concurrency.ts:261 | should handle very high toolCallConcurrency | - | -
+agent-api-corpus:tool-concurrency.ts:306 | pending | agent | docs/workflow-corpus-agent-api.md:tool-concurrency.ts:306 | should serialize toolCallConcurrency in workflow input | - | -
+agent-api-corpus:tool-concurrency.ts:53 | pending | agent | docs/workflow-corpus-agent-api.md:tool-concurrency.ts:53 | should prepare with tool when toolCallConcurrency not specified | - | -
+agent-api-corpus:tool-concurrency.ts:76 | pending | agent | docs/workflow-corpus-agent-api.md:tool-concurrency.ts:76 | should set toolCallConcurrency to 1 for sequential execution | - | -
+agent-api-corpus:tool-suspension.ts:123 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:123 | should support autoResumeSuspendedTools option | - | -
+agent-api-corpus:tool-suspension.ts:152 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:152 | should handle multiple tools with suspension capabilities | - | -
+agent-api-corpus:tool-suspension.ts:17 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:17 | should register tool with suspendSchema and resumeSchema | - | -
+agent-api-corpus:tool-suspension.ts:194 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:194 | should handle tool chain where one suspends | - | -
+agent-api-corpus:tool-suspension.ts:232 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:232 | should preserve memory context through suspension | - | -
+agent-api-corpus:tool-suspension.ts:267 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:267 | should include suspension-related options in workflow input | - | -
+agent-api-corpus:tool-suspension.ts:296 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:296 | should handle complex suspend/resume schema types | - | -
+agent-api-corpus:tool-suspension.ts:340 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:340 | should handle tool without suspendSchema executing normally | - | -
+agent-api-corpus:tool-suspension.ts:364 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:364 | should handle mixed tools - some with suspension, some without | - | -
+agent-api-corpus:tool-suspension.ts:56 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:56 | should serialize suspendSchema and resumeSchema in workflow input | - | -
+agent-api-corpus:tool-suspension.ts:92 | pending | agent | docs/workflow-corpus-agent-api.md:tool-suspension.ts:92 | should handle streaming with suspendable tool | - | -
+agent-api-corpus:tool-workflow-execution.ts:117 | pending | agent | docs/workflow-corpus-agent-api.md:tool-workflow-execution.ts:117 | should complete with denial result when tool approval is denied | - | -
+agent-api-corpus:tool-workflow-execution.ts:168 | pending | agent | docs/workflow-corpus-agent-api.md:tool-workflow-execution.ts:168 | should suspend workflow when tool calls suspend() | - | -
+agent-api-corpus:tool-workflow-execution.ts:206 | pending | agent | docs/workflow-corpus-agent-api.md:tool-workflow-execution.ts:206 | should resume and complete after in-execution suspension | - | -
+agent-api-corpus:tool-workflow-execution.ts:262 | pending | agent | docs/workflow-corpus-agent-api.md:tool-workflow-execution.ts:262 | should execute a single tool call and complete | - | -
+agent-api-corpus:tool-workflow-execution.ts:302 | pending | agent | docs/workflow-corpus-agent-api.md:tool-workflow-execution.ts:302 | should execute multiple tool calls and complete | - | -
+agent-api-corpus:tool-workflow-execution.ts:32 | pending | agent | docs/workflow-corpus-agent-api.md:tool-workflow-execution.ts:32 | should suspend workflow when tool requires approval | - | -
+agent-api-corpus:tool-workflow-execution.ts:355 | pending | agent | docs/workflow-corpus-agent-api.md:tool-workflow-execution.ts:355 | should handle tool errors gracefully | - | -
+agent-api-corpus:tool-workflow-execution.ts:68 | pending | agent | docs/workflow-corpus-agent-api.md:tool-workflow-execution.ts:68 | should resume and complete after tool approval | - | -
+agent-api-corpus:tools.ts:106 | pending | agent | docs/workflow-corpus-agent-api.md:tools.ts:106 | should handle tools with complex input schemas | - | -
+agent-api-corpus:tools.ts:18 | pending | agent | docs/workflow-corpus-agent-api.md:tools.ts:18 | should accept tools in agent config | - | -
+agent-api-corpus:tools.ts:39 | pending | agent | docs/workflow-corpus-agent-api.md:tools.ts:39 | should accept multiple tools | - | -
+agent-api-corpus:tools.ts:70 | pending | agent | docs/workflow-corpus-agent-api.md:tools.ts:70 | should serialize tool metadata in workflow input | - | -
+agent-api-corpus:uimessage.ts:102 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:102 | should handle content as string | - | -
+agent-api-corpus:uimessage.ts:122 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:122 | should handle content as array of parts | - | -
+agent-api-corpus:uimessage.ts:145 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:145 | should handle empty content | - | -
+agent-api-corpus:uimessage.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:16 | should accept UIMessageWithMetadata in prepare | - | -
+agent-api-corpus:uimessage.ts:167 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:167 | should stream with UIMessageWithMetadata input | - | -
+agent-api-corpus:uimessage.ts:193 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:193 | should handle metadata with nested objects | - | -
+agent-api-corpus:uimessage.ts:231 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:231 | should handle metadata with special characters | - | -
+agent-api-corpus:uimessage.ts:258 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:258 | should handle null/undefined metadata values | - | -
+agent-api-corpus:uimessage.ts:286 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:286 | should handle message ID variations | - | -
+agent-api-corpus:uimessage.ts:322 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:322 | should handle assistant messages with metadata | - | -
+agent-api-corpus:uimessage.ts:42 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:42 | should handle messages with and without metadata | - | -
+agent-api-corpus:uimessage.ts:68 | pending | agent | docs/workflow-corpus-agent-api.md:uimessage.ts:68 | should preserve metadata through workflow serialization | - | -
+agent-api-corpus:usage.ts:106 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:106 | should prepare workflow with correct structure for accumulation | - | -
+agent-api-corpus:usage.ts:126 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:126 | should handle multiple prepare calls independently | - | -
+agent-api-corpus:usage.ts:15 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:15 | should include usage data in workflow input initialization | - | -
+agent-api-corpus:usage.ts:150 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:150 | should pass temperature setting | - | -
+agent-api-corpus:usage.ts:167 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:167 | should handle missing model settings | - | -
+agent-api-corpus:usage.ts:182 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:182 | should serialize model config correctly | - | -
+agent-api-corpus:usage.ts:203 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:203 | should pass maxProcessorRetries to workflow input | - | -
+agent-api-corpus:usage.ts:220 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:220 | should default maxProcessorRetries to undefined when not specified | - | -
+agent-api-corpus:usage.ts:31 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:31 | should track model configuration in workflow input | - | -
+agent-api-corpus:usage.ts:50 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:50 | should pass includeRawChunks option to workflow | - | -
+agent-api-corpus:usage.ts:67 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:67 | should pass model settings including temperature | - | -
+agent-api-corpus:usage.ts:88 | pending | agent | docs/workflow-corpus-agent-api.md:usage.ts:88 | should initialize with zero accumulated usage | - | -
+agent-api-corpus:v3-features.ts:16 | pending | agent | docs/workflow-corpus-agent-api.md:v3-features.ts:16 | should serialize model config with version info | - | -
+agent-api-corpus:v3-features.ts:33 | pending | agent | docs/workflow-corpus-agent-api.md:v3-features.ts:33 | should complete stream with model | - | -
+agent-api-corpus:version-overrides.ts:19 | pending | agent | docs/workflow-corpus-agent-api.md:version-overrides.ts:19 | should pass requestContext-level versions through preparation | - | -
+agent-api-corpus:version-overrides.ts:45 | pending | agent | docs/workflow-corpus-agent-api.md:version-overrides.ts:45 | should accept versions in stream options | - | -
+agent-api-corpus:working-memory-context.ts:18 | pending | agent | docs/workflow-corpus-agent-api.md:working-memory-context.ts:18 | should propagate thread and resource in prepare | - | -
+agent-api-corpus:working-memory-context.ts:38 | pending | agent | docs/workflow-corpus-agent-api.md:working-memory-context.ts:38 | should exclude thread/resource when no memory options | - | -
+agent-api-corpus:working-memory-context.ts:53 | pending | agent | docs/workflow-corpus-agent-api.md:working-memory-context.ts:53 | should serialize custom tools alongside memory options | - | -
+agent-api-corpus:workspace.ts:105 | pending | agent | docs/workflow-corpus-agent-api.md:workspace.ts:105 | should work without workspace configured | - | -
+agent-api-corpus:workspace.ts:128 | pending | agent | docs/workflow-corpus-agent-api.md:workspace.ts:128 | should pass undefined workspace to tools when not configured | - | -
+agent-api-corpus:workspace.ts:20 | pending | agent | docs/workflow-corpus-agent-api.md:workspace.ts:20 | should store workspace in registry during preparation | - | -
+agent-api-corpus:workspace.ts:51 | pending | agent | docs/workflow-corpus-agent-api.md:workspace.ts:51 | should pass workspace to tool execution context | - | -

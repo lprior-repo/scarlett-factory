@@ -48,7 +48,7 @@ async fn start_run(stack: &Stack, who: &Caller) -> anyhow::Result<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn an_accepted_fabro_run_really_finishes() -> anyhow::Result<()> {
+async fn an_accepted_run_api_run_really_finishes() -> anyhow::Result<()> {
     let stack = Stack::start().await?;
     let project = stack.project("finish").await?;
     let token = stack.token(&[project]).await?;
@@ -70,7 +70,7 @@ async fn an_accepted_fabro_run_really_finishes() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn fabro_runs_pause_resume_cancel_and_refuse_other_projects() -> anyhow::Result<()> {
+async fn run_api_runs_pause_resume_cancel_and_refuse_other_projects() -> anyhow::Result<()> {
     let stack = Stack::start().await?;
     let mine = stack.project("control-a").await?;
     let other = stack.project("control-b").await?;

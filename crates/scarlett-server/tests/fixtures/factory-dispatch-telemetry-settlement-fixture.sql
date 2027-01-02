@@ -1,4 +1,4 @@
-INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at)
 VALUES ('a1000000-0000-4000-8000-000000000001', 'local', 'local', 'Fixture project', now(), now());
 
 INSERT INTO factory_project_source_control_connections

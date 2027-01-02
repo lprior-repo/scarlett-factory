@@ -287,7 +287,7 @@ async fn load_board(
              'kind', p.kind, 'nextPhases', p.next_phases, 'runner', p.runner, \
              'autoStart', p.auto_start, 'autoStartWhen', p.auto_start_when, \
              'exitTool', p.exit_tool, 'tools', p.tools, 'outcomes', p.outcomes) ORDER BY p.position) \
-             FROM factory_board_phases p WHERE p.org_id = b.org_id \
+             FROM board_phases p WHERE p.org_id = b.org_id \
                AND p.factory_project_id = b.factory_project_id AND p.board_key = b.board_key), '[]'::jsonb)) \
          FROM factory_boards b WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.board_key = $3",
     )

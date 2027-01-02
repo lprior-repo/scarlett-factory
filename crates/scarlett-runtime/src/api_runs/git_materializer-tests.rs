@@ -83,9 +83,9 @@ fn local_mirror_resolves_branch_tag_and_packages_workflow() -> Result<(), Box<dy
     run(&["init", "-q", "-b", "main"])?;
     run(&["config", "user.email", "test@example.invalid"])?;
     run(&["config", "user.name", "Test"])?;
-    std::fs::create_dir_all(seed.join(".fabro/workflows/release"))?;
+    std::fs::create_dir_all(seed.join(".run_api/workflows/release"))?;
     std::fs::write(
-        seed.join(".fabro/workflows/release/workflow.yaml"),
+        seed.join(".run_api/workflows/release/workflow.yaml"),
         "finish: done\nnodes:\n  done:\n    step: noop\n    config: {}\n",
     )?;
     run(&["add", "-A"])?;
@@ -116,7 +116,7 @@ fn local_mirror_resolves_branch_tag_and_packages_workflow() -> Result<(), Box<dy
     assert_eq!(branch.len(), 40);
     assert!(source.resolve_revision("missing").is_err());
     let version = source.package(&branch, "release")?;
-    assert_eq!(version.entrypoint, ".fabro/workflows/release/workflow.yaml");
+    assert_eq!(version.entrypoint, ".run_api/workflows/release/workflow.yaml");
     assert_eq!(version.workflow_dependencies.len(), 0);
     let missing = source.package(&branch, "unknown");
     assert!(missing.is_err());

@@ -46,7 +46,7 @@ pub enum CaptureError {
     Git(String),
 }
 
-pub fn fabro_limits() -> CaptureLimits {
+pub fn run_api_limits() -> CaptureLimits {
     CaptureLimits {
         patch_bytes: 8 * 1024 * 1024,
         file_bytes: 3 * 1024 * 1024,

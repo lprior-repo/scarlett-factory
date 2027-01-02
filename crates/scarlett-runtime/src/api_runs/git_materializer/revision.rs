@@ -393,8 +393,8 @@ fn select_entrypoint(paths: &[String], workflow: &str) -> Result<String, Materia
         return Err(entrypoint_not_found(workflow));
     }
     for candidate in [
-        format!(".fabro/workflows/{workflow}/workflow.yaml"),
-        format!(".fabro/workflows/{workflow}.yaml"),
+        format!(".run_api/workflows/{workflow}/workflow.yaml"),
+        format!(".run_api/workflows/{workflow}.yaml"),
         format!("{workflow}.yaml"),
     ] {
         if paths.iter().any(|path| path == &candidate) {
@@ -466,15 +466,15 @@ mod tests {
     }
 
     #[test]
-    fn entrypoint_selection_prefers_fabro_layout() {
+    fn entrypoint_selection_prefers_run_api_layout() {
         let tree = paths(&[
             "release.yaml",
-            ".fabro/workflows/release.yaml",
-            ".fabro/workflows/release/workflow.yaml",
+            ".run_api/workflows/release.yaml",
+            ".run_api/workflows/release/workflow.yaml",
         ]);
         assert_eq!(
             select_entrypoint(&tree, "release").unwrap(),
-            ".fabro/workflows/release/workflow.yaml"
+            ".run_api/workflows/release/workflow.yaml"
         );
         assert_eq!(select_entrypoint(&tree, "release.yaml").unwrap(), "release.yaml");
     }

@@ -132,7 +132,7 @@ async fn seed(pool: &PgPool) -> anyhow::Result<Runs> {
         (other_project, "local"),
         (foreign_project, "other-org"),
     ] {
-        sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, $2, 'local', 'Native flow fixture', now(), now())")
+        sqlx::query("INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, $2, 'local', 'Native flow fixture', now(), now())")
             .bind(id)
             .bind(org)
             .execute(pool)

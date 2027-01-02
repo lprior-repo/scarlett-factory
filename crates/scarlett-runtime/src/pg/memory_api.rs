@@ -282,11 +282,11 @@ pub async fn unobserved_messages(
     resource_id: &str,
 ) -> Result<Vec<Value>, MemoryError> {
     let statement = format!(
-        r#"{} AND org_id=$5 AND project_id=$6
+        r#"{} AND org_id=$4 AND project_id=$5
         AND {} >= COALESCE((
             SELECT date_trunc('milliseconds', "lastObservedAtZ" AT TIME ZONE 'UTC') + interval '1 millisecond'
             FROM "public"."scarlett_observational_memory"
-            WHERE "lookupKey"=$3 AND "resourceId"=$2 AND org_id=$5 AND project_id=$6
+            WHERE "lookupKey"=$3 AND "resourceId"=$2 AND org_id=$4 AND project_id=$5
             ORDER BY {} LIMIT 1
         ), '-infinity'::timestamp)
         ORDER BY "createdAt", id"#,

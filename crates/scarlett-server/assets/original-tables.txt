@@ -3,11 +3,11 @@ channel_account_links
 custom_providers
 controller_pending_invocations
 controller_thread_category_grants
-factory_attention_receipts
+attention_receipts
 factory_board_definition_versions
 factory_board_item_tombstones
 factory_board_items
-factory_board_phases
+board_phases
 factory_board_versions
 factory_boards
 factory_deferred_decisions
@@ -19,7 +19,7 @@ factory_open_runs
 factory_pending_starts
 factory_project_repositories
 factory_project_source_control_connections
-factory_projects
+projects
 factory_rule_evaluations
 factory_rule_ingress
 factory_run_bindings

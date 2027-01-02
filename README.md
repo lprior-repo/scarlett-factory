@@ -22,7 +22,7 @@ To try the board without a model, open `http://127.0.0.1:4112/dioxus/` after ins
 
 ## What to update next
 
-1. **Finish GitLab setup in the UI.** Let operators enable intake, confirm the destination and see whether comment posting is disabled, pending or complete. Repeat the [two-push fixture](crates/scarlett-server/src/api/factory-gitlab-backlog-tests.rs) on a hosted test project with a real reviewer: one MR, one card and one comment updated to the second commit.
+1. **Finish GitLab setup in the UI.** Let operators enable intake, confirm the destination and see whether comment posting is disabled, pending or complete. Repeat the [two-push fixture](crates/scarlett-server/src/api/gitlab/gitlab-backlog-tests.rs) on a hosted test project with a real reviewer: one MR, one card and one comment updated to the second commit.
 2. **Bring the embedded router in line with Billion Token Router.** Scarlett builds [its own router](crates/scarlett-router/). Its [local model](crates/ai-deals-core/src/domain.rs) is still Qwen4. Separate the GPU model from the scoring baseline, test Muse Glimmer routing and verify secret redaction for requests, streamed replies, errors and logs.
 3. **Qualify a release from a clean checkout.** Run the [release gate and publication checks](verification/README.md). Keep evidence for the tested revision, including refusal of invalid receipts. Health checks and archived model results are not release evidence.
 

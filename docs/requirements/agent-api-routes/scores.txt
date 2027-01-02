@@ -1,0 +1,6 @@
+agent-api-routes:GET /scores/entity/:entityType/:entityId | pending | scores | packages/server/src/server/handlers/scores.ts:292 | MA11 LIST_SCORES_BY_ENTITY_ID_ROUTE | - | -
+agent-api-routes:GET /scores/run/:runId | pending | scores | packages/server/src/server/handlers/scores.ts:228 | MA11 LIST_SCORES_BY_RUN_ID_ROUTE | - | -
+agent-api-routes:GET /scores/scorer/:scorerId | pending | scores | packages/server/src/server/handlers/scores.ts:261 | MA11 LIST_SCORES_BY_SCORER_ID_ROUTE | - | -
+agent-api-routes:GET /scores/scorers | pending | scores | packages/server/src/server/handlers/scores.ts:184 | MA11 LIST_SCORERS_ROUTE | - | -
+agent-api-routes:GET /scores/scorers/:scorerId | pending | scores | packages/server/src/server/handlers/scores.ts:202 | MA11 GET_SCORER_ROUTE | - | -
+agent-api-routes:POST /scores | pending | scores | packages/server/src/server/handlers/scores.ts:338 | MA11 SAVE_SCORE_ROUTE | - | -

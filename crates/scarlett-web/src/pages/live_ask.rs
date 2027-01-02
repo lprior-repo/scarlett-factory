@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::{
-    parity::s4::{
+    screens::runs::{
         client::{self, Api as RunsApi, ApiError, RequestMethod, RequestSpec, list_url, run_url},
         common::{Empty, Failure, Loading},
         model::{ListQuery, Page, Run},
@@ -27,7 +27,7 @@ struct RunContext {
     #[serde(flatten)]
     run: Run,
     #[serde(default)]
-    ask_fabro: AskAvailability,
+    ask_run_api: AskAvailability,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -208,8 +208,8 @@ pub(super) fn Ask(project_id: String, run_id: Option<String>) -> Element {
     rsx! {
         main { class: "factory-ask",
             header { class: "factory-ask-header",
-                h1 { "Ask Fabro" }
-                nav { aria_label: "Ask Fabro navigation",
+                h1 { "Ask Scarlett" }
+                nav { aria_label: "Ask Scarlett navigation",
                     match &run_id {
                         Some(id) => rsx! {
                             Link { to: Route::RunDetail { project_id: project_id.clone(), run_id: id.clone(), query: String::new() }, "Open run" }
@@ -225,10 +225,10 @@ pub(super) fn Ask(project_id: String, run_id: Option<String>) -> Element {
                 }
             }
             match &*snapshot {
-                None => rsx! { Loading { label: "Loading Ask Fabro…" } },
+                None => rsx! { Loading { label: "Loading Ask Scarlett…" } },
                 Some(Err(error)) => rsx! { Failure {
-                    title: "Couldn't load Ask Fabro",
-                    message: actionable(error, "load Ask Fabro"),
+                    title: "Couldn't load Ask Scarlett",
+                    message: actionable(error, "load Ask Scarlett"),
                     on_retry: move |_| {
                         let next = (*revision.peek()).wrapping_add(1);
                         put(revision, next);
@@ -279,7 +279,7 @@ async fn load_context(
         match list_sessions(api, project, &run.run.id).await {
             Ok(page) => sessions.extend(page.data),
             Err(error) => {
-                selection_error = Some(actionable(&error, "load Ask Fabro sessions"));
+                selection_error = Some(actionable(&error, "load Ask Scarlett sessions"));
                 break;
             }
         }
@@ -392,7 +392,7 @@ fn actionable(error: &ApiError, action: &str) -> String {
             "Another turn is active. Wait for it to finish or cancel it before you {action}."
         ),
         Some(501) => format!(
-            "The server has not implemented the Fabro session operation needed to {action} (HTTP 501). Enable the Fabro session API, then refresh. Server detail: {}",
+            "The server has not implemented the Scarlett session operation needed to {action} (HTTP 501). Enable the Scarlett session API, then refresh. Server detail: {}",
             error.message
         ),
         _ => format!("Could not {action}: {error}"),
@@ -499,7 +499,7 @@ fn Conversation(
     let current = transcript();
     let default_model = run
         .as_ref()
-        .and_then(|run| run.ask_fabro.default_model.clone())
+        .and_then(|run| run.ask_run_api.default_model.clone())
         .or_else(|| {
             sessions
                 .iter()
@@ -533,27 +533,27 @@ fn Conversation(
             }
             if let Some(run) = &run {
                 p { "Status: {run.run.status()}" }
-                if !run.ask_fabro.available {
-                    if let Some(reason) = &run.ask_fabro.unavailable_reason {
-                        p { role: "status", "Ask Fabro is not ready for this run: {reason}" }
+                if !run.ask_run_api.available {
+                    if let Some(reason) = &run.ask_run_api.unavailable_reason {
+                        p { role: "status", "Ask Scarlett is not ready for this run: {reason}" }
                     } else {
-                        p { role: "status", "Ask Fabro is not ready for this run." }
+                        p { role: "status", "Ask Scarlett is not ready for this run." }
                     }
                 }
-                if let Some(model) = &run.ask_fabro.default_model {
+                if let Some(model) = &run.ask_run_api.default_model {
                     p { "Default model: {model}" }
                 }
             }
         }
         if context.runs.is_empty() {
             div { class: "factory-ask-empty",
-                Empty { title: "No runs available", description: "Start a run before asking Fabro for run-scoped help." }
+                Empty { title: "No runs available", description: "Start a run before asking Scarlett for run-scoped help." }
                 Link { to: Route::Start { project_id: project_id.clone(), workflow_id: None }, "Start a run" }
             }
         } else if selected_run().is_none() {
             Empty {
                 title: "Choose a run",
-                description: "Fabro Ask sessions are scoped to a run so the assistant can use that run's context.",
+                description: "Scarlett Ask sessions are scoped to a run so the assistant can use that run's context.",
             }
         }
         if !sessions.is_empty() {
@@ -576,7 +576,7 @@ fn Conversation(
             }
         } else if selected_run().is_some() {
             Empty {
-                title: "No Ask Fabro session yet",
+                title: "No Ask Scarlett session yet",
                 description: "Send a prompt to create a session bound to this run.",
             }
         }
@@ -606,7 +606,7 @@ fn Conversation(
                 }
             }
             if *busy.peek() {
-                p { role: "status", "Fabro is working…" }
+                p { role: "status", "Scarlett is working…" }
             }
             if let Some(turn) = &current.active_turn {
                 div { class: "factory-ask-active-turn", "Active turn: {turn}" }
@@ -636,7 +636,7 @@ fn Conversation(
                     return;
                 }
                 let Some(run) = selected_run.peek().clone() else {
-                    put(error, Some("Choose a run before sending an Ask Fabro prompt.".into()));
+                    put(error, Some("Choose a run before sending an Ask Scarlett prompt.".into()));
                     return;
                 };
                 put(busy, true);
@@ -986,7 +986,7 @@ async fn create_session(
     run_id: &str,
     model: Option<String>,
 ) -> Result<Session, String> {
-    let mut body = json!({"title": "Ask Fabro"});
+    let mut body = json!({"title": "Ask Scarlett"});
     if let Some(model) = model.filter(|model| !model.trim().is_empty()) {
         body["model"] = Value::String(model);
     }
@@ -1001,7 +1001,7 @@ async fn create_session(
         },
     )
     .await
-    .map_err(|error| actionable(&error, "create an Ask Fabro session"))
+    .map_err(|error| actionable(&error, "create an Ask Scarlett session"))
 }
 
 async fn interrupt(
@@ -1109,7 +1109,7 @@ async fn attach(
 ) {
     state.fail(
         generation,
-        "Live Ask Fabro updates require the browser build.".into(),
+        "Live Ask Scarlett updates require the browser build.".into(),
     );
 }
 
@@ -1191,7 +1191,7 @@ async fn submit_inner(
         let status = response.status();
         let active = response
             .headers()
-            .get("x-fabro-active-turn-id")
+            .get("x-scarlett-active-turn-id")
             .filter(|id| !id.is_empty());
         let body = response.text().await.unwrap_or_default();
         let mut message = actionable(&decode_error(status, &body), "send this prompt");
@@ -1207,7 +1207,7 @@ async fn submit_inner(
     }
     let turn_id = response
         .headers()
-        .get("x-fabro-turn-id")
+        .get("x-scarlett-turn-id")
         .filter(|id| !id.is_empty());
     if let Some(turn_id) = turn_id {
         if state.current(generation) {
@@ -1242,7 +1242,7 @@ async fn submit(
     _model: Option<String>,
     _generation: u64,
 ) -> Result<String, String> {
-    Err("Ask Fabro turns require the browser build.".into())
+    Err("Ask Scarlett turns require the browser build.".into())
 }
 
 #[cfg(target_arch = "wasm32")]

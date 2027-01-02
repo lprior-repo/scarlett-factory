@@ -193,7 +193,7 @@ async fn request_budget(
             sqlx::query_scalar::<_, Uuid>(
                 "UPDATE factory_cost_approvals SET current_limit=$5,provider=$6,model=$7,grant_microusd=$8,\
                  requested_limit=$9,spent=$10,revision=revision+1,created_at=$11,expires_at=$12 \
-                 WHERE id=$1 AND org_id=$2 AND project_id=$3 AND status='pending' RETURNING id",
+                 WHERE id=$1 AND org_id=$2 AND project_id=$3 AND budget_id=$4 AND status='pending' RETURNING id",
             )
             .bind(existing.id).bind(&identity.org_id).bind(project).bind(required.budget.id)
             .bind(required.budget.limit).bind(context.provider).bind(context.model)

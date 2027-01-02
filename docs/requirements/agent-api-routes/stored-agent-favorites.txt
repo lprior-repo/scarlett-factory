@@ -1,0 +1,2 @@
+agent-api-routes:DELETE /stored/agents/:storedAgentId/favorite | pending | stored-agent-favorites | packages/server/src/server/handlers/stored-agent-favorites.ts:79 | MA14 UNFAVORITE_STORED_AGENT_ROUTE | - | -
+agent-api-routes:PUT /stored/agents/:storedAgentId/favorite | pending | stored-agent-favorites | packages/server/src/server/handlers/stored-agent-favorites.ts:33 | MA14 FAVORITE_STORED_AGENT_ROUTE | - | -

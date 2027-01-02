@@ -1,3 +1,0 @@
-fabro-api:GET /api/v1/runs/{id}/commits | pending | run-outputs | docs/public/api-reference/fabro-api.yaml:3813 | FB07 listRunCommits | - | -
-fabro-api:GET /api/v1/runs/{id}/files | pending | run-outputs | docs/public/api-reference/fabro-api.yaml:3738 | FB07 listRunFiles | - | -
-fabro-api:GET /api/v1/runs/{id}/usage | pending | run-outputs | docs/public/api-reference/fabro-api.yaml:3940 | FB15 retrieveRunUsage | - | -

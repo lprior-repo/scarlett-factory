@@ -204,7 +204,7 @@ async fn load_authorized(
          FROM factory_project_repositories r
          JOIN factory_project_source_control_connections c
            ON c.id::text = r.connection_id
-         JOIN factory_projects p
+         JOIN projects p
            ON p.id::text = c.factory_project_id AND p.org_id = $1
          JOIN source_control_repositories sr
            ON sr.id::text = r.repository_id

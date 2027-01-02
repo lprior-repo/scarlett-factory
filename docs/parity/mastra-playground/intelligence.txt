@@ -1,2 +1,0 @@
-mastra-playground:/intelligence | approved-exclusion | intelligence | packages/playground/src/App.tsx:313 | - | - | U-3
-mastra-playground:/intelligence/entities/:entityType/:entityId | approved-exclusion | intelligence | packages/playground/src/App.tsx:317 | - | - | U-3

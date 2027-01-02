@@ -1,7 +1,0 @@
-mastra-routes:GET /agents/:agentId/speakers | approved-exclusion | voice | packages/_internals/voice/src/routes/index.ts:187 | MA22 GET_SPEAKERS_DEPRECATED_ROUTE | - | U-3
-mastra-routes:GET /agents/:agentId/voice/listener | pending | voice | packages/_internals/voice/src/routes/index.ts:329 | MA22 GET_LISTENER_ROUTE | - | -
-mastra-routes:GET /agents/:agentId/voice/speakers | pending | voice | packages/_internals/voice/src/routes/index.ts:152 | MA22 GET_SPEAKERS_ROUTE | - | -
-mastra-routes:POST /agents/:agentId/listen | approved-exclusion | voice | packages/_internals/voice/src/routes/index.ts:313 | MA22 TRANSCRIBE_SPEECH_DEPRECATED_ROUTE | - | U-3
-mastra-routes:POST /agents/:agentId/speak | approved-exclusion | voice | packages/_internals/voice/src/routes/index.ts:257 | MA22 GENERATE_SPEECH_DEPRECATED_ROUTE | - | U-3
-mastra-routes:POST /agents/:agentId/voice/listen | pending | voice | packages/_internals/voice/src/routes/index.ts:273 | MA22 TRANSCRIBE_SPEECH_ROUTE | - | -
-mastra-routes:POST /agents/:agentId/voice/speak | pending | voice | packages/_internals/voice/src/routes/index.ts:201 | MA22 GENERATE_SPEECH_ROUTE | - | -

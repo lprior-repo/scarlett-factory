@@ -9,8 +9,8 @@
   - field: preconditions
     claimed: "Board has no cards"
     actual: "Only canonical factory_board_items rows block the delete; the census counts those rows, and legacy work_items cards do not block it."
-    evidence: "crates/scarlett-server/src/api/factory-board-delete.rs:143-158 and the test legacy_only_cards_do_not_block_delete at :430-458"
-  note: "Effects match the code (board and phase deletes, intake route delete and lock update, definition version bump, two audit events); factory_intake_bootstrap::ensure at line 184 runs before the transaction and may write, which the effects list does not mention, but I did not open it."
+    evidence: "crates/scarlett-server/src/api/board/board-delete.rs:143-158 and the test legacy_only_cards_do_not_block_delete at :430-458"
+  note: "Effects match the code (board and phase deletes, intake route delete and lock update, definition version bump, two audit events); intake_bootstrap::ensure at line 184 runs before the transaction and may write, which the effects list does not mention, but I did not open it."
 
 - id: post_api_schedules_scheduleId_pause
   verdict: agree
@@ -42,7 +42,7 @@
   - field: effects
     claimed: "store_create, enqueue"
     actual: "The only write on this path is a single INSERT into scarlett_observability_events with ON CONFLICT DO NOTHING; no enqueue call appears in the observability files."
-    evidence: "crates/scarlett-server/src/api/factory-observability-signal-write.rs:577-592 and :466-471"
+    evidence: "crates/scarlett-server/src/api/observability/observability-signal-write.rs:577-592 and :466-471"
   note: "The natural_key idempotency holds only when the client supplies feedbackId, since line 271 generates a UUID otherwise; a repeat with the same trace returns the stored record (lines 510-527) and a different trace gets 409; the contextMode resolve precondition (context::resolve) was not opened."
 
 - id: get_auth_me
@@ -90,7 +90,7 @@
   - field: kind
     claimed: "external_effect"
     actual: "The handler is a POST that calls the OpenAI speech provider and returns audio, so the kind should be action; external_effect is not one of the allowed kinds."
-    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:45-59 and crates/scarlett-server/src/api/factory-web-voice-agent.rs:35-39"
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:45-59 and crates/scarlett-server/src/api/voice/web-voice-agent.rs:35-39"
   note: "No durable Scarlett write is visible here, and the text-required check is at factory-legacy-api-agent-voice.rs:97; the rate_limited call before the provider call and the api_keys lookup were not opened to confirm what they record."
 
 - id: post_api_workflows_workflowId_observe_stream_legacy
@@ -119,5 +119,5 @@
   - field: effects
     claimed: "store_update"
     actual: "For code-defined agents the reorder only writes the in-memory selections map; the durable store write goes through mutations::edit_model_list (patch_locked) for the other agents."
-    evidence: "crates/scarlett-server/src/api/factory-agent-model-selection.rs:222-244 and :246-258"
+    evidence: "crates/scarlett-server/src/api/agents/agent-model-selection.rs:222-244 and :246-258"
   note: "The non-empty list precondition (line 227) and the reorderedModelIds array checks (lines 281-299) match the claim, and a repeated order yields the same list, but whether the durable patch creates a new version on each repeat was not traced."

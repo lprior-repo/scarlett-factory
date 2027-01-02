@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::{api, parity::SelectedProject, routes::Route};
+use crate::{api, screens::SelectedProject, routes::Route};
 
 #[component]
 pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Element {
@@ -59,6 +59,8 @@ pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Eleme
                                                 onclick: {
                                                 let target = project.id.clone();
                                                 let current = current_id.clone();
+                                                let route = route.clone();
+                                                let location = location.clone();
                                                 move |_| {
                                                     let target = target.clone();
                                                     let current = current.clone();

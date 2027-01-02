@@ -96,7 +96,7 @@ async fn ulid_time_equals_created_at_to_the_millisecond() -> TestResult {
 }
 
 #[tokio::test]
-async fn flow_status_maps_to_fabro_status() -> TestResult {
+async fn flow_status_maps_to_run_api_status() -> TestResult {
     let pool = pool().await?;
     let scope = scope("demo")?;
     let cases = [

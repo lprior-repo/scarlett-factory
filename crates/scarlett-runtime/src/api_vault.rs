@@ -617,7 +617,7 @@ impl VaultStore {
 pub fn validate_bootstrap_name(name: &str) -> Result<(), VaultError> {
     const BOOTSTRAP_SECRETS: &[&str] = &[
         "SESSION_SECRET",
-        "FABRO_DEV_TOKEN",
+        "SCARLETT_DEV_TOKEN",
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",
         "AWS_SESSION_TOKEN",

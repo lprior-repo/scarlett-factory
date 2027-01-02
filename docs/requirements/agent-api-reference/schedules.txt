@@ -1,0 +1,1 @@
+agent-api-reference:https://docs.example.com/reference/schedules/overview | covered | schedules | docs/src/content/en/reference/sidebars.js:718 | Overview | scarlett-server::e2e_api$schedules::schedules_create_update_pause_resume_and_delete_with_the_upstream_shape | Checks cron and timezone, next fire time, updates, pausing, resuming, and deletion.

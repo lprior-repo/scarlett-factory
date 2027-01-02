@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::{
-    api, card_metadata, command_palette, factory_switcher, features, feed, nav, parity,
+    api, card_metadata, command_palette, factory_switcher, features, feed, nav, screens,
     routes::{Route, board_route, intake_route},
     sessions,
     ui::{self, Icon, NavItem},
@@ -11,9 +11,9 @@ use api::{BoardCatalog, Project};
 pub(crate) fn App() -> Element {
     features::provide();
     use_context_provider(|| Signal::new(card_metadata::Drafts::default()));
-    let install_css = crate::parity::s2::ui::INSTALL_CSS;
-    use_context_provider(|| parity::SelectedProject(Signal::new(None)));
-    use_context_provider(parity::RunScreens::production);
+    let install_css = crate::screens::installation::ui::INSTALL_CSS;
+    use_context_provider(|| screens::SelectedProject(Signal::new(None)));
+    use_context_provider(screens::RunScreens::production);
     rsx! {
         document::Stylesheet { href: asset!("/assets/factory.css") }
         document::Stylesheet { href: asset!("/assets/insights.css") }
@@ -67,7 +67,7 @@ pub(crate) fn FactoryShell(
     let shell = use_resource(use_reactive!(|project_id| async move {
         futures::try_join!(api::project(&project_id), api::catalog(project_id.clone()))
     }));
-    let selected_project = use_context::<parity::SelectedProject>();
+    let selected_project = use_context::<screens::SelectedProject>();
     let reactive_project = project_id.clone();
     use_effect(use_reactive!(|reactive_project| {
         selected_project.choose(Some(reactive_project.clone()));

@@ -30,6 +30,8 @@ BEGIN
         );
     END IF;
     ALTER TABLE public.scarlett_agent_thread_leases
-        ADD PRIMARY KEY (org_id, project_id, agent_id, resource_id, thread_id)
-        NULLS NOT DISTINCT;
+        DROP CONSTRAINT IF EXISTS scarlett_agent_thread_leases_scope_key;
+    ALTER TABLE public.scarlett_agent_thread_leases
+        ADD CONSTRAINT scarlett_agent_thread_leases_scope_key
+        UNIQUE NULLS NOT DISTINCT (org_id, project_id, agent_id, resource_id, thread_id);
 END $$;

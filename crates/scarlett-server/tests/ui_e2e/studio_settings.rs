@@ -10,19 +10,19 @@ pub async fn studio_settings_save_connection(world: &World) -> anyhow::Result<()
         .goto(&format!("/factories/{project}/studio/settings"))
         .await?;
     world.settled().await?;
-    world.wait_text("Mastra connection").await?;
-    world.find(&by_id("mastra-instance-url")).await?;
+    world.wait_text("Scarlett connection").await?;
+    world.find(&by_id("scarlett-instance-url")).await?;
     world.wait_text("No request headers").await?;
 
-    world.fill(&by_id("mastra-instance-url"), "   ").await?;
+    world.fill(&by_id("scarlett-instance-url"), "   ").await?;
     world.click(&button("Save changes")).await?;
     world.wait_text("Enter the server URL").await?;
 
     world
-        .fill(&by_id("mastra-instance-url"), " http://localhost:4111 ")
+        .fill(&by_id("scarlett-instance-url"), " http://localhost:4111 ")
         .await?;
     world
-        .fill(&by_id("mastra-api-prefix"), " /custom-api ")
+        .fill(&by_id("scarlett-api-prefix"), " /custom-api ")
         .await?;
     world.click(&button("Add header")).await?;
     world.find(&by_id("header-name-0")).await?;
@@ -32,15 +32,15 @@ pub async fn studio_settings_save_connection(world: &World) -> anyhow::Result<()
     world.click(&button("Discard")).await?;
     world.wait_no_text("Unsaved changes").await?;
     anyhow::ensure!(
-        world.value(&by_id("mastra-instance-url")).await?.is_empty(),
+        world.value(&by_id("scarlett-instance-url")).await?.is_empty(),
         "Discard must restore the saved (empty) connection"
     );
 
     world
-        .fill(&by_id("mastra-instance-url"), " http://localhost:4111 ")
+        .fill(&by_id("scarlett-instance-url"), " http://localhost:4111 ")
         .await?;
     world
-        .fill(&by_id("mastra-api-prefix"), " /custom-api ")
+        .fill(&by_id("scarlett-api-prefix"), " /custom-api ")
         .await?;
     world.click(&button("Add header")).await?;
     world.find(&by_id("header-name-0")).await?;
@@ -50,11 +50,11 @@ pub async fn studio_settings_save_connection(world: &World) -> anyhow::Result<()
     world.wait_text("Connection saved").await?;
     world.wait_no_text("Unsaved changes").await?;
     anyhow::ensure!(
-        world.value(&by_id("mastra-instance-url")).await? == "http://localhost:4111",
+        world.value(&by_id("scarlett-instance-url")).await? == "http://localhost:4111",
         "saved values are trimmed"
     );
     anyhow::ensure!(
-        world.value(&by_id("mastra-api-prefix")).await? == "/custom-api",
+        world.value(&by_id("scarlett-api-prefix")).await? == "/custom-api",
         "api prefix is trimmed"
     );
     anyhow::ensure!(
@@ -70,13 +70,13 @@ pub async fn studio_settings_save_connection(world: &World) -> anyhow::Result<()
 
     world.reload().await?;
     world.settled().await?;
-    world.wait_text("Mastra connection").await?;
+    world.wait_text("Scarlett connection").await?;
     anyhow::ensure!(
-        world.value(&by_id("mastra-instance-url")).await? == "http://localhost:4111",
+        world.value(&by_id("scarlett-instance-url")).await? == "http://localhost:4111",
         "connection survives a reload"
     );
     anyhow::ensure!(
-        world.value(&by_id("mastra-api-prefix")).await? == "/custom-api",
+        world.value(&by_id("scarlett-api-prefix")).await? == "/custom-api",
         "api prefix survives a reload"
     );
     world.wait_text("No request headers").await?;
@@ -106,7 +106,7 @@ pub async fn studio_resources_lists_cards(world: &World) -> anyhow::Result<()> {
         .goto(&format!("/factories/{project}/studio/resources"))
         .await?;
     world.settled().await?;
-    world.wait_text("Mastra APIs").await?;
+    world.wait_text("Scarlett APIs").await?;
     for title in [
         "Documentation",
         "Github",

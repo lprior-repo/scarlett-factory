@@ -1,0 +1,3 @@
+agent-api-routes:DELETE /v1/responses/:responseId | pending | responses | packages/server/src/server/handlers/responses.ts:1168 | MA20 DELETE_RESPONSE_ROUTE | - | -
+agent-api-routes:GET /v1/responses/:responseId | pending | responses | packages/server/src/server/handlers/responses.ts:1137 | MA20 GET_RESPONSE_ROUTE | - | -
+agent-api-routes:POST /v1/responses | pending | responses | packages/server/src/server/handlers/responses.ts:1030 | MA20 CREATE_RESPONSE_ROUTE | - | -

@@ -249,7 +249,7 @@ pub async fn capture_final(pool: &PgPool, run_id: Uuid, workspace: &Path) -> Res
         }
     };
     let scope = RunScope::new(&org, &project, run_id);
-    match safe_git::capture(workspace, &base, &safe_git::fabro_limits()).await {
+    match safe_git::capture(workspace, &base, &safe_git::run_api_limits()).await {
         Err(error) => {
             unavailable_final(&mut transaction, run_id, &detail(&error)).await?;
         }

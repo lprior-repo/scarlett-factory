@@ -6494,29 +6494,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "scarlett-ma18-schedules"
-version = "0.1.0"
-dependencies = [
- "async-stream",
- "async-trait",
- "axum",
- "form_urlencoded",
- "futures-util",
- "http-body-util",
- "jiff 0.2.46",
- "jiff-cron",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "tower",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "scarlett-native"
 version = "0.1.0"
 dependencies = [
@@ -6526,7 +6503,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "scarlett-parity"
+name = "scarlett-requirements"
 version = "0.1.0"
 dependencies = [
  "serde_json",
@@ -6637,6 +6614,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "scarlett-schedules"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "axum",
+ "form_urlencoded",
+ "futures-util",
+ "http-body-util",
+ "jiff 0.2.46",
+ "jiff-cron",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "scarlett-scrub"
 version = "0.1.0"
 dependencies = [
@@ -6706,9 +6706,9 @@ dependencies = [
  "scarlett-build-assets",
  "scarlett-core",
  "scarlett-flow",
- "scarlett-ma18-schedules",
  "scarlett-router",
  "scarlett-runtime",
+ "scarlett-schedules",
  "scarlett-scrub",
  "serde",
  "serde_json",

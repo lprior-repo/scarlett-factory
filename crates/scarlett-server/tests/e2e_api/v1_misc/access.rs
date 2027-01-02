@@ -87,7 +87,7 @@ async fn insert_session(
     let id = Uuid::new_v4();
     let hash = Sha256::digest(format!("e2e-access-{id}").as_bytes());
     sqlx::query(
-        "INSERT INTO fabro_auth_sessions \
+        "INSERT INTO scarlett_auth_sessions \
          (id, token_hash, issuer, subject, login, provider, user_agent, created_at, last_seen_at, expires_at) \
          VALUES ($1, $2, 'scarlett:local', $3, 'local', $4, $5, now(), now() + $6::interval, now() + interval '1 day')",
     )
@@ -108,7 +108,7 @@ fn cli_entry(entry: &Value, id: Uuid, provider: &str, agent: &str) -> bool {
         && entry["current"] == json!(false)
         && entry["provider"] == json!(provider)
         && entry["login"] == json!("local")
-        && entry["label"] == json!("Fabro CLI")
+        && entry["label"] == json!("Scarlett CLI")
         && entry["userAgent"] == json!(agent)
         && entry["revocable"] == json!(true)
         && entry["createdAt"].as_str().is_some()
@@ -243,7 +243,7 @@ async fn user_and_auth_me_report_the_local_identity_and_refuse_other_callers()
             "/api/v1/auth/me",
             None,
             "application/json",
-            &[("cookie", "fabro-demo=1")],
+            &[("cookie", "run-api-demo=1")],
         )
         .await?;
     if demo.status != 200 || demo.json != local_me(true) {
@@ -288,16 +288,16 @@ async fn cli_sessions_are_listed_per_identity_and_revocable_without_losing_auth(
         failures.push(format!("empty sessions: {} {}", empty.status, empty.text));
     }
 
-    let recent = insert_session(&stack, "local", "local", "fabro-cli/two", "0 minutes").await?;
-    let older = insert_session(&stack, "local", "github", "fabro-cli/one", "-1 minute").await?;
-    let foreign = insert_session(&stack, "other", "local", "fabro-cli/foreign", "0 minutes").await?;
+    let recent = insert_session(&stack, "local", "local", "run-api-cli/two", "0 minutes").await?;
+    let older = insert_session(&stack, "local", "github", "run-api-cli/one", "-1 minute").await?;
+    let foreign = insert_session(&stack, "other", "local", "run-api-cli/foreign", "0 minutes").await?;
 
     let listed = stack.get(&local, "/api/v1/auth/sessions").await?;
     let rows = listed.json["sessions"].as_array().cloned().unwrap_or_default();
     if listed.status != 200
         || rows.len() != 2
-        || !cli_entry(&rows[0], recent, "local", "fabro-cli/two")
-        || !cli_entry(&rows[1], older, "github", "fabro-cli/one")
+        || !cli_entry(&rows[0], recent, "local", "run-api-cli/two")
+        || !cli_entry(&rows[1], older, "github", "run-api-cli/one")
     {
         failures.push(format!("listed sessions: {} {}", listed.status, listed.text));
     }
@@ -334,7 +334,7 @@ async fn cli_sessions_are_listed_per_identity_and_revocable_without_losing_auth(
         .await?;
     expect_error(&mut failures, &foreign_delete, 404, "Auth session not found.", None);
     let foreign_intact: bool = sqlx::query_scalar(
-        "SELECT revoked_at IS NULL FROM fabro_auth_sessions WHERE id = $1",
+        "SELECT revoked_at IS NULL FROM scarlett_auth_sessions WHERE id = $1",
     )
     .bind(foreign)
     .fetch_one(stack.pool())
@@ -353,7 +353,7 @@ async fn cli_sessions_are_listed_per_identity_and_revocable_without_losing_auth(
     let rows = remaining.json["sessions"].as_array().cloned().unwrap_or_default();
     if remaining.status != 200
         || rows.len() != 1
-        || !cli_entry(&rows[0], older, "github", "fabro-cli/one")
+        || !cli_entry(&rows[0], older, "github", "run-api-cli/one")
     {
         failures.push(format!("remaining sessions: {} {}", remaining.status, remaining.text));
     }

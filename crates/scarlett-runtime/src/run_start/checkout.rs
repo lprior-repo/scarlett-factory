@@ -1668,7 +1668,7 @@ pub async fn provision(
         let linked = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM factory_project_repositories r \
              JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id \
-             JOIN factory_projects p ON p.id::text = c.factory_project_id \
+             JOIN projects p ON p.id::text = c.factory_project_id \
              WHERE r.id::text = $1 AND c.factory_project_id = $2 \
                AND p.org_id = $3)",
         )

@@ -231,7 +231,7 @@ fn validate_path(path: &str) -> Result<(), VersionError> {
 
 fn is_dot(path: &str, source: &str) -> bool {
     let extension_dot = path.rsplit_once('.').is_some_and(|(_, extension)| {
-        extension.eq_ignore_ascii_case("fabro")
+        extension.eq_ignore_ascii_case("run_api")
             || extension.eq_ignore_ascii_case("dot")
             || extension.eq_ignore_ascii_case("gv")
     });

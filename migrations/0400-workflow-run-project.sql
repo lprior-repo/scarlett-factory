@@ -36,7 +36,7 @@ SET status = 'paused',
     metadata = jsonb_set(
         COALESCE(s.metadata, '{}'::jsonb),
         '{scarlettLegacyProjectError}',
-        to_jsonb('project could not be determined; set target.projectId before resuming'),
+        to_jsonb('project could not be determined; set target.projectId before resuming'::text),
         true
     )
 WHERE s.target ->> 'type' = 'workflow'

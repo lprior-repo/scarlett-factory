@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS factory_project_source_control_connections (
     created_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS factory_projects (
+CREATE TABLE IF NOT EXISTS projects (
     id uuid NOT NULL,
     org_id text NOT NULL,
     created_by text NOT NULL,
@@ -160,7 +160,7 @@ DO $$ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint WHERE conname = 'factory_projects_pkey'
     ) THEN
-        ALTER TABLE ONLY factory_projects ADD CONSTRAINT factory_projects_pkey PRIMARY KEY (id);
+        ALTER TABLE ONLY projects ADD CONSTRAINT factory_projects_pkey PRIMARY KEY (id);
     END IF;
 END $$;
 
@@ -206,7 +206,7 @@ CREATE INDEX IF NOT EXISTS factory_project_source_control_connections_project_id
 
 CREATE UNIQUE INDEX IF NOT EXISTS factory_project_source_control_connections_project_integration_ ON factory_project_source_control_connections USING btree (factory_project_id, integration_id, installation_id);
 
-CREATE INDEX IF NOT EXISTS factory_projects_org_updated_at_idx ON factory_projects USING btree (org_id, updated_at);
+CREATE INDEX IF NOT EXISTS factory_projects_org_updated_at_idx ON projects USING btree (org_id, updated_at);
 
 CREATE UNIQUE INDEX IF NOT EXISTS factory_sandbox_env_revisions_org_project_key ON factory_sandbox_env_revisions USING btree (org_id, project_id);
 

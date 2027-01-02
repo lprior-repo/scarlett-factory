@@ -1,0 +1,1 @@
+run-api-api:POST /api/v1/completions | covered | completions | docs/public/api-reference/run-api-api.yaml:6033 | FB14 createCompletion | scarlett-server::dev$units::run_api::models::tests::completions_validate_select_and_return_usage | Checks completion validation, selected model and usage.

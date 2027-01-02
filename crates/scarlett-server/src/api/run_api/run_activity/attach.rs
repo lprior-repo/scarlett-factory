@@ -1,0 +1,887 @@
+use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use axum::body::{Body, Bytes};
+use crate::request_view::RequestView;
+use axum::http::{HeaderValue, header};
+use axum::response::Response;
+use scarlett_runtime::api_runs::{
+    self, EventSource, GuardError, PgEventSource, StreamGuard, StreamItem, StreamPageRequest,
+};
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
+use uuid::Uuid;
+
+use super::events::query;
+use super::{database, internal, redactor, run_id};
+use crate::units::contract::stream::{RUN_API_KEEP_ALIVE, RUN_API_KEEP_ALIVE_EVERY, run_api_frame};
+use crate::units::contract::{ApiError, ApiPrincipal, PrincipalKind, ProjectScope};
+
+#[path = "attach-projects.rs"]
+mod projects;
+use projects::{
+    authorized_projects, current_projects, head_cursors, project_texts, seed_cursors, validate_runs,
+};
+
+const SUBSCRIBER_BUFFER: usize = 256;
+const RUN_BATCH: usize = 32;
+const EVENT_BATCH: usize = 256;
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
+const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+const EMPTY_GRACE: Duration = Duration::from_secs(30);
+
+static HUBS: LazyLock<AsyncMutex<HashMap<(String, String), Arc<Hub>>>> =
+    LazyLock::new(|| AsyncMutex::new(HashMap::new()));
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Close {
+    Slow,
+    AccessChanged,
+    VerificationFailed,
+}
+
+impl Close {
+    fn message(self) -> &'static str {
+        match self {
+            Close::Slow => "reader too slow; reconnect each run with its after cursor",
+            Close::AccessChanged => "project access changed; reconnect to attach again",
+            Close::VerificationFailed => "project access could not be re-verified; reconnect",
+        }
+    }
+
+    fn retryable(self) -> bool {
+        matches!(self, Close::Slow | Close::VerificationFailed)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Access {
+    Local,
+    Credential { id: Uuid, kind: &'static str },
+}
+
+#[derive(Clone)]
+struct Grants {
+    access: Access,
+    user: String,
+    projects: Vec<Uuid>,
+}
+
+fn access(principal: &ApiPrincipal) -> Access {
+    match principal.kind() {
+        PrincipalKind::Local | PrincipalKind::Operator => Access::Local,
+        PrincipalKind::Session { credential_id } => Access::Credential {
+            id: *credential_id,
+            kind: "session",
+        },
+        PrincipalKind::Token { credential_id } => Access::Credential {
+            id: *credential_id,
+            kind: "token",
+        },
+        PrincipalKind::Worker { credential_id, .. } => Access::Credential {
+            id: *credential_id,
+            kind: "worker",
+        },
+    }
+}
+
+fn grants(principal: &ApiPrincipal) -> Grants {
+    Grants {
+        access: access(principal),
+        user: principal.user_id().to_owned(),
+        projects: principal.projects().to_vec(),
+    }
+}
+
+pub(super) struct RunGuard {
+    pool: sqlx::PgPool,
+    org: String,
+    project: Uuid,
+    run: Uuid,
+    grants: Grants,
+}
+
+impl RunGuard {
+    pub(super) fn for_request(
+        pool: &sqlx::PgPool,
+        principal: &ApiPrincipal,
+        project: Uuid,
+        run: Uuid,
+    ) -> Self {
+        Self {
+            pool: pool.clone(),
+            org: principal.org_id().to_owned(),
+            project,
+            run,
+            grants: grants(principal),
+        }
+    }
+
+    async fn worker_still_active(&self) -> Result<bool, GuardError> {
+        let Access::Credential { id, kind: "worker" } = self.grants.access else {
+            return Ok(true);
+        };
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM scarlett_api_credentials \
+             WHERE id = $1 AND org_id = $2 AND user_id = $3 AND kind = 'worker' \
+               AND run_id = $4 AND revoked_at IS NULL AND expires_at > now())",
+        )
+        .bind(id)
+        .bind(&self.org)
+        .bind(&self.grants.user)
+        .bind(self.run)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| GuardError::Unavailable)
+    }
+}
+
+impl StreamGuard for RunGuard {
+    fn check(&self) -> Pin<Box<dyn Future<Output = Result<(), GuardError>> + Send + '_>> {
+        Box::pin(async move {
+            if !self.worker_still_active().await? {
+                return Err(GuardError::Revoked);
+            }
+            let projects = current_projects(&self.pool, &self.org, &self.grants)
+                .await
+                .map_err(|_| GuardError::Unavailable)?;
+            if projects.contains(&self.project) {
+                Ok(())
+            } else {
+                Err(GuardError::Revoked)
+            }
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+struct Filter {
+    granted: Vec<Uuid>,
+    project: Option<Uuid>,
+    runs: Option<HashSet<Uuid>>,
+}
+
+impl Filter {
+    fn projects(&self) -> Vec<Uuid> {
+        match self.project {
+            Some(project) if self.granted.contains(&project) => vec![project],
+            Some(_) => Vec::new(),
+            None => self.granted.clone(),
+        }
+    }
+
+    fn allows(&self, project: Uuid, run: Uuid) -> bool {
+        let project_allowed = match self.project {
+            Some(allowed) => allowed == project && self.granted.contains(&project),
+            None => self.granted.contains(&project),
+        };
+        project_allowed && self.runs.as_ref().is_none_or(|runs| runs.contains(&run))
+    }
+}
+
+struct Subscription {
+    grants: Grants,
+    filter: Filter,
+    positions: HashMap<Uuid, u64>,
+    completed: HashSet<Uuid>,
+    sender: mpsc::Sender<Arc<StreamItem>>,
+    closed: oneshot::Sender<Close>,
+}
+
+#[derive(Clone)]
+struct Subscriber {
+    id: u64,
+    grants: Grants,
+    filter: Filter,
+}
+
+struct HubState {
+    next_subscriber: u64,
+    subscribers: HashMap<u64, Subscription>,
+    scan_after: Option<Uuid>,
+    refreshed_at: tokio::time::Instant,
+    empty_since: Option<tokio::time::Instant>,
+    reader: Option<u64>,
+    generation: u64,
+}
+
+impl HubState {
+    fn new() -> Self {
+        Self {
+            next_subscriber: 0,
+            subscribers: HashMap::new(),
+            scan_after: None,
+            refreshed_at: tokio::time::Instant::now(),
+            empty_since: None,
+            reader: None,
+            generation: 0,
+        }
+    }
+}
+
+struct Hub {
+    pool: sqlx::PgPool,
+    org: String,
+    state: AsyncMutex<HubState>,
+    empty_grace: Duration,
+}
+
+struct Client {
+    hub: Arc<Hub>,
+    id: u64,
+    receiver: mpsc::Receiver<Arc<StreamItem>>,
+    closed: oneshot::Receiver<Close>,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let hub = Arc::clone(&self.hub);
+        let id = self.id;
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                hub.state.lock().await.subscribers.remove(&id);
+            });
+        }
+    }
+}
+
+pub(super) async fn global(request: RequestView<'_>, pool: &sqlx::PgPool) -> Result<Response, ApiError> {
+    let principal = request
+        .extensions
+        .get::<ApiPrincipal>()
+        .ok_or_else(ApiError::unauthorized)?;
+    principal.require_user()?;
+    let grants = grants(principal);
+    let project = if request.headers.contains_key(ProjectScope::HEADER) {
+        Some(
+            ProjectScope::from_headers(pool, principal, request.headers)
+                .await?
+                .project_id(),
+        )
+    } else {
+        None
+    };
+    let hub = shared_hub(pool.clone(), principal.org_id()).await;
+    let prepared = hub
+        .prepare(
+            grants,
+            Filter {
+                granted: Vec::new(),
+                project,
+                runs: run_filter(request)?,
+            },
+        )
+        .await?;
+    let (sender, receiver) = mpsc::channel(SUBSCRIBER_BUFFER);
+    let (closed, close_receiver) = oneshot::channel();
+    let (hub, id) = hub.attach(prepared, sender, closed).await;
+    Ok(response(
+        Client {
+            hub,
+            id,
+            receiver,
+            closed: close_receiver,
+        },
+        redactor(request.headers),
+    ))
+}
+
+fn hub_key(pool: &sqlx::PgPool, org: &str) -> (String, String) {
+    let options = pool.connect_options();
+    let database = format!(
+        "{}:{}/{}",
+        options.get_host(),
+        options.get_port(),
+        options.get_database().unwrap_or("")
+    );
+    (org.to_owned(), database)
+}
+
+async fn shared_hub(pool: sqlx::PgPool, org: &str) -> Arc<Hub> {
+    let key = hub_key(&pool, org);
+    let mut hubs = HUBS.lock().await;
+    Arc::clone(hubs.entry(key).or_insert_with(|| {
+        Arc::new(Hub {
+            pool,
+            org: org.to_owned(),
+            state: AsyncMutex::new(HubState::new()),
+            empty_grace: EMPTY_GRACE,
+        })
+    }))
+}
+
+struct Prepared {
+    grants: Grants,
+    filter: Filter,
+    positions: HashMap<Uuid, u64>,
+    completed: HashSet<Uuid>,
+}
+
+fn start_reader(state: &mut HubState) -> Option<u64> {
+    if state.reader.is_some() {
+        return None;
+    }
+    state.generation = state.generation.saturating_add(1);
+    state.reader = Some(state.generation);
+    Some(state.generation)
+}
+
+fn spawn_reader(hub: &Arc<Hub>, generation: u64) {
+    let hub = Arc::clone(hub);
+    tokio::spawn(async move { hub.read(generation).await });
+}
+
+impl Hub {
+    fn key(&self) -> (String, String) {
+        hub_key(&self.pool, &self.org)
+    }
+
+    #[cfg(test)]
+    async fn ensure_reader(self: &Arc<Self>) {
+        let _hubs = HUBS.lock().await;
+        let generation = start_reader(&mut *self.state.lock().await);
+        if let Some(generation) = generation {
+            spawn_reader(self, generation);
+        }
+    }
+
+    async fn prepare(&self, grants: Grants, mut filter: Filter) -> Result<Prepared, ApiError> {
+        filter.granted = current_projects(&self.pool, &self.org, &grants)
+            .await
+            .map_err(database)?;
+        let projects = filter.projects();
+        if projects.is_empty() && (filter.project.is_some() || filter.runs.is_some()) {
+            return Err(ApiError::not_found("Project not found."));
+        }
+        let (positions, completed) = if projects.is_empty() {
+            (HashMap::new(), HashSet::new())
+        } else {
+            if let Some(runs) = &filter.runs {
+                validate_runs(&self.pool, &self.org, &projects, runs).await?;
+            }
+            let heads =
+                head_cursors(&self.pool, &self.org, &projects, filter.runs.as_ref()).await?;
+            seed_cursors(heads)
+        };
+        Ok(Prepared {
+            grants,
+            filter,
+            positions,
+            completed,
+        })
+    }
+
+    async fn attach(
+        self: &Arc<Self>,
+        prepared: Prepared,
+        sender: mpsc::Sender<Arc<StreamItem>>,
+        closed: oneshot::Sender<Close>,
+    ) -> (Arc<Hub>, u64) {
+        let mut hubs = HUBS.lock().await;
+        let hub = Arc::clone(hubs.entry(self.key()).or_insert_with(|| Arc::clone(self)));
+        let (id, generation) = {
+            let mut state = hub.state.lock().await;
+            state.next_subscriber = state.next_subscriber.saturating_add(1);
+            let id = state.next_subscriber;
+            state.subscribers.insert(
+                id,
+                Subscription {
+                    grants: prepared.grants,
+                    filter: prepared.filter,
+                    positions: prepared.positions,
+                    completed: prepared.completed,
+                    sender,
+                    closed,
+                },
+            );
+            (id, start_reader(&mut state))
+        };
+        drop(hubs);
+        if let Some(generation) = generation {
+            spawn_reader(&hub, generation);
+        }
+        (hub, id)
+    }
+
+    async fn read(self: Arc<Self>, generation: u64) {
+        loop {
+            match self.reader_state(generation).await {
+                Reader::Active => {}
+                Reader::Stale => return,
+                Reader::Drained => {
+                    if self.drain(generation).await {
+                        continue;
+                    }
+                    return;
+                }
+            }
+            if self.refresh_due().await {
+                if self.refresh().await.is_err() {
+                    self.close_all(Close::VerificationFailed).await;
+                    continue;
+                }
+            }
+            let _ = self.poll().await;
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    async fn reader_state(&self, generation: u64) -> Reader {
+        let mut state = self.state.lock().await;
+        if state.reader != Some(generation) {
+            return Reader::Stale;
+        }
+        if !state.subscribers.is_empty() {
+            state.empty_since = None;
+            return Reader::Active;
+        }
+        let since = *state
+            .empty_since
+            .get_or_insert_with(tokio::time::Instant::now);
+        if since.elapsed() < self.empty_grace {
+            return Reader::Active;
+        }
+        Reader::Drained
+    }
+
+    async fn drain(self: &Arc<Self>, generation: u64) -> bool {
+        let mut hubs = HUBS.lock().await;
+        let mut state = self.state.lock().await;
+        if state.reader != Some(generation) {
+            return false;
+        }
+        if !state.subscribers.is_empty() {
+            return true;
+        }
+        if state
+            .empty_since
+            .is_none_or(|since| since.elapsed() < self.empty_grace)
+        {
+            return true;
+        }
+        state.reader = None;
+        state.empty_since = None;
+        state.scan_after = None;
+        hubs.retain(|_, stored| !Arc::ptr_eq(stored, self));
+        false
+    }
+
+    async fn refresh_due(&self) -> bool {
+        self.state.lock().await.refreshed_at.elapsed() >= REFRESH_INTERVAL
+    }
+
+    async fn subscribers(&self) -> Vec<Subscriber> {
+        self.state
+            .lock()
+            .await
+            .subscribers
+            .iter()
+            .map(|(id, subscription)| Subscriber {
+                id: *id,
+                grants: subscription.grants.clone(),
+                filter: subscription.filter.clone(),
+            })
+            .collect()
+    }
+
+    async fn refresh(&self) -> Result<(), ()> {
+        let subscribers = self.subscribers().await;
+        let mut current = Vec::with_capacity(subscribers.len());
+        for subscriber in &subscribers {
+            let granted = current_projects(&self.pool, &self.org, &subscriber.grants)
+                .await
+                .map_err(|_| ())?;
+            current.push((subscriber.id, granted));
+        }
+        let mut state = self.state.lock().await;
+        for (id, granted) in current {
+            let changed = state
+                .subscribers
+                .get(&id)
+                .is_some_and(|stored| stored.filter.granted != granted);
+            if changed {
+                if let Some(removed) = state.subscribers.remove(&id) {
+                    let _ = removed.closed.send(Close::AccessChanged);
+                }
+            }
+        }
+        state.refreshed_at = tokio::time::Instant::now();
+        Ok(())
+    }
+
+    async fn close_all(&self, close: Close) {
+        let mut state = self.state.lock().await;
+        for (_, removed) in state.subscribers.drain() {
+            let _ = removed.closed.send(close);
+        }
+    }
+
+    async fn poll(&self) -> Result<(), ()> {
+        let subscribers = self.subscribers().await;
+        let projects = authorized_projects(&subscribers);
+        if projects.is_empty() {
+            return Ok(());
+        }
+        let mut after = self.state.lock().await.scan_after;
+        let mut budget = EVENT_BATCH;
+        loop {
+            let rows = self.run_page(&projects, after).await.map_err(|_| ())?;
+            if rows.is_empty() {
+                self.state.lock().await.scan_after = None;
+                return Ok(());
+            }
+            let more = rows.len() > RUN_BATCH;
+            for row in rows.iter().take(RUN_BATCH) {
+                let previous = after;
+                after = Some(row.run);
+                let position = {
+                    let mut state = self.state.lock().await;
+                    prepare_run(&mut state, row.project, row.run, row.head, row.terminal)
+                };
+                let Some(position) = position else {
+                    continue;
+                };
+                if budget == 0 {
+                    self.state.lock().await.scan_after = previous;
+                    return Ok(());
+                }
+                match self
+                    .read_run(row.project, row.run, position, &mut budget)
+                    .await
+                {
+                    Ok(()) | Err(ReadRun::Missing) => {}
+                    Err(ReadRun::Failed) => return Err(()),
+                }
+                if budget == 0 {
+                    self.state.lock().await.scan_after = previous;
+                    return Ok(());
+                }
+            }
+            if !more {
+                self.state.lock().await.scan_after = None;
+                return Ok(());
+            }
+        }
+    }
+
+    async fn run_page(
+        &self,
+        projects: &[Uuid],
+        after: Option<Uuid>,
+    ) -> Result<Vec<RunRow>, sqlx::Error> {
+        use sqlx::Row;
+        let rows = sqlx::query(
+            "SELECT m.run_id, m.project_id, f.status AS status, \
+             COALESCE((SELECT MAX(rs.first_stream_seq + rs.count - 1) \
+                       FROM flow.run_stream rs WHERE rs.run_id = m.run_id), 0)::bigint AS head \
+             FROM public.scarlett_api_runs m \
+             LEFT JOIN flow.run f ON f.run_id = m.run_id AND f.project_id = m.project_id \
+             WHERE m.org = $1 AND m.project_id = ANY($2) \
+               AND ($3::uuid IS NULL OR m.run_id > $3) \
+             ORDER BY m.run_id LIMIT $4",
+        )
+        .bind(&self.org)
+        .bind(project_texts(projects))
+        .bind(after)
+        .bind((RUN_BATCH + 1) as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let project_text: String = row.try_get("project_id")?;
+                let project = Uuid::parse_str(&project_text).map_err(|error| {
+                    sqlx::Error::Protocol(format!("invalid run project ID: {error}").into())
+                })?;
+                let head: i64 = row.try_get("head")?;
+                let head = u64::try_from(head)
+                    .map_err(|_| sqlx::Error::Protocol("invalid event stream head".into()))?;
+                let status: Option<String> = row.try_get("status")?;
+                Ok(RunRow {
+                    run: row.try_get("run_id")?,
+                    project,
+                    head,
+                    terminal: !matches!(status.as_deref(), Some("running" | "waiting-budget")),
+                })
+            })
+            .collect()
+    }
+
+    async fn read_run(
+        &self,
+        project: Uuid,
+        run: Uuid,
+        mut after: u64,
+        budget: &mut usize,
+    ) -> Result<(), ReadRun> {
+        loop {
+            if *budget == 0 {
+                return Ok(());
+            }
+            let scope = api_runs::Scope::new(self.org.clone(), project.to_string())
+                .map_err(|_| ReadRun::Failed)?;
+            let source = PgEventSource::new(self.pool.clone(), scope);
+            let page = source
+                .read_page(StreamPageRequest {
+                    run,
+                    after,
+                    limit: (*budget).min(api_runs::STREAM_PAGE_MAX),
+                })
+                .await
+                .map_err(|error| match error {
+                    api_runs::SourceError::NotFound | api_runs::SourceError::Deleted => {
+                        ReadRun::Missing
+                    }
+                    api_runs::SourceError::Failed(_) => ReadRun::Failed,
+                })?;
+            if page.items.is_empty() {
+                return Ok(());
+            }
+            *budget = budget.saturating_sub(page.items.len());
+            let more = page.has_more;
+            let next = page.items.last().map(|item| item.seq);
+            let mut state = self.state.lock().await;
+            publish_page(
+                &mut state,
+                project,
+                page.items,
+                page.head,
+                page.status.is_terminal(),
+            );
+            let empty = state.subscribers.is_empty();
+            drop(state);
+            if empty || !more {
+                return Ok(());
+            }
+            let Some(next) = next else {
+                return Ok(());
+            };
+            after = next;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ReadRun {
+    Missing,
+    Failed,
+}
+
+enum Reader {
+    Active,
+    Stale,
+    Drained,
+}
+
+struct RunRow {
+    run: Uuid,
+    project: Uuid,
+    head: u64,
+    terminal: bool,
+}
+
+fn prepare_run(
+    state: &mut HubState,
+    project: Uuid,
+    run: Uuid,
+    head: u64,
+    terminal: bool,
+) -> Option<u64> {
+    let mut after = None;
+    for subscription in state.subscribers.values_mut() {
+        if !subscription.filter.allows(project, run) {
+            continue;
+        }
+        let position = match subscription.positions.get(&run).copied() {
+            Some(position) => position,
+            None => {
+                if subscription.completed.contains(&run) {
+                    continue;
+                }
+                subscription.positions.insert(run, 0);
+                0
+            }
+        };
+        if position >= head {
+            if terminal {
+                subscription.positions.remove(&run);
+                subscription.completed.insert(run);
+            }
+            continue;
+        }
+        after = Some(after.map_or(position, |current: u64| current.min(position)));
+    }
+    after
+}
+
+fn publish_page(
+    state: &mut HubState,
+    project: Uuid,
+    items: Vec<StreamItem>,
+    head: u64,
+    terminal: bool,
+) {
+    let mut slow = Vec::new();
+    let mut run = None;
+    for item in items {
+        run = Some(item.run);
+        let run = item.run;
+        let seq = item.seq;
+        let item = Arc::new(item);
+        for (id, subscription) in &mut state.subscribers {
+            if slow.contains(id) || !subscription.filter.allows(project, run) {
+                continue;
+            }
+            let Some(position) = subscription.positions.get_mut(&run) else {
+                continue;
+            };
+            if seq <= *position {
+                continue;
+            }
+            match subscription.sender.try_send(Arc::clone(&item)) {
+                Ok(()) => *position = seq,
+                Err(_) => slow.push(*id),
+            }
+        }
+    }
+    if terminal {
+        if let Some(run) = run {
+            for subscription in state.subscribers.values_mut() {
+                if subscription
+                    .positions
+                    .get(&run)
+                    .is_some_and(|position| *position >= head)
+                {
+                    subscription.positions.remove(&run);
+                    subscription.completed.insert(run);
+                }
+            }
+        }
+    }
+    for id in slow {
+        if let Some(removed) = state.subscribers.remove(&id) {
+            let _ = removed.closed.send(Close::Slow);
+        }
+    }
+}
+
+fn response(client: Client, redactor: Option<scarlett_scrub::Redactor>) -> Response {
+    let state = StreamState {
+        client,
+        redactor,
+        cursors: HashMap::new(),
+        keepalive: tokio::time::Instant::now() + RUN_API_KEEP_ALIVE_EVERY,
+        close: None,
+        done: false,
+    };
+    let frames = futures_util::stream::unfold(state, |mut state| async move {
+        if state.done {
+            return None;
+        }
+        loop {
+            if state.close.is_some() {
+                match state.client.receiver.try_recv() {
+                    Ok(item) => return Some((Ok(buffer_frame(&mut state, item)), state)),
+                    Err(_) => {
+                        let close = state.close.take().unwrap_or(Close::VerificationFailed);
+                        state.done = true;
+                        return Some((Ok(error_bytes(close, &state.cursors)), state));
+                    }
+                }
+            }
+            if let Some(close) = closed_now(&mut state.client.closed) {
+                state.close = Some(close);
+                continue;
+            }
+            let keepalive = tokio::time::sleep_until(state.keepalive);
+            tokio::select! {
+                biased;
+                closed = &mut state.client.closed => {
+                    state.close = Some(closed.unwrap_or(Close::VerificationFailed));
+                }
+                () = keepalive => {
+                    state.keepalive = tokio::time::Instant::now() + RUN_API_KEEP_ALIVE_EVERY;
+                    return Some((Ok::<_, Infallible>(Bytes::from_static(RUN_API_KEEP_ALIVE.as_bytes())), state));
+                }
+                received = state.client.receiver.recv() => {
+                    match received {
+                        Some(item) => return Some((Ok(buffer_frame(&mut state, item)), state)),
+                        None => {
+                            state.done = true;
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let mut response = Response::new(Body::from_stream(frames));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
+}
+
+fn buffer_frame(state: &mut StreamState, item: Arc<StreamItem>) -> Bytes {
+    let cursor = state.cursors.entry(item.run).or_insert(0);
+    *cursor = (*cursor).max(item.seq);
+    run_api_frame(&item, state.redactor.as_ref())
+}
+
+fn closed_now(receiver: &mut oneshot::Receiver<Close>) -> Option<Close> {
+    use tokio::sync::oneshot::error::TryRecvError;
+    match receiver.try_recv() {
+        Ok(close) => Some(close),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Closed) => Some(Close::VerificationFailed),
+    }
+}
+
+struct StreamState {
+    client: Client,
+    redactor: Option<scarlett_scrub::Redactor>,
+    cursors: HashMap<Uuid, u64>,
+    keepalive: tokio::time::Instant,
+    close: Option<Close>,
+    done: bool,
+}
+
+fn error_bytes(close: Close, cursors: &HashMap<Uuid, u64>) -> Bytes {
+    let cursors = cursors
+        .iter()
+        .map(|(run, seq)| (api_runs::uuid_to_ulid(*run).to_string(), *seq))
+        .collect::<HashMap<_, _>>();
+    let body = serde_json::json!({
+        "error": close.message(),
+        "retryable": close.retryable(),
+        "cursors": cursors,
+    });
+    Bytes::from(format!("data: {body}\n\n"))
+}
+
+fn run_filter(request: RequestView<'_>) -> Result<Option<HashSet<Uuid>>, ApiError> {
+    let Some(raw) = query(request, "run_id") else {
+        return Ok(None);
+    };
+    let mut runs = HashSet::new();
+    for part in raw
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        let id = run_id(part)
+            .map_err(|error| ApiError::bad_request(format!("invalid run_id '{part}': {error}")))?;
+        runs.insert(id);
+    }
+    Ok((!runs.is_empty()).then_some(runs))
+}
+
+#[cfg(test)]
+#[path = "attach-tests.rs"]
+mod tests;

@@ -1,2 +1,2 @@
-#[path = "../src/parity/mod.rs"]
-mod parity;
+#[path = "../src/contract/mod.rs"]
+mod contract;

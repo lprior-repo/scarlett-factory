@@ -152,7 +152,7 @@ impl World {
         );
         std::fs::create_dir_all(&shots)?;
         let provider = Provider::start().await?;
-        let settings = shots.join("fabro-settings.toml");
+        let settings = shots.join("run-api-settings.toml");
         std::fs::write(
             &settings,
             "[server.sandbox.providers.docker]\nenabled = true\n",
@@ -190,7 +190,7 @@ impl World {
                 env("SCARLETT_TURN_PROVIDER_URL", provider.base()),
                 env("SCARLETT_TURN_PROVIDER_KEY", "scripted"),
                 env("SCARLETT_TURN_MODEL", "scripted"),
-                env("SCARLETT_FABRO_SETTINGS", &settings.to_string_lossy()),
+                env("SCARLETT_RUN_API_SETTINGS", &settings.to_string_lossy()),
                 env("SCARLETT_INSTALL_TOKEN", INSTALL_TOKEN),
                 env("SCARLETT_INSTALL_GITHUB_API_BASE_URL", &provider_origin),
                 env("SCARLETT_INSTALL_OPENAI_BASE_URL", &provider_origin),
@@ -224,7 +224,7 @@ impl World {
     pub async fn seed_project(&self, name: &str) -> anyhow::Result<Uuid> {
         let id = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+            "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) \
              VALUES ($1, 'local', 'local', $2, now(), now())",
         )
         .bind(id)

@@ -6,7 +6,7 @@ use web_sys::{HtmlDialogElement, KeyboardEvent};
 
 use crate::{
     api, features,
-    parity::SelectedProject,
+    screens::SelectedProject,
     routes::Route,
     shell::{ShellCatalog, catalog_for_project},
 };

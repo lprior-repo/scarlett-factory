@@ -24,7 +24,7 @@ fn check(call: &Call, operation: &str, slice: &str, path: &str, failures: &mut V
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SCARLETT_TEST_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn pinned_system_attach_and_github_routes_return_exact_typed_501() -> anyhow::Result<()> {
+async fn pinned_system_attach_and_authenticated_github_contracts() -> anyhow::Result<()> {
     let stack = Stack::start().await?;
     let project = stack.project("misc-retired").await?;
     let caller = Caller::token(&stack.token(&[project]).await?, project);
@@ -38,15 +38,18 @@ async fn pinned_system_attach_and_github_routes_return_exact_typed_501() -> anyh
         ("getSystemRepairRuns", "/api/v1/system/repair/runs"),
         ("retrieveServerSettings", "/api/v1/settings"),
         ("attachEvents", "/api/v1/attach"),
-        ("getGithubRepo", "/api/v1/repos/github/scarlett/factory"),
     ] {
         let call = stack.get(&caller, path).await?;
-        check(&call, operation, if operation == "attachEvents" { "FB06" } else if operation == "getGithubRepo" { "FB09" } else { "FB16" }, path, &mut failures);
+        check(&call, operation, if operation == "attachEvents" { "FB06" } else { "FB16" }, path, &mut failures);
     }
     let call = stack.post(&caller, "/api/v1/system/prune/runs", &json!({})).await?;
     check(&call, "pruneRuns", "FB16", "/api/v1/system/prune/runs", &mut failures);
     let call = stack.post(&caller, "/api/v1/webhooks/github", &json!({"zen": "test"})).await?;
-    check(&call, "receiveGithubWebhook", "FB09", "/api/v1/webhooks/github", &mut failures);
+    anyhow::ensure!(call.status == 401, "unsigned webhook returned {}", call.status);
+    let repo = stack.get(&caller, "/api/v1/repos/github/scarlett/factory").await?;
+    anyhow::ensure!((repo.status == 200 && repo.json["accessible"] == false) ||
+        (repo.status == 503 && repo.json["errors"][0]["detail"] == "GitHub integration unavailable."),
+        "unbound repository returned {} {}", repo.status, repo.text);
 
     anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())

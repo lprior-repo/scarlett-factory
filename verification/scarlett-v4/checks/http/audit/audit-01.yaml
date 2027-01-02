@@ -11,7 +11,7 @@
 - id: patch_web_factory_work_items_id
   verdict: agree
   field_issues: []
-  note: "Writes happen in one transaction that updates board and work rows only when a field changed (crates/scarlett-server/src/api/factory-work-item-patch-store.rs:230-300); audit is written on every successful call even when nothing changed (crates/scarlett-server/src/api/factory-work-item-patch-route.rs:80, 111-129), so 'none' for idempotency holds."
+  note: "Writes happen in one transaction that updates board and work rows only when a field changed (crates/scarlett-server/src/api/work_items/work-item-patch-store.rs:230-300); audit is written on every successful call even when nothing changed (crates/scarlett-server/src/api/work_items/work-item-patch-route.rs:80, 111-129), so 'none' for idempotency holds."
 
 - id: get_api_system_packages
   verdict: agree
@@ -26,7 +26,7 @@
 - id: get_web_github_pat
   verdict: agree
   field_issues: []
-  note: "The GET branch only calls load, which runs a single SELECT on integration_settings (crates/scarlett-server/src/api/factory-github-pat.rs:68-75, 148-170); the INSERT is only on the POST path at line 195."
+  note: "The GET branch only calls load, which runs a single SELECT on integration_settings (crates/scarlett-server/src/api/github/github-pat.rs:68-75, 148-170); the INSERT is only on the POST path at line 195."
 
 - id: get_web_github_status
   verdict: disagree
@@ -34,8 +34,8 @@
   - field: effects
     claimed: "store_create"
     actual: "Schema DDL on every configured status read: CREATE TABLE IF NOT EXISTS source_control_installations and CREATE UNIQUE INDEX IF NOT EXISTS on it. This handler creates no rows; the following SELECT is read-only."
-    evidence: "crates/scarlett-server/src/api/factory-status-voice.rs:132-140 defines the DDL and line 84 calls it, and lines 87-91 run the read-only SELECT."
-  note: "mutates true and idempotent are right, since the DDL is idempotent. The public gate is consistent with the handler's own documented unauthenticated disabled response (factory-status-voice.rs:30-33)."
+    evidence: "crates/scarlett-server/src/api/board/status-voice.rs:132-140 defines the DDL and line 84 calls it, and lines 87-91 run the read-only SELECT."
+  note: "mutates true and idempotent are right, since the DDL is idempotent. The public gate is consistent with the handler's own documented unauthenticated disabled response (board/status-voice.rs:30-33)."
 
 - id: post_api_workflows_workflowId_time_travel_stream
   verdict: agree
@@ -45,7 +45,7 @@
 - id: get_api_observability_logs
   verdict: agree
   field_issues: []
-  note: "The read path only parses parameters and calls read_page; the file contains no INSERT, UPDATE, DELETE or CREATE statements (crates/scarlett-server/src/api/factory-observability-events.rs:119-162)."
+  note: "The read path only parses parameters and calls read_page; the file contains no INSERT, UPDATE, DELETE or CREATE statements (crates/scarlett-server/src/api/observability/observability-events.rs:119-162)."
 
 - id: post_api_agents_agentId_stream_until_idle
   verdict: disagree
@@ -59,7 +59,7 @@
 - id: post_api_observability_scores_aggregate
   verdict: agree
   field_issues: []
-  note: "The aggregate runs inside a BEGIN READ ONLY transaction that is rolled back (crates/scarlett-server/src/api/factory-observability-score-aggregate.rs:217-245), and the file has no write statements. The ADMISSION semaphore is in-memory concurrency control, not state."
+  note: "The aggregate runs inside a BEGIN READ ONLY transaction that is rolled back (crates/scarlett-server/src/api/observability/observability-score-aggregate.rs:217-245), and the file has no write statements. The ADMISSION semaphore is in-memory concurrency control, not state."
 
 - id: get_api_v1_conversations_conversationId
   verdict: agree
@@ -69,7 +69,7 @@
 - id: post_api_memory_threads_threadId_working_memory
   verdict: agree
   field_issues: []
-  note: "The handler opens a transaction and locks the thread row with SELECT FOR UPDATE, then writes working memory (crates/scarlett-server/src/api/factory-memory-working.rs:157-200, 271-275). The agent_gate body was not opened, so the agentId precondition was checked only in the signature."
+  note: "The handler opens a transaction and locks the thread row with SELECT FOR UPDATE, then writes working memory (crates/scarlett-server/src/api/memory/memory-working.rs:157-200, 271-275). The agent_gate body was not opened, so the agentId precondition was checked only in the signature."
 
 - id: get_api_datasets_datasetId_experiments_experimentId
   verdict: agree
@@ -82,18 +82,18 @@
   - field: effects
     claimed: "store_update"
     actual: "In-memory write to the process-wide Selections map (an RwLock over a HashMap). Nothing is written to the database or a file, so the selection is lost on restart."
-    evidence: "crates/scarlett-server/src/api/factory-agent-model-selection.rs:202-206 calls selections.change, and lines 119-133 write only self.0 with no persist call."
-  note: "mutates true is right because the registry outlives the request, and idempotent holds because repeating the same selection leaves the same entry (factory-agent-model-selection.rs:119-133)."
+    evidence: "crates/scarlett-server/src/api/agents/agent-model-selection.rs:202-206 calls selections.change, and lines 119-133 write only self.0 with no persist call."
+  note: "mutates true is right because the registry outlives the request, and idempotent holds because repeating the same selection leaves the same entry (agents/agent-model-selection.rs:119-133)."
 
 - id: delete_api_stored_workspaces_storedWorkspaceId
   verdict: agree
   field_issues: []
-  note: "The handler checks existence, then runs two DELETE statements (versions first, then the workspace) on the pool without a transaction (crates/scarlett-server/src/api/factory-stored-workspaces.rs:353-400). cascade_delete describes application-level deletes, not a database cascade. A failure between the two statements would leave the workspace row with its versions gone."
+  note: "The handler checks existence, then runs two DELETE statements (versions first, then the workspace) on the pool without a transaction (crates/scarlett-server/src/api/stored_resources/stored-workspaces.rs:353-400). cascade_delete describes application-level deletes, not a database cascade. A failure between the two statements would leave the workspace row with its versions gone."
 
 - id: delete_api_observability_scores
   verdict: agree
   field_issues: []
-  note: "DELETE_SQL removes matching rows from scarlett_observability_events inside a transaction (crates/scarlett-server/src/api/factory-observability-signal-delete.rs:31, 146-158), and an empty id list returns early with no change (factory-observability-signal-delete.rs:176-177)."
+  note: "DELETE_SQL removes matching rows from scarlett_observability_events inside a transaction (crates/scarlett-server/src/api/observability/observability-signal-delete.rs:31, 146-158), and an empty id list returns early with no change (observability/observability-signal-delete.rs:176-177)."
 
 - id: post_api_stored_mcp_clients_mcpClientId_versions_versionId_restore
   verdict: agree
@@ -108,4 +108,4 @@
 - id: get_web_gitlab_subscriptions
   verdict: agree
   field_issues: []
-  note: "list_subscriptions calls fetch_subscriptions, which runs query_as SELECTs scoped to the organization (crates/scarlett-server/src/api/factory-gitlab-subscriptions-read.rs:40-94, 120-150)."
+  note: "list_subscriptions calls fetch_subscriptions, which runs query_as SELECTs scoped to the organization (crates/scarlett-server/src/api/gitlab/gitlab-subscriptions-read.rs:40-94, 120-150)."

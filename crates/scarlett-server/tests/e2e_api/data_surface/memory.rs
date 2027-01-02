@@ -213,7 +213,7 @@ async fn memory_threads_messages_status_config_and_scope() -> anyhow::Result<()>
         .post(
             &owner,
             "/api/memory/observational-memory/buffer-status",
-            &json!({"agentId":AGENT,"resourceId":"surface-resource","threadId":"surface-thread"}),
+            &json!({"agentId":"code-agent","resourceId":"surface-resource","threadId":"surface-thread"}),
         )
         .await?;
     expect(&buffer, 200, "observation buffer status")?;

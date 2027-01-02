@@ -23,7 +23,7 @@ fn http(message: &str) -> BenchError {
 async fn seed_project(pool: &PgPool) -> Result<Uuid> {
     let project = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'Latency fixture', now(), now())",
+        "INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1, 'local', 'local', 'Latency fixture', now(), now())",
     )
     .bind(project)
     .execute(pool)

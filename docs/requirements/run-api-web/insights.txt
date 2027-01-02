@@ -1,0 +1,3 @@
+run-api-web:insights | pending | insights | apps/run-api-web/app/router.tsx:142 | Insights | - | -
+run-api-web:insights#index | covered | insights | apps/run-api-web/app/router.tsx:144 | InsightsEditor | scarlett-server::ui_e2e$insights_list_this_projects_queries_only | Lists the current project’s saved query and hides another project’s query.
+run-api-web:insights/new | covered | insights | apps/run-api-web/app/router.tsx:145 | InsightsNew | scarlett-web::scarlett-web$parity::s11::tests::new_query_vdom_links_every_template_to_real_editor | Renders SQL starter templates and checks their editor links.

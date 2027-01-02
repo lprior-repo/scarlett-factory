@@ -33,7 +33,7 @@ mod new_session;
 mod operations;
 mod overview;
 mod pages;
-mod parity;
+mod screens;
 mod routes;
 mod rule_decisions;
 mod schedules;

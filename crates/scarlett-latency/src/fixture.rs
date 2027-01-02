@@ -235,7 +235,7 @@ async fn seed_projects(
     let orgs = vec![org_id.to_owned(); PROJECT_COUNT];
     let names = (0..PROJECT_COUNT).map(|index| format!("Latency fixture {index}")).collect::<Vec<_>>();
     sqlx::query(
-        "INSERT INTO public.factory_projects (id,org_id,created_by,name,created_at,updated_at) \
+        "INSERT INTO public.projects (id,org_id,created_by,name,created_at,updated_at) \
          SELECT id,org,'local',name,now(),now() FROM UNNEST($1::uuid[],$2::text[],$3::text[]) \
          AS p(id,org,name) ON CONFLICT (id) DO NOTHING",
     )

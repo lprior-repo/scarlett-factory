@@ -40,11 +40,11 @@ async fn setup(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     initialize_public_workflow_schema(pool).await?;
     sqlx::raw_sql(OLDER_SCHEMA).execute(pool).await?;
     sqlx::raw_sql(
-        "CREATE TABLE public.factory_projects (id text PRIMARY KEY, org_id text NOT NULL); \
+        "CREATE TABLE public.projects (id text PRIMARY KEY, org_id text NOT NULL); \
          CREATE TABLE public.factory_run_bindings (\
              id text PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL, \
              thread_id text NOT NULL, resource_id text NOT NULL); \
-         INSERT INTO public.factory_projects VALUES ('project-a', 'org'); \
+         INSERT INTO public.projects VALUES ('project-a', 'org'); \
          ALTER TABLE public.scarlett_workflow_runs ALTER COLUMN project_id SET DEFAULT 'project-a'; \
          ALTER TABLE public.scarlett_workflow_snapshot ALTER COLUMN project_id SET DEFAULT 'project-a'; \
          ALTER TABLE legacy.scarlett_workflow_snapshot ALTER COLUMN project_id SET DEFAULT 'project-a'",
@@ -197,10 +197,16 @@ async fn run_expired_owner_lock_order_case(
     .await?;
 
     let import_pool = pool.clone();
-    let importer = tokio::spawn(async move {
-        let workflow = workflow.to_owned();
-        let run_id = run_id.to_owned();
-        import_workflow_history_v1(&import_pool, "legacy", &workflow, &run_id).await
+    let workflow_owned = workflow.to_owned();
+    let run_id_owned = run_id.to_owned();
+    let runtime = tokio::runtime::Handle::current();
+    let importer = tokio::task::spawn_blocking(move || {
+        runtime.block_on(import_workflow_history_v1(
+            &import_pool,
+            "legacy",
+            &workflow_owned,
+            &run_id_owned,
+        ))
     });
     wait_for_locking_queries(
         pool,
@@ -367,7 +373,7 @@ async fn replace_native_adopts_proven_project_and_skips_conflicts() -> Result<()
         assert_eq!(replaced.1["status"], "legacy");
 
         sqlx::query(
-            "INSERT INTO public.factory_projects VALUES ('project-b', 'org')",
+            "INSERT INTO public.projects VALUES ('project-b', 'org')",
         )
         .execute(&pool)
         .await?;
@@ -971,7 +977,7 @@ async fn unresolved_project_is_retained_until_a_later_boot_can_resolve_it()
         .execute(&pool)
         .await?;
         sqlx::query(
-            "INSERT INTO public.factory_projects VALUES ('project-b', 'org'); \
+            "INSERT INTO public.projects VALUES ('project-b', 'org'); \
              INSERT INTO public.factory_run_bindings \
              (id, org_id, factory_project_id, thread_id, resource_id) \
              VALUES ('unresolved-binding', 'org', 'project-b', '', 'resource-v1')",

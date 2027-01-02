@@ -235,7 +235,7 @@ async fn ensure_project(
     org_id: &str,
     project_id: Uuid,
 ) -> Result<(), CostError> {
-    sqlx::query_scalar::<_, i64>("SELECT 1 FROM factory_projects WHERE org_id=$1 AND id=$2")
+    sqlx::query_scalar::<_, i64>("SELECT 1 FROM projects WHERE org_id=$1 AND id=$2")
         .bind(org_id)
         .bind(project_id)
         .fetch_optional(&mut **tx)
@@ -249,7 +249,7 @@ async fn lock_project(
     org_id: &str,
     project_id: Uuid,
 ) -> Result<String, CostError> {
-    sqlx::query_scalar("SELECT created_by FROM factory_projects WHERE org_id=$1 AND id=$2 FOR UPDATE")
+    sqlx::query_scalar("SELECT created_by FROM projects WHERE org_id=$1 AND id=$2 FOR UPDATE")
         .bind(org_id)
         .bind(project_id)
         .fetch_optional(&mut **tx)

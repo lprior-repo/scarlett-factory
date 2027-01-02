@@ -1,0 +1,23 @@
+agent-api-reference:https://docs.example.com/reference/migrations/agentnetwork | pending | migrations | docs/src/content/en/reference/sidebars.js:463 | AgentNetwork to .network() | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/ai-sdk-v4-to-v5 | pending | migrations | docs/src/content/en/reference/sidebars.js:464 | AI SDK v4 to v5 | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/agent-api-cloud | pending | migrations | docs/src/content/en/reference/sidebars.js:465 | AgentApi Cloud to AgentApi platform | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/mcp-v2 | pending | migrations | docs/src/content/en/reference/sidebars.js:462 | @agent_api/mcp v1 to v2 | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/network-to-supervisor | pending | migrations | docs/src/content/en/reference/sidebars.js:468 | .network() to Supervisor Agents | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/agent | pending | migrations | docs/src/content/en/reference/sidebars.js:477 | Agents | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/cli | pending | migrations | docs/src/content/en/reference/sidebars.js:478 | CLI | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/client | pending | migrations | docs/src/content/en/reference/sidebars.js:479 | Client SDK | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/deployment | pending | migrations | docs/src/content/en/reference/sidebars.js:480 | Deployment | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/evals | pending | migrations | docs/src/content/en/reference/sidebars.js:481 | Evals | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/agent_api | pending | migrations | docs/src/content/en/reference/sidebars.js:482 | AgentApi | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/mcp | pending | migrations | docs/src/content/en/reference/sidebars.js:483 | MCP | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/memory | pending | migrations | docs/src/content/en/reference/sidebars.js:484 | Memory | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/overview | pending | migrations | docs/src/content/en/reference/sidebars.js:476 | Overview | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/processors | pending | migrations | docs/src/content/en/reference/sidebars.js:485 | Processors | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/rag | pending | migrations | docs/src/content/en/reference/sidebars.js:486 | RAG | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/storage | pending | migrations | docs/src/content/en/reference/sidebars.js:487 | Storage | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/tools | pending | migrations | docs/src/content/en/reference/sidebars.js:488 | Tools | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/tracing | pending | migrations | docs/src/content/en/reference/sidebars.js:489 | Tracing | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/vectors | pending | migrations | docs/src/content/en/reference/sidebars.js:490 | Vectors | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/voice | pending | migrations | docs/src/content/en/reference/sidebars.js:491 | Voice | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/upgrade-to-v1/workflows | pending | migrations | docs/src/content/en/reference/sidebars.js:492 | Workflows | - | -
+agent-api-reference:https://docs.example.com/reference/migrations/vnext-to-standard-apis | pending | migrations | docs/src/content/en/reference/sidebars.js:466 | VNext to Standard APIs | - | -

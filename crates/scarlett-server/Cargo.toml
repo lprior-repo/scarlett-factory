@@ -57,7 +57,7 @@ sandbox-driver-docker = { git = "https://github.com/lithoscomputer/sandbox-drive
 sandbox-driver-daytona = { git = "https://github.com/lithoscomputer/sandbox-driver", rev = "2eb27bb8fd9bfbfb5f49bce8be419fe0eb1aa2c7", default-features = false }
 scarlett-core = { path = "../scarlett-core" }
 scarlett-flow = { path = "../scarlett-flow" }
-scarlett-ma18-schedules = { path = "../scarlett-ma18-schedules" }
+scarlett-schedules = { path = "../scarlett-schedules" }
 scarlett-router = { path = "../scarlett-router" }
 scarlett-runtime = { path = "../scarlett-runtime" }
 serde = { version = "1", features = ["derive"] }
